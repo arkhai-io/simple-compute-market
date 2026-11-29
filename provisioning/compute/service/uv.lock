@@ -357,7 +357,7 @@ requires-dist = [
     { name = "arkhai-compute-provisioning-ansible", specifier = ">=0.10.0" },
     { name = "arkhai-compute-provisioning-contracts", specifier = ">=0.19.0" },
     { name = "arkhai-core", specifier = ">=0.4.0" },
-    { name = "arkhai-core-storefront-client", specifier = "==0.30.0" },
+    { name = "arkhai-core-storefront-client", specifier = "==0.31.0" },
     { name = "arkhai-eventing", specifier = ">=0.1.0" },
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "arkhai-kit-config" },
@@ -450,7 +450,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-core-storefront-client"
-version = "0.30.0"
+version = "0.31.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -458,7 +458,7 @@ dependencies = [
     { name = "httpx" },
 ]
 wheels = [
-    { path = "arkhai_core_storefront_client-0.30.0-py3-none-any.whl" },
+    { path = "arkhai_core_storefront_client-0.31.0-py3-none-any.whl" },
 ]
 
 [[package]]

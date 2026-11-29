@@ -239,10 +239,12 @@ and the two compute storefronts' integration tests.
 
   Handoff:
   - A claim's writer reservation is now keyed by the claim. Marketplace 0.4.0's
-    per-Agreement reservation is still honoured as an original, but only until any
-    `delivery_end` is on the record: should the other party's case land first, a
-    changed claim is filed though that original's outcome is unknown. The store names
-    no claim for that writer, so nothing narrower can be checked.
+    per-Agreement reservation is still honoured as an original, the adapter alone
+    holding a changed claim back only until any `delivery_end` is on the record. The
+    store names no claim for that writer, and the record's actors are accounts the
+    adapter cannot tell apart, so after the other party's case the order rests on the
+    storefront's dispatcher retrying the unanswered original first (22 F1; see the
+    round 1 triage note below).
   - An earlier claim of the caller's that the authority refused outright holds every
     later claim `Pending`, since the operation store answers only whether a key holds
     a digest, and reading a key writes it when absent. In the storefront the refusal
@@ -251,9 +253,8 @@ and the two compute storefronts' integration tests.
     departs from the delta's "pending … while … of unknown outcome" for a refused claim;
     declined from the fresh-context check for the round's triage, the fix being a read
     on the port in `kit/deal-lifecycle` and each store.
-  - Also declined: both storefronts' revision tests send the site report without a typed
-    sender — bare metal through `authenticated_request` on `LEASE_ENDED_CALLBACK`, as its
-    existing release cases do; no typed client method for that callback exists.
+  - The bare-metal revision test sends the site report through the storefront client's
+    typed `notify_lease_ended`, added in round 1's triage (22 F2; see the note below).
   - Declined from the fresh-context check: the VM revision test hands the site report to
     the composed ingress, since the `make` harness mounts no lease-report route;
     `test_lifecycle_ends.py` proves that route.
@@ -268,6 +269,51 @@ and the two compute storefronts' integration tests.
   - The storefront's list reflects the authority view the cycle's read saved, and the
     read precedes filing dispatch, so a case the cycle filed is listed after the next
     cycle.
+
+  Round 1 triage fixes (review 22, at `515c6c9d5`):
+  - 22 F1, the owner's choice D, then (i): a writer reservation marketplace 0.4.0's
+    adapter recorded names no claim, so once the buyer's case is on the record the
+    adapter alone cannot hold a changed claim behind its unanswered original. The
+    order is the storefront's: `SellerServicing.dispatch_filings` sends a deal's later
+    filing only once every earlier one is accepted or rejected, reporting it pending,
+    unsent, until then. Sending in journal order alone did not suffice, since an
+    original whose attempt fails at the adapter's authority read never takes its order
+    slot (found by the fix's fresh-context check). The adapter's rule is unchanged; its
+    docstring states the reliance, the delta's "Filing identities and revised requests"
+    requirement gains the storefront's obligation and a scenario, and `design.md`
+    records the decision under D6. Tests: library integration,
+    `kit/deal-servicing/tests/integration/test_filing_order.py` (a later filing held
+    while an earlier one is unknown; and composed with the real mediation adapter and
+    contract fake, a 0.4.0 reservation, the buyer's case and the original's read
+    failing once, filed buyer, original, changed claim), both failing on `515c6c9d5`;
+    library integration, a `test_semantic_filing.py` case for the adapter's half (the
+    original's retry takes slot 0 after the buyer's case and holds the changed claim
+    while unknown), which passes on `515c6c9d5` too, as it pins unchanged adapter
+    behaviour.
+  - 22 F2: the storefront client gains `notify_lease_ended` (async and sync; client
+    0.31.0), which the provisioning service's `LeaseEndReportDestination` and the
+    storefronts' lease-end report tests now send through, the bare-metal example too;
+    only the rejection-path route sweeps in `test_administrator_reach.py` still build
+    the request. Tests: unit, a client byte-equivalence case in
+    `core/storefront-client/tests/test_lifecycle_auth.py`; unit,
+    `provisioning/compute/service/tests/unit/services/test_lease_end_route.py`, holding
+    the client's route and operation equal to `LEASE_ENDED_CALLBACK`; both fail on
+    `515c6c9d5`.
+  - Suites: `core/storefront-client` 76, `kit/arkhai-mediation` 131, `kit/deal-servicing`
+    146, provisioning service unit 686 and integration 622 (under
+    `ACTIVE_PROFILES=mock`), bare-metal storefront 700 and VM storefront 1863, all
+    passing. `change-workflow run pre-commit`: after-functional-change passed;
+    pre-commit-functional passed (check-packaging, and `test` in 485s); pre-commit's
+    only failure is the expected citation of section 7's attachment,
+    `docs/attachments/converge-ongoing-compute-leases/live-verification.md`, which that
+    section creates.
+  - Fresh-context checks: the first found the dispatcher hole above, which the owner
+    chose (i) for; a stale client README version; the bare-metal example's raw call;
+    a dispatcher test whose expected keys came from the order it tested; and this note
+    missing. The second found the delta's obligation scoped to 0.4.0 reservations
+    where the code holds every filing, a design sentence saying a held filing waits a
+    cycle where it goes out in the same pass, and the kit README silent on the hold.
+    All fixed.
 
 ## 3. The site's sends to a storefront held by a pause
 

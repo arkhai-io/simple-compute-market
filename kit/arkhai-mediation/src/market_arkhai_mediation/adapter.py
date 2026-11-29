@@ -438,6 +438,13 @@ async def _earlier_claim_unresolved(
     ``slotted`` there, written by the first claim to look. That writer's own
     operation goes on to the slots; every other claim waits until a
     ``delivery_end`` is on the record, the store naming no claim to look for.
+    A case on the record need not be that writer's, since either party's case
+    counts and the record's actors are accounts this adapter cannot tell
+    apart. The order then rests on the caller: the storefront's dispatcher
+    sends a deal's later filing only once every earlier one is answered, so
+    the original's retry takes the first slot before a later claim is sent.
+    A caller sending a later claim while its own original is unanswered could
+    have it filed first.
     """
     legacy = "mediation-delivery-end:" + identity
     if not await store.check_and_record(negotiation_id, legacy, "slotted"):

@@ -162,6 +162,56 @@ def test_an_original_reserved_by_the_released_adapter_holds_a_changed_claim_back
     asyncio.run(drive())
 
 
+def test_an_original_reserved_by_the_released_adapter_keeps_its_place_after_the_buyer_s_case():
+    """A store written by marketplace 0.4.0's adapter names no claim for its
+    writer, so after the buyer's case only its caller's order keeps the
+    original first; the storefront's dispatcher sends the original's retry
+    first (``SellerServicing.dispatch_filings``). Once the retry has taken
+    the first order slot, a changed claim waits while that retry is of
+    unknown outcome, and is filed after it."""
+    async def drive():
+        peer = MediationContractFake()
+        lost = []
+
+        def handle(request):
+            if request.method == "POST" and not lost:
+                lost.append(request.url.path)
+                raise httpx.ConnectError("answer lost", request=request)
+            return peer.handle(request)
+        s = Scenario(peer=peer, transport=httpx.MockTransport(handle))
+        buyer = Buyer(s)
+        surrender = DeliveryEndIntent(ended_at=1800000500, delivered=True, cause="payer")
+        intent = DeliveryEndIntent(ended_at=1800000000, delivered=False, cause="payee")
+        revised = intent.model_copy(update={"ended_at": 1799999000})
+        identity = hashlib.sha256(canonical_json({
+            "commitment": s.binding.commitment_ref, "agreement": s.adapter.agreement_digest,
+            "authority": s.binding.authority.model_dump(mode="json"),
+        })).hexdigest()
+        filing = Filing.model_validate({
+            **s.adapter.build_request(intent).payload, "transaction": s.binding.commitment_ref,
+            "agreement": peer.data["filing"]["request"]["agreement"],
+        })
+        await s.operations.check_and_record(
+            s.binding.negotiation_id, "mediation-delivery-end:" + identity,
+            hashlib.sha256(canonical_json({"operation_key": "online", "filing": wire(filing)})).hexdigest(),
+        )
+        try:
+            assert (await buyer.submit("surrender", surrender)).status == "accepted"
+            retried = await s.submit("delivery_end", "online", intent.model_dump(mode="json"))
+            assert retried.status not in {"accepted", "rejected"} and lost
+            waiting = await s.submit("delivery_end", "revision", revised.model_dump(mode="json"))
+            assert waiting.status == "pending" and "earlier" in waiting.reason
+            assert (await s.submit("delivery_end", "online", intent.model_dump(mode="json"))).status == "accepted"
+            assert (await s.submit("delivery_end", "revision", revised.model_dump(mode="json"))).status == "accepted"
+            assert [(actor, claim["ended_at"]) for actor, claim in filed_claims(peer)] == [
+                (peer.payer, 1800000500), (peer.payee, 1800000000), (peer.payee, 1799999000),
+            ]
+        finally:
+            await buyer.client.close()
+            await s.client.close()
+    asyncio.run(drive())
+
+
 def test_a_payee_claim_after_the_buyer_s_case_is_filed_as_a_new_case():
     """The buyer's ``delivery_end(cause=payer)`` case is on the Agreement; the
     seller's payee claim for an earlier failure is filed as a second case."""

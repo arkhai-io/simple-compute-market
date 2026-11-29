@@ -130,21 +130,14 @@ async def test_hosted_buyer_commit_and_end_capture_signed_push_retry_and_pull(ma
     )
     report = sign_lease_end(event, SITE)
     body = report.model_dump(mode="json")
-    path = "/api/v1/capacity/reservations/" + RESERVATION + "/lease-ended"
     try:
         async with _client(BUYER, "service", httpx.ASGITransport(app=app)) as stranger:
             with pytest.raises(StorefrontClientError) as refused:
-                await stranger.authenticated_request(
-                    "POST", path, role="service", operation="lease_ended",
-                    resource=RESERVATION, body=body,
-                )
+                await stranger.notify_lease_ended(RESERVATION, body)
             assert refused.value.status_code == 403
         async with _client(SITE, "service", httpx.ASGITransport(app=app)) as site:
             async def send(value):
-                return await site.authenticated_request(
-                    "POST", path, role="service", operation="lease_ended",
-                    resource=RESERVATION, body=value,
-                )
+                return await site.notify_lease_ended(RESERVATION, value)
 
             # A valid transport signature cannot authenticate a forged inner proof.
             forged = sign_lease_end(event, BUYER).model_dump(mode="json")

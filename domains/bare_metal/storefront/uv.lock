@@ -277,7 +277,7 @@ requires-dist = [
 dev = [
     { name = "arkhai-bare-metal-buyer", specifier = ">=0.6.0" },
     { name = "arkhai-core-buyer", specifier = ">=0.6.0" },
-    { name = "arkhai-core-storefront-client", specifier = ">=0.30.0" },
+    { name = "arkhai-core-storefront-client", specifier = ">=0.31.0" },
     { name = "arkhai-kit-deal-lifecycle-buyer", specifier = ">=0.2.0" },
     { name = "arkhai-kit-resource-pools", specifier = ">=0.11.0" },
     { name = "arkhai-kit-site", specifier = ">=0.15.0" },
@@ -415,7 +415,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-core-storefront-client"
-version = "0.30.0"
+version = "0.31.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -423,7 +423,7 @@ dependencies = [
     { name = "httpx" },
 ]
 wheels = [
-    { path = "arkhai_core_storefront_client-0.30.0-py3-none-any.whl" },
+    { path = "arkhai_core_storefront_client-0.31.0-py3-none-any.whl" },
 ]
 
 [[package]]

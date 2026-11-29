@@ -34,14 +34,14 @@ _RESPONSE = {
 }
 
 
-def _signed_response(request):
+def _signed_response(request, operation="fulfillment_capacity_released"):
     authenticated = sign_response(
         signer=_PUBLISHER,
         envelope=ResponseEnvelope(
             role="seller",
             principal=_PUBLISHER.identity,
             method="POST",
-            operation="fulfillment_capacity_released",
+            operation=operation,
             resource="reservation-1",
             request_id=request.headers[REQUEST_ID_HEADER],
             timestamp=int(request.headers[TIMESTAMP_HEADER]),
@@ -90,21 +90,23 @@ def _signed_create_response(request):
 
 
 class _AsyncTransport(httpx.AsyncBaseTransport):
-    def __init__(self) -> None:
+    def __init__(self, operation: str = "fulfillment_capacity_released") -> None:
         self.requests = []
+        self.operation = operation
 
     async def handle_async_request(self, request):
         self.requests.append(request)
-        return _signed_response(request)
+        return _signed_response(request, self.operation)
 
 
 class _SyncTransport(httpx.BaseTransport):
-    def __init__(self) -> None:
+    def __init__(self, operation: str = "fulfillment_capacity_released") -> None:
         self.requests = []
+        self.operation = operation
 
     def handle_request(self, request):
         self.requests.append(request)
-        return _signed_response(request)
+        return _signed_response(request, self.operation)
 
 
 class _AsyncCreateTransport(httpx.AsyncBaseTransport):
@@ -125,7 +127,7 @@ class _SyncCreateTransport(httpx.BaseTransport):
         return _signed_create_response(request)
 
 
-def _envelope(request, body):
+def _envelope(request, body, operation="fulfillment_capacity_released"):
     scheme = request.headers[IDENTITY_SCHEME_HEADER]
     return AuthenticatedRequest(
         protocol=request.headers[SIGNATURE_VERSION_HEADER],
@@ -135,7 +137,7 @@ def _envelope(request, body):
             identifier=request.headers[IDENTITY_IDENTIFIER_HEADER],
         ),
         method=request.method,
-        operation="fulfillment_capacity_released",
+        operation=operation,
         resource="reservation-1",
         request_id=request.headers[REQUEST_ID_HEADER],
         timestamp=int(request.headers[TIMESTAMP_HEADER]),
@@ -201,6 +203,58 @@ def test_capacity_release_sync_async_contract_is_byte_equivalent(held_time):
         expected_role="service",
         expected_method="POST",
         expected_operation="fulfillment_capacity_released",
+        expected_resource="reservation-1",
+        expected_principals=TrustedIdentitySet(identities=(_SIGNER.identity,)),
+    )
+    assert result.verified
+
+
+def test_lease_end_report_sync_async_contract_is_byte_equivalent(held_time):
+    """The site's signed report is sent as given, to the lease-end route, under
+    the ``lease_ended`` operation and the reservation as its resource."""
+    async_transport = _AsyncTransport("lease_ended")
+    sync_transport = _SyncTransport("lease_ended")
+    report = {"event": {"event_id": "ended-1", "capacity_reservation_id": "reservation-1"}, "proof": "signed"}
+
+    async def _run():
+        async with StorefrontClient(
+            "http://test",
+            signer=_SIGNER,
+            caller_role="service",
+            expected_publishers=TrustedIdentitySet(identities=(_PUBLISHER.identity,)),
+            transport=async_transport,
+        ) as client:
+            await client.notify_lease_ended("reservation-1", report, request_id="report-1")
+
+    asyncio.run(_run())
+    with SyncStorefrontClient(
+        "http://test",
+        signer=_SIGNER,
+        caller_role="service",
+        expected_publishers=TrustedIdentitySet(identities=(_PUBLISHER.identity,)),
+        transport=sync_transport,
+    ) as client:
+        client.notify_lease_ended("reservation-1", report, request_id="report-1")
+
+    async_request = async_transport.requests[0]
+    sync_request = sync_transport.requests[0]
+    assert async_request.method == "POST"
+    assert async_request.url.path == "/api/v1/capacity/reservations/reservation-1/lease-ended"
+    assert json.loads(async_request.content) == report
+    assert async_request.content == sync_request.content
+    assert async_request.url == sync_request.url
+    assert async_request.headers[REQUEST_ID_HEADER] == "report-1"
+    for name in AUTH_HEADERS:
+        assert async_request.headers[name] == sync_request.headers[name]
+
+    result = verify_request(
+        _envelope(async_request, report, "lease_ended"),
+        body=report,
+        now=1_000,
+        max_skew=0,
+        expected_role="service",
+        expected_method="POST",
+        expected_operation="lease_ended",
         expected_resource="reservation-1",
         expected_principals=TrustedIdentitySet(identities=(_SIGNER.identity,)),
     )

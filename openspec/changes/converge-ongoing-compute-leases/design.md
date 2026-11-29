@@ -214,6 +214,26 @@ deals" requires; the operator handbook says how to raise such a deal by hand. Ro
 lane scenario programs the netted ruling the producer's trace shows, and D14's live
 scenario proves the authority's behaviour.
 
+A writer reservation marketplace 0.4.0's adapter recorded names no claim, only an
+operation's owner digest, and the record's actors are accounts the adapter cannot tell
+apart, since no route says which account a credential authenticates. Once any
+`delivery_end` is on the record the adapter cannot tell whether it is that original, so
+for such a store the order rests on the caller (22 F1): the storefront's dispatcher sends
+a deal's journaled filings in journal order, and a later filing only once every earlier
+one is accepted or rejected. Sending in order alone is not enough, since an original whose
+attempt fails at its read of the authority never reaches the adapter's order slots, and a
+later claim read a moment after would take the first slot. The hold applies to every
+later filing, whatever its reservation, and is checked filing by filing, so a later one
+goes out in the same pass once the earlier one is answered. An earlier filing pending for
+another reason holds it too; waiting for the Agreement's start costs nothing, since every
+filing of the deal waits for the same start.
+Rejected for it: taking the original's slot before the read, which tangles the slot walk
+and equal-claim adoption with the read; telling the adapter its own
+account at the authority, which needs a new setting in every storefront and buyer for a
+compatibility path due to retire; counting the actors on the record, which cannot tell a
+seller-filed original from a buyer's case; and an `OperationStore` read, which finds only
+the owner digest.
+
 Rejected:
 
 - A repeated case ruled by an operator, the authority netting only its default. Every

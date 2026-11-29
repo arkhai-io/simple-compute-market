@@ -98,6 +98,11 @@ logger = logging.getLogger(__name__)
 #: The signed operation and resource of every storefront's time-setting route.
 ADMIN_TIME_OPERATION = "admin_time"
 ADMIN_TIME_RESOURCE = "time"
+# A site's lease-end report route. The provisioning contracts declare the same
+# route, which the storefronts serve; the provisioning service's tests hold the
+# two equal.
+LEASE_ENDED_PATH = "/api/v1/capacity/reservations/{capacity_reservation_id}/lease-ended"
+LEASE_ENDED_OPERATION = "lease_ended"
 
 
 class StorefrontClientError(Exception):
@@ -1290,6 +1295,31 @@ class StorefrontClient(_StorefrontClientBase):
             role="service",
             operation="fulfillment_capacity_released",
             resource=capacity_reservation_id,
+            request_id=request_id,
+        )
+
+    async def notify_lease_ended(
+        self,
+        capacity_reservation_id: str,
+        report: dict[str, Any],
+        *,
+        request_id: str | None = None,
+    ) -> dict:
+        """Post a site's signed lease-end report, exactly as it was signed.
+
+        ``report`` is the signed report's JSON form; the storefront verifies
+        the site's signature over it. Reuse ``request_id`` with an identical
+        report after an uncertain acknowledgement. A non-2xx answer raises
+        ``StorefrontClientError`` carrying its status, which the sender reads
+        to tell a receiver without the route from a refusal.
+        """
+        return await self.authenticated_request(
+            "POST",
+            LEASE_ENDED_PATH.format(capacity_reservation_id=capacity_reservation_id),
+            role="service",
+            operation=LEASE_ENDED_OPERATION,
+            resource=capacity_reservation_id,
+            body=report,
             request_id=request_id,
         )
 
@@ -2561,6 +2591,27 @@ class SyncStorefrontClient(_StorefrontClientBase):
             role="service",
             operation="fulfillment_capacity_released",
             resource=capacity_reservation_id,
+            request_id=request_id,
+        )
+
+    def notify_lease_ended(
+        self,
+        capacity_reservation_id: str,
+        report: dict[str, Any],
+        *,
+        request_id: str | None = None,
+    ) -> dict:
+        """Post a site's signed lease-end report, exactly as it was signed.
+
+        A non-2xx answer raises ``StorefrontClientError`` carrying its status.
+        """
+        return self.authenticated_request(
+            "POST",
+            LEASE_ENDED_PATH.format(capacity_reservation_id=capacity_reservation_id),
+            role="service",
+            operation=LEASE_ENDED_OPERATION,
+            resource=capacity_reservation_id,
+            body=report,
             request_id=request_id,
         )
 

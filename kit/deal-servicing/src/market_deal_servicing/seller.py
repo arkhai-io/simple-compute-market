@@ -580,9 +580,16 @@ class SellerServicing:
             intent for intent in EndSession(conn).intents(negotiation_id) if intent.kind == "filing"
         ])
         results = []
+        # A later filing is sent only once every earlier one is answered, so an
+        # authority reads a deal's claims in the order they were journaled. A
+        # dispute adapter's own ordering may rest on it: the mediation adapter's
+        # for an original whose reservation names no claim does.
+        unanswered = False
         for intent in filings:
             if intent.state != "pending" and intent.result is not None:
                 outcome = SubmitResponse.model_validate({"outcome": intent.result}).outcome
+            elif unanswered:
+                outcome = Pending(reason="an earlier delivery-end filing must be answered first")
             elif binding is None:
                 outcome = Rejected(reason=f"{deal.payment.mechanism} has no Agreement dispute authority")
             elif not self.credential_available(binding.authority):
@@ -591,6 +598,7 @@ class SellerServicing:
                 outcome = Pending(reason="delivery-end filing waits for Agreement start")
             else:
                 outcome = await self._dispatch_filing(intent, binding)
+            unanswered = unanswered or not isinstance(outcome, (Accepted, Rejected))
             results.append(FilingProgress(intent_ref=intent.intent_ref, outcome=outcome))
         return results
 

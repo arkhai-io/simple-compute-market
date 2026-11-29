@@ -13,7 +13,7 @@ import json
 import httpx
 import injected_time
 import pytest
-from compute_provisioning_contracts.lease_ends import LEASE_ENDED_CALLBACK, LeaseEndedEvent, sign_lease_end
+from compute_provisioning_contracts.lease_ends import LeaseEndedEvent, sign_lease_end
 from market_arkhai_mediation.adapter import MediationAdapter
 from market_arkhai_mediation.client import MediationClient, MediationCredential
 from market_arkhai_mediation.contract import INTERFACE
@@ -103,11 +103,7 @@ async def test_a_payee_revision_after_the_buyer_s_case_is_filed_and_its_ruling_r
     ), SITE)
     async with StorefrontClient("http://test", signer=SITE, caller_role="service",
                                 expected_publishers=trust, transport=transport) as site:
-        await site.authenticated_request(
-            "POST", LEASE_ENDED_CALLBACK["path"].format(capacity_reservation_id="reservation-pay"),
-            role="service", operation="lease_ended", resource="reservation-pay",
-            body=report.model_dump(mode="json"),
-        )
+        await site.notify_lease_ended("reservation-pay", report.model_dump(mode="json"))
     injected_source.set(started + 90)
     payment_writes = [name for name, _ in h.payments.calls if name in {"submit", "submit_event", "reverse"}]
     async with StorefrontClient("http://test", signer=ADMIN, caller_role="admin",
