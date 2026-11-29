@@ -8,6 +8,8 @@ layer must refuse on its own rather than rely on an earlier one having refused.
 
 from __future__ import annotations
 
+import itertools
+
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -96,8 +98,17 @@ def _declare(ledger, resource_id, *, host_id=None, units=4):
     )
 
 
+#: Every reserve names its own placement; these tests place many per agreement.
+_PLACEMENTS = itertools.count(1)
+
+
+def _placement_key(agreement: str) -> str:
+    return f"{agreement}:placement-{next(_PLACEMENTS)}"
+
+
 def _reserve(ledger, agreement):
     reserved = ledger.reserve(
+        placement_key=_placement_key(agreement),
         claim={"offering_mode": "vm", "gpu_count": 1},
         deal_ref={"agreement_id": agreement, "market": "vms"},
     )

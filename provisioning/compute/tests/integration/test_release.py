@@ -10,6 +10,7 @@ the provider faked.
 
 from __future__ import annotations
 
+import uuid
 from unittest.mock import MagicMock
 
 import pytest
@@ -123,6 +124,7 @@ def _world(release_effects=None):
 
 def _leased(ledger) -> str:
     reservation_id = ledger.reserve(
+        placement_key=f"placement-{uuid.uuid4()}",
         claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={"market": "vms"}
     )["capacity_reservation_id"]
     ledger.commit(capacity_reservation_id=reservation_id, lease_end_utc="2099-01-01 00:00")

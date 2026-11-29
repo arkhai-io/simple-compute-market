@@ -425,8 +425,9 @@ class ComputeDeliveryPath:
         try:
             replay = await self._capacity.reserve(
                 deal.accepted.binding,
+                placement_key=f"{nid}:hold",
                 claim=placement.claim,
-                deal_ref={**placement.deal_ref, "negotiation_id": nid, "placement_key": f"{nid}:hold"},
+                deal_ref={**placement.deal_ref, "negotiation_id": nid},
                 ttl_seconds=placement.ttl_seconds,
                 lease_start_utc=placement.lease_start_utc,
                 lease_duration_seconds=placement.lease_duration_seconds,
@@ -464,8 +465,9 @@ class ComputeDeliveryPath:
         try:
             reserved = await self._capacity.reserve(
                 deal.accepted.binding,
+                placement_key=f"{nid}:settlement",
                 claim=claim.claim,
-                deal_ref={**claim.deal_ref, "negotiation_id": nid, "placement_key": f"{nid}:settlement"},
+                deal_ref={**claim.deal_ref, "negotiation_id": nid},
                 lease_start_utc=deal.window.start_utc,
                 lease_duration_seconds=deal.window.duration_seconds,
             )

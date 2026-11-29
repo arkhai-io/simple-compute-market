@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 __all__ = [
     "RelayActiveGrantKey",
     "RelayCreate",
+    "RelayGrantKeyActivate",
     "RelayGrantKeyStage",
     "RelayGrantKeys",
     "RelayLeaseListResponse",
@@ -102,11 +103,18 @@ class RelayListResponse(BaseModel):
 
 
 class RelayCreate(BaseModel):
+    """A relay to record, under the identifier its operator chooses.
+
+    ``id`` is required: it is how the service recognises a repeated create, which
+    it refuses under that identifier, whatever endpoint the relay holds now,
+    rather than recording a second relay.
+    """
+
+    id: str = Field(min_length=1)
     relay_addr: str
     relay_port: int
     vm_port_range_start: int
     vm_port_range_count: int
-    id: str | None = None
     label: str | None = None
     token: str | None = None
     enabled: bool = True
@@ -146,6 +154,18 @@ class RelayGrantKeyStage(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     private_key: SecretStr | None = None
+
+
+class RelayGrantKeyActivate(BaseModel):
+    """Activate the staged grant key ``kid`` names.
+
+    ``kid`` is the id the stage route answered. The service activates the key
+    only while it is the one staged, so an activation arriving after a later
+    staging never activates a key whose public half the operator has not yet
+    added to the relay's plugin.
+    """
+
+    kid: str = Field(min_length=1)
 
 
 class RelayLeaseView(BaseModel):

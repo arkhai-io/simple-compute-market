@@ -13,9 +13,8 @@ from typing import Any
 
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute
-from starlette.routing import BaseRoute
 
-from market_authenticated_requests.application import AuthenticatedApplication
+from market_authenticated_requests.application import AuthenticatedApplication, served_routes
 from market_authenticated_requests.core import AdmissionCore
 from market_authenticated_requests.dependency import PublicAdmission, RouteAdmission
 from market_authenticated_requests.routes import RouteTable, Unauthenticated
@@ -35,10 +34,10 @@ def undeclared_routes(app: Any, *, routes: RouteTable | None, unauthenticated: U
     """Each route of ``app``, as ``<METHOD> <path>``, that nothing declares or marks."""
 
     missing = []
-    for path, route in _routes(list(getattr(app, "routes", ()))):
+    for path, route in _routes(app):
         if unauthenticated.marks(path):
             continue
-        admits = isinstance(route, APIRoute) and _admits(route.dependant)
+        admits = _is_api_route(route) and _admits(route.dependant)
         methods = sorted(set(getattr(route, "methods", None) or {"*"}))
         if routes is None:
             missing.extend([] if admits else [f"{method} {path}" for method in methods])
@@ -74,12 +73,19 @@ def install(
     return AuthenticatedApplication(app, core, routes=routes, unauthenticated=marks)
 
 
-def _routes(routes: list[BaseRoute]) -> Iterator[tuple[str, BaseRoute]]:
+def _routes(app: Any) -> Iterator[tuple[str, Any]]:
     # A mounted application is one route, by its mount's path, as the wrapper
     # judges a request reaching it: it is declared by the middleware form's table
     # or marked, never admitted route by route.
-    for route in routes:
+    for route in served_routes(app):
         yield str(getattr(route, "path", "")), route
+
+
+def _is_api_route(route: Any) -> bool:
+    # A route context of a lazily included router carries the effective
+    # dependant, its inclusion's dependencies among them, beside its original
+    # route.
+    return isinstance(getattr(route, "original_route", route), APIRoute)
 
 
 def _admits(dependant: Dependant) -> bool:

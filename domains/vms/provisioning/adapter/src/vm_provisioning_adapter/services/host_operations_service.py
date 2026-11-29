@@ -16,16 +16,34 @@ class HostOperationsService:
     def __init__(self, *, submission: JobSubmissionService) -> None:
         self._submission = submission
 
-    async def check_capacity(self, *, host: str, body: VmActionRequest) -> JobSubmitResponse:
-        """Submit a capacity check job for a registered host.
+    async def check_capacity(
+        self,
+        *,
+        host: str,
+        body: VmActionRequest,
+        operation_id: str | None = None,
+    ) -> JobSubmitResponse:
+        """Submit a capacity check job for a registered host, under the
+        operation ID its request names.
 
         Raises ``HostNotFoundError`` for an unregistered host, as every job's
         submission does.
         """
-        return await submit_vm_job(self._submission, build_simple_params("check", host, body))
+        return await submit_vm_job(
+            self._submission,
+            build_simple_params("check", host, body),
+            operation_id=operation_id,
+        )
 
-    async def diagnose(self, *, host: str, body: HostDiagnosticsRequest) -> JobSubmitResponse:
-        """Submit a host diagnostics job for a registered host.
+    async def diagnose(
+        self,
+        *,
+        host: str,
+        body: HostDiagnosticsRequest,
+        operation_id: str | None = None,
+    ) -> JobSubmitResponse:
+        """Submit a host diagnostics job for a registered host, under the
+        operation ID its request names.
 
         The request has already refused a management unit that is not a
         systemd service unit name. Raises ``HostNotFoundError`` for an unregistered
@@ -34,4 +52,4 @@ class HostOperationsService:
         params = dataclasses.replace(
             build_simple_params("diagnose", host, body), management_unit=body.management_unit
         )
-        return await submit_vm_job(self._submission, params)
+        return await submit_vm_job(self._submission, params, operation_id=operation_id)

@@ -2,9 +2,11 @@
 
 The chain begins at the service's baselines and adopts no database: a fresh
 database is migrated, and every non-empty database it did not build is refused
-unchanged. The application's startup only checks, refusing any database not
-exactly at the chain with a message naming ``apicredits-service-migrate``, and
-then seeds the ``default`` pool, which no migration writes.
+unchanged; a database at the chain's previous head gains the admission core's
+replay table, keeping its rows. The application's startup only checks, refusing
+any database not exactly at the chain with a message naming
+``apicredits-service-migrate``, and then seeds the ``default`` pool, which no
+migration writes.
 
 External boundary: file-backed SQLite in a temp directory, migrated through the
 engine as ``apicredits-service-migrate`` runs it; the command itself runs
@@ -23,6 +25,7 @@ import pytest
 from sqlalchemy import Engine, create_engine, inspect, text
 from sqlalchemy.orm import Session
 
+from market_authenticated_requests import REPLAY_TABLE, REPLAY_TABLE_MIGRATION_ID
 from market_resource_pools import DEFAULT_POOL_ID, ResourcePool
 from market_resource_pools.db import Base as PoolsBase
 from market_schema_migrations import (
@@ -159,6 +162,65 @@ class TestAFreshDatabase:
 
         assert report.applied == ()
         assert path.read_bytes() == before
+
+
+class TestTheReplayTable:
+    """The admission core's replay table, the chain's last migration."""
+
+    def test_a_database_at_the_previous_head_gains_it_keeping_its_rows(self, tmp_path):
+        path = tmp_path / "credits.db"
+        engine = _engine(path)
+        try:
+            with engine.connect() as connection:
+                migrate(
+                    Chain(
+                        service=CHAIN.service,
+                        command=CHAIN.command,
+                        baselines=CHAIN.baselines,
+                        migrations=CHAIN.migrations[:-1],
+                    ),
+                    SqlAlchemyMigrationConnection(connection),
+                )
+        finally:
+            engine.dispose()
+        _execute(
+            path,
+            "INSERT INTO api_keys (key_id, secret_hash, status, balance, created_at, "
+            "updated_at) VALUES ('k1', 'hash', 'active', 42, CURRENT_TIMESTAMP, "
+            "CURRENT_TIMESTAMP)",
+            "INSERT INTO consumption_events (key_id, amount, idempotency_key, occurred_at) "
+            "VALUES ('k1', 3, 'i-1', CURRENT_TIMESTAMP)",
+        )
+
+        engine = _engine(path)
+        try:
+            report = migrate_database(engine)
+            compatible = check_database(engine).compatible
+        finally:
+            engine.dispose()
+
+        assert report.applied == (REPLAY_TABLE_MIGRATION_ID,)
+        assert compatible
+        assert REPLAY_TABLE in _snapshot(path)["tables"]
+        connection = sqlite3.connect(path)
+        try:
+            assert connection.execute("SELECT key_id, balance FROM api_keys").fetchall() == [("k1", 42)]
+            assert connection.execute(
+                "SELECT key_id, amount, idempotency_key FROM consumption_events"
+            ).fetchall() == [("k1", 3, "i-1")]
+        finally:
+            connection.close()
+        assert _snapshot(path) == _snapshot(_migrated(tmp_path / "fresh.db"))
+
+    def test_a_fresh_database_holds_it_empty(self, tmp_path):
+        path = _migrated(tmp_path / "credits.db")
+
+        assert CHAIN.ids[-1] == REPLAY_TABLE_MIGRATION_ID
+        connection = sqlite3.connect(path)
+        try:
+            assert connection.execute(f"SELECT COUNT(*) FROM {REPLAY_TABLE}").fetchone() == (0,)
+        finally:
+            connection.close()
 
 
 class TestAnExistingDatabase:

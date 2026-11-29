@@ -979,7 +979,8 @@ class TestAdministrativeAcceptance:
         # It is placed under the deal's hold placement key, so delivery can
         # replay it to learn whether the hold lapsed.
         (reserve,) = _SITE_RESERVES[-1:]
-        assert reserve["deal_ref"]["placement_key"] == f"{negotiation_id}:hold"
+        assert reserve["placement_key"] == f"{negotiation_id}:hold"
+        assert "placement_key" not in reserve["deal_ref"]
         assert reserve["deal_ref"]["negotiation_id"] == negotiation_id
 
 

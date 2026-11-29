@@ -125,16 +125,29 @@ class SqlAlchemyCapacityReleaseOutbox:
         self._session_factory = session_factory
 
     def reserve(self, capacity_reservation_id: str) -> None:
+        """Queue one reservation's notification, its request origin the instant
+        it is first queued; queuing it again keeps the first origin."""
+
         try:
             with self._session_factory() as session:
                 session.add(
                     CapacityReleaseCallbackOutbox(
-                        capacity_reservation_id=capacity_reservation_id
+                        capacity_reservation_id=capacity_reservation_id,
+                        request_origin=injected_time.now(),
                     )
                 )
                 session.commit()
         except IntegrityError:
             return
+
+    def request_origin(self, capacity_reservation_id: str) -> int:
+        """The signed request origin every send of one notification carries."""
+
+        with self._session_factory() as session:
+            row = session.get(CapacityReleaseCallbackOutbox, capacity_reservation_id)
+            if row is None:
+                raise RuntimeError("capacity release outbox reservation disappeared")
+            return int(row.request_origin)
 
     def pending(self) -> tuple[str, ...]:
         with self._session_factory() as session:

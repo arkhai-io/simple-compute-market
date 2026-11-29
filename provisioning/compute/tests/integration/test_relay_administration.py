@@ -49,6 +49,7 @@ from compute_provisioning.relays import (
     RelayDefinitionError,
     RelayEndpointConflictError,
     RelayExecutionResolver,
+    RelayExistsError,
     RelayGrantKeyNotStagedError,
     RelayNotFoundError,
     RelayPortAllocator,
@@ -143,6 +144,21 @@ class TestRelayAdministration:
             _make_relay(relays, relay_id="second")
         assert "first" in str(excinfo.value)
         assert "10.0.0.9:7000" in str(excinfo.value)
+
+    def test_a_create_under_a_recorded_id_is_refused_after_the_relay_moved(
+        self, relays
+    ):
+        """A repeated create whose relay has since moved names a free endpoint,
+        so only its identifier recognises it: refused, and no second relay."""
+        _make_relay(relays)
+        relays.update_relay("site-a", relay_addr="10.0.0.20")
+
+        with pytest.raises(RelayExistsError) as refused:
+            _make_relay(relays)
+
+        assert "'site-a'" in str(refused.value)
+        (only,) = relays.list_relays()
+        assert (only.id, only.relay_addr) == ("site-a", "10.0.0.20")
 
     def test_a_differently_spelled_duplicate_is_still_a_duplicate(self, relays):
         _make_relay(relays, relay_id="first", relay_addr="relay.local")
@@ -613,7 +629,7 @@ class TestRelayDefinitionDocuments:
         operator's rotation since is what the relay signs with afterwards."""
         import_relay_definitions(self._yaml(), relay_service=relays, settings=settings)
         staged = relays.stage_grant_key("site-a")
-        relays.activate_grant_key("site-a")
+        relays.activate_grant_key("site-a", staged.kid)
 
         import_relay_definitions(
             self._yaml(vm_port_range_count=50), relay_service=relays, settings=settings
@@ -694,8 +710,8 @@ class TestGrantKeys:
         _make_relay(relays, grant_key=first)
         with pytest.raises(RelayValidationError):
             relays.stage_grant_key("site-a", first.profile_form())
-        relays.stage_grant_key("site-a")
-        relays.activate_grant_key("site-a")
+        staged = relays.stage_grant_key("site-a")
+        relays.activate_grant_key("site-a", staged.kid)
         with pytest.raises(RelayValidationError):
             relays.stage_grant_key("site-a", first.profile_form())
 
@@ -717,7 +733,7 @@ class TestGrantKeys:
             relays.stage_grant_key("site-b", staged.profile_form())
         assert "'site-a'" in str(refused.value)
 
-        relays.activate_grant_key("site-a")
+        relays.activate_grant_key("site-a", staged.kid)
         with pytest.raises(RelayValidationError) as refused:
             relays.stage_grant_key("site-b", first.profile_form())
         assert "retired" in str(refused.value)
@@ -729,7 +745,7 @@ class TestGrantKeys:
         first = _make_relay(relays).grant_keys.active
         staged = relays.stage_grant_key("site-a")
 
-        activated = relays.activate_grant_key("site-a").grant_keys
+        activated = relays.activate_grant_key("site-a", staged.kid).grant_keys
 
         assert activated.active.kid == staged.kid
         assert activated.active.public_key == staged.public_key
@@ -741,9 +757,48 @@ class TestGrantKeys:
         assert listed == activated
 
     def test_activation_needs_a_staged_key(self, relays):
+        active = _make_relay(relays).grant_keys.active
+        with pytest.raises(RelayGrantKeyNotStagedError) as refused:
+            relays.activate_grant_key("site-a", active.kid)
+        assert "is its active key" in str(refused.value)
+        assert "has no staged key" in str(refused.value)
+
+    def test_an_activation_after_a_later_staging_leaves_the_later_key_staged(
+        self, relays
+    ):
+        """A repeated activation of K1 arriving once K2 is staged activates
+        nothing: K2's public half may not be in the relay's plugin yet."""
         _make_relay(relays)
-        with pytest.raises(RelayGrantKeyNotStagedError):
-            relays.activate_grant_key("site-a")
+        first = relays.stage_grant_key("site-a")
+        relays.activate_grant_key("site-a", first.kid)
+        later = relays.stage_grant_key("site-a")
+        before = relays.get_relay("site-a")
+
+        with pytest.raises(RelayGrantKeyNotStagedError) as refused:
+            relays.activate_grant_key("site-a", first.kid)
+
+        assert f"'{first.kid}'" in str(refused.value)
+        assert "is its active key" in str(refused.value)
+        assert f"its staged key is '{later.kid}'" in str(refused.value)
+        assert relays.get_relay("site-a") == before
+
+    def test_an_activation_naming_a_retired_or_foreign_key_activates_nothing(
+        self, relays
+    ):
+        original = _make_relay(relays).grant_keys.active
+        first = relays.stage_grant_key("site-a")
+        relays.activate_grant_key("site-a", first.kid)
+        relays.stage_grant_key("site-a")
+        before = relays.get_relay("site-a")
+
+        with pytest.raises(RelayGrantKeyNotStagedError) as retired:
+            relays.activate_grant_key("site-a", original.kid)
+        with pytest.raises(RelayGrantKeyNotStagedError) as foreign:
+            relays.activate_grant_key("site-a", GrantKey.generate().kid)
+
+        assert "was retired by it" in str(retired.value)
+        assert "is not one it holds or held" in str(foreign.value)
+        assert relays.get_relay("site-a") == before
 
     def test_an_unknown_relay_stages_nothing(self, relays):
         with pytest.raises(RelayNotFoundError):
@@ -1034,7 +1089,7 @@ class TestGrantsAtExecution:
         first = relays.get_relay("site-a").grant_keys.active
         self._resolve(session_factory, settings, lease.remote_port)
         staged = relays.stage_grant_key("site-a")
-        relays.activate_grant_key("site-a")
+        relays.activate_grant_key("site-a", staged.kid)
 
         retried = self._resolve(session_factory, settings, lease.remote_port)
 
@@ -1060,8 +1115,8 @@ class TestGrantsAtExecution:
         self, relays, session_factory, settings, source
     ):
         _make_relay(relays, token="admission-token")
-        relays.stage_grant_key("site-a")
-        relays.activate_grant_key("site-a")
+        staged = relays.stage_grant_key("site-a")
+        relays.activate_grant_key("site-a", staged.kid)
         source.set(source.now() + 1)
         RelayPortAllocator(session_factory).allocate(
             relay_id="site-a",
@@ -1079,8 +1134,8 @@ class TestGrantsAtExecution:
         """Times are whole seconds, so a lease allocated in the second its key
         was retired may hold that key's grant: the key stays valid for it."""
         _make_relay(relays, token="admission-token")
-        relays.stage_grant_key("site-a")
-        relays.activate_grant_key("site-a")
+        staged = relays.stage_grant_key("site-a")
+        relays.activate_grant_key("site-a", staged.kid)
         RelayPortAllocator(session_factory).allocate(
             relay_id="site-a",
             owner_kind="fulfillment",
@@ -1104,8 +1159,8 @@ class TestGrantsAtExecution:
             lease_ends_at=self._LEASE_END,
         )
         source.set(start + 10)
-        relays.stage_grant_key("site-a")
-        relays.activate_grant_key("site-a")
+        staged = relays.stage_grant_key("site-a")
+        relays.activate_grant_key("site-a", staged.kid)
         source.set(start + 20)
         allocator.release(owner_kind="fulfillment", owner_id="cr-1")
 

@@ -70,11 +70,13 @@ def _ledger(*, held: bool) -> CapacityLedgerService:
         attributes={"region": "us-east"}, capacity={"vcpu_count": 64, "ram_gb": 512})
     if held:
         assert ledger.reserve(
+            placement_key="neg-1:hold",
             claim={"offering_mode": "vm", "resource_type": "compute.gpu", "resource_id": "a-1",
                    "dimensions": {"gpu_count": 6, "ram_gb": 400}},
             ttl_seconds=3600,
         )
         assert ledger.reserve(
+            placement_key="neg-2:hold",
             claim={"offering_mode": "vm", "resource_type": "compute.gpu", "resource_id": "c-1",
                    "dimensions": {"ram_gb": 480}},
             ttl_seconds=3600,

@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-apicredits-middleware"
-version = "0.1.2"
+version = "0.2.0"
 license = "MIT"
 description = "Seller-side ASGI middleware gating a downstream app on prepaid API credits from the arkhai credits service."
 requires-python = ">=3.12,<3.14"
@@ -19,7 +19,7 @@ dependencies = [
 # `GateConfig.build_signing()` reports a missing install as configuration.
 [project.optional-dependencies]
 signed = [
-  "arkhai-kit-identity",
+  "arkhai-kit-identity>=0.6.0",
 ]
 test = [
   "pytest>=8.0.0",
@@ -31,6 +31,9 @@ test = [
 dev = [
   "pytest>=8.0.0",
   "pytest-asyncio>=0.23.0",
+  # The `signed` extra's dependency, so the client's signed calls are tested
+  # against an authority double verifying and signing under the profile.
+  "arkhai-kit-identity>=0.6.0",
 ]
 
 [build-system]

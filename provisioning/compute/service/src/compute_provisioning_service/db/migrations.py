@@ -5,7 +5,8 @@ holds, each fixed DDL reproducing what the marketplace v0.3.0 release built on
 a fresh database, composed in foreign-key order: the resource pools every
 pool-scoped table names, the relays, VM's pool configuration, the hosts, the
 jobs, this service's own tables, the fulfillment aggregate, and the site
-ledger. Every migration merged after that release follows, in order. A
+ledger. Every migration merged after that release follows, in order, the
+admission core's replay table among them. A
 database recording every ID the v0.3.0 chain recorded is adopted at the
 baseline; any other database the chain did not build is refused.
 
@@ -32,6 +33,7 @@ from compute_provisioning.relays.migrations import BASELINE as RELAYS_BASELINE
 from compute_provisioning_ansible.connection import SSH_CONNECTION_KIND, SshConnectionCodec
 from market_fulfillment.migrations import BASELINE as FULFILLMENT_BASELINE
 from market_resource_pools.migrations import BASELINE as POOLS_BASELINE
+from market_authenticated_requests.sqlalchemy_support import SQLALCHEMY_REPLAY_TABLE_MIGRATION
 from market_schema_migrations import Chain, Migration
 from market_site.migrations import BASELINE as SITE_BASELINE
 from market_site.migrations import MIGRATIONS as SITE_MIGRATIONS
@@ -240,6 +242,75 @@ def _rewrite_ssh_connections_to_version_3(connection: Connection) -> None:
         logger.info("Marked %d SSH hosts for host-key adoption", len(host_ids))
 
 
+def _drop_provisioning_replay_reservations(connection: Connection) -> None:
+    """Drop the replay table version 2 requests were reserved in.
+
+    The admission core's replay table holds the service's reservations, and a
+    request signed under the profile those rows reserved is refused as an
+    unsupported protocol, so they protect nothing; replay rows are not
+    evidence. SQLite keeps a dropped table's pages, so the migration frees
+    space and the run compacts the file after the chain.
+    """
+    connection.exec_driver_sql("DROP TABLE provisioning_replay_reservations")
+
+
+def _add_capacity_release_request_origin(connection: Connection) -> None:
+    """Record each pending capacity-released notification's request origin.
+
+    A notification is resent under one request identity until the storefront
+    acknowledges it, and its signed origin is part of that identity's request,
+    so the origin is stored when the notification is first queued. A row queued
+    before the column existed takes the instant it was queued.
+    """
+    connection.exec_driver_sql(
+        "ALTER TABLE capacity_release_callback_outbox "
+        "ADD COLUMN request_origin INTEGER NOT NULL DEFAULT 0"
+    )
+    if connection.dialect.name == "sqlite":
+        queued_at = "CAST(strftime('%s', created_at) AS INTEGER)"
+    else:
+        queued_at = "CAST(EXTRACT(EPOCH FROM created_at) AS INTEGER)"
+    connection.exec_driver_sql(
+        f"UPDATE capacity_release_callback_outbox SET request_origin = {queued_at}"
+    )
+
+
+def _add_rotation_answers(connection: Connection) -> None:
+    """Keep each applied principal rotation's answer in its audit row.
+
+    A repeat of an applied rotation is answered as it was applied, from its
+    audit. A rotation audited before the answer was kept takes it from the
+    trusted principals the rotation wrote: the replacement's generation and the
+    current principal's end of overlap, which a later rotation of the same role
+    may since have moved.
+    """
+    connection.exec_driver_sql(
+        "ALTER TABLE provisioning_identity_rotation_audit "
+        "ADD COLUMN generation INTEGER NOT NULL DEFAULT 0"
+    )
+    connection.exec_driver_sql(
+        "ALTER TABLE provisioning_identity_rotation_audit "
+        "ADD COLUMN current_valid_until DATETIME NOT NULL DEFAULT '1970-01-01 00:00:00'"
+    )
+    connection.exec_driver_sql(
+        """
+        UPDATE provisioning_identity_rotation_audit SET
+            generation = COALESCE((
+                SELECT principal.generation FROM provisioning_trusted_principals AS principal
+                WHERE principal.role = provisioning_identity_rotation_audit.role
+                AND principal.principal_scheme = provisioning_identity_rotation_audit.replacement_scheme
+                AND principal.principal_identifier = provisioning_identity_rotation_audit.replacement_identifier
+            ), 0),
+            current_valid_until = COALESCE((
+                SELECT principal.valid_until FROM provisioning_trusted_principals AS principal
+                WHERE principal.role = provisioning_identity_rotation_audit.role
+                AND principal.principal_scheme = provisioning_identity_rotation_audit.current_scheme
+                AND principal.principal_identifier = provisioning_identity_rotation_audit.current_identifier
+            ), applied_at)
+        """
+    )
+
+
 SERVICE_BASELINE: Migration[Connection] = Migration(
     "v0_3_0_baseline_compute_provisioning_service", _create_service_baseline
 )
@@ -251,6 +322,20 @@ SSH_CONNECTIONS_VERSION_2: Migration[Connection] = Migration(
 
 SSH_CONNECTIONS_VERSION_3: Migration[Connection] = Migration(
     "20261119_001_ssh_connections_version_3", _rewrite_ssh_connections_to_version_3
+)
+
+DROP_PROVISIONING_REPLAY_RESERVATIONS: Migration[Connection] = Migration(
+    "20261129_001_drop_provisioning_replay_reservations",
+    _drop_provisioning_replay_reservations,
+    frees_space=True,
+)
+
+CAPACITY_RELEASE_REQUEST_ORIGIN: Migration[Connection] = Migration(
+    "20261129_002_capacity_release_request_origin", _add_capacity_release_request_origin
+)
+
+ROTATION_ANSWERS: Migration[Connection] = Migration(
+    "20261129_003_rotation_answers", _add_rotation_answers
 )
 
 FLOOR_IDS: tuple[str, ...] = (
@@ -318,6 +403,10 @@ CHAIN: Chain[Connection] = Chain(
         SSH_CONNECTIONS_VERSION_2,
         *JOBS_MIGRATIONS,
         SSH_CONNECTIONS_VERSION_3,
+        SQLALCHEMY_REPLAY_TABLE_MIGRATION,
+        DROP_PROVISIONING_REPLAY_RESERVATIONS,
+        CAPACITY_RELEASE_REQUEST_ORIGIN,
+        ROTATION_ANSWERS,
     ),
     floor_ids=FLOOR_IDS,
 )

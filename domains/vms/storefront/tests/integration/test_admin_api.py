@@ -552,7 +552,8 @@ async def _ledger_hold(capacity, *, gpu_count: int = 2) -> str:
             "resource_id": "pool-h200-1",
             "gpu_count": gpu_count,
         },
-        deal_ref={"listing_id": "listing-2x", "escrow_uid": "escrow-2x"},
+        placement_key=f"neg-{gpu_count}:hold",
+        deal_ref={"listing_id": "listing-2x", "escrow_uid": f"escrow-{gpu_count}x"},
     )
     assert reserved is not None
     return str(reserved["capacity_reservation_id"])
@@ -571,8 +572,9 @@ class TestFulfillmentEvents:
     async def test_admin_reserve_capacity_closes_oversized_listings(self, client):
         c, db = client
         await _seed_dynamic_listing_pool_rows(db)
+        fake = _fake_pool_site()
 
-        async with site_capacity(_fake_pool_site(), project_pool_modes=True):
+        async with site_capacity(fake, project_pool_modes=True):
             response = await c.admin_reserve_capacity(
                 required_attributes={
                     "resource_id": "pool-h200-1",
@@ -580,9 +582,14 @@ class TestFulfillmentEvents:
                 },
                 listing_id="listing-2x",
                 escrow_uid="manual-escrow-2x",
+                request_id="admin-reserve-1",
             )
 
         assert response.capacity_reservation_id
+        # The hold is placed under the administrator request's own identity.
+        assert fake.placements == {
+            "admin:admin-reserve-1": response.capacity_reservation_id
+        }
         # Pool membership, not physical identity: the capacity boundary
         # strips `resource_id` from every reservation response, so the
         # storefront reports the pool its own durable listing binding

@@ -443,6 +443,7 @@ class ArkhaiPaymentsSellerStage:
             async def reserve() -> Any:
                 return await capacity.reserve(
                     binding,
+                    placement_key=f"{acceptance.negotiation_id}:hold",
                     claim=claim,
                     deal_ref={
                         "listing_id": acceptance.listing_id,

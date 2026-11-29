@@ -27,16 +27,14 @@ from apicredits_middleware.signing import AuthoritySigning, build_trusted_author
 from apicredits_sample_app.app import configured_app, create_app
 from lane_double_controls import ControlClient, ControlError, TimeView
 from market_identity import (
-    AuthenticatedRequest,
     Ed25519Signer,
-    Identity,
-    ResponseEnvelope,
-    SignatureProof,
+    RequestBinding,
     TrustedIdentitySet,
     VerificationCode,
-    canonical_body_hash,
-    sign_response,
-    verify_request,
+    VerifiedRequest,
+    sign_market_response,
+    stated_request_binding,
+    verify_market_request,
 )
 
 T = 1_794_821_400
@@ -67,53 +65,57 @@ class StandInAuthority:
     def handle(self, request: httpx.Request) -> httpx.Response:
         key_id, action = request.url.path.removeprefix("/api/v1/keys/").split("/")
         operation = _OPERATIONS[action]
-        body = json.loads(request.content)
-        headers = request.headers
-        verdict = verify_request(
-            AuthenticatedRequest(
-                role=headers["X-Market-Role"],
-                principal=Identity(scheme=headers["X-Market-Identity-Scheme"],
-                                   identifier=headers["X-Market-Identity-Identifier"]),
-                method=request.method, operation=operation, resource=key_id,
-                request_id=headers["X-Market-Request-ID"],
-                timestamp=int(headers["X-Market-Timestamp"]),
-                body_hash=canonical_body_hash(body),
-                proof=SignatureProof(scheme=headers["X-Market-Identity-Scheme"],
-                                     value=headers["X-Market-Signature"])),
-            body=body, now=self.time.now(), max_skew=300, expected_role="service",
-            expected_method=request.method, expected_operation=operation,
-            expected_resource=key_id,
-            expected_principals=TrustedIdentitySet(identities=(GATED_APP.identity,)))
-        self.verdicts.append((action, verdict.code))
-        if verdict.code != VerificationCode.VERIFIED:
-            return self._signed(request, operation, key_id, 401,
-                                {"error": "unauthenticated"})
+        content = request.read()
+        query = request.url.query.decode("ascii")
+        verification = verify_market_request(
+            method=request.method, headers=request.headers, body=content,
+            query=f"?{query}" if query else "")
+        verified = verification.request
+        verdict = (verification.code if verified is None
+                   else self._admission(verified, operation, key_id))
+        self.verdicts.append((action, verdict))
+        binding = (stated_request_binding(method=request.method, headers=request.headers)
+                   if verified is None else verified.binding)
+        if verdict != VerificationCode.VERIFIED:
+            return self._signed(binding, 401, {"error": "unauthenticated"})
         if key_id != KEY_ID:
-            return self._signed(request, operation, key_id, 404, {"error": "key_not_found"})
+            return self._signed(binding, 404, {"error": "key_not_found"})
         if action == "verify":
-            return self._signed(request, operation, key_id, 200,
+            return self._signed(binding, 200,
                                 {"valid": True, "status": "active", "balance": self.balance})
-        self.balance -= body["amount"]
-        return self._signed(request, operation, key_id, 200,
-                            {"ok": True, "consumed": body["amount"], "balance": self.balance})
+        amount = json.loads(content)["amount"]
+        self.balance -= amount
+        return self._signed(binding, 200,
+                            {"ok": True, "consumed": amount, "balance": self.balance})
 
-    def _signed(self, request: httpx.Request, operation: str, resource: str, status: int,
+    def _admission(self, verified: VerifiedRequest, operation: str,
+                   key_id: str) -> VerificationCode:
+        """What the service's admission makes of a request whose signature verified:
+        the route it binds, its audience, its freshness at the stand-in's own
+        instant, and the gated app's role and principal."""
+        if (verified.operation, verified.resource) != (operation, key_id):
+            return VerificationCode.CONTEXT_MISMATCH
+        if not verified.addressed_to(AUTHORITY.identity):
+            return VerificationCode.CONTEXT_MISMATCH
+        if not verified.fresh(now=self.time.now(), max_skew=300):
+            return VerificationCode.TIMESTAMP_SKEW
+        trusted = TrustedIdentitySet(identities=(GATED_APP.identity,))
+        if verified.role != "service" or not trusted.allows(verified.principal):
+            return VerificationCode.WRONG_PRINCIPAL
+        return VerificationCode.VERIFIED
+
+    def _signed(self, binding: RequestBinding | None, status: int,
                 body: dict[str, Any]) -> httpx.Response:
+        """The answer, signed at the stand-in's instant over the request it
+        answers, or unsigned for a request stating no request identity."""
         self.answered.append(status)
-        signed = sign_response(signer=AUTHORITY, envelope=ResponseEnvelope(
-            role="service", principal=AUTHORITY.identity, method=request.method,
-            operation=operation, resource=resource,
-            request_id=request.headers["X-Market-Request-ID"], timestamp=self.time.now(),
-            status=status, body_hash=canonical_body_hash(body)))
-        return httpx.Response(status, json=body, headers={
-            "X-Market-Signature-Version": signed.protocol,
-            "X-Market-Identity-Scheme": signed.principal.scheme.value,
-            "X-Market-Identity-Identifier": signed.principal.identifier,
-            "X-Market-Role": signed.role,
-            "X-Market-Request-ID": signed.request_id,
-            "X-Market-Timestamp": str(signed.timestamp),
-            "X-Market-Signature": signed.proof.value,
-        })
+        content = json.dumps(body).encode()
+        headers = {"Content-Type": "application/json"}
+        if binding is not None:
+            headers.update(sign_market_response(
+                signer=AUTHORITY, status=status, body=content, request=binding,
+                created=self.time.now()).headers)
+        return httpx.Response(status, content=content, headers=headers)
 
 
 class Served:

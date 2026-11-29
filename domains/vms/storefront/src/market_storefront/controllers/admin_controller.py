@@ -849,6 +849,7 @@ class AdminController:
     async def reserve_capacity(
         self,
         body: ReserveCapacityRequest,
+        request: Request,
     ) -> ReserveCapacityResponse:
         """Force-reserve compute capacity using the reservation model.
 
@@ -861,7 +862,7 @@ class AdminController:
             capacity_binding_for_listing,
         )
 
-        async def reserve(listing_id, claim, deal_ref):
+        async def reserve(listing_id, claim, deal_ref, placement_key):
             open_listing_ids = await self._open_bound_vm_listing_ids()
             try:
                 binding = await capacity_binding_for_listing(self._db, listing_id)
@@ -870,7 +871,10 @@ class AdminController:
             claim = {**claim, "offering_mode": binding.offering_mode}
             try:
                 reserved = await self._runtime().reserve(
-                    binding, claim=claim, deal_ref=deal_ref
+                    binding,
+                    placement_key=placement_key,
+                    claim=claim,
+                    deal_ref=deal_ref,
                 )
             except CapacityNotAdmittedError:
                 raise
@@ -937,10 +941,13 @@ class AdminController:
                 "closed_listing_ids": closed_listing_ids,
             }
 
+        # The hold is this administrator request's own placement, so a repeat
+        # of the request is answered with the hold it made.
+        placement_key = f"admin:{self._operator(request).request_id}"
         try:
             result = await CapacityAdminRouteService(
                 reserve=reserve, released=self._record_capacity_released
-            ).reserve(body.model_dump(mode="python"))
+            ).reserve(body.model_dump(mode="python"), placement_key=placement_key)
         except CapacityAdminRouteError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
         return ReserveCapacityResponse(**result)

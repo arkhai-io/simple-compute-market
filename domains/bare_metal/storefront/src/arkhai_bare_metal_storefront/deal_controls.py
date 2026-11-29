@@ -260,7 +260,10 @@ def capacity_admin_routes(
     """Reserve a listing administratively and record a site's release."""
 
     async def reserve(
-        listing_id: str, required: Mapping[str, Any], deal_ref: Mapping[str, Any]
+        listing_id: str,
+        required: Mapping[str, Any],
+        deal_ref: Mapping[str, Any],
+        placement_key: str,
     ) -> Mapping[str, Any] | None:
         context = await _listing_context(runtime, listing_id)
         if runtime.capacity_client is None:
@@ -286,7 +289,7 @@ def capacity_admin_routes(
         ):
             return None
         return await CapacityEffects(runtime.capacity_client).reserve(
-            binding, claim=claim, deal_ref=dict(deal_ref)
+            binding, placement_key=placement_key, claim=claim, deal_ref=dict(deal_ref)
         )
 
     async def released(event: Mapping[str, Any]) -> dict[str, Any]:

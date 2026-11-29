@@ -35,31 +35,20 @@ from compute_provisioning_client import (
     ComputeProvisioningAuthenticationError,
     ComputeProvisioningClient,
 )
-from compute_provisioning_contracts import (
-    IDENTITY_IDENTIFIER_HEADER,
-    IDENTITY_SCHEME_HEADER,
-    PROVISIONING_ROUTE_TABLE,
-    LeaseState,
-    REQUEST_ID_HEADER,
-    ROLE_HEADER,
-    SIGNATURE_HEADER,
-    SIGNATURE_VERSION_HEADER,
-    TIMESTAMP_HEADER,
-    canonical_provisioning_request_body,
-)
+from compute_provisioning_contracts import PROVISIONING_ROUTE_TABLE, LeaseState
 from core_storefront.identity_authority import SERVICE_PEER_AUTHORITY
 from core_storefront.service_peers import ServicePeerTrust
 from fastapi import FastAPI
 from market_capacity_publication import SiteProjectionState
+import injected_time
 from market_identity import (
-    EMPTY_BODY,
     Ed25519Signer,
-    ResponseEnvelope,
+    RequestBinding,
     RotationIntent,
     TrustedIdentitySet,
-    canonical_body_hash,
-    sign_response,
+    sign_market_response,
     sign_rotation,
+    verify_market_request,
 )
 from market_site_client import SiteCapacityClient
 from storefront_client.client import StorefrontClient, StorefrontClientError
@@ -103,7 +92,13 @@ def _pins(signer: Ed25519Signer) -> TrustedIdentitySet:
 class _FulfillmentSurface:
     """One site's compute-provisioning routes, answering a fulfillment status
     read and a lease termination signed as whichever principal its fake site
-    currently signs with, and recording each termination it receives."""
+    currently signs with, and recording each termination it admits.
+
+    Each request is verified under ``kit/identity``'s version 3 profile and
+    bound to its route's operation and resource; one that does not verify, or
+    is not addressed to the site's current principal, is refused, signed, as
+    the provisioning service's admission core refuses it.
+    """
 
     def __init__(self, site: FakeSite) -> None:
         self.site = site
@@ -114,7 +109,29 @@ class _FulfillmentSurface:
 
     def _handle(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
-        sent = json.loads(request.content) if request.content else EMPTY_BODY
+        sent = json.loads(request.content) if request.content else None
+        signer = self.site.signer
+        contract, resource = PROVISIONING_ROUTE_TABLE.resolve(request.method, path, sent)
+        binding = RequestBinding(
+            method=request.method,
+            operation=contract.operation,
+            resource=resource,
+            request_id=request.headers["Market-Request-ID"],
+        )
+        raw_query = request.url.query.decode("ascii")
+        verification = verify_market_request(
+            method=request.method,
+            headers=request.headers,
+            body=request.content,
+            query="?" + raw_query if raw_query else "",
+        )
+        verified = verification.request
+        if verified is None:
+            return _signed(signer, binding, 401, {"detail": verification.code.value})
+        if (verified.operation, verified.resource) != (contract.operation, resource):
+            return _signed(signer, binding, 400, {"code": "operation_mismatch"})
+        if not verified.addressed_to(signer.identity):
+            return _signed(signer, binding, 421, {"code": "audience_mismatch"})
         if path.endswith("/terminate"):
             reservation = path.split("/")[-2]
             self.terminations.append((reservation, sent.get("reason")))
@@ -132,40 +149,26 @@ class _FulfillmentSurface:
                 "capacity_reservation_id": "reservation-1",
                 "state": "active",
             }
-        contract, resource = PROVISIONING_ROUTE_TABLE.resolve(
-            request.method,
-            path,
-            canonical_provisioning_request_body(request.method, path, sent, query={}),
-        )
-        signer = self.site.signer
-        signed = sign_response(
-            signer=signer,
-            envelope=ResponseEnvelope(
-                role="service",
-                principal=signer.identity,
-                method=request.method,
-                operation=contract.operation,
-                resource=resource,
-                request_id=request.headers[REQUEST_ID_HEADER],
-                timestamp=int(time.time()),
-                status=200,
-                body_hash=canonical_body_hash(body),
-            ),
-        )
-        return httpx.Response(
-            200,
-            content=json.dumps(body).encode(),
-            headers={
-                "content-type": "application/json",
-                SIGNATURE_VERSION_HEADER: signed.protocol,
-                IDENTITY_SCHEME_HEADER: signed.principal.scheme.value,
-                IDENTITY_IDENTIFIER_HEADER: signed.principal.identifier,
-                ROLE_HEADER: signed.role,
-                REQUEST_ID_HEADER: signed.request_id,
-                TIMESTAMP_HEADER: str(signed.timestamp),
-                SIGNATURE_HEADER: signed.proof.value,
-            },
-        )
+        return _signed(signer, binding, 200, body)
+
+
+def _signed(
+    signer: Ed25519Signer, binding: RequestBinding, status: int, payload: dict[str, Any]
+) -> httpx.Response:
+    """A JSON answer signed as ``signer`` over the request ``binding`` names."""
+    content = json.dumps(payload).encode()
+    signature = sign_market_response(
+        signer=signer,
+        status=status,
+        body=content,
+        request=binding,
+        created=injected_time.now(),
+    )
+    return httpx.Response(
+        status,
+        content=content,
+        headers={"content-type": "application/json", **signature.headers},
+    )
 
 
 @dataclass
@@ -201,6 +204,8 @@ async def world(tmp_path) -> AsyncIterator[World]:
     }
     sites["home"].signer = _HOME
     sites["away"].signer = _AWAY
+    for site in sites.values():
+        site.trusted_callers = _pins(_STOREFRONT)
     sites["home"].add_resource("home-gpu", 4, attributes={"offering_mode": "vm"})
     surfaces = {name: _FulfillmentSurface(site) for name, site in sites.items()}
     trust = ServicePeerTrust(
@@ -338,6 +343,7 @@ async def _callback_accepted(world: World, signer: Ed25519Signer, reservation: s
 async def _reservation(world: World) -> str:
     world.sites["home"].signer = _HOME_NEXT
     reserved = await world.runtime.site_client("home").reserve(
+        placement_key="neg-1:hold",
         claim={"offering_mode": "vm", "resource_id": "home-gpu", "gpu_count": 1},
         deal_ref={"escrow_uid": "escrow-1"},
     )

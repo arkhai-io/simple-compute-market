@@ -72,6 +72,7 @@ def _reserved(ledger):
         pool_id="pool-a",
     )
     reservation = ledger.reserve(
+        placement_key="placement-1",
         claim={"offering_mode": "vm", "gpu_count": 1},
         deal_ref={"escrow_uid": "0xabc"},
     )

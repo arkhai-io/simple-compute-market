@@ -8,11 +8,13 @@ import re
 from typing import Any
 
 import httpx
+import injected_time
 import pytest
-from fastapi import Depends, FastAPI
-from market_identity import Ed25519Signer, ExactRetry, TrustedIdentitySet
+from fastapi import APIRouter, Depends, FastAPI
+from market_identity import Ed25519Signer, ExactRetry, TrustedIdentitySet, build_public_request, verify_market_response
 
 from market_authenticated_requests import (
+    DEFAULT_MAX_SKEW_SECONDS,
     AdmissionCore,
     AuthenticatedApplication,
     PublicAdmission,
@@ -218,3 +220,76 @@ def test_a_public_route_admitting_through_a_core_it_is_not_wrapped_in_refuses_to
 
     with pytest.raises(RuntimeError, match="public route toy.descriptor.read .* not installed"):
         asyncio.run(call())
+
+
+def included_app(core: AdmissionCore) -> FastAPI:
+    """An application whose routes are a router included under a prefix, which
+    the framework this kit's lock resolves includes lazily, as one route with no
+    path."""
+
+    router = APIRouter()
+    admission = RouteAdmission(core, operation="item_set", roles={"seller"}, exact_retry=ExactRetry.RECORDED)
+
+    @router.post("/items/{item}/set")
+    async def item_set(item: str, admitted: object = Depends(admission)) -> None: ...
+
+    @router.get("/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    return app
+
+
+def test_the_inventory_reads_the_routes_of_an_included_router_by_their_whole_path() -> None:
+    app = included_app(core())
+    router = APIRouter()
+
+    @router.post("/forgotten")
+    async def forgotten() -> None: ...
+
+    app.include_router(router, prefix="/api")
+
+    assert undeclared_routes(app, routes=None, unauthenticated=Unauthenticated.of("/api/health")) == [
+        "POST /api/forgotten"
+    ]
+
+
+def test_a_middleware_form_table_binds_the_routes_of_an_included_router() -> None:
+    router = APIRouter()
+
+    @router.post("/items/{item}/set")
+    async def item_set() -> None: ...
+
+    app = FastAPI()
+    app.include_router(router)
+
+    install(app, core(), routes=OneRouteTable())
+
+
+def test_the_wrapper_answers_another_method_on_an_included_route_naming_its_methods() -> None:
+    authority = core()
+    wrapped = install(included_app(authority), authority, unauthenticated=Unauthenticated.of("/api/health"))
+    public = build_public_request(method="GET", operation="item_set")
+
+    async def call() -> tuple[httpx.Response, httpx.Response]:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=wrapped), base_url="http://authority.test") as client:
+            return (
+                await client.get("/api/items/a/set", headers=public.headers),
+                await client.get("/api/health"),
+            )
+
+    refused, health = asyncio.run(call())
+
+    assert (refused.status_code, refused.headers["allow"]) == (405, "POST")
+    assert verify_market_response(
+        status=refused.status_code,
+        headers=refused.headers,
+        body=refused.content,
+        request=public.binding,
+        expected_principals=TrustedIdentitySet(identities=(SIGNER.identity,)),
+        now=injected_time.now(),
+        max_skew=DEFAULT_MAX_SKEW_SECONDS,
+    ).verified
+    assert (health.status_code, health.json()) == (200, {"status": "ok"})

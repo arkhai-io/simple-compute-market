@@ -177,7 +177,7 @@ def test_a_problem_code_the_reader_does_not_know_still_parses() -> None:
     ],
 )
 def test_each_definitions_route_resolves_to_its_own_contract(method, path, operation) -> None:
-    assert resolve_provisioning_route(method, path, {}) == (operation, "")
+    assert resolve_provisioning_route(method, path, {}) == (operation, None)
     contract, _ = PROVISIONING_ROUTE_TABLE.resolve(method, path, {})
     assert contract.allowed_roles == ("admin",)
     assert operation in ADMIN_PROVISIONING_OPERATIONS

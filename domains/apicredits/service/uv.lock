@@ -138,7 +138,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-apicredits-domain"
-version = "0.10.1"
+version = "0.11.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -152,19 +152,19 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_apicredits_domain-0.10.1-py3-none-any.whl" },
+    { path = "arkhai_apicredits_domain-0.11.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-apicredits-middleware"
-version = "0.1.2"
+version = "0.2.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
     { name = "httpx" },
 ]
 wheels = [
-    { path = "arkhai_apicredits_middleware-0.1.2-py3-none-any.whl" },
+    { path = "arkhai_apicredits_middleware-0.2.0-py3-none-any.whl" },
 ]
 
 [package.optional-dependencies]
@@ -174,15 +174,17 @@ signed = [
 
 [[package]]
 name = "arkhai-apicredits-service"
-version = "0.8.1"
+version = "0.9.0"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-injected-time" },
+    { name = "arkhai-kit-authenticated-requests", extra = ["sqlalchemy"] },
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-resource-pools" },
     { name = "arkhai-kit-resource-pools-contracts" },
     { name = "arkhai-kit-schema-migrations", extra = ["sqlalchemy"] },
     { name = "arkhai-kit-site" },
+    { name = "arkhai-request-replay" },
     { name = "dynaconf" },
     { name = "fastapi" },
     { name = "pydantic" },
@@ -203,11 +205,13 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
+    { name = "arkhai-kit-authenticated-requests", extras = ["sqlalchemy"], specifier = ">=0.1.0" },
     { name = "arkhai-kit-identity", specifier = "==0.6.0" },
     { name = "arkhai-kit-resource-pools", specifier = ">=0.10.0" },
     { name = "arkhai-kit-resource-pools-contracts", specifier = ">=0.2.0" },
     { name = "arkhai-kit-schema-migrations", extras = ["sqlalchemy"], specifier = ">=0.1.0" },
-    { name = "arkhai-kit-site", specifier = ">=0.14.0" },
+    { name = "arkhai-kit-site", specifier = ">=0.15.0" },
+    { name = "arkhai-request-replay", specifier = ">=0.1.0" },
     { name = "dynaconf", specifier = ">=3.0.0" },
     { name = "fastapi", specifier = ">=0.115.0" },
     { name = "pydantic", specifier = ">=2.7" },
@@ -217,9 +221,9 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "arkhai-apicredits-domain", specifier = ">=0.10.0" },
-    { name = "arkhai-apicredits-middleware", extras = ["signed"] },
-    { name = "arkhai-kit-site-client" },
+    { name = "arkhai-apicredits-domain", specifier = ">=0.11.0" },
+    { name = "arkhai-apicredits-middleware", extras = ["signed"], specifier = ">=0.2.0" },
+    { name = "arkhai-kit-site-client", specifier = ">=0.14.0" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "pytest", specifier = ">=8.3.4,<9.0.0" },
     { name = "pytest-asyncio", specifier = ">=0.23.8,<1.0.0" },
@@ -280,6 +284,30 @@ dependencies = [
 ]
 wheels = [
     { path = "arkhai_kit_arkhai_payments-0.9.1-py3-none-any.whl" },
+]
+
+[[package]]
+name = "arkhai-kit-authenticated-requests"
+version = "0.1.0"
+source = { registry = "../../../.dist" }
+dependencies = [
+    { name = "arkhai-injected-time" },
+    { name = "arkhai-kit-identity" },
+    { name = "arkhai-kit-schema-migrations" },
+    { name = "arkhai-request-replay" },
+    { name = "fastapi" },
+    { name = "pydantic" },
+    { name = "starlette" },
+]
+wheels = [
+    { path = "arkhai_kit_authenticated_requests-0.1.0-py3-none-any.whl" },
+]
+
+[package.optional-dependencies]
+sqlalchemy = [
+    { name = "arkhai-kit-schema-migrations", extra = ["sqlalchemy"] },
+    { name = "arkhai-request-replay", extra = ["sqlalchemy"] },
+    { name = "sqlalchemy" },
 ]
 
 [[package]]
@@ -393,7 +421,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-resource-pools-contracts"
-version = "0.4.0"
+version = "0.5.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-kit-capability-admissibility" },
@@ -401,7 +429,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_resource_pools_contracts-0.4.0-py3-none-any.whl" },
+    { path = "arkhai_kit_resource_pools_contracts-0.5.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -435,10 +463,11 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-site"
-version = "0.14.1"
+version = "0.15.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
+    { name = "arkhai-kit-authenticated-requests" },
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-resource-pools" },
     { name = "arkhai-kit-resource-pools-contracts" },
@@ -449,12 +478,12 @@ dependencies = [
     { name = "sqlalchemy" },
 ]
 wheels = [
-    { path = "arkhai_kit_site-0.14.1-py3-none-any.whl" },
+    { path = "arkhai_kit_site-0.15.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-site-client"
-version = "0.13.2"
+version = "0.14.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -464,7 +493,20 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_site_client-0.13.2-py3-none-any.whl" },
+    { path = "arkhai_kit_site_client-0.14.0-py3-none-any.whl" },
+]
+
+[[package]]
+name = "arkhai-request-replay"
+version = "0.1.0"
+source = { registry = "../../../.dist" }
+wheels = [
+    { path = "arkhai_request_replay-0.1.0-py3-none-any.whl" },
+]
+
+[package.optional-dependencies]
+sqlalchemy = [
+    { name = "sqlalchemy" },
 ]
 
 [[package]]

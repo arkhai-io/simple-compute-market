@@ -47,7 +47,11 @@ def test_public_reservation_hides_private_accounting_identity():
     client = _client()
     response = client.post(
         "/api/v1/capacity/reservations",
-        json={"claim": {"units": 1, "offering_mode": "vm"}, "deal_ref": {}},
+        json={
+            "placement_key": "neg-1:settlement",
+            "claim": {"units": 1, "offering_mode": "vm"},
+            "deal_ref": {},
+        },
     )
     assert response.status_code == 200
     reservation = response.json()["reservation"]
@@ -123,7 +127,11 @@ def test_public_reservation_rejects_invalid_unit_claims(value):
     client = _client()
     response = client.post(
         "/api/v1/capacity/reservations",
-        json={"claim": {"units": value}, "deal_ref": {}},
+        json={
+            "placement_key": "neg-1:settlement",
+            "claim": {"units": value},
+            "deal_ref": {},
+        },
     )
     assert response.status_code == 422
 

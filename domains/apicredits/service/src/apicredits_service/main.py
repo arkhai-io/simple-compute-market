@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 import apicredits_service.container as _container_module
+from apicredits_service.admission import credits_core
 from apicredits_service.config import settings
 from apicredits_service.controllers.keys_controller import make_keys_router
 from apicredits_service.controllers.system_controller import (
@@ -17,22 +18,12 @@ from apicredits_service.controllers.system_controller import (
     make_time_router,
 )
 from apicredits_service.db.database import load_pool_directory
-from apicredits_service.identity import (
-    expected_principals,
-    require_signer,
-    signed_authentication_enabled,
-)
-from market_site.auth import (
-    CAPACITY_ROUTE_CONTRACTS,
-    EXCLUDED_PATHS,
-    SiteAuthMiddleware,
-)
+from apicredits_service.identity import signed_authentication_enabled
+from market_authenticated_requests import Unauthenticated, install
+from market_site.auth import CAPACITY_ROUTE_CONTRACTS, HEALTH_PATH, SiteRouteTable
 from market_site.router import make_capacity_router
 from apicredits_service.middleware.auth import AdminKeyAuthMiddleware
-from apicredits_service.middleware.route_contracts import (
-    CREDITS_ROUTE_CONTRACTS,
-    CREDITS_TIME_OPERATION,
-)
+from apicredits_service.middleware.route_contracts import CREDITS_ROUTE_CONTRACTS
 
 
 logging.basicConfig(
@@ -71,11 +62,17 @@ async def lifespan(_: FastAPI):
     announce_time_source(injected_time.installed())
     _container_module.init()
     logger.info("Database initialised")
-    yield
+    if signed_authentication_enabled():
+        async with credits_core.sweeping():
+            yield
+    else:
+        yield
     logger.info("Shutdown complete")
 
 
-app = FastAPI(
+# The FastAPI application; with signed authentication enabled, the admission core
+# wraps it as ``app`` below, once every route is mounted.
+api = FastAPI(
     title="API-Credits Service",
     version="0.1.0",
     description=(
@@ -83,8 +80,10 @@ app = FastAPI(
         "token-gated services sold on the marketplace, plus this site's "
         "quota ledger.\n\n"
         "## Authentication\n\n"
-        "Every non-health request carries a marketplace signature, and "
-        "every response is signed in return -- refusals included. Callers "
+        "Every request but health, the version probe and the OpenAPI pages "
+        "carries a marketplace signature under the version 3 request "
+        "profile, and every answer naming a request is signed in return -- "
+        "refusals included. Callers "
         "are authorised by role: `seller` for the storefront selling these "
         "credits, `service` for the gated application spending them, and "
         "`admin` for manual operation.\n\n"
@@ -92,7 +91,8 @@ app = FastAPI(
         "`X-Admin-Key` shared-secret gate.\n\n"
         "Callers are the seller's storefront (issuance, guard lookups, "
         "capacity) and the gated service's middlewares (consume/verify). "
-        "`/health`, `/docs`, and `/redoc` bypass authentication."
+        "`/health`, `/api/v1/system/health`, `/api/v1/system/version` and the "
+        "OpenAPI pages bypass authentication."
     ),
     openapi_tags=[
         {
@@ -114,32 +114,16 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Paths served without a signature: liveness and documentation only.
-# `/docs/oauth2-redirect` is loaded by the docs page itself, and the versioned
-# health/version pair exists so an orchestrator can probe this service without
-# holding a marketplace credential.
-_UNSIGNED_PATHS = EXCLUDED_PATHS | {
-    "/docs/oauth2-redirect",
+# Paths served without a signature: liveness, and the versioned health and
+# version pair, which exist so an orchestrator can probe this service without
+# holding a marketplace credential. The core marks the OpenAPI pages itself.
+UNAUTHENTICATED = Unauthenticated.of(
+    HEALTH_PATH,
     "/api/v1/system/health",
     "/api/v1/system/version",
-}
+)
 
-# Middleware (outermost applied last)
-if signed_authentication_enabled():
-    # Both route tables under one middleware. `kit/site` owns the capacity
-    # contracts because it defines those paths; this service owns its own.
-    # Anything mounted without a contract is refused rather than waved
-    # through, so adding a route without one fails loudly.
-    app.add_middleware(
-        SiteAuthMiddleware,
-        signer_provider=require_signer,
-        expected_principals=expected_principals,
-        contracts=CREDITS_ROUTE_CONTRACTS + CAPACITY_ROUTE_CONTRACTS,
-        max_timestamp_skew=int(settings.get("max_timestamp_skew", 300)),
-        excluded_paths=_UNSIGNED_PATHS,
-        time_setting_operation=CREDITS_TIME_OPERATION,
-    )
-else:
+if not signed_authentication_enabled():
     # No identity provisioned. Keeping the shared-secret gate is the honest
     # fallback: the alternative is an open service, and half-enabling signed
     # authentication would verify callers and then answer them unsigned --
@@ -149,11 +133,11 @@ else:
         "falling back to the X-Admin-Key gate. Marketplace-signed callers "
         "will be refused."
     )
-    app.add_middleware(
+    api.add_middleware(
         AdminKeyAuthMiddleware,
         admin_key=str(settings.storefront_admin_key or ""),
     )
-app.add_middleware(
+api.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_credentials=True,
@@ -171,13 +155,13 @@ app.add_middleware(
 #   /api/v1/keys/*                   <- consume/verify, admin, guard lookup
 #   /api/v1/capacity/*               <- site quota ledger (market_site)
 # ---------------------------------------------------------------------------
-app.include_router(make_health_router())                                       # /health
-app.include_router(make_system_router(), prefix="/api/v1")                     # /api/v1/system/*
-app.include_router(                                                            # /api/v1/issuance, /api/v1/keys/*
+api.include_router(make_health_router())                                       # /health
+api.include_router(make_system_router(), prefix="/api/v1")                     # /api/v1/system/*
+api.include_router(                                                            # /api/v1/issuance, /api/v1/keys/*
     make_keys_router(lambda: _container_module.resolved_keys_service),
     prefix="/api/v1",
 )
-app.include_router(                                                            # /api/v1/capacity/*
+api.include_router(                                                            # /api/v1/capacity/*
     make_capacity_router(
         lambda: _container_module.resolved_capacity_ledger_service,
         # The resource-pool projection carries each pool's declarations, which
@@ -192,7 +176,22 @@ app.include_router(                                                            #
 # injected: a wall-time service serves no such route, and its time is changed
 # only by reconfiguring and restarting it.
 if injected_time.TimeRouteService(injected_time.installed()).settable:
-    app.include_router(make_time_router())                                     # /api/v1/system/time
+    api.include_router(make_time_router())                                     # /api/v1/system/time
+
+
+# Both route tables under the admission core: `kit/site` owns the capacity
+# contracts because it defines those paths; this service owns its own. The core
+# refuses to start over a route neither declares nor marks, so adding a route
+# without a contract fails loudly.
+if signed_authentication_enabled():
+    app = install(
+        api,
+        credits_core,
+        routes=SiteRouteTable(CREDITS_ROUTE_CONTRACTS + CAPACITY_ROUTE_CONTRACTS),
+        unauthenticated=UNAUTHENTICATED,
+    )
+else:
+    app = api
 
 
 if __name__ == "__main__":

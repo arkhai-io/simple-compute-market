@@ -11,7 +11,7 @@ dependencies = [
   # to sign its calls to the credits service. Required because that service
   # now authenticates every route against a signed envelope; without the
   # extra the gate raises a configuration error naming the missing install.
-  "arkhai-apicredits-middleware[signed]",
+  "arkhai-apicredits-middleware[signed]>=0.2.0",
   # The process's time source, which the gate signs by, and the lane doubles'
   # time control the app serves under injected time.
   "arkhai-injected-time>=0.1.0",

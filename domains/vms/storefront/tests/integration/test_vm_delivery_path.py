@@ -184,9 +184,10 @@ async def test_a_payment_deal_is_activated_before_billing_and_available_without_
     assert list(rig.site.rows) == [reservation]
     # The reservation is held under the deal's negotiation and its settlement
     # placement, and names no settlement reference.
+    assert rig.site.rows[reservation]["placement_key"] == f"{NEGOTIATION}:settlement"
     deal_ref = rig.site.rows[reservation]["deal_ref"]
     assert deal_ref["negotiation_id"] == NEGOTIATION
-    assert deal_ref["placement_key"] == f"{NEGOTIATION}:settlement"
+    assert "placement_key" not in deal_ref
     assert "escrow_uid" not in deal_ref
     # The reservation, the accepted fulfillment and the delivery are each
     # reported once.

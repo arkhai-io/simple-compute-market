@@ -217,6 +217,18 @@ storefront_site_id = ""
 #   fulfillment_convergence_backoff_max_seconds
 #   fulfillment_convergence_backoff_jitter_fraction
 
+# Signed request admission. Each is a positive whole number of seconds,
+# 86400 (24 hours) when no layer states it; anything else refuses startup
+# naming the key. Documented here for discoverability only:
+#   authenticated_requests.recorded_outcome_retention_seconds
+#     How long, from a request's first signing, an exact retry of a recorded
+#     route is answered with its outcome; after it, a signed 410.
+#   authenticated_requests.replay_prune_interval_seconds
+#     The time between sweeps of expired replay rows, after the one at startup.
+# As environment variables:
+#   PROVISIONING_AUTHENTICATED_REQUESTS__RECORDED_OUTCOME_RETENTION_SECONDS
+#   PROVISIONING_AUTHENTICATED_REQUESTS__REPLAY_PRUNE_INTERVAL_SECONDS
+
 
 [identity]
 scheme = ""

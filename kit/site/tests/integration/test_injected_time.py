@@ -71,6 +71,7 @@ def ledger(source: InjectedTime, tmp_path) -> CapacityLedgerService:
 
 def _hold(ledger: CapacityLedgerService, escrow: str) -> str:
     reserved = ledger.reserve(
+        placement_key="placement-1",
         claim={"offering_mode": "vm", "units": 4},
         deal_ref={"escrow_uid": escrow},
         ttl_seconds=TTL,

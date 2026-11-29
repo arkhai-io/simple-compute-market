@@ -172,7 +172,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "alkahest-py", specifier = "==1.1.2" },
-    { name = "arkhai-apicredits-domain", specifier = ">=0.5.0" },
+    { name = "arkhai-apicredits-domain", specifier = ">=0.11.0" },
     { name = "arkhai-core", specifier = ">=0.4.0" },
     { name = "arkhai-core-buyer", specifier = ">=0.7.0" },
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
@@ -196,7 +196,7 @@ dev = [{ name = "pytest", specifier = ">=8.0.0" }]
 
 [[package]]
 name = "arkhai-apicredits-domain"
-version = "0.10.1"
+version = "0.11.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -210,7 +210,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_apicredits_domain-0.10.1-py3-none-any.whl" },
+    { path = "arkhai_apicredits_domain-0.11.0-py3-none-any.whl" },
 ]
 
 [[package]]

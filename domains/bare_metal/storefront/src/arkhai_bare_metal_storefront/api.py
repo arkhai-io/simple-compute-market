@@ -23,6 +23,7 @@ from arkhai_bare_metal.evidence_routes import (
 from core_storefront.auth import (
     ADMIN_TIME_OPERATION,
     ADMIN_TIME_RESOURCE,
+    REQUEST_ID_HEADER,
     AuthError,
     admin_time_setting_operation,
     authenticate_request,
@@ -1357,9 +1358,12 @@ async def admin_reserve_capacity(
         resource=body.listing_id or body.escrow_uid or "",
         body=await _request_body(request),
     )
+    # The hold is this administrator request's own placement, so a repeat of
+    # the request is answered with the hold it made.
+    placement_key = f"admin:{request.headers[REQUEST_ID_HEADER]}"
     try:
         return await capacity_admin_routes(runtime).reserve(
-            body.model_dump(mode="python")
+            body.model_dump(mode="python"), placement_key=placement_key
         )
     except CapacityAdminRouteError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc

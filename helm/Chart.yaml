@@ -27,7 +27,7 @@ dependencies:
     repository: "file://charts/bare-metal-storefront"
     condition: bare-metal-storefront.enabled
   - name: provisioning
-    version: "0.1.4"
+    version: "0.2.0"
     repository: "file://charts/provisioning"
     condition: provisioning.enabled
   - name: validate-contracts

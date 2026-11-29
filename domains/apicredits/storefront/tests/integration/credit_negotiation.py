@@ -176,9 +176,10 @@ class FakeCapacity:
             }
         ]
 
-    async def reserve(self, *, claim=None, deal_ref=None, ttl_seconds=None):
+    async def reserve(self, *, placement_key, claim=None, deal_ref=None, ttl_seconds=None):
         self.reserved.append(
             {
+                "placement_key": placement_key,
                 "claim": claim,
                 "deal_ref": deal_ref,
                 "ttl_seconds": ttl_seconds,
@@ -237,9 +238,11 @@ class QuotaHolds:
 
     def __init__(self) -> None:
         self.claims: list[dict] = []
+        self.placement_keys: list[str] = []
 
-    async def reserve(self, _binding, *, claim, deal_ref, ttl_seconds):
+    async def reserve(self, _binding, *, placement_key, claim, deal_ref, ttl_seconds):
         self.claims.append(claim)
+        self.placement_keys.append(placement_key)
         return {
             "capacity_reservation_id": f"alloc-{len(self.claims)}",
             "resource_id": "svc-quota",

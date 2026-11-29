@@ -14,24 +14,17 @@ from datetime import datetime, timezone
 import injected_time
 import pytest
 from injected_time import InjectedTime
-from market_identity import Ed25519Signer, ReplayIdentity, ReplayReservation
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from compute_provisioning_service.db.database import migrate_database
-from compute_provisioning_service.db.models import (
-    CapacityReleaseCallbackOutbox,
-    ProvisioningReplayReservation,
-)
-from compute_provisioning_service.middleware.auth import SqlAlchemyProvisioningReplayStore
+from compute_provisioning_service.db.models import CapacityReleaseCallbackOutbox
 from compute_provisioning_service.services.deal_event_sink import (
     SqlAlchemyCapacityReleaseOutbox,
 )
 
 #: The instant the injected source starts at.
 START = 1794821400
-
-_CALLER = Ed25519Signer(b"\x31" * 32).identity
 
 
 @pytest.fixture
@@ -79,29 +72,30 @@ def test_a_release_callback_s_creation_attempts_and_delivery_are_the_source_s_in
         assert _stored(row.delivered_at) == _utc(START + 20)
 
 
-def test_a_dispatch_lease_is_claimed_again_only_once_the_source_reaches_its_expiry(
+def test_a_release_notification_s_origin_is_the_instant_it_was_first_queued(
     sessions: sessionmaker[Session], source: InjectedTime
 ):
-    store = SqlAlchemyProvisioningReplayStore(sessions, dispatch_lease_seconds=30)
-    reservation = ReplayReservation(
-        identity=ReplayIdentity(principal=_CALLER, request_id="request-1"),
-        request_hash="0" * 64,
-    )
-    assert store.reserve(reservation) is None
-    with sessions() as db:
-        row = db.query(ProvisioningReplayReservation).one()
-        assert _stored(row.dispatch_lease_expires_at) == _utc(START + 30)
+    outbox = SqlAlchemyCapacityReleaseOutbox(sessions)
+    outbox.reserve("reservation-1")
 
-    source.set(START + 29)
-    assert store.claim_stale(reservation) is False
     source.set(START + 30)
-    assert store.claim_stale(reservation) is True
+    outbox.reserve("reservation-1")
+    outbox.record_failure("reservation-1", "unreachable")
 
-    source.set(START + 40)
-    store.record_outcome(
-        reservation, response_status=200, response_body={}, response_media_type=None
-    )
+    assert outbox.request_origin("reservation-1") == START
     with sessions() as db:
-        row = db.query(ProvisioningReplayReservation).one()
-        assert _stored(row.dispatch_lease_expires_at) == _utc(START + 60)
-        assert _stored(row.completed_at) == _utc(START + 40)
+        assert db.get(CapacityReleaseCallbackOutbox, "reservation-1").request_origin == START
+
+
+def test_each_notification_keeps_its_own_origin(
+    sessions: sessionmaker[Session], source: InjectedTime
+):
+    outbox = SqlAlchemyCapacityReleaseOutbox(sessions)
+    outbox.reserve("reservation-1")
+    source.set(START + 5)
+    outbox.reserve("reservation-2")
+
+    assert (outbox.request_origin("reservation-1"), outbox.request_origin("reservation-2")) == (
+        START,
+        START + 5,
+    )

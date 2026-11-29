@@ -4,24 +4,20 @@ Every signer seed here (a repeated byte) is a deterministic development key that
 must never be used on a public network.
 """
 
+import hashlib
 import json
-import time
+
 import httpx
 import pytest
+from doubled_authority import START, Admission, DoubledAuthority, signed_json
 from market_identity import (
     EMPTY_BODY,
-    AuthenticatedRequest,
     Ed25519Signer,
     Eip191Signer,
-    Identity,
-    ResponseEnvelope,
+    RequestBinding,
     RotationIntent,
-    SignatureProof,
     TrustedIdentitySet,
-    canonical_body_hash,
-    sign_response,
     sign_rotation,
-    verify_request,
 )
 from compute_provisioning_client import (
     ComputeProvisioningClient,
@@ -31,13 +27,14 @@ from compute_provisioning_client import (
     SyncComputeProvisioningClient,
 )
 from compute_provisioning_contracts import (
+    PROVISIONING_ROUTE_TABLE,
     ConvergenceCycleResponse,
     HostDefinitionsImportResponse,
     HostUpdate,
     LeaseCheckResponse,
     PrincipalRotationResponse,
     TimeSettingResponse,
-    resolve_provisioning_route,
+    assemble_provisioning_route_table,
 )
 
 
@@ -52,110 +49,6 @@ _ROUTES = (
 )
 
 
-def _identity_headers(envelope):
-    return {
-        "X-Market-Signature-Version": envelope.protocol,
-        "X-Market-Identity-Scheme": envelope.principal.scheme.value,
-        "X-Market-Identity-Identifier": envelope.principal.identifier,
-        "X-Market-Role": envelope.role,
-        "X-Market-Request-ID": envelope.request_id,
-        "X-Market-Timestamp": str(envelope.timestamp),
-        "X-Market-Signature": envelope.proof.value,
-    }
-
-
-def _authenticated_request(request: httpx.Request, body):
-    principal = Identity(
-        scheme=request.headers["X-Market-Identity-Scheme"],
-        identifier=request.headers["X-Market-Identity-Identifier"],
-    )
-    operation, resource = resolve_provisioning_route(
-        request.method,
-        request.url.path,
-        body,
-    )
-    return AuthenticatedRequest(
-        protocol=request.headers["X-Market-Signature-Version"],
-        role=request.headers["X-Market-Role"],
-        principal=principal,
-        method=request.method,
-        operation=operation,
-        resource=resource,
-        request_id=request.headers["X-Market-Request-ID"],
-        timestamp=int(request.headers["X-Market-Timestamp"]),
-        body_hash=canonical_body_hash(body),
-        proof=SignatureProof(
-            scheme=principal.scheme,
-            value=request.headers["X-Market-Signature"],
-        ),
-    )
-
-
-def _signed_transport(
-    caller,
-    authority,
-    *,
-    expected_role="seller",
-    response_signer=None,
-    response_role="service",
-    served_body=None,
-    unsigned=False,
-    seen=None,
-    answer=None,
-):
-    signer = authority if response_signer is None else response_signer
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content) if request.content else EMPTY_BODY
-        authenticated = _authenticated_request(request, body)
-        operation, resource = resolve_provisioning_route(
-            request.method,
-            request.url.path,
-            body,
-        )
-        result = verify_request(
-            authenticated,
-            body=body,
-            now=authenticated.timestamp,
-            max_skew=0,
-            expected_role=expected_role,
-            expected_method=request.method,
-            expected_operation=operation,
-            expected_resource=resource,
-            expected_principals=TrustedIdentitySet(
-                identities=(caller.identity,)
-            ),
-        )
-        assert result.verified
-        if seen is not None:
-            seen.append(dict(request.headers))
-        signed_body = {"ok": True} if answer is None else answer
-        response_body = signed_body if served_body is None else served_body
-        if unsigned:
-            return httpx.Response(200, json=response_body)
-        response = sign_response(
-            signer=signer,
-            envelope=ResponseEnvelope(
-                role=response_role,
-                principal=signer.identity,
-                method=request.method,
-                operation=operation,
-                resource=resource,
-                request_id=authenticated.request_id,
-                timestamp=int(time.time()),
-                status=200,
-                body_hash=canonical_body_hash(signed_body),
-            ),
-        )
-        return httpx.Response(
-            200,
-            json=response_body,
-            headers=_identity_headers(response),
-        )
-
-    return httpx.MockTransport(handler)
-
-
 # Routes only the administrator may call: the lease list and the operator's
 # release controls.
 _ADMIN_ROUTES = (
@@ -164,6 +57,10 @@ _ADMIN_ROUTES = (
     ("POST", "/api/v1/contract/leases/reservation-1/retry-release", {}),
     ("POST", "/api/v1/contract/leases/reservation-1/force-release", {}),
 )
+
+
+def _trusting(*signers):
+    return TrustedIdentitySet(identities=tuple(signer.identity for signer in signers))
 
 
 @pytest.mark.parametrize(
@@ -187,14 +84,13 @@ async def test_client_signs_every_route_and_pins_signed_responses(
     path,
     body,
 ):
+    service = DoubledAuthority(authority, caller)
     async with ComputeProvisioningClient(
         "http://provisioner",
         signer=caller,
         caller_role=role,
-        expected_authorities=TrustedIdentitySet(
-            identities=(authority.identity,)
-        ),
-        transport=_signed_transport(caller, authority, expected_role=role),
+        expected_authorities=_trusting(authority),
+        transport=service.transport,
     ) as client:
         assert await client.authenticated_request(
             method,
@@ -203,40 +99,57 @@ async def test_client_signs_every_route_and_pins_signed_responses(
             request_id="request-1",
         ) == {"ok": True}
 
+    [admitted] = service.admitted
+    contract, resource = PROVISIONING_ROUTE_TABLE.resolve(
+        method, path, None if body is EMPTY_BODY else body
+    )
+    verified = admitted.verified
+    assert (verified.role, verified.request_id) == (role, "request-1")
+    assert (verified.operation, verified.resource) == (contract.operation, resource)
+    assert ("Market-Resource" in admitted.request.headers) is contract.has_target
+    assert verified.audience == (authority.identity,)
+    assert verified.body_digest == hashlib.sha256(admitted.request.content).hexdigest()
+
+
+def _answering_for_another_principal(binding, admission):
+    return signed_json(Ed25519Signer(b"\x31" * 32), 200, {"ok": True}, binding)
+
+
+def _answering_another_request(binding, admission):
+    another = binding.model_copy(update={"request_id": "another-request"})
+    return signed_json(Ed25519Signer(b"\x12" * 32), 200, {"ok": True}, another)
+
+
+def _answering_another_body(binding, admission):
+    signed = signed_json(Ed25519Signer(b"\x12" * 32), 200, {"ok": True}, binding)
+    return httpx.Response(200, content=b'{"ok":false}', headers=signed.headers)
+
+
+def _answering_unsigned(binding, admission):
+    return httpx.Response(200, json={"ok": True})
+
 
 @pytest.mark.parametrize(
-    ("response_signer", "response_role", "served_body", "unsigned"),
+    ("respond", "code"),
     (
-        (Ed25519Signer(b"\x31" * 32), "service", None, False),
-        (None, "seller", None, False),
-        (None, "service", {"ok": False}, False),
-        (None, "service", None, True),
+        (_answering_for_another_principal, "wrong_principal"),
+        (_answering_another_request, "invalid_proof"),
+        (_answering_another_body, "body_hash_mismatch"),
+        (_answering_unsigned, None),
     ),
+    ids=("another-principal", "another-request", "another-body", "unsigned"),
 )
 @pytest.mark.asyncio
-async def test_client_rejects_wrong_authority_role_body_and_unsigned_response(
-    response_signer,
-    response_role,
-    served_body,
-    unsigned,
-):
+async def test_client_rejects_wrong_authority_binding_body_and_unsigned_response(respond, code):
     caller = Ed25519Signer(b"\x11" * 32)
     authority = Ed25519Signer(b"\x12" * 32)
+    service = DoubledAuthority(authority, caller, respond=respond)
     async with ComputeProvisioningClient(
         "http://provisioner",
         signer=caller,
         caller_role="seller",
-        expected_authorities=TrustedIdentitySet(
-            identities=(authority.identity,)
-        ),
-        transport=_signed_transport(
-            caller,
-            authority,
-            response_signer=response_signer,
-            response_role=response_role,
-            served_body=served_body,
-            unsigned=unsigned,
-        ),
+        expected_authorities=_trusting(authority),
+        transport=service.transport,
     ) as client:
         with pytest.raises(ComputeProvisioningAuthenticationError) as refused:
             await client.authenticated_request(
@@ -246,12 +159,13 @@ async def test_client_rejects_wrong_authority_role_body_and_unsigned_response(
                 request_id="request-1",
             )
     # Only the answer with no proof at all is reported as unauthenticated; one
-    # from another principal, role, or body keeps its verification result.
+    # from another principal, bound to another request, or over another body
+    # keeps its verification result.
     assert isinstance(
         refused.value, ComputeProvisioningUnauthenticatedResponseError
-    ) is unsigned
-    if response_signer is not None:
-        assert "wrong_principal" in str(refused.value)
+    ) is (code is None)
+    if code is not None:
+        assert code in str(refused.value)
 
 
 @pytest.mark.parametrize(
@@ -263,30 +177,23 @@ async def test_client_rejects_wrong_authority_role_body_and_unsigned_response(
 )
 @pytest.mark.asyncio
 async def test_client_exact_retry_fresh_signs_and_changed_reuse_fails_closed(
-    monkeypatch,
+    clock,
     caller,
     authority,
 ):
-    seen = []
-    now = int(time.time())
-    timestamps = iter((now, now, now + 1, now + 1))
-    monkeypatch.setattr(
-        "compute_provisioning_client.base._unix_time",
-        lambda: next(timestamps, now + 1),
-    )
+    service = DoubledAuthority(authority, caller)
     body = {"capacity_reservation_id": "reservation-1"}
     async with ComputeProvisioningClient(
         "http://provisioner",
         signer=caller,
         caller_role="seller",
-        expected_authorities=TrustedIdentitySet(
-            identities=(authority.identity,)
-        ),
-        transport=_signed_transport(caller, authority, seen=seen),
+        expected_authorities=_trusting(authority),
+        transport=service.transport,
     ) as client:
         await client.authenticated_request(
             "POST", "/api/v1/fulfillment/begin", body, request_id="durable-request"
         )
+        clock.set(START + 1)
         await client.authenticated_request(
             "POST", "/api/v1/fulfillment/begin", body, request_id="durable-request"
         )
@@ -298,8 +205,201 @@ async def test_client_exact_retry_fresh_signs_and_changed_reuse_fails_closed(
                 request_id="durable-request",
             )
 
-    assert seen[0]["x-market-timestamp"] != seen[1]["x-market-timestamp"]
-    assert seen[0]["x-market-signature"] != seen[1]["x-market-signature"]
+    first, retry = (admission.verified for admission in service.admitted)
+    assert (first.created, retry.created) == (START, START + 1)
+    assert first.proof != retry.proof
+    first_headers, retry_headers = (admission.request.headers for admission in service.admitted)
+    assert first_headers["Signature-Input"] != retry_headers["Signature-Input"]
+    assert first_headers["Signature"] != retry_headers["Signature"]
+
+
+@pytest.mark.parametrize("variant", ("async", "sync"))
+@pytest.mark.asyncio
+async def test_an_exact_retry_under_the_same_request_id_repeats_its_origin(clock, variant):
+    """A retry is signed afresh, at a later instant, under the origin of the
+    request it repeats; a new request ID takes a new origin."""
+    caller = Ed25519Signer(b"\x11" * 32)
+    authority = Ed25519Signer(b"\x12" * 32)
+    service = DoubledAuthority(authority, caller)
+    client = _client(
+        variant, caller=caller, expected_authorities=_trusting(authority), transport=service.transport
+    )
+    try:
+        await _call(client, "durable-read")
+        clock.set(START + 40)
+        await _call(client, "durable-read")
+        await _call(client, "another-read")
+    finally:
+        await _close(client)
+
+    origins = [admission.request.headers["Market-Request-Origin"] for admission in service.admitted]
+    assert origins == [str(START), str(START), str(START + 40)]
+    assert [admission.verified.created for admission in service.admitted] == [START, START + 40, START + 40]
+
+
+@pytest.mark.parametrize("variant", ("async", "sync"))
+@pytest.mark.asyncio
+async def test_a_request_whose_operation_has_no_target_states_no_resource(variant):
+    """The lease list acts on no one lease: its request carries no
+    ``Market-Resource``, and its answer verifies against a binding with none."""
+    admin = Ed25519Signer(b"\x13" * 32)
+    authority = Ed25519Signer(b"\x12" * 32)
+    service = DoubledAuthority(authority, admin)
+    client_type = ComputeProvisioningClient if variant == "async" else SyncComputeProvisioningClient
+    client = client_type(
+        "http://provisioner",
+        signer=admin,
+        caller_role="admin",
+        expected_authorities=_trusting(authority),
+        transport=service.transport,
+    )
+    try:
+        result = client.authenticated_request("GET", "/api/v1/contract/leases")
+        if variant == "async":
+            result = await result
+    finally:
+        await _close(client)
+
+    assert result == {"ok": True}
+    [admitted] = service.admitted
+    assert "Market-Resource" not in admitted.request.headers
+    assert (admitted.verified.operation, admitted.verified.resource) == ("provisioning_lease_list", None)
+
+
+@pytest.mark.parametrize("variant", ("async", "sync"))
+@pytest.mark.asyncio
+async def test_the_query_is_sent_as_it_was_signed_and_covered(variant):
+    """Values travel as the strings signed: a boolean as ``true``, a space as
+    ``%20``, an omitted value not at all; the authority verifies the raw query
+    it received."""
+    admin = Ed25519Signer(b"\x13" * 32)
+    authority = Ed25519Signer(b"\x12" * 32)
+    service = DoubledAuthority(authority, admin)
+    client_type = ComputeProvisioningClient if variant == "async" else SyncComputeProvisioningClient
+    client = client_type(
+        "http://provisioner",
+        signer=admin,
+        caller_role="admin",
+        expected_authorities=_trusting(authority),
+        transport=service.transport,
+    )
+    try:
+        result = client.authenticated_request(
+            "GET",
+            "/api/v1/contract/leases",
+            query={"status": "active", "offering_mode": "spot market", "drained": True, "offset": None},
+        )
+        if variant == "async":
+            result = await result
+    finally:
+        await _close(client)
+
+    assert result == {"ok": True}
+    [admitted] = service.admitted
+    sent = "status=active&offering_mode=spot%20market&drained=true"
+    assert admitted.request.url.query == sent.encode("ascii")
+    assert admitted.verified.query == "?" + sent
+
+
+def _altering_the_query(request: httpx.Request) -> httpx.Request:
+    altered = request.url.copy_with(query=request.url.query.replace(b"active", b"retired"))
+    return httpx.Request(request.method, altered, headers=request.headers, content=request.content)
+
+
+@pytest.mark.parametrize("variant", ("async", "sync"))
+@pytest.mark.asyncio
+async def test_a_query_altered_after_signing_fails_verification_at_the_authority(variant):
+    admin = Ed25519Signer(b"\x13" * 32)
+    authority = Ed25519Signer(b"\x12" * 32)
+    service = DoubledAuthority(authority, admin, tamper=_altering_the_query)
+    client_type = ComputeProvisioningClient if variant == "async" else SyncComputeProvisioningClient
+    client = client_type(
+        "http://provisioner",
+        signer=admin,
+        caller_role="admin",
+        expected_authorities=_trusting(authority),
+        transport=service.transport,
+    )
+    try:
+        with pytest.raises(ComputeProvisioningError) as refused:
+            result = client.authenticated_request(
+                "GET", "/api/v1/contract/leases", query={"status": "active"}
+            )
+            if variant == "async":
+                await result
+    finally:
+        await _close(client)
+
+    assert refused.value.status_code == 401
+    assert service.refused == ["invalid_proof"]
+    assert service.admitted == []
+
+
+_UPLOAD = {
+    "method": "POST",
+    "path": r"/api/v1/example/uploads/(?P<upload_id>[^/]+)",
+    "operation": "provisioning_example_upload",
+    "roles": ("admin",),
+    "path_resource": "upload_id",
+    "exact_retry": "recorded",
+}
+
+
+def _flipping_a_body_byte(request: httpx.Request) -> httpx.Request:
+    content = request.content.replace(b"inventory", b"Inventory")
+    return httpx.Request(request.method, request.url, headers=request.headers, content=content)
+
+
+@pytest.mark.parametrize("variant", ("async", "sync"))
+@pytest.mark.parametrize(
+    ("tamper", "refused"),
+    ((None, []), (_flipping_a_body_byte, ["body_hash_mismatch"])),
+    ids=("as-sent", "altered"),
+)
+@pytest.mark.asyncio
+async def test_a_multipart_request_is_signed_over_the_exact_bytes_sent(variant, tamper, refused):
+    admin = Ed25519Signer(b"\x13" * 32)
+    authority = Ed25519Signer(b"\x12" * 32)
+    service = DoubledAuthority(
+        authority,
+        admin,
+        table=assemble_provisioning_route_table((_UPLOAD,)),
+        tamper=tamper,
+    )
+    client_type = ComputeProvisioningClient if variant == "async" else SyncComputeProvisioningClient
+    client = client_type(
+        "http://provisioner",
+        signer=admin,
+        caller_role="admin",
+        expected_authorities=_trusting(authority),
+        transport=service.transport,
+    )
+    try:
+        result = client.authenticated_request(
+            "POST",
+            "/api/v1/example/uploads/upload-1",
+            files={"document": ("hosts.yaml", b"hosts: [inventory]\n", "application/yaml")},
+            data={"validate_only": "true"},
+            route=_UPLOAD,
+        )
+        if variant == "async":
+            result = await result
+        outcome = result
+    except ComputeProvisioningError as error:
+        outcome = error
+    finally:
+        await _close(client)
+
+    assert service.refused == refused
+    if not refused:
+        assert outcome == {"ok": True}
+        [admitted] = service.admitted
+        assert admitted.request.headers["content-type"].startswith("multipart/form-data; boundary=")
+        assert b"hosts: [inventory]" in admitted.request.content
+        assert admitted.verified.body_digest == hashlib.sha256(admitted.request.content).hexdigest()
+        assert admitted.verified.resource == "upload-1"
+    else:
+        assert isinstance(outcome, ComputeProvisioningError) and outcome.status_code == 401
 
 
 @pytest.mark.parametrize("variant", ("async", "sync"))
@@ -320,7 +420,7 @@ async def test_an_unsigned_405_is_refused_and_reported_as_unauthenticated(varian
     client = _client(
         variant,
         caller=caller,
-        expected_authorities=TrustedIdentitySet(identities=(authority.identity,)),
+        expected_authorities=_trusting(authority),
         transport=httpx.MockTransport(unsigned),
     )
     try:
@@ -332,39 +432,31 @@ async def test_an_unsigned_405_is_refused_and_reported_as_unauthenticated(varian
     report = str(refused.value)
     assert refused.value.status_code == 405
     assert "HTTP 405" in report and "without response authentication" in report
-    for leaked in ("body-canary", "header-canary", sent[0].headers["X-Market-Signature"]):
+    for leaked in ("body-canary", "header-canary", sent[0].headers["Signature"]):
         assert leaked not in report
 
 
 @pytest.mark.parametrize("variant", ("async", "sync"))
 @pytest.mark.asyncio
 async def test_a_bad_response_proof_is_not_reported_as_unauthenticated(variant):
-    """Every authentication header present, its proof one the authority never
-    made: refused for the proof, as before, not as an unauthenticated answer."""
+    """Every authentication header present, its proof one the authority made
+    for another lease: refused for the proof, not as an unauthenticated answer."""
     caller = Ed25519Signer(b"\x11" * 32)
     authority = Ed25519Signer(b"\x12" * 32)
 
     def forged(request: httpx.Request) -> httpx.Response:
-        signed = sign_response(
-            signer=authority,
-            envelope=ResponseEnvelope(
-                role="service",
-                principal=authority.identity,
-                method=request.method,
-                operation="provisioning_lease_get",
-                resource="another-reservation",
-                request_id=request.headers["X-Market-Request-ID"],
-                timestamp=int(time.time()),
-                status=200,
-                body_hash=canonical_body_hash({}),
-            ),
+        binding = RequestBinding(
+            method=request.method,
+            operation=request.headers["Market-Operation"],
+            resource="another-reservation",
+            request_id=request.headers["Market-Request-ID"],
         )
-        return httpx.Response(200, json={}, headers=_identity_headers(signed))
+        return signed_json(authority, 200, {}, binding)
 
     client = _client(
         variant,
         caller=caller,
-        expected_authorities=TrustedIdentitySet(identities=(authority.identity,)),
+        expected_authorities=_trusting(authority),
         transport=httpx.MockTransport(forged),
     )
     try:
@@ -409,15 +501,21 @@ def _client(variant, *, caller, expected_authorities, transport):
 
 @pytest.mark.parametrize("variant", ("async", "sync"))
 @pytest.mark.asyncio
-async def test_a_trust_provider_is_read_per_response_so_a_rotation_reaches_a_live_client(
+async def test_a_trust_provider_is_read_per_request_so_a_rotation_reaches_a_live_client(
     variant,
 ):
-    """One client follows a rotation from overlap to retirement, never rebuilt."""
+    """One client follows a rotation from overlap to retirement, never rebuilt:
+    each request names the trust read for it as its audience, and its answer is
+    held to that trust."""
     caller = Ed25519Signer(b"\x11" * 32)
     old_authority = Ed25519Signer(b"\x12" * 32)
     new_authority = Eip191Signer(b"\x22" * 32)
-    serving = [old_authority]
-    trusted = [TrustedIdentitySet(identities=(old_authority.identity,))]
+    services = {
+        "old": DoubledAuthority(old_authority, caller),
+        "new": DoubledAuthority(new_authority, caller),
+    }
+    serving = ["old"]
+    trusted = [_trusting(old_authority)]
     reads = []
 
     def provider():
@@ -425,7 +523,7 @@ async def test_a_trust_provider_is_read_per_response_so_a_rotation_reaches_a_liv
         return trusted[0]
 
     def handler(request):
-        return _signed_transport(caller, serving[0]).handler(request)
+        return services[serving[0]].handle(request)
 
     client = _client(
         variant,
@@ -434,26 +532,38 @@ async def test_a_trust_provider_is_read_per_response_so_a_rotation_reaches_a_liv
         transport=httpx.MockTransport(handler),
     )
     assert await _call(client, "before-rotation") == {"ok": True}
-    trusted[0] = TrustedIdentitySet(
-        identities=(new_authority.identity, old_authority.identity)
-    )
+    trusted[0] = _trusting(new_authority, old_authority)
     assert await _call(client, "overlap-old") == {"ok": True}
-    serving[0] = new_authority
+    serving[0] = "new"
     assert await _call(client, "overlap-new") == {"ok": True}
 
-    trusted[0] = TrustedIdentitySet(identities=(new_authority.identity,))
+    trusted[0] = _trusting(new_authority)
     assert await _call(client, "retired-new") == {"ok": True}
-    serving[0] = old_authority
+    serving[0] = "old"
+    # The retired authority refuses a request whose audience omits it, and
+    # its signed refusal is not one the client trusts.
     with pytest.raises(ComputeProvisioningAuthenticationError, match="wrong_principal"):
         await _call(client, "retired-old")
     await _close(client)
 
     assert len(reads) == 5
+    audiences = [
+        admission.verified.audience
+        for name in ("old", "new")
+        for admission in services[name].admitted
+    ]
+    assert audiences == [
+        (old_authority.identity,),
+        (new_authority.identity, old_authority.identity),
+        (new_authority.identity, old_authority.identity),
+        (new_authority.identity,),
+    ]
+    assert services["old"].refused == ["audience_mismatch"]
 
 
 @pytest.mark.parametrize("variant", ("async", "sync"))
 @pytest.mark.asyncio
-async def test_a_failing_trust_provider_fails_the_response_closed(variant):
+async def test_a_failing_trust_provider_fails_the_request_closed_before_it_is_sent(variant):
     caller = Ed25519Signer(b"\x11" * 32)
     authority = Ed25519Signer(b"\x12" * 32)
 
@@ -467,16 +577,18 @@ async def test_a_failing_trust_provider_fails_the_response_closed(variant):
         ("unavailable", unavailable, "could not be resolved"),
         ("not-a-set", not_a_set, "no trusted identity set"),
     ):
+        service = DoubledAuthority(authority, caller)
         client = _client(
             variant,
             caller=caller,
             expected_authorities=provider,
-            transport=_signed_transport(caller, authority),
+            transport=service.transport,
         )
         with pytest.raises(ComputeProvisioningAuthenticationError, match=expected) as excinfo:
             await _call(client, f"provider-{name}")
         await _close(client)
-        assert excinfo.value.status_code == 200
+        assert excinfo.value.status_code is None
+        assert service.admitted == [] and service.refused == []
 
 
 def test_expected_authorities_must_be_a_trusted_set_or_a_provider():
@@ -508,47 +620,33 @@ async def test_rotation_is_the_administrator_s_and_a_seller_cannot_sign_it():
             expires_at=2_000_000_000,
         ),
     )
+    answer = {
+        "role": "admin",
+        "generation": 2,
+        "current_valid_until": "2026-01-01T00:01:00+00:00",
+        "replacement": replacement.identity.model_dump(mode="json"),
+    }
     async with ComputeProvisioningClient(
         "http://provisioner",
         signer=admin,
         caller_role="admin",
-        expected_authorities=TrustedIdentitySet(
-            identities=(authority.identity,)
-        ),
-        transport=_signed_transport(
-            admin,
-            authority,
-            expected_role="admin",
-            answer={
-                "role": "admin",
-                "generation": 2,
-                "current_valid_until": "2026-01-01T00:01:00+00:00",
-                "replacement": replacement.identity.model_dump(mode="json"),
-            },
-        ),
+        expected_authorities=_trusting(authority),
+        transport=DoubledAuthority(authority, admin, answer=answer).transport,
     ) as client:
         rotated = await client.rotate_trusted_principal(
             "admin",
             rotation,
             request_id="rotate-1",
         )
-        assert rotated == PrincipalRotationResponse.model_validate(
-            {
-                "role": "admin",
-                "generation": 2,
-                "current_valid_until": "2026-01-01T00:01:00+00:00",
-                "replacement": replacement.identity.model_dump(mode="json"),
-            }
-        )
+        assert rotated == PrincipalRotationResponse.model_validate(answer)
         assert rotated.replacement == replacement.identity
+    seller_service = DoubledAuthority(authority, admin)
     async with ComputeProvisioningClient(
         "http://provisioner",
         signer=admin,
         caller_role="seller",
-        expected_authorities=TrustedIdentitySet(
-            identities=(authority.identity,)
-        ),
-        transport=_signed_transport(admin, authority),
+        expected_authorities=_trusting(authority),
+        transport=seller_service.transport,
     ) as seller:
         with pytest.raises(ComputeProvisioningAuthenticationError):
             await seller.rotate_trusted_principal(
@@ -556,6 +654,7 @@ async def test_rotation_is_the_administrator_s_and_a_seller_cannot_sign_it():
                 rotation,
                 request_id="wrong-role",
             )
+    assert seller_service.admitted == [] and seller_service.refused == []
 
 
 _DIAGNOSTICS = {
@@ -605,8 +704,8 @@ async def test_each_worker_control_answers_its_model(variant, call, answer, mode
         "http://provisioner",
         signer=admin,
         caller_role="admin",
-        expected_authorities=TrustedIdentitySet(identities=(authority.identity,)),
-        transport=_signed_transport(admin, authority, expected_role="admin", answer=answer),
+        expected_authorities=_trusting(authority),
+        transport=DoubledAuthority(authority, admin, answer=answer).transport,
     )
     try:
         result = getattr(client, call)()
@@ -631,8 +730,8 @@ async def test_the_time_setting_answers_its_model(variant):
         "http://provisioner",
         signer=admin,
         caller_role="admin",
-        expected_authorities=TrustedIdentitySet(identities=(authority.identity,)),
-        transport=_signed_transport(admin, authority, expected_role="admin", answer=answer),
+        expected_authorities=_trusting(authority),
+        transport=DoubledAuthority(authority, admin, answer=answer).transport,
     )
     try:
         result = client.set_time(1794822300)
@@ -650,38 +749,36 @@ _LEASE_GET = {
     "operation": "provisioning_example_lease_get",
     "roles": ("admin",),
     "path_resource": "lease_id",
+    "exact_retry": "rerun",
 }
 
 
 @pytest.mark.asyncio
 async def test_the_client_signs_a_route_its_caller_names() -> None:
-    signed: list[tuple[str, str]] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        signed.append(
-            (request.headers["X-Market-Role"], request.url.path)
-        )
-        return httpx.Response(500)
-
     caller = Ed25519Signer(b"\x51" * 32)
+    authority = Ed25519Signer(b"\x52" * 32)
+    service = DoubledAuthority(
+        authority, caller, table=assemble_provisioning_route_table((_LEASE_GET,))
+    )
     async with ComputeProvisioningClient(
         "http://provisioner",
         signer=caller,
         caller_role="admin",
-        expected_authorities=TrustedIdentitySet(identities=(caller.identity,)),
-        transport=httpx.MockTransport(handler),
+        expected_authorities=_trusting(authority),
+        transport=service.transport,
     ) as client:
-        # The fake authority answers unsigned, so the call fails after sending.
-        with pytest.raises(ComputeProvisioningAuthenticationError):
-            await client.authenticated_request(
-                "GET", "/api/v1/example/leases/lease-1", route=_LEASE_GET
-            )
+        assert await client.authenticated_request(
+            "GET", "/api/v1/example/leases/lease-1", route=_LEASE_GET
+        ) == {"ok": True}
         with pytest.raises(ValueError, match="does not describe"):
             await client.authenticated_request(
                 "GET", "/api/v1/elsewhere/lease-1", route=_LEASE_GET
             )
 
-    assert signed == [("admin", "/api/v1/example/leases/lease-1")]
+    assert [
+        (a.verified.role, a.request.url.path, a.verified.operation, a.verified.resource)
+        for a in service.admitted
+    ] == [("admin", "/api/v1/example/leases/lease-1", "provisioning_example_lease_get", "lease-1")]
 
 
 @pytest.mark.parametrize("variant", ("async", "sync"))
@@ -712,7 +809,7 @@ async def test_a_host_update_sends_exactly_the_fields_its_caller_set(variant, up
         "http://provisioner",
         signer=caller,
         caller_role="admin",
-        expected_authorities=TrustedIdentitySet(identities=(caller.identity,)),
+        expected_authorities=_trusting(caller),
         transport=httpx.MockTransport(handler),
     )
     # The fake authority answers unsigned, so the call fails after sending.
@@ -725,53 +822,34 @@ async def test_a_host_update_sends_exactly_the_fields_its_caller_set(variant, up
     assert sent == [body]
 
 
+_ADMIN = Ed25519Signer(b"\x71" * 32)
 _AUTHORITY = Ed25519Signer(b"\x72" * 32)
 
 
-def _answering(status, *, json_body=None, text=None, sent=None):
+def _answering(status, *, json_body=None, text=None):
     """An authority answering every request with ``status`` and one signed body,
-    JSON or YAML text, recording each request it is sent."""
-    authority = _AUTHORITY
+    JSON or YAML text, recording each request it admits."""
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content) if request.content else EMPTY_BODY
-        authenticated = _authenticated_request(request, body)
-        if sent is not None:
-            sent.append((request.method, request.url.path, body))
-        answer = text if text is not None else json_body
-        signed = sign_response(
-            signer=authority,
-            envelope=ResponseEnvelope(
-                role="service",
-                principal=authority.identity,
-                method=request.method,
-                operation=authenticated.operation,
-                resource=authenticated.resource,
-                request_id=authenticated.request_id,
-                timestamp=int(time.time()),
-                status=status,
-                body_hash=canonical_body_hash(answer),
-            ),
-        )
-        headers = _identity_headers(signed)
-        if text is not None:
-            return httpx.Response(
-                status, text=text, headers={**headers, "content-type": "application/yaml"}
-            )
-        return httpx.Response(status, json=json_body, headers=headers)
-
-    return httpx.MockTransport(handler)
+    return DoubledAuthority(_AUTHORITY, _ADMIN, answer=json_body, status=status, text=text)
 
 
-async def _as_admin(variant, transport, method, *args, **kwargs):
+def _sent(service: DoubledAuthority) -> list:
+    return [_request_of(admission) for admission in service.admitted]
+
+
+def _request_of(admission: Admission):
+    return (admission.request.method, admission.request.url.path, admission.body)
+
+
+async def _as_admin(variant, service, method, *args, **kwargs):
     """``method`` called as the administrator, whose routes these are."""
     client_type = ComputeProvisioningClient if variant == "async" else SyncComputeProvisioningClient
     client = client_type(
         "http://provisioner",
-        signer=Ed25519Signer(b"\x71" * 32),
+        signer=_ADMIN,
         caller_role="admin",
-        expected_authorities=TrustedIdentitySet(identities=(_AUTHORITY.identity,)),
-        transport=transport,
+        expected_authorities=_trusting(_AUTHORITY),
+        transport=service.transport,
     )
     try:
         result = getattr(client, method)(*args, **kwargs)
@@ -793,13 +871,13 @@ _REFUSED = {
 @pytest.mark.parametrize("variant", ("async", "sync"))
 @pytest.mark.asyncio
 async def test_the_host_export_is_the_document_s_text(variant):
-    sent: list = []
     document = "hosts:\n- host_id: kvm1\n"
+    service = _answering(200, text=document)
 
-    exported = await _as_admin(variant, _answering(200, text=document, sent=sent), "export_hosts")
+    exported = await _as_admin(variant, service, "export_hosts")
 
     assert exported == document
-    assert sent == [("GET", "/api/v1/hosts/definitions/export", EMPTY_BODY)]
+    assert _sent(service) == [("GET", "/api/v1/hosts/definitions/export", EMPTY_BODY)]
 
 
 @pytest.mark.parametrize("variant", ("async", "sync"))
@@ -812,18 +890,18 @@ async def test_the_host_export_is_the_document_s_text(variant):
 async def test_a_host_definitions_import_answers_its_response_for_200_and_422(variant, status, answer):
     """A refused document is a response, not an error: the caller reads
     ``applied`` and ``problems`` whichever status carried them."""
-    sent: list = []
+    service = _answering(status, json_body=answer)
 
     response = await _as_admin(
         variant,
-        _answering(status, json_body=answer, sent=sent),
+        service,
         "import_host_definitions",
         "hosts: []\n",
         validate_only=True,
     )
 
     assert response == HostDefinitionsImportResponse.model_validate(answer.get("detail", answer))
-    assert sent == [
+    assert _sent(service) == [
         ("POST", "/api/v1/hosts/definitions/import", {"yaml_text": "hosts: []\n", "validate_only": True})
     ]
 

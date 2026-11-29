@@ -304,6 +304,7 @@ def test_stored_state_refusals_leave_earlier_entries_unapplied():
     )
     ledger.register_resource(resource_id="held", pool_id="default", total_units=4)
     reserved = ledger.reserve(
+        placement_key="placement-1",
         claim={"offering_mode": "vm", "gpu_count": 1, "resource_id": "held"},
         deal_ref={},
     )

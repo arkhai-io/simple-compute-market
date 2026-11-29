@@ -10,12 +10,12 @@ import time
 from datetime import datetime, timezone
 
 import httpx
+import injected_time
 import pytest
 from arkhai_vms import make_vm_provision_terms
 from arkhai_vms_buyer.lifecycle import buyer_lifecycle
 from compute_provisioning_client import ComputeProvisioningClient
 from compute_provisioning_contracts import LeaseEndedEvent, sign_lease_end
-from core_storefront.auth import signed_response_headers
 from core_storefront.service_peers import ServicePeerTrust
 from fastapi import FastAPI
 from market_arkhai_mediation.client import MediationClient, MediationCredential
@@ -28,7 +28,13 @@ from market_deal_lifecycle_client import LifecycleClient, LifecycleClientError
 from market_deal_lifecycle_contracts.models import Accepted, CommitMessage
 from market_deal_servicing import EndSession
 from market_deal_servicing.evidence import transaction
-from market_identity import Ed25519Signer, TrustedIdentitySet, canonical_json
+from market_identity import (
+    Ed25519Signer,
+    TrustedIdentitySet,
+    canonical_json,
+    sign_market_response,
+    verify_market_request,
+)
 from pydantic import SecretStr
 from storefront_client import StorefrontClientError
 
@@ -178,12 +184,23 @@ async def test_hosted_buyer_commit_and_end_capture_signed_push_retry_and_pull(ma
             }
 
             def read(request):
-                headers = signed_response_headers(
-                    signer=SITE, role="service", method="GET", operation="provisioning_lease_get",
-                    resource=RESERVATION, request_id=request.headers["X-Market-Request-ID"],
-                    status=200, body=lease,
+                # The site's lease read admits only a version 3 request addressed
+                # to it for this lease, and signs its answer over that request.
+                query = request.url.query.decode("ascii")
+                verified = verify_market_request(
+                    method=request.method, headers=request.headers, body=request.content,
+                    query="?" + query if query else "",
+                ).request
+                assert verified is not None and verified.addressed_to(SITE.identity)
+                assert (verified.operation, verified.resource) == ("provisioning_lease_get", RESERVATION)
+                content = json.dumps(lease).encode()
+                signature = sign_market_response(
+                    signer=SITE, status=200, body=content, request=verified.binding,
+                    created=injected_time.now(),
                 )
-                return httpx.Response(200, json=lease, headers=headers)
+                return httpx.Response(
+                    200, content=content, headers={"content-type": "application/json", **signature.headers},
+                )
 
             async with ComputeProvisioningClient(
                 "http://site", signer=SELLER, caller_role="seller",

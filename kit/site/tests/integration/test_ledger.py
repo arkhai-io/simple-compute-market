@@ -218,7 +218,7 @@ def test_vm_slice_reservation_blocks_bare_metal_on_same_physical_host(
 ):
     _register_dual_mode_host(ledger)
 
-    vm = ledger.reserve(claim={"offering_mode": "vm", **{"gpu_count": 2, "host_id": "kvm1"}}, deal_ref={"escrow_uid": "0xvm"},)
+    vm = ledger.reserve(placement_key="placement-1", claim={"offering_mode": "vm", **{"gpu_count": 2, "host_id": "kvm1"}}, deal_ref={"escrow_uid": "0xvm"},)
 
     assert vm is not None
     by_id = {row["resource_id"]: row for row in ledger.snapshot()}
@@ -231,7 +231,7 @@ def test_vm_slice_reservation_blocks_bare_metal_on_same_physical_host(
         "allocation_mode": ALLOCATION_MODE_EXCLUSIVE,
     }) is None
 
-    second_vm = ledger.reserve(claim={"offering_mode": "vm", **{"gpu_count": 6, "host_id": "kvm1"}}, deal_ref={"escrow_uid": "0xvm2"},)
+    second_vm = ledger.reserve(placement_key="placement-2", claim={"offering_mode": "vm", **{"gpu_count": 6, "host_id": "kvm1"}}, deal_ref={"escrow_uid": "0xvm2"},)
     assert second_vm is not None
     assert second_vm["resource_id"] == "compute-host-1"
 
@@ -240,6 +240,7 @@ def test_pool_mode_permission_does_not_replace_cross_mode_physical_conflict(
 ):
     _register_dual_mode_host(ledger)
     assert ledger.reserve(
+        placement_key="placement-3",
         claim={"offering_mode": "vm", "gpu_count": 1, "host_id": "kvm1"},
         deal_ref={"escrow_uid": "0xvm-independent"},
     ) is not None
@@ -253,12 +254,12 @@ def test_pool_mode_permission_does_not_replace_cross_mode_physical_conflict(
         pool = db.get(ResourcePool, DEFAULT_POOL_ID)
         pool.policy_tags = {"deliverable_modes": ["vm"]}
     with pytest.raises(UndeclaredOfferingModeError, match="'bare_metal'"):
-        ledger.reserve(claim=bare_metal_claim, deal_ref={})
+        ledger.reserve(placement_key="placement-4", claim=bare_metal_claim, deal_ref={})
 
     with ledger._session_factory() as db, db.begin():
         pool = db.get(ResourcePool, DEFAULT_POOL_ID)
         pool.policy_tags = {"deliverable_modes": ["bare_metal", "vm"]}
-    assert ledger.reserve(claim=bare_metal_claim, deal_ref={}) is None
+    assert ledger.reserve(placement_key="placement-5", claim=bare_metal_claim, deal_ref={}) is None
 
 
 def test_bare_metal_reservation_blocks_vm_slices_on_same_physical_host(
@@ -267,6 +268,7 @@ def test_bare_metal_reservation_blocks_vm_slices_on_same_physical_host(
     _register_dual_mode_host(ledger)
 
     bare_metal = ledger.reserve(
+        placement_key="placement-6",
         claim={
             "offering_mode": "bare_metal",
             "physical_host_id": "physical-host-1",
@@ -288,6 +290,7 @@ def test_releasing_cross_mode_reservation_keeps_sibling_capacity_blocked(
 ):
     _register_dual_mode_host(ledger)
     bare_metal = ledger.reserve(
+        placement_key="placement-7",
         claim={
             "offering_mode": "bare_metal",
             "physical_host_id": "physical-host-1",
@@ -309,7 +312,7 @@ def test_release_restores_cross_mode_sibling_capacity(
     ledger: CapacityLedgerService,
 ):
     _register_dual_mode_host(ledger)
-    vm = ledger.reserve(claim={"offering_mode": "vm", **{"gpu_count": 2, "host_id": "kvm1"}}, deal_ref={"escrow_uid": "0xvm"},)
+    vm = ledger.reserve(placement_key="placement-8", claim={"offering_mode": "vm", **{"gpu_count": 2, "host_id": "kvm1"}}, deal_ref={"escrow_uid": "0xvm"},)
 
     ledger.release(capacity_reservation_id=vm["capacity_reservation_id"])
 
@@ -340,7 +343,7 @@ def test_generic_ledger_has_no_attribute_requirement():
     assert match["allocated_units"] == 250
     assert match["available_units"] == 1000  # probe consumes nothing
 
-    reserved = generic.reserve(claim={"offering_mode": "vm", **{"units": 250}}, deal_ref={"escrow_uid": "0xq"},)
+    reserved = generic.reserve(placement_key="placement-9", claim={"offering_mode": "vm", **{"units": 250}}, deal_ref={"escrow_uid": "0xq"},)
     assert reserved["allocated_units"] == 250
     assert reserved["available_units"] == 750
     assert generic.snapshot()[0]["available_units"] == 750
@@ -363,7 +366,7 @@ def test_missing_offering_mode_is_never_inferred_from_vm_resource(
     seeded: CapacityLedgerService,
 ):
     with pytest.raises(ValueError, match="offering_mode"):
-        seeded.reserve(claim={"gpu_count": 1}, deal_ref={})
+        seeded.reserve(placement_key="placement-10", claim={"gpu_count": 1}, deal_ref={})
     with pytest.raises(ValueError, match="offering_mode"):
         seeded.probe(claim={"gpu_count": 1})
 
@@ -377,6 +380,7 @@ def test_absent_or_mismatched_pool_declaration_delivers_nothing(
 
     with pytest.raises(UndeclaredOfferingModeError, match="'vm'"):
         seeded.reserve(
+            placement_key="placement-11",
             claim={"offering_mode": "vm", "gpu_count": 1},
             deal_ref={},
         )
@@ -388,6 +392,7 @@ def test_absent_or_mismatched_pool_declaration_delivers_nothing(
 
     with pytest.raises(UndeclaredOfferingModeError, match="'vm'"):
         seeded.reserve(
+            placement_key="placement-12",
             claim={"offering_mode": "vm", "gpu_count": 1},
             deal_ref={},
         )
@@ -398,6 +403,7 @@ def test_undeclared_mode_refusal_is_independent_of_live_availability(
     seeded: CapacityLedgerService,
 ):
     reserved = seeded.reserve(
+        placement_key="placement-13",
         claim={"offering_mode": "vm", "gpu_count": 8},
         deal_ref={"escrow_uid": "0xfull"},
     )
@@ -410,6 +416,7 @@ def test_undeclared_mode_refusal_is_independent_of_live_availability(
 
     with pytest.raises(UndeclaredOfferingModeError, match="'vm'"):
         seeded.reserve(
+            placement_key="placement-14",
             claim={"offering_mode": "vm", "gpu_count": 1},
             deal_ref={"escrow_uid": "0xpolicy-before-availability"},
         )
@@ -425,7 +432,7 @@ def test_reserve_derives_executor_ref_but_records_the_requested_mode(
     immediate return is the opaque match view; the durable reservation view
     exposes the recorded executor identity.
     """
-    reserved = seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={"escrow_uid": "0xn"})
+    reserved = seeded.reserve(placement_key="placement-15", claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={"escrow_uid": "0xn"})
     assert reserved is not None
     assert reserved["host_id"] == "kvm1"  # _match_payload, from the resource's own attributes
 
@@ -436,16 +443,16 @@ def test_reserve_derives_executor_ref_but_records_the_requested_mode(
 
 
 def test_reserve_decrements_and_releases_restore(seeded: CapacityLedgerService):
-    reserved = seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 3}}, deal_ref={"listing_id": "lst-1", "escrow_uid": "0xesc"},)
+    reserved = seeded.reserve(placement_key="neg-esc:settlement", claim={"offering_mode": "vm", **{"gpu_count": 3}}, deal_ref={"listing_id": "lst-1", "escrow_uid": "0xesc"},)
     assert reserved is not None
     assert reserved["allocated_gpu_count"] == 3
     assert reserved["available_gpu_count"] == 5
     assert seeded.snapshot()[0]["available_units"] == 5
 
     # Second reservation cannot exceed the remainder.
-    assert seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 6}}, deal_ref={}) is None
+    assert seeded.reserve(placement_key="neg-big:settlement", claim={"offering_mode": "vm", **{"gpu_count": 6}}, deal_ref={}) is None
 
-    released = seeded.release(deal_ref={"escrow_uid": "0xesc"})
+    released = seeded.release(capacity_reservation_id=reserved["capacity_reservation_id"])
     assert released is not None and released["state"] == "released"
     assert seeded.snapshot()[0]["available_units"] == 8
 
@@ -456,78 +463,6 @@ def test_reserve_decrements_and_releases_restore(seeded: CapacityLedgerService):
     _, version_after = seeded.events_after(0)
     assert duplicate == released
     assert version_after == version_before
-
-
-def test_reserve_is_idempotent_by_escrow_uid(seeded: CapacityLedgerService):
-    """A repeat reserve() call for the same escrow_uid (e.g. a caller
-    retrying after a crash, before it durably recorded the first
-    reservation's identity elsewhere) must return the existing held
-    reservation rather than minting a second one and double-consuming
-    capacity."""
-    first = seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 3}}, deal_ref={"listing_id": "lst-1", "escrow_uid": "0xidempotent"},)
-    assert first is not None
-    assert seeded.snapshot()[0]["available_units"] == 5
-
-    second = seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 3}}, deal_ref={"listing_id": "lst-1", "escrow_uid": "0xidempotent"},)
-    assert second is not None
-    assert second["capacity_reservation_id"] == first["capacity_reservation_id"]
-    # Capacity was not consumed a second time.
-    assert seeded.snapshot()[0]["available_units"] == 5
-
-
-def test_reserve_idempotent_hit_includes_resource_id(seeded: CapacityLedgerService):
-    """The idempotent-hit payload must be byte-compatible with a fresh
-    reservation's payload for callers that read resource_id directly."""
-    first = seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={"escrow_uid": "0xres"})
-    second = seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={"escrow_uid": "0xres"})
-    assert second["resource_id"] == first["resource_id"] == "compute-kvm1-001"
-    assert second["host_id"] == first["host_id"] == "kvm1"
-
-
-def test_reserve_idempotency_finds_a_committed_reservation_too(
-    seeded: CapacityLedgerService,
-):
-    """Idempotency must not be limited to the TTL-hold (``reserved``)
-    state -- a caller retrying after the first attempt already progressed
-    to a committed lease must still find it, not double-reserve."""
-    reserved = seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={"escrow_uid": "0xcommitted"})
-    seeded.commit(
-        resource_id=reserved["resource_id"],
-        capacity_reservation_id=reserved["capacity_reservation_id"],
-        lease_end_utc="2099-01-01 00:00",
-    )
-    retried = seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={"escrow_uid": "0xcommitted"})
-    assert retried["capacity_reservation_id"] == reserved["capacity_reservation_id"]
-    assert retried["state"] == "leased"
-
-
-def test_reserve_without_escrow_uid_is_never_idempotent(seeded: CapacityLedgerService):
-    """No escrow_uid means no idempotency key -- every call from a caller
-    that supplies none reserves fresh."""
-    first = seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={})
-    second = seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={})
-    assert first["capacity_reservation_id"] != second["capacity_reservation_id"]
-    assert seeded.snapshot()[0]["available_units"] == 6
-
-
-def test_reserve_after_hold_expiry_reserves_fresh_for_the_same_escrow_uid(
-    seeded: CapacityLedgerService,
-):
-    """An escrow_uid whose prior hold already expired (moved out of
-    HELD_RESERVATION_STATES by _expire_stale_holds) must not be treated
-    as an idempotent hit -- a genuinely new attempt after expiry reserves
-    fresh, exactly as it did before this idempotency check existed."""
-    first = seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={"escrow_uid": "0xexpired"}, ttl_seconds=60,)
-    with seeded._session_factory() as db:
-        row = db.get(CapacityReservation, first["capacity_reservation_id"])
-        row.hold_expires_at = (
-            datetime.now(timezone.utc) - timedelta(seconds=1)
-        ).isoformat()
-        db.commit()
-
-    second = seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={"escrow_uid": "0xexpired"})
-    assert second is not None
-    assert second["capacity_reservation_id"] != first["capacity_reservation_id"]
 
 
 _SETTLEMENT_KEY = "neg-4c1e:settlement"
@@ -543,12 +478,14 @@ def _keyed_reserve(
     key: str,
     *,
     claim: dict | None = None,
+    deal_ref: dict | None = None,
     **kwargs,
 ) -> dict | None:
     window = {**_WINDOW, **kwargs}
     return ledger.reserve(
+        placement_key=key,
         claim=claim or {"offering_mode": "vm", "gpu_count": 2},
-        deal_ref={"listing_id": "lst-1", "placement_key": key},
+        deal_ref=deal_ref or {"listing_id": "lst-1"},
         **window,
     )
 
@@ -556,6 +493,15 @@ def _keyed_reserve(
 def _reservation_count(ledger: CapacityLedgerService) -> int:
     with ledger._session_factory() as db:
         return db.query(CapacityReservation).count()
+
+
+def _expire_hold(ledger: CapacityLedgerService, capacity_reservation_id: str) -> None:
+    with ledger._session_factory() as db:
+        row = db.get(CapacityReservation, capacity_reservation_id)
+        row.hold_expires_at = (
+            datetime.now(timezone.utc) - timedelta(seconds=1)
+        ).isoformat()
+        db.commit()
 
 
 def test_a_lost_reserve_acknowledgement_is_replayed_under_its_placement_key(
@@ -571,9 +517,71 @@ def test_a_lost_reserve_acknowledgement_is_replayed_under_its_placement_key(
     assert replay["capacity_reservation_id"] == first["capacity_reservation_id"]
     assert replay["state"] == "reserved"
     assert replay["resource_id"] == first["resource_id"]
-    assert replay["deal_ref"]["placement_key"] == _SETTLEMENT_KEY
+    assert replay["host_id"] == first["host_id"] == "kvm1"
     assert _reservation_count(seeded) == 1
     assert seeded.events_after(0)[1] == version
+
+
+def test_a_reserve_retried_while_its_hold_is_held_returns_the_hold(
+    seeded: CapacityLedgerService,
+):
+    """A retry under the key before the first reservation's identity was
+    recorded anywhere returns the hold, and consumes no further capacity."""
+    first = _keyed_reserve(seeded, _HOLD_KEY, ttl_seconds=60)
+
+    retried = _keyed_reserve(seeded, _HOLD_KEY, ttl_seconds=60)
+
+    assert retried["capacity_reservation_id"] == first["capacity_reservation_id"]
+    assert retried["state"] == "reserved"
+    assert retried["hold_expires_at"] == first["hold_expires_at"]
+    assert _reservation_count(seeded) == 1
+
+
+def test_a_reserve_retried_after_its_hold_expired_returns_the_expired_hold(
+    seeded: CapacityLedgerService,
+):
+    """The key answers with its lapsed hold and admits nothing; a new attempt
+    names a new key and is admitted as if no prior attempt had occurred."""
+    first = _keyed_reserve(seeded, _HOLD_KEY, ttl_seconds=60)
+    _expire_hold(seeded, first["capacity_reservation_id"])
+
+    retried = _keyed_reserve(seeded, _HOLD_KEY, ttl_seconds=60)
+    assert retried["capacity_reservation_id"] == first["capacity_reservation_id"]
+    assert retried["state"] == "released"
+    assert _reservation_count(seeded) == 1
+
+    attempt = _keyed_reserve(seeded, "neg-4c1e:hold-2", ttl_seconds=60)
+    assert attempt["capacity_reservation_id"] != first["capacity_reservation_id"]
+    assert seeded.get_reservation(attempt["capacity_reservation_id"])["state"] == "reserved"
+    assert _reservation_count(seeded) == 2
+
+
+def test_a_committed_reservation_answers_its_key(seeded: CapacityLedgerService):
+    """A caller retrying after the first attempt already progressed to a
+    committed lease finds the lease, and reserves nothing."""
+    reserved = _keyed_reserve(seeded, _SETTLEMENT_KEY)
+    seeded.commit(
+        capacity_reservation_id=reserved["capacity_reservation_id"],
+        lease_start_utc="2030-01-01T00:00:00+00:00",
+        lease_end_utc="2030-01-01T01:00:00+00:00",
+    )
+
+    retried = _keyed_reserve(seeded, _SETTLEMENT_KEY)
+
+    assert retried["capacity_reservation_id"] == reserved["capacity_reservation_id"]
+    assert retried["state"] == "leased"
+    assert _reservation_count(seeded) == 1
+
+
+def test_reserves_under_distinct_keys_reserve_distinct_capacity(
+    seeded: CapacityLedgerService,
+):
+    """The key alone recognises a reserve: the same claim and deal ref under
+    two keys are two placements."""
+    first = _keyed_reserve(seeded, "neg-a:settlement")
+    second = _keyed_reserve(seeded, "neg-b:settlement")
+    assert first["capacity_reservation_id"] != second["capacity_reservation_id"]
+    assert _reservation_count(seeded) == 2
 
 
 @pytest.mark.parametrize(
@@ -612,12 +620,7 @@ def test_a_lapsed_hold_is_replaced_by_another_placement_and_still_answers_its_ke
     ``:settlement`` placement, which is admitted fresh; a replay under the
     hold's key still returns the expired hold rather than a new one."""
     hold = _keyed_reserve(seeded, _HOLD_KEY, ttl_seconds=60)
-    with seeded._session_factory() as db:
-        row = db.get(CapacityReservation, hold["capacity_reservation_id"])
-        row.hold_expires_at = (
-            datetime.now(timezone.utc) - timedelta(seconds=1)
-        ).isoformat()
-        db.commit()
+    _expire_hold(seeded, hold["capacity_reservation_id"])
 
     settlement = _keyed_reserve(seeded, _SETTLEMENT_KEY)
     hold_replay = _keyed_reserve(seeded, _HOLD_KEY, ttl_seconds=60)
@@ -633,8 +636,8 @@ def test_a_lapsed_hold_is_replaced_by_another_placement_and_still_answers_its_ke
 def test_a_released_placement_replays_released_and_admits_nothing(
     seeded: CapacityLedgerService,
 ):
-    """Unlike the escrow lookup, a placement key answers after release: the
-    caller learns its placement ended, and is never handed a fresh hold."""
+    """A placement key answers after release: the caller learns its placement
+    ended, and is never handed a fresh hold."""
     first = _keyed_reserve(seeded, _SETTLEMENT_KEY)
     seeded.release(capacity_reservation_id=first["capacity_reservation_id"])
     _, version = seeded.events_after(0)
@@ -672,53 +675,52 @@ def test_a_replay_is_judged_against_the_request_not_the_lease_it_became(
     assert replay["lease_end_utc"] == "2030-01-01T00:20:00+00:00"
 
 
-def test_a_keyed_reserve_adopts_its_escrow_s_unkeyed_reservation(
-    seeded: CapacityLedgerService,
-):
-    """A reservation placed by escrow alone is adopted under the first key that
-    names its escrow, so the key answers with it even after release."""
-    unkeyed = seeded.reserve(
-        claim={"offering_mode": "vm", "gpu_count": 2},
-        deal_ref={"escrow_uid": "0xadopt"},
-        **_WINDOW,
-    )
-    keyed_request = {
-        "claim": {"offering_mode": "vm", "gpu_count": 2},
-        "deal_ref": {"escrow_uid": "0xadopt", "placement_key": _SETTLEMENT_KEY},
-        **_WINDOW,
-    }
-
-    adopted = seeded.reserve(**keyed_request)
-    seeded.release(capacity_reservation_id=unkeyed["capacity_reservation_id"])
-    replay = seeded.reserve(**keyed_request)
-
-    assert adopted["capacity_reservation_id"] == unkeyed["capacity_reservation_id"]
-    assert replay["capacity_reservation_id"] == unkeyed["capacity_reservation_id"]
-    assert replay["state"] == "released"
-    assert _reservation_count(seeded) == 1
-
-
-def test_a_keyed_reserve_never_answers_with_another_placement_s_reservation(
+def test_a_reserve_never_answers_with_another_placement_s_reservation(
     seeded: CapacityLedgerService,
 ):
     """An escrow held under one placement key does not answer a reserve under
     another: the second is refused, and nothing is written."""
-    seeded.reserve(
-        claim={"offering_mode": "vm", "gpu_count": 2},
-        deal_ref={"escrow_uid": "0xheld", "placement_key": _HOLD_KEY},
-        **_WINDOW,
-    )
+    _keyed_reserve(seeded, _HOLD_KEY, deal_ref={"escrow_uid": "0xheld"})
     _, version = seeded.events_after(0)
 
     with pytest.raises(CapacityConflictError):
-        seeded.reserve(
-            claim={"offering_mode": "vm", "gpu_count": 2},
-            deal_ref={"escrow_uid": "0xheld", "placement_key": _SETTLEMENT_KEY},
-            **_WINDOW,
-        )
+        _keyed_reserve(seeded, _SETTLEMENT_KEY, deal_ref={"escrow_uid": "0xheld"})
 
     assert _reservation_count(seeded) == 1
     assert seeded.events_after(0)[1] == version
+
+
+def test_an_escrow_whose_reservation_was_released_admits_another_placement(
+    seeded: CapacityLedgerService,
+):
+    """Only a held reservation holds its escrow: once released, a new
+    placement for the escrow is admitted, and the released one keeps its key."""
+    first = _keyed_reserve(seeded, _HOLD_KEY, deal_ref={"escrow_uid": "0xfreed"})
+    seeded.release(capacity_reservation_id=first["capacity_reservation_id"])
+
+    second = _keyed_reserve(seeded, _SETTLEMENT_KEY, deal_ref={"escrow_uid": "0xfreed"})
+
+    assert second["capacity_reservation_id"] != first["capacity_reservation_id"]
+    assert seeded.get_reservation(second["capacity_reservation_id"])["state"] == "reserved"
+    assert _keyed_reserve(
+        seeded, _HOLD_KEY, deal_ref={"escrow_uid": "0xfreed"}
+    )["capacity_reservation_id"] == first["capacity_reservation_id"]
+
+
+def test_a_placement_key_inside_the_deal_ref_is_bookkeeping(
+    seeded: CapacityLedgerService,
+):
+    """The site never interprets the deal ref: a key carried in it is
+    recorded like any other entry and recognises nothing."""
+    first = _keyed_reserve(
+        seeded, "neg-a:settlement", deal_ref={"placement_key": _SETTLEMENT_KEY}
+    )
+    second = _keyed_reserve(
+        seeded, "neg-b:settlement", deal_ref={"placement_key": _SETTLEMENT_KEY}
+    )
+    assert first["capacity_reservation_id"] != second["capacity_reservation_id"]
+    recorded = seeded.get_reservation(second["capacity_reservation_id"])
+    assert recorded["deal_ref"] == {"placement_key": _SETTLEMENT_KEY}
 
 
 def test_a_keyed_request_whose_start_the_site_supplied_replays_equal(
@@ -734,29 +736,30 @@ def test_a_keyed_request_whose_start_the_site_supplied_replays_equal(
     assert _reservation_count(seeded) == 1
 
 
-@pytest.mark.parametrize("key", ["", "   ", 7])
+@pytest.mark.parametrize("key", ["", "   ", 7, None])
 def test_a_placement_key_that_is_not_a_string_is_refused(
     seeded: CapacityLedgerService, key
 ):
     with pytest.raises(ValueError):
         seeded.reserve(
+            placement_key=key,
             claim={"offering_mode": "vm", "gpu_count": 1},
-            deal_ref={"placement_key": key},
+            deal_ref={},
         )
     assert _reservation_count(seeded) == 0
 
 
 def test_future_reservation_ignores_non_overlapping_current_lease(seeded: CapacityLedgerService):
-    first = seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 8}}, deal_ref={"escrow_uid": "0xnow"},
+    first = seeded.reserve(placement_key="placement-16", claim={"offering_mode": "vm", **{"gpu_count": 8}}, deal_ref={"escrow_uid": "0xnow"},
     lease_start_utc="2030-01-01T00:00:00Z",
     lease_duration_seconds=3600,)
     assert first is not None
 
-    assert seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={"escrow_uid": "0xoverlap"},
+    assert seeded.reserve(placement_key="placement-17", claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={"escrow_uid": "0xoverlap"},
     lease_start_utc="2030-01-01T00:30:00Z",
     lease_duration_seconds=3600,) is None
 
-    later = seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 8}}, deal_ref={"escrow_uid": "0xlater"},
+    later = seeded.reserve(placement_key="placement-18", claim={"offering_mode": "vm", **{"gpu_count": 8}}, deal_ref={"escrow_uid": "0xlater"},
     lease_start_utc="2030-01-01T02:00:00Z",
     lease_duration_seconds=3600,)
     assert later is not None
@@ -767,7 +770,7 @@ def test_future_reservation_ignores_non_overlapping_current_lease(seeded: Capaci
 
 
 def test_commit_marks_leased_and_sets_window(seeded: CapacityLedgerService):
-    reserved = seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={"escrow_uid": "0xa"})
+    reserved = seeded.reserve(placement_key="placement-19", claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={"escrow_uid": "0xa"})
     committed = seeded.commit(
         resource_id=reserved["resource_id"],
         capacity_reservation_id=reserved["capacity_reservation_id"],
@@ -796,8 +799,8 @@ def test_commit_with_no_resource_id_behaves_identically_to_supplying_it(
     is supplied -- confirms that holds for every caller, not just callers
     that omit it explicitly, and stays true if it is ever omitted entirely
     rather than passed as None."""
-    with_resource_id = seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={"escrow_uid": "0xb1"})
-    without_resource_id = seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={"escrow_uid": "0xb2"})
+    with_resource_id = seeded.reserve(placement_key="placement-20", claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={"escrow_uid": "0xb1"})
+    without_resource_id = seeded.reserve(placement_key="placement-21", claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={"escrow_uid": "0xb2"})
 
     committed_with = seeded.commit(
         resource_id=with_resource_id["resource_id"],
@@ -828,7 +831,7 @@ def test_commit_with_no_resource_id_behaves_identically_to_supplying_it(
 
     # And omitting the keyword argument entirely (not even passing None)
     # is the same call, since resource_id already defaults to None.
-    third = seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={"escrow_uid": "0xb3"})
+    third = seeded.reserve(placement_key="placement-22", claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={"escrow_uid": "0xb3"})
     committed_omitted = seeded.commit(
         capacity_reservation_id=third["capacity_reservation_id"],
         lease_start_utc="2099-01-01T00:00:00Z",
@@ -839,9 +842,9 @@ def test_commit_with_no_resource_id_behaves_identically_to_supplying_it(
 
 
 def test_ttl_hold_expires_without_commit(seeded: CapacityLedgerService):
-    reserved = seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 8}}, deal_ref={"escrow_uid": "0xttl"}, ttl_seconds=60,)
+    reserved = seeded.reserve(placement_key="placement-23", claim={"offering_mode": "vm", **{"gpu_count": 8}}, deal_ref={"escrow_uid": "0xttl"}, ttl_seconds=60,)
     assert reserved["hold_expires_at"] is not None
-    assert seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={}) is None
+    assert seeded.reserve(placement_key="placement-24", claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={}) is None
 
     # Backdate the hold past its TTL; the next read lapses it.
     with seeded._session_factory() as db:
@@ -862,7 +865,7 @@ def test_expire_due_holds_reclaims_without_another_ledger_call(
 ):
     """The watchdog's public entry point, exercised directly rather than
     via the lazy sweep every reserve/commit/release already runs."""
-    reserved = seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 8}}, deal_ref={"escrow_uid": "0xwatchdog"}, ttl_seconds=60,)
+    reserved = seeded.reserve(placement_key="placement-25", claim={"offering_mode": "vm", **{"gpu_count": 8}}, deal_ref={"escrow_uid": "0xwatchdog"}, ttl_seconds=60,)
     assert reserved["hold_expires_at"] is not None
 
     with seeded._session_factory() as db:
@@ -882,7 +885,7 @@ def test_expire_due_holds_reclaims_without_another_ledger_call(
 
 
 def test_committed_hold_survives_ttl(seeded: CapacityLedgerService):
-    reserved = seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 2}}, deal_ref={"escrow_uid": "0xkeep"}, ttl_seconds=60,)
+    reserved = seeded.reserve(placement_key="placement-26", claim={"offering_mode": "vm", **{"gpu_count": 2}}, deal_ref={"escrow_uid": "0xkeep"}, ttl_seconds=60,)
     seeded.commit(
         resource_id=reserved["resource_id"],
         capacity_reservation_id=reserved["capacity_reservation_id"],
@@ -895,6 +898,7 @@ def test_committed_hold_survives_ttl(seeded: CapacityLedgerService):
 
 def _committed(seeded: CapacityLedgerService, escrow: str, end: str = "2099-01-01 00:00") -> str:
     reserved = seeded.reserve(
+        placement_key="placement-27",
         claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={"escrow_uid": escrow}
     )
     seeded.commit(
@@ -929,6 +933,7 @@ def test_truncate_lease_refuses_an_uncommitted_hold_and_the_lifecycle_states(
     """An uncommitted hold is released, not truncated, and a lease the lifecycle
     is releasing keeps the state and handle the lifecycle recorded."""
     reserved = seeded.reserve(
+        placement_key="placement-28",
         claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={"escrow_uid": "0xhold"}
     )
     assert seeded.truncate_lease(
@@ -1079,6 +1084,7 @@ def test_an_activation_after_the_lifecycle_claimed_the_lease_is_refused(
 
 def test_an_uncommitted_hold_is_not_activated(seeded: CapacityLedgerService):
     held = seeded.reserve(
+        placement_key="placement-29",
         claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={"escrow_uid": "0xheld"}
     )["capacity_reservation_id"]
 
@@ -1091,6 +1097,7 @@ def test_an_uncommitted_hold_is_not_activated(seeded: CapacityLedgerService):
 
 def test_an_open_ended_hold_has_no_lease_tail_to_activate(seeded: CapacityLedgerService):
     held = seeded.reserve(
+        placement_key="placement-30",
         claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={"escrow_uid": "0xopen"}
     )["capacity_reservation_id"]
     seeded.commit(capacity_reservation_id=held, lease_end_utc=None)
@@ -1113,6 +1120,7 @@ def test_admission_around_an_activated_lease_is_unchanged(seeded: CapacityLedger
     """Admission accounts a lease's full agreed window before and after its
     activation alike."""
     lease = seeded.reserve(
+        placement_key="placement-31",
         claim={"offering_mode": "vm", "gpu_count": 6},
         deal_ref={"escrow_uid": "0xadmitted"},
         lease_start_utc="2030-01-01T00:00:00Z",
@@ -1135,9 +1143,11 @@ def test_admission_around_an_activated_lease_is_unchanged(seeded: CapacityLedger
     assert after == before
     assert before[0] is not None and before[1] is None
     assert seeded.reserve(
+        placement_key="placement-32",
         claim={"offering_mode": "vm", "gpu_count": 3}, deal_ref={}, **window
     ) is None
     assert seeded.reserve(
+        placement_key="placement-33",
         claim={"offering_mode": "vm", "gpu_count": 2}, deal_ref={}, **window
     ) is not None
 
@@ -1201,10 +1211,12 @@ def test_a_commit_records_the_deal_s_escrow_once(seeded: CapacityLedgerService):
     commit, as ``reserve`` would have; a repeat commit records it too, and a
     recorded escrow is never replaced."""
     held = seeded.reserve(
+        placement_key="placement-34",
         claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={"listing_id": "l-hold"}
     )
     reservation_id = held["capacity_reservation_id"]
     late = seeded.reserve(
+        placement_key="placement-35",
         claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={"listing_id": "l-late"}
     )["capacity_reservation_id"]
     seeded.commit(capacity_reservation_id=late, lease_end_utc="2099-01-01 00:00")
@@ -1283,7 +1295,7 @@ def test_a_commit_of_a_releasing_lease_is_refused_and_changes_nothing(
 
 
 def test_event_feed_is_versioned_and_anonymous(seeded: CapacityLedgerService):
-    reserved = seeded.reserve(claim={"offering_mode": "vm", **{}}, deal_ref={"escrow_uid": "0xsecret"})
+    reserved = seeded.reserve(placement_key="placement-36", claim={"offering_mode": "vm", **{}}, deal_ref={"escrow_uid": "0xsecret"})
     seeded.commit(
         resource_id=reserved["resource_id"],
         capacity_reservation_id=reserved["capacity_reservation_id"],
@@ -1324,6 +1336,7 @@ def test_a_vm_release_handle_has_one_name(seeded: CapacityLedgerService):
     """A VM reservation's release handle is ``release_job_id``, with no
     VM-named copy on the payload or on the stored row."""
     reserved = seeded.reserve(
+        placement_key="placement-37",
         claim={"offering_mode": "vm"}, deal_ref={"escrow_uid": "0xhandle"},
     )
     seeded.commit(
@@ -1344,7 +1357,7 @@ def test_a_vm_release_handle_has_one_name(seeded: CapacityLedgerService):
 
 
 def test_list_lease_due_and_begin_releasing(seeded: CapacityLedgerService):
-    reserved = seeded.reserve(claim={"offering_mode": "vm", **{}}, deal_ref={"escrow_uid": "0xdue"})
+    reserved = seeded.reserve(placement_key="placement-38", claim={"offering_mode": "vm", **{}}, deal_ref={"escrow_uid": "0xdue"})
     seeded.commit(
         resource_id=reserved["resource_id"],
         capacity_reservation_id=reserved["capacity_reservation_id"],
@@ -1364,7 +1377,7 @@ def test_list_lease_due_and_begin_releasing(seeded: CapacityLedgerService):
     assert seeded.list_lease_due(datetime.now(timezone.utc)) == []
 
     # Future leases are not due.
-    future = seeded.reserve(claim={"offering_mode": "vm", **{}}, deal_ref={})
+    future = seeded.reserve(placement_key="placement-39", claim={"offering_mode": "vm", **{}}, deal_ref={})
     seeded.commit(
         resource_id=future["resource_id"],
         capacity_reservation_id=future["capacity_reservation_id"],
@@ -1375,7 +1388,7 @@ def test_list_lease_due_and_begin_releasing(seeded: CapacityLedgerService):
 
 
 def test_release_failed_still_holds_capacity(seeded: CapacityLedgerService):
-    reserved = seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 2}}, deal_ref={})
+    reserved = seeded.reserve(placement_key="placement-40", claim={"offering_mode": "vm", **{"gpu_count": 2}}, deal_ref={})
     seeded.commit(
         resource_id=reserved["resource_id"],
         capacity_reservation_id=reserved["capacity_reservation_id"],
@@ -1416,7 +1429,7 @@ def _shared_host_ledger() -> CapacityLedgerService:
 
 def test_exclusive_bare_metal_claim_fails_after_vm_slice_reservation():
     ledger = _shared_host_ledger()
-    vm = ledger.reserve(claim={"offering_mode": "vm", **{"allocation_mode": ALLOCATION_MODE_SHAREABLE, "gpu_count": 2}}, deal_ref={"escrow_uid": "0xvm"},)
+    vm = ledger.reserve(placement_key="placement-41", claim={"offering_mode": "vm", **{"allocation_mode": ALLOCATION_MODE_SHAREABLE, "gpu_count": 2}}, deal_ref={"escrow_uid": "0xvm"},)
     assert vm is not None
 
     assert ledger.probe(
@@ -1426,6 +1439,7 @@ def test_exclusive_bare_metal_claim_fails_after_vm_slice_reservation():
         }
     ) is None
     assert ledger.reserve(
+        placement_key="placement-42",
         claim={
             "offering_mode": "bare_metal",
             "allocation_mode": ALLOCATION_MODE_EXCLUSIVE,
@@ -1442,6 +1456,7 @@ def test_exclusive_bare_metal_claim_fails_after_vm_slice_reservation():
 def test_vm_slice_claim_fails_after_exclusive_bare_metal_reservation():
     ledger = _shared_host_ledger()
     bare_metal = ledger.reserve(
+        placement_key="placement-43",
         claim={
             "offering_mode": "bare_metal",
             "allocation_mode": ALLOCATION_MODE_EXCLUSIVE,
@@ -1451,7 +1466,7 @@ def test_vm_slice_claim_fails_after_exclusive_bare_metal_reservation():
     assert bare_metal is not None
 
     assert ledger.probe(claim={"offering_mode": "vm", **{"allocation_mode": ALLOCATION_MODE_SHAREABLE, "gpu_count": 1}}) is None
-    assert ledger.reserve(claim={"offering_mode": "vm", **{"allocation_mode": ALLOCATION_MODE_SHAREABLE, "gpu_count": 1}}, deal_ref={"escrow_uid": "0xvm"},) is None
+    assert ledger.reserve(placement_key="placement-44", claim={"offering_mode": "vm", **{"allocation_mode": ALLOCATION_MODE_SHAREABLE, "gpu_count": 1}}, deal_ref={"escrow_uid": "0xvm"},) is None
 
     by_id = {row["resource_id"]: row for row in ledger.snapshot()}
     assert by_id["host-1-vm-gpus"]["available_units"] == 0
@@ -1461,8 +1476,8 @@ def test_vm_slice_claim_fails_after_exclusive_bare_metal_reservation():
 
 def test_compatible_vm_slice_claims_still_share_units():
     ledger = _shared_host_ledger()
-    first = ledger.reserve(claim={"offering_mode": "vm", **{"allocation_mode": ALLOCATION_MODE_SHAREABLE, "gpu_count": 2}}, deal_ref={"escrow_uid": "0xvm1"},)
-    second = ledger.reserve(claim={"offering_mode": "vm", **{"allocation_mode": ALLOCATION_MODE_SHAREABLE, "gpu_count": 3}}, deal_ref={"escrow_uid": "0xvm2"},)
+    first = ledger.reserve(placement_key="placement-45", claim={"offering_mode": "vm", **{"allocation_mode": ALLOCATION_MODE_SHAREABLE, "gpu_count": 2}}, deal_ref={"escrow_uid": "0xvm1"},)
+    second = ledger.reserve(placement_key="placement-46", claim={"offering_mode": "vm", **{"allocation_mode": ALLOCATION_MODE_SHAREABLE, "gpu_count": 3}}, deal_ref={"escrow_uid": "0xvm2"},)
 
     assert first is not None
     assert second is not None
@@ -1474,8 +1489,9 @@ def test_compatible_vm_slice_claims_still_share_units():
 
 def test_released_shared_host_reservation_restores_cross_mode_availability():
     ledger = _shared_host_ledger()
-    vm = ledger.reserve(claim={"offering_mode": "vm", **{"allocation_mode": ALLOCATION_MODE_SHAREABLE, "gpu_count": 8}}, deal_ref={"escrow_uid": "0xvm"},)
+    vm = ledger.reserve(placement_key="placement-47", claim={"offering_mode": "vm", **{"allocation_mode": ALLOCATION_MODE_SHAREABLE, "gpu_count": 8}}, deal_ref={"escrow_uid": "0xvm"},)
     assert ledger.reserve(
+        placement_key="placement-48",
         claim={
             "offering_mode": "bare_metal",
             "allocation_mode": ALLOCATION_MODE_EXCLUSIVE,
@@ -1486,6 +1502,7 @@ def test_released_shared_host_reservation_restores_cross_mode_availability():
     ledger.release(capacity_reservation_id=vm["capacity_reservation_id"])
 
     bare_metal = ledger.reserve(
+        placement_key="placement-49",
         claim={
             "offering_mode": "bare_metal",
             "allocation_mode": ALLOCATION_MODE_EXCLUSIVE,
@@ -1497,12 +1514,13 @@ def test_released_shared_host_reservation_restores_cross_mode_availability():
 
 def test_release_failed_shared_host_reservation_blocks_cross_mode_claims():
     ledger = _shared_host_ledger()
-    vm = ledger.reserve(claim={"offering_mode": "vm", **{"allocation_mode": ALLOCATION_MODE_SHAREABLE, "gpu_count": 2}}, deal_ref={"escrow_uid": "0xvm"},)
+    vm = ledger.reserve(placement_key="placement-50", claim={"offering_mode": "vm", **{"allocation_mode": ALLOCATION_MODE_SHAREABLE, "gpu_count": 2}}, deal_ref={"escrow_uid": "0xvm"},)
     assert ledger.record_release_failed(
         vm["capacity_reservation_id"], reason="release_submit_failed"
     )["state"] == "release_failed"
 
     assert ledger.reserve(
+        placement_key="placement-51",
         claim={
             "offering_mode": "bare_metal",
             "allocation_mode": ALLOCATION_MODE_EXCLUSIVE,
@@ -1515,7 +1533,7 @@ def test_release_failed_shared_host_reservation_blocks_cross_mode_claims():
 
 
 def test_release_can_mark_force_released(seeded: CapacityLedgerService):
-    reserved = seeded.reserve(claim={"offering_mode": "vm", **{}}, deal_ref={})
+    reserved = seeded.reserve(placement_key="placement-52", claim={"offering_mode": "vm", **{}}, deal_ref={})
     seeded.begin_releasing(reserved["capacity_reservation_id"])
     forced = seeded.release(capacity_reservation_id=reserved["capacity_reservation_id"], forced=True)
     assert forced["state"] == "force_released"
@@ -1534,7 +1552,7 @@ def test_gpu_count_validation(seeded: CapacityLedgerService):
     with pytest.raises(ValueError):
         seeded.probe(claim={"offering_mode": "vm", **{"gpu_count": "many"}})
     with pytest.raises(ValueError):
-        seeded.reserve(claim={"offering_mode": "vm", **{"gpu_count": 0}}, deal_ref={})
+        seeded.reserve(placement_key="placement-53", claim={"offering_mode": "vm", **{"gpu_count": 0}}, deal_ref={})
 
 
 # ----------------------------------------------------------------------
@@ -1567,7 +1585,7 @@ def test_register_resource_reports_multidimensional_capacity(
 def test_dimension_claim_fits_and_holds_every_dimension(
     multidim: CapacityLedgerService,
 ):
-    reserved = multidim.reserve(claim={"offering_mode": "vm", **{"dimensions": {"gpu_count": 2, "vcpu_count": 8, "ram_gb": 64, "disk_gb": 500}}}, deal_ref={"escrow_uid": "0xdim"},)
+    reserved = multidim.reserve(placement_key="placement-54", claim={"offering_mode": "vm", **{"dimensions": {"gpu_count": 2, "vcpu_count": 8, "ram_gb": 64, "disk_gb": 500}}}, deal_ref={"escrow_uid": "0xdim"},)
     assert reserved is not None
     assert reserved["dimensions"] == {"gpu_count": 2, "vcpu_count": 8, "ram_gb": 64, "disk_gb": 500}
     assert reserved["available"] == {
@@ -1588,7 +1606,7 @@ def test_dimension_claim_rejected_when_secondary_dimension_does_not_fit(
     """GPU count alone would fit; RAM would not -- must still be rejected.
     """
     assert multidim.probe(claim={"offering_mode": "vm", **{"dimensions": {"gpu_count": 1, "ram_gb": 9999}}}) is None
-    assert multidim.reserve(claim={"offering_mode": "vm", **{"dimensions": {"gpu_count": 1, "ram_gb": 9999}}}, deal_ref={"escrow_uid": "0xtoobig"},) is None
+    assert multidim.reserve(placement_key="placement-55", claim={"offering_mode": "vm", **{"dimensions": {"gpu_count": 1, "ram_gb": 9999}}}, deal_ref={"escrow_uid": "0xtoobig"},) is None
     # Capacity is untouched by the rejected attempt.
     assert multidim.snapshot()[0]["available"]["ram_gb"] == 512
 
@@ -1607,20 +1625,20 @@ def test_concurrent_shareable_holds_accumulate_per_dimension(
     """Two separate holds on one shareable resource must both be counted
     against RAM, not just against GPU count -- the correctness gap a
     declared-capacity-only gate would have missed."""
-    first = multidim.reserve(claim={"offering_mode": "vm", **{"dimensions": {"gpu_count": 1, "ram_gb": 300}}}, deal_ref={"escrow_uid": "0xfirst"},)
+    first = multidim.reserve(placement_key="placement-56", claim={"offering_mode": "vm", **{"dimensions": {"gpu_count": 1, "ram_gb": 300}}}, deal_ref={"escrow_uid": "0xfirst"},)
     assert first is not None
     # A second hold that alone would fit RAM's remainder does fit...
-    second = multidim.reserve(claim={"offering_mode": "vm", **{"dimensions": {"gpu_count": 1, "ram_gb": 200}}}, deal_ref={"escrow_uid": "0xsecond"},)
+    second = multidim.reserve(placement_key="placement-57", claim={"offering_mode": "vm", **{"dimensions": {"gpu_count": 1, "ram_gb": 200}}}, deal_ref={"escrow_uid": "0xsecond"},)
     assert second is not None
     # ...but a third that would push combined RAM over capacity must not.
-    assert multidim.reserve(claim={"offering_mode": "vm", **{"dimensions": {"gpu_count": 1, "ram_gb": 50}}}, deal_ref={"escrow_uid": "0xthird"},) is None
+    assert multidim.reserve(placement_key="placement-58", claim={"offering_mode": "vm", **{"dimensions": {"gpu_count": 1, "ram_gb": 50}}}, deal_ref={"escrow_uid": "0xthird"},) is None
     assert multidim.snapshot()[0]["available"]["ram_gb"] == 12
 
 
 def test_legacy_claim_without_dimensions_still_works_on_multidim_resource(
     multidim: CapacityLedgerService,
 ):
-    reserved = multidim.reserve(claim={"offering_mode": "vm", **{"gpu_count": 3}}, deal_ref={"escrow_uid": "0xlegacy"},)
+    reserved = multidim.reserve(placement_key="placement-59", claim={"offering_mode": "vm", **{"gpu_count": 3}}, deal_ref={"escrow_uid": "0xlegacy"},)
     assert reserved is not None
     assert reserved["allocated_gpu_count"] == 3
     assert reserved["available_gpu_count"] == 5
@@ -1641,7 +1659,7 @@ def test_pre_migration_resource_falls_back_to_gpu_count_only_capacity(
 
 
 def test_release_restores_every_dimension(multidim: CapacityLedgerService):
-    reserved = multidim.reserve(claim={"offering_mode": "vm", **{"dimensions": {"gpu_count": 2, "vcpu_count": 8, "ram_gb": 64, "disk_gb": 500}}}, deal_ref={"escrow_uid": "0xrelease"},)
+    reserved = multidim.reserve(placement_key="placement-60", claim={"offering_mode": "vm", **{"dimensions": {"gpu_count": 2, "vcpu_count": 8, "ram_gb": 64, "disk_gb": 500}}}, deal_ref={"escrow_uid": "0xrelease"},)
     multidim.release(capacity_reservation_id=reserved["capacity_reservation_id"])
     row = multidim.snapshot()[0]
     assert row["available"] == {"gpu_count": 8, "vcpu_count": 64, "ram_gb": 512, "disk_gb": 4000}
@@ -1650,7 +1668,7 @@ def test_release_restores_every_dimension(multidim: CapacityLedgerService):
 def test_capacity_events_carry_signed_per_dimension_deltas(
     multidim: CapacityLedgerService,
 ):
-    reserved = multidim.reserve(claim={"offering_mode": "vm", **{"dimensions": {"gpu_count": 2, "ram_gb": 64}}}, deal_ref={"escrow_uid": "0xevt"},)
+    reserved = multidim.reserve(placement_key="placement-61", claim={"offering_mode": "vm", **{"dimensions": {"gpu_count": 2, "ram_gb": 64}}}, deal_ref={"escrow_uid": "0xevt"},)
     multidim.release(capacity_reservation_id=reserved["capacity_reservation_id"])
     events, _ = multidim.events_after(0)
     by_kind = {e["kind"]: e for e in events}
@@ -1681,7 +1699,7 @@ def test_explicit_empty_dimensions_map_is_rejected(seeded: CapacityLedgerService
     with pytest.raises(ValueError):
         seeded.probe(claim={"offering_mode": "vm", **{"dimensions": {}}})
     with pytest.raises(ValueError):
-        seeded.reserve(claim={"offering_mode": "vm", **{"dimensions": {}}}, deal_ref={})
+        seeded.reserve(placement_key="placement-62", claim={"offering_mode": "vm", **{"dimensions": {}}}, deal_ref={})
 
 
 @pytest.mark.parametrize("raw", [[], "not-a-mapping", None, 5])
@@ -1784,7 +1802,7 @@ def test_scheduler_credit_back_covers_full_capacity_legacy_reservation():
     pre-migration-style reservation."""
     ledger = _make_ledger()
     ledger.register_resource(resource_id="r1", total_units=4, pool_id="default")
-    reserved = ledger.reserve(claim={"offering_mode": "vm", **{"gpu_count": 4}}, deal_ref={})
+    reserved = ledger.reserve(placement_key="placement-63", claim={"offering_mode": "vm", **{"gpu_count": 4}}, deal_ref={})
     reservation = ledger.get_reservation(reserved["capacity_reservation_id"])
     assert reservation["dimensions"] == {"gpu_count": 4}
 
@@ -1860,6 +1878,7 @@ def test_a_row_with_no_stored_pool_is_not_admitted_against(caplog):
             claim={"offering_mode": "vm", "pool_id": "r1", "gpu_count": 1}
         ) is None
         assert ledger.reserve(
+            placement_key="placement-64",
             claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={}
         ) is None
     # Every claim, pinned or not, is refused by the missing pool itself.
@@ -1873,7 +1892,7 @@ def test_a_row_with_no_stored_pool_is_in_no_pool_for_reconciliation_and_reservat
     reservation backed by it resolves to no pool."""
     ledger = _make_ledger()
     ledger.register_resource(resource_id="r1", total_units=4, pool_id="default")
-    reserved = ledger.reserve(claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={})
+    reserved = ledger.reserve(placement_key="placement-65", claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={})
     assert reserved is not None
     declaration = CapacityDeclaration(
         resource_id="r1",
@@ -1920,7 +1939,7 @@ def test_a_row_with_no_stored_pool_is_neither_scheduled_nor_assigned(caplog):
     ledger = _make_ledger()
     ledger.register_resource(resource_id="r1", total_units=4, pool_id="default")
     ledger.register_resource(resource_id="r2", total_units=4, pool_id="default")
-    reserved = ledger.reserve(claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={})
+    reserved = ledger.reserve(placement_key="placement-66", claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={})
     assert reserved is not None
     reservation_id = reserved["capacity_reservation_id"]
     held = ledger.get_reservation_backing_resource_id(reservation_id)
@@ -1953,7 +1972,7 @@ def test_a_row_with_no_stored_pool_is_neither_scheduled_nor_assigned(caplog):
 def test_resize_reservation_supersedes_with_a_new_id():
     ledger = _make_ledger()
     ledger.register_resource(resource_id="r1", total_units=4, pool_id="default")
-    old = ledger.reserve(claim={"offering_mode": "vm", **{"gpu_count": 2}}, deal_ref={"market": "vms"})
+    old = ledger.reserve(placement_key="placement-67", claim={"offering_mode": "vm", **{"gpu_count": 2}}, deal_ref={"market": "vms"})
     assert old is not None
     old_id = old["capacity_reservation_id"]
 
@@ -1974,7 +1993,7 @@ def test_resize_reservation_sees_capacity_the_old_hold_was_consuming():
     though the old hold is nominally still "using" all 4 until this call."""
     ledger = _make_ledger()
     ledger.register_resource(resource_id="r1", total_units=4, pool_id="default")
-    old = ledger.reserve(claim={"offering_mode": "vm", **{"gpu_count": 4}}, deal_ref={"market": "vms"})
+    old = ledger.reserve(placement_key="placement-68", claim={"offering_mode": "vm", **{"gpu_count": 4}}, deal_ref={"market": "vms"})
     assert old is not None
     resized = ledger.resize_reservation(old_capacity_reservation_id=old["capacity_reservation_id"], new_claim={"offering_mode": "vm", **{"gpu_count": 4}}, deal_ref={"market": "vms"},)
     assert resized is not None
@@ -1988,7 +2007,7 @@ def test_resize_reservation_rolls_back_fully_when_new_shape_is_unavailable():
     never actually released -- not two independently-reversible steps."""
     ledger = _make_ledger()
     ledger.register_resource(resource_id="r1", total_units=4, pool_id="default")
-    old = ledger.reserve(claim={"offering_mode": "vm", **{"gpu_count": 4}}, deal_ref={"market": "vms"})
+    old = ledger.reserve(placement_key="placement-69", claim={"offering_mode": "vm", **{"gpu_count": 4}}, deal_ref={"market": "vms"})
     assert old is not None
     old_id = old["capacity_reservation_id"]
 
@@ -2033,6 +2052,7 @@ def _guarded(permit: bool = True) -> tuple[CapacityLedgerService, _Guard]:
 def test_a_release_the_guard_permits_frees_the_capacity_and_a_retry_still_asks():
     ledger, guard = _guarded()
     reservation_id = ledger.reserve(
+        placement_key="placement-70",
         claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={"market": "vms"}
     )["capacity_reservation_id"]
 
@@ -2046,6 +2066,7 @@ def test_a_release_the_guard_permits_frees_the_capacity_and_a_retry_still_asks()
 def test_a_release_the_guard_refuses_changes_nothing():
     ledger, guard = _guarded(permit=False)
     reservation_id = ledger.reserve(
+        placement_key="placement-71",
         claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={"market": "vms"}
     )["capacity_reservation_id"]
     ledger.commit(capacity_reservation_id=reservation_id, lease_end_utc="2099-01-01 00:00")
@@ -2061,6 +2082,7 @@ def test_a_release_the_guard_refuses_changes_nothing():
 def test_a_forced_release_is_the_operator_s_override_and_is_not_guarded():
     ledger, guard = _guarded(permit=False)
     reservation_id = ledger.reserve(
+        placement_key="placement-72",
         claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={"market": "vms"}
     )["capacity_reservation_id"]
 
@@ -2073,6 +2095,7 @@ def test_a_forced_release_is_the_operator_s_override_and_is_not_guarded():
 def test_an_expired_hold_the_guard_refuses_waits_for_a_later_sweep():
     ledger, guard = _guarded(permit=False)
     reservation_id = ledger.reserve(
+        placement_key="placement-73",
         claim={"offering_mode": "vm", "gpu_count": 1},
         deal_ref={"market": "vms"},
         ttl_seconds=-1,
@@ -2090,6 +2113,7 @@ def test_an_expired_hold_the_guard_refuses_waits_for_a_later_sweep():
 def test_a_resize_asks_the_guard_for_the_old_reservation_and_a_refusal_keeps_it():
     ledger, guard = _guarded()
     old_id = ledger.reserve(
+        placement_key="placement-74",
         claim={"offering_mode": "vm", "gpu_count": 2}, deal_ref={"market": "vms"}
     )["capacity_reservation_id"]
 
@@ -2102,6 +2126,7 @@ def test_a_resize_asks_the_guard_for_the_old_reservation_and_a_refusal_keeps_it(
 
     refused_ledger, refusing = _guarded(permit=False)
     kept_id = refused_ledger.reserve(
+        placement_key="placement-75",
         claim={"offering_mode": "vm", "gpu_count": 2}, deal_ref={"market": "vms"}
     )["capacity_reservation_id"]
     assert refused_ledger.resize_reservation(
@@ -2117,6 +2142,7 @@ def test_a_resize_rolled_back_for_want_of_capacity_releases_nothing():
     resize: the old reservation stays held."""
     ledger, guard = _guarded()
     old_id = ledger.reserve(
+        placement_key="placement-76",
         claim={"offering_mode": "vm", "gpu_count": 4}, deal_ref={"market": "vms"}
     )["capacity_reservation_id"]
 
@@ -2134,6 +2160,7 @@ def test_with_no_guard_every_reclaim_is_permitted():
     ledger = _make_ledger()
     ledger.register_resource(resource_id="r1", total_units=4, pool_id="default")
     reservation_id = ledger.reserve(
+        placement_key="placement-77",
         claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={"market": "vms"}
     )["capacity_reservation_id"]
     ledger.commit(capacity_reservation_id=reservation_id, lease_end_utc="2099-01-01 00:00")
@@ -2153,6 +2180,7 @@ def test_with_no_guard_every_reclaim_is_permitted():
 def _held(ledger: CapacityLedgerService) -> str:
     ledger.register_resource(resource_id="lease-r1", total_units=4, pool_id="default")
     reservation = ledger.reserve(
+        placement_key="placement-78",
         claim={"offering_mode": "vm", "gpu_count": 1},
         deal_ref={"market": "vms"},
     )
@@ -2235,7 +2263,7 @@ def test_a_legacy_claim_requests_the_composition_mirror_dimension():
         resource_id="h", pool_id="default", capacity={"gpu_count": 4, "ram_gb": 64},
     )
 
-    reserved = vm.reserve(claim={"offering_mode": "vm", "gpu_count": 2}, deal_ref={})
+    reserved = vm.reserve(placement_key="placement-79", claim={"offering_mode": "vm", "gpu_count": 2}, deal_ref={})
 
     assert reserved["dimensions"] == {"gpu_count": 2}
     assert reserved["allocated_gpu_count"] == 2
@@ -2251,6 +2279,7 @@ def test_admission_matches_the_unit_total_only_under_the_composition_mirror():
     neutral.register_resource(resource_id="q", pool_id="default", capacity={"units": 3})
 
     assert neutral.reserve(
+        placement_key="placement-80",
         claim={"offering_mode": "vm", "units": 1, "gpu_count": 3}, deal_ref={}
     ) is None
 
@@ -2307,7 +2336,7 @@ def test_a_held_resource_cannot_change_pool_until_it_is_drained():
     ledger = _make_ledger()
     _declare_pool(ledger, "pool-b", "vm")
     ledger.register_resource(resource_id="r1", pool_id="default", total_units=4)
-    reserved = ledger.reserve(claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={})
+    reserved = ledger.reserve(placement_key="placement-81", claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={})
 
     with pytest.raises(CapacityConflictError, match="cannot move"):
         ledger.register_resource(resource_id="r1", pool_id="pool-b", total_units=4)
@@ -2322,7 +2351,7 @@ def test_a_held_resource_cannot_change_pool_until_it_is_drained():
 def test_restating_the_same_pool_is_not_a_move():
     ledger = _make_ledger()
     ledger.register_resource(resource_id="r1", pool_id="default", total_units=4)
-    ledger.reserve(claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={})
+    ledger.reserve(placement_key="placement-82", claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={})
 
     updated = ledger.register_resource(
         resource_id="r1", pool_id="default", total_units=6,
@@ -2336,7 +2365,7 @@ def test_naming_any_pool_for_a_row_with_no_stored_pool_is_a_move():
     into `default` is a move, refused while a reservation holds it."""
     ledger = _make_ledger()
     ledger.register_resource(resource_id="r1", pool_id="default", total_units=4)
-    reserved = ledger.reserve(claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={})
+    reserved = ledger.reserve(placement_key="placement-83", claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={})
     assert reserved is not None
     _strip_stored_pool(ledger, "r1")
 
@@ -2477,6 +2506,7 @@ def test_a_reservation_racing_a_pool_move_never_survives_against_the_moved_resou
     def reserve():
         try:
             outcomes["reserve"] = ledger.reserve(
+                placement_key="placement-84",
                 claim={"offering_mode": "vm", "gpu_count": 1, "resource_id": "r1"},
                 deal_ref={},
             )
@@ -2523,7 +2553,7 @@ def test_a_settlement_assignment_outside_the_serialized_region_is_refused():
     writes only under the lock that serializes it with that check."""
     ledger = _make_ledger()
     ledger.register_resource(resource_id="r1", pool_id="default", total_units=4)
-    reserved = ledger.reserve(claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={})
+    reserved = ledger.reserve(placement_key="placement-85", claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={})
 
     with ledger._session_factory() as db:
         with pytest.raises(RuntimeError, match="serialized"):
@@ -2643,6 +2673,7 @@ def _with_effect(*, permit: bool = True, fails: bool = False):
     ledger = _make_ledger(release_guard=_Guard(permit), release_effect=effect)
     ledger.register_resource(resource_id="r1", total_units=4, pool_id="default")
     reservation_id = ledger.reserve(
+        placement_key="placement-86",
         claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={"market": "vms"}
     )["capacity_reservation_id"]
     return ledger, effect, reservation_id
@@ -2689,6 +2720,7 @@ def test_a_lapsed_hold_runs_the_effect():
     ledger = _make_ledger(release_effect=effect)
     ledger.register_resource(resource_id="r1", total_units=4, pool_id="default")
     reservation_id = ledger.reserve(
+        placement_key="placement-87",
         claim={"offering_mode": "vm", "gpu_count": 1},
         deal_ref={"market": "vms"},
         ttl_seconds=60,
@@ -2700,7 +2732,7 @@ def test_a_lapsed_hold_runs_the_effect():
         db.commit()
 
     # The next admission sweeps lapsed holds before it reserves.
-    ledger.reserve(claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={"market": "vms"})
+    ledger.reserve(placement_key="placement-88", claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={"market": "vms"})
 
     assert effect.ran == [(reservation_id, "released")]
 

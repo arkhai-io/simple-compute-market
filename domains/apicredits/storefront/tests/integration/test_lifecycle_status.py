@@ -25,7 +25,6 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-from core_storefront.auth import signed_response_headers
 from market_alkahest import ALKAHEST_CHAIN_PROBE_LOOP, AlkahestChainProbe, ProbedChain
 from market_capacity_publication import SiteEventCycle
 from market_config.config_loader import ChainConfig
@@ -61,6 +60,7 @@ from apicredits_storefront.settlement_composition import (
 )
 from apicredits_storefront.utils import config as storefront_config
 from tests._settings_overrides import settings_overrides
+from tests.site_authority import signed_site_answer, verified_site_request
 from tests.integration.test_publish_reconcile import _QuotaRuntime, _quota_service
 
 # Deterministic development keys for this test only; never used on any network.
@@ -440,18 +440,15 @@ class _CreditsLedger:
             raise httpx.ConnectError("connection refused", request=request)
         self.registrations += 1
         resource_id = request.url.path.rsplit("/", 1)[-1]
-        body = {"resource_id": resource_id}
-        headers = signed_response_headers(
-            signer=_LEDGER_SIGNER,
-            role="service",
-            method=request.method,
+        verified = verified_site_request(
+            request,
+            authority=_LEDGER_SIGNER,
             operation="capacity_resource_put",
             resource=resource_id,
-            request_id=request.headers["X-Market-Request-ID"],
-            status=200,
-            body=body,
         )
-        return httpx.Response(200, json=body, headers=headers)
+        return signed_site_answer(
+            verified, authority=_LEDGER_SIGNER, status=200, body={"resource_id": resource_id}
+        )
 
 
 async def test_the_seed_completes_once_the_credits_service_answers(

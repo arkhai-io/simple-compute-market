@@ -42,7 +42,6 @@ from typing import Any
 
 import httpx
 import pytest
-from fastapi import FastAPI
 from httpx import ASGITransport
 
 from compute_provisioning.jobs.db import JobRecord
@@ -59,7 +58,7 @@ from compute_provisioning_contracts import (
     LeaseState,
     LeaseTermination,
 )
-from compute_provisioning_service.main import app
+from compute_provisioning_service.main import api, app
 from . import bare_metal_deal
 from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER, fake_create_stdout
 from market_fulfillment import (
@@ -88,18 +87,10 @@ from vm_provisioning_adapter.guest_names import fulfillment_guest_name
 from vm_provisioning_adapter.codec import VM_RESULT_FACTS
 from vm_provisioning_adapter.services.mock_output import shipped_output
 from market_resource_pools_contracts import PoolCreate, PoolUpdate
-from market_site.router import make_capacity_router
 from compute_provisioning_contracts import HostCreate, RelayCreate
 
 _PLAYBOOK_PATH = "playbooks/vm-operations.yaml"
 _PROVIDER_CONFIG = {"playbook_path": _PLAYBOOK_PATH, "extra_vars": {"region": "eu"}}
-
-# Exercise the real site-capacity wire contract and fulfillment API in one ASGI app.
-app.include_router(
-    make_capacity_router(lambda: _container_module.resolved_capacity_ledger_service),
-    prefix="/site/api/v1",
-)
-
 
 class FulfillmentApi:
     """Call-shape adapter over the canonical `ComputeProvisioningClient`.
@@ -245,6 +236,7 @@ async def _reserved_capacity(
     )
     reservation_claim = {"offering_mode": "vm", **(claim or {"gpu_count": 1})}
     reserved = capacity_ledger_service.reserve(
+        placement_key=f"placement-{uuid.uuid4()}",
         claim=reservation_claim,
         deal_ref={"agreement_id": f"agreement-{pool_id}", "market": "vms"},
         lease_duration_seconds=lease_duration_seconds,
@@ -540,7 +532,7 @@ class TestTeardownPreparation:
             pool = resource_pool_service.get_pool_in_session(db, pool_id)
             pool_config = dict(pool.provider_config)
 
-        provider = app.container.vm_runtime().fulfillment_provider()
+        provider = api.container.vm_runtime().fulfillment_provider()
         settlement_result = SettlementResult(
             capacity_reservation_id=capacity_reservation_id,
             fulfillment_id=begin_result["fulfillment_id"],
@@ -690,7 +682,7 @@ class TestAcknowledgementFailureRecovery:
 
         session_factory = _container_module.resolved_session_factory
         resource_pool_service = _container_module.resolved_resource_pool_service
-        provider = app.container.vm_runtime().fulfillment_provider()
+        provider = api.container.vm_runtime().fulfillment_provider()
         faulty_orchestrator = FulfillmentOrchestrator(
             provider_registry=ProviderRegistry({"vm.ansible": provider}),
             unit_of_work=SqlAlchemyFulfillmentUnitOfWork(
@@ -1123,6 +1115,7 @@ class TestRelayPortLifecycleOverTheApi:
             declaration, pool_id=declaration_pool, host_id=host_id, total_units=4,
         )
         reserved = await clients.site.reserve(
+            placement_key=f"placement-{uuid.uuid4()}",
             claim={"offering_mode": "vm", "gpu_count": 1, "resource_id": declaration},
             deal_ref={"agreement_id": f"agreement-{suffix}", "market": "vms"},
         )

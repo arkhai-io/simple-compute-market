@@ -2231,7 +2231,7 @@ tasks are ordered so the declarations, the wire changes and the core's compositi
 before the clients and doubles move. Section 6's handoff applies: keep `dependency.py`'s
 annotations evaluated, for the older FastAPI some authorities lock.
 
-- [ ] 7.1 Declare every provisioning, hosted-site, site-kit and API-credits route as
+- [x] 7.1 Declare every provisioning, hosted-site, site-kit and API-credits route as
       D6's table gives it, naming whether its operation has a target (the plan's
       preamble), and record the declarations in this task's note.
       - `kit/site`'s `SiteRouteContract` gains the required `exact_retry` field, from
@@ -2260,7 +2260,67 @@ annotations evaluated, for the older FastAPI some authorities lock.
       A route the table does not list, or one the code shows the table misreads, stops
       the section as a design question (D39). Verify with a unit test over each route
       table: every route declared or marked, and each declaration the table's.
-- [ ] 7.2 Make the site's reserve and release recognisable (D32, D35).
+
+      *Declared* (every route matches D6's table as D39, D42 and D43 complete it; no
+      route outside it was found). `ProvisioningRouteContract` gains a required
+      keyword-only `exact_retry` (refused at construction when not an `ExactRetry`);
+      a plain-data declaration names `exact_retry` as `"rerun"` or `"recorded"`,
+      refused by route name when absent or unknown; `optional_body_resource` is
+      gone on every contract type, since `credits_issue`'s `fulfillment_id` and
+      `capacity_release`'s `capacity_reservation_id` are required. An operation has
+      a target exactly when its contract binds `path_resource` or `body_resource`
+      (`has_target`); one with none resolves to resource `None`. `SiteRouteContract`
+      replaces `exact_retry_safe` with the required `exact_retry`, and
+      `site_route_contracts` carries it into the provisioning table.
+      - Provisioning, `RECORDED`: `relay_update`, `relay_enable`, `relay_disable`,
+        `relay_grant_key_stage`, `relay_rotate_token` (no read), `host_update`,
+        `host_enable`, `host_disable`, `host_key_capture`, `hosts_import` (no
+        target), `host_definitions_import` (no target), `pool_replace`,
+        `pool_update`, `pool_disable`, `pools_import` (no target),
+        `check_leases`, `fulfillment_convergence`, `_advance`, `_pause`, `_resume`,
+        `lease_watchdog_pause`, `_resume` (no target; the toggles no read),
+        `lease_retry_release`, and the mock rule writes `test_rule_add` (no
+        target), `_delete`, `_resume` and their `test_bare_metal_` copies.
+      - Provisioning, `RERUN`: every other route — `relay_create`, `host_create`,
+        `pool_create` (no target; keyed by the caller's name), `relay_grant_key_activate`,
+        `host_capacity`, `host_diagnostics`, the nine VM job routes,
+        `job_cancel_admin`, the lease, fulfillment and rotation routes,
+        `system_time` (no target), the dry runs `pools_validate` (no target),
+        `fulfillment_validate` (target: the body's reservation), `test_job_evaluate`
+        and its copy, `host_connectivity`, the credential reads, and every read.
+      - Hosted site: `capacity_resource_put` `RECORDED` (target),
+        `provisioning_capacity_definitions_import` `RECORDED` (no target);
+        `capacity_reserve` `RERUN` (no target; keyed by `placement_key`),
+        `capacity_release` `RERUN` (target: the body's reservation), commit, lease
+        activation and truncation `RERUN` (target), the probe and reads `RERUN`.
+      - API credits: `credits_key_adjust` `RECORDED` (target: the key); every other
+        route `RERUN`, `credits_key_consume_batch`, `credits_keys_list`,
+        `credits_system_status` and `credits_system_time` with no target.
+      - Unauthenticated, exactly D3's: `/health` and the OpenAPI pages on both
+        services (`Unauthenticated.of` adds the pages); on the API-credits service
+        also `/api/v1/system/health` and `/api/v1/system/version`.
+      - Reads the table names for `RECORDED` routes confirmed in the code: each
+        setter's get or list read; the lease read for `retry-release`; the rule list
+        for the mock writes. None further lacks one beyond those D6 marks.
+      - SQLite check: every `RECORDED` route writes in one transaction and holds
+        none near the 30 s lease, but the three cycle routes and `retry-release`
+        (several transactions, their provider and storefront calls outside them, as
+        D6 says) and
+        `capacity_definitions_import` (one transaction under the ledger lock over
+        the whole document, D6's row); the process-memory toggles and mock rules
+        write no database.
+
+      Unit: `provisioning/compute/service/tests/unit/test_route_declarations.py` holds
+      the assembled table (family, hosted site, pools, host import, VM, bare-metal and
+      both mock mounts) to D6's table — every operation's declaration and target, and
+      the set of operations equal to it; `kit/site/tests/unit/test_route_contract_declarations.py`
+      the site's contracts; `domains/apicredits/service/tests/unit/test_route_declarations.py`
+      the credits contracts, and its `test_route_contract_coverage.py` the
+      unauthenticated marks exactly, over the core's own inventory. Construction and
+      declaration refusals: `provisioning/compute/contracts/tests/unit/test_route_table.py`
+      (the contracts suite, 187 passed). The read and SQLite checks above rest on
+      reading the code, not on tests.
+- [x] 7.2 Make the site's reserve and release recognisable (D32, D35).
       - `ReserveRequest` gains `placement_key`, a required top-level field; a reserve
         without it is refused as malformed. The ledger recognises a reserve by its key
         alone: its recognition by `escrow_uid` alone and its adoption of an unkeyed row
@@ -2285,7 +2345,32 @@ annotations evaluated, for the older FastAPI some authorities lock.
       reserve retried before and after its hold expired, a replay changing its window
       refused, a reserve with no key refused, a release naming only an escrow refused),
       and the callers' unit suites.
-- [ ] 7.3 Make the provisioning operations recognisable, and answer an applied request
+
+      *Done:* `ReserveRequest.placement_key` is a required top-level field (422 when
+      absent, empty or null); the ledger recognises a reserve by its key alone, its
+      escrow recognition and unkeyed adoption gone, and still refuses a reserve whose
+      escrow another held reservation holds (409). `ReleaseRequest` requires
+      `capacity_reservation_id` and carries no `deal_ref`; under the core a release
+      naming none is refused 400 as an unbound resource before its model runs. The
+      keys move as planned: `{nid}:hold`, `{nid}:settlement`, `{fulfillment_id}:issuance`;
+      the VM administrator reserve takes `admin:<request_id>` from its middleware's
+      `request.state.marketplace_authenticated`, bare metal's from the
+      `X-Market-Request-ID` header after its authentication (both until sections 11
+      and 12). Outside the plan: the VM failure path (`failure_actions.py`,
+      `_release_capacity`) also sent the escrow release form with no reservation ID;
+      it now skips the release, as the API-credits fulfillment service does.
+      Library integration (`kit/site/tests/integration/test_ledger.py`): a reserve
+      retried while held and after its hold expired returns that hold, a committed
+      reservation answers its key, distinct keys reserve distinct capacity, a key in
+      `deal_ref` is bookkeeping, an escrow released admits another placement, a replay
+      changing its request refused. Through the core (`test_capacity_routes.py`,
+      rejection paths): a reserve with no key refused 422 admitting nothing, a release
+      naming only an escrow refused 400 releasing nothing. The callers' unit suites:
+      kit/site-client, kit/capacity-publication, core/storefront, compute delivery, the
+      VM (`test_admin_api`), bare-metal (`test_deal_controls`) and API-credits
+      storefronts; the VM failure path in `tests/integration/test_failure_release.py`;
+      each in `make test`.
+- [x] 7.3 Make the provisioning operations recognisable, and answer an applied request
       first (D33, D34, D36, D40).
       - Relay create requires `relay_id` (`create_relay`), and a repeat under it is
         refused 409.
@@ -2300,7 +2385,33 @@ annotations evaluated, for the older FastAPI some authorities lock.
 
       Verify by the provisioning service's and `kit/fulfillment`'s unit suites, and 7.4's
       integration cases.
-- [ ] 7.4 Replace `ProvisioningAuthMiddleware` and `SqlAlchemyProvisioningReplayStore`
+
+      *Done:* `RelayCreate.id` is required (the wire field keeps its name `id`,
+      matching `RelayResponse.id`); `create_relay` refuses a recorded ID with
+      `RelayExistsError` (409) before comparing the endpoint. Activation takes
+      `RelayGrantKeyActivate(kid)`, the `kid` the stage route answers, and activates
+      only the key staged now; any other key, the already active one included, is
+      refused 409 naming its state and the staged key (the delta's "MUST be refused";
+      D6's "answers the key's current state" is that refusal's detail). Host
+      `capacity` and `diagnostics` submit under `request_operation_id`, moved to the
+      VM adapter's `route_binding.py`, which reads the admitted request
+      (`request.state.authenticated_request`). `schedule_resource` answers an existing
+      assignment before the pool's delivery check, the no-host refusal reading the
+      assignment's provider. `rotate` answers a repeat of an applied intent from its
+      audit before the active-principal and intent-expiry checks; the audit lacked the
+      answer, so it gains `generation` and `current_valid_until` (7.10's migration
+      backfills them), and a nonce reused for another intent is refused. Library
+      integration: `provisioning/compute/tests/integration/test_relay_administration.py`
+      (a create under a recorded ID after a move refused; an activation after a later
+      staging leaves it staged; a retired or foreign key activates nothing);
+      `kit/fulfillment/tests/integration/test_scheduler.py` (an assignment answered
+      after its pool is disabled or withdrawn from the mode); provisioning's
+      `tests/integration/test_principal_authority.py` over the migrated database (a
+      repeat after the intent expired and the overlap ended answered as applied, the
+      audit holding the answer, a reused nonce refused changing nothing). Unit: the
+      relay route service's conflicts, the relay models, host operations submitting
+      under the request's operation, `test_request_operation_id.py`.
+- [x] 7.4 Replace `ProvisioningAuthMiddleware` and `SqlAlchemyProvisioningReplayStore`
       with the core's middleware form over provisioning's database, the hosted site's
       routes included. The core's route inventory and its application wrapper read
       `app.routes` one level deep, but FastAPI 0.139, which provisioning's lock
@@ -2336,7 +2447,38 @@ annotations evaluated, for the older FastAPI some authorities lock.
         admitted under version 3;
       - a double-dispatch case per `RERUN` mutation, with the moved-precondition variant
         for the rotation and the scheduling (D5), and the completeness test.
-- [ ] 7.5 Replace `SiteAuthMiddleware` and `InMemoryReplayStore` with the core's
+
+      *Done:* `compute_provisioning_service/admission.py` builds `provisioning_core`
+      over the container's signer, the principal authority's trust and a SQLAlchemy
+      replay store on the service's engine (`authenticated_request_replay_store`),
+      each read per request; `main.py` serves `app = install(api, provisioning_core,
+      routes=AdmissionRouteTable(...), unauthenticated=Unauthenticated.of("/health"))`
+      once the time and mock routers are mounted, and the lifespan runs the sweep.
+      `middleware/auth.py` is removed; the rate limiter and the lease and rotation
+      routes read the admitted principal. The kit walks routes through
+      `fastapi.routing.iter_route_contexts` where FastAPI has it (`served_routes`, used
+      by the wrapper and the inventory). Unit, the kit
+      (`kit/authenticated-requests/tests/unit/test_inventory.py`; 286 passed): the
+      inventory names an undeclared route of an included router by its whole path, a
+      middleware-form table binds an included router's routes, and the wrapper
+      answers another method on an included route a signed 405 naming its methods;
+      `change-workflow run test-before` on the file: those three fail at the base
+      (`RouteInventoryError: … *`), the rest pass. Unit, the service
+      (`test_route_binding.py`): the core installs over every route the service can
+      mount, and refuses an undeclared route inside an included router. Application
+      integration through the typed clients: `test_exact_retries.py` (13), every case
+      listed, the recorded and re-run 500s by overriding the hosts route service
+      through `api.dependency_overrides`, a 410 on `relay_update` past the default
+      retention; `test_double_dispatch.py`, one case per non-GET `RERUN` operation of
+      the assembled table (30, the mock mounts' dry runs included) and per
+      job-submitting GET (`host_capacity`, `host_diagnostics`, `vm_list`,
+      `vm_monitor`), the moved-precondition variants for the rotation and the
+      scheduling, and the completeness test reading the table; `test_admission.py`
+      (24), the refusals through the core, status and signature only. The VM operator
+      client's job methods and the mock rules client's `evaluate_job` gained
+      `request_id` for these retries. `make test-provisioning`: 692 unit, 668
+      integration passed.
+- [x] 7.5 Replace `SiteAuthMiddleware` and `InMemoryReplayStore` with the core's
       middleware form. The store is bound to each hosting service's database, and no
       in-memory store remains outside tests (D7). Verify by `kit/site`'s integration
       suite, and application integration tests that a replay inside the skew across a
@@ -2344,7 +2486,27 @@ annotations evaluated, for the older FastAPI some authorities lock.
       API-credits service, starting with its version probe marked, answers
       `/api/v1/system/version` and `/api/v1/system/health` unsigned to a caller holding
       no credential (D41).
-- [ ] 7.6 Require `idempotency_key` on consume and consume-batch in the version 3 wire
+
+      *Done:* `kit/site`'s `SiteAuthMiddleware`, `InMemoryReplayStore`, version 2
+      headers and canonical query form are gone; `SiteRouteTable` is the core's table
+      over site contracts and `SiteIdentity.trust` its trust (`TrustsNoOne` for an
+      unconfigured role, logged). The API-credits service serves `app = install(api,
+      credits_core, routes=SiteRouteTable(...), unauthenticated=Unauthenticated.of(
+      "/health", "/api/v1/system/health", "/api/v1/system/version"))` with its store on
+      the credits database; without an identity it keeps the `X-Admin-Key` gate on
+      `api`. kit/site integration, the router under the core over migrated SQLite files
+      through the typed clients (`test_site_admission.py`,
+      `test_site_reads_and_retries.py`, `test_site_time_setting.py`,
+      `test_site_replay_across_restart.py`): the refusals signed, unmatched requests
+      answered signed over a stated identity, an altered query refused, a recorded
+      retry answered without dispatch, the time-set's exemption only under injected
+      time, a signed 500, the replay row on disk and a reused request ID refused across
+      a restart; `make -C kit/site test` 401 passed. API-credits application
+      integration (`test_service_start.py`): an adjust's exact retry answered recorded
+      and a changed reuse refused across a restart; the three probes answered unsigned
+      to a caller holding no credential; the service refusing to start on a zero
+      setting.
+- [x] 7.6 Require `idempotency_key` on consume and consume-batch in the version 3 wire
       models; the Python middleware client mints one where its caller gives none
       (api-credits "Consumption omits its idempotency key"). `keys_service.py:consume`
       answers a recorded idempotency key as a duplicate before the key's status (D36).
@@ -2353,7 +2515,20 @@ annotations evaluated, for the older FastAPI some authorities lock.
       - an exact consume retry re-run, charged once;
       - a consume retried after its key was revoked answered as a duplicate, charging
         nothing (api-credits "A consume is retried after its key was revoked").
-- [ ] 7.7 Prove adjust's crash boundary, renewal and post-commit failure through the API
+
+      *Done:* `ConsumeRequest` and `ConsumeBatchItem` require `idempotency_key`;
+      `consume` answers a recorded key as a duplicate before the key's status. The
+      Python middleware client mints a key where its caller gives none; outside the
+      plan, so do the TypeScript and Rust clients (`client.ts`, `client.rs`; 0.1.2 and
+      0.1.1), whose direct consume the shared models would otherwise refuse 422 (their
+      gates already pass keys). Application integration through the typed client
+      (`test_consume_retries.py`): a consume without the key refused 422 before
+      charging (a rejection path); an exact retry re-run, charged once; a retry after
+      revocation answered as a duplicate, charging nothing. Library integration:
+      `test_keys_service.py::test_a_recorded_consumption_is_a_duplicate_before_the_keys_status`.
+      Unit: key minting in the Python client. The TypeScript and Rust suites and the
+      conformance session pass in `make test`.
+- [x] 7.7 Prove adjust's crash boundary, renewal and post-commit failure through the API
       (D7). Verify as application integration tests through the typed client:
       - a crash after `KeysService.adjust` commits and before the outcome is recorded:
         its exact retry answered `exact_retry_outcome_unknown`, the balance adjusted
@@ -2368,7 +2543,21 @@ annotations evaluated, for the older FastAPI some authorities lock.
       - an issuance answer lost, its retry rotating the unused key's secret, and no
         secret in the replay store;
       - a double-dispatch case per `RERUN` mutation, and the completeness test.
-- [ ] 7.8 Move the clients to version 3 signing and response verification:
+
+      *Done:* application integration through `CreditsServiceClient`
+      (`test_adjust_retries.py`): the lost outcome answered
+      `exact_retry_outcome_unknown`, then a read showing the balance adjusted once; a
+      handler held past its lease, renewed on a stepped sleep, its retry in progress
+      then answered recorded; adjust raising after its commit, a recorded signed 500
+      whose retry adjusts nothing more; an exact retry older than a 600 s retention
+      answered a signed 410 `exact_retry_expired`, nothing adjusted; a lost issuance
+      answer whose retry rotates the unused key's secret, no secret in the replay
+      table. `test_double_dispatch.py`: 13 cases over the 12 non-GET `RERUN`
+      operations of both route tables and the consume-after-revocation variant, and
+      the completeness test. The credits clients gained `request_id` (a bounded map
+      repeating the origin) for these retries. `make -C domains/apicredits/service
+      test`: 139 passed.
+- [x] 7.8 Move the clients to version 3 signing and response verification:
       `compute_provisioning_client`, `kit/site-client`, the settlement credits client
       and the Python middleware client. `compute_provisioning_client`'s relay create
       takes `relay_id` and its activation the staged key's ID (D33, D40).
@@ -2388,7 +2577,27 @@ annotations evaluated, for the older FastAPI some authorities lock.
       - 7.4–7.7's integration tests;
       - application integration tests: a job-list read, and a projection read whose
         `after` an intermediary changed, each refused as an invalid proof.
-- [ ] 7.9 Move the suites in other packages that double these wires to version 3. Each
+
+      *Done:* the family client signs through `SigningBase.build` (JSON or multipart
+      bytes as sent, `encode_query`, the expected authorities as audience, an exact
+      retry repeating its origin from a bounded map of recent request IDs) and
+      verifies with `verify_market_response`; `kit/site-client`, the settlement
+      credits client and the Python middleware client likewise. The canonical query
+      forms, the version 2 header constants and `optional_body_resource` are gone. The
+      outbox records each notification's `request_origin` at its first queueing
+      (`reserve`, `request_origin`); nothing sends it until section 10 moves
+      `core/storefront-client`. Unit: the family client (100 passed: a no-target
+      request states no resource, the query sent as signed, a query altered after
+      signing refused by the doubled authority, multipart bytes digested, an exact
+      retry repeating its origin), kit/site-client (68), the credits clients
+      (`test_credits_client_signed.py`, the middleware's `test_client.py`, each with
+      the request-ID seam). Integration: the outbox origin (`test_injected_time.py`);
+      application integration in the provisioning service (`test_altered_queries.py`,
+      typed clients over a transport rewriting one query value): a job-list read whose
+      `limit` and a projection read whose `after` changed each refused 401, the same
+      reads left as signed answered; kit/site's reservation-list read likewise
+      (`test_site_reads_and_retries.py`).
+- [x] 7.9 Move the suites in other packages that double these wires to version 3. Each
       signs or verifies the version 2 provisioning or site wire, or imports
       `canonical_provisioning_request_body`, against the installed clients:
       - `domains/vms/storefront/tests/integration/test_site_trust.py`;
@@ -2405,17 +2614,58 @@ annotations evaluated, for the older FastAPI some authorities lock.
       Any further suite the functional checks find doubling these wires, or a reserve
       double carrying the key in `deal_ref`, moves here too, named in this task's note.
       Verify by those suites passing, via `make test-domains` and `make test-e2e-unit`.
-- [ ] 7.10 Migrations (D9). Add to provisioning's chain the kit's replay-table migration,
+
+      *Done:* moved, each against the installed clients: the VM storefront's
+      `fake_site.py` (a changed repeat under a key refused 409), `test_site_trust.py`,
+      `test_capacity_reservation_boundary.py` (the real router under the core) and
+      `test_lifecycle_ends.py`'s lease-read double; bare metal's `signed_sites.py` with
+      `test_site_clients.py`, `test_site_trust.py`, `test_app_composition.py`,
+      `test_store_open.py`, and `test_site_reservation.py` (the real router under the
+      core); the API-credits service's `test_signed_authority.py`; and, found by the
+      checks, the API-credits storefront's `test_startup_seed_quota.py` and
+      `test_lifecycle_status.py` and the sample app's `test_time_control.py`. The e2e
+      harness's `provisioning_test_client.py` signs version 3; it has no relay create
+      or activation. Reserve doubles carrying the key in `deal_ref` moved with 7.2.
+      Suites: VM storefront 1199 unit and 654 integration, bare metal 694, API-credits
+      storefront 299, sample app 11, `make test-e2e-unit` 1334, all passed.
+- [x] 7.10 Migrations (D9). Add to provisioning's chain the kit's replay-table migration,
       the outbox's origin column, and a space-freeing migration dropping
       `provisioning_replay_reservations`. Add the kit's replay-table migration to the
       API-credits service's chain. Verify by each chain's migration test:
       - provisioning's from its floor fixture, and from a database holding the 0.4.0
         table with rows, the file compacted after;
       - the API-credits service's from its floor.
-- [ ] 7.11 Add the retention and sweep-interval settings to provisioning's and the
+
+      *Done:* provisioning's chain appends the kit's replay table,
+      `20261129_001_drop_provisioning_replay_reservations` (`frees_space`),
+      `20261129_002_capacity_release_request_origin` and `20261129_003_rotation_answers`;
+      the API-credits chain appends the replay table. Library integration
+      (`test_migration_chain.py`): the floor adopted equal to a fresh chain; a 0.4.0
+      database with 2,000 replay rows compacted from 8.7 MB to 340 KB, the table gone;
+      a rerun changing nothing; `--check` previewing the drop and changing nothing; the
+      outbox origin and the rotation answers backfilled. API-credits
+      (`test_migrations.py::TestTheReplayTable`): from the previous head, the table
+      added and rows kept.
+- [x] 7.11 Add the retention and sweep-interval settings to provisioning's and the
       API-credits service's settings and chart values schemas. Verify by their
       configuration tests and chart render tests.
-- [ ] 7.12 Verify the section:
+
+      *Done:* both services read `authenticated_requests.recorded_outcome_retention_seconds`
+      and `…replay_prune_interval_seconds` (`settings.authenticated_requests`), positive
+      integers defaulting to 86400, documented in each `settings.toml`; provisioning
+      refuses a bad or unknown key at startup naming it (`InvalidSettingError`). Unit:
+      provisioning's `test_config.py` and the credits
+      `test_authenticated_requests_settings.py` (defaults, values, `0`, `-1`, `a-day`
+      refused naming the key); integration: provisioning's startup refusal. The
+      provisioning chart passes its `config` through as the service's profile, so the
+      keys are `config.authenticated_requests.*` in snake case, rendered only where
+      stated (`service-configuration.md` admits no other environment in the pod); the
+      chart's and the umbrella's schemas refuse anything but a positive integer; render
+      tests in `helm/charts/provisioning/tests/test_render.py`; the provisioning chart
+      is 0.2.0 and the umbrella's pin with it (the umbrella is already 0.6.0 on the
+      branch). The API-credits service has no chart (`domains/apicredits/compose.yml`
+      deploys it), so 7.11's chart half has nothing to apply to there.
+- [x] 7.12 Verify the section:
       - `make test-compute-provisioning`, `make test-compute-provisioning-client`,
         `make test-compute-provisioning-contracts`, `make test-provisioning`;
       - `kit/site`, `kit/site-client`, `kit/capacity-publication` and `kit/fulfillment`
@@ -2431,6 +2681,16 @@ annotations evaluated, for the older FastAPI some authorities lock.
       End-to-end: `provisioning`, `provisioning_readonly`, `provisioning_security`,
       `e2e_compute_dynamic_listings`, `e2e_credits_deal`, `e2e_credits_payment_deal` —
       evidence once section 16 lands.
+
+      *Done:* `change-workflow run pre-commit`: passed — the relock, then
+      `make validate-local` (`check-packaging`, then `make test`, every suite, the
+      provisioning, kit, domain, e2e-unit and chart render suites and the credits
+      middleware's TypeScript and Rust suites and conformance session among them), then
+      the repository's checks. Focused runs are in each task's note.
+      End-to-end: confirmed as planned — `provisioning`, `provisioning_readonly`,
+      `provisioning_security`, `e2e_compute_dynamic_listings`, `e2e_credits_deal`,
+      `e2e_credits_payment_deal`, evidence once section 16 lands. No evidence is owed
+      by validation: nothing here needs a push to produce.
 
 Notes (section 7):
 
@@ -2600,6 +2860,64 @@ Notes (section 7):
 - The owner's answer (2026-11-29): the change returns to design to settle these two
   routes. Nothing of section 7 was implemented by this session, and no task is checked.
   This commit holds only these notes.
+
+- **Implemented (2026-11-29), round 4's first session.** Handoff for the sections
+  after it:
+  - The provisioning service and the API-credits service are composed as the
+    registry is: the FastAPI application is `api`, the core wraps it as `app`
+    (`uvicorn …main:app` serves the wrapped one). A test reaching FastAPI's own
+    attributes uses `api`, one sending requests uses `app`. Both read their
+    signer, trust and replay store per request (`admission.py`), so a test's
+    container override reaches the core.
+  - FastAPI 0.139 (provisioning's lock) includes routers lazily; the kit's
+    `served_routes` walks `iter_route_contexts` where FastAPI has it, so every
+    authority on a newer FastAPI sees its included routes. A route matching
+    under the framework but bound by no contract (a rotation role outside
+    `admin|seller`) is answered the core's signed 404.
+  - The admitted request is at `request.state.authenticated_request`
+    (`market_authenticated_requests.application.ADMITTED_KEY`); the VM adapter's
+    `request_operation_id` and provisioning's `admitted_principal` read it.
+    Sections 11 and 12 replace the VM and bare-metal administrator reserve's
+    request ID (today their own middleware's and the `X-Market-Request-ID`
+    header) with it.
+  - The outbox's `request_origin` is recorded and unread: section 10, moving
+    `core/storefront-client`, passes it with the request ID on every send of a
+    capacity-released notification, and 11.3 proves the resend end to end.
+  - The typed clients repeat an exact retry's origin from a bounded map of the
+    last 1024 request IDs (family, site, credits and middleware clients); the VM
+    operator client's job methods and the mock rules client's `evaluate_job` take
+    `request_id`.
+  - The integration conftest's autouse signer patches `ASGITransport` to sign raw
+    requests under version 3, as the registry's does; it was the suite's existing
+    seam for raw calls and is kept for rejection paths and setup.
+  - Outside the plan, fixed here: the VM failure path's escrow release (7.2); the
+    TypeScript and Rust credits clients minting the now-required idempotency key
+    (7.6); the rotation audit keeping its answer (7.3, 7.10); `production-code.md`'s
+    statement that unmatched requests are answered unsigned.
+  - Recorded for another change: the Rust gate's `idem-<counter>` keys restart at
+    0 each process, so a consume after a restart can be answered as a duplicate
+    and charge nothing; `sign-multi-language-credits-middleware`'s row now owns it.
+  - Known and left: the rate limiter runs inside the core, so a 429 on a
+    `RECORDED` route would be recorded as its outcome (the limiter is off by
+    default); the permanent `site-capacity` and `compute-delivery` documents still
+    describe the placement key inside `deal_ref` (closeout's promotion).
+  - The fresh-context check found, and this section fixed: four job-submitting GET
+    routes without double-dispatch cases; the TypeScript and Rust consume gap;
+    unbounded request-context maps; the VM site double accepting a changed repeat;
+    missing floors (`arkhai-kit-identity>=0.6.0` on the middleware's `signed`
+    extra, the sample app's and the credits service's dev floors) and undeclared
+    dev dependencies; tests building tables with `create_all` or asserting raw
+    success bodies; generic transport calls where typed methods could take a
+    request ID; a comment describing behaviour not yet built; stale docstrings.
+    Declined: the conftest's `ASGITransport` patch (above); exporting `ADMITTED_KEY`
+    through the kit's `__all__` (the name is public in its module); the API-credits
+    adjust refusals asserting their body code through the typed client, which
+    raises `HTTPStatusError` and whose code is the only thing telling a lost
+    outcome from one in progress; two storefront tests still patching
+    module-imported names where the code offers no seam.
+  - The session was large: five subagents implemented 7.2, 7.3 and the test moves
+    under this session's direction. The next sections should start in a fresh
+    session.
 
 ## 8. The site kit and the API-credits service on the admission core
 

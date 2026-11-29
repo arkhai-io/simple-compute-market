@@ -26,7 +26,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-apicredits-middleware"
-version = "0.1.2"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -44,6 +44,7 @@ test = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "arkhai-kit-identity" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
@@ -51,7 +52,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
-    { name = "arkhai-kit-identity", marker = "extra == 'signed'" },
+    { name = "arkhai-kit-identity", marker = "extra == 'signed'", specifier = ">=0.6.0" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8.0.0" },
     { name = "pytest-asyncio", marker = "extra == 'test'", specifier = ">=0.23.0" },
@@ -60,6 +61,7 @@ provides-extras = ["signed", "test"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "arkhai-kit-identity", specifier = ">=0.6.0" },
     { name = "pytest", specifier = ">=8.0.0" },
     { name = "pytest-asyncio", specifier = ">=0.23.0" },
 ]

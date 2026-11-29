@@ -9,6 +9,7 @@ what the site records, is counted and never overwritten.
 
 from __future__ import annotations
 
+import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -80,6 +81,7 @@ def world():
 
 def _committed(ledger) -> str:
     reserved = ledger.reserve(
+        placement_key=f"placement-{uuid.uuid4()}",
         claim={"offering_mode": "vm", "gpu_count": 1, "host_id": "kvm1"},
         deal_ref={"listing_id": "listing-1"},
     )

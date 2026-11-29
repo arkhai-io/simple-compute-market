@@ -18,22 +18,23 @@ from compute_provisioning.startup import (
 )
 
 import injected_time
-from compute_provisioning_contracts import (
-    PROVISIONING_TIME_OPERATION,
-    PrincipalRotationResponse,
-)
+from compute_provisioning_contracts import PrincipalRotationResponse
+from market_authenticated_requests import Unauthenticated, install
 from market_identity import RotationRequest
 from compute_provisioning_service import app_runtime
 from compute_provisioning_service import container as _container_module
 from compute_provisioning_service.container import container
 from compute_provisioning_service.config import settings
-from compute_provisioning_service.middleware.auth import ProvisioningAuthMiddleware
+from compute_provisioning_service.admission import admitted_principal, provisioning_core
 from compute_provisioning_service.middleware.rate_limit import AgentRateLimitMiddleware
 from compute_provisioning_service.services.capacity_inventory import (
     load_capacity_pool_metadata,
     load_capacity_resource_inventory,
 )
-from compute_provisioning_service.route_table import assemble_service_route_table
+from compute_provisioning_service.route_table import (
+    AdmissionRouteTable,
+    assemble_service_route_table,
+)
 from compute_provisioning_service.controllers.capacity_definitions_controller import CapacityDefinitionsController
 from compute_provisioning_service.controllers.pools_controller import PoolController
 from compute_provisioning_service.controllers.fulfillment_controller import FulfillmentController
@@ -106,7 +107,8 @@ async def lifespan(_: FastAPI):
     )
 
     try:
-        yield
+        async with provisioning_core.sweeping():
+            yield
     finally:
         logger.info("Shutdown initiated...")
         await stop_compute_provisioning_runtime(
@@ -123,12 +125,14 @@ PROVISIONING_DESCRIPTION = (
     "lifecycle, executing through the domain adapters composed into it (VM and "
     "bare metal).\n\n"
     "## Authentication\n\n"
-    "Every route but `/health`, `/docs`, and `/redoc` uses the scheme-tagged "
-    "marketplace request signature v2 contract. A request is body-bound to a "
-    "configured caller principal under the role it asserts, and each route "
-    "admits the roles its contract names: the seller (a storefront) and the "
-    "administrator, or the administrator alone. Responses are signed by the "
-    "configured provisioning service principal.\n\n"
+    "Every route but `/health` and the OpenAPI pages is authenticated under the "
+    "marketplace's version 3 RFC 9421 request profile. A request states its "
+    "operation, the object it acts on where it has one, its audience, origin "
+    "and request ID, and is signed by a principal the service holds active for "
+    "the role it asserts; each route admits the roles its contract names: the "
+    "seller (a storefront) and the administrator, or the administrator alone. "
+    "Every answer naming a request is signed by the provisioning service's "
+    "principal, refusals included.\n\n"
     "## Job lifecycle\n\n"
     "```\n"
     "queued --> running --> succeeded\n"
@@ -259,14 +263,16 @@ def _bare_metal_mock_router():
 
 
 # Every route this service mounts, from every owner that declares one: what the
-# authentication middleware admits. Each adapter contributes its declarations
-# beside its routers.
+# admission core admits. Each adapter contributes its declarations beside its
+# routers.
 provisioning_route_table = assemble_service_route_table(
     vm_route_contracts(),
     bare_metal_route_contracts(),
 )
 
-app = build_compute_provisioning_app(
+# The FastAPI application; the admission core wraps it as ``app`` below, once
+# every route is mounted.
+api = build_compute_provisioning_app(
     config=ComputeProvisioningAppConfig(
         title="Provisioning Service",
         version=SERVICE_VERSION,
@@ -274,26 +280,14 @@ app = build_compute_provisioning_app(
         openapi_tags=PROVISIONING_OPENAPI_TAGS,
     ),
     lifespan=lifespan,
-    # Middleware order matches the previous direct add_middleware calls.
+    # The admission core wraps the whole application, so each of these runs
+    # only for a request it admitted, or for one it passes on unauthenticated.
     middlewares=(
         ComputeProvisioningMiddlewareMount(
             AgentRateLimitMiddleware,
             {
                 "enabled": settings.enable_rate_limiting,
                 "max_requests": settings.rate_limit_requests_per_minute,
-            },
-        ),
-        ComputeProvisioningMiddlewareMount(
-            ProvisioningAuthMiddleware,
-            {
-                "identity_provider": container.identity_context,
-                "replay_store_provider": container.provisioning_replay_store,
-                "principal_authority_provider": container.principal_authority,
-                "route_table": provisioning_route_table,
-                "max_timestamp_skew": int(
-                    getattr(settings, "identity_max_timestamp_skew_seconds", 300)
-                ),
-                "time_setting_operation": PROVISIONING_TIME_OPERATION,
             },
         ),
         ComputeProvisioningMiddlewareMount(
@@ -333,7 +327,7 @@ app = build_compute_provisioning_app(
 )
 
 # Durable administrator-controlled caller-principal rotation.
-@app.post("/api/v1/identity/rotations/{role}", response_model=PrincipalRotationResponse)
+@api.post("/api/v1/identity/rotations/{role}", response_model=PrincipalRotationResponse)
 async def rotate_provisioning_principal(
     role: str,
     body: RotationRequest,
@@ -344,7 +338,7 @@ async def rotate_provisioning_principal(
             container.principal_authority().rotate(
                 role,
                 body,
-                actor=request.state.marketplace_principal,
+                actor=admitted_principal(request),
             )
         )
     except PrincipalRotationError as exc:
@@ -355,20 +349,29 @@ async def rotate_provisioning_principal(
 # injected: a wall-time service serves no such route, and its time is changed
 # only by reconfiguring and restarting it.
 if injected_time.TimeRouteService(injected_time.installed()).settable:
-    app.include_router(make_time_router())                                           # /api/v1/system/time
+    api.include_router(make_time_router())                                           # /api/v1/system/time
 
 # Test controller — only mounted when mock profile is active.
 # Never present in production or staging.
 import os as _os
 _active_profiles = [p.strip() for p in _os.environ.get("ACTIVE_PROFILES", "").split(",") if p.strip()]
 if "mock" in _active_profiles:
-    app.include_router(test_jobs_controller.router)                                  # /test/jobs/*
-    app.include_router(_vm_mock_router())                                            # /test/*
-    app.include_router(_bare_metal_mock_router())                                    # /test/bare-metal/*
+    api.include_router(test_jobs_controller.router)                                  # /test/jobs/*
+    api.include_router(_vm_mock_router())                                            # /test/*
+    api.include_router(_bare_metal_mock_router())                                    # /test/bare-metal/*
     logger.info("Test controllers mounted at /test/* (mock profile active)")
 
 # Expose the container on the app instance for integration test overrides.
-app.container = container  # type: ignore[attr-defined]
+api.container = container  # type: ignore[attr-defined]
+
+# Every request reaches the application through the admission core, which
+# refuses to start over a route the table neither declares nor marks.
+app = install(
+    api,
+    provisioning_core,
+    routes=AdmissionRouteTable(provisioning_route_table),
+    unauthenticated=Unauthenticated.of("/health"),
+)
 
 
 def run() -> None:

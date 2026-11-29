@@ -19,6 +19,7 @@ from __future__ import annotations
 from sqlalchemy import Connection
 
 from market_resource_pools.migrations import BASELINE as POOLS_BASELINE
+from market_authenticated_requests.sqlalchemy_support import SQLALCHEMY_REPLAY_TABLE_MIGRATION
 from market_schema_migrations import Chain, Migration
 from market_site.migrations import BASELINE as SITE_BASELINE
 from market_site.migrations import MIGRATIONS as SITE_MIGRATIONS
@@ -95,5 +96,5 @@ CHAIN: Chain[Connection] = Chain(
     service=SERVICE,
     command=COMMAND,
     baselines=(POOLS_BASELINE, SERVICE_BASELINE, SITE_BASELINE),
-    migrations=SITE_MIGRATIONS,
+    migrations=(*SITE_MIGRATIONS, SQLALCHEMY_REPLAY_TABLE_MIGRATION),
 )

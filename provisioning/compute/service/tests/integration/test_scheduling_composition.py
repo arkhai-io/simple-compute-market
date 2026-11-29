@@ -11,6 +11,8 @@ commits, or a controlled failure rolls back, together.
 """
 from __future__ import annotations
 
+import uuid
+
 from dependency_injector import providers
 from market_identity import Ed25519Signer
 from compute_provisioning_service.identity import ProvisioningIdentityContext
@@ -110,6 +112,7 @@ def test_real_container_resolves_scheduling_dependencies_to_one_boundary():
         total_units=10, enabled=True, pool_id="pool-a", host_id="kvm1",
     )
     reservation = ledger.reserve(
+        placement_key=f"placement-{uuid.uuid4()}",
         claim={"offering_mode": "vm", "gpu_count": 1},
         deal_ref={"agreement_id": "composition-1", "market": "vms"},
     )
@@ -177,6 +180,7 @@ def test_real_container_composed_schedule_rolls_back_all_participating_tables():
     # real write, not a same-resource no-op, so its rollback is actually
     # exercised.
     first_reservation = ledger.reserve(
+        placement_key=f"placement-{uuid.uuid4()}",
         claim={"offering_mode": "vm", "gpu_count": 1},
         deal_ref={"agreement_id": "composition-rollback-warmup", "market": "vms"},
     )
@@ -188,6 +192,7 @@ def test_real_container_composed_schedule_rolls_back_all_participating_tables():
     )
 
     reservation = ledger.reserve(
+        placement_key=f"placement-{uuid.uuid4()}",
         claim={"offering_mode": "vm", "gpu_count": 1},
         deal_ref={"agreement_id": "composition-rollback-1", "market": "vms"},
     )

@@ -199,3 +199,4 @@ async def test_payment_negotiation_is_accepted_and_recorded(
         "key_id": None,
     }
     assert [claim["units"] for claim in storefront.holds.claims] == [3]
+    assert storefront.holds.placement_keys == [f"{negotiation_id}:hold"]

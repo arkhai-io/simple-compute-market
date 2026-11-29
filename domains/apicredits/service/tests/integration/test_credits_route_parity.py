@@ -87,17 +87,13 @@ def test_keyed_middleware_routes_sign_the_path_key(contracts, middleware_client)
         )
 
 
-def test_batch_route_signs_the_empty_resource(contracts, middleware_client):
-    """The batch route names no single key, so the client signs "".
-
-    Asserted against the contract declaring no resource of its own: if the
-    service ever gave this route a resource, the client's empty string
-    would stop verifying.
-    """
+def test_the_batch_route_has_no_target(contracts, middleware_client):
+    """The batch route names no single key, so its operation has no target and
+    the client's request states no resource; a resource stated for it would be
+    refused as an operation mismatch."""
     contract = contracts[middleware_client.CONSUME_BATCH_OPERATION]
-    assert getattr(contract, "path_resource", None) is None
-    assert getattr(contract, "body_resource", None) is None
-    assert middleware_client.BATCH_RESOURCE == ""
+    assert not contract.has_target
+    assert middleware_client.BATCH_RESOURCE is None
 
 
 def test_storefront_operations_exist_and_admit_the_seller_role(contracts):
@@ -127,27 +123,21 @@ def test_the_operator_s_status_and_time_admit_the_administrator_alone(contracts)
     for operation in (sf.SYSTEM_STATUS_OPERATION, sf.SYSTEM_TIME_OPERATION):
         assert operation in contracts, sorted(contracts)
         contract = contracts[operation]
-        assert contract.permits(sf.ADMIN_ROLE), operation
-        assert not contract.permits(sf.STOREFRONT_ROLE), operation
-        assert not contract.permits("service"), operation
-        assert contract.path_resource is None and contract.body_resource is None
+        assert contract.roles == {sf.ADMIN_ROLE}, operation
+        assert not contract.has_target, operation
 
 
-def test_issuance_signs_the_optional_body_resource(contracts):
-    """`credits_issue` takes its resource from the body, optionally.
-
-    The client mirrors that by signing the body's `fulfillment_id` or the
-    empty string. Pinned because it is the one operation whose resource is
-    not a path segment, so it is the one most likely to be "fixed" into
-    signing something else.
-    """
+def test_issuance_binds_its_required_body_resource(contracts):
+    """`credits_issue` takes its resource from the body's required
+    `fulfillment_id`, which the client states as the request's resource.
+    Pinned because it is the one operation whose resource is not a path
+    segment."""
     from arkhai_apicredits.settlement import credits_client as sf
 
     contract = contracts[sf.ISSUE_OPERATION]
     assert sf.STOREFRONT_ROLE in contract.allowed_roles
     assert contract.body_resource == "fulfillment_id"
-    assert contract.optional_body_resource is True
-    assert getattr(contract, "path_resource", None) is None
+    assert contract.path_resource is None
 
 
 def test_the_two_clients_do_not_claim_each_others_roles(middleware_client):

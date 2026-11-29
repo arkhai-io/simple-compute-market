@@ -17,6 +17,9 @@ signed over the request identity its request states.
 
 Each form verifies a request against the raw query string it arrived with
 (:func:`received_query`), never one the framework decoded and re-encoded.
+
+Both the wrapper and the route inventory read the application's routes through
+:func:`served_routes`, which sees through a router the framework includes lazily.
 """
 
 from __future__ import annotations
@@ -38,6 +41,15 @@ from request_replay.asgi import (
 from starlette.datastructures import Headers
 from starlette.routing import BaseRoute, Match
 
+try:
+    # A FastAPI release that includes a router lazily, as one route with no path
+    # whose own routes are reached only through it, offers this walk of every
+    # route the application serves; one that includes eagerly has none, and its
+    # routes are the application's own.
+    from fastapi.routing import iter_route_contexts
+except ImportError:  # pragma: no cover - depends on the installed framework
+    iter_route_contexts = None
+
 from market_authenticated_requests.core import Admitted, AdmissionCore, Answer, PublicAdmitted, Verified
 from market_authenticated_requests.routes import (
     PublicBinding,
@@ -55,6 +67,23 @@ logger = logging.getLogger(__name__)
 BODY_KEY = "authenticated_request_body"
 ADMITTED_KEY = "authenticated_request"
 ANSWER_KEY = "authenticated_request_answer"
+
+
+def served_routes(app: Any) -> list[Any]:
+    """Every route ``app`` serves, one level each, in the order it matches them.
+
+    Each carries its ``path``, ``methods``, ``matches`` and, for a FastAPI route,
+    its ``dependant``. A router the framework includes lazily is one route of
+    the application with no path, so its routes are walked through the
+    framework's own route contexts, each with the prefix and dependencies its
+    inclusion gives it; a mounted application stays one route, by its mount's
+    path.
+    """
+
+    routes = list(getattr(app, "routes", ()))
+    if iter_route_contexts is None:
+        return routes
+    return list(iter_route_contexts(routes))
 
 
 def received_query(scope: Scope) -> str:
@@ -223,7 +252,7 @@ class AuthenticatedApplication:
         return verified
 
     def _app_routes(self) -> list[BaseRoute]:
-        return list(getattr(self._app, "routes", ()))
+        return served_routes(self._app)
 
     @staticmethod
     async def _send(send: Send, answer: Answer) -> None:

@@ -99,15 +99,15 @@ async def test_an_alkahest_deal_is_activated_before_it_is_available(tmp_path) ->
     repeated = await _deliver(runtime, negotiation_id)
 
     # One whole unit of the listing's Physical Resource, under the deal's
-    # placement key beside its escrow.
+    # placement key, its escrow recorded beside it.
     (reserve,) = capacity.reserve_calls
     assert reserve["claim"]["resource_id"] == "resource-1"
     assert reserve["claim"]["dimensions"] == {"units": 1}
     assert reserve["claim"]["offering_mode"] == "bare_metal"
+    assert reserve["placement_key"] == f"{negotiation_id}:settlement"
     assert reserve["deal_ref"] == {
         "escrow_uid": ESCROW_UID,
         "negotiation_id": negotiation_id,
-        "placement_key": f"{negotiation_id}:settlement",
     }
     record = _record(runtime, negotiation_id)
     # The commit holds the Agreement window, and the lease is activated once.
@@ -301,7 +301,7 @@ async def test_a_lost_reserve_acknowledgement_is_replayed_by_its_placement_key(
 
     first, replay = runtime.capacity_client.reserve_calls
     assert first["deal_ref"] == replay["deal_ref"]
-    assert replay["deal_ref"]["placement_key"] == f"{negotiation_id}:settlement"
+    assert first["placement_key"] == replay["placement_key"] == f"{negotiation_id}:settlement"
     row = await runtime.db.load_bare_metal_fulfillment_lifecycle(negotiation_id=negotiation_id)
     assert row["capacity_reservation_id"] == "reservation-a"
     assert len(runtime.fulfillment_client.begin_calls) == 1

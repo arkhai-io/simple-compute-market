@@ -376,7 +376,7 @@ async def test_admin_reserve_takes_the_listings_machine(tmp_path) -> None:
     async with app.router.lifespan_context(app):
         async with _client(app, ADMIN_SIGNER, "admin") as admin:
             reserved = await admin.admin_reserve_capacity(
-                required_attributes={}, listing_id="listing-1"
+                required_attributes={}, listing_id="listing-1", request_id="admin-reserve-1"
             )
             with pytest.raises(StorefrontClientError) as refused:
                 await admin.admin_reserve_capacity(
@@ -389,6 +389,8 @@ async def test_admin_reserve_takes_the_listings_machine(tmp_path) -> None:
     assert call["site"] == "site-a"
     assert call["claim"]["resource_id"] == "resource-1"
     assert call["deal_ref"] == {"listing_id": "listing-1", "reserved_by": "admin"}
+    # The hold is placed under the administrator request's own identity.
+    assert call["placement_key"] == "admin:admin-reserve-1"
     assert refused.value.status_code == 409
 
 
