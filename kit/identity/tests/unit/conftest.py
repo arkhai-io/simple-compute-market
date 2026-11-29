@@ -2,13 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from market_identity import (
-    Ed25519Signer,
-    Eip191Signer,
-    RequestEnvelope,
-    Signer,
-    canonical_body_hash,
-)
+from market_identity import Ed25519Signer, Eip191Signer, Signer, canonical_body_hash
+from market_identity.models import RequestEnvelope
 
 # Well-known deterministic development keys, never for a public network: the
 # Ed25519 seed is the bytes 0..31, and the EIP-191 key is a public test-chain

@@ -418,7 +418,7 @@ def test_an_unsigned_answer_raises_with_its_status(held_time):
     assert raised.value.status_code == 503
 
 
-def test_a_verified_answer_captures_both_records_without_headers(held_time):
+def test_a_verified_answer_captures_both_records(held_time):
     captured = []
     client = SyncStorefrontClient(
         "http://test", signer=_SIGNER, caller_role="admin",
@@ -434,7 +434,6 @@ def test_a_verified_answer_captures_both_records_without_headers(held_time):
     assert request.envelope.protocol == "arkhai.market-request-signature.v3"
     assert request.envelope.request_id == response.envelope.request_id == "put-1"
     assert request.body == b'{"value":1}'
-    assert response.headers == {} and request.headers == {}
 
 
 def test_a_remembered_request_id_refuses_a_changed_origin(held_time):

@@ -15,9 +15,24 @@ from market_core.schemas import Agreement, BillingProjection, agreed_price
 from market_policy.scalar_policies import parse_wire_amount
 from market_deal_lifecycle_buyer import retained_message
 from market_identity import (
-    AuthenticatedRequest, Identity, TrustedIdentitySet, VerificationCode,
-    verify_request, verify_request_evidence, verify_response_evidence,
+    Identity, TrustedIdentitySet, VerificationCode, verify_request_evidence, verify_response_evidence,
 )
+
+#: The listing fields a pricing record keeps. ``publication`` and ``updates`` are
+#: the seller's signed publication and updates as the registry serves them; a
+#: record may hold them as ``publisher_publication`` and ``publisher_updates``, the
+#: names it was retained under, and still verifies.
+_RETAINED_FIELDS = (
+    "listing_id", "storefront_url", "seller_principal", "listing_resource",
+    "pricing", "rate_structure", "settlement_options", "accepted_escrows",
+    "publication", "updates", "publisher_publication", "publisher_updates",
+    "publisher_principals", "publisher_id", "source_registry_url",
+    "source_registry_authority",
+)
+
+#: The resource a seller's signed publish names: none under version 3, where a
+#: publish has no target, or the constant ``listings`` a version 2 publish signed.
+_PUBLISH_RESOURCES = (None, "listings")
 
 
 def retained_pricing_record(listing: Mapping[str, Any]) -> dict[str, Any]:
@@ -27,20 +42,16 @@ def retained_pricing_record(listing: Mapping[str, Any]) -> dict[str, Any]:
     bytes and request context that a reconstructed listing subset cannot prove.
     Copy nested values so later selection or listing edits cannot rewrite them.
     """
-    return deepcopy({key: listing[key] for key in (
-        "listing_id", "storefront_url", "seller_principal", "listing_resource",
-        "pricing", "rate_structure", "settlement_options",
-        "accepted_escrows", "publisher_publication", "publisher_updates",
-        "publisher_principals", "publisher_id", "source_registry_url",
-        "source_registry_authority",
-    ) if key in listing})
+    return deepcopy({key: listing[key] for key in _RETAINED_FIELDS if key in listing})
 
 
 def verified_pricing_publication(record: Mapping[str, Any]) -> dict[str, Any]:
-    """Verify retained publication context at its own signed timestamp.
+    """Verify the retained seller publication through the request evidence verifier.
 
-    Historical evidence is not a live request and has no transport-freshness
-    window. Accepted trust and signed bytes must remain together; a current
+    The publication's request is a version 3 record or a version 2 envelope,
+    which the verifier tells apart by its ``protocol``, checked against the
+    listing's publisher principals with no freshness: historical evidence is not a
+    live request. Accepted trust and signed bytes must remain together; a current
     registry listing cannot replace either the publication or its pricing.
 
     A publication carries its listing-level prices in one ``pricing`` object,
@@ -50,17 +61,20 @@ def verified_pricing_publication(record: Mapping[str, Any]) -> dict[str, Any]:
     derive from rates the seller never published.
     """
     try:
-        proof = record["publisher_publication"]
-        body = json.loads(base64.b64decode(proof["body_base64"], validate=True))
-        request = AuthenticatedRequest.model_validate(proof["request"])
+        proof = record.get("publication")
+        if proof is None:
+            proof = record["publisher_publication"]
+        signed = base64.b64decode(proof["body_base64"], validate=True)
+        body = json.loads(signed)
         trust = TrustedIdentitySet.model_validate(record["publisher_principals"])
-        checked = verify_request(
-            request, body=body, now=request.timestamp, max_skew=0,
-            expected_principals=trust, expected_role="seller", expected_method="POST",
-            expected_operation="listing.publish", expected_resource="listings",
+        checked = verify_request_evidence(
+            proof["request"], body=signed, trusted=trust,
+            expected_role="seller", expected_operation="listing.publish",
         )
         if not checked.verified:
             raise ValueError(f"seller publication verification failed: {checked.code.value}")
+        if checked.evidence is None or checked.evidence.resource not in _PUBLISH_RESOURCES:
+            raise ValueError("seller publication verification failed: context_mismatch")
         for key in ("listing_id", "storefront_url", "listing_resource", "pricing", "settlement_options"):
             if key not in body or body[key] != record.get(key):
                 raise ValueError(f"retained pricing differs from seller publication: {key}")

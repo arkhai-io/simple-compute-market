@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import smtplib
 import sys
-import time
 import urllib.error
 from pathlib import Path
 
@@ -15,12 +14,7 @@ from market_delivery.builtin.command_sink import build_command_sink
 from market_delivery.builtin.file_sink import build_file_sink
 from market_delivery.builtin.smtp_sink import build_smtp_sink
 from market_delivery.builtin.webhook_sink import build_webhook_sink
-from market_identity import (
-    Ed25519Signer,
-    TrustedIdentitySet,
-    VerificationCode,
-    verify_request,
-)
+from market_identity import Ed25519Signer, VerificationCode, verify_market_request
 
 HOSTILE = "; rm -rf / #$(whoami)`id`"
 
@@ -308,9 +302,9 @@ def test_smtp_settings_require_a_username_with_a_password() -> None:
         )
 
 
-def test_a_signing_webhook_sends_a_request_the_receiver_can_verify(monkeypatch) -> None:
+def _signed_delivery(monkeypatch, url: str):
+    """The request a signing webhook sends to ``url``: its body and headers."""
 
-    signer = Ed25519Signer(b"s" * 32)
     seen = {}
 
     class Response:
@@ -324,48 +318,43 @@ def test_a_signing_webhook_sends_a_request_the_receiver_can_verify(monkeypatch) 
 
     def fake_urlopen(request, timeout=None):
         seen["data"] = request.data
-        seen["headers"] = {key.lower(): value for key, value in request.header_items()}
+        seen["headers"] = dict(request.header_items())
         return Response()
 
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
-    sink = build_webhook_sink(
-        {"url": "https://seller.invalid/introductions", "sign": True}, signer=signer
-    )
+    signer = Ed25519Signer(b"s" * 32)
     event = _event()
-    sink(event)
+    build_webhook_sink({"url": url, "sign": True}, signer=signer)(event)
+    return signer, event, seen["data"], seen["headers"]
 
-    headers = seen["headers"]
-    body = json.loads(seen["data"])
-    assert body == json.loads(json.dumps(event.payload()))
-    result = verify_request(
-        {
-            "protocol": headers["x-market-signature-version"],
-            "role": headers["x-market-role"],
-            "principal": {
-                "scheme": headers["x-market-identity-scheme"],
-                "identifier": headers["x-market-identity-identifier"],
-            },
-            "method": "POST",
-            "operation": "introduction_delivery",
-            "resource": event.obligation_ref,
-            "request_id": headers["x-market-request-id"],
-            "timestamp": int(headers["x-market-timestamp"]),
-            "body_hash": __import__("market_identity").canonical_body_hash(body),
-            "proof": {
-                "scheme": headers["x-market-identity-scheme"],
-                "value": headers["x-market-signature"],
-            },
-        },
-        body=body,
-        now=int(time.time()),
-        max_skew=60,
-        expected_role="seller",
-        expected_method="POST",
-        expected_operation="introduction_delivery",
-        expected_resource=event.obligation_ref,
-        expected_principals=TrustedIdentitySet(identities=(signer.identity,)),
-    )
+
+def test_a_signing_webhook_sends_a_request_the_receiver_can_verify(monkeypatch) -> None:
+    url = "https://seller.invalid/introductions?tenant=7"
+    signer, event, data, headers = _signed_delivery(monkeypatch, url)
+
+    assert json.loads(data) == json.loads(json.dumps(event.payload()))
+    result = verify_market_request(method="POST", headers=headers, body=data, target_uri=url)
     assert result.code == VerificationCode.VERIFIED
+    assert result.request is not None
+    assert result.request.principal == signer.identity
+    assert (result.request.role, result.request.operation, result.request.resource) == (
+        "seller", "introduction_delivery", event.obligation_ref,
+    )
+    assert result.request.audience is None
+
+
+@pytest.mark.parametrize("receiver", [
+    "https://other.invalid/introductions?tenant=7",
+    "https://seller.invalid/hook?tenant=7",
+    "https://seller.invalid/introductions?tenant=8",
+])
+def test_a_signed_delivery_made_for_another_endpoint_is_refused(monkeypatch, receiver) -> None:
+    """The signature covers the configured URL as its target URI, so a receiver
+    checking its own endpoint refuses a delivery made for any other."""
+    _, _, data, headers = _signed_delivery(monkeypatch, "https://seller.invalid/introductions?tenant=7")
+
+    result = verify_market_request(method="POST", headers=headers, body=data, target_uri=receiver)
+    assert result.code == VerificationCode.INVALID_PROOF
 
 
 def test_a_signing_webhook_requires_a_signer() -> None:

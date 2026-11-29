@@ -10,11 +10,12 @@ import pytest
 from market_core.schemas import Agreement
 from market_deal_lifecycle_contracts.models import CasePayload, EvidenceItem
 from market_deal_lifecycle_buyer import FileEvidenceStore, create_evidence_command_group, export_case, retained_message
+from market_deal_lifecycle_buyer.fixtures.evidence import build_v2_evidence_item
 from market_identity import (
-    Ed25519Signer, MarketRequest, ResponseEnvelope, TrustedIdentitySet, canonical_body_hash, capture_envelope,
-    sign_market_request, sign_market_response, sign_response, verify_request_evidence, verify_response,
-    verify_response_evidence,
+    Ed25519Signer, MarketRequest, TrustedIdentitySet, capture_envelope, sign_market_request, sign_market_response,
+    verify_request_evidence, verify_response_evidence,
 )
+from market_identity.fixtures.messages import build_v2_response
 from typer.testing import CliRunner
 
 
@@ -35,20 +36,17 @@ def _capture_v3(store, buyer, seller, *, request_id, raw):
 
 
 def _capture_v2(store, seller, *, request_id, raw, payload):
-    """A seller's acceptance as a 0.4.0 buyer captured it: a version 2 envelope
-    with the headers it arrived under."""
+    """A seller's acceptance as a 0.4.0 buyer kept it: a version 2 envelope with
+    the headers it arrived under."""
 
-    envelope = sign_response(signer=seller, envelope=ResponseEnvelope(
-        role="seller", principal=seller.identity, method="POST", operation="negotiate_continue",
-        resource="neg-1", request_id=request_id, timestamp=2000, status=200,
-        body_hash=canonical_body_hash(payload),
-    ))
-    result = verify_response(envelope, body=payload, now=2000, max_skew=0, expected_role="seller",
-                             expected_principals=TrustedIdentitySet(identities=(seller.identity,)),
-                             expected_method="POST", expected_operation="negotiate_continue", expected_resource="neg-1",
-                             expected_request_id=envelope.request_id, capture=store.capture, raw_body=raw,
-                             headers={"X-Market-Signature": envelope.proof.value})
-    assert result.verified
+    envelope = build_v2_response(
+        signer=seller, body=payload, role="seller", operation="negotiate_continue", resource="neg-1",
+        request_id=request_id, timestamp=2000,
+    )
+    asyncio.run(store.put("neg-1", build_v2_evidence_item(
+        envelope, body=raw, expected_principals=TrustedIdentitySet(identities=(seller.identity,)),
+        headers={"X-Market-Signature": envelope.proof.value},
+    )))
 
 
 @pytest.mark.parametrize("version", [3, 2])

@@ -190,7 +190,6 @@ def _admitted(request: Request) -> Admitted:
         CapturedEnvelope(
             envelope=admitted.record,
             body=admitted.body,
-            headers={},
             verified_at=injected_time.now(),
             expected_principals=TrustedIdentitySet(identities=(admitted.request.principal,)),
         )

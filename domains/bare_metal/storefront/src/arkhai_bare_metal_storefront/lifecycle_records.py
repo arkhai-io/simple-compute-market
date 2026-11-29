@@ -52,7 +52,7 @@ def register_agreement(conn, agreement_bytes: bytes, settlement_data=None, *, ca
         evidence = EvidenceSession(conn)
         evidence.capture(
             agreement.negotiation_id, evidence_id=envelope.request_id,
-            body=captured.body, headers=dict(captured.headers),
+            body=captured.body, headers={},
             context=envelope.model_dump(mode="json"), recorded_at=captured.verified_at,
         )
         evidence.accept(

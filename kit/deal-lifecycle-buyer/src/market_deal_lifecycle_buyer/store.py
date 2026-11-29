@@ -11,9 +11,7 @@ import sqlite3
 
 from market_deal_lifecycle.evidence import CommitmentAttempt, EvidenceRecord
 from market_deal_lifecycle_contracts.models import EvidenceItem
-from market_identity import (
-    AuthenticatedRequest, AuthenticatedResponse, CapturedEnvelope, RequestRecord, ResponseRecord,
-)
+from market_identity import CapturedEnvelope, ResponseRecord
 
 from .ending import BuyerEndJournal
 from .watchdog import WatchdogJournal
@@ -102,9 +100,10 @@ class FileEvidenceStore:
     def capture(self, captured: CapturedEnvelope) -> None:
         """Keep one verified signed message with its exact body.
 
-        A version 3 message is kept as its record, in the item's context under
-        ``request`` or ``response``, with the principals it was verified against
-        and no headers: the record is everything verification needs.
+        The message is kept as its record, in the item's context under ``request``
+        or ``response``, with the principals it was verified against and no
+        headers: the record is everything verification needs. Items a buyer kept
+        under version 2 keep their stored shape and are read as they are.
         """
         envelope = captured.envelope
         payload = json.loads(captured.body) if captured.body else {}
@@ -124,26 +123,20 @@ class FileEvidenceStore:
             if not isinstance(negotiation_id, str):
                 raise ValueError("captured negotiation ID must be a string")
             db.execute("INSERT OR REPLACE INTO requests VALUES (?, ?)", (envelope.request_id, negotiation_id))
-            response = isinstance(envelope, (AuthenticatedResponse, ResponseRecord))
-            if isinstance(envelope, (RequestRecord, ResponseRecord)):
-                context: dict = {(RESPONSE_RECORD if response else REQUEST_RECORD): envelope.model_dump(mode="json")}
-                producer = envelope.identity
-                seller = response
-            else:
-                assert isinstance(envelope, (AuthenticatedRequest, AuthenticatedResponse))
-                context = envelope.model_dump(mode="json")
-                producer = envelope.principal
-                seller = envelope.role == "seller"
+            response = isinstance(envelope, ResponseRecord)
+            context: dict = {(RESPONSE_RECORD if response else REQUEST_RECORD): envelope.model_dump(mode="json")}
             context["expected_principals"] = captured.expected_principals.model_dump(mode="json")
-            context["producer"] = producer.model_dump(mode="json")
+            context["producer"] = envelope.identity.model_dump(mode="json")
             context["digest"] = hashlib.sha256(captured.body).hexdigest()
-            identity = json.dumps([context, dict(captured.headers)], sort_keys=True).encode() + captured.body
+            # A record item keeps no headers; its identity hashes that empty map
+            # beside its context, as every record item's has.
+            identity = json.dumps([context, {}], sort_keys=True).encode() + captured.body
             item = EvidenceItem(
                 evidence_id=hashlib.sha256(identity).hexdigest(),
                 kind="signed_response" if response else "signed_request",
-                classification="seller_assertion" if seller else "buyer_observation",
+                classification="seller_assertion" if response else "buyer_observation",
                 recorded_at=envelope.timestamp,
-                body=base64.b64encode(captured.body), headers=dict(captured.headers), context=context,
+                body=base64.b64encode(captured.body), headers={}, context=context,
             )
             record = self._append(self._read(db, negotiation_id), item)
             self._save(db, record)

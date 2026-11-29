@@ -38,7 +38,7 @@ def test_a_captured_response_record_reaches_the_sink_and_verifies(scheme: str) -
     )
 
     (captured,) = sink
-    assert (captured.envelope, captured.body, dict(captured.headers)) == (response.record, response.body, {})
+    assert (captured.envelope, captured.body) == (response.record, response.body)
     assert captured.verified_at == VERIFIED_AT
     assert verify_response_evidence(captured.envelope, body=captured.body, trusted=captured.expected_principals).verified
 
@@ -79,11 +79,3 @@ def test_a_record_verified_against_other_principals_is_refused(scheme: str) -> N
         )
     assert sink == []
 
-
-def test_a_captured_record_carries_no_headers(scheme: str) -> None:
-    response = build_signed_response(scheme=scheme)
-    with pytest.raises(ValueError, match="no headers"):
-        capture_envelope(
-            lambda captured: None, envelope=response.record, raw_body=response.body,
-            headers=response.headers, verified_at=VERIFIED_AT, expected_principals=_trusting(response.signer),
-        )

@@ -6,9 +6,9 @@ import json
 import pytest
 
 from market_identity import (
-    Ed25519Signer, Eip191Signer, MarketRequest, RequestEnvelope, ResponseEnvelope, TrustedIdentitySet,
-    canonical_body_hash, sign_market_request, sign_market_response, sign_request, sign_response,
+    Ed25519Signer, Eip191Signer, MarketRequest, TrustedIdentitySet, sign_market_request, sign_market_response,
 )
+from market_identity.fixtures.messages import build_v2_request, build_v2_response
 from market_deal_lifecycle_contracts.models import (
     EndDeliveryAcknowledgement, EndDeliveryMessage, SignedEndDeliveryReceipt,
 )
@@ -61,14 +61,12 @@ def stored_v2_receipt(buyer, seller, *, request_id="request", receipt_at=100):
     envelopes over canonical body hashes."""
 
     request_bytes, response_bytes, _ = _bodies(buyer, receipt_at)
-    request = sign_request(signer=buyer, envelope=RequestEnvelope(
-        role="buyer", principal=buyer.identity, method="POST", operation="lifecycle_peer",
-        resource="n", request_id=request_id, timestamp=100,
-        body_hash=canonical_body_hash(json.loads(request_bytes))))
-    response = sign_response(signer=seller, envelope=ResponseEnvelope(
-        role="seller", principal=seller.identity, method="POST", operation="lifecycle_peer",
-        resource="n", request_id=request_id, timestamp=101, status=200,
-        body_hash=canonical_body_hash(json.loads(response_bytes))))
+    request = build_v2_request(
+        signer=buyer, body=json.loads(request_bytes), role="buyer", method="POST", operation="lifecycle_peer",
+        resource="n", request_id=request_id, timestamp=100)
+    response = build_v2_response(
+        signer=seller, body=json.loads(response_bytes), role="seller", method="POST", operation="lifecycle_peer",
+        resource="n", request_id=request_id, timestamp=101)
     return json.dumps({
         "request": request.model_dump(mode="json"), "request_body": base64.b64encode(request_bytes).decode(),
         "response": response.model_dump(mode="json"), "response_body": base64.b64encode(response_bytes).decode(),

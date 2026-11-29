@@ -46,7 +46,7 @@ from core_buyer.profile_service import PROFILE_STORE_ENV
 from core_buyer.settlement import SelectedSettlementOption
 from market_alkahest.dev_chain import anvil_address_book_path
 from market_core.schemas import Agreement, SettlementOption, SettlementSelection
-from market_identity import RequestEnvelope, TrustedIdentitySet, canonical_body_hash, sign_request
+from market_identity import MarketRequest, TrustedIdentitySet, sign_market_request
 from market_settlement_runtime.horizon import check_accepted_horizon
 from storefront_client import StorefrontClientError
 
@@ -101,21 +101,26 @@ def _registry_listing(world, listing_id: str) -> dict:
     """The body the storefront published, with nothing of its local listing,
     beside the seller-signed publication proof and publisher trust a registry
     keeps for it. The proof is signed here with the seller's key, standing for
-    the registry's retained copy of the storefront's signed request."""
+    the registry's retained record of the storefront's signed request."""
     publication = world.registries.to("publish", listing_id)[0][1]
-    request = sign_request(signer=TEST_MARKETPLACE_SIGNER, envelope=RequestEnvelope(
-        principal=TEST_MARKETPLACE_SIGNER.identity, role="seller", method="POST",
-        operation="listing.publish", resource="listings",
-        request_id="buyer-selection-publication", timestamp=1_793_966_340,
-        body_hash=canonical_body_hash(publication),
-    ))
+    body = json.dumps(publication).encode()
+    publisher = TrustedIdentitySet(identities=(TEST_MARKETPLACE_SIGNER.identity,))
+    request = sign_market_request(
+        signer=TEST_MARKETPLACE_SIGNER,
+        request=MarketRequest(
+            method="POST", role="seller", operation="listing.publish", resource=None,
+            request_id="buyer-selection-publication", origin=1_793_966_340,
+        ),
+        # The registry the storefront published to is the audience; any principal
+        # stands for it here, since evidence verification checks no audience.
+        body=body, created=1_793_966_340, audience=publisher,
+    ).record
+    assert request is not None
     return {
         **publication,
-        "publisher_principals": TrustedIdentitySet(
-            identities=(TEST_MARKETPLACE_SIGNER.identity,)
-        ).model_dump(mode="json"),
-        "publisher_publication": {
-            "body_base64": base64.b64encode(json.dumps(publication).encode()).decode(),
+        "publisher_principals": publisher.model_dump(mode="json"),
+        "publication": {
+            "body_base64": base64.b64encode(body).decode(),
             "request": request.model_dump(mode="json"),
         },
     }

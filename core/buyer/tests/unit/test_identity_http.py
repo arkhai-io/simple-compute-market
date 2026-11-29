@@ -146,14 +146,12 @@ def test_ed25519_request_and_signed_response_need_no_wallet(monkeypatch) -> None
     # Addressed to the storefront principals the answer must come from.
     assert verified.request.addressed_to(seller.identity)
     # The response is captured first, then the request, each as its record and
-    # exact body, with no headers.
+    # exact body.
     assert isinstance(envelopes[0].envelope, ResponseRecord)
     assert envelopes[0].body == json.dumps(response).encode("utf-8")
     assert envelopes[0].envelope.resource == "listing-1"
-    assert envelopes[0].headers == {}
     assert isinstance(envelopes[1].envelope, RequestRecord)
     assert envelopes[1].body == request.data
-    assert envelopes[1].headers == {}
     assert json.loads(request.data)["buyer_principal"] == body["buyer_principal"]
     assert "buyer_address" not in json.loads(request.data)
 

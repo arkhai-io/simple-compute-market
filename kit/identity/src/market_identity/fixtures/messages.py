@@ -1,4 +1,4 @@
-"""Contract fixtures for version 3 signed messages and their evidence records.
+"""Contract fixtures for signed messages and their evidence records.
 
 A consumer's test never frames or signs a protocol message itself: it draws one
 from here, signed by the same functions the profile's verifier checks against and
@@ -7,6 +7,11 @@ pinned by the identity kit's published vectors. Each boundary is a pair:
 - ``build_*()`` -- a signed message, with defaults for every value, so a test
   overrides only what it cares about;
 - ``validate_*()`` -- asserts a record real code produced keeps the record's shape.
+
+``build_v2_request()`` and ``build_v2_response()`` give a version 2 message as a
+release before version 3 signed it, for a test of a reader of retained evidence or
+of an authority refusing an old client: version 2 is never signed or accepted on
+the wire, and these frame it only as such a message was framed.
 
 Usage in a consumer test::
 
@@ -29,13 +34,26 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from market_identity.canonical import (
+    EMPTY_BODY,
+    canonical_body_hash,
+    canonical_request_bytes,
+    canonical_response_bytes,
+)
 from market_identity.http_profile import (
     MarketRequest,
     RequestBinding,
     sign_market_request,
     sign_market_response,
 )
-from market_identity.models import TrustedIdentitySet
+from market_identity.models import (
+    AuthenticatedRequest,
+    AuthenticatedResponse,
+    RequestEnvelope,
+    ResponseEnvelope,
+    SignatureProof,
+    TrustedIdentitySet,
+)
 from market_identity.records import RequestRecord, ResponseRecord
 from market_identity.registry import Signer
 from market_identity.schemes import Ed25519Signer, Eip191Signer
@@ -166,6 +184,57 @@ def build_signed_response(
     return FixtureResponse(
         binding=binding, status=status, headers=signed.headers, body=body, record=signed.record, signer=authority
     )
+
+
+def build_v2_request(
+    *,
+    scheme: str = "ed25519",
+    signer: Signer | None = None,
+    body: Any = EMPTY_BODY,
+    timestamp: int = CREATED,
+    **fields: Any,
+) -> AuthenticatedRequest:
+    """A version 2 request over the JSON value ``body``, as it was retained,
+    signed under ``scheme`` by the development caller or by ``signer``.
+
+    ``role``, ``method``, ``operation``, ``resource`` and ``request_id`` default to
+    the fixture request's; a version 2 operation with no target signed an empty or
+    constant ``resource``.
+    """
+
+    caller = signer or development_signer(scheme)
+    values = {**_REQUEST_DEFAULTS, **fields}
+    envelope = RequestEnvelope(
+        principal=caller.identity, timestamp=timestamp, body_hash=canonical_body_hash(body), **values
+    )
+    proof = SignatureProof.from_bytes(caller.identity.scheme, caller.sign(canonical_request_bytes(envelope)))
+    return AuthenticatedRequest(**envelope.model_dump(mode="python"), proof=proof)
+
+
+def build_v2_response(
+    *,
+    scheme: str = "ed25519",
+    signer: Signer | None = None,
+    body: Any = EMPTY_BODY,
+    status: int = 200,
+    timestamp: int = CREATED + 1,
+    **fields: Any,
+) -> AuthenticatedResponse:
+    """A version 2 response over the JSON value ``body``, as it was retained,
+    signed under ``scheme`` by the development authority or by ``signer``.
+
+    ``role`` defaults to ``storefront``; ``method``, ``operation``, ``resource``
+    and ``request_id`` to the fixture request's, which it answers.
+    """
+
+    authority = signer or development_authority(scheme)
+    values = {**_REQUEST_DEFAULTS, **fields}
+    envelope = ResponseEnvelope(
+        principal=authority.identity, timestamp=timestamp, status=status,
+        body_hash=canonical_body_hash(body), **values,
+    )
+    proof = SignatureProof.from_bytes(authority.identity.scheme, authority.sign(canonical_response_bytes(envelope)))
+    return AuthenticatedResponse(**envelope.model_dump(mode="python"), proof=proof)
 
 
 def validate_request_record(document: Mapping[str, Any], *, resource: bool) -> RequestRecord:

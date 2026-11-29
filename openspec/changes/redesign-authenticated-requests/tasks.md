@@ -4425,7 +4425,7 @@ readable through the evidence verifiers (D2, D8, D9, D10a, D12, D21, D22, D23). 
       - a version 3 acceptance captured and found as the commitment's acceptance;
       - a 0.4.0 evidence record's version 2 items still found and exported;
       - a case export's items verifying through the evidence verifiers.
-- [ ] 15.3 Verify the VM buyer's pricing through the evidence verifiers (D21, D22). The
+- [x] 15.3 Verify the VM buyer's pricing through the evidence verifiers (D21, D22). The
       retained pricing record copies `publication` and `updates`. The publication check
       reads `publication`, or `publisher_publication` in a record retained before the
       cutover, with the request verifier and the listing's publisher principals. The
@@ -4436,26 +4436,181 @@ readable through the evidence verifiers (D2, D8, D9, D10a, D12, D21, D22, D23). 
       - an acceptance against a pricing record retained under version 2 with the old key;
       - recovered pricing over a version 3 negotiation's evidence;
       - a publication record altered after signing refused.
-- [ ] 15.4 Bind signed webhook deliveries to their endpoint by covering `@target-uri`
+
+      *Done:* `pricing_record.py` (`domains/vms/buyer`, 0.14.0) keeps `publication` and
+      `updates` beside `publisher_publication` and `publisher_updates`, and its publication
+      check reads `publication`, or `publisher_publication` where a record retained before the
+      cutover kept it there, through `verify_request_evidence` with the listing's publisher
+      principals, role `seller` and operation `listing.publish`, the resource none or the
+      constant `listings` a version 2 publish signed; `verify_request` and its zero-skew
+      freshness are gone. The recovered-pricing check already read both versions (9.21).
+      The VM buyer's tests are one flat suite (a gap recorded in
+      `openspec/changes/README.md`), and the buyer has no application. Unit:
+      `test_registry_publication.py`, an acceptance priced from a listing read through
+      `SyncRegistryClient.get_listing` over a registry double that verifies the signed read
+      and answers it signed, the publication being the record of the seller's version 3
+      publish, and that publication re-attributed to another principal refused;
+      `test_per_period_acceptance.py`, the acceptance against a version 3 publication and
+      against one retained under version 2 with the old key; `test_pricing_record.py`, a
+      publication whose body, signing time or audience was altered after signing refused,
+      and a version 2 publication under its old key verifying. Library integration, over the
+      buyer's SQLite `FileEvidenceStore` (`test_pricing_record.py`'s exchange cases): recovered
+      pricing over a version 3 negotiation's evidence and over a version 2 one, each also
+      altered after signing and refused, the version 2 items put as the store keeps them
+      (`build_v2_evidence_item`, 15.7). `arkhai-core-registry-client` joins the VM buyer's dev
+      dependencies for the registry read. The VM storefront's
+      `test_buyer_selection_negotiation` builds its registry listing with a version 3
+      `publication`. Suite: VM buyer 348 passed. `test-before`, at the round's base, could not
+      build the buyer's environment from the checkout's wheels (the base pins
+      `arkhai-kit-contact-exchange` 0.5.2); at `HEAD` it fails at collection, the test's
+      helpers there lacking the publication builders, which shows less than its assertions.
+- [x] 15.4 Bind signed webhook deliveries to their endpoint by covering `@target-uri`
       (D10a). Verify by `kit/delivery`'s suite: a receiver verifies a delivery made for
       its endpoint and refuses one made for another (introduction-delivery "A signed
       delivery is sent to another receiver").
-- [ ] 15.5 Prove a typed client's time advance beyond the skew through the core (D8,
+
+      *Done:* `webhook_sink.py` (`kit/delivery` 0.3.0, a minor bump for the wire change; its
+      exact pins in the VM and bare-metal storefronts, `kit/delivery-apprise` and `core/buyer`
+      moved) signs a delivery with `sign_market_request(..., target_uri=<the configured
+      URL>)`: role `seller`, operation `introduction_delivery`, the obligation as its target,
+      the body the same JSON an unsigned instance sends; the version 2 header constants are
+      gone. Unit (`kit/delivery` `test_builtin_sinks.py`): a receiver verifying with
+      `verify_market_request(..., target_uri=<its endpoint>)` accepts a delivery made for
+      it, the signer, role, operation and obligation as sent and no audience; one made for
+      another host, path or query is refused `invalid_proof`. `make -C kit test-delivery`: 69
+      passed. *Outside the plan:* `openspec/specs/introduction-delivery/configuration.md`
+      said a signed webhook carries "a v2 marketplace signature"; it now says version 3,
+      covering the URL as its target URI.
+- [x] 15.5 Prove a typed client's time advance beyond the skew through the core (D8,
       35 F1): a storefront at 1794822300 accepts a version 3 time-set signed with
       `created` and origin at 1794823200, moves, and answers signed at the new instant,
       while another operation 900 s skewed is refused (marketplace-identity "The harness
       advances past the skew", "Another operation arrives skewed"). Verify as an
       application integration test through the storefront client.
-- [ ] 15.6 Move the end-to-end harness's signing clients to version 3, building any query
+
+      *Done:* application integration, the VM storefront's
+      `test_time_controls.py::test_a_time_set_signed_beyond_the_skew_moves_the_storefront_and_nothing_else_is_admitted`:
+      the composed storefront at 1794822300 under injected time; the harness, through
+      `StorefrontClient` over a transport that installs the storefront's source while the
+      storefront handles a request and the caller's before the client reads the answer (two
+      processes' clocks in one), signs `set_time(1794823200)` at its own instant 1794823200
+      (`created` and origin); it is admitted, the storefront moves, and the answer is signed
+      at 1794823200 and verified by the client. A status read signed at the harness's
+      1794823200 is then admitted; with the harness's clock at 1794824100, the same read,
+      signed 900 s ahead of the storefront, is refused with a signed 401, so the refusal is
+      the skew's, and the storefront stays at 1794823200. The VM time-control module: 6
+      passed.
+- [x] 15.6 Move the end-to-end harness's signing clients to version 3, building any query
       through 5d.3's encoding (D25); `provisioning_test_client.py` moved in 7.7. Verify by `make test-e2e-unit`.
-- [ ] 15.7 Remove version 2 request signing and acceptance from `kit/identity`, and the
+
+      *Done:* the two raw signers left: the storefront smoke's status probe
+      (`tests/smoke/test_storefront_smoke.py`) signs through `storefront_client`'s
+      `build_authenticated_request`, `admin_system_status` with no target, addressed to the
+      storefront's principal, kept raw since two checks read a degraded 503's body; the VM
+      scenarios' registry listing read (`tests/e2e/roles/scenarios/vms/conftest.py`,
+      `signed_listing_read_headers`) signs through `registry_client.auth.sign_registry_request`,
+      addressed to the configured registry, kept raw since it asserts 200 against 404.
+      Neither read carries a query. Every other harness party already signs through its
+      typed client. `make test-e2e-unit`: 1334 passed, 1 skipped; it imports both modules and
+      calls the listing-read helper, but runs neither read against a stack: the `storefront`
+      and `e2e_deal_buyer_cli` scenarios are their proof, once section 16 lands.
+- [x] 15.7 Remove version 2 request signing and acceptance from `kit/identity`, and the
       version 2 form of the capture seam. Keep version 2 verification inside the evidence
       verifiers (D9, D12). Confirm no package outside them imports version 2 request code.
       Verify by the `kit/identity` unit suite, a repository search, and `make test`.
-- [ ] 15.8 Verify the section: the buyer, `kit/deal-lifecycle-buyer`, `kit/delivery`,
+
+      *Done:* `kit/identity` (0.6.0, already bumped by this change) no longer offers
+      `sign_request`, `sign_response` (`v2_signing.py` removed), `verify_request`,
+      `verify_response`, `classify_replay`, `ReplayCode`, `ReplayResult`,
+      `VerificationResult`, `ReplayIdentity`, `ReplayReservation` or `request_hash`;
+      `verification.py` keeps rotation verification alone. `RequestEnvelope`,
+      `ResponseEnvelope`, `canonical_request_bytes` and `canonical_response_bytes` stay in
+      their modules, unexported, for the evidence verifiers; `AuthenticatedRequest`,
+      `AuthenticatedResponse` and the version 2 protocol names stay exported, since stored
+      receipts and items decode into them. The capture seam takes a record alone:
+      `CapturedEnvelope` has no `headers` and `capture_envelope` no `headers=` or version 2
+      branch. Consumers: the buyer store's capture keeps records only, its item identity still
+      hashing an empty header map so record items keep their IDs; bare metal's acceptance
+      capture and lifecycle record writer pass no headers. *Outside the plan:* tests that
+      need version 2 messages draw them from new contract fixtures:
+      `market_identity.fixtures.messages.build_v2_request` and `build_v2_response`, which
+      reproduce the committed version 2 vectors exactly, and
+      `market_deal_lifecycle_buyer.fixtures.evidence.build_v2_evidence_item`, an item laid out
+      as the buyer store wrote a version 2 capture, since the seam no longer captures one,
+      pinned by `tests/unit/vectors/evidence_item_v2.json`, a seller's acceptance and the
+      buyer's request captured by the store's version 2 capture at the section's starting
+      commit, which the fixture reproduces exactly (`test_evidence_fixture.py`); the kit's own
+      tests of version 2 live verification are replaced by field-mutation tests over the
+      evidence verifiers. `kit/deal-servicing/examples/first_use.py` signs version 3 and keeps
+      the request's record, no headers (run by `test_first_use_examples`).
+
+      Repository search: no package outside `kit/identity` imports a removed name or
+      `market_identity.v2_signing`; outside it, version 2 appears only as evidence read
+      through the evidence verifiers, the stored receipt and item models, the admission core's
+      test sending an old client's request through `build_v2_request` to prove its unsigned
+      `unsupported_protocol`, and `core_buyer.run_log`'s `signature_protocol` field (below).
+      Unit (`kit/identity`): 526 passed, among them the fixture against the vectors and a test
+      that the package exports none of the removed names nor the version 2 frame and unsigned
+      envelopes. `kit/deal-lifecycle-buyer` 64,
+      `kit/deal-lifecycle` 88, `kit/authenticated-requests` 306, `kit/deal-servicing` 149
+      passed; `make test` passed under the pre-commit functional checks (15.8). Tests in
+      `core/buyer` and `core/storefront-client` that asserted a captured message's empty
+      `headers` lost that assertion with the field. *Left:* `core_buyer.run_log` stamps every run-log event's
+      `signature_protocol` with the version 2 request protocol's name and refuses any other on
+      read; it is a run-log format marker that 0.4.0 run logs carry, not signing, and changing
+      it needs a run-log migration this section does not plan.
+- [x] 15.8 Verify the section: the buyer, `kit/deal-lifecycle-buyer`, `kit/delivery`,
       `core/storefront` and `kit/identity` suites; `make test-e2e-unit`; `make test`.
       End-to-end: `e2e_deal_buyer_cli`, `e2e_buy`, `e2e_vm_payment_purchase`,
       `e2e_bare_metal_payment_deal` — evidence once section 16 lands.
+
+      *Done:* `change-workflow run pre-commit`: passed — the relock, then `make validate-local`
+      (`check-packaging`, then `make test`, 512 s: among them the VM buyer 348, bare-metal buyer
+      88, API-credits buyer 35, `core/buyer` 190, `kit/deal-lifecycle-buyer` 64, `kit/delivery`
+      69, `kit/delivery-apprise` 6, `core/storefront` 255, `core/storefront-client` 81,
+      `kit/identity` 526, the VM storefront 1169 unit and 672 integration, the bare-metal
+      storefront 721, the API-credits storefront 313, `make test-e2e-unit` 1334), then the
+      repository's checks (comment hygiene, citations, history wording, version bumps, local
+      imports, capability index, guidance) and the strict OpenSpec validation.
+      End-to-end: confirmed as planned — `e2e_deal_buyer_cli`, `e2e_buy`,
+      `e2e_vm_payment_purchase`, `e2e_bare_metal_payment_deal`, and `storefront` for the smoke
+      probe 15.6 moved — evidence once section 16 lands. No evidence is owed by validation:
+      nothing here needs a push to produce.
+
+Notes (section 15):
+
+- **Implemented (2026-11-29), round 4's last session, with section 16.** Handoff for the
+  round's review and closeout:
+  - Version 2 survives only as evidence: `kit/identity` exports the stored models
+    (`AuthenticatedRequest`, `AuthenticatedResponse`) and the protocol names for decoding,
+    and keeps the frame and unsigned envelopes in its modules for the evidence verifiers. A
+    test that needs a version 2 message takes it from `market_identity.fixtures.messages`
+    (`build_v2_request`, `build_v2_response`, pinned to the committed vectors), and one that
+    needs a version 2 item in a buyer's store from
+    `market_deal_lifecycle_buyer.fixtures.evidence` (pinned to
+    `kit/deal-lifecycle-buyer/tests/unit/vectors/evidence_item_v2.json`, generated by running
+    the section's starting commit's store capture over fixed development keys).
+  - `test-before` cannot build a domain package's environment at the round's base from the
+    checkout's wheels (pins moved since, e.g. `arkhai-kit-contact-exchange` 0.5.2); naming
+    the wheels to rebuild (`TEST_BEFORE_DIST`) or `--at HEAD` is the way, and a test whose
+    helpers this section added still fails there at collection.
+  - The pre-commit functional checks pin the worktree's tree: an edit made while they run,
+    `tasks.md` included, fails them as "the worktree changed".
+  - `kit/delivery` is 0.3.0 here, a minor bump over the merge base's 0.2.2; `dev` has since
+    taken 0.3.0 for other content, so the merge with `dev` must take the next minor.
+  - The fresh-context check found: an undeclared `httpx` in the VM buyer's tests (declared);
+    comments framing code by its history (`pricing_record.py`, `canonical.py`'s "nothing
+    signs them", the buyer fixture's docstring, a test docstring; rephrased); the buyer item
+    fixture unchecked against its producer (now pinned to the vector); the removed-names test
+    covering six names (now every removed name); 15.5 not showing its 401 was the skew's (the
+    same read is now admitted within the skew first); notes overstating levels (15.3's
+    recovered-pricing cases are library integration over the store) and the smoke proof
+    (15.6); `make test` unreported (now 15.8); the edited introduction-delivery configuration
+    page not in closeout's promotion list (added to 17.9). Recorded rather than fixed: the VM
+    buyer's flat test suite, a row in `openspec/changes/README.md`. Declined: `kit/delivery`'s
+    webhook tests patch `urllib.request.urlopen`, a name the sink imports; the patch predates
+    this section, the sink offers no transport seam, and adding one is outside the plan.
+  - Left as found: `core_buyer.run_log`'s `signature_protocol` marker (15.7).
 
 ## 16. The cutover proven end to end
 
@@ -4618,6 +4773,9 @@ its fix and test land here.
       - `docs/configuration.md`, "Storefront: fulfillment failure policy", the
         `emit_event` row: "and its
         SSE stream" removed by 9.2 (D45); confirm it in the record.
+      - `openspec/specs/introduction-delivery/configuration.md`, the webhook's
+        `sign = true` sentence: a version 3 signature covering the URL as its target
+        URI, edited by 15.4 (D10a); confirm it in the record.
       Run `make check-spec-index CHANGE=redesign-authenticated-requests`.
 - [ ] 17.10 Guidance placement: read the new `messaging.md`, the `implementation.md`
       sections (the route contract's declaration and "Idempotent operations") and the

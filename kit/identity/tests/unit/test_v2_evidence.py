@@ -11,30 +11,19 @@ from pathlib import Path
 
 import pytest
 
-from market_identity import (
-    AuthenticatedResponse,
-    TrustedIdentitySet,
-    VerificationCode,
-    verify_response,
-)
+from market_identity import TrustedIdentitySet, VerificationCode, canonical_json, verify_response_evidence
 
 VECTORS = json.loads((Path(__file__).parent / "vectors" / "market_response_v2.json").read_text())
 EVIDENCE_BODY = {"accepted": True}
 
 
 def _verify(captured: dict, **changes):
-    response = AuthenticatedResponse.model_validate({**captured, **changes})
-    return verify_response(
-        response,
-        body=EVIDENCE_BODY,
-        now=captured["timestamp"],
-        max_skew=300,
-        expected_role=captured["role"],
-        expected_principals=TrustedIdentitySet(identities=(response.principal,)),
-        expected_method=captured["method"],
+    return verify_response_evidence(
+        {**captured, **changes},
+        body=canonical_json(EVIDENCE_BODY),
+        trusted=TrustedIdentitySet.model_validate({"identities": [captured["principal"]]}),
         expected_operation=captured["operation"],
         expected_resource=captured["resource"],
-        expected_request_id=captured["request_id"],
     )
 
 

@@ -494,6 +494,7 @@ No change owns this yet.
 | Item | Origin |
 |---|---|
 | One storefront serving several seller sites (a 1:N mapping of storefronts to sites) is not supported: the supported topology is one registry with several storefronts, each holding its own site. When a change takes it on, it owns the live two-seller introduction scenario for VM and bare metal — two seller sites behind one storefront, each introduction revealing its own seller's contact and seller-side delivery reaching only that origin's instances — whose behaviour is proven today only at integration level. This campaign's trust and event-delivery work would precede it | `compose-contact-exchange-across-compute` 6.5, withdrawn from `unbacked-bare-metal-listings` 2.2 |
+| `domains/vms/buyer` keeps every test in one flat `tests/` root, where [`testing-python.md`, "Test layout"](../../docs/guidance/engineering/testing-python.md#test-layout) splits a project's tests by level; its pricing tests over a real `FileEvidenceStore` are library integration beside its unit tests. The change added `test_registry_publication.py` there and reworked `test_pricing_record.py` in place rather than splitting a suite it does not otherwise touch. Moving them means sorting each module by level and moving the helpers the modules import by name (`identity_helpers.py`, `test_negotiation_amounts.py`, `test_per_period_acceptance.py`) | `redesign-authenticated-requests` section 15, its fresh-context check |
 
 ## Lesser goal — Settlement and deal servicing depth
 

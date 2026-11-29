@@ -1,15 +1,13 @@
-"""Canonical marketplace principals, signers, and authenticated envelopes."""
+"""Canonical marketplace principals, signers, the version 3 signed-message profile,
+and the evidence verifiers that read a retained message of either version."""
 
 from market_identity.canonical import (
     EMPTY_BODY,
     CanonicalizationError,
     canonical_body_hash,
     canonical_json,
-    canonical_request_bytes,
-    canonical_response_bytes,
     canonical_rotation_bytes,
     frame_fields,
-    request_hash,
     sign_rotation,
 )
 from market_identity.capture import CapturedEnvelope, EnvelopeCapture, capture_envelope
@@ -59,10 +57,6 @@ from market_identity.models import (
     AuthenticatedResponse,
     Identity,
     IdentityScheme,
-    ReplayIdentity,
-    ReplayReservation,
-    RequestEnvelope,
-    ResponseEnvelope,
     RotationIntent,
     RotationRequest,
     SignatureProof,
@@ -116,18 +110,8 @@ from market_identity.schemes import (
     Eip191SignerFactory,
     Eip191Verifier,
 )
-from market_identity.v2_signing import sign_request, sign_response
-from market_identity.verification import (
-    ReplayCode,
-    ReplayResult,
-    RotationVerificationResult,
-    VerificationCode,
-    VerificationResult,
-    classify_replay,
-    verify_request,
-    verify_response,
-    verify_rotation,
-)
+from market_identity.codes import VerificationCode
+from market_identity.verification import RotationVerificationResult, verify_rotation
 
 __all__ = [
     "CapturedEnvelope",
@@ -142,12 +126,9 @@ __all__ = [
     "BuyerProfile",
     "canonical_body_hash",
     "canonical_json",
-    "canonical_request_bytes",
-    "canonical_response_bytes",
     "canonical_rotation_bytes",
     "CanonicalizationError",
     "carries_signature_fields",
-    "classify_replay",
     "create_signer",
     "CredentialProvider",
     "CredentialProviderError",
@@ -195,20 +176,13 @@ __all__ = [
     "register_identity_scheme",
     "register_signer_factory",
     "rename_profile",
-    "ReplayCode",
-    "ReplayIdentity",
-    "ReplayReservation",
-    "ReplayResult",
-    "request_hash",
     "RequestBinding",
     "RequestEvidence",
     "RequestEvidenceVerification",
     "RequestRecord",
     "REQUEST_PROTOCOL",
-    "RequestEnvelope",
     "RequestVerification",
     "RESPONSE_PROTOCOL",
-    "ResponseEnvelope",
     "ResponseEvidence",
     "ResponseEvidenceVerification",
     "ResponseRecord",
@@ -225,8 +199,6 @@ __all__ = [
     "set_authority_binding",
     "sign_market_request",
     "sign_market_response",
-    "sign_request",
-    "sign_response",
     "sign_rotation",
     "SignatureProof",
     "SignedRequest",
@@ -236,13 +208,10 @@ __all__ = [
     "stated_request_binding",
     "TrustedIdentitySet",
     "VerificationCode",
-    "VerificationResult",
     "VerifiedRequest",
     "verify_market_request",
     "verify_market_response",
-    "verify_request",
     "verify_request_evidence",
-    "verify_response",
     "verify_response_evidence",
     "verify_rotation",
 ]

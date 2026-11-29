@@ -229,7 +229,6 @@ def test_a_response_captured_hands_both_records_to_the_sink():
     response, sent = captured
     assert response.envelope.request_id == "request-1" and response.body == body
     assert sent.envelope == request.record and sent.body == request.content
-    assert response.headers == {} and sent.headers == {}
 
 
 def test_generic_client_has_no_private_key_or_identity_tag_configuration():

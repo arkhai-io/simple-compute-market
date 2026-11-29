@@ -17,14 +17,12 @@ from market_identity import (
     REQUEST_PROTOCOL,
     ExactRetry,
     MarketRequest,
-    RequestEnvelope,
     TrustedIdentitySet,
-    canonical_body_hash,
     principal_text,
     sign_market_request,
-    sign_request,
     verify_request_evidence,
 )
+from market_identity.fixtures.messages import build_v2_request
 from fastapi import Depends, FastAPI
 from market_identity import Ed25519Signer, Signer
 from starlette.exceptions import HTTPException
@@ -141,18 +139,9 @@ def test_a_request_under_an_unknown_profile_carrying_the_fields_is_a_signed_400(
 def test_a_version_2_request_is_an_unsigned_unsupported_protocol(world: World) -> None:
     async def scenario(caller: Caller) -> None:
         body = {"value": 1}
-        signed = sign_request(
-            signer=caller.signer,
-            envelope=RequestEnvelope(
-                role="seller",
-                principal=caller.signer.identity,
-                method="POST",
-                operation="item_set",
-                resource="a",
-                request_id="request-1",
-                timestamp=START,
-                body_hash=canonical_body_hash(body),
-            ),
+        signed = build_v2_request(
+            signer=caller.signer, body=body, role="seller", method="POST", operation="item_set",
+            resource="a", request_id="request-1", timestamp=START,
         )
         response = await caller.client.post(
             "/items/a/set",

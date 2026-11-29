@@ -1,4 +1,9 @@
-"""Canonical JSON hashing, length-delimited envelopes, and rotation signing."""
+"""Canonical JSON hashing, length-delimited frames, and rotation signing.
+
+The request and response frames are version 2's signed bytes, rebuilt to verify
+a version 2 message retained as evidence; version 2 is never signed or accepted
+on the wire.
+"""
 
 from __future__ import annotations
 
@@ -56,7 +61,8 @@ def canonical_body_hash(value: Any = EMPTY_BODY) -> str:
 
 
 def canonical_request_bytes(envelope: RequestEnvelope) -> bytes:
-    """Encode all semantic request fields as one collision-free byte sequence."""
+    """A version 2 request's signed bytes: every semantic field as one
+    collision-free byte sequence."""
 
     return frame_fields(
         (
@@ -75,7 +81,8 @@ def canonical_request_bytes(envelope: RequestEnvelope) -> bytes:
 
 
 def canonical_response_bytes(envelope: ResponseEnvelope) -> bytes:
-    """Encode all semantic response fields as one collision-free byte sequence."""
+    """A version 2 response's signed bytes: every semantic field as one
+    collision-free byte sequence."""
 
     return frame_fields(
         (
@@ -111,24 +118,6 @@ def canonical_rotation_bytes(intent: RotationIntent) -> bytes:
             str(intent.expires_at),
         )
     )
-
-
-def request_hash(envelope: RequestEnvelope) -> str:
-    """Fingerprint replay semantics, excluding freshness and the lookup key."""
-
-    semantic_bytes = frame_fields(
-        (
-            envelope.protocol,
-            envelope.principal.scheme.value,
-            envelope.principal.identifier,
-            envelope.role,
-            envelope.method,
-            envelope.operation,
-            envelope.resource,
-            envelope.body_hash,
-        )
-    )
-    return hashlib.sha256(semantic_bytes).hexdigest()
 
 
 def sign_rotation(

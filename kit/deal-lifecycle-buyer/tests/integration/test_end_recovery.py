@@ -14,9 +14,9 @@ from market_deal_lifecycle_contracts.models import (
 )
 import pytest
 from market_identity import (
-    Ed25519Signer, MarketRequest, RequestEnvelope, ResponseEnvelope, TrustedIdentitySet, canonical_body_hash,
-    canonical_json, sign_market_request, sign_market_response, sign_request, sign_response,
+    Ed25519Signer, MarketRequest, TrustedIdentitySet, canonical_json, sign_market_request, sign_market_response,
 )
+from market_identity.fixtures.messages import build_v2_request, build_v2_response
 from market_deal_lifecycle_buyer import BuyerDeal, BuyerLifecycle, FileEvidenceStore
 
 
@@ -84,12 +84,12 @@ class Peer:
                                         signed_delivery_end_claim=claim)
         request_bytes, response_bytes = canonical_json(request_body), canonical_json(ack)
         if self.version == 2:
-            request = sign_request(signer=BUYER, envelope=RequestEnvelope(
-                role="buyer", principal=BUYER.identity, method="POST", operation="lifecycle_peer",
-                resource=negotiation_id, request_id="request", timestamp=102, body_hash=canonical_body_hash(request_body)))
-            response = sign_response(signer=SELLER, envelope=ResponseEnvelope(
-                role="seller", principal=SELLER.identity, method="POST", operation="lifecycle_peer",
-                resource=negotiation_id, request_id="request", timestamp=102, status=200, body_hash=canonical_body_hash(ack)))
+            request = build_v2_request(
+                signer=BUYER, body=request_body, role="buyer", method="POST", operation="lifecycle_peer",
+                resource=negotiation_id, request_id="request", timestamp=102)
+            response = build_v2_response(
+                signer=SELLER, body=ack, role="seller", method="POST", operation="lifecycle_peer",
+                resource=negotiation_id, request_id="request", timestamp=102)
         else:
             sent = MarketRequest(method="POST", role="buyer", operation="lifecycle_peer", resource=negotiation_id,
                                  request_id="request", origin=102)

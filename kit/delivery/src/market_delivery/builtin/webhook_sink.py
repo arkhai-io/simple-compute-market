@@ -5,10 +5,13 @@ bot without the marketplace learning any of their formats. Failures report a
 status code and never the URL, which commonly carries the operator's own token.
 
 With ``sign = true`` the request is signed with the process's marketplace
-signer as a v2 marketplace request, so the receiving API can verify the sender
-against the storefront principal it already trusts rather than relying on the
-secrecy of its URL. The signed body is the canonical JSON of the event, the
-bytes the signature's body hash covers.
+signer under ``kit/identity``'s version 3 profile, so the receiving API can verify
+the sender against the storefront principal it already trusts rather than relying
+on the secrecy of its URL. A delivery's receiver is an endpoint known only by its
+URL, not a marketplace authority with a principal, so the signature covers the
+configured URL as its target URI in place of an audience: a delivery made for one
+endpoint fails verification at any other. The signed body is the bytes sent, the
+same JSON an unsigned instance sends.
 """
 
 from __future__ import annotations
@@ -21,13 +24,7 @@ from collections.abc import Mapping
 from typing import Any
 
 import injected_time
-from market_identity import (
-    RequestEnvelope,
-    Signer,
-    canonical_body_hash,
-    canonical_json,
-    sign_request,
-)
+from market_identity import MarketRequest, Signer, sign_market_request
 from pydantic import Field
 
 from ..events import DeliveryEvent
@@ -49,44 +46,28 @@ class WebhookSinkSettings(SinkSettings):
     sign: bool = False
 
 
-#: The marketplace v2 request-authentication headers, as every signed
-#: marketplace request carries them.
+#: The role and operation a signed delivery states.
 SIGNED_DELIVERY_ROLE = "seller"
 SIGNED_DELIVERY_OPERATION = "introduction_delivery"
-_SIGNATURE_VERSION_HEADER = "X-Market-Signature-Version"
-_IDENTITY_SCHEME_HEADER = "X-Market-Identity-Scheme"
-_IDENTITY_IDENTIFIER_HEADER = "X-Market-Identity-Identifier"
-_ROLE_HEADER = "X-Market-Role"
-_REQUEST_ID_HEADER = "X-Market-Request-ID"
-_TIMESTAMP_HEADER = "X-Market-Timestamp"
-_SIGNATURE_HEADER = "X-Market-Signature"
 
 
-def _signed_request(
-    signer: Signer, body: Any, resource: str
-) -> tuple[bytes, dict[str, str]]:
-    authenticated = sign_request(
+def _signature_headers(signer: Signer, data: bytes, resource: str, url: str) -> dict[str, str]:
+    now = injected_time.now()
+    signed = sign_market_request(
         signer=signer,
-        envelope=RequestEnvelope(
-            role=SIGNED_DELIVERY_ROLE,
-            principal=signer.identity,
+        request=MarketRequest(
             method="POST",
+            role=SIGNED_DELIVERY_ROLE,
             operation=SIGNED_DELIVERY_OPERATION,
             resource=resource,
             request_id=uuid.uuid4().hex,
-            timestamp=injected_time.now(),
-            body_hash=canonical_body_hash(body),
+            origin=now,
         ),
+        body=data,
+        created=now,
+        target_uri=url,
     )
-    return canonical_json(body), {
-        _SIGNATURE_VERSION_HEADER: authenticated.protocol,
-        _IDENTITY_SCHEME_HEADER: authenticated.principal.scheme.value,
-        _IDENTITY_IDENTIFIER_HEADER: authenticated.principal.identifier,
-        _ROLE_HEADER: authenticated.role,
-        _REQUEST_ID_HEADER: authenticated.request_id,
-        _TIMESTAMP_HEADER: str(authenticated.timestamp),
-        _SIGNATURE_HEADER: authenticated.proof.value,
-    }
+    return signed.headers
 
 
 def build_webhook_sink(
@@ -110,11 +91,10 @@ def build_webhook_sink(
             body = {"text": event.rendered}
         else:
             body = event.payload()
+        data = json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8")
         signed_headers: dict[str, str] = {}
         if config.sign and signer is not None:
-            data, signed_headers = _signed_request(signer, body, event.obligation_ref)
-        else:
-            data = json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8")
+            signed_headers = _signature_headers(signer, data, event.obligation_ref, config.url)
         request = urllib.request.Request(  # noqa: S310 - scheme checked above
             config.url,
             data=data,

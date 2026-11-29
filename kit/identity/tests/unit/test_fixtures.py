@@ -7,6 +7,7 @@ Consumers' tests draw their signed version 3 messages from
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -24,11 +25,17 @@ from market_identity.fixtures.messages import (
     build_market_request,
     build_signed_request,
     build_signed_response,
+    build_v2_request,
+    build_v2_response,
     development_authority,
     development_signer,
     validate_request_record,
     validate_response_record,
 )
+from conftest import ED25519_SEED, EIP191_KEY
+from market_identity import Ed25519Signer, Eip191Signer
+
+VECTORS = Path(__file__).parent / "vectors"
 
 
 @pytest.fixture(params=SCHEMES)
@@ -102,3 +109,26 @@ def test_the_validators_refuse_a_record_naming_a_resource_it_should_not(scheme: 
         validate_request_record(json.loads(request.record.model_dump_json()), resource=False)
     with pytest.raises(AssertionError):
         validate_response_record(json.loads(response.record.model_dump_json()), resource=False)
+
+
+def _vector_signer(scheme: str):
+    return Ed25519Signer(ED25519_SEED) if scheme == "ed25519" else Eip191Signer(EIP191_KEY)
+
+
+@pytest.mark.parametrize("kind", ["request", "response"])
+def test_a_version_2_fixture_message_is_the_retained_message_its_vector_records(scheme: str, kind: str) -> None:
+    """The committed version 2 vectors are messages as version 2 signing produced
+    them: the fixture reproduces each one exactly, so a consumer's version 2
+    evidence is what a deployment retained."""
+    vector = json.loads((VECTORS / f"market_{kind}_v2.json").read_text())[scheme]
+    fields = {key: vector[key] for key in ("role", "method", "operation", "resource", "request_id")}
+    build = build_v2_request if kind == "request" else build_v2_response
+    if kind == "response":
+        fields["status"] = vector["status"]
+    message = build(signer=_vector_signer(scheme), body={"accepted": True}, timestamp=vector["timestamp"], **fields)
+
+    assert message.model_dump(mode="json") == vector
+    verify = verify_request_evidence if kind == "request" else verify_response_evidence
+    assert verify(
+        message, body=b'{"accepted": true}', trusted=TrustedIdentitySet(identities=(message.principal,))
+    ).verified

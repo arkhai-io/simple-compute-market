@@ -337,7 +337,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-delivery"
-version = "0.2.3"
+version = "0.3.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -345,7 +345,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_delivery-0.2.3-py3-none-any.whl" },
+    { path = "arkhai_kit_delivery-0.3.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -474,7 +474,9 @@ rl = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "arkhai-core-registry-client" },
     { name = "arkhai-vms-settlement" },
+    { name = "httpx" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
@@ -511,7 +513,9 @@ provides-extras = ["rl"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "arkhai-core-registry-client", specifier = ">=0.14.0" },
     { name = "arkhai-vms-settlement", specifier = ">=0.3.0" },
+    { name = "httpx", specifier = ">=0.27.0" },
     { name = "pytest", specifier = ">=8.3.4,<9.0.0" },
     { name = "pytest-asyncio", specifier = ">=0.23.8,<1.0.0" },
 ]
