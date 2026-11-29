@@ -416,6 +416,10 @@ Two rounds, then a pause:
   stages stepping event delivery, and the rule in the guidance.
 - **Round 2**, two sessions: the VM lane's rows with the setup option and D14's live
   verification scenario; then the bare-metal lane's rows and twins.
+  Its first session found the VM rows too large for one session; on the owner's standing
+  direction that the plan may split a round's sessions whenever a session asks, the round's
+  remaining work runs one session per plan section, the VM rows first, the bare-metal rows
+  after the VM rows whose stages they share.
 - **Pause**: the coordinator's live verification evidence (D14), then pre-closeout and
   closeout. The plan gives the pause a section of its own, implemented as a round of one
   session that runs no scenario: it confirms the coordinator's summary and commits it.
@@ -440,6 +444,13 @@ made, failed or unproven (`docs/guidance/engineering/system-tests.md`), at
 the evidence in good faith. Closeout waits for it, so the change reaches closeout only
 once R1–R4 are deployed. The other live twins of rows here stay with
 `qualify-per-period-bare-metal-and-setup-charges`.
+
+The lane rows that program a revision's ruling, and this scenario's reading of the
+advertisement, use the dispute authority's publication carrying R4 — its `automatic_rulings`
+value and its revision trace — vendored into `kit/arkhai-mediation` as its
+`schema/SOURCE.md` says; the vendored schema admits only the published value, so until
+that publication exists those rows and the scenario wait for it, and the plan puts them
+last in each lane's work.
 
 Rejected: writing the scenario here and leaving its run to that change, closing out on
 lane-double evidence; and leaving the scenario wholly to that change, which would

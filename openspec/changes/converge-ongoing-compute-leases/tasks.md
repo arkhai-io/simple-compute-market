@@ -556,6 +556,9 @@ that wait for a release or a report, `docs/guidance/engineering/system-tests.md`
 
 ## 5. The VM lane's rows and the revision's live verification
 
+Amended after its session stopped part-way (the handoff below): what it left moved to
+sections 5a to 5f, each sized for one session.
+
 Delivers D9's VM rows, D10's lane-only setup option, row 3's revision (D6) and D14's live
 verification scenario. Implements `test-compatibility`'s added "The remaining rate rows are
 qualified on lane time" (its VM rows and the both-lane rows' VM half) and modified "Rate
@@ -565,14 +568,14 @@ deals and dispute filings are verified live against a prepared topology". Touche
 `.../vms/live/`, the shared stage helpers, `e2e-tests/pyproject.toml` and
 `e2e-tests/Makefile`.
 
-- [ ] 5.1 Add the lane's setup-priced option: the VM lane storefront declares
+- [x] 5.1 Add the lane's setup-priced option: the VM lane storefront declares
   `setup = true` beside `[charged, returned]` in `storefront.bob.lane.toml` only, with a
   recurring clause pricing a setup amount, every existing row keeping today's setup-free
   option (D10). Verify that the existing rate rows' fixtures select the setup-free
   option and that the storefront starts with the declaration (its startup refusal
   passes).
-  Its evidence passed, but it is left unchecked, since the section returns to planning
-  with its work committed in progress. Done: `storefront.bob.lane.toml` declares `setup = true`; the clause's setup amount is
+  Its evidence passed and its work is committed in progress (`bca2e178b`); the
+  pre-commit and fresh-context check it still owes are section 5a's. Done: `storefront.bob.lane.toml` declares `setup = true`; the clause's setup amount is
   the row's, not the storefront's: `RateTerms` (`recurring_purchase_stages.py`) gains
   `setup_amount`, which `recurring_settlement` writes as the clause's
   `recurring.setup_amount` and `check_recurring_option` holds the published option to
@@ -587,7 +590,7 @@ deals and dispute filings are verified live against a prepared topology". Touche
   a fresh stack (217), its existing rows' options checked setup-free.
   `test_domain_stack_configuration.py` already drops the lane's `rate_servicing` table
   from its comparison with `storefront.bob.toml`, and passed.
-- [ ] 5.2 Add the servicing rows to `vms/rate_servicing/` under `e2e_vm_rate_servicing`,
+- [x] 5.2 (Its three remaining rows moved to section 5a.) Add the servicing rows to `vms/rate_servicing/` under `e2e_vm_rate_servicing`,
   each on its own deal on lane time with every timer held: the baseline's setup variant;
   the buyer's earlier stop during a spot notice; the on-demand notice refused at
   `market-storefront deals preempt`, naming `delivery_end`; an undelivered rate deal past
@@ -624,7 +627,7 @@ deals and dispute filings are verified live against a prepared topology". Touche
     lane mechanism holding `available` back after activation, which no stage has yet:
     the create gate (`Stage07a`) held past the deadline gives the undelivered row, not an
     activated one.
-- [ ] 5.3 Add the dispute rows to `vms/rate_dispute/` under `e2e_vm_rate_dispute`, each
+- [x] 5.3 (Moved to sections 5b to 5e.) Add the dispute rows to `vms/rate_dispute/` under `e2e_vm_rate_dispute`, each
   ruling programmed at the mediation double from the producer's published traces and
   gated with `pause_before_effects` where servicing is stepped while it waits: the
   buyer's end with the payment authority unreachable; the site's end of a lease the
@@ -638,7 +641,7 @@ deals and dispute filings are verified live against a prepared topology". Touche
   `buyer_observation` evidence classes; a case over a rate part already paid out (D9;
   the delta's scenarios "The site's report arrives after the buyer's case" and "The
   seller never files"). Verify each locally with `make -C e2e-tests test-e2e-vm E2E_MODULE=<marker>`.
-- [ ] 5.4 Add the revision's live verification scenario to `vms/live/` under
+- [x] 5.4 (Moved to section 5f.) Add the revision's live verification scenario to `vms/live/` under
   `e2e_vm_live_dispute`, extending the live seller-filing scenario on a deal of its own in
   the live verification form: after the seller's filing is ruled and closed, the
   storefront records an earlier seller failure and files the payee's revision, and the
@@ -652,11 +655,11 @@ deals and dispute filings are verified live against a prepared topology". Touche
   "A revision is ruled live" and "The authority does not rule revisions"). Verify it
   collects and skips with its blocked reason with no external target, and that its
   shared assertion passes in the lane twin.
-- [ ] 5.5 Register any marker these rows add in `e2e-tests/pyproject.toml` and the VM
+- [x] 5.5 (Moved to sections 5a to 5f, each registering its own.) Register any marker these rows add in `e2e-tests/pyproject.toml` and the VM
   lane's marker expression in `e2e-tests/Makefile`, keeping `e2e_vm_live_dispute` in no
   lane, and update the Makefile's comments on the VM rows. Verify with
   `e2e-tests/tests/unit/test_scenario_lane_holds.py` and the lane's collection.
-- [ ] 5.6 Verify the section: the VM lane's rate markers pass locally and
+- [x] 5.6 (Moved to section 5a, which verifies this section's committed work with its own.) Verify the section: the VM lane's rate markers pass locally and
   `change-workflow run pre-commit converge-ongoing-compute-leases` passes. End-to-end:
   `e2e_vm_rate_servicing` and `e2e_vm_rate_dispute`, which validation's pipeline run must
   show passing; `e2e_vm_live_dispute`'s revision scenario is live evidence the
@@ -687,9 +690,167 @@ deals and dispute filings are verified live against a prepared topology". Touche
     the workstation Ada models and the datacenter Hopper and Blackwell models but those
     `grep` finds.
 
+## 5a. The VM lane's remaining servicing rows
+
+Delivers the three servicing rows section 5 left, and the verification its committed
+work still owes (D9, D10). Implements `test-compatibility`'s added "The remaining rate
+rows are qualified on lane time", its VM servicing rows and the scenario "A setup charge
+is returned for a deal never delivered". Touches
+`e2e-tests/tests/e2e/roles/scenarios/vms/rate_servicing/`, its stages
+(`rate_servicing_stages.py`), `host_registry.py` and
+`e2e-tests/tests/unit/test_recurring_purchase_stages.py`.
+
+- [ ] 5a.1 Add, each a module under `e2e_vm_rate_servicing` on its own deal on lane time
+  with every timer held, an undelivered rate deal on the setup-priced option past its
+  delivery deadline: the storefront records non-delivery after a payment read past the
+  deadline, files `delivery_end(cause=payee, delivered: false)` at the Agreement's
+  start, and the ruling programmed from the producer's `payee-filed-undelivered-capped-penalty`
+  trace returns the setup charge with the rate's earnings (D9, D10; the delta's scenario
+  "A setup charge is returned for a deal never delivered"). The create gate held past
+  the deadline (`Stage07a`) gives this row. Verify it locally against the VM lane.
+- [ ] 5a.2 Add both orders of "Non-delivery is established at the delivery deadline" for
+  a deal activated and never available, each its own module, the setup variant among
+  them: no billing start sent before the deadline, the start refused after it; and a
+  start accepted before the deadline standing as history, the ruling, programmed from
+  the producer's traces (`payee-filed-delivered-keeps-setup` where the setup is kept),
+  returning what the rate earned since the deadline (D9). The lane holds `available`
+  back after activation through an existing control — a payments-double fault on the
+  billing start, or on the authority read the disclosure phase makes — with no new
+  control; if neither can hold it, the session stops and reports it, a new control
+  being a design question. Verify each locally against the VM lane.
+- [ ] 5a.3 Verify the section with section 5's committed work: the VM lane's
+  `e2e_vm_rate_servicing` passing in full on a fresh stack, the bare-metal lane's
+  `e2e_bare_metal_rate_servicing` and `e2e_bare_metal_recurring_purchase` passing (they
+  share the stages section 5 edited), the e2e unit suite, the fresh-context check of
+  section 5's and this section's diff, and `change-workflow run pre-commit
+  converge-ongoing-compute-leases` passing. End-to-end: `e2e_vm_rate_servicing`, which
+  validation's pipeline run must show passing.
+
+## 5b. The VM lane's buyer-end and lost-answer rows
+
+Delivers rows 1 and 3's lost answer and held ruling on a rate deal (D9). Implements
+`test-compatibility`'s added "The remaining rate rows are qualified on lane time", those
+rows' VM half. Touches `e2e-tests/tests/e2e/roles/scenarios/vms/rate_dispute/` and its
+`stages.py`.
+
+- [ ] 5b.1 Add under `e2e_vm_rate_dispute`, each on its own rate deal with every timer
+  held, rulings programmed at the mediation double from the producer's traces and gated
+  with `pause_before_effects` where servicing is stepped while they wait: the buyer's end
+  with the payment authority unreachable — the buyer journals its stop and retries it
+  under one key through the payments double's transport fault, keeps its `end_delivery`
+  receipt and files `delivery_end(cause=payer)` with it, billing running until the stop
+  lands; a lost filing answer on a rate deal, resolved under the filing's operation key;
+  and a held ruling's resend on a rate deal (D9). Verify each locally against the VM
+  lane.
+- [ ] 5b.2 Verify the section: `e2e_vm_rate_dispute` passing locally on a fresh stack, the
+  e2e unit suite, and `change-workflow run pre-commit converge-ongoing-compute-leases`.
+  End-to-end: `e2e_vm_rate_dispute`, which validation's pipeline run must show passing.
+
+## 5c. The VM lane's seller-emergency and paid-out rows
+
+Delivers rows 10 and 13 on rate deals (D9, D10). Implements `test-compatibility`'s added
+"The remaining rate rows are qualified on lane time", those rows. Touches
+`e2e-tests/tests/e2e/roles/scenarios/vms/rate_dispute/` and its `stages.py`.
+
+- [ ] 5c.1 Add under `e2e_vm_rate_dispute`, each on its own deal: a spot seller's
+  emergency filing through the storefront's administrator end, ruled as the producer's
+  trace rules a payee's filing; the ends of the premature-stop penalty's cap — the cap
+  binding where the penalty exceeds what is held, and on the setup-priced option the
+  setup charge alone held before any period is earned; and a case over a rate part
+  already paid out, the filing accepted with the part `not_held` and no money moved
+  (D9, D10). Verify each locally against the VM lane.
+- [ ] 5c.2 Verify the section: `e2e_vm_rate_dispute` passing locally on a fresh stack, the
+  e2e unit suite, and `change-workflow run pre-commit converge-ongoing-compute-leases`.
+  End-to-end: `e2e_vm_rate_dispute`, which validation's pipeline run must show passing.
+
+## 5d. The VM lane's absent-seller and contested-evidence rows
+
+Delivers rows 12 and 12b (D8, D9). Implements `test-compatibility`'s added "The remaining
+rate rows are qualified on lane time" and its scenario "The seller never files". Touches
+`e2e-tests/tests/e2e/roles/scenarios/vms/rate_dispute/` and its `stages.py`.
+
+- [ ] 5d.1 Add under `e2e_vm_rate_dispute`, each on its own rate deal: a seller that never
+  files — the storefront's loops held throughout and never stepped, the buyer's stop at
+  the payments double and its case filed through the harness's dispute adapter, an
+  operator ruling programmed, and neither double recording any event from the
+  storefront; and the contested case in which the storefront contests with its
+  `available` record and the buyer's case carries its watchdog's observation, both
+  evidence classes, `seller_assertion` and `buyer_observation`, read in the case record
+  (D8, D9; the delta's scenario "The seller never files"). Verify each locally against
+  the VM lane.
+- [ ] 5d.2 Verify the section: `e2e_vm_rate_dispute` passing locally on a fresh stack, the
+  e2e unit suite, and `change-workflow run pre-commit converge-ongoing-compute-leases`.
+  End-to-end: `e2e_vm_rate_dispute`, which validation's pipeline run must show passing.
+
+## 5e. The VM lane's revision rows
+
+Delivers row 2 and row 3's revision on lane time (D6, D8, D9). Implements
+`test-compatibility`'s added "The remaining rate rows are qualified on lane time" and its
+scenario "The site's report arrives after the buyer's case". Touches
+`kit/arkhai-mediation/src/market_arkhai_mediation/contract_data/`, `kit/arkhai-mediation`'s
+contract checks, `e2e-tests/tests/e2e/roles/scenarios/vms/rate_dispute/` and its
+`stages.py`. Waits for the dispute authority's publication carrying R4.
+
+- [ ] 5e.1 Vendor the dispute authority's mediation publication that carries R4 — its
+  `automatic_rulings` value for mechanical revisions and its trace of a payee revision
+  ruled against an earlier mechanical ruling — as
+  [`kit/arkhai-mediation/schema/SOURCE.md`](../../../kit/arkhai-mediation/schema/SOURCE.md)
+  says, recording its content hashes, and bump `kit/arkhai-mediation` (D6, D14). Verify
+  with the kit's suite: the revision trace replays through the adapter, and
+  `describe()` returns a description advertising mechanical revisions. While the
+  producer has published no such revision, the session stops and reports it: the
+  change waits on that capability.
+- [ ] 5e.2 Add under `e2e_vm_rate_dispute`, each on its own rate deal, rulings programmed
+  from the vendored revision trace: the site's end of a lease the storefront has not
+  heard of — event delivery and the storefront's loops held, the site terminating the
+  lease, the buyer's `market end` filing its case with the storefront's concurrence, one
+  event-delivery step delivering the site's report, then `deal-servicing` filing the
+  payee's `delivery_end` for the earlier end as a new case, its programmed revision
+  ruling returning only the earnings between the two ends with no second penalty, and
+  the release proven apart; and earlier evidence after a filed end — the seller's filing
+  ruled and closed, then an earlier seller failure recorded and revised — whose
+  assertion is the one section 5f's live scenario shares (D6, D8, D9; the delta's
+  scenario "The site's report arrives after the buyer's case"). Verify each locally
+  against the VM lane.
+- [ ] 5e.3 Verify the section: `make -C kit/arkhai-mediation test`, `e2e_vm_rate_dispute`
+  passing locally on a fresh stack, the e2e unit suite, and `change-workflow run
+  pre-commit converge-ongoing-compute-leases`. End-to-end: `e2e_vm_rate_dispute`, which
+  validation's pipeline run must show passing.
+
+## 5f. The revision's live verification scenario
+
+Delivers D14's scenario. Implements `test-compatibility`'s modified "Rate deals and
+dispute filings are verified live against a prepared topology", its revision and the
+scenarios "A revision is ruled live" and "The authority does not rule revisions".
+Touches `e2e-tests/tests/e2e/roles/scenarios/vms/live/`, its `stages.py`,
+`e2e-tests/pyproject.toml` and `e2e-tests/Makefile`. Follows section 5e.
+
+- [ ] 5f.1 Add the revision's live verification scenario under `e2e_vm_live_dispute`,
+  extending the live seller-filing scenario on a deal of its own in the live
+  verification form: after the seller's filing is ruled and closed, the storefront
+  records an earlier seller failure and files the payee's revision, and the scenario
+  reads the ruled entry and the payment snapshot through the public clients and holds
+  them to the assertion it shares with section 5e's earlier-evidence row — basis
+  `payee_filed`, the earlier delivery end, a stop whose reversal covers only the
+  earnings between the two ends, no second penalty, the case closed. It reads the
+  authority's advertisement through `MediationClient.describe()` and leaves the
+  observation unproven, naming the requirement, when the authority does not advertise
+  mechanical revisions or its description is one the vendored schema refuses; it
+  states its topology requirements as `system-tests.md` asks (D14). Keep
+  `e2e_vm_live_dispute` in no lane, and update `e2e-tests/pyproject.toml`'s description
+  of it. Verify it collects and skips with its blocked reason with no external target,
+  and the shared assertion passes in the lane twin.
+- [ ] 5f.2 Verify the section: the e2e unit suite and `change-workflow run pre-commit
+  converge-ongoing-compute-leases`. End-to-end: `e2e_vm_live_dispute`'s revision
+  scenario is live evidence the coordinator supplies (section 7); no pipeline lane runs
+  it.
+
 ## 6. The bare-metal lane's rows and twins
 
-Delivers D9's bare-metal rows. Implements `test-compatibility`'s added "The remaining rate
+Amended before its session started, sized as section 5 was: its dispute rows moved to
+sections 6a and 6b, each sized for one session.
+
+Delivers D9's bare-metal servicing rows. Implements `test-compatibility`'s added "The remaining rate
 rows are qualified on lane time" (the both-lane rows' bare-metal half) and the renamed and
 modified "A dispute on a running rate deal is qualified in both compute lanes". Touches
 `e2e-tests/tests/e2e/roles/scenarios/bare_metal/rate_servicing/`, a new
@@ -700,7 +861,7 @@ and `e2e-tests/Makefile`.
   buyer's earlier stop during a spot notice and the on-demand notice refused at the
   bare-metal storefront's `deals preempt` (D9). Verify each locally with
   `make -C e2e-tests test-e2e-bare-metal E2E_MODULE=<marker>`.
-- [ ] 6.2 Add `bare_metal/rate_dispute/` under a new marker `e2e_bare_metal_rate_dispute`,
+- [x] 6.2 (Moved to sections 6a and 6b.) Add `bare_metal/rate_dispute/` under a new marker `e2e_bare_metal_rate_dispute`,
   sharing the VM rows' stages where their bodies agree: the twins of the VM lane's
   seller's filing ruled mechanically and buyer's contested case ruled by an operator;
   the buyer's end with the payment authority unreachable; the site's end of a lease the
@@ -711,10 +872,55 @@ and `e2e-tests/Makefile`.
   `e2e-tests/pyproject.toml` and the bare-metal lane's marker expression in
   `e2e-tests/Makefile`. Verify each locally with `make -C e2e-tests test-e2e-bare-metal
   E2E_MODULE=e2e_bare_metal_rate_dispute`, and the hold check accepting the new module.
-- [ ] 6.3 Verify the section: the bare-metal lane's rate markers pass locally and
-  `change-workflow run pre-commit converge-ongoing-compute-leases` passes. End-to-end:
-  `e2e_bare_metal_rate_servicing` and `e2e_bare_metal_rate_dispute`, which validation's
-  pipeline run must show passing.
+- [ ] 6.3 Verify the section: `e2e_bare_metal_rate_servicing` passing locally on a fresh
+  stack, the e2e unit suite, and `change-workflow run pre-commit
+  converge-ongoing-compute-leases`. End-to-end: `e2e_bare_metal_rate_servicing`, which
+  validation's pipeline run must show passing.
+
+## 6a. The bare-metal lane's dispute twins and buyer rows
+
+Delivers the twins of the VM lane's two rate dispute rows and the bare-metal half of rows
+1, 12 and 12b (D9). Implements `test-compatibility`'s renamed and modified "A dispute on a
+running rate deal is qualified in both compute lanes" and its scenario "The bare-metal
+lane rules both", and the added "The remaining rate rows are qualified on lane time".
+Touches a new `e2e-tests/tests/e2e/roles/scenarios/bare_metal/rate_dispute/`,
+`e2e-tests/pyproject.toml` and `e2e-tests/Makefile`. Follows sections 5b and 5d, whose
+stages it shares.
+
+- [ ] 6a.1 Add `bare_metal/rate_dispute/` under a new marker `e2e_bare_metal_rate_dispute`,
+  sharing the VM rows' stages where their bodies agree, each on its own whole-host rate
+  deal through the bare-metal storefront's administrator end, the bare-metal buyer's
+  commands and its teardown: the seller's filing ruled mechanically and the buyer's
+  contested case ruled by an operator; the buyer's end with the payment authority
+  unreachable; a seller that never files; the contested case asserting both evidence
+  classes (D9; the delta's scenario "The bare-metal lane rules both"). Register the
+  marker in `e2e-tests/pyproject.toml` and the bare-metal lane's marker expression in
+  `e2e-tests/Makefile`, with its comment. Verify each locally against the bare-metal
+  lane, and the hold check accepting the new module.
+- [ ] 6a.2 Verify the section: `e2e_bare_metal_rate_dispute` passing locally on a fresh
+  stack, the e2e unit suite (`test_scenario_lane_holds.py` among it), and
+  `change-workflow run pre-commit converge-ongoing-compute-leases`. End-to-end:
+  `e2e_bare_metal_rate_dispute`, which validation's pipeline run must show passing.
+
+## 6b. The bare-metal lane's revision row
+
+Delivers row 2's bare-metal half (D6, D8, D9). Implements `test-compatibility`'s added
+"The remaining rate rows are qualified on lane time" and its scenario "The site's report
+arrives after the buyer's case". Touches
+`e2e-tests/tests/e2e/roles/scenarios/bare_metal/rate_dispute/`. Follows section 5e, whose
+vendored trace and stages it uses.
+
+- [ ] 6b.1 Add under `e2e_bare_metal_rate_dispute` the site's end of a lease the bare-metal
+  storefront has not heard of: event delivery and the storefront's loops held, the site
+  terminating the lease, the bare-metal buyer's end filing its case with the
+  storefront's concurrence, one event-delivery step delivering the report, then
+  `deal-servicing` filing the payee's revision as a new case, its ruling programmed from
+  the vendored revision trace, and the release proven apart (D6, D8, D9). Verify it
+  locally against the bare-metal lane.
+- [ ] 6b.2 Verify the section: `e2e_bare_metal_rate_dispute` passing locally on a fresh
+  stack, the e2e unit suite, and `change-workflow run pre-commit
+  converge-ongoing-compute-leases`. End-to-end: `e2e_bare_metal_rate_dispute`, which
+  validation's pipeline run must show passing.
 
 ## 7. The revision's live verification evidence
 
@@ -724,7 +930,7 @@ deals and dispute filings are verified live against a prepared topology". Touche
 coordinator writes.
 
 - [ ] 7.1 The coordinator deploys the change's branch and a dispute authority meeting
-  R1–R4 to a prepared topology, runs section 5's revision scenario, and writes
+  R1–R4 to a prepared topology, runs section 5f's revision scenario, and writes
   `docs/attachments/converge-ongoing-compute-leases/live-verification.md`: a sanitized,
   free-form summary naming no host, project or path, the commit it ran, and the
   revision observation made, failed or unproven, as
@@ -770,19 +976,19 @@ coordinator writes.
   not owed.
 - [ ] 8.8 End-to-end pipeline: record the pipeline run the latest passing validation
   gathered, its result, and the scenarios that exercise this change — the markers named
-  in sections 1–6 — from that validation's record, and the coordinator's live evidence
+  in sections 1 to 6b — from that validation's record, and the coordinator's live evidence
   (section 7); a run that could not be made is recorded as unrun with its cause.
 - [ ] 8.9 Promotion: write the permanent documents and complete the design promotion
   record:
   - `openspec/specs/deal-lifecycle/architecture.md`, "External authorities": what SCM
     relies on the dispute authority for, R1–R4, without naming where they are built;
     the paragraph on case payloads and semantic filings, which still says changed
-    requests and linked revisions require repair;
+    requests and linked revisions require repair; "One end instant, transactional
+    admission": the leading physical pass and `filing_unanswered`; and the promoted
+    diagrams cited (D6, D7, D11, D12);
   - `docs/release-handbook.md`, "Compatibility to retire": the mediation adapter's reading
     of marketplace 0.4.0's per-Agreement delivery-end writer, retiring two marketplace
     releases after the one first carrying `arkhai-kit-arkhai-mediation` 0.4.0;
-    "One end instant, transactional admission": the leading physical pass and
-    `filing_unanswered`; and the promoted diagrams cited (D6, D7, D11, D12);
   - `openspec/specs/physical-provisioning/architecture.md`, "Lease-end report delivery"
     and "Operator events": the pause holding inline delivery, and the
     capacity-reservation watchdog's controls (D8); `docs/development/ARCHITECTURE.md`,
