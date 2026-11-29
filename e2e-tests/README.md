@@ -409,12 +409,12 @@ for the delivery deadline.
 ### Rate servicing rows
 
 `e2e_vm_rate_servicing` runs in the VM lane and `e2e_bare_metal_rate_servicing`
-in the bare-metal lane, three modules each under
+in the bare-metal lane, modules under
 `tests/e2e/roles/scenarios/<domain>/rate_servicing/`, each its own deal and
-lane-double evidence. Each shares the recurring purchase's stages through its
-accepted money, under a shipped preset with a default buyer and the lane's
-`[charged, returned]` declaration, then ends its deal one way
-(`tests/e2e/roles/helpers/rate_servicing_stages.py`):
+lane-double evidence, under a shipped preset with a default buyer and the lane's
+`[charged, returned]` declaration (`tests/e2e/roles/helpers/rate_servicing_stages.py`).
+Three run in both lanes, each sharing the recurring purchase's stages through its
+accepted money, then ending its deal one way:
 
 - funds running out: the deal is paid from the payments double's second payer
   (`PAYMENTS.RATE_PAYER_ACCOUNT`), funded through the double's funding control
@@ -437,6 +437,24 @@ accepted money, under a shipped preset with a default buyer and the lane's
   with no filing and tears the deal down, and the buyer's read names no funding
   stop.
 
+The VM lane runs seven more. Four end a delivered deal too: the maximum term
+after a late start, the site activating past the Agreement's start so its end
+falls inside a period; the buyer's stop during a spot notice, standing once the
+notice falls due; the on-demand notice refused, naming `delivery_end`, before the
+buyer's own stop; and the baseline's setup variant, on the lane's setup-priced
+option (`setup = true` in `storefront.bob.lane.toml` alone), its setup charge
+kept for the seller after the buyer's stop. Three are never delivered, each held
+back its own way: the create job held at its gate past the delivery deadline, on
+the setup-priced option; the storefront's reads of the payment authority losing
+their answers, so the deal is activated with no billing start; and the billing
+start's answer lost after the payments double took it, so billing starts and the
+deal is never available, on the setup-priced option. Past the deadline the
+storefront records non-delivery and files `delivery_end` with `delivered: false`
+for the Agreement's start, and a ruling the row installs on the mediation double,
+as the dispute authority rules such a filing, returns the setup charge, where
+the option prices one, and whatever the rate part earned; the payer ends with
+everything it paid.
+
 The payments service keeps a started rate part reserved ahead by its own
 scheduler; the double reserves further only when its reservation control is
 called, and a read never reserves, so a row setting lane time past the part's
@@ -446,7 +464,8 @@ classified an end, so the rows observe what follows from the classification —
 the end's cause and instant, no filing, the teardown — and the buyer's read,
 which classifies with the same compute-family classifier; the storefront's
 classification itself is each storefront's application evidence. Off a Compose
-lane's injected lane time and doubles the rows are blocked.
+lane's injected lane time and doubles the rows are blocked, the non-delivery rows
+also without the lane's own mediation double.
 
 ### The buyer's watchdog against a delivered deal
 

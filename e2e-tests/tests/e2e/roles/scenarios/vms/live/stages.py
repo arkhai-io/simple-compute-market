@@ -77,6 +77,7 @@ from tests.e2e.roles.helpers.producer_assertions import (
 )
 from tests.e2e.roles.helpers.rate_servicing_stages import (
     FUNDED_PERIODS,
+    premature_stop_penalty,
     submit_the_sellers_notice,
 )
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
@@ -93,7 +94,6 @@ from tests.e2e.roles.scenarios.vms.rate_dispute.stages import (
     end_delivery_as_a_failure,
     file_the_buyers_claim,
     filed_as_payee,
-    premature_stop_penalty,
 )
 
 log = logging.getLogger(__name__)

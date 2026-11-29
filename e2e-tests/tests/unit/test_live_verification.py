@@ -385,6 +385,22 @@ def test_a_recurring_clause_states_its_terms_period_and_reserve_ahead() -> None:
     assert clause["recurring"] == {"period": "PT1M", "reserve_ahead_seconds": 60}
 
 
+def test_a_setup_priced_options_rate_part_follows_its_setup_once_part() -> None:
+    assert (LANE_RATE_TERMS.rate_part, LANE_RATE_TERMS.setup_once) == (0, 0)
+    priced = RateTerms(PERIOD_SECONDS, setup_amount=100_000)
+
+    assert (priced.rate_part, priced.setup_once) == (1, 100_000)
+
+
+def test_a_recurring_clause_states_a_setup_amount_only_where_its_terms_price_one() -> None:
+    def clause(terms: RateTerms) -> dict:
+        return recurring_settlement(seller_account="00000000-0000-4000-8000-0000000000b2",
+                                    delivery_deadline_seconds=300, terms=terms)["recurring"]
+
+    assert "setup_amount" not in clause(LANE_RATE_TERMS)
+    assert clause(RateTerms(PERIOD_SECONDS, setup_amount=100_000))["setup_amount"] == "100000"
+
+
 def test_a_live_purchase_asks_for_the_runs_term_in_seconds() -> None:
     driver = VmLiveRatePurchaseDriver.__new__(VmLiveRatePurchaseDriver)
     driver.term_seconds = 600

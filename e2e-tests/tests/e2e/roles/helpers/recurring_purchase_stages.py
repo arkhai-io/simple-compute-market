@@ -544,9 +544,9 @@ class Recurring04_MandateApproved:
             f"{data.transaction_id} reserved {gross} {ASSET}"
         )
         deal_state.receipt_gross = gross
-        log.info("[r04] Run %s: Agreement %s, transaction %s: one rate part of %s %s per %s",
-                 run.run_id, negotiation_id, data.transaction_id, terms.period_gross, ASSET,
-                 terms.period)
+        log.info("[r04] Run %s: Agreement %s, transaction %s: one rate part of %s %s per %s, "
+                 "setup %s", run.run_id, negotiation_id, data.transaction_id, terms.period_gross,
+                 ASSET, terms.period, terms.setup_once)
 
 
 # ===========================================================================
@@ -649,7 +649,7 @@ class Recurring07_AcceptedMoneyShown:
         ``Purchase09`` waited for the command to end, once the settlement read
         ready. Its stderr holds the accepted Agreement's terms: the per-period
         price, the setup charge, the initial reserve — the receipt's gross
-        beside the setup charge, what approval reserved of the rate part — and
+        less the setup charge, what approval reserved of the rate part — and
         the maximum accepted end, the
         Agreement's start plus its duration. This stage observes only that
         stderr holds them, not when they were printed; each buyer's own tests

@@ -494,9 +494,12 @@ class MediationDouble:
         if ruling.delivery_end:
             # The delivery end is consumed from the signed record, never sent to
             # payments, so it is applied as it is recorded, unless the ruling is
-            # held at its gate, which holds every effect.
+            # held at its gate, which holds every effect. It falls at the
+            # instant the ruling states, as a mechanical ruling states its
+            # claim's end, else at the ruling's time.
+            at = self._clock() if ruling.delivery_end_at is None else ruling.delivery_end_at
             outcome.append({"id": f"{prefix}:end",
-                            "effect": {"kind": "end_delivery", "at": self._clock()},
+                            "effect": {"kind": "end_delivery", "at": at},
                             "state": "prepared" if held else "applied"})
         outcome.extend({"id": f"{prefix}:{number}", "effect": deepcopy(effect),
                         "state": "prepared"} for number, effect in enumerate(ruling.effects, 1))

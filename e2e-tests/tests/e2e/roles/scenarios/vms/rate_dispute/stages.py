@@ -63,7 +63,6 @@ from typing import Any, Optional
 
 import pytest
 from lane_double_controls import Rule, Ruling
-from market_deal_lifecycle.terms import decode_terms
 
 from tests.e2e.roles.helpers.compute_deal import advance_storefront, assert_lease_watchdog_held
 from tests.e2e.roles.helpers.domain_deal import require_state
@@ -75,7 +74,10 @@ from tests.e2e.roles.helpers.producer_assertions import (
     assert_contested_case_ruled,
     assert_payee_filing_ruled,
 )
-from tests.e2e.roles.helpers.rate_servicing_stages import RateServicingState
+from tests.e2e.roles.helpers.rate_servicing_stages import (
+    RateServicingState,
+    premature_stop_penalty,
+)
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
     PERIOD_GROSS,
     PERIOD_SECONDS,
@@ -107,12 +109,6 @@ class RateDisputeState(RateServicingState):
     #: the wall clock's in a live run: the seller's recorded end, or the
     #: buyer's claimed one.
     delivery_end_at: Optional[int] = None
-    #: The Agreement's premature-stop penalty the seller's filing is ruled with.
-    penalty: Optional[int] = None
-    #: The case the row filed.
-    case_ref: Optional[str] = None
-    #: The authorities applied the ruling and closed the case.
-    _ruling_applied: bool = False
 
 
 def _require_lane_doubles(lane_time: LaneTime | None) -> None:
@@ -150,14 +146,6 @@ def _producer_output(payments_config: Any, mediation_target: MediationTarget,
              deal_state.negotiation_id, deal_state.settlement_id, deal_state.case_ref,
              json.dumps({"record": record, "snapshot": snapshot}, sort_keys=True))
     return record, snapshot
-
-
-def premature_stop_penalty(agreement: Any) -> int:
-    """The Agreement's premature-stop penalty, which a mechanical ruling of a
-    payee's ``delivery_end`` takes from the part's held earnings, capped."""
-    terms = decode_terms(agreement["settlement"]["lifecycle"])
-    assert terms is not None and terms.early_termination is not None, terms
-    return int(terms.early_termination.premature_stop_penalty)
 
 
 def end_delivery_as_a_failure(storefront_admin_client: Any,

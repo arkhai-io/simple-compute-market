@@ -688,7 +688,8 @@ deals and dispute filings are verified live against a prepared topology". Touche
   - Each row needs a GPU model of the registry's filter spec no other module declares;
     still unused: `V100`, `T4`, `RTX A6000`, `RTX A5500`, `RTX A4500`, `RTX A4000`,
     the workstation Ada models and the datacenter Hopper and Blackwell models but those
-    `grep` finds.
+    `grep` finds. (Correction, section 5a: `V100`, `T4` and `RTX A6000` are now its
+    rows'.)
 
 ## 5a. The VM lane's remaining servicing rows
 
@@ -700,7 +701,7 @@ is returned for a deal never delivered". Touches
 (`rate_servicing_stages.py`), `host_registry.py` and
 `e2e-tests/tests/unit/test_recurring_purchase_stages.py`.
 
-- [ ] 5a.1 Add, each a module under `e2e_vm_rate_servicing` on its own deal on lane time
+- [x] 5a.1 Add, each a module under `e2e_vm_rate_servicing` on its own deal on lane time
   with every timer held, an undelivered rate deal on the setup-priced option past its
   delivery deadline: the storefront records non-delivery after a payment read past the
   deadline, files `delivery_end(cause=payee, delivered: false)` at the Agreement's
@@ -708,7 +709,39 @@ is returned for a deal never delivered". Touches
   trace returns the setup charge with the rate's earnings (D9, D10; the delta's scenario
   "A setup charge is returned for a deal never delivered"). The create gate held past
   the deadline (`Stage07a`) gives this row. Verify it locally against the VM lane.
-- [ ] 5a.2 Add both orders of "Non-delivery is established at the delivery deadline" for
+  Done: `vms/rate_servicing/test_undelivered.py` (host `kvm-rate-undelivered`, GPU model
+  `V100`), its stages the new non-delivery section of `rate_servicing_stages.py`:
+  `Undelivered05` (lane time at the start, a delivery re-drive, the create still held,
+  nothing activated, no rate start), `NonDelivery07` (a ruling held at its gate:
+  `payee_filed`, the delivery end at the claim's end, the setup reversed whole, a
+  `stop` of the rate part at the start returning its period, the penalty),
+  `NonDelivery08` (lane time a minute into the second period, past the deadline, one
+  servicing step: the end recorded at the deadline, one filing accepted, its case
+  waiting), `NonDelivery09` (the ruling resumed and asserted through the new
+  `producer_assertions.assert_non_delivery_ruled`: claim `ended_at` the start,
+  `delivered: false`, every part held by the filing, the setup reversed, the rate part
+  stopped `returned` with its reservation refunded, the penalty capped at nothing
+  held), `NonDelivery10` (the storefront's recorded end now the ruling's, at the start,
+  classified `ruling`; the rate part's final stop the authority's; the storefront sent no
+  stop or reverse), then `Stage08b2` releasing the create, `Undelivered11` (one advance
+  completes the create, a lease cycle queues the released lease's teardown, one more
+  dispatches it), the teardown, `NonDelivery12` (the payer's balance as before the
+  purchase) and `NonDelivery13` (listed `ended`, the one case). System level, the VM
+  lane locally, fresh stack: passed. Outside the plan: the mediation lane double recorded
+  a ruling's delivery end at the ruling's time, where the producer's mechanical ruling
+  records the claim's end (`payee-filed-undelivered-capped-penalty`: end at
+  1800000010, ruled at 1800000025), so the storefront's handling of a ruled end earlier
+  than its own could not be shown. `lane_double_controls.Ruling` gains an optional
+  `delivery_end_at` (the ruling's time where unstated, so every existing rule keeps its
+  meaning), which `tools/mediation-lane-double` records; unit `test_models.py` (stated,
+  refused without a delivery end, refused unless whole Unix seconds) and application
+  integration `test_rulings.py` (the double's app in process, through the typed
+  control client: recorded where stated, else at the ruling): passed,
+  `make -C tools/lane-double-controls test` (154) and `make -C
+  tools/mediation-lane-double test` (112). Versions: `lane-double-controls` 0.3.0,
+  `mediation-lane-double` 0.3.0 requiring it `>=0.3.0`, `e2e-tests` requiring it
+  `>=0.3.0`; the dependents relocked.
+- [x] 5a.2 Add both orders of "Non-delivery is established at the delivery deadline" for
   a deal activated and never available, each its own module, the setup variant among
   them: no billing start sent before the deadline, the start refused after it; and a
   start accepted before the deadline standing as history, the ruling, programmed from
@@ -718,13 +751,141 @@ is returned for a deal never delivered". Touches
   billing start, or on the authority read the disclosure phase makes — with no new
   control; if neither can hold it, the session stops and reports it, a new control
   being a design question. Verify each locally against the VM lane.
-- [ ] 5a.3 Verify the section with section 5's committed work: the VM lane's
+  Done, each through an existing payments-double rule, `drop_response_after_commit`:
+  `vms/rate_servicing/test_never_available_unstarted.py` (`kvm-rate-unstarted`, `T4`):
+  `Unstarted05` drops the answers to the seller's snapshot reads of the transaction, on
+  which every delivery phase is authorized, so the re-drive at the start activates the
+  deal and waits at the billing start's authorization, pending (`Unstarted06`: lease
+  activated, no start at the double, the deal not active); `NonDelivery08` removes the
+  rule only after lane time passes the deadline, so any read the servicing step makes
+  is answered and made after it (arranged, not observed: no route says when the
+  storefront read); `Unstarted09` then steps the re-drive with the ruling still at its
+  gate, so the rate part is neither started nor stopped, and the double records no
+  start. The lane shows no start sent past the deadline; that admission refuses one
+  there is end service's library evidence, the plan's "refused" not observed here.
+  `vms/rate_servicing/test_never_available_started.py` (`kvm-rate-unavailable`,
+  `RTX A6000`, the setup variant): `Unavailable05` drops the answer to the `start` event
+  once the double has taken it, so billing starts at the activation, before the deadline,
+  and the storefront never records the deal available (`Unavailable06`); `Unavailable09`
+  steps the re-drive past the deadline with the answer readable again: still not
+  available, the one start standing. Both then share `NonDelivery07` to `NonDelivery13`
+  with `NonDelivery11` (`begin_teardown`) and the canonical teardown; in the started row
+  the ruling reverses the 250000 the part earned in its first period. System level, the
+  VM lane locally: each passed. Differs from the plan: the storefront files `delivered:
+  false` for the Agreement's start in both orders, as `deal-lifecycle`'s "Non-delivery
+  is established at the delivery deadline" requires, so the ruling both rows program is
+  the producer's ruling of that filing, `payee-filed-undelivered-capped-penalty`: the
+  setup charge returned and everything the rate earned since the start reversed.
+  `payee-filed-delivered-keeps-setup` rules a `delivered: true` filing, which neither
+  order makes, so no row keeps the setup or returns only the earnings since the
+  deadline.
+- [x] 5a.3 Verify the section with section 5's committed work: the VM lane's
   `e2e_vm_rate_servicing` passing in full on a fresh stack, the bare-metal lane's
   `e2e_bare_metal_rate_servicing` and `e2e_bare_metal_recurring_purchase` passing (they
   share the stages section 5 edited), the e2e unit suite, the fresh-context check of
   section 5's and this section's diff, and `change-workflow run pre-commit
   converge-ongoing-compute-leases` passing. End-to-end: `e2e_vm_rate_servicing`, which
   validation's pipeline run must show passing.
+  System level, locally under the change's own project names
+  (`E2E_VMS_PROJECT=coc-converge-vm`, `E2E_BARE_METAL_PROJECT=coc-converge-bm`), each
+  stack taken down after: on a fresh VM stack, `e2e_vm_rate_servicing` in full with
+  `e2e_vm_recurring_purchase`, `e2e_vm_rate_watchdog` and `e2e_vm_rate_dispute`, which
+  share the stages and state sections 5 and 5a edited, passed (437), the ten rate
+  servicing rows among them; on a fresh bare-metal stack,
+  `e2e_bare_metal_rate_servicing`, `e2e_bare_metal_recurring_purchase` and
+  `e2e_bare_metal_rate_watchdog` passed (151). The VM live modules collect and skip as
+  blocked with no external target (169). e2e unit suite (`make -C e2e-tests
+  test-unit`): passed (1382, 1 skipped) before the second check's fixes, the stage-order
+  check holding the three new modules to their orders; those fixes add unit
+  `test_producer_dispute_assertions.py`'s non-delivery cases (the assertion holding on
+  the engine's output with and without a setup charge and a started part, failing
+  naming a filing claiming delivery or another end, a setup not returned whole, a stop
+  reversal other than the part earned, one on a part never started, money left held
+  past the penalty, a part not held, and ignoring references, payloads, signatures and
+  `observedAt`), `test_lane_doubles_fixtures.py`'s `installed`, and
+  `test_live_verification.py`'s setup terms: passed. `change-workflow run pre-commit`, on
+  the final tree: after-functional-change passed; pre-commit-functional passed
+  (check-packaging, and `test`, every suite, in 478s); pre-commit's only failure is the
+  expected citation of section 7's attachment,
+  `docs/attachments/converge-ongoing-compute-leases/live-verification.md`, which that
+  section creates. End-to-end scenarios confirmed as planned: `e2e_vm_rate_servicing`
+  runs every row of sections 5 and 5a. The lanes were not run again after the second
+  check's fixes, which change docstrings, a log line, marker and README text and unit
+  tests, and no stage's behaviour.
+
+  Fresh-context check of sections 5's and 5a's diff, and what came of it:
+  - The bare-metal marker's description in `e2e-tests/pyproject.toml` listed the VM-only
+    rows, section 5's edit applying to both markers: restored.
+  - `NoticeRefused07` held only the part's stops to show nothing reached the payments
+    double: it now also holds the seller's events at the double to the billing start
+    alone.
+  - The e2e README's "Rate servicing rows" and `rate_servicing_stages.py`'s module
+    docstring described only delivered deals and three modules per lane: rewritten.
+  - The double's new `delivery_end_at` admits an instant after the ruling's, which
+    `test-compatibility`'s companion says the double does not reproduce: no row programs
+    one, and 8.9 now owes the companion that, with the field.
+  - The verification named too few markers for the shared stages edited: the VM run
+    above adds the recurring purchase, watchdog and rate-dispute markers, and the
+    bare-metal run the watchdog's.
+  - Nits fixed: one lane-double guard instead of two, the snapshot helpers beside
+    the others, the orders' comments, the stale GPU-model list, the VM marker's blocked
+    clause naming the mediation double.
+  - Not fixed, for the round's triage: the refused-notice row sends the notice through
+    the typed seller lifecycle client that `market-storefront deals preempt` calls,
+    since the command signs with the storefront's own configured signer, which the
+    harness container does not hold (5.2's note). D9 runs that row in both lanes to
+    exercise each storefront's `deals preempt`, and the delta says the notice is
+    "refused at `deals preempt`": the lane proves the storefront's refusal, not the
+    command's path to it. The command's own path is application integration in
+    `domains/vms/storefront/tests/integration/test_spot_notice.py` for a spot notice
+    only. Either the delta and D9 say "the storefront refuses the notice `deals preempt`
+    sends", or the row runs the command, which needs the storefront's signer in the
+    harness. Section 6.1's bare-metal twin meets the same question.
+  - Declined: bumping `e2e-tests`' own version, which no change bumps for a scenario and
+    `make check-version-bumps` does not ask.
+
+  The second fresh-context check, after those fixes:
+  - `Recurring07`'s docstring called the initial reserve the receipt's gross beside the
+    setup charge, where the code prints it less the setup: fixed, and `[r04]` logs the
+    setup.
+  - The marker description and README said every non-delivery row returns a setup
+    charge and earnings, which the unstarted row has neither of: reworded.
+  - `assert_non_delivery_ruled` had no unit test, nor `RateTerms`' setup branches nor
+    `LaneDoubleRules.installed`: added (above).
+  - The mediation double's README did not state that it records a stated delivery end
+    after the ruling's time: it does now.
+  - 5a.1's double test was named library integration; it is application integration.
+  - Overstated: section 5.2's note says nothing reaches the payments double on the
+    refused notice; `NoticeRefused07` shows no payment event from the seller beyond the
+    billing start and no notice or stop, which the docstrings now say. `Unstarted09` and
+    `Unavailable09` said the re-drive refuses the start or the disclosure; they show
+    none sent and the deal not available, which they now say (the re-drive's report
+    counts no delivery driven). `NonDelivery08`'s read past the deadline is arranged,
+    not observed, which its docstring and the modules' now say.
+  - It sharpened the triage item above: `NoticeRefused07` re-proves
+    `test_spot_notice.py::test_on_demand_refuses_notice_before_payment_effect` at system
+    level unless it runs the command.
+
+  Handoff:
+  - `lane_double_controls.Ruling.delivery_end_at` states a ruling's delivery end; a
+    mechanical ruling of a claim names the claim's end there, as
+    `NonDelivery07` does. The seller-filing row's ruling states none, which records the
+    end at the ruling's time, its claim's end only because the ruling is recorded when
+    the filing arrives. Sections 5b to 5e's rulings of claims with an earlier end
+    (row 2's revision, row 3's earlier evidence) should state theirs.
+  - A non-delivery row's `market buy` never sees its settlement ready and keeps
+    polling; the purchase's cleanup stops it. No stage reads what it would end with.
+  - The storefront records a ruling's delivery end earlier than its own recorded end
+    as the deal's end (`NonDelivery10`): the ruled end at the Agreement's start replaces
+    the non-delivery recorded at the deadline, classified `ruling`.
+  - A payments-double `drop_response_after_commit` rule scoped to the seller's snapshot
+    reads holds delivery at the billing start's authorization; scoped to the `start`
+    event, past it. A rule holding delivery back is removed only once lane time has
+    passed the deadline, so no unheld drive can deliver before it, and so the
+    servicing step's read is made after the deadline.
+  - The first period's earnings are what a never-available row's ruling returns, so
+    `PAST_THE_DEADLINE_SECONDS` puts lane time a minute into the second period: the
+    deadline (300 s) falls inside the first.
 
 ## 5b. The VM lane's buyer-end and lost-answer rows
 
@@ -998,7 +1159,11 @@ coordinator writes.
     described;
   - `openspec/specs/test-compatibility/architecture.md`, "The in-lane mediation
     double" and "Lane time and the doubles' controls": rulings programmed from the
-    producer's traces, and the lanes' holds of the site's sends (D8, D12);
+    producer's traces, a ruling's delivery end at the instant it states
+    (`delivery_end_at`, as a mechanical ruling states its claim's end) or at the
+    ruling's time, with the paragraph's "a future-dated ruled delivery end … is not
+    reproduced" reworded to say no row programs one, and the lanes' holds of the
+    site's sends (D8, D12);
   - `docs/development/TESTING.md`, "The canonical compute deal" and "Live
     verification": the rows by lane, the lane-only setup option, and the revision's
     live scenario with its coordinator-supplied evidence (D9, D10, D14);

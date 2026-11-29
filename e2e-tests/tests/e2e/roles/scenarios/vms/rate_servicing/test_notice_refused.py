@@ -4,8 +4,8 @@ The lane's buyer buys a recurring on-demand option through ``market buy``, and
 the deal is delivered at the Agreement's start. The seller's notice, as
 ``deals preempt`` sends it, is refused by the storefront: the option entitles
 no seller stop, and the refusal names ``delivery_end`` as a seller's remedy for
-its own non-delivery. Nothing reaches the payments double and the deal runs
-on; the buyer then ends it by its own stop. The stages are the recurring
+its own non-delivery. The payments double records no notice or stop and the
+deal runs on; the buyer then ends it by its own stop. The stages are the recurring
 purchase's, with ``rate_servicing_stages.py``'s refused notice before the
 buyer's end. Lane-double evidence; mock delivery is never evidence of a real
 guest.

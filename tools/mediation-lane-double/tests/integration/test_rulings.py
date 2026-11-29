@@ -75,6 +75,21 @@ def test_a_programmed_ruling_is_recorded_applied_and_its_extensions_lifted() -> 
     assert (view.matched, view.waiting) == (1, 0)
 
 
+@pytest.mark.parametrize(("stated", "recorded"), [(None, T0), (T0 - 60, T0 - 60)])
+def test_the_delivery_end_falls_where_the_ruling_states_it_else_at_the_ruling(
+    stated: int | None, recorded: int,
+) -> None:
+    lane = Lane()
+    transaction = lane.approve()
+    lane.controls().install_rule(Rule.model_validate(RULE | {"ruling": _ruling() | (
+        {} if stated is None else {"delivery_end_at": stated})}))
+
+    _file(lane, transaction)
+
+    ruled = _record(lane, transaction)[1]
+    assert ruled["outcome"][0]["effect"] == {"kind": "end_delivery", "at": recorded}
+
+
 def test_a_case_whose_ruling_is_not_yet_applied_is_not_closed() -> None:
     lane = Lane()
     transaction = lane.approve(amount="1000")

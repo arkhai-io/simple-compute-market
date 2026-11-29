@@ -11,7 +11,9 @@ shape the mediation double writes them, each validated by the mediation kit's
 contract model; the doubles' own outputs are asserted by the lane's rows. The
 seller's filing is ruled with a penalty above and below what the part holds,
 applied a period after the end as the lane applies it and at once as a hosted
-authority does; the buyer's contested case with an operator's stop and reverse.
+authority does; the buyer's contested case with an operator's stop and reverse;
+and the storefront's filing for a deal never delivered, with and without a setup
+charge and a started rate part, ruled as the authority rules such a filing.
 Each assertion passes on its row's output, fails naming the field and both values
 when an exact or a related field is altered — the filed claim and the ruled end
 included, even where the ruling's own times move together — and ignores record
@@ -30,6 +32,7 @@ from market_arkhai_mediation.models import RecordEntry
 
 from tests.e2e.roles.helpers.producer_assertions import (
     assert_contested_case_ruled,
+    assert_non_delivery_ruled,
     assert_payee_filing_ruled,
 )
 from tests.unit.payments_engine import (
@@ -438,3 +441,187 @@ def _renamed(output: Output) -> Output:
 def test_record_references_payloads_signatures_and_observed_at_are_ignored():
     _seller(_renamed(seller_filing_output(PENALTIES[0])))
     _contested(_renamed(contested_case_output()))
+
+
+# ===========================================================================
+# A filing for a deal never delivered
+# ===========================================================================
+
+#: The Agreement's start: the never-delivered basis a non-delivery filing claims.
+START = T0
+#: Where the lane rules it: past the delivery deadline, a minute into the
+#: second period, so a rate part started at the start has earned one period.
+PAST_THE_DEADLINE = T0 + PERIOD_SECONDS + 60
+#: The setup charge the setup-priced option prices.
+SETUP = 100_000
+#: The Agreement's premature-stop penalty, above anything a part still holds.
+NON_DELIVERY_PENALTY = 24 * PRICE
+
+
+def _protected_entry(transaction: str, kind: str, sequence: int, actor: str,
+                     protections: list[dict[str, Any]], **fields: Any) -> dict[str, Any]:
+    """One record entry as the mediation double writes it for a filing holding
+    several parts, held to the contract."""
+    entry = {"agreement": AGREEMENT, "transaction": transaction, "case_ref": CASE,
+             "sequence": sequence, "record_ref": f"record-{sequence}", "actor": actor,
+             "at": PAST_THE_DEADLINE, "parts": protections, "issuer": ISSUER, "kind": kind,
+             **fields}
+    RecordEntry.model_validate(entry)
+    return entry
+
+
+def non_delivery_output(*, setup: bool, started: bool) -> Output:
+    """The storefront's ``delivery_end`` with ``delivered: false`` for the
+    Agreement's start, filed past the deadline, every part held, and its ruling
+    applied at once: the setup charge reversed whole, where the option prices
+    one; the rate part stopped now, its time long passed, then the reversal of
+    whatever it earned since the start, attributed to the stop; the penalty's
+    reversal of what the parts still hold, which is nothing; the lifts."""
+    engine = Engine(funds=10 * PRICE + SETUP)
+    transaction = engine.approve_on_demand(setup_amount=SETUP if setup else None, start=started)
+    rate = 1 if setup else 0
+    parts = [0, 1] if setup else [0]
+    engine.now = PAST_THE_DEADLINE
+    extensions = {
+        part: int(engine.submit(transaction, AUTHORITY, f"mediation:{CASE}:extend:{part}",
+                                {"kind": "extend", "part": part,
+                                 "payload": {"case_ref": CASE}})["sequence"])
+        for part in parts
+    }
+    effects: list[dict[str, Any]] = [{"kind": "end_delivery", "at": START}]
+    if setup:
+        reverse = {"kind": "reverse", "part": 0, "amount": str(SETUP)}
+        _send(engine, transaction, len(effects), reverse)
+        effects.append(reverse)
+    stop = len(effects)
+    _send(engine, transaction, stop, {"kind": "stop", "part": rate, "partialPeriod": "returned"})
+    effects.append({"kind": "stop", "part": rate, "at": START, "partialPeriod": "returned"})
+    earned = int(engine.snapshot(transaction)["parts"][rate].get("rate", {})
+                 .get("grossEarned", "0"))
+    if earned:
+        _send(engine, transaction, f"{stop}:reverse",
+              {"kind": "reverse", "part": rate, "amount": str(earned)}, effect=stop)
+    penalty = len(effects)
+    left = NON_DELIVERY_PENALTY
+    for part, held in enumerate(int(item["held"])
+                                for item in engine.snapshot(transaction)["parts"]):
+        if min(left, held):
+            _send(engine, transaction, f"{penalty}:part:{part}",
+                  {"kind": "reverse", "part": part, "amount": str(min(left, held))},
+                  effect=penalty)
+            left -= min(left, held)
+    effects.append({"kind": "penalty", "amount": str(NON_DELIVERY_PENALTY)})
+    for part in parts:
+        engine.submit(transaction, AUTHORITY, f"mediation:{CASE}:lift:{part}",
+                      {"kind": "lift", "part": part, "ref": extensions[part],
+                       "payload": {"case_ref": CASE}})
+    protections = [{"part": part, "status": "held", "extension_ref": extensions[part]}
+                   for part in parts]
+    count = len(effects)
+    record = [
+        _protected_entry(transaction, "filed", 1, PAYEE, protections, filing={
+            "transaction": transaction, "agreement": {"agreement": "fixture"},
+            "request": {"kind": "delivery_end", "ended_at": START, "delivered": False,
+                        "cause": "payee"},
+            "claim": "delivery ended", "items": [],
+        }),
+        _protected_entry(transaction, "ruled", 2, AUTHORITY, protections, basis="payee_filed",
+                         outcome=_outcome(effects, ["prepared"] * count)),
+        _protected_entry(transaction, "closed", 3, AUTHORITY, protections, reason="ruled",
+                         basis="payee_filed", outcome=_outcome(effects, ["applied"] * count)),
+    ]
+    return record, engine.snapshot(transaction)
+
+
+def _non_delivery(output: Output, *, setup: bool) -> None:
+    record, snapshot = output
+    assert_non_delivery_ruled(record, snapshot, case_ref=CASE, payee=PAYEE,
+                              agreement_start=START, authority=AUTHORITY,
+                              penalty=NON_DELIVERY_PENALTY, period_price=PRICE,
+                              period_seconds=PERIOD_SECONDS, rate_part=1 if setup else 0,
+                              setup_amount=SETUP if setup else None)
+
+
+_NON_DELIVERIES = [(True, False), (False, True), (True, True), (False, False)]
+
+
+@pytest.mark.parametrize(("setup", "started"), _NON_DELIVERIES,
+                         ids=["undelivered-setup", "billed", "billed-setup", "unstarted"])
+def test_the_non_delivery_assertion_holds_on_its_output(setup, started):
+    output = non_delivery_output(setup=setup, started=started)
+    _non_delivery(output, setup=setup)
+    parts = output[1]["parts"]
+    # The ruling returned everything: nothing is left held or released.
+    assert [(int(part["held"]), int(part["released"])) for part in parts] == [(0, 0)] * len(parts)
+
+
+def test_a_filing_that_claims_delivery_fails_naming_it():
+    record, snapshot = non_delivery_output(setup=True, started=False)
+    message = _message(lambda output: _non_delivery(output, setup=True),
+                       (_altered(record, "0.filing.request.delivered", True), snapshot))
+    assert f"case {CASE}: the filed claim's delivered: expected False, got True" in message
+
+
+def test_a_filing_claiming_another_end_fails_naming_the_agreements_start():
+    record, snapshot = non_delivery_output(setup=False, started=True)
+    message = _message(lambda output: _non_delivery(output, setup=False),
+                       (_altered(record, "0.filing.request.ended_at", START + 300), snapshot))
+    assert (f"case {CASE}: the filed claim's ended_at: expected {START!r} (the Agreement's "
+            f"start), got {START + 300!r}") in message, message
+
+
+def test_a_setup_charge_not_returned_whole_fails_naming_it():
+    record, snapshot = non_delivery_output(setup=True, started=True)
+    message = _message(lambda output: _non_delivery(output, setup=True),
+                       (record, _reversal_altered(snapshot, _effect_id(1),
+                                                  amount=str(SETUP // 2))))
+    assert ("the authority's reversals of the setup part for the reverse effect: expected "
+            f"{SETUP!r} (the setup charge), got {SETUP // 2!r}") in message, message
+
+
+def test_a_stop_reversal_of_other_than_what_the_part_earned_fails_naming_the_relation():
+    record, snapshot = non_delivery_output(setup=True, started=True)
+    message = _message(lambda output: _non_delivery(output, setup=True),
+                       (record, _reversal_altered(snapshot, _effect_id(2),
+                                                  amount=str(2 * PRICE))))
+    assert (f"the authority's reversals of part 1 for case {CASE}'s stop: expected {PRICE!r} "
+            f"(1 periods earned after the delivery end, at {PRICE}), got {2 * PRICE!r}"
+            ) in message, message
+
+
+def test_a_part_that_never_started_owes_no_stop_reversal():
+    """A reversal attributed to the stop of a rate part with no start: the part
+    earned nothing, so none is expected."""
+    record, snapshot = non_delivery_output(setup=False, started=True)
+    unstarted = copy.deepcopy(snapshot)
+    del unstarted["parts"][0]["started"]
+    message = _message(lambda output: _non_delivery(output, setup=False), (record, unstarted))
+    assert (f"the authority's reversals of part 0 for case {CASE}'s stop: expected 0 "
+            f"(0 periods earned after the delivery end, at {PRICE}), got {PRICE!r}"
+            ) in message, message
+
+
+def test_a_penalty_leaving_money_held_fails_naming_the_cap():
+    """Money still held after the ruling is money the penalty, above every
+    holding, should have taken."""
+    record, snapshot = non_delivery_output(setup=True, started=False)
+    message = _message(lambda output: _non_delivery(output, setup=True),
+                       (record, _altered(snapshot, "parts.0.held", "1000")))
+    assert ("the authority's penalty reversals over every part: expected 1000 (the "
+            f"Agreement's penalty of {NON_DELIVERY_PENALTY}, capped at what the parts held "
+            "before it), got 0") in message, message
+
+
+def test_a_part_the_filing_did_not_hold_fails_naming_it():
+    record, snapshot = non_delivery_output(setup=True, started=False)
+    message = _message(lambda output: _non_delivery(output, setup=True),
+                       (_altered(record, "0.parts.1.status", "not_held"), snapshot))
+    assert f"case {CASE}: the filing's protection of part 1: expected 'held', got 'not_held'" in message
+
+
+@pytest.mark.parametrize(("setup", "started"), _NON_DELIVERIES,
+                         ids=["undelivered-setup", "billed", "billed-setup", "unstarted"])
+def test_the_non_delivery_assertion_ignores_references_payloads_signatures_and_observed_at(
+    setup, started,
+):
+    _non_delivery(_renamed(non_delivery_output(setup=setup, started=started)), setup=setup)

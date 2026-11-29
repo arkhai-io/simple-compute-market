@@ -56,7 +56,8 @@ claim's `kind` and `cause`, and its `transaction`, and takes one action:
 - a filing answer, `pending`, `error` or `rejected`, given in place of filing and
   not remembered under its key, so a retry once the rule is gone files for real (a
   `pending` answer's case reference is the one that filing then takes);
-- a ruling `{basis, delivery_end, effects, close}` for the case a matching filing
+- a ruling `{basis, delivery_end, effects, close}`, with an optional
+  `delivery_end_at`, for the case a matching filing
   or append reaches;
 - a transport fault, *drop after commit* or *unavailable* (`match: {}`).
 
@@ -100,7 +101,9 @@ reuses a request id the payments double already answered. A ruling stopped
 part-way stays recorded as its ruled entry left it, its unapplied effects
 `prepared`. A ruling carrying an `award` is refused (see "Deviation from its
 producer"). A delivery end is recorded as applied with the ruling, since it is read from the
-record and never sent to payments. With `close`, the case's own extensions are
+record and never sent to payments, at the instant the ruling states as its
+`delivery_end_at`, as a mechanical ruling states the end its claim names, or at the
+ruling's time where it states none. With `close`, the case's own extensions are
 lifted and the case closes with every effect `applied`; without it, a second
 ruled entry attests the effects applied, when the first left any `prepared`, and
 the case stays open. A rule's `pause_before_effects` holds the ruling before any
@@ -136,7 +139,9 @@ marketplace's own verification against the producer's vectors. Which effects a
 ruling carries is the scenario's: the double executes the `reverse`, `stop` and
 `penalty` effects a rule or an operator decision programs, and computes no ruling.
 Like the authority's, a `stop` whose time has passed brings its own reversal of the
-earnings since. An `award` is not executable on `arkhai.payments.v1`, as the
+earnings since. A ruling's stated delivery end, `delivery_end_at`, is recorded as
+given, even one later than the ruling's time, which the producer documents none
+of; no scenario programs one. An `award` is not executable on `arkhai.payments.v1`, as the
 contract states, so a rule or a decision carrying one is refused,
 `422 invalid_request`, and nothing is installed or ruled.
 To know which party files before the app runs, so that a rule naming the filer can

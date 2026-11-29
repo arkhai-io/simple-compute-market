@@ -115,8 +115,9 @@ BUYER_MODULE ?= e2e_deal_buyer_cli or e2e_buy
 # one starts where that one left it. `e2e_vm_recurring_purchase` ends its
 # deal by the buyer's own stop before the deal's delivery deadline;
 # `e2e_vm_rate_servicing`'s rows each end a deal of their own, lane time set
-# as far as the maximum term's Agreement end, the setup variant on the lane's
-# setup-priced option alone; `e2e_vm_rate_watchdog` runs the
+# as far as the maximum term's Agreement end, the setup rows on the lane's
+# setup-priced option alone, and the non-delivery rows each removing their
+# rules from the lane's doubles when they end; `e2e_vm_rate_watchdog` runs the
 # shipped `market buy` in the harness's process on a deal of its own; and
 # `e2e_vm_rate_dispute`'s two rows each file and rule a case on a rate deal of
 # their own, removing their rules from the lane's doubles when they end.

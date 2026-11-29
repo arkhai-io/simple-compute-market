@@ -83,6 +83,9 @@ ControlCode = Literal[
 # that need no escaping there.
 RuleId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._-]{1,128}$")]
 MinorUnits = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]*$")]
+#: An instant on the wire, Unix seconds: strict, so a string, a float or a boolean
+#: is never taken for one, then held to the time component's range.
+Instant = Annotated[int, Field(strict=True), AfterValidator(check_instant)]
 
 
 class ControlError(Exception):
@@ -149,21 +152,26 @@ class Ruling(_Model):
     """A ruling the mediation double records and applies.
 
     ``basis`` is the contract's ruling basis. ``delivery_end`` true records the
-    contract's delivery-end effect at the ruling's time; ``effects`` are the
-    payment effects applied in order, each a contract ``Effect``, and may be
-    empty: a ruling that moves no money. The delivery end is stated only by
-    ``delivery_end``, never as an effect, so a ruling has one way to say it.
-    ``close`` closes the case once its effects are applied.
+    contract's delivery-end effect, at ``delivery_end_at`` where the ruling
+    states it, as a mechanical ruling states the end its claim names, and at
+    the ruling's time where it does not; ``effects`` are the payment effects
+    applied in order, each a contract ``Effect``, and may be empty: a ruling
+    that moves no money. The delivery end is stated only by ``delivery_end``,
+    never as an effect, so a ruling has one way to say it. ``close`` closes the
+    case once its effects are applied.
     """
 
     basis: str
     delivery_end: bool
     effects: list[dict[str, Any]]
     close: bool
+    delivery_end_at: Instant | None = None
 
     @model_validator(mode="after")
     def _matches_the_contract(self) -> Ruling:
         _contract("RulingBasis", self.basis)
+        if self.delivery_end_at is not None and not self.delivery_end:
+            raise ValueError("a ruling states a delivery end's instant only with delivery_end")
         for effect in self.effects:
             _contract("Effect", effect)
             if effect["kind"] == "end_delivery":
@@ -264,11 +272,6 @@ class Funding(_Model):
 class Funded(_Model):
     account: str
     amount: str
-
-
-#: An instant on the wire, Unix seconds: strict, so a string, a float or a boolean
-#: is never taken for one, then held to the time component's range.
-Instant = Annotated[int, Field(strict=True), AfterValidator(check_instant)]
 
 
 class Reservation(_Model):

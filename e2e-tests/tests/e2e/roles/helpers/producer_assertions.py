@@ -607,3 +607,115 @@ def assert_contested_case_ruled(
     if reverse_amount is not None:
         checks.append(Check(f"{case}: the reverse effect's amount", effect_amount, reverse_amount))
     require(f"the ruling of {case} on the payer's contested filing", checks)
+
+
+def assert_non_delivery_ruled(
+    record: list[Mapping[str, Any]], snapshot: Mapping[str, Any], *, case_ref: str, payee: str,
+    agreement_start: int, authority: str, penalty: int, period_price: int, period_seconds: int,
+    rate_part: int, setup_amount: int | None,
+) -> None:
+    """A seller's ``delivery_end`` filing for a rate deal never delivered, ruled
+    as the dispute authority documents a mechanical ruling of a payee's filing
+    with ``delivered: false``.
+
+    Exact: the case filed once by the payee, claiming ``delivery_end`` at
+    ``agreement_start``, the never-delivered basis, with ``delivered`` false;
+    every part held by the filing, the setup part, where the option prices one,
+    and the rate part, started or not, whose reservation holds; the ruling's
+    basis ``payee_filed`` and its delivery end that start; its effects
+    a delivery end, a ``reverse`` of the whole setup charge where there is one,
+    a ``stop`` returning its period and a ``penalty``, in that order, every one
+    applied; the case closed as ruled; the setup part's reversals, attributed
+    to the reverse effect, summing to the setup charge; the rate part stopped
+    by the authority's account with ``returned``, nothing reserved. By
+    relation: each part's extension the one the authority opened and lifted at
+    payments; the ruled
+    entry's effects the closed entry's; the stop stated at the delivery end and
+    effective at the authority's receipt once that passed; the stop's reversals
+    summing to the periods the rate part earned after the delivery end up to
+    the stop at ``period_price``, none for a part that never started; the
+    penalty's reversals, over every part, summing to the Agreement's
+    ``penalty`` capped at what the parts held before it; no other reversal;
+    the rate part's refund the rest of what was paid. Everything else is
+    ignored (module docstring).
+    """
+    kinds = ["end_delivery", *(["reverse"] if setup_amount is not None else []), "stop",
+             "penalty"]
+    ruling, effects = _ruling_checks(record, case_ref=case_ref, basis="payee_filed",
+                                     kinds=kinds)
+    case = f"case {case_ref}"
+    filed = _case_entries(record, case_ref, "filed")
+    entry: Mapping[str, Any] = filed[0] if filed else {}
+    protections = {item.get("part"): item for item in entry.get("parts", [])}
+    checks = [
+        Check(f"{case}: filed entries", len(filed), 1),
+        Check(f"{case}: the filing's actor", entry.get("actor", ABSENT), payee),
+        Check(f"{case}: the filed claim's kind", field(entry, "filing.request.kind"),
+              "delivery_end"),
+        Check(f"{case}: the filed claim's ended_at", field(entry, "filing.request.ended_at"),
+              agreement_start, "the Agreement's start"),
+        Check(f"{case}: the filed claim's delivered", field(entry, "filing.request.delivered"),
+              False),
+        Check(f"{case}: the filed claim's cause", field(entry, "filing.request.cause"), "payee"),
+        *ruling,
+        _ruled_end_check(effects, case_ref=case_ref, ruled_end=agreement_start),
+    ]
+    parts = [0, rate_part] if setup_amount is not None else [rate_part]
+    for part in parts:
+        extension = protections.get(part, {}).get("extension_ref", ABSENT)
+        checks += [
+            Check(f"{case}: the filing's protection of part {part}",
+                  protections.get(part, {}).get("status", ABSENT), "held"),
+            Check(f"the authority's extend events on part {part}",
+                  [item.get("sequence")
+                   for item in _authority_events(snapshot, "extend", authority, part)],
+                  [extension], f"the extension_ref {case}'s filing reports"),
+            Check(f"the authority's lift events on part {part}",
+                  [field(item, "event.ref")
+                   for item in _authority_events(snapshot, "lift", authority, part)],
+                  [extension], f"the extension_ref {case}'s filing reports"),
+            Check(f"parts.{part}.extensions", field(snapshot, f"parts.{part}.extensions"), []),
+        ]
+    checks += _authority_stop_checks(snapshot, effects, case_ref=case_ref, authority=authority,
+                                     part=rate_part)
+
+    by_part = {part: _reversals_by_effect(snapshot, authority=authority, part=part)
+               for part in parts}
+    penalty_id = effects.get("penalty", {}).get("id", ABSENT)
+    taken = sum(sum(reversals.pop(penalty_id, [])) for reversals in by_part.values())
+    held_after = [amount(field(snapshot, f"parts.{part}.held")) for part in parts]
+    capped = ABSENT if ABSENT in held_after else min(penalty, taken + sum(held_after))
+    checks.append(Check("the authority's penalty reversals over every part", taken, capped,
+                        f"the Agreement's penalty of {penalty}, capped at what the parts held "
+                        "before it"))
+    if setup_amount is not None:
+        reverse_id = effects.get("reverse", {}).get("id", ABSENT)
+        checks += [
+            Check(f"{case}: the reverse effect", field(effects.get("reverse", {}), "effect"),
+                  {"kind": "reverse", "part": 0, "amount": str(setup_amount)}),
+            Check("the authority's reversals of the setup part for the reverse effect",
+                  sum(by_part[0].pop(reverse_id, [])), setup_amount, "the setup charge"),
+            Check("the authority's reversals of the setup part for no other effect",
+                  by_part[0], {}),
+        ]
+    prefix = f"parts.{rate_part}"
+    started = field(snapshot, f"{prefix}.started")
+    effective = field(snapshot, f"{prefix}.stop.effectiveAt")
+    end_at = field(effects.get("end_delivery", {}), "effect.at")
+    if started is ABSENT:
+        after_end: Any = 0
+    elif ABSENT in (end_at, effective):
+        after_end = ABSENT
+    else:
+        after_end = (_periods(started, effective, period_seconds, started_period=False)
+                     - _periods(started, max(int(end_at), int(started)), period_seconds,
+                                started_period=False))
+    stop_id = effects.get("stop", {}).get("id", ABSENT)
+    checks += [
+        Check(f"the authority's reversals of part {rate_part} for {case}'s stop",
+              sum(by_part[rate_part].pop(stop_id, [])), _times(after_end, period_price),
+              f"{after_end!r} periods earned after the delivery end, at {period_price}"),
+        Check(f"the authority's reversals of part {rate_part} for no effect of {case}'s ruling",
+              by_part[rate_part], {}),
+    ]
+    require(f"the ruling of {case} on the payee's non-delivery filing", checks)

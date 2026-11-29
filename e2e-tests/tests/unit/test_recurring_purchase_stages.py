@@ -188,6 +188,51 @@ LATE_START_ORDER = [
     "MaximumTerm07_TermEnds", "LateStart09_TermEndedInsideAPeriod", *TEARDOWN,
     "MaximumTerm08_NotFundsRunningOut",
 ]
+#: An undelivered deal on the setup-priced option: the create gate held past
+#: the deadline, so no convergence or delivery stage runs before it; the lease,
+#: never activated, recorded at the start and the teardown gate armed. Past the
+#: deadline the storefront files for non-delivery, the ruling is applied and
+#: recorded, the create released finishes and is torn down, and the payer's
+#: balance and the seller's list are read.
+UNDELIVERED_ORDER = [
+    *READINESS, "Purchase01_PayerBalanceBefore", "Purchase02_ListingDiscovered",
+    "Stage07a_ArmCreateGate", "Purchase03_Bought", "Purchase04_PurchaseCorrelated",
+    "Recurring04_MandateApproved", "Undelivered05_NothingDeliveredAtTheStart",
+    "Stage09c2_ArmTeardownGate", "NonDelivery07_RulingInstalled",
+    "NonDelivery08_DeadlinePasses", "NonDelivery09_RulingApplied",
+    "NonDelivery10_StorefrontRecordsTheRuling", "Stage08b2_ReleaseCreateGateAndDrain",
+    "Undelivered11_TeardownDispatched", *TEARDOWN, "NonDelivery12_PayerReturnedEverything",
+    "NonDelivery13_DealEnded",
+]
+#: Each non-delivery row's ruling resumed, recorded and torn down, then the
+#: payer's balance and the seller's list.
+NON_DELIVERY_RULED = [
+    "NonDelivery09_RulingApplied", "NonDelivery10_StorefrontRecordsTheRuling",
+    "NonDelivery11_TeardownDispatched", *TEARDOWN, "NonDelivery12_PayerReturnedEverything",
+    "NonDelivery13_DealEnded",
+]
+#: Activated with no billing start: after the mandate a payments double rule
+#: leaves the billing start's authorization read unanswered, the delivery
+#: re-drive at the start activates the deal, and the teardown gate is armed;
+#: past the deadline the storefront files for non-delivery, its ruling held
+#: while the re-drive is stepped once more. No instant passes the part's first
+#: reservation.
+UNSTARTED_ORDER = [
+    *READINESS, *PURCHASE, "Unstarted05_DeliveryHeldBeforeBillingStarts",
+    "Stage09a_FulfillmentConvergesToActive", "Recurring05_DeliveryRecoveredAtTheStart",
+    "Unstarted06_ActivatedWithNoBillingStart", "Stage09c2_ArmTeardownGate",
+    "NonDelivery07_RulingInstalled", "NonDelivery08_DeadlinePasses",
+    "Unstarted09_NoBillingStartPastTheDeadline", *NON_DELIVERY_RULED,
+]
+#: Activated and billed, never available: the same, the rule losing the billing
+#: start's answer after the double takes it.
+UNAVAILABLE_ORDER = [
+    *READINESS, *PURCHASE, "Unavailable05_BillingStartAnswerLost",
+    "Stage09a_FulfillmentConvergesToActive", "Recurring05_DeliveryRecoveredAtTheStart",
+    "Unavailable06_BillingStartedAndNotAvailable", "Stage09c2_ArmTeardownGate",
+    "NonDelivery07_RulingInstalled", "NonDelivery08_DeadlinePasses",
+    "Unavailable09_StillNotAvailablePastTheDeadline", *NON_DELIVERY_RULED,
+]
 #: The watchdog's cases on one deal, delivered while the in-process ``buy``
 #: waits at the harness's gate: monitored from available and into the first
 #: period, killed and stale, resumed, then, inside the teardown gate, the access
@@ -245,6 +290,9 @@ ORDERS = {
             ("test_notice_buyer_stop.py", NOTICE_BUYER_STOP_ORDER),
             ("test_notice_refused.py", NOTICE_REFUSED_ORDER),
             ("test_maximum_term_late_start.py", LATE_START_ORDER),
+            ("test_undelivered.py", UNDELIVERED_ORDER),
+            ("test_never_available_unstarted.py", UNSTARTED_ORDER),
+            ("test_never_available_started.py", UNAVAILABLE_ORDER),
         )
     },
     **{

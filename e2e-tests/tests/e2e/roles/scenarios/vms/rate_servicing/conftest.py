@@ -18,6 +18,7 @@ from market_arkhai_payments import ArkhaiPaymentsConfig
 from e2e_harness.settings import settings
 from tests.e2e.roles.buyer_cli import BuyerCli
 from tests.e2e.roles.helpers.cleanup import run_cleanup
+from tests.e2e.roles.helpers.mediation import MediationTarget, configured_mediation
 from tests.e2e.roles.helpers.payments import configured_payments, payment_setting
 from tests.e2e.roles.helpers.rate_servicing_stages import RateServicingState
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
@@ -66,6 +67,14 @@ def payments_config() -> ArkhaiPaymentsConfig:
     assert config.livemode is False
     assert payment_setting("SELLER_ACCOUNT"), "PAYMENTS.SELLER_ACCOUNT is required for the listing"
     return config
+
+
+@pytest.fixture(scope="module")
+def mediation_target() -> MediationTarget:
+    """The lane's mediation target, which a non-delivery row's ruling is read
+    from: a blocked skip when none is configured, a failure when the lane's own
+    is not ready."""
+    return configured_mediation()
 
 
 @pytest.fixture(scope="module")
