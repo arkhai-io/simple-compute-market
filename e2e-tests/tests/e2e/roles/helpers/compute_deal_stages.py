@@ -68,8 +68,8 @@ from tests.e2e.roles.helpers.compute_deal import (
     advance_fulfillment_to,
     assert_lease_watchdog_held,
     assert_storefront_loops_held,
+    deliver_site_events,
     latest_stage_event_id,
-    wait_for_stage_event,
 )
 from tests.e2e.roles.helpers.domain_deal import DomainDealState, require_state
 from tests.e2e.roles.helpers.escrow import create_buyer_escrow
@@ -1679,8 +1679,18 @@ class Stage11b_TeardownCompletion:
         lease = deal_state.deal_lease.refresh()
         assert lease.get("status") == "released", lease
 
-        wait_for_stage_event(storefront_admin_client, sync_stage, sync_event,
-                             since_id=since_id, timeout=10.0)
+        # One event-delivery step sends the release's callback, whether or not
+        # the module holds event delivery; the storefront has recorded it once
+        # the step returns.
+        deliver_site_events(provisioning_client)
+        released = [
+            event for event in storefront_admin_client.get_events(limit=500, stage=sync_stage).events
+            if event.event == sync_event and event.id > since_id
+        ]
+        assert released, (
+            f"the storefront recorded no {sync_stage}/{sync_event} after the release was "
+            "delivered"
+        )
         assert not deal_state.deal_lease.resource_consumed(
             storefront_admin_client, deal_state.reserved_resource_id
         )

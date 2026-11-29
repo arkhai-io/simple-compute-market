@@ -884,6 +884,8 @@ class Container(containers.DeclarativeContainer):
         job_executors=job_executor_table,
         components=status_components,
         identity_resolver=providers.Object(lambda: resolve_identity_context(settings)),
+        event_delivery=event_delivery_worker,
+        capacity_reservation_watchdog=capacity_reservation_watchdog,
     )
 
 

@@ -14,8 +14,9 @@ from market_deal_lifecycle_client import LifecycleClient
 
 from e2e_harness.settings import settings
 from tests.e2e.roles.helpers.compute_deal import (
-    DealLease, advance_fulfillment_to, advance_storefront, assert_lease_watchdog_held,
-    delete_mock_rules_if_present, wait_for_stage_event,
+    DealLease, advance_fulfillment_to, advance_storefront, assert_event_delivery_held,
+    assert_lease_watchdog_held, delete_mock_rules_if_present, deliver_site_events,
+    wait_for_stage_event,
 )
 from tests.e2e.roles.helpers.compute_deal_stages import (
     BUYER_INITIAL_PRICE, BUYER_MAX_PRICE, DEAL_TOKEN, DURATION_HOURS,
@@ -218,13 +219,11 @@ class Stage12c_CapacityReleasedOnce:
         provisioning_test_client.drain(timeout=30)
         advance_fulfillment_to(provisioning_client, purchase.fulfillment_id, "torn_down")
         assert vm_lifecycle_buyer.read(purchase)["progress"] == "tearing_down"
-        existing = storefront_admin_client.get_events(stage="fulfillment", limit=500)
-        since_id = max((event.id for event in existing.events), default=0)
+        assert_event_delivery_held(provisioning_client)
         provisioning_client.check_leases()
-        wait_for_stage_event(storefront_admin_client, "fulfillment", "capacity_released",
-                             since_id=since_id, timeout=10)
         # A repeated cycle and surrender cannot release or terminate again.
         provisioning_client.check_leases()
+        deliver_site_events(provisioning_client)
         delivery = vm_lifecycle_buyer.read(purchase)
         assert delivery["progress"] == "released", delivery
         assert delivery["site_reports"] == purchase.reports

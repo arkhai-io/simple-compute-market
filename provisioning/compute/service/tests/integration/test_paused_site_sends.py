@@ -218,3 +218,21 @@ async def test_the_capacity_reservation_watchdog_is_held(clients, source):
         resumed = await clients.family.resume_capacity_reservation_watchdog()
 
     assert resumed == WorkerPauseResponse(paused=False, at_gate=False)
+
+
+async def test_status_reads_back_the_event_delivery_and_reservation_watchdog_holds(clients):
+    """Each worker's hold, read through the service's status, as a lane stage
+    reads the event-delivery hold instead of pausing."""
+    running = (await clients.family.get_system_status()).checks
+    await clients.family.pause_event_delivery()
+    await clients.family.pause_capacity_reservation_watchdog()
+    try:
+        held = (await clients.family.get_system_status()).checks
+    finally:
+        await clients.family.resume_event_delivery()
+        await clients.family.resume_capacity_reservation_watchdog()
+
+    assert (running["event_delivery"], running["capacity_reservation_watchdog"]) == (
+        "running", "running",
+    )
+    assert (held["event_delivery"], held["capacity_reservation_watchdog"]) == ("paused", "paused")

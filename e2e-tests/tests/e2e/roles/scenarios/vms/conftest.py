@@ -31,6 +31,7 @@ Settings access uses the ``settings.SECTION.KEY`` attribute pattern
 from __future__ import annotations
 
 import logging
+from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -841,6 +842,55 @@ def lease_watchdog_held(provisioning_client):
 
 
 @pytest.fixture(scope="module")
+def event_delivery_held(provisioning_client):
+    """Bob's provisioning service's event delivery, held for the module: its
+    lease-end reports and capacity-released callbacks reach Bob's storefront
+    only when a stage steps one delivery cycle."""
+    with compute_deal.event_delivery_held(provisioning_client) as held:
+        yield held
+
+
+@pytest.fixture(scope="module")
+def capacity_reservation_watchdog_held(provisioning_client):
+    """Bob's provisioning service's capacity-reservation watchdog, held for the
+    module."""
+    with compute_deal.capacity_reservation_watchdog_held(provisioning_client) as held:
+        yield held
+
+
+@pytest.fixture(scope="module")
+def alice_provisioning_client():
+    """Admin-signed client for Alice's provisioning service, as
+    ``provisioning_client`` is Bob's."""
+    config = settings.ALICE_PROVISIONING
+    with SyncComputeProvisioningClient(
+        _require_setting(config.API_URL, "ALICE_PROVISIONING.API_URL"),
+        _signer(config.ADMIN_SCHEME, config.ADMIN_CREDENTIAL,
+                "ALICE_PROVISIONING.ADMIN_CREDENTIAL"),
+        "admin",
+        _trust(config.AUTHORITY_IDENTIFIER, scheme=config.AUTHORITY_SCHEME),
+    ) as client:
+        yield client
+
+
+@pytest.fixture(scope="module")
+def alice_provisioning_held(alice_provisioning_client):
+    """Alice's provisioning service's timers, held for the module: its
+    fulfillment convergence, lease watchdog, event delivery and
+    capacity-reservation watchdog, each through its hold helper and released
+    in the reverse order."""
+    with ExitStack() as stack:
+        yield [
+            stack.enter_context(compute_deal.fulfillment_convergence_held(alice_provisioning_client)),
+            stack.enter_context(compute_deal.lease_watchdog_held(alice_provisioning_client)),
+            stack.enter_context(compute_deal.event_delivery_held(alice_provisioning_client)),
+            stack.enter_context(
+                compute_deal.capacity_reservation_watchdog_held(alice_provisioning_client)
+            ),
+        ]
+
+
+@pytest.fixture(scope="module")
 def reap_buyer_settle_subprocess(deal_state):
     """Stop a buyer-CLI subprocess still polling its settlement after the test.
 
@@ -863,7 +913,7 @@ def reap_buyer_settle_subprocess(deal_state):
 
 
 @pytest.fixture(scope="module")
-def release_reserved_resources(storefront_admin_client):
+def release_reserved_resources(storefront_admin_client, provisioning_client):
     """Release every hold the module leaves behind once it has run.
 
     Not every scenario drives its deal through lease expiry and teardown, and
@@ -876,6 +926,11 @@ def release_reserved_resources(storefront_admin_client):
     ends through provisioning's lease lifecycle, which releases the
     reservation and sends the owning storefront a ``capacity_released``
     event.
+
+    A release through the site's route records a lease end the site sends its
+    storefront, which the module's event-delivery hold keeps back; one delivery
+    cycle, still inside the hold, sends it, so it never reaches the storefront
+    during the next module.
     """
     yield
     try:
@@ -885,5 +940,6 @@ def release_reserved_resources(storefront_admin_client):
                 "[teardown] Released %d reserved resource(s): %s",
                 result.released_count, result.resource_ids,
             )
+        compute_deal.deliver_site_events(provisioning_client)
     except Exception as exc:
         log.warning("[teardown] Could not release reserved resources: %s", exc)

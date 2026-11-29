@@ -986,6 +986,8 @@ async def client_and_queue(
             job_executor_table, host_authority, connection_codecs
         ),
         identity_resolver=lambda: identity_context,
+        event_delivery=event_delivery_worker,
+        capacity_reservation_watchdog=capacity_reservation_watchdog,
     )
 
     # Override container providers

@@ -61,3 +61,8 @@ Traps a new loop is worth checking for:
   cycle but waiting with a plain sleep reaches its gate only when the sleep ends, so
   a pause landing in a long interval outlasts the pause's bounded wait. A timer loop
   waits through something that returns on a pause request.
+- **A pause that holds the timer alone lets requests send.** A service that delivers
+  to another on a timer, and also inline when one of its own requests records
+  something to deliver, is not held by pausing the timer: each such request still
+  sends before it answers. The pause holds those inline sends too, and the step sends
+  what is due.

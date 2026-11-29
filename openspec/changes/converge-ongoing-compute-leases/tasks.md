@@ -380,7 +380,7 @@ dispute subdirectories), `e2e-tests/tests/unit/test_scenario_lane_holds.py`, the
 that wait for a release or a report, `docs/guidance/engineering/system-tests.md` and
 `docs/guidance/repository/deterministic-tests.md`.
 
-- [ ] 4.1 Add `event_delivery_held` and `capacity_reservation_watchdog_held` hold helpers
+- [x] 4.1 Add `event_delivery_held` and `capacity_reservation_watchdog_held` hold helpers
   beside `lease_watchdog_held` in `compute_deal.py`, with their assertions, and the lanes'
   fixtures of the same names, the VM lane's also holding Alice's provisioning timers; take
   them in every compute-lane module, listed with the other holds (D8). Verify with
@@ -389,7 +389,34 @@ that wait for a release or a report, `docs/guidance/engineering/system-tests.md`
   a module that omits one (the delta's scenario "A compute-lane module omits a hold"),
   and `e2e-tests/tests/unit/test_scenario_holds.py` and
   `test_scenario_cleanup_order.py` passing.
-- [ ] 4.2 Make every stage that waits today for a site's report or release step event
+  Done: `event_delivery_held`, `capacity_reservation_watchdog_held`,
+  `assert_event_delivery_held` and the step `deliver_site_events` in `compute_deal.py`
+  (no stage depends on the capacity-reservation watchdog being held beyond the module
+  rule, so it has no read-back helper); each lane's conftest builds
+  `event_delivery_held` and `capacity_reservation_watchdog_held` on them, and the VM
+  conftest adds `alice_provisioning_client` (moved there from `test_multi_registry.py`)
+  and `alice_provisioning_held`, which holds Alice's convergence, lease watchdog, event
+  delivery and capacity-reservation watchdog through the four helpers in one
+  `ExitStack`. Every module either lane's marker expression selects (24 VM, 10 bare
+  metal) lists the new holds beside `lease_watchdog_held`. Outside the plan: the
+  assertions read the holds back through the provisioning service's status, which now
+  reports `event_delivery` and `capacity_reservation_watchdog` (`running`, `paused`, the
+  watchdog `disabled` when its setting turns it off), healthy either way —
+  `system_status.py`, the container's and the harness's composition; service unit
+  `test_system_status.py` (the new parametrized case) and application integration
+  `test_paused_site_sends.py::test_status_reads_back_the_event_delivery_and_reservation_watchdog_holds`,
+  through the typed client: passed. e2e unit (source and setup-plan checks, no services):
+  `test_scenario_lane_holds.py`, requiring both new holds of every compute-lane module and
+  Alice's two of every VM-lane module (a planted VM plan lacking
+  `alice_provisioning_held` names it), `test_scenario_holds.py` (the new pause operations
+  and routes refused outside the helpers and hold fixtures; each lane conftest's new
+  fixtures built on helpers), `test_scenario_cleanup_order.py` and
+  `test_hold_helpers.py` (each new hold resumes after a failing module, its wait for the
+  gate being `_until_held`'s, already proven; the event-delivery read-back refuses
+  `running`): passed.
+  `change-workflow run test-before` of `test_scenario_lane_holds.py` at `acede8734`: both
+  lanes' checks fail there, naming every module and each hold it lacks.
+- [x] 4.2 Make every stage that waits today for a site's report or release step event
   delivery once instead: the VM lifecycle deal's Stage12c
   (`e2e-tests/tests/e2e/roles/scenarios/vms/lifecycle_deal.py`), the bare-metal mock
   deal's Stage12e (`test_bare_metal_mock_deal.py`), the bare-metal payment deal's
@@ -403,7 +430,34 @@ that wait for a release or a report, `docs/guidance/engineering/system-tests.md`
   not so for VM Alkahest. Verify by running each touched marker against its lane locally
   (`make -C e2e-tests test-e2e-vm` and `test-e2e-bare-metal`, `E2E_MODULE` naming the
   markers) and by validation's pipeline run.
-- [ ] 4.3 Write the rule into the guidance (D8): in
+  Done: each stage that waited for the capacity-released stage event now steps one
+  event-delivery cycle (`deliver_site_events`) and reads the storefront once: the VM
+  lifecycle deal's Stage12c, the bare-metal mock deal's Stage12e and the payment deal's
+  `_release`, each asserting the hold first, and the shared `Stage11b` in
+  `compute_deal_stages.py`, through which the recurring-purchase, rate, dispute and
+  canonical deal modules release, and which steps without asserting the hold because the
+  real-host modules no lane selects reuse it with no event-delivery hold (a manual cycle
+  waits for a timer cycle of the same consumer, so the read after it is current either
+  way). Beyond the plan's list, two stages that waited the same way: the buyer-CLI
+  deal's own Stage11b (`test_full_deal_buyer_cli.py`) and the forward deal's Stage13c
+  (`delivery_timing_deal.py`). `release_reserved_resources` takes `provisioning_client`
+  and steps one cycle after its fleet-wide release, inside the hold, so what it records
+  is sent within the module; no test shows a storefront recording those reports (see
+  the unowned row below). Stages reading a
+  deal's site reports after a servicing step (Stage12b, Stage12d) need no step: the
+  storefront's recovery reads the report back from the lease in that cycle. `buy.py`'s
+  comment now says a storefront may answer the settle request before dispatch, as the VM
+  storefront does for Alkahest. System level, both lanes run locally in full against
+  stacks built from this tree, under project names of the change's own
+  (`E2E_VMS_PROJECT=coc-converge-vm`, `E2E_BARE_METAL_PROJECT=coc-converge-bm`), each
+  taken down after: VM lane 516 passed, bare-metal lane 251 passed, the holds logged as
+  taken and 20 and 8 delivery steps logged. Found on the way and recorded as unowned
+  work in `openspec/changes/README.md`: after a lane's first step, the lease-end report
+  consumer selected reports and delivered none, which the code explains — both
+  storefronts answer a report for a reservation they hold no deal on with 404, which
+  that consumer reads as an older receiver and parks the destination; deals settle
+  through the storefronts' lease reads, as the lanes show.
+- [x] 4.3 Write the rule into the guidance (D8): in
   `docs/guidance/engineering/system-tests.md`, "A scenario is a sequence of state
   changes", that a request a test makes may carry its own effect into the service it
   addresses and any further delivery from that service to another is a pausable step
@@ -413,12 +467,46 @@ that wait for a release or a report, `docs/guidance/engineering/system-tests.md`
   delivery and that watchdog among the holds every compute-lane module takes, and the
   rule's instance here. Verify with `make check-guidance` and `make check-doc-citations
   CHANGE=converge-ongoing-compute-leases`.
-- [ ] 4.4 Verify the section: the e2e unit suite (`make -C e2e-tests test-unit`) and `change-workflow run pre-commit converge-ongoing-compute-leases`
+  Done: `system-tests.md`, "A scenario is a sequence of state changes", states the rule
+  with an order service notifying a warehouse, linking its service half, which
+  `test-seams.md`, "Pause the loop, then advance it explicitly", gains as a trap (a
+  pause holding the timer alone lets requests send) — beyond the plan, placed by the
+  fresh-context check; `deterministic-tests.md`, "Pause the loop, then advance it
+  explicitly", gains the capacity-reservation watchdog's row, the event-delivery row's
+  inline hold, both holds and Alice's provisioning in the module rule, the instance
+  here (`deliver_site_events`, the VM cleanup's step, reports read through a servicing
+  step's lease read, the parked destination stated as a fact), linking
+  `physical-provisioning`'s companion for what the service records and sends, and the
+  helpers, fixtures and read-backs, with the shared stage's unasserted step. `make check-guidance`: passed; `make check-doc-citations
+  CHANGE=converge-ongoing-compute-leases`: only section 7's attachment missing.
+- [x] 4.4 Verify the section: the e2e unit suite (`make -C e2e-tests test-unit`) and `change-workflow run pre-commit converge-ongoing-compute-leases`
   passing. End-to-end: every compute-lane marker takes the new holds; the release
   stages run in `e2e_deal`, `e2e_bare_metal_mock_deal`, `e2e_bare_metal_payment_deal`,
   `e2e_vm_recurring_purchase`, `e2e_bare_metal_recurring_purchase`,
   `e2e_vm_rate_servicing` and `e2e_bare_metal_rate_servicing`, which validation's
   pipeline run must show passing.
+  Done: `make -C e2e-tests test-unit` passed (1340, 1 skipped), the provisioning
+  service's unit (685) and integration (622) suites, and `change-workflow run
+  pre-commit`, whose one failure is the expected citation of section 7's attachment.
+  End-to-end scenarios confirmed as planned, and every other compute-lane marker takes
+  the new holds too; both lanes passed locally in full, and validation's pipeline run
+  is the evidence the plan names. The fixes after the lane runs — an unused import,
+  comments, the cleanup's step through `deliver_site_events`, status taking both
+  workers as required, the capacity-reservation read-back removed — change no lane
+  behaviour, and the lanes were not run again.
+
+  Closeout (8.9) also owes `ARCHITECTURE.md`'s description of the event-delivery pause
+  and the two new status checks, added to its list.
+
+  Handoff:
+  - The lane stacks' project names can be overridden on the `make` command line, as
+    above; the host ports (8545, 8080, 8081) and the bare-metal stack's `anvil`
+    container name stay fixed, so no other lane may run on the host meanwhile.
+  - A stage shared with real-host modules cannot assert the event-delivery hold; it
+    steps unconditionally. A stage that runs only in lane modules asserts it.
+  - The parked lease-end destination (unowned row in `openspec/changes/README.md`) means
+    a lane stage cannot rely on a pushed report reaching the storefront; it reads reports
+    through a servicing step's lease read, as every stage here does.
 
 ## 5. The VM lane's rows and the revision's live verification
 
@@ -582,7 +670,11 @@ coordinator writes.
     `filing_unanswered`; and the promoted diagrams cited (D6, D7, D11, D12);
   - `openspec/specs/physical-provisioning/architecture.md`, "Lease-end report delivery"
     and "Operator events": the pause holding inline delivery, and the
-    capacity-reservation watchdog's controls (D8);
+    capacity-reservation watchdog's controls (D8); `docs/development/ARCHITECTURE.md`,
+    wherever it says a pause of event delivery holds the timer and not a lease
+    command's delivery, the same; and the status checks `event_delivery` and
+    `capacity_reservation_watchdog` wherever the provisioning status's checks are
+    described;
   - `openspec/specs/test-compatibility/architecture.md`, "The in-lane mediation
     double" and "Lane time and the doubles' controls": rulings programmed from the
     producer's traces, and the lanes' holds of the site's sends (D8, D12);

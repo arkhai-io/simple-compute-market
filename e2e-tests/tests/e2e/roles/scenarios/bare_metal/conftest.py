@@ -328,3 +328,19 @@ def lease_watchdog_held(provisioning_client):
     with compute_deal.lease_watchdog_held(provisioning_client) as held:
         yield held
 
+
+@pytest.fixture(scope="module")
+def event_delivery_held(provisioning_client):
+    """The site's event delivery, held for the module: its lease-end reports and
+    capacity-released callbacks reach the storefront only when a stage steps
+    one delivery cycle."""
+    with compute_deal.event_delivery_held(provisioning_client) as held:
+        yield held
+
+
+@pytest.fixture(scope="module")
+def capacity_reservation_watchdog_held(provisioning_client):
+    """The site's capacity-reservation watchdog, held for the module."""
+    with compute_deal.capacity_reservation_watchdog_held(provisioning_client) as held:
+        yield held
+

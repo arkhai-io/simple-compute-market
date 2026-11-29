@@ -79,6 +79,8 @@ def _service(
         job_executors=table if table is not None else _table(vm=True),
         components=components,
         identity_resolver=lambda: None,
+        event_delivery=SimpleNamespace(is_paused=False),
+        capacity_reservation_watchdog=SimpleNamespace(is_paused=False),
     )
 
 
@@ -142,6 +144,8 @@ async def test_every_component_ready_leaves_status_ok():
         "storefront": "unconfigured",
         "storefront_auth": "unconfigured",
         "lease_watchdog": "running",
+        "event_delivery": "running",
+        "capacity_reservation_watchdog": "running",
         "execution": "ok",
     }
     assert status.status == "ok"
@@ -155,6 +159,37 @@ async def test_the_lease_watchdog_state_never_degrades_status(paused, enabled, v
     status = await _service(paused=paused, watchdog_enabled=enabled).status()
 
     assert status.checks["lease_watchdog"] == value
+    assert status.status == "ok"
+
+
+@pytest.mark.parametrize(
+    ("paused", "enabled", "value"),
+    [(False, True, "running"), (True, True, "paused"), (False, False, "disabled")],
+)
+async def test_the_event_delivery_and_reservation_watchdog_states_never_degrade_status(
+    paused, enabled, value
+):
+    """Each worker's pause state is reported; the capacity-reservation
+    watchdog reads disabled when its setting turns it off. A paused worker is
+    an operator's or a test's intent."""
+    service = SystemStatusService(
+        settings=SimpleNamespace(
+            storefront_url="", capacity_reservation_watchdog_enabled=enabled
+        ),
+        session_factory=_Session,
+        job_queue_provider=lambda: SimpleNamespace(is_alive=lambda: True),
+        lease_lifecycle=SimpleNamespace(is_paused=False),
+        job_executors=_table(vm=True),
+        components=(),
+        identity_resolver=lambda: None,
+        event_delivery=SimpleNamespace(is_paused=paused),
+        capacity_reservation_watchdog=SimpleNamespace(is_paused=paused),
+    )
+
+    status = await service.status()
+
+    assert status.checks["event_delivery"] == ("paused" if paused else "running")
+    assert status.checks["capacity_reservation_watchdog"] == value
     assert status.status == "ok"
 
 
