@@ -2986,25 +2986,86 @@ raises after its domain write commits", "An issuance answer is lost"). Touches
       End-to-end: `e2e_credits_deal`, `e2e_credits_payment_deal` — evidence once section
       16 lands.
 
-## 9. The deal-lifecycle routes on the admission core
+## 9. The storefronts, their clients and the deal-lifecycle routes on the admission core
 
 *Replanned 2026-11-27 against the reviewed design* (D21–D23); no task had been started.
 *Amended 2026-11-27* (D36, D37, D39): 9.1 declares from D6's table, and 9.5 and 9.6 are
 added; the verification is now 9.7.
 
-Moves `kit/deal-servicing`'s lifecycle routes and the deal-lifecycle client onto the
-core in the dependency form. This gives them the reservation they lack and removes their
-invented refusal identity. Lifecycle evidence and the end-delivery receipt become
-records (D3, D21, D22, D23; findings; deal-lifecycle "The end-delivery acknowledgement
-is signed by the Agreement's seller"). Touches:
-- `kit/deal-servicing/src/market_deal_servicing/` (`routes.py`, `ingress.py`);
+*Replanned 2026-11-29* after section 9 stopped before its first task (its notes): no
+part of the storefront cutover passes a functional commit's checks alone. The lifecycle
+administrator routes are called through `SellerLifecycleClient`, which sends through the
+storefront client; once the core storefront's routes admit version 3 alone, the
+storefront client must sign version 3, which every storefront route still under its
+version 2 middleware refuses; and the storefronts' suites drive the buyer's negotiation
+client and store. So the former sections 9–13 and tasks 15.1 and 15.2 are one section,
+as sections 7 and 8 became one (D20 and D29 leave sections and sessions to the plan).
+9.1–9.7 are replaced by the tasks below; the tasks of 10–13, 15.1 and 15.2 are marked
+moved where they stood, each naming its task here. Each storefront installs the core's
+application wrapper, with its fallback and route inventory, over its whole application
+in this section, so the lifecycle routes need no wrapper scoped to them, and the seller
+lifecycle client keeps sending through the storefront client, which moves to version 3
+here. None had started.
+
+Moves the core storefront's authentication, the deal-lifecycle routes, the VM,
+bare-metal and API-credits storefronts and every client calling them onto the core:
+the lifecycle routes in the dependency form, the storefronts' routes in the form each
+authenticates in today, under one wrapper per storefront. It gives the lifecycle routes
+the reservation they lack and removes their invented refusal identity, keeps every
+storefront's evidence as records, drops core's replay table and the lifecycle transport
+rows, signs the callback refusals and binds the kit route services (D3, D5, D6, D7, D9,
+D15, D21–D23, D25, D28, D30, D36–D40). The requirements:
+- deal-lifecycle "The end-delivery acknowledgement is signed by the Agreement's seller",
+  "A storefront keeps the buyer's signed opening", "A buyer accepts", "The buyer's
+  transport verifies an acceptance", "A dispute submit is retried after its credential
+  was removed";
+- storefront-publication "Scheme-neutral storefront authorization", "Exact retry of an
+  administrator setter";
+- settlement-servicing "An accepted heartbeat is retried";
+- compute-provisioning-contract "The storefront's acknowledgement is lost";
+- deployment-state "A storefront upgrades from marketplace 0.4.0", "A storefront upgrades
+  with lifecycle transport rows";
+- marketplace-identity "Each route declares how an exact retry is resolved", "A
+  storefront route raises after authentication", "A delayed retry of an absolute setter
+  follows a later write", "An applied rotation is retried after its proofs expired", "A
+  settlement answer carrying credentials is lost", "A notification is retried after its
+  reservation expired", "An end acknowledgement's response is verified without a role".
+
+Touches:
+- `kit/deal-servicing/src/market_deal_servicing/` (`routes.py`, `ingress.py`,
+  `seller.py`, `schema.py`), its examples and tests;
 - `kit/deal-lifecycle-contracts/` (route declarations, `models.py`'s
-  `SignedEndDeliveryReceipt`);
-- `kit/deal-lifecycle/src/market_deal_lifecycle/acknowledgements.py`;
-- `kit/deal-lifecycle-client/src/market_deal_lifecycle_client/client.py`;
-- `kit/deal-servicing/src/market_deal_servicing/` (`seller.py`, `schema.py`), and the VM
-  and bare-metal storefronts' chains (`domains/vms/storefront/src/market_storefront/utils/migrations.py`,
-  `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/migrations.py`).
+  `SignedEndDeliveryReceipt`), `kit/deal-lifecycle/src/market_deal_lifecycle/acknowledgements.py`;
+- `kit/deal-lifecycle-client/src/market_deal_lifecycle_client/` (`client.py`, `seller.py`);
+- `kit/deal-lifecycle-buyer/src/market_deal_lifecycle_buyer/store.py`;
+- `core/storefront/src/core_storefront/` (`auth.py`, `sqlite_client.py`'s replay methods,
+  `migrations.py`, `identity_authority.py`, `heartbeats.py`, settings);
+- `core/storefront-client/src/storefront_client/` (`auth.py`, `client.py`);
+- `core/buyer/src/core_buyer/` (`negotiation_client.py`, `run_log.py`) and the buyer
+  plugins under `domains/vms/buyer`, `domains/bare_metal/buyer` and
+  `domains/apicredits/buyer`;
+- `kit/storefront/src/market_storefront_kit/deal_control_routes.py`, `kit/pool-overrides`
+  route binding;
+- `domains/vms/storefront/src/market_storefront/` (`middleware/` `seller_auth.py`,
+  `admin_identity.py`, `buyer_auth.py`, `service_peer_auth.py`; `controllers/`
+  `negotiate_controller.py`, `deals_controller.py`, `settle_controller.py`,
+  `introductions_controller.py`, `admin_controller.py`, `listings_controller.py`;
+  `settlement_stages.py`; `server.py`; `utils/migrations.py`; `groups/deals.py`) and its
+  tests and examples;
+- `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/` (`api.py`,
+  `response_auth.py`, `runtime.py`, `settlement_stages.py`, `server.py`,
+  `migrations.py`, `deals_cli.py`) and its tests;
+- `domains/apicredits/storefront/src/apicredits_storefront/` (`middleware/`
+  `admin_auth.py`, `seller_auth.py`, `buyer_auth.py`, `response_auth.py`; `controllers/`)
+  and its tests;
+- `docs/attachments/lifecycle-routes/end_first_use.py`;
+- the doubles 9.21 names.
+
+The section is large: it is one commit because no smaller one passes every suite. Its
+tasks are ordered so the declarations and the core storefront's composition land before
+each storefront's, and the clients, doubles and migrations last. Section 6's handoff
+applies: keep `dependency.py`'s annotations evaluated, for the older FastAPI some
+authorities lock; section 7's handoff too: the inventory walks lazily included routers.
 
 - [ ] 9.1 Declare each lifecycle route as D6's table gives it and record it in this task's
       note: submit and peer keyed by `operation_key`, reads `RERUN`. Each names its
@@ -3012,39 +3073,87 @@ is signed by the Agreement's seller"). Touches:
       target, whose filters `dispatch` folds into its resource today: they travel as
       the query, covered by `@query` (D25, D28). A route the table does not list stops
       the section (D39).
-- [ ] 9.2 Authenticate through the core's dependency form, the router taking the admission
-      core its storefront composes. So that this section passes a functional commit's
-      checks alone, it composes that core wherever `create_lifecycle_router` is built
-      today:
-      - the bare-metal and VM storefronts' `server.py`;
-      - the VM storefront's integration tests (`tests/recurring_world.py`,
-        `test_spot_notice.py`, `test_vm_delivery_path.py`, `test_payment_settlement.py`);
-      - `domains/vms/storefront/examples/payment_smoke.py`;
-      - `kit/deal-servicing`'s examples and integration tests;
-      - `docs/attachments/lifecycle-routes/end_first_use.py`.
-
-      Each core is over the storefront's database, through the `sqlite3` store, with
-      the replay table this section adds to core storefront's chain (the kit's
-      replay-table migration, moved here from 10.2). Until 11 and 12 declare every
-      storefront route, the storefronts admit only the lifecycle routes through it. The
-      core's application-level fallback and route inventory are installed over a
-      storefront once 11 and 12 extend that core to every route. Evidence is kept as
-      records (D23):
+- [ ] 9.2 Declare and bind the shared route services' operations (deal-control routes,
+      lifecycle routes, pool overrides) as D6's table gives them, each naming whether it
+      has a target (the plan's preamble): among them trading, listing and lifecycle-loop
+      pause and resume, the pool-override `PUT` and `DELETE`, force-accept, admin reserve
+      and release, run-cycle and projection refresh `RECORDED`. Record them in this
+      task's note; a route the table does not list stops the section (D39).
+      Verify by `kit/storefront` and `kit/pool-overrides` suites, and an application
+      integration test through the storefront client: a delayed exact retry of a listing
+      pause after a later resume answered with the recorded outcome, the listing left
+      resumed (marketplace-identity "A delayed retry of an absolute setter follows a later
+      write"; storefront-publication "Exact retry of an administrator setter").
+- [ ] 9.3 Declare every VM storefront route as D6's table gives it; credential-bearing
+      and contact-bearing routes `RERUN` recording no body (D38); each operation names
+      whether it has a target (the plan's preamble). The lifecycle-loop `pause` and
+      `resume` paths precede the lifecycle router's
+      `/api/v1/admin/lifecycle/{negotiation_id}` in the route table (D39). The negotiation
+      list names its listing alone. The stage-event read names none. Their filters,
+      folded into the resource today (`admin_identity.py`'s
+      `_negotiation_list_resource`, `StageEventRouteService.signed_resource`), travel
+      as the query (D25, D28). Record the declarations in this task's note; a route the
+      table does not list stops the section (D39).
+- [ ] 9.4 Declare every bare-metal storefront route as D6's table gives it, naming
+      whether each operation has a target (the plan's preamble), replacing `CREDENTIAL_CAPABLE_ROUTES` and `without_access_material` with
+      `RERUN` declarations that record no body. The negotiation list names its listing
+      alone and the stage-event read none, their filters (`api.py`'s
+      `_negotiation_list_resource` and stage-event resource) travelling as the query
+      (D25, D28). The lifecycle-loop `pause` and `resume` paths precede the lifecycle
+      router's `/{negotiation_id}` route (D39). Record the declarations in this task's
+      note; a route the table does not list stops the section (D39).
+- [ ] 9.5 Declare every API-credits storefront route as D6's table gives it, naming
+      whether each operation has a target (the plan's preamble); `publish-from-quota` and the shared `RECORDED` routes are `RECORDED`. The
+      negotiation list names its listing alone, its buyer filter
+      (`admin_auth.py`'s `negotiation_list_resource`) travelling as the query (D25,
+      D28). `settle` and `settle_status` are `RERUN` recording no body, their answers
+      carrying the buyer's API key (D38). Record the declarations in this task's note; a
+      route the table does not list stops the section (D39).
+- [ ] 9.6 Replace `core_storefront.auth`'s request authentication, `ReplayStore` and the
+      SQLite client's `claim_replay` and `record_replay_outcome` with the core, its store
+      on the storefront's database through the `sqlite3` store, and install the core's
+      application wrapper, its fallback and route inventory, over each storefront's whole
+      application through `install` (D3): the VM, bare-metal and API-credits storefronts'
+      composition, and every test or example that builds a storefront application. An
+      application built from the lifecycle router alone — `kit/deal-servicing`'s
+      examples and integration tests, `domains/vms/storefront/examples/payment_smoke.py`,
+      `docs/attachments/lifecycle-routes/end_first_use.py` — installs a core over that
+      application. The storefront's evidence capture takes records from the admission and
+      the signed outcome, not headers (D23). Give every storefront the sweep from its
+      lifespan. Verify by `core/storefront`'s integration suite:
+      - a storefront route raising after authentication answered with a signed 500 its
+        typed client verifies (marketplace-identity "A storefront route raises after
+        authentication");
+      - a captured negotiation message whose record verifies through the evidence
+        verifiers;
+      - a storefront composed with a route carrying no declaration or mark refusing to
+        start, naming it.
+- [ ] 9.7 Authenticate the lifecycle routes through the core's dependency form, the
+      router taking the admission core its storefront composes, wherever
+      `create_lifecycle_router` is built: the bare-metal and VM storefronts' `server.py`;
+      the VM storefront's integration tests (`tests/recurring_world.py`,
+      `test_spot_notice.py`, `test_vm_delivery_path.py`, `test_payment_settlement.py`);
+      and the applications 9.6 names. Evidence is kept as records (D23):
       - `lifecycle_response` from the signed outcome;
       - the buyer's end request (`buyer-end-envelope:`) from the admission, in the
         ingress's transaction;
       - no headers in either.
 
-      A refusal for a request with no request identity is answered unsigned. Verify by
-      `kit/deal-servicing`'s integration suite, binding a core over a test database
-      migrated with 4.7's migration:
+      A refusal for a request with no request identity is answered unsigned. The buyer
+      role's trust admits every verified principal and the route admits only the
+      Agreement's buyer, as today, so a wrong buyer is refused by the route after
+      admission, signed, its request ID reserved. Verify by `kit/deal-servicing`'s
+      integration suite, binding a core over a test database migrated with 4.7's
+      migration:
       - a replayed lifecycle request inside the skew refused by its reservation;
       - a `lifecycle_list` read stating no resource admitted, and one whose query an
         intermediary changed refused as an invalid proof;
+      - a buyer read signed by a principal other than the Agreement's buyer refused with
+        a signed 403;
       - each evidence item's record verifying through the evidence verifiers with the
         Agreement's parties;
       - a double-dispatch case per `RERUN` mutation.
-- [ ] 9.3 Make the end-delivery receipt records (D21, D22). `SignedEndDeliveryReceipt` holds
+- [ ] 9.8 Make the end-delivery receipt records (D21, D22). `SignedEndDeliveryReceipt` holds
       a request record with its body and a response record with its body. A receipt
       stored under version 2, in a buyer's end journal or as an `end_delivery_receipt`
       item, still decodes by its `protocol`. `verify_end_acknowledgement` verifies both
@@ -3056,31 +3165,152 @@ is signed by the Agreement's seller"). Touches:
       - a version 3 receipt verified against the Agreement;
       - a 0.4.0 receipt's JSON decoded and verified;
       - a receipt whose response a principal other than the seller signed refused.
-- [ ] 9.4 Move the deal-lifecycle client to version 3. Its captures pass records through
-      the seam (5a.6), and it builds the end receipt from the records of what it sent and
-      verified. Verify by its unit suite, its messages from 5a.7's fixture.
-- [ ] 9.5 Answer a recorded lifecycle submit first (D36): `seller.py:submit` answers an
+- [ ] 9.9 Answer a recorded lifecycle submit first (D36): `seller.py:submit` answers an
       `operation_key` already recorded for its negotiation with the same request before
       the Agreement authority's credential availability and the other checks that govern
       a new submission. Verify by `kit/deal-servicing`'s integration suite (deal-lifecycle
       "A dispute submit is retried after its credential was removed"), with the
       moved-precondition variant of the submit's double-dispatch case.
-- [ ] 9.6 Remove the lifecycle transport rows (D37). The routes stop writing
-      `_lifecycle_transport` rows into `servicing_operations`, since the core's
-      reservation replaces them. `kit/deal-servicing` exports the deletion of those rows,
-      and the VM and bare-metal storefronts' chains append it as a space-freeing
-      migration (section 5's declaration), leaving every other operation row and
-      evidence item. Verify by each storefront's migration-chain test from a database
-      holding the rows (deployment-state "A storefront upgrades with lifecycle transport
-      rows"), the file compacted after.
-- [ ] 9.7 Verify the section: `kit/deal-servicing`, `kit/deal-lifecycle-contracts`,
-      `kit/deal-lifecycle`, `kit/deal-lifecycle-client` and `kit/deal-lifecycle-buyer`
-      suites (via `make test-kits`). The buyer kit is run because its ending verifies the
-      receipt. Also run the VM and bare-metal storefronts' suites (via `make
-      test-domains`) and `make test-core`, for the composition and the moved migration's
-      chain tests.
-      End-to-end: `e2e_vm_payment_deal`, `e2e_vm_dispute_ruled_end` — evidence once
-      section 16 lands.
+- [ ] 9.10 Answer an applied identity rotation or retirement first (D36):
+      `identity_authority.py:apply_rotation` answers a nonce applied with the same intent
+      before proof expiry and the overlap bound, and `complete_rotation` answers "already
+      retired" before "replacement still primary". Verify by `core/storefront`'s
+      integration suite (marketplace-identity "An applied rotation is retried after its
+      proofs expired"), and a retirement retried after a later rotation answered with its
+      status.
+- [ ] 9.11 Answer an accepted heartbeat first (D36): `heartbeats.py:record_heartbeat`
+      answers a heartbeat already stored for the same deal, principals and send time as
+      recorded, before the skew and "newer" checks. Verify by `core/storefront`'s unit
+      suite and the VM storefront's heartbeat integration test in 9.12
+      (settlement-servicing "An accepted heartbeat is retried").
+- [ ] 9.12 Replace the four middlewares and every controller's `recorded_outcome`
+      handling with the core, the Alkahest settle stage's replay of `recorded_outcome`
+      among them; handlers needing to know a retry read `exact_retry`
+      (`settle_controller`'s `refuse_after_end` on `settle_status`); the Alkahest settle
+      stage answers the coordinator's existing job before its chain and mechanism checks
+      (D36); negotiation evidence
+      (`buyer-envelope:`, `seller-envelope:`) captured as records through the
+      signed-outcome hook, no headers kept (D23). Verify by application integration tests
+      through the typed client: the kept buyer request's and seller response's records
+      verifying through the evidence verifiers (deal-lifecycle "A storefront keeps the
+      buyer's signed opening"); a `negotiate_new` retry answered with the recorded outcome and no second
+      negotiation; a credential-capable read retried after an end refused and no body
+      recorded (marketplace-identity scenarios); a negotiation-list read whose buyer
+      filter an intermediary changed refused as an invalid proof (D25); a settle retried
+      after the escrow's chain state moved answered with its settlement and credentials;
+      a heartbeat retried after its send time left the skew window answered as recorded
+      (9.11); a double-dispatch case per `RERUN` mutation, with the moved-precondition
+      variants, and the completeness test.
+- [ ] 9.13 Sign the service-peer callback's refusals (D15), and prove the resent
+      capacity-released notification: provisioning's sender, through the version 3
+      storefront client, resends a notification hours later under the same request
+      identity and origin, re-signed, and the storefront dispatches it again, converging
+      on the released reservation (compute-provisioning-contract "The storefront's
+      acknowledgement is lost"; marketplace-identity "A notification is retried after its
+      reservation expired"). Verify by application integration tests: a malformed
+      callback answered with a signed refusal; the resent notification.
+- [ ] 9.14 Key the splitter-escrow interrupt (D40): `admin_controller.py`'s splitter
+      branch goes through the same `operation_key` as the hosted branch, so the route is
+      `RERUN`. Verify by an application integration test: an interrupt retried after a
+      later write truncates nothing again.
+- [ ] 9.15 Replace `response_auth.py` and `api.py`'s authentication with the core;
+      seller-response evidence captured as a record through the signed-outcome hook, no
+      headers kept (D23). Verify by application integration tests through the typed
+      client: the fulfillment access route retried after an end refused with no body
+      recorded; the `seller-response:` item's record verifying through the evidence
+      verifiers with the seller's principal; a stage-event read whose query an
+      intermediary changed refused as an invalid proof (D25); a double-dispatch case per
+      `RERUN` mutation and the completeness test.
+- [ ] 9.16 Answer an applied settle first (D36): the settle answers its settlement's
+      status before `physical_terms`, so a listing changed or removed since does not
+      refuse it. Verify by an application integration test: a settle retried after its
+      listing changed answered with its settlement, and the double-dispatch case's
+      moved-precondition variant.
+- [ ] 9.17 Replace the four middlewares and `negotiate_controller`'s `recorded_outcome`
+      handling with the core. `_prepare_alkahest_settlement` answers existing progress
+      before `verify_escrow_against_plan` (D36). Verify by application integration tests through the typed
+      client: a `publish-from-quota` retry answered with the recorded outcome and no
+      second listing; a negotiation-list read whose buyer filter an intermediary changed
+      refused as an invalid proof (D25); a settle whose answer carried the API key
+      retried and answered from the settlement, no key in the replay store
+      (marketplace-identity "A settlement answer carrying credentials is lost"); a settle
+      retried after its escrow expired answered with its progress; a double-dispatch case
+      per `RERUN` mutation and the completeness test.
+- [ ] 9.18 Move the storefront and deal-lifecycle clients to version 3:
+      - `core/storefront-client`, sending its expected-authority set as the audience; its
+        captures pass records through the seam (5a.6); replace its "reuse `request_id`"
+        guidance with the declared resolution, and tell a caller answered
+        `admission_unavailable` to retry the same request (D7). It builds every query
+        through 5d.3's encoding, `@query` covering it (D25).
+      - The deal-lifecycle client, `LifecycleClient`: its captures pass records through
+        the seam (5a.6), and it builds the end receipt from the records of what it sent
+        and verified.
+      - `SellerLifecycleClient` and `SyncSellerLifecycleClient` keep sending through the
+        storefront client's `authenticated_request`, now version 3, and their callers —
+        the VM storefront's `deals` group (`groups/deals.py`), bare metal's
+        `deals_cli.py`, and `kit/deal-servicing/examples/preempt_first_use.py` — are
+        proven by their suites (`test_lifecycle_cycle.py`, `test_spot_notice.py`,
+        `test_degraded_startup.py` on the VM storefront; `test_lifecycle_dispatch.py`,
+        `test_spot_notice.py`, `test_unserviceable_startup.py` on bare metal;
+        `kit/deal-servicing/tests/integration/test_preempt_first_use.py`).
+
+      Verify by the clients' unit suites, their messages from 5a.7's fixture, and the
+      suites named above.
+- [ ] 9.19 Move `core_buyer`'s negotiation client and every buyer plugin to version 3, the
+      audience from `expected_response_principals`. Captures pass records through the seam
+      (5a.6). The run log records version 3 request identities for recovery. Any query
+      is built through 5d.3's encoding (D25). Verify by the buyer suites, including
+      run-log recovery.
+- [ ] 9.20 Keep the buyer's evidence as records (D23). The buyer store captures a record,
+      its body and the expected principals, and keeps no headers. Its acceptance lookup
+      and case export read version 3 records and stored version 2 items alike. Verify by
+      `kit/deal-lifecycle-buyer`'s suites (deal-lifecycle "A buyer accepts", "The buyer's
+      transport verifies an acceptance"):
+      - a version 3 acceptance captured and found as the commitment's acceptance;
+      - a 0.4.0 evidence record's version 2 items still found and exported;
+      - a case export's items verifying through the evidence verifiers.
+- [ ] 9.21 Move the suites in other packages that double the storefronts' version 2 wire
+      to version 3: each signs or verifies a storefront request or answer under version
+      2, or imports `core_storefront.auth`'s version 2 request code, against the
+      installed clients. Any such suite the functional checks find, the end-to-end
+      harness's included where `make test-e2e-unit` runs it, moves here, named in this
+      task's note; section 15 keeps the rest of the harness (15.6). If 15.3's VM buyer
+      pricing cannot pass behind this section, it moves here too, its move recorded in
+      this task's note. Verify by those suites passing, via `make test-domains`, `make
+      test-kits` and `make test-e2e-unit`.
+- [ ] 9.22 Migrations (D9, D37):
+      - add the kit's replay-table migration to core storefront's chain, and a
+        space-freeing migration dropping `auth_replay_reservations`;
+      - remove the lifecycle transport rows: the routes stop writing
+        `_lifecycle_transport` rows into `servicing_operations`, since the core's
+        reservation replaces them; `kit/deal-servicing` exports the deletion of those
+        rows, and the VM and bare-metal storefronts' chains append it as a space-freeing
+        migration (section 5's declaration), leaving every other operation row and
+        evidence item.
+
+      Verify by each storefront's migration-chain test from its floor fixture, and from
+      a database holding the 0.4.0 table and the transport rows, the file compacted
+      after (deployment-state "A storefront upgrades from marketplace 0.4.0", "A
+      storefront upgrades with lifecycle transport rows").
+- [ ] 9.23 Add the retention and sweep-interval settings to core storefront's settings,
+      through `kit/config`'s values-schema generator into each storefront chart's schema.
+      Verify by the configuration tests and the generated-schema test.
+- [ ] 9.24 Verify the section:
+      - `make test-core`, for the core storefront, its client, the buyer and the
+        aggregation client;
+      - `kit/deal-servicing`, `kit/deal-lifecycle-contracts`, `kit/deal-lifecycle`,
+        `kit/deal-lifecycle-client`, `kit/deal-lifecycle-buyer`, `kit/storefront`,
+        `kit/pool-overrides`, `kit/contact-exchange` and `kit/config` suites (via `make
+        test-kits`); the buyer kit is run because its ending verifies the receipt;
+      - the VM, bare-metal and API-credits storefronts' suites and the buyer plugins'
+        suites (via `make test-domains`);
+      - `make test-e2e-unit`.
+
+      End-to-end: `storefront`, `e2e_deal`, `e2e_vm_payment_deal`,
+      `e2e_vm_dispute_ruled_end`, `e2e_vm_payment_purchase`, `e2e_vm_introduction`,
+      `e2e_bare_metal_deal`, `e2e_bare_metal_mock_deal`, `e2e_bare_metal_payment_deal`,
+      `e2e_credits_deal`, `e2e_deal_buyer_cli`, `e2e_buy` — evidence once section 16
+      lands.
 
 Notes (section 9):
 
@@ -3153,8 +3383,43 @@ Notes (section 9):
     form planning chooses.
 - Nothing of section 9 was implemented by this session, and no task is checked. This
   commit holds only these notes.
+- **Planning (2026-11-29): replanned as one section, then returned to design.** Neither
+  of the recommendations above was taken: section 10 could not commit alone either,
+  since its storefront client would sign version 3 for routes 11–13 still verify under
+  version 2, and the storefronts' suites drive the buyer's client and store (15.1,
+  15.2). So 9–13, 15.1 and 15.2 are this one section, each storefront installs the
+  core's wrapper over its whole application, and the seller lifecycle client keeps
+  sending through the storefront client; no scoped wrapper is added. The Agreement
+  check after admission is planned as read (9.7, a wrong buyer refused with a signed
+  403).
+  - **A design question planning cannot settle.** The plan removes the storefronts'
+    stage-event resource, its filters travelling as the query (D25, D28; 9.3, 9.4). The
+    permanent `market-composition` requirement "Storefront deal controls are
+    kit-owned route services" says the stage-event read's route service "MUST rebuild the resource the
+    canonical client signs and refuse a query parameter that resource does not bind, a
+    repeated one, or a stream request" (`openspec/specs/market-composition/spec.md`), and
+    no delta of this change restates it, so after the archive the requirement names a
+    mechanism the change removes. What the read refuses under version 3 is undecided:
+    - an unknown or repeated query parameter, now covered by `@query` and so no longer
+      a way to change what is read without changing what was signed;
+    - a `Last-Event-ID` header, which `resume_point` reads to move `since_id` and which
+      no version 3 signature covers (the VM's `admin_identity.py` refuses it today as
+      "not an authenticated query alias");
+    - a stream request, which a signed answer cannot carry: the core's wrapper holds
+      every answer whole before signing it (`tools/request-replay/src/request_replay/asgi.py`,
+      `capture`), so an admitted stream would never be sent
+      (`kit/storefront/src/market_storefront_kit/deal_control_routes.py` refuses it today
+      with "signed event streaming is unsupported; use authenticated polling").
+
+    A `market-composition` delta restating the requirement, and its scenario, is the
+    design's; until it lands, 9.3, 9.4, 9.6 and 9.12 cannot be implemented without
+    choosing it.
 
 ## 10. The core storefront and its client on the admission core
+
+*Replanned 2026-11-29:* every task moved to section 9, which moves the core storefront,
+the three storefronts, the deal-lifecycle routes and their clients together, since no
+smaller unit passes a functional commit's checks; none had started.
 
 Moves core's storefront authentication and the storefront client onto the core, drops
 core's replay table, and binds the kit route services (D3, D7, D9; storefront-publication
@@ -3169,7 +3434,7 @@ and `heartbeats.py` (D36).
 *Amended 2026-11-27* (D36, D39): 10.4 declares from D6's table; 10.5 and 10.6 are added,
 and the settings and verification are now 10.7 and 10.8.
 
-- [ ] 10.1 Replace `core_storefront.auth`'s request authentication, `ReplayStore` and the
+- [x] 10.1 (Moved to section 9, as 9.6.) Replace `core_storefront.auth`'s request authentication, `ReplayStore` and the
       SQLite client's `claim_replay` and `record_replay_outcome` with the core, its store
       on the storefront's database through the `sqlite3` store. The storefront's evidence
       capture takes records from the admission and the signed outcome, not headers (D23).
@@ -3180,19 +3445,19 @@ and the settings and verification are now 10.7 and 10.8.
         authentication");
       - a captured negotiation message whose record verifies through the evidence
         verifiers.
-- [ ] 10.2 Add to core storefront's chain a space-freeing migration dropping
+- [x] 10.2 (Moved to section 9, as 9.22.) Add to core storefront's chain a space-freeing migration dropping
       `auth_replay_reservations` (D9); the kit's replay-table migration moved to 9.2,
       which first composes a storefront's core. Verify by each
       storefront's migration-chain test from its floor fixture and from a database holding
       the 0.4.0 table with rows, the file compacted after (deployment-state "A storefront
       upgrades from marketplace 0.4.0").
-- [ ] 10.3 Move `core/storefront-client` to version 3, sending its expected-authority set
+- [x] 10.3 (Moved to section 9, as 9.18.) Move `core/storefront-client` to version 3, sending its expected-authority set
       as the audience; its captures pass records through the seam (5a.6); replace its
       "reuse `request_id`" guidance with the declared resolution, and tell a caller
       answered `admission_unavailable` to retry the same request (D7). It builds every
       query through 5d.3's encoding, `@query` covering it (D25). Verify by its unit
       suite, its messages from 5a.7's fixture.
-- [ ] 10.4 Declare and bind the shared route services' operations (deal-control routes,
+- [x] 10.4 (Moved to section 9, as 9.2.) Declare and bind the shared route services' operations (deal-control routes,
       lifecycle routes, pool overrides) as D6's table gives them, each naming whether it
       has a target (the plan's preamble): among them trading, listing and lifecycle-loop
       pause and resume, the pool-override `PUT` and `DELETE`, force-accept, admin reserve
@@ -3203,26 +3468,30 @@ and the settings and verification are now 10.7 and 10.8.
       pause after a later resume answered with the recorded outcome, the listing left
       resumed (marketplace-identity "A delayed retry of an absolute setter follows a later
       write"; storefront-publication "Exact retry of an administrator setter").
-- [ ] 10.5 Answer an applied identity rotation or retirement first (D36):
+- [x] 10.5 (Moved to section 9, as 9.10.) Answer an applied identity rotation or retirement first (D36):
       `identity_authority.py:apply_rotation` answers a nonce applied with the same intent
       before proof expiry and the overlap bound, and `complete_rotation` answers "already
       retired" before "replacement still primary". Verify by `core/storefront`'s
       integration suite (marketplace-identity "An applied rotation is retried after its
       proofs expired"), and a retirement retried after a later rotation answered with its
       status.
-- [ ] 10.6 Answer an accepted heartbeat first (D36): `heartbeats.py:record_heartbeat`
+- [x] 10.6 (Moved to section 9, as 9.11.) Answer an accepted heartbeat first (D36): `heartbeats.py:record_heartbeat`
       answers a heartbeat already stored for the same deal, principals and send time as
       recorded, before the skew and "newer" checks. Verify by `core/storefront`'s unit
       suite and the VM storefront's heartbeat integration test in 11.2
       (settlement-servicing "An accepted heartbeat is retried").
-- [ ] 10.7 Add the retention and sweep-interval settings to core storefront's settings,
+- [x] 10.7 (Moved to section 9, as 9.23.) Add the retention and sweep-interval settings to core storefront's settings,
       through `kit/config`'s values-schema generator into each storefront chart's schema.
       Verify by the configuration tests and the generated-schema test.
-- [ ] 10.8 Verify the section: `make test-core`; `kit/storefront`, `kit/pool-overrides`,
+- [x] 10.8 (Moved to section 9, as 9.24.) Verify the section: `make test-core`; `kit/storefront`, `kit/pool-overrides`,
       `kit/config` suites (via `make test-kits`).
       End-to-end: `storefront` — evidence once section 16 lands.
 
 ## 11. The VM storefront on the admission core
+
+*Replanned 2026-11-29:* every task moved to section 9, which moves the core storefront,
+the three storefronts, the deal-lifecycle routes and their clients together, since no
+smaller unit passes a functional commit's checks; none had started.
 
 Moves the VM storefront's middlewares and controllers onto the core and signs its
 callback refusals (D3, D5, D6, D15). Touches
@@ -3235,7 +3504,7 @@ callback refusals (D3, D5, D6, D15). Touches
 *Amended 2026-11-27* (D36, D38–D40): 11.1 declares from D6's table, 11.2 carries settle's
 reorder, and 11.4 is added; the verification is now 11.5.
 
-- [ ] 11.1 Declare every VM storefront route as D6's table gives it; credential-bearing
+- [x] 11.1 (Moved to section 9, as 9.3.) Declare every VM storefront route as D6's table gives it; credential-bearing
       and contact-bearing routes `RERUN` recording no body (D38); each operation names
       whether it has a target (the plan's preamble). The lifecycle-loop `pause` and
       `resume` paths precede the lifecycle router's
@@ -3245,7 +3514,7 @@ reorder, and 11.4 is added; the verification is now 11.5.
       `_negotiation_list_resource`, `StageEventRouteService.signed_resource`), travel
       as the query (D25, D28). Record the declarations in this task's note; a route the
       table does not list stops the section (D39).
-- [ ] 11.2 Replace the four middlewares and every controller's `recorded_outcome`
+- [x] 11.2 (Moved to section 9, as 9.12.) Replace the four middlewares and every controller's `recorded_outcome`
       handling with the core, the Alkahest settle stage's replay of `recorded_outcome`
       among them; handlers needing to know a retry read `exact_retry`
       (`settle_controller`'s `refuse_after_end` on `settle_status`); the Alkahest settle
@@ -3263,7 +3532,7 @@ reorder, and 11.4 is added; the verification is now 11.5.
       a heartbeat retried after its send time left the skew window answered as recorded
       (10.6); a double-dispatch case per `RERUN` mutation, with the moved-precondition
       variants, and the completeness test.
-- [ ] 11.3 Sign the service-peer callback's refusals (D15), and prove the resent
+- [x] 11.3 (Moved to section 9, as 9.13.) Sign the service-peer callback's refusals (D15), and prove the resent
       capacity-released notification: provisioning's sender, through the version 3
       storefront client, resends a notification hours later under the same request
       identity and origin, re-signed, and the storefront dispatches it again, converging
@@ -3271,16 +3540,20 @@ reorder, and 11.4 is added; the verification is now 11.5.
       acknowledgement is lost"; marketplace-identity "A notification is retried after its
       reservation expired"). Verify by application integration tests: a malformed
       callback answered with a signed refusal; the resent notification.
-- [ ] 11.4 Key the splitter-escrow interrupt (D40): `admin_controller.py`'s splitter
+- [x] 11.4 (Moved to section 9, as 9.14.) Key the splitter-escrow interrupt (D40): `admin_controller.py`'s splitter
       branch goes through the same `operation_key` as the hosted branch, so the route is
       `RERUN`. Verify by an application integration test: an interrupt retried after a
       later write truncates nothing again.
-- [ ] 11.5 Verify the section: the VM storefront's unit and integration suites (via
+- [x] 11.5 (Moved to section 9, as 9.24.) Verify the section: the VM storefront's unit and integration suites (via
       `make test-domains`).
       End-to-end: `e2e_deal`, `e2e_vm_payment_purchase`, `e2e_vm_introduction` —
       evidence once section 16 lands.
 
 ## 12. The bare-metal storefront on the admission core
+
+*Replanned 2026-11-29:* every task moved to section 9, which moves the core storefront,
+the three storefronts, the deal-lifecycle routes and their clients together, since no
+smaller unit passes a functional commit's checks; none had started.
 
 *Amended 2026-11-27* (D36, D39): 12.1 declares from D6's table, and 12.3 is added; the
 verification is now 12.4.
@@ -3289,7 +3562,7 @@ Moves the bare-metal storefront onto the core (D3, D5, D6, D36). Touches
 `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/` (`api.py`,
 `response_auth.py`, `runtime.py`, `settlement_stages.py`) and its tests.
 
-- [ ] 12.1 Declare every bare-metal storefront route as D6's table gives it, naming
+- [x] 12.1 (Moved to section 9, as 9.4.) Declare every bare-metal storefront route as D6's table gives it, naming
       whether each operation has a target (the plan's preamble), replacing `CREDENTIAL_CAPABLE_ROUTES` and `without_access_material` with
       `RERUN` declarations that record no body. The negotiation list names its listing
       alone and the stage-event read none, their filters (`api.py`'s
@@ -3297,7 +3570,7 @@ Moves the bare-metal storefront onto the core (D3, D5, D6, D36). Touches
       (D25, D28). The lifecycle-loop `pause` and `resume` paths precede the lifecycle
       router's `/{negotiation_id}` route (D39). Record the declarations in this task's
       note; a route the table does not list stops the section (D39).
-- [ ] 12.2 Replace `response_auth.py` and `api.py`'s authentication with the core;
+- [x] 12.2 (Moved to section 9, as 9.15.) Replace `response_auth.py` and `api.py`'s authentication with the core;
       seller-response evidence captured as a record through the signed-outcome hook, no
       headers kept (D23). Verify by application integration tests through the typed
       client: the fulfillment access route retried after an end refused with no body
@@ -3305,17 +3578,21 @@ Moves the bare-metal storefront onto the core (D3, D5, D6, D36). Touches
       verifiers with the seller's principal; a stage-event read whose query an
       intermediary changed refused as an invalid proof (D25); a double-dispatch case per
       `RERUN` mutation and the completeness test.
-- [ ] 12.3 Answer an applied settle first (D36): the settle answers its settlement's
+- [x] 12.3 (Moved to section 9, as 9.16.) Answer an applied settle first (D36): the settle answers its settlement's
       status before `physical_terms`, so a listing changed or removed since does not
       refuse it. Verify by an application integration test: a settle retried after its
       listing changed answered with its settlement, and the double-dispatch case's
       moved-precondition variant.
-- [ ] 12.4 Verify the section: the bare-metal storefront's suites (via
+- [x] 12.4 (Moved to section 9, as 9.24.) Verify the section: the bare-metal storefront's suites (via
       `make test-domains`).
       End-to-end: `e2e_bare_metal_deal`, `e2e_bare_metal_mock_deal`,
       `e2e_bare_metal_payment_deal` — evidence once section 16 lands.
 
 ## 13. The API-credits storefront on the admission core
+
+*Replanned 2026-11-29:* every task moved to section 9, which moves the core storefront,
+the three storefronts, the deal-lifecycle routes and their clients together, since no
+smaller unit passes a functional commit's checks; none had started.
 
 *Amended 2026-11-27* (D36, D38, D39): 13.1 declares from D6's table, and 13.2 carries
 settle's reorder.
@@ -3324,14 +3601,14 @@ Moves the API-credits storefront onto the core (D3, D5, D6, D36, D38). Touches
 `domains/apicredits/storefront/src/apicredits_storefront/middleware/` (`admin_auth.py`,
 `seller_auth.py`, `buyer_auth.py`, `response_auth.py`), `controllers/` and its tests.
 
-- [ ] 13.1 Declare every API-credits storefront route as D6's table gives it, naming
+- [x] 13.1 (Moved to section 9, as 9.5.) Declare every API-credits storefront route as D6's table gives it, naming
       whether each operation has a target (the plan's preamble); `publish-from-quota` and the shared `RECORDED` routes are `RECORDED`. The
       negotiation list names its listing alone, its buyer filter
       (`admin_auth.py`'s `negotiation_list_resource`) travelling as the query (D25,
       D28). `settle` and `settle_status` are `RERUN` recording no body, their answers
       carrying the buyer's API key (D38). Record the declarations in this task's note; a
       route the table does not list stops the section (D39).
-- [ ] 13.2 Replace the four middlewares and `negotiate_controller`'s `recorded_outcome`
+- [x] 13.2 (Moved to section 9, as 9.17.) Replace the four middlewares and `negotiate_controller`'s `recorded_outcome`
       handling with the core. `_prepare_alkahest_settlement` answers existing progress
       before `verify_escrow_against_plan` (D36). Verify by application integration tests through the typed
       client: a `publish-from-quota` retry answered with the recorded outcome and no
@@ -3341,7 +3618,7 @@ Moves the API-credits storefront onto the core (D3, D5, D6, D36, D38). Touches
       (marketplace-identity "A settlement answer carrying credentials is lost"); a settle
       retried after its escrow expired answered with its progress; a double-dispatch case
       per `RERUN` mutation and the completeness test.
-- [ ] 13.3 Verify the section: the API-credits storefront's suites (via
+- [x] 13.3 (Moved to section 9, as 9.24.) Verify the section: the API-credits storefront's suites (via
       `make test-domains`).
       End-to-end: `e2e_credits_deal` — evidence once section 16 lands.
 
@@ -3369,6 +3646,9 @@ and the storefronts' introduction route declarations.
 
 ## 15. Buyers, the harness, signed deliveries and the end of version 2 signing
 
+*Amended 2026-11-29:* 15.1 and 15.2 moved to section 9, as 9.19 and 9.20, since the
+storefronts' suites drive the buyer's negotiation client and store; 15.3–15.8 stay.
+
 *Replanned 2026-11-27 against the reviewed design* (D21–D23); no task had been started.
 15.2–15.6 are the former tasks, renumbered.
 
@@ -3384,12 +3664,12 @@ readable through the evidence verifiers (D2, D8, D9, D10a, D12, D21, D22, D23). 
 - `e2e-tests/src/e2e_harness/` signing clients;
 - `kit/identity`.
 
-- [ ] 15.1 Move `core_buyer`'s negotiation client and every buyer plugin to version 3, the
+- [x] 15.1 (Moved to section 9, as 9.19.) Move `core_buyer`'s negotiation client and every buyer plugin to version 3, the
       audience from `expected_response_principals`. Captures pass records through the seam
       (5a.6). The run log records version 3 request identities for recovery. Any query
       is built through 5d.3's encoding (D25). Verify by the buyer suites, including
       run-log recovery.
-- [ ] 15.2 Keep the buyer's evidence as records (D23). The buyer store captures a record,
+- [x] 15.2 (Moved to section 9, as 9.20.) Keep the buyer's evidence as records (D23). The buyer store captures a record,
       its body and the expected principals, and keeps no headers. Its acceptance lookup
       and case export read version 3 records and stored version 2 items alike. Verify by
       `kit/deal-lifecycle-buyer`'s suites (deal-lifecycle "A buyer accepts", "The buyer's
@@ -3444,7 +3724,7 @@ its fix and test land here.
       tables gone and the SQLite files compacted. The registry's version 2 publication
       evidence is carried under `publication` and still verifies, and the storefronts'
       lifecycle transport rows are gone. Verify by the migration-chain tests named in
-      6.4, 7.10, 9.6 and 10.2 run together.
+      6.4, 7.10 and 9.22 run together.
 - [ ] 16.3 Verify the section: the full local suites through the pre-commit functional
       checks.
       End-to-end: every lane's scenarios — `e2e_deal`, `e2e_buy`, `e2e_deal_buyer_cli`,
