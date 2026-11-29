@@ -218,7 +218,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-config"
-version = "0.6.1"
+version = "0.6.2"
 source = { registry = "../../../../.dist" }
 dependencies = [
     { name = "arkhai-kit-settlement-runtime" },
@@ -229,7 +229,7 @@ dependencies = [
     { name = "tomlkit" },
 ]
 wheels = [
-    { path = "arkhai_kit_config-0.6.1-py3-none-any.whl" },
+    { path = "arkhai_kit_config-0.6.2-py3-none-any.whl" },
 ]
 
 [[package]]

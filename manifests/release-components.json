@@ -6,6 +6,11 @@
       "dist": "arkhai-injected-time"
     },
     {
+      "key": "keyset-aead",
+      "path": "tools/keyset-aead",
+      "dist": "arkhai-keyset-aead"
+    },
+    {
       "key": "eventing",
       "path": "tools/eventing",
       "dist": "arkhai-eventing"

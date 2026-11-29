@@ -8,10 +8,13 @@ database, and the database must not hold anything usable on its own.
 So the profile holds one key and the database holds ciphertext. Recovering a
 secret needs both, and the key never leaves the profile.
 
-This lives with configuration loading rather than with any service or domain
-because it is a property of how this system carries configured secrets, not of
-what any particular secret protects. A second copy of it beside a second
-subsystem would be a second thing to rotate and a second thing to get wrong.
+This helper is not the system's keyed encryption at rest. A Fernet token carries
+no associated data and names no key, so a ciphertext is bound to nothing it is
+stored with, and a changed key leaves every stored secret unreadable until it is
+submitted again. ``arkhai-keyset-aead`` is the keyed component: it binds a value to
+the record it is stored in through associated data, names the key each ciphertext
+was written under, and re-encrypts under a new key with every value still readable.
+This helper remains for the secrets that do not yet need either.
 
 The key is a URL-safe base64-encoded 32-byte Fernet key. Generating one::
 
