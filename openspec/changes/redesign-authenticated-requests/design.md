@@ -1777,8 +1777,9 @@ leaving the readings implicit, which is what stopped section 7 a third time.
 
 D20's cadence and D29's reviewed foundation round stand. The plan adds
 `provisioning_fulfillment_validate` to section 7's declarations and the version probe's
-unauthenticated mark to section 8's API-credits wiring, and section 7 resumes at its
-route check. No round or section is added.
+unauthenticated mark to the API-credits wiring, which section 7 took over from section
+8 when the two were joined, and section 7 resumes at its route check. No round or
+section is added.
 
 ## Open Questions
 

@@ -2168,10 +2168,16 @@ omitted: D6's table is now complete (D39), and this section gains the site's res
 release wire (D32, D35), the provisioning operations made recognisable (D33, D34, D40)
 and the reorders D36 places here. No task had started; the tasks below replace 7.1–7.10.
 
+*Amended 2026-11-29* after section 7's third stop, at 7.1, on two routes D6's table did
+not list (its notes): 7.1 declares the fulfillment validation dry run `RERUN` (D42) and
+marks the API-credits version probe unauthenticated beside health, naming every mark
+(D41, D43); 7.4 makes the inventory see routes FastAPI includes lazily (D3), which the
+same stop found; 7.5 proves the probe. No task had started; no task is replaced.
+
 Moves the provisioning service, the site it hosts, `kit/site`'s middleware, the
 API-credits service, and their typed clients onto the core in the middleware form, with
 the suites in other packages that double their wire (D3, D5, D6, D7, D9, D25, D30–D36,
-D38–D40). The requirements:
+D38–D43). The requirements:
 - physical-provisioning "Service calls use the shared version 3 identity contract", "A
   failure after authentication is answered signed", "Provisioning operations are
   recognisable when repeated";
@@ -2187,6 +2193,8 @@ D38–D40). The requirements:
   restarts", "A recorded outcome expires".
 
 Touches:
+- `kit/authenticated-requests/src/market_authenticated_requests/` (`application.py`,
+  `inventory.py`), for the route walk 7.4 names;
 - `provisioning/compute/service/src/compute_provisioning_service/` (`middleware/auth.py`,
   `route_table.py`, `container.py`, `main.py`, `db/models.py`, `db/migrations.py`,
   `services/principal_authority.py`, settings) and its tests, the integration conftest's
@@ -2236,6 +2244,18 @@ annotations evaluated, for the older FastAPI some authorities lock.
       - Both services run SQLite, so the note names any `RECORDED` route holding a write
         transaction near the lease period or writing in more than one transaction, as
         the table does (D7, the plan's preamble).
+      - `provisioning_fulfillment_validate` is `RERUN`, a dry run beside
+        `provisioning_pools_validate`, its target the reservation its body names (D42).
+        The mock profile's `/test/bare-metal` copies (`provisioning_test_bare_metal_*`)
+        take their originals' declarations: the job evaluation and rule list `RERUN`,
+        the rule writes `RECORDED` (D43).
+      - The unauthenticated marks are exactly D3's (D41, D43): `/health` and the OpenAPI
+        pages (`/docs`, `/docs/oauth2-redirect`, `/openapi.json`, `/redoc`) on both
+        services; on the API-credits service also `/api/v1/system/health` and the
+        version probe `/api/v1/system/version`, which keep today's unsigned answers
+        (`main.py`'s `_UNSIGNED_PATHS`, and `test_route_contract_coverage.py`'s list);
+        provisioning's `/api/v1/system/health` and `/api/v1/system/version` stay the
+        signed reads `provisioning_system_health` and `provisioning_system_version`.
 
       A route the table does not list, or one the code shows the table misreads, stops
       the section as a design question (D39). Verify with a unit test over each route
@@ -2282,8 +2302,18 @@ annotations evaluated, for the older FastAPI some authorities lock.
       integration cases.
 - [ ] 7.4 Replace `ProvisioningAuthMiddleware` and `SqlAlchemyProvisioningReplayStore`
       with the core's middleware form over provisioning's database, the hosted site's
-      routes included. Verify by application integration tests through the typed clients
-      (physical-provisioning, site-capacity and marketplace-identity scenarios):
+      routes included. The core's route inventory and its application wrapper read
+      `app.routes` one level deep, but FastAPI 0.139, which provisioning's lock
+      resolves, includes a router lazily as one `_IncludedRouter` route with no path, so
+      they would see none of the service's routes and refuse every one: walk the route
+      table through `fastapi.routing.iter_route_contexts` where the installed FastAPI
+      has it, each context with its path, methods, `matches` and `dependant`, keeping
+      the one-level walk for the registry's 0.123 and the 0.136 locks, which include
+      eagerly (D3; section 7's notes). Prove it by a unit test of the inventory and the
+      wrapper over a lazily included router where the lock allows, and by every case
+      below reaching its route. Verify by application integration tests through the
+      typed clients (physical-provisioning, site-capacity and marketplace-identity
+      scenarios):
       - an exact `terminate` retry re-run, converging;
       - a relay create retried after a later `PATCH` moved its endpoint refused under its
         ID, and no second relay;
@@ -2309,8 +2339,11 @@ annotations evaluated, for the older FastAPI some authorities lock.
 - [ ] 7.5 Replace `SiteAuthMiddleware` and `InMemoryReplayStore` with the core's
       middleware form. The store is bound to each hosting service's database, and no
       in-memory store remains outside tests (D7). Verify by `kit/site`'s integration
-      suite, and an application integration test that a replay inside the skew across a
-      restart is refused (marketplace-identity "An authority restarts").
+      suite, and application integration tests that a replay inside the skew across a
+      restart is refused (marketplace-identity "An authority restarts"), and that the
+      API-credits service, starting with its version probe marked, answers
+      `/api/v1/system/version` and `/api/v1/system/health` unsigned to a caller holding
+      no credential (D41).
 - [ ] 7.6 Require `idempotency_key` on consume and consume-batch in the version 3 wire
       models; the Python middleware client mints one where its caller gives none
       (api-credits "Consumption omits its idempotency key"). `keys_service.py:consume`
@@ -3039,7 +3072,7 @@ its fix and test land here.
       implementation.
 - [ ] 17.2 Import placement: check the imports the change added (`git diff dev...` over
       `*.py`); a local import that should move returns the change to implementation.
-- [ ] 17.3 Documentation compliance: re-check D1–D40 against
+- [ ] 17.3 Documentation compliance: re-check D1–D44 against
       `openspec/README.md`, "Documentation placement", and confirm every permanent
       document this closeout writes describes the current state with no wording relative
       to the change.
@@ -3072,7 +3105,9 @@ its fix and test land here.
         where an operation has a target, and `@query` covered on every request with the
         raw query verified (D2, D10, D12, D13, D25, D28); a new section on the
         admission core, its two forms, the fallback (unmatched public requests answered
-        signed unverified), the route inventory and its three marks, the public
+        signed unverified), the route inventory and its three marks, the unauthenticated
+        mark's routes named in full — health, the OpenAPI pages, the API-credits version
+        probe, an unsigned time route (D41, D43) — the public
         operation answered signed with nothing reserved, the signed 503
         `admission_unavailable`, and the records it hands to evidence capture (D3, D7,
         D23, D24); a new section, "Signed messages retained as evidence", on the record of a
@@ -3158,8 +3193,8 @@ its fix and test land here.
         and D40's provisioning operations and D36's reorders in `physical-provisioning`,
         `api-credits`, `introduction-delivery`, `deal-lifecycle` and
         `settlement-servicing`, and D37's transport rows in `deployment-state`; D28,
-        D29 and D39 have no destination beyond them, the route contracts and the plan,
-        and D32's wire principle is this design's alone.
+        D29, D39, D42 and D44 have no destination beyond them, the route contracts and
+        the plan, and D32's wire principle is this design's alone.
       Run `make check-spec-index CHANGE=redesign-authenticated-requests`.
 - [ ] 17.10 Guidance placement: read the new `messaging.md`, the `implementation.md`
       sections (the route contract's declaration and "Idempotent operations") and the
