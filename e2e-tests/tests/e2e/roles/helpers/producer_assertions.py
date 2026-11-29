@@ -609,6 +609,104 @@ def assert_contested_case_ruled(
     require(f"the ruling of {case} on the payer's contested filing", checks)
 
 
+def assert_payer_surrender_ruled(
+    record: list[Mapping[str, Any]], snapshot: Mapping[str, Any], *, case_ref: str, payer: str,
+    seller: Mapping[str, Any], claimed_end: int, authority: str, period_price: int,
+    period_seconds: int, payer_notice_seconds: int = 0, part: int = 0,
+) -> None:
+    """A buyer's surrender filing carrying the payee's concurrence, on a rate deal
+    whose payer's own stop landed after the surrender, ruled with the effects the
+    dispute authority documents for a payee-signed claim: a delivery end and a
+    stop at the claimed end under the payer's own treatment. The reversal that
+    follows that stop, where the payer's stop landed later, is the lane's
+    mediation double's stop rule over the payments engine, which no producer
+    trace covers: this assertion holds the lane to it, not the authority.
+
+    Exact: the case filed once by the payer, claiming ``delivery_end`` at
+    ``claimed_end``, the instant the storefront's signed receipt gave the
+    surrender, with cause ``payer``, ``part`` held; the filing carrying a
+    concurrence signed by ``seller``, the Agreement's seller, whose proof the
+    marketplace verifies and this assertion does not; the ruling's basis
+    ``payee_signed`` and its
+    delivery end the claimed one; its effects a delivery end and a ``stop``
+    under the payer's own ``charged`` treatment, in that order, every one
+    applied; the case closed as ruled; the part stopped by the payer's stop,
+    ``charged``, the stopping event's account the payer's, nothing reserved; no
+    stop of the authority's own recorded at payments, since a part already
+    stopped answers a later stop with the stop it holds; the case's extension
+    lifted. By relation: the concurrence's claim the filed claim; the
+    extension the filing reports is the one the authority opened and lifted at
+    payments; the ruled entry's effects are the closed entry's; the stop
+    effect stated at the delivery end plus the payer's
+    notice; the payer's stop effective at its receipt plus that notice; settled
+    the periods through the one the payer's stop fell in, at ``period_price``;
+    the stop effect's reversals summing to the periods that stop charged beyond
+    those a stop at the delivery end charges, at ``period_price``; no other
+    reversal; the refund the rest of what was paid. Each reversal is the
+    effect's whose id its payload names. Everything else is ignored (module
+    docstring).
+    """
+    ruling, effects = _ruling_checks(record, case_ref=case_ref, basis="payee_signed",
+                                     kinds=["end_delivery", "stop"])
+    prefix = f"parts.{part}"
+    stop = field(effects.get("stop", {}), "effect")
+    end_at = field(effects.get("end_delivery", {}), "effect.at")
+    started = field(snapshot, f"{prefix}.started")
+    effective = field(snapshot, f"{prefix}.stop.effectiveAt")
+    charged = _periods(started, effective, period_seconds, started_period=True)
+    owed = _periods(started, end_at, period_seconds, started_period=True)
+    beyond = ABSENT if ABSENT in (charged, owed) else charged - owed
+    gross = amount(field(snapshot, f"{prefix}.gross"))
+    held = amount(field(snapshot, f"{prefix}.held"))
+    released = amount(field(snapshot, f"{prefix}.released"))
+    reversed_ = amount(field(snapshot, f"{prefix}.reversed"))
+    remainder = (ABSENT if ABSENT in (gross, held, released, reversed_)
+                 else gross - held - released - reversed_)
+    reversals = _reversals_by_effect(snapshot, authority=authority, part=part)
+    stop_id = effects.get("stop", {}).get("id", ABSENT)
+    taken = 0 if stop_id is ABSENT else sum(reversals.pop(stop_id, []))
+    case = f"case {case_ref}"
+    filed = _case_entries(record, case_ref, "filed")[:1]
+    require(f"the ruling of {case} on the payer's surrender", [
+        *_protection_checks(record, snapshot, case_ref=case_ref, filer=payer,
+                            claimed_end=claimed_end, authority=authority, part=part),
+        Check(f"{case}: the filed claim's cause", field(filed, "0.filing.request.cause"), "payer"),
+        Check(f"{case}: the filed concurrence's signer",
+              field(filed, "0.filing.concurrence.signer"), dict(seller)),
+        Check(f"{case}: the filed concurrence's claim", field(filed, "0.filing.concurrence.claim"),
+              field(filed, "0.filing.request"), "the filed claim"),
+        *ruling,
+        _ruled_end_check(effects, case_ref=case_ref, ruled_end=claimed_end),
+        Check(f"{case}: the stop effect's part", field(stop, "part"), part),
+        Check(f"{case}: the stop effect's partialPeriod", field(stop, "partialPeriod"), "charged"),
+        Check(f"{case}: the stop effect's at", field(stop, "at"),
+              _plus(end_at, payer_notice_seconds),
+              f"the ruling's delivery end plus the payer's notice of {payer_notice_seconds}s"),
+        Check(f"{prefix}.stop.cause", field(snapshot, f"{prefix}.stop.cause"), "payer"),
+        Check(f"{prefix}.stop.partialPeriod", field(snapshot, f"{prefix}.stop.partialPeriod"),
+              "charged"),
+        _stopper_check(snapshot, prefix, "stop", account=payer),
+        Check(f"{prefix}.stop.effectiveAt", effective,
+              _plus(_received_at(snapshot, prefix, "stop"), payer_notice_seconds),
+              f"the stop's receivedAt plus the payer's notice of {payer_notice_seconds}s"),
+        Check(f"the authority's stop events on part {part}",
+              _authority_events(snapshot, "stop", authority, part), []),
+        Check(f"{prefix}.stop.settled.gross",
+              amount(field(snapshot, f"{prefix}.stop.settled.gross")),
+              _times(charged, period_price),
+              f"{charged!r} started periods of {period_seconds}s at {period_price}"),
+        Check(f"{prefix}.reserved", amount(field(snapshot, f"{prefix}.reserved")), 0),
+        Check(f"{prefix}.refunded", amount(field(snapshot, f"{prefix}.refunded")), remainder,
+              f"{prefix}.gross less the held, released and reversed amounts"),
+        Check(f"the authority's reversals of part {part} for {case}'s stop", taken,
+              _times(beyond, period_price),
+              f"{beyond!r} periods the payer's stop charged beyond a stop at the delivery end, "
+              f"at {period_price}"),
+        Check(f"the authority's reversals of part {part} for no effect of {case}'s ruling",
+              reversals, {}),
+    ])
+
+
 def assert_non_delivery_ruled(
     record: list[Mapping[str, Any]], snapshot: Mapping[str, Any], *, case_ref: str, payee: str,
     agreement_start: int, authority: str, penalty: int, period_price: int, period_seconds: int,

@@ -12,6 +12,8 @@ contract model; the doubles' own outputs are asserted by the lane's rows. The
 seller's filing is ruled with a penalty above and below what the part holds,
 applied a period after the end as the lane applies it and at once as a hosted
 authority does; the buyer's contested case with an operator's stop and reverse;
+the buyer's surrender, its own stop landing a period later, ruled as the
+authority rules a payee-signed claim;
 and the storefront's filing for a deal never delivered, with and without a setup
 charge and a started rate part, ruled as the authority rules such a filing.
 Each assertion passes on its row's output, fails naming the field and both values
@@ -34,6 +36,7 @@ from tests.e2e.roles.helpers.producer_assertions import (
     assert_contested_case_ruled,
     assert_non_delivery_ruled,
     assert_payee_filing_ruled,
+    assert_payer_surrender_ruled,
 )
 from tests.unit.payments_engine import (
     AUTHORITY,
@@ -441,6 +444,145 @@ def _renamed(output: Output) -> Output:
 def test_record_references_payloads_signatures_and_observed_at_are_ignored():
     _seller(_renamed(seller_filing_output(PENALTIES[0])))
     _contested(_renamed(contested_case_output()))
+
+
+# ===========================================================================
+# The buyer's surrender while the payment authority is unreachable
+# ===========================================================================
+
+#: A minute into the first period: the instant the storefront's receipt gives
+#: the surrender, which the buyer's filing claims.
+SURRENDERED_AT = T0 + 60
+#: A minute into the second period: where the payer's stop, retried once the
+#: payment authority answers, lands.
+STOP_LANDED_AT = T0 + PERIOD_SECONDS + 60
+#: The Agreement's seller, whose concurrence the buyer's filing carries; a
+#: development fixture.
+SELLER = {"scheme": "ed25519", "identifier": "S" * 42 + "A"}
+
+
+def payer_surrender_output(stop_landed_at: int = STOP_LANDED_AT) -> Output:
+    """The buyer's filing at the surrender, the payer's own stop landing at
+    ``stop_landed_at``, then the mechanical ruling of the payee-signed claim: its
+    stop at the surrender, under the payer's ``charged`` treatment, answered with
+    the payer's stop the part already holds, so payments records no stop of the
+    authority's; the reversal of the periods the payer's stop charged beyond a
+    stop at the surrender, attributed to the stop; the lift."""
+    engine = Engine(funds=10 * PRICE)
+    transaction = engine.approve_and_start(payee_notice_seconds=None)
+    engine.now = SURRENDERED_AT
+    extension = _extend(engine, transaction)
+    engine.now = stop_landed_at
+    engine.stop(transaction, PAYER)
+    _send(engine, transaction, 1, {"kind": "stop", "part": 0, "partialPeriod": "charged"})
+    earned = int(engine.snapshot(transaction)["parts"][0]["rate"]["grossEarned"])
+    if earned > PRICE:
+        _send(engine, transaction, "1:reverse",
+              {"kind": "reverse", "part": 0, "amount": str(earned - PRICE)}, effect=1)
+    _lift(engine, transaction, extension)
+    effects = [{"kind": "end_delivery", "at": SURRENDERED_AT},
+               {"kind": "stop", "part": 0, "at": SURRENDERED_AT, "partialPeriod": "charged"}]
+    filed = _filed(transaction, PAYER, "payer", extension)
+    filed["filing"]["request"]["ended_at"] = SURRENDERED_AT
+    filed["filing"]["concurrence"] = {
+        "agreement": AGREEMENT, "claim": copy.deepcopy(filed["filing"]["request"]),
+        "signer": SELLER, "proof": {"scheme": "ed25519", "value": "P" * 85 + "A"},
+    }
+    RecordEntry.model_validate(filed)
+    record = [
+        filed,
+        _entry(transaction, "ruled", 2, AUTHORITY, stop_landed_at, extension,
+               basis="payee_signed", outcome=_outcome(effects, ["prepared"] * 2)),
+        _entry(transaction, "closed", 3, AUTHORITY, stop_landed_at, extension, reason="ruled",
+               basis="payee_signed", outcome=_outcome(effects, ["applied"] * 2)),
+    ]
+    return record, engine.snapshot(transaction)
+
+
+def _surrender(output: Output) -> None:
+    record, snapshot = output
+    assert_payer_surrender_ruled(record, snapshot, case_ref=CASE, payer=PAYER, seller=SELLER,
+                                 claimed_end=SURRENDERED_AT, authority=AUTHORITY,
+                                 period_price=PRICE, period_seconds=PERIOD_SECONDS)
+
+
+def test_the_surrender_assertion_holds_on_its_output():
+    output = payer_surrender_output()
+    _surrender(output)
+    snapshot = output[1]
+    stops = [item["account"] for item in snapshot["events"] if item["event"]["kind"] == "stop"]
+    reversals = [int(item["event"]["amount"]) for item in snapshot["events"]
+                 if item["event"]["kind"] == "reverse"]
+    # One stop, the payer's; the second period it charged is reversed.
+    assert (stops, reversals) == ([PAYER], [PRICE]), (stops, reversals)
+
+
+def test_the_surrender_assertion_holds_on_a_stop_landing_in_the_surrenders_period():
+    """The payer's stop landing within the period the surrender fell in charges
+    nothing beyond it: the ruling's stop reverses nothing."""
+    output = payer_surrender_output(stop_landed_at=SURRENDERED_AT + 60)
+    _surrender(output)
+    assert not [item for item in output[1]["events"] if item["event"]["kind"] == "reverse"]
+
+
+def test_a_surrender_ruled_on_another_basis_fails_naming_it():
+    record, snapshot = payer_surrender_output()
+    message = _message(_surrender, (_altered(record, "2.basis", "payee_filed"), snapshot))
+    assert (f"case {CASE}: the closed entry's basis: expected 'payee_signed', "
+            f"got 'payee_filed'") in message, message
+
+
+def test_a_surrender_claimed_by_the_payee_fails_naming_the_cause():
+    record, snapshot = payer_surrender_output()
+    message = _message(_surrender, (_altered(record, "0.filing.request.cause", "payee"),
+                                    snapshot))
+    assert f"case {CASE}: the filed claim's cause: expected 'payer', got 'payee'" in message
+
+
+def test_a_surrender_filed_without_the_sellers_concurrence_fails_naming_it():
+    record, snapshot = payer_surrender_output()
+    record = copy.deepcopy(record)
+    del record[0]["filing"]["concurrence"]
+    message = _message(_surrender, (record, snapshot))
+    assert (f"case {CASE}: the filed concurrence's signer: expected {SELLER!r}, got <absent>"
+            ) in message, message
+
+
+def test_a_concurrence_in_another_claim_fails_naming_the_relation():
+    record, snapshot = payer_surrender_output()
+    message = _message(_surrender, (_altered(record, "0.filing.concurrence.claim.ended_at",
+                                             SURRENDERED_AT + 1), snapshot))
+    assert f"case {CASE}: the filed concurrence's claim: expected" in message, message
+    assert "(the filed claim)" in message, message
+
+
+def test_a_surrender_stop_returning_its_period_fails_naming_the_treatment():
+    record, snapshot = payer_surrender_output()
+    record = _altered(record, "1.outcome.1.effect.partialPeriod", "returned")
+    record = _altered(record, "2.outcome.1.effect.partialPeriod", "returned")
+    message = _message(_surrender, (record, snapshot))
+    assert (f"case {CASE}: the stop effect's partialPeriod: expected 'charged', "
+            f"got 'returned'") in message, message
+
+
+def test_a_surrender_part_stopped_by_the_authority_fails_naming_it():
+    record, snapshot = payer_surrender_output()
+    message = _message(_surrender, (record, _altered(snapshot, "parts.0.stop.cause",
+                                                     "authority")))
+    assert "parts.0.stop.cause: expected 'payer', got 'authority'" in message, message
+
+
+def test_a_surrender_reversal_of_other_than_the_periods_beyond_fails_naming_the_relation():
+    record, snapshot = payer_surrender_output()
+    message = _message(_surrender, (record, _reversal_altered(snapshot, _effect_id(1),
+                                                              amount=str(PRICE // 2))))
+    assert (f"the authority's reversals of part 0 for case {CASE}'s stop: expected {PRICE!r} "
+            f"(1 periods the payer's stop charged beyond a stop at the delivery end, at "
+            f"{PRICE}), got {PRICE // 2!r}") in message, message
+
+
+def test_the_surrender_assertion_ignores_references_payloads_signatures_and_observed_at():
+    _surrender(_renamed(payer_surrender_output()))
 
 
 # ===========================================================================

@@ -255,9 +255,10 @@ WATCHDOG_ORDER = [
     *TEARDOWN,
 ]
 #: A rate-dispute row: the deal delivered, the teardown gate armed, its domain's
-#: dispute stages, then the teardown. The seller's filing reserves the part
-#: before its ruling falls past the first reservation; the buyer's contested
-#: case is ruled inside it.
+#: dispute stages, then the teardown. The seller's filing and the held ruling's
+#: resend reserve the part before their rulings fall past the first
+#: reservation; the buyer's contested case, the lost filing answer and the
+#: buyer's end with payments unreachable are ruled inside it.
 SELLER_FILING_ORDER = [*READINESS, *PURCHASE, *DELIVERY, RESERVATION, *TEARDOWN]
 CONTESTED_CASE_ORDER = [*READINESS, *PURCHASE, *DELIVERY, *TEARDOWN]
 #: A live verification module: its lane twin's shared stages up to the
@@ -269,6 +270,7 @@ LIVE_ORDER = [*READINESS, *PURCHASE, *DELIVERY]
 #: first reservation, which the reservation must precede in its module.
 SETS_PAST_THE_FIRST_RESERVATION = (
     "Exhaustion07_FundsRunOut", "MaximumTerm07_TermEnds", "SellerFiling10_RulingApplied",
+    "HeldRuling10_StopAnswerLost",
 )
 
 ORDERS = {
@@ -301,6 +303,9 @@ ORDERS = {
     },
     SCENARIOS / "vms" / "rate_dispute" / "test_seller_filing.py": SELLER_FILING_ORDER,
     SCENARIOS / "vms" / "rate_dispute" / "test_buyer_contested_case.py": CONTESTED_CASE_ORDER,
+    SCENARIOS / "vms" / "rate_dispute" / "test_lost_filing_answer.py": CONTESTED_CASE_ORDER,
+    SCENARIOS / "vms" / "rate_dispute" / "test_held_ruling_resend.py": SELLER_FILING_ORDER,
+    SCENARIOS / "vms" / "rate_dispute" / "test_buyer_end_unreachable.py": CONTESTED_CASE_ORDER,
     **{
         SCENARIOS / "vms" / "live" / module: LIVE_ORDER
         for module in ("test_buyer_stop.py", "test_funds_exhausted.py", "test_preemption.py",

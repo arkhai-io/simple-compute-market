@@ -894,7 +894,7 @@ Delivers rows 1 and 3's lost answer and held ruling on a rate deal (D9). Impleme
 rows' VM half. Touches `e2e-tests/tests/e2e/roles/scenarios/vms/rate_dispute/` and its
 `stages.py`.
 
-- [ ] 5b.1 Add under `e2e_vm_rate_dispute`, each on its own rate deal with every timer
+- [x] 5b.1 Add under `e2e_vm_rate_dispute`, each on its own rate deal with every timer
   held, rulings programmed at the mediation double from the producer's traces and gated
   with `pause_before_effects` where servicing is stepped while they wait: the buyer's end
   with the payment authority unreachable — the buyer journals its stop and retries it
@@ -903,9 +903,141 @@ rows' VM half. Touches `e2e-tests/tests/e2e/roles/scenarios/vms/rate_dispute/` a
   lands; a lost filing answer on a rate deal, resolved under the filing's operation key;
   and a held ruling's resend on a rate deal (D9). Verify each locally against the VM
   lane.
-- [ ] 5b.2 Verify the section: `e2e_vm_rate_dispute` passing locally on a fresh stack, the
+  Done: three modules under `e2e_vm_rate_dispute`, their stages in
+  `vms/rate_dispute/stages.py`, their hosts, pools, resources and GPU models (`RTX
+  A5500`, `RTX A4500`, `RTX A4000`) in `host_registry.py`, their orders in
+  `tests/unit/test_recurring_purchase_stages.py`:
+  - `test_buyer_end_unreachable.py`: `Unreachable07` installs, a minute into the first
+    period, a gated ruling of the buyer's filing with the effects the producer's
+    `payee-signed-filing-*` traces give a payer's concurred claim (basis `payee_signed`,
+    the delivery end at the claim's end, a `stop` there under the payer's own `charged`
+    treatment; the lane's payer notice is none); `Unreachable08` makes the payments
+    double `unavailable`; `Unreachable09` runs the buyer's `market end
+    --end-now-regardless`: its stop `unknown`, the storefront's receipt kept at the lane
+    instant with its concurrence and the surrender recorded as the deal's end, the
+    filing `pending` on `protection_incomplete`, no case at the double;
+    `Unreachable10` removes the outage and moves a period on: no stop, the first period
+    earned and the second reserved; `Unreachable11` drops payments' answer to the
+    payer's stop after it commits and runs the same command: the stop lands
+    (`assert_payer_stop`, the second period charged) and the buyer holds it `unknown`,
+    the case filed once, its ruling at the gate; `Unreachable12` removes the rule and
+    runs it a third time: the stop is accepted, payments holding the one payer stop at
+    the instant it landed; `Unreachable13` resumes the ruling: the authority's stop is answered with the
+    payer's, so payments records none of the authority's, and the period charged past
+    the surrender is reversed, asserted through the new
+    `producer_assertions.assert_payer_surrender_ruled`, which also holds the filing to
+    the seller's concurrence in the filed claim; `Unreachable14` steps servicing: the
+    end stays `buyer_surrender` at the surrender, the final stop the payer's, no
+    filing, the teardown begun. The traces give the ruling's effects only: neither
+    rules a part the payer stopped first, so the stop answered with the payer's and its
+    reversal are the mediation double's stop rule over the payments engine, which the
+    assertion's docstring says it holds the lane to; recorded as unowned work in
+    `openspec/changes/README.md`. The buyer's
+    end is the immediate surrender, since the row's receipt and
+    `delivery_end(cause=payer)` filing are that path's (`kit/deal-lifecycle-buyer`'s
+    `end_delivery`); a normal rate stop files nothing. What the lane does not show:
+    the request identity each resend goes under. `unavailable` is a whole-double
+    outage, the only one the controls admit, and runs no request, and a stopped part
+    answers any later stop with the stop it holds, so a resend under a fresh identity
+    would look the same at payments; and a retried filing looks like a first one at
+    the double, which holds one case either way. The journaled command resent
+    unchanged is the buyer kit's library integration
+    (`kit/deal-lifecycle-buyer/tests/integration/test_end_recovery.py`) on the normal
+    stop's path only; the surrender's path submits the same journaled `:stop` command
+    (`ending.py`), so it is inferred there, not tested. A changed retry's refusal, and
+    an identical retry's one request id, are the payments kit's
+    (`test_payment_adapter.py`). The lane shows the stop landing only once the buyer
+    retried, after billing ran, and its lost answer recovered with no second stop.
+  - `test_lost_filing_answer.py`: `LostAnswer08` drops the mediation double's answer to
+    the payee's filing after it commits; `LostAnswer09`, the administrator's end: the
+    filing `unknown`, one case open at the double, the seller's list `ending` with
+    `filing_unanswered`; `LostAnswer10` removes the rule and steps servicing: the filing
+    accepted naming the one case, the end unchanged, the list `case_open` and without
+    `filing_unanswered`; a refusal rule for any filing on the transaction, installed
+    for the step, matches none, so the adapter adopted the case it read on the
+    authority's record for the same claim rather than filing; `LostAnswer11` rules the
+    case by an
+    operator decision in the mechanical shape (`payee_filed`, the stop at the end, the
+    penalty), asserted through `assert_payee_filing_ruled`; then `SellerFiling11`. The
+    ruling is a decision, not a rule, since a rule rules the case a matching filing
+    reaches, and the adopting retry files nothing. Differs from the plan: the plan says
+    the answer is "resolved under the filing's operation key"; the adapter resolves it
+    by reading the record and adopting the case filed for the same claim, sending
+    nothing under any key, which the row shows.
+  - `test_held_ruling_resend.py`, as the producer's `mechanical-lost-stop-response`
+    trace: the seller's filing row through `SellerFiling09`, then `HeldRuling10` drops
+    payments' answer to the authority's stop after it commits and resumes the ruling a
+    period on: the part stopped by the authority, nothing reversed, the case `applying`
+    and waiting again; `HeldRuling11` steps servicing: the final stop the authority's,
+    the case open, listed `case_open`; `HeldRuling12` removes the rule and resumes: one
+    authority stop at payments, the reversal and penalty applied, the case closed,
+    asserted through `assert_payee_filing_ruled`; then `SellerFiling11`. `HeldRuling11`
+    also holds the seller's payment events to its billing start alone. What the lane
+    does not show: the request identity of the stop's resend, since a stopped part
+    answers any later stop with the stop it holds, so one authority stop would show
+    with no resend at all; the double's keyed resend is its application integration
+    (`tools/mediation-lane-double/tests/integration/test_rulings.py`,
+    `test_a_ruled_stop_stops_a_running_rate_part_as_the_authority_and_resends_the_same_event`).
+    The lane shows the ruling stopped after a committed stop, the case open meanwhile,
+    and the ruling completing with no second stop.
+  System level, the VM lane locally on fresh stacks (`E2E_VMS_PROJECT=coc-converge-vm`):
+  the first run passed the lost-answer and held-ruling rows whole and failed
+  `Unreachable10` alone, which expected two periods earned where payments counts only
+  completed ones; the second, with that fixed, passed `e2e_vm_rate_dispute` whole
+  (177); the rows as they now stand, after the fresh-context check, are 5b.2's run.
+  Unit, `test_producer_dispute_assertions.py`: the new assertion holding on the
+  payments engine's output — a payer's stop a period after the surrender, the
+  authority's later stop answered with it, one period reversed — and on a stop
+  landing in the surrender's own period (nothing reversed), failing naming another
+  basis, a payee's claim, a filing without the seller's concurrence, a concurrence
+  in another claim, a stop returning its period, a part stopped by the authority and
+  a reversal other than the periods beyond, and ignoring references, payloads,
+  signatures and `observedAt`: passed.
+- [x] 5b.2 Verify the section: `e2e_vm_rate_dispute` passing locally on a fresh stack, the
   e2e unit suite, and `change-workflow run pre-commit converge-ongoing-compute-leases`.
   End-to-end: `e2e_vm_rate_dispute`, which validation's pipeline run must show passing.
+  System level, the VM lane locally on a fresh stack under
+  `E2E_VMS_PROJECT=coc-converge-vm`, taken down after: `e2e_vm_rate_dispute` passed
+  in full (178), its five rows, after the first fresh-context check's fixes. After
+  that run, the second check's fixes changed docstrings, log text and a test
+  method's name, and removed one assertion from `HeldRuling11` that could pass on
+  no cases; no stage sends or reads anything new, and the lane was not run again.
+
+  Handoff:
+  - A lane module can show a stop landing once, never the request identity a resend
+    went under: payments answers any stop on a stopped part with the stop it holds.
+    Where a row needs exactly-once delivery shown at payments, a reverse shows it (a
+    second one moves money); a stop does not.
+  - The payments double's `unavailable` rule is whole-double, `match: {}`, and runs no
+    request: while it stands the mediation double cannot protect a filing either, so
+    a filing made then answers `protection_incomplete` and waits. A transport fault
+    scoped to one caller's events is `drop_response_after_commit`, which commits.
+  - The buyer's `end --end-now-regardless` is the path with a receipt and a
+    `delivery_end(cause=payer)` filing; its exit status follows the surrender alone,
+    so it succeeds with the stop and the filing still unknown or pending. Re-running
+    the same command resumes both.
+  - A ruling rule acts only on the case a matching filing reaches; a case the
+    storefront's adapter adopted after a lost answer gets no further filing, so it is
+    ruled by an operator decision (`decide`) in the rule's shape.
+  - With a stop and a ruling's end at the same instant, the storefront keeps the
+    buyer's surrender as the recorded end (`Unreachable14`), where an operator's end
+    gives way to the ruling (`SellerFiling11`).
+  - Payments counts a period earned only once it completes: a minute into the second
+    period a running part has earned one period and holds the second reserved.
+  - The GPU models of the registry's filter spec no e2e module names yet, for 5c to
+    6b: `A100`, `B100`, `B200`, `GB10`, `L40`, `RTX 4000 Ada`, `RTX 4500 Ada`,
+    `RTX 5000 Ada`, `RTX 5090`, `RTX 6000 Ada`. Section 5's list is superseded.
+  e2e unit suite (`make -C e2e-tests test-unit`): passed (1428, 1 skipped), the
+  stage-order check holding the three new modules to their orders and the held
+  ruling's reservation before its ruling. `change-workflow run pre-commit`, on the
+  final code: after-functional-change passed; pre-commit-functional passed
+  (check-packaging, and `test`, every suite, in 475s); pre-commit's only failure is
+  the expected citation of section 7's attachment,
+  `docs/attachments/converge-ongoing-compute-leases/live-verification.md`, which that
+  section creates. End-to-end scenarios confirmed as planned: `e2e_vm_rate_dispute`
+  runs every row of this section. No `change-workflow run test-before`: the e2e
+  modules run only against a lane, and the new unit tests call an assertion the base
+  does not have, so they fail there as they are collected.
 
 ## 5c. The VM lane's seller-emergency and paid-out rows
 

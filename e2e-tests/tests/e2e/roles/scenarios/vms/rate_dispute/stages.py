@@ -4,9 +4,8 @@ Each row is one module on a deal of its own, bought through ``market buy`` by a
 default buyer under the shipped on-demand preset, against the lane's
 ``[charged, returned]`` declaration, and delivered: the recurring purchase's
 stages through ``Recurring07``, with the teardown gate armed (``Stage09c2``).
-Lane time is then set a minute into the second period, so the first period's
-earnings are held (``RateDispute07``), and a case is filed and ruled with an
-authority stop:
+Most rows then set lane time a minute into the second period, so the first
+period's earnings are held (``RateDispute07``), and a case is filed and ruled:
 
 - **the seller's filing** — the lane's payments double first reserves the part
   through the Agreement's end (``Reservation06``), since the ruling falls past
@@ -28,6 +27,45 @@ authority stop:
   decision rules a ``stop`` returning its period and a ``reverse`` of the held
   first period, closing the case (``ContestedCase10``), and a servicing step
   records the ruled end with no filing (``ContestedCase11``).
+- **a lost filing answer** — a rule drops the mediation double's answer to the
+  storefront's filing once the double has committed it, so the
+  administrator's end leaves the filing's outcome unknown and the seller's
+  list names it ``filing_unanswered`` (``LostAnswer08``, ``LostAnswer09``);
+  with the rule removed, a servicing step dispatches the filing again and the
+  dispute adapter, reading the authority's record, adopts the case the double
+  committed for the same claim, sending no filing
+  (``LostAnswer10``). An operator decision then rules the case
+  as the seller's filing is ruled, at the delivery end (``LostAnswer11``), and
+  ``SellerFiling11`` follows;
+- **a held ruling's resend** — the seller's filing and its gated ruling as
+  above, but a payments rule drops the answer to the authority's stop once
+  payments has committed it, so the ruling stops after its stop
+  (``HeldRuling10``); a servicing step shows the case still open
+  (``HeldRuling11``); with the rule removed, resuming the ruling completes it,
+  payments holding the one stop from the authority, the reversal and the
+  penalty applied and the case closed (``HeldRuling12``), and
+  ``SellerFiling11`` follows.
+
+The buyer's end while the payment authority is unreachable rules a case inside
+the first period. A rule is installed for the buyer's filing, held at its gate,
+ruling as the dispute authority documents a mechanical ruling of a payee-signed
+claim, a minute into the first period: a delivery end and a ``stop`` at the
+claimed end under the payer's own ``charged`` treatment (``Unreachable07``).
+With the payments double unavailable (``Unreachable08``), the buyer's
+``end --end-now-regardless`` finds its stop unreachable, has the storefront
+acknowledge the surrender in a signed receipt carrying its concurrence, and
+files ``delivery_end(cause=payer)`` from that receipt, which the mediation
+double cannot protect while payments is down, so it waits
+(``Unreachable09``). With payments back, lane time moves a period on and the
+part goes on earning (``Unreachable10``). The buyer runs the same command again
+while a payments rule drops the answer to its stop once payments has committed
+it: the stop lands, charging the period it falls in, the buyer holds it unknown,
+and the case is filed once (``Unreachable11``); run a third time, the command
+holds the stop accepted, payments holding the one stop (``Unreachable12``). The
+ruling resumes, its stop answered with the payer's and the period the payer was
+charged past the surrender reversed by the double's stop rule
+(``Unreachable13``), and a servicing step records the end and carries it out at
+the site (``Unreachable14``).
 
 Each then runs the canonical teardown, ``Stage11a2`` and ``Stage11b``, reads the
 payer's returns (``RateDispute12``) and, the case closed, the seller's list
@@ -38,7 +76,7 @@ read as the buyer through the mediation kit's public client, and the payments
 snapshot its effects moved — is asserted through the row's assertion in
 ``producer_assertions.py``, apart from the read. No storefront route reads how
 the storefront classified the authority's stop, so a row observes what follows
-from its classification ``ruling``: the end recorded with no filing for it.
+from its classification: the end recorded with no filing for it.
 
 The rules, the decision and the reservation are the lane doubles' controls, so
 these stages run only against a Compose lane's doubles on injected lane time,
@@ -49,7 +87,8 @@ code — the administrator's end and the storefront's filing
 buyer's filing (``file_the_buyers_claim``), the storefront's contest
 (``contest_as_respondent``) — are functions apart from the stages, which the
 live verification modules give a hosted authority the same way
-(``scenarios/vms/live/stages.py``). These stages are not named ``Test*``: a
+(``scenarios/vms/live/stages.py``); so is the buyer's surrender through its
+own command (``surrender_by_the_buyers_end``). These stages are not named ``Test*``: a
 module collects each by subclassing it with an empty body, in its run order.
 """
 
@@ -62,10 +101,11 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from lane_double_controls import Rule, Ruling
+from lane_double_controls import Refusal, Rule, Ruling
+from market_deal_lifecycle_buyer import EndDeliveryProgress
 
 from tests.e2e.roles.helpers.compute_deal import advance_storefront, assert_lease_watchdog_held
-from tests.e2e.roles.helpers.domain_deal import require_state
+from tests.e2e.roles.helpers.domain_deal import assert_market_run_succeeded, require_state
 from tests.e2e.roles.helpers.lane_doubles import LaneDoubleRules
 from tests.e2e.roles.helpers.lane_time import LaneTime
 from tests.e2e.roles.helpers.mediation import MediationTarget, file_as_buyer, read_record
@@ -73,6 +113,8 @@ from tests.e2e.roles.helpers.payments import payment_setting
 from tests.e2e.roles.helpers.producer_assertions import (
     assert_contested_case_ruled,
     assert_payee_filing_ruled,
+    assert_payer_stop,
+    assert_payer_surrender_ruled,
 )
 from tests.e2e.roles.helpers.rate_servicing_stages import (
     RateServicingState,
@@ -81,6 +123,7 @@ from tests.e2e.roles.helpers.rate_servicing_stages import (
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
     PERIOD_GROSS,
     PERIOD_SECONDS,
+    STOP_INTO_PERIOD_SECONDS,
     RecurringPurchaseDriver,
     begin_teardown,
     lane_double_run,
@@ -99,6 +142,18 @@ INTO_SECOND_PERIOD_SECONDS = PERIOD_SECONDS + 60
 SELLER_FILING_RULE = "vm-rate-dispute-seller-filing"
 #: The administrator's reason for ending the seller's delivery.
 SELLER_FAILURE_REASON = "the seller's delivery failed"
+#: The mediation double's rule dropping its answer to the storefront's filing.
+LOST_ANSWER_RULE = "vm-rate-dispute-lost-filing-answer"
+#: The payments double's rule dropping its answer to the authority's stop.
+LOST_STOP_ANSWER_RULE = "vm-rate-dispute-lost-stop-answer"
+#: The mediation double's rule for the buyer's surrender filing.
+SURRENDER_RULE = "vm-rate-dispute-buyer-surrender"
+#: The payments double's outage while the buyer first ends the deal.
+PAYMENTS_OUTAGE_RULE = "vm-rate-dispute-payments-unreachable"
+#: The payments double's rule dropping its answer to the payer's stop.
+LOST_PAYER_STOP_ANSWER_RULE = "vm-rate-dispute-lost-payer-stop-answer"
+#: The mediation double's rule refusing any filing the adopting step would send.
+NO_SECOND_FILING_RULE = "vm-rate-dispute-no-second-filing"
 
 
 @dataclass
@@ -109,6 +164,13 @@ class RateDisputeState(RateServicingState):
     #: the wall clock's in a live run: the seller's recorded end, or the
     #: buyer's claimed one.
     delivery_end_at: Optional[int] = None
+    #: The lane instant the buyer's retried stop landed at payments.
+    stop_landed_at: Optional[int] = None
+    #: The buyer's first end, made while the payment authority was unreachable,
+    #: kept its signed receipt and left its stop and filing to a retry.
+    _surrendered_unreachable: bool = False
+    #: A servicing step ran while the case's ruling was stopped part-way.
+    _ruling_held_seen: bool = False
 
 
 def _require_lane_doubles(lane_time: LaneTime | None) -> None:
@@ -202,6 +264,23 @@ def contest_as_respondent(storefront_admin_client: Any, deal_driver: RecurringPu
     assert (read.delivery.progress, read.delivery.recorded_end) == ("active", None), read.delivery
 
 
+def surrender_by_the_buyers_end(purchase_cli: Any, deal_driver: RecurringPurchaseDriver,
+                                deal_state: RateDisputeState) -> EndDeliveryProgress:
+    """The buyer's own ``end`` of its run's deal with ``--end-now-regardless``:
+    the surrender, its stop and its filing, each journaled by the buyer and
+    resumed under its own key when the same command runs again. Succeeds once
+    the storefront acknowledged the surrender, whatever the authorities
+    answered; the progress the command printed."""
+    arguments = [*deal_driver.teardown_arguments(deal_state.purchase_run.run_id),
+                 "--end-now-regardless"]
+    run = purchase_cli.run(arguments)
+    assert_market_run_succeeded(run, command=f"{deal_driver.teardown_command} --end-now-regardless")
+    ended = json.loads(run.stdout().strip().splitlines()[-1])
+    progress = EndDeliveryProgress.model_validate(ended["progress"])
+    assert progress.mode == "immediate_surrender", progress
+    return progress
+
+
 def _ruling_recorded(deal_driver: RecurringPurchaseDriver, deal_state: RateDisputeState, *,
                      filings: list[str]) -> Any:
     """The storefront's read once a servicing step read the ruling: the end
@@ -221,7 +300,7 @@ def _ruling_recorded(deal_driver: RecurringPurchaseDriver, deal_state: RateDispu
 
 
 # ===========================================================================
-# Both rows
+# Shared by the rows
 # ===========================================================================
 
 class RateDispute07_FirstPeriodHeld:
@@ -512,3 +591,473 @@ class ContestedCase11_StorefrontRecordsTheRuling:
         deal_state._deal_ended = True
         log.info("[c11] Agreement %s's ruled end recorded; fulfillment %s tearing down",
                  deal_state.negotiation_id, deal_state.teardown_fulfillment_id)
+
+
+# ===========================================================================
+# A lost filing answer
+# ===========================================================================
+
+class LostAnswer08_FilingAnswerDropped:
+    def test_l08_a_rule_drops_the_answer_to_the_storefronts_filing(
+        self, lane_double_rules: LaneDoubleRules, deal_state: RateDisputeState,
+    ):
+        """A rule on the mediation double drops its answer to the payee's
+        filing on the deal's transaction once the double has committed it."""
+        require_state(deal_state, "delivery_end_at", "settlement_id")
+        view = lane_double_rules.install("mediation", Rule(
+            rule_id=LOST_ANSWER_RULE, drop_response_after_commit=True,
+            match={"operation": "file", "transaction": deal_state.settlement_id,
+                   "filer": "payee"},
+        ))
+        assert view.matched == 0, view
+        log.info("[l08] Rule %s drops the answer to transaction %s's filing",
+                 LOST_ANSWER_RULE, deal_state.settlement_id)
+
+
+class LostAnswer09_OperatorEndLosesItsAnswer:
+    def test_l09_the_administrators_end_leaves_its_filing_unanswered(
+        self, storefront_admin_client, lane_double_rules: LaneDoubleRules,
+        deal_state: RateDisputeState,
+    ):
+        """The administrator's end records the operator's end at the lane
+        instant and begins the teardown; the double commits the filing, its
+        one case holding the part, but its answer is lost, so the storefront
+        holds the filing's outcome unknown, and the seller's list, read as the
+        administrator through the typed seller client, names the deal's
+        unanswered filing."""
+        require_state(deal_state, "delivery_end_at", "negotiation_id", "settlement_id")
+        deal_state._deal_ending = True
+        ended = end_delivery_as_a_failure(storefront_admin_client, deal_state)
+        assert ended["settlement_action"] == "delivery_end_filing", ended
+        assert ended["lifecycle_outcome"]["status"] == "unknown", ended
+        recorded = ended["delivery"]["recorded_end"]
+        assert (recorded["cause"], int(recorded["ended_at"])) == (
+            "operator_end", deal_state.delivery_end_at), ended
+        assert ended["delivery"]["progress"] == "tearing_down", ended
+        assert lane_double_rules.view("mediation", LOST_ANSWER_RULE).matched == 1
+        case = _the_case(lane_double_rules, deal_state.settlement_id)
+        assert (case.state, case.filer) == ("open", "payee"), case
+        deal = seller_deal(storefront_admin_client, deal_state.negotiation_id)
+        assert deal.state == "ending" and "filing_unanswered" in deal.ending, deal
+        deal_state.case_ref = case.case_ref
+        log.info("[l09] Operator end of Agreement %s filed as case %s, its answer lost; listed %s",
+                 deal_state.negotiation_id, case.case_ref, deal.ending)
+
+
+class LostAnswer10_ServicingAdoptsTheCase:
+    def test_l10_a_servicing_step_resolves_the_filing_by_adopting_the_one_case(
+        self, storefront_admin_client, lane_double_rules: LaneDoubleRules,
+        deal_driver: RecurringPurchaseDriver, deal_state: RateDisputeState,
+    ):
+        """With the drop rule removed, one servicing step dispatches the
+        unanswered filing again: the dispute adapter reads the authority's
+        record, finds the case the double committed for the same claim and
+        adopts it, sending no filing — a refusal rule installed for any filing
+        on the transaction matches none. The filing is accepted naming that
+        case, the end stays as recorded, and the seller's list holds the deal
+        on its open case instead of an unanswered filing."""
+        require_state(deal_state, "case_ref", "negotiation_id", "delivery_end_at")
+        lane_double_rules.delete("mediation", LOST_ANSWER_RULE)
+        watch = lane_double_rules.install("mediation", Rule(
+            rule_id=NO_SECOND_FILING_RULE,
+            match={"operation": "file", "transaction": deal_state.settlement_id},
+            refusal=Refusal(status=503, code="temporarily_unavailable"),
+        ))
+        assert watch.matched == 0, watch
+        advance_storefront(storefront_admin_client, deal_driver.servicing_loop)
+        assert lane_double_rules.view("mediation", NO_SECOND_FILING_RULE).matched == 0
+        lane_double_rules.delete("mediation", NO_SECOND_FILING_RULE)
+        read = deal_driver.lifecycle_read(deal_state.negotiation_id)
+        (filing,) = read.filings
+        assert filing.outcome.status == "accepted" and filing.outcome.filing is not None, read
+        assert filing.outcome.filing.case_ref == deal_state.case_ref, filing
+        end = read.delivery.recorded_end
+        assert end is not None and (end.cause, end.ended_at) == (
+            "operator_end", deal_state.delivery_end_at), read.delivery
+        cases = lane_double_rules.controls["mediation"].cases(deal_state.settlement_id).cases
+        assert [case.case_ref for case in cases] == [deal_state.case_ref], cases
+        deal = seller_deal(storefront_admin_client, deal_state.negotiation_id)
+        assert "filing_unanswered" not in deal.ending and "case_open" in deal.ending, deal
+        log.info("[l10] The servicing retry adopted case %s; listed %s", deal_state.case_ref,
+                 deal.ending)
+
+
+class LostAnswer11_RulingDecided:
+    def test_l11_the_adopted_case_is_ruled_as_a_payees_filing(
+        self, payments_config, mediation_target, lane_double_rules: LaneDoubleRules,
+        deal_state: RateDisputeState,
+    ):
+        """An operator decision through the typed control client rules the
+        adopted case as the dispute authority documents a mechanical ruling of
+        a payee's ``delivery_end``: basis ``payee_filed``, the delivery end at
+        the claimed end, a stop there returning its period and the Agreement's
+        premature-stop penalty, closing the case. Lane time has not moved since
+        the end, so the stop falls now and reverses nothing; the penalty takes
+        from the held first period. The authority's record and the payments
+        snapshot are asserted through ``assert_payee_filing_ruled``."""
+        require_state(deal_state, "case_ref", "delivery_end_at", "agreement", "negotiation_id")
+        penalty = premature_stop_penalty(deal_state.agreement)
+        case = lane_double_rules.controls["mediation"].decide(deal_state.case_ref, Ruling(
+            basis="payee_filed", delivery_end=True, delivery_end_at=deal_state.delivery_end_at,
+            close=True, effects=[
+                {"kind": "stop", "part": 0, "at": deal_state.delivery_end_at,
+                 "partialPeriod": "returned"},
+                {"kind": "penalty", "amount": str(penalty)},
+            ],
+        ))
+        assert case.state == "closed", case
+        record, snapshot = _producer_output(payments_config, mediation_target, deal_state)
+        assert_payee_filing_ruled(
+            record, snapshot, case_ref=deal_state.case_ref,
+            payee=str(payment_setting("SELLER_ACCOUNT")), claimed_end=deal_state.delivery_end_at,
+            authority=mediation_target.account, penalty=penalty,
+            period_price=PERIOD_GROSS, period_seconds=PERIOD_SECONDS,
+        )
+        deal_state.penalty = penalty
+        deal_state._ruling_applied = True
+        log.info("[l11] Case %s ruled: stopped, penalty %s, case closed", deal_state.case_ref,
+                 penalty)
+
+
+# ===========================================================================
+# A held ruling's resend
+# ===========================================================================
+
+class HeldRuling10_StopAnswerLost:
+    def test_h10_the_ruling_stops_after_payments_commits_its_stop(
+        self, payments_config, mediation_target, lane_time, lane_double_rules: LaneDoubleRules,
+        deal_state: RateDisputeState,
+    ):
+        """A payments rule drops the answer to the authority's stop on the
+        deal's transaction once payments has committed it. Lane time moves a
+        period on, past the second period's end, as the seller's filing row
+        moves it; then the ruling resumes. Payments takes the stop, now, but
+        its answer is lost, so the ruling stops there: the case stays applying
+        and waits on its rule again, the part stopped by the authority with
+        nothing reversed and the case's extension still open."""
+        require_state(deal_state, "case_ref", "delivery_end_at", "reserved_through",
+                      "settlement_id")
+        view = lane_double_rules.install("payments", Rule(
+            rule_id=LOST_STOP_ANSWER_RULE, drop_response_after_commit=True, match={
+                "route": "events", "account": mediation_target.account, "event": "stop",
+                "transaction": deal_state.settlement_id,
+            },
+        ))
+        assert view.matched == 0, view
+        ruled_at = deal_state.delivery_end_at + PERIOD_SECONDS
+        assert ruled_at < deal_state.reserved_through, (ruled_at, deal_state.reserved_through)
+        reach_lane_instant(lane_time, ruled_at, fixed_by_agreement=False)
+        view = lane_double_rules.resume(SELLER_FILING_RULE)
+        assert view.waiting == 1, view
+        assert lane_double_rules.view("payments", LOST_STOP_ANSWER_RULE).matched == 1
+        assert _the_case(lane_double_rules, deal_state.settlement_id).state == "applying"
+        part = _the_part(payments_config, deal_state)
+        assert part.get("stop", {}).get("cause") == "authority", part
+        assert (int(part["reversed"]), len(part["extensions"])) == (0, 1), part
+        log.info("[h10] Case %s's stop committed at %s, its answer lost; the ruling waits",
+                 deal_state.case_ref, ruled_at)
+
+
+class HeldRuling11_StorefrontSeesTheCaseOpen:
+    def test_h11_a_servicing_step_shows_the_case_open_and_the_part_stopped(
+        self, storefront_admin_client, payments_config, deal_driver: RecurringPurchaseDriver,
+        deal_state: RateDisputeState,
+    ):
+        """One servicing step while the ruling is stopped part-way: the
+        storefront reads the part stopped by the authority, files nothing
+        further, its one filing the operator end's, accepted, sends payments no
+        event beyond its billing start, and the seller's list holds the deal
+        ``ending`` on its open case."""
+        require_state(deal_state, "case_ref", "negotiation_id", "payer_account",
+                      "settlement_id")
+        advance_storefront(storefront_admin_client, deal_driver.servicing_loop)
+        snapshot = transaction_snapshot(payments_config, deal_state.payer_account,
+                                        deal_state.settlement_id)
+        seller = str(payment_setting("SELLER_ACCOUNT"))
+        sent = [entry["event"]["kind"] for entry in snapshot["events"]
+                if entry.get("account") == seller]
+        assert sent == ["start"], snapshot["events"]
+        read = deal_driver.lifecycle_read(deal_state.negotiation_id)
+        (part,) = read.authority.parts
+        assert part.final_stop is not None and part.final_stop.cause == "authority", part
+        assert [filing.outcome.status for filing in read.filings] == ["accepted"], read.filings
+        deal = seller_deal(storefront_admin_client, deal_state.negotiation_id)
+        assert deal.state == "ending" and "case_open" in deal.ending, deal
+        deal_state._ruling_held_seen = True
+        log.info("[h11] Agreement %s listed %s while case %s's ruling is held",
+                 deal_state.negotiation_id, deal.ending, deal_state.case_ref)
+
+
+class HeldRuling12_RulingResent:
+    def test_h12_the_resumed_ruling_resends_its_stop_and_completes(
+        self, payments_config, mediation_target, lane_double_rules: LaneDoubleRules,
+        deal_state: RateDisputeState,
+    ):
+        """With the rule removed, the ruling resumes and completes: the
+        reversal of the period earned since the delivery end and the penalty
+        are applied, the extension lifted and the case closed, payments holding
+        one stop from the authority; the authority's record and the payments
+        snapshot are asserted through ``assert_payee_filing_ruled``. A stopped
+        part answers any later stop with the stop it holds, so this shows the
+        ruling completing with no second stop, not the request identity of its
+        stop's resend, which the double's application integration shows
+        (``test_rulings.py``)."""
+        require_state(deal_state, "_ruling_held_seen", "case_ref", "delivery_end_at", "penalty",
+                      "agreement", "negotiation_id")
+        lane_double_rules.delete("payments", LOST_STOP_ANSWER_RULE)
+        view = lane_double_rules.resume(SELLER_FILING_RULE)
+        assert view.waiting == 0, view
+        assert _the_case(lane_double_rules, deal_state.settlement_id).state == "closed"
+        record, snapshot = _producer_output(payments_config, mediation_target, deal_state)
+        stops = [entry for entry in snapshot["events"]
+                 if entry.get("account") == mediation_target.account
+                 and entry["event"]["kind"] == "stop"]
+        assert len(stops) == 1, stops
+        assert_payee_filing_ruled(
+            record, snapshot, case_ref=deal_state.case_ref,
+            payee=str(payment_setting("SELLER_ACCOUNT")), claimed_end=deal_state.delivery_end_at,
+            authority=mediation_target.account, penalty=deal_state.penalty,
+            period_price=PERIOD_GROSS, period_seconds=PERIOD_SECONDS,
+        )
+        deal_state._ruling_applied = True
+        log.info("[h12] Case %s's ruling completed, one authority stop; reversed %s, case closed",
+                 deal_state.case_ref, snapshot["parts"][0]["reversed"])
+
+
+# ===========================================================================
+# The buyer's end while the payment authority is unreachable
+# ===========================================================================
+
+class Unreachable07_SurrenderRulingInstalled:
+    def test_u07_a_gated_ruling_of_the_buyers_surrender_is_installed(
+        self, payments_config, lane_time, lane_double_rules: LaneDoubleRules,
+        deal_state: RateDisputeState,
+    ):
+        """Lane time a minute into the first period, the surrender's instant,
+        then a rule on the buyer's filing, held at its gate, ruling as the
+        dispute authority documents a mechanical ruling of a payer's claim the
+        payee concurs in: basis ``payee_signed``, the delivery end at the
+        claimed end, and a ``stop`` there under the payer's own ``charged``
+        treatment with the payer's notice of none, closing the case."""
+        require_state(deal_state, "_accepted_money_shown", "_teardown_gate_armed",
+                      "payer_account", "settlement_id")
+        _require_lane_doubles(lane_time)
+        started = int(_the_part(payments_config, deal_state)["started"])
+        instant = reach_lane_instant(lane_time, started + STOP_INTO_PERIOD_SECONDS,
+                                     fixed_by_agreement=False)
+        view = lane_double_rules.install("mediation", Rule(
+            rule_id=SURRENDER_RULE,
+            match={"operation": "file", "transaction": deal_state.settlement_id,
+                   "filer": "payer"},
+            ruling=Ruling(basis="payee_signed", delivery_end=True, delivery_end_at=instant,
+                          close=True, effects=[
+                              {"kind": "stop", "part": 0, "at": instant,
+                               "partialPeriod": "charged"},
+                          ]),
+            pause_before_effects=True,
+        ))
+        assert (view.matched, view.waiting) == (0, 0), view
+        deal_state.delivery_end_at = instant
+        log.info("[u07] Gated ruling %s of the buyer's surrender at %s installed",
+                 SURRENDER_RULE, instant)
+
+
+class Unreachable08_PaymentsUnreachable:
+    def test_u08_the_payments_double_answers_nothing(
+        self, lane_double_rules: LaneDoubleRules, deal_state: RateDisputeState,
+    ):
+        """The payments double abandons every API response while its outage
+        rule is installed."""
+        require_state(deal_state, "delivery_end_at")
+        view = lane_double_rules.install("payments", Rule(
+            rule_id=PAYMENTS_OUTAGE_RULE, match={}, unavailable=True,
+        ))
+        assert view.matched == 0, view
+
+
+class Unreachable09_BuyerSurrendersUnreachable:
+    def test_u09_the_buyers_end_keeps_its_receipt_and_leaves_its_stop_and_filing_waiting(
+        self, purchase_cli, lane_double_rules: LaneDoubleRules,
+        deal_driver: RecurringPurchaseDriver, deal_state: RateDisputeState,
+    ):
+        """The buyer's ``end --end-now-regardless`` with the payment authority
+        unreachable. Its stop finds payments unreachable and stays unknown. The
+        storefront acknowledges the surrender at the lane instant in a signed
+        receipt carrying its concurrence in the payer's claim, which the buyer
+        keeps, and records the buyer's surrender as the deal's end. The buyer files
+        ``delivery_end(cause=payer)`` from that receipt; the mediation double
+        cannot read payments to protect the part, so it opens no case and the
+        filing waits."""
+        require_state(deal_state, "delivery_end_at", "purchase_run", "negotiation_id",
+                      "settlement_id")
+        assert lane_double_rules.installed("payments", PAYMENTS_OUTAGE_RULE)
+        deal_state._deal_ending = True
+        progress = surrender_by_the_buyers_end(purchase_cli, deal_driver, deal_state)
+        assert progress.payment.status == "unknown", progress
+        assert progress.delivery.status == "accepted", progress
+        acknowledgement = progress.acknowledgement
+        assert acknowledgement is not None, progress
+        assert acknowledgement.receipt_at == deal_state.delivery_end_at, acknowledgement
+        assert acknowledgement.selected_end.cause == "buyer_surrender", acknowledgement
+        assert acknowledgement.signed_delivery_end_claim is not None, acknowledgement
+        assert progress.case.status == "pending", progress
+        assert "protection_incomplete" in progress.case.reason, progress
+        assert lane_double_rules.view("payments", PAYMENTS_OUTAGE_RULE).matched >= 1
+        assert lane_double_rules.controls["mediation"].cases(deal_state.settlement_id).cases == []
+        read = deal_driver.lifecycle_read(deal_state.negotiation_id)
+        end = read.delivery.recorded_end
+        assert end is not None and (end.cause, end.ended_at) == (
+            "buyer_surrender", deal_state.delivery_end_at), read.delivery
+        assert read.filings == [], read.filings
+        deal_state._surrendered_unreachable = True
+        log.info("[u09] Buyer surrendered Agreement %s at %s: stop %s, case %s",
+                 deal_state.negotiation_id, acknowledgement.receipt_at,
+                 progress.payment.reason, progress.case.reason)
+
+
+class Unreachable10_BillingRuns:
+    def test_u10_the_part_goes_on_earning_until_a_stop_lands(
+        self, payments_config, lane_time, lane_double_rules: LaneDoubleRules,
+        deal_state: RateDisputeState,
+    ):
+        """With the outage removed, lane time moves a period on, into the
+        second period: no stop has reached payments, so the part has earned
+        the first period whole, holds it, and runs on into the second, which it
+        holds reserved."""
+        require_state(deal_state, "_surrendered_unreachable", "delivery_end_at")
+        lane_double_rules.delete("payments", PAYMENTS_OUTAGE_RULE)
+        instant = reach_lane_instant(lane_time, deal_state.delivery_end_at + PERIOD_SECONDS,
+                                     fixed_by_agreement=False)
+        part = _the_part(payments_config, deal_state)
+        assert (part["rate"]["periodsEarned"], int(part["held"])) == ("1", PERIOD_GROSS), part
+        assert int(part["rate"]["reservedThrough"]) > instant, part
+        assert part.get("stop") is None and part.get("pendingStop") is None, part
+        log.info("[u10] Transaction %s still earning: %s periods held",
+                 deal_state.settlement_id, part["rate"]["periodsEarned"])
+
+
+class Unreachable11_StopAnswerLost:
+    def test_u11_the_retried_stop_lands_unanswered_and_the_case_is_filed_once(
+        self, purchase_cli, payments_config, lane_double_rules: LaneDoubleRules,
+        deal_driver: RecurringPurchaseDriver, deal_state: RateDisputeState,
+    ):
+        """A payments rule drops the answer to the payer's stop on the deal's
+        transaction once payments has committed it, and the buyer runs the same
+        command again. Its stop lands now, the started second period charged
+        (``assert_payer_stop``), but its answer is lost, so the buyer holds it
+        unknown; the mediation double files the case, the one on the
+        transaction, holding the part, its ruling waiting at the gate."""
+        require_state(deal_state, "_surrendered_unreachable", "delivery_end_at",
+                      "payer_account", "settlement_id")
+        view = lane_double_rules.install("payments", Rule(
+            rule_id=LOST_PAYER_STOP_ANSWER_RULE, drop_response_after_commit=True, match={
+                "route": "events", "account": str(deal_state.payer_account), "event": "stop",
+                "transaction": deal_state.settlement_id,
+            },
+        ))
+        assert view.matched == 0, view
+        progress = surrender_by_the_buyers_end(purchase_cli, deal_driver, deal_state)
+        assert (progress.payment.status, progress.delivery.status, progress.case.status) == (
+            "unknown", "accepted", "accepted"), progress
+        assert progress.acknowledgement is not None
+        assert progress.acknowledgement.receipt_at == deal_state.delivery_end_at, progress
+        assert lane_double_rules.view("payments", LOST_PAYER_STOP_ANSWER_RULE).matched == 1
+        snapshot = transaction_snapshot(payments_config, deal_state.payer_account,
+                                        deal_state.settlement_id)
+        assert_payer_stop(snapshot, payer=str(deal_state.payer_account),
+                          period_price=PERIOD_GROSS, period_seconds=PERIOD_SECONDS)
+        case = _the_case(lane_double_rules, deal_state.settlement_id)
+        assert (case.state, case.filer) == ("applying", "payer"), case
+        view = lane_double_rules.view("mediation", SURRENDER_RULE)
+        assert (view.matched, view.waiting) == (1, 1), view
+        deal_state.case_ref = case.case_ref
+        deal_state.stop_landed_at = int(snapshot["parts"][0]["stop"]["effectiveAt"])
+        log.info("[u11] The buyer's stop landed at %s, its answer lost; case %s filed",
+                 deal_state.stop_landed_at, case.case_ref)
+
+
+class Unreachable12_StopAnsweredOnce:
+    def test_u12_the_third_run_recovers_the_lost_answer_with_no_second_stop(
+        self, purchase_cli, payments_config, lane_double_rules: LaneDoubleRules,
+        deal_driver: RecurringPurchaseDriver, deal_state: RateDisputeState,
+    ):
+        """With the rule removed, the buyer runs the same command a third time
+        and holds its stop accepted; payments holds the one stop, the payer's,
+        at the instant the second run landed it. A stopped part answers any
+        later stop with the stop it holds, so this shows the lost answer
+        recovered with no second stop, not the request identity of the resend:
+        the buyer kit resubmits the same journaled stop command on either end
+        path, which its library integration shows on the normal stop's
+        (``test_end_recovery.py``)."""
+        require_state(deal_state, "case_ref", "stop_landed_at", "payer_account",
+                      "settlement_id")
+        lane_double_rules.delete("payments", LOST_PAYER_STOP_ANSWER_RULE)
+        progress = surrender_by_the_buyers_end(purchase_cli, deal_driver, deal_state)
+        assert (progress.payment.status, progress.delivery.status, progress.case.status) == (
+            "accepted", "accepted", "accepted"), progress
+        snapshot = transaction_snapshot(payments_config, deal_state.payer_account,
+                                        deal_state.settlement_id)
+        stops = [entry for entry in snapshot["events"] if entry["event"]["kind"] == "stop"]
+        assert [entry.get("account") for entry in stops] == [str(deal_state.payer_account)], stops
+        assert int(snapshot["parts"][0]["stop"]["effectiveAt"]) == deal_state.stop_landed_at, (
+            snapshot["parts"][0])
+        deal_state.buyer_end = progress.model_dump(mode="json")
+        log.info("[u12] The buyer's stop answered once, at %s", deal_state.stop_landed_at)
+
+
+class Unreachable13_SurrenderRuled:
+    def test_u13_the_ruling_reverses_what_the_payer_was_charged_past_the_surrender(
+        self, payments_config, mediation_target, lane_double_rules: LaneDoubleRules,
+        deal_state: RateDisputeState,
+    ):
+        """The ruling resumes. Its stop, at the surrender, is answered with the
+        payer's stop the part already holds, so payments records none of the
+        authority's; the period that stop charged beyond the surrender's is
+        reversed to the payer; the extension is lifted and the case closed.
+        The authority's record and the payments snapshot are asserted through
+        ``assert_payer_surrender_ruled``. No servicing step ran while the
+        ruling waited."""
+        require_state(deal_state, "buyer_end", "case_ref", "delivery_end_at", "stop_landed_at",
+                      "negotiation_id", "agreement")
+        view = lane_double_rules.resume(SURRENDER_RULE)
+        assert view.waiting == 0, view
+        assert _the_case(lane_double_rules, deal_state.settlement_id).state == "closed"
+        record, snapshot = _producer_output(payments_config, mediation_target, deal_state)
+        assert_payer_surrender_ruled(
+            record, snapshot, case_ref=deal_state.case_ref, payer=str(deal_state.payer_account),
+            seller=deal_state.agreement["seller"], claimed_end=deal_state.delivery_end_at,
+            authority=mediation_target.account,
+            period_price=PERIOD_GROSS, period_seconds=PERIOD_SECONDS,
+        )
+        deal_state._ruling_applied = True
+        log.info("[u13] Case %s ruled: reversed %s of what the payer's stop at %s charged",
+                 deal_state.case_ref, snapshot["parts"][0]["reversed"], deal_state.stop_landed_at)
+
+
+class Unreachable14_StorefrontRecordsTheEnd:
+    def test_u14_the_storefront_keeps_the_surrenders_end_and_carries_it_out(
+        self, provisioning_client, storefront_admin_client, deal_driver: RecurringPurchaseDriver,
+        deal_state: RateDisputeState,
+    ):
+        """One servicing step reads the ruling: the deal's end stays the
+        buyer's surrender, at the instant the ruling's delivery end names, the
+        part's final stop the payer's, and nothing is filed. The step carries
+        out the end at the site, which one convergence advance dispatches
+        (``begin_teardown``)."""
+        require_state(deal_state, "_ruling_applied", "delivery_end_at", "negotiation_id",
+                      "deal_lease", "reserved_resource_id")
+        assert_lease_watchdog_held(provisioning_client)
+        advance_storefront(storefront_admin_client, deal_driver.servicing_loop)
+        read = deal_driver.lifecycle_read(deal_state.negotiation_id)
+        end = read.delivery.recorded_end
+        assert end is not None and (end.cause, end.ended_at) == (
+            "buyer_surrender", deal_state.delivery_end_at), read.delivery
+        (part,) = read.authority.parts
+        assert part.final_stop is not None and part.final_stop.cause == "payer", part
+        assert read.filings == [], read.filings
+        deal_state.teardown_fulfillment_id = begin_teardown(
+            provisioning_client, storefront_admin_client, deal_driver, deal_state)
+        deal_state._deal_ended = True
+        log.info("[u14] Agreement %s's end recorded %s at %s; fulfillment %s tearing down",
+                 deal_state.negotiation_id, end.cause, end.ended_at,
+                 deal_state.teardown_fulfillment_id)
