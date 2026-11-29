@@ -2534,6 +2534,39 @@ Notes (section 7):
     transaction, none held near the lease); none was run here.
 - Nothing of section 7 was implemented by this session, and no task is checked. This
   commit holds only these notes.
+- **Stopped at 7.1 a third time (2026-11-29), as replanned against D30–D40; a question
+  for the owner.** 7.1 lists every route the provisioning service serves (its assembled
+  route table and its application's routes under the mock profile and injected time),
+  every hosted-site route, and every API-credits route, and compares each with D6's
+  table. Two routes are not in it:
+  - `POST /api/v1/fulfillment/validate`, `provisioning_fulfillment_validate`
+    (`compute_provisioning_contracts/routes.py`; served by `FulfillmentController.validate`,
+    called by `compute_provisioning_client`). It is a dry run:
+    `FulfillmentOrchestrator.validate_fulfillment` (`kit/fulfillment/…/fulfillment.py`)
+    reads in a read transaction with `acquire=False` and writes nothing. By D6's
+    criterion it is `RERUN`, beside `provisioning_pools_validate`; its operation has a
+    target, the reservation in its body.
+  - The API-credits service's `GET /api/v1/system/version`, served unsigned today beside
+    `/api/v1/system/health` (`apicredits_service/main.py`, `_UNSIGNED_PATHS`, "so an
+    orchestrator can probe this service without holding a marketplace credential"). D3's
+    inventory admits an unauthenticated mark for health, the OpenAPI document and an
+    unsigned time route only, and D6's table names no version route, so the core would
+    refuse to start over it. Either it keeps its unauthenticated mark, as a probe beside
+    health (recommended: no caller signs it, and nothing it answers is secret), or it
+    becomes a signed `RERUN` read (`credits_system_version`) with a contract.
+  - Read as covered, not stopped on: the `/test/bare-metal` copies of the mock
+    `evaluate-job` and rule-list reads, whose originals the table makes `RERUN`; its
+    `RECORDED` row names the copies of the rule writes only.
+- Found while checking, outside the plan, for this section to fix: FastAPI 0.139, which
+  the provisioning service's lock resolves, includes a router lazily as one
+  `_IncludedRouter` route with no path, so `kit/authenticated-requests`' inventory and
+  wrapper, which read `app.routes` one level deep, would see none of the service's
+  routes (`/health` included) and refuse every one. `fastapi.routing.iter_route_contexts`
+  flattens them, each with its path, methods, `matches` and `dependant`; the registry
+  (0.123) and the site kit's and API-credits' locks (0.136) do not include lazily.
+- The owner's answer (2026-11-29): the change returns to design to settle these two
+  routes. Nothing of section 7 was implemented by this session, and no task is checked.
+  This commit holds only these notes.
 
 ## 8. The site kit and the API-credits service on the admission core
 
