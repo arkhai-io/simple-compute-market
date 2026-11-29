@@ -4618,17 +4618,43 @@ Confirms the atomic cutover across the lanes (D9) and that every authority's rou
 inventory is complete. Touches no production code unless a lane exposes a defect, which
 its fix and test land here.
 
-- [ ] 16.1 Run `make test` and `make check-packaging` on the whole tree: every
+- [x] 16.1 Run `make test` and `make check-packaging` on the whole tree: every
       authority's application-startup tests construct its admission core over its whole
       route table, so an incomplete route inventory fails them (D3). Verify by the
       commands' results, recorded in this task's note.
-- [ ] 16.2 Confirm the 0.4.0 upgrade path once more. A storefront, provisioning and
+
+      *Done:* `change-workflow run pre-commit` on this section's tree, which holds every
+      section through 16 (local evidence attempt `20261129T192222.110439Z`, its notes then
+      worded as here but for 16.2's level): `make validate-local` ran `check-packaging`,
+      passed, then `make test`, passed — `make test-core`, `make test-kits`, `make test-domains`, `make
+      test-e2e-unit`, the provisioning, registry, tools and release-tooling suites. Every
+      authority's startup and composition tests passed over its whole route table: the
+      registry's, provisioning's and the API-credits service's (sections 6 and 7), each
+      storefront's route-declaration test and `kit/storefront`'s composition test refusing
+      an undeclared route (9.3–9.6), and the lifecycle router's (9.7). Section 15's commit
+      passed the same checks on its tree, the same production code as this one.
+- [x] 16.2 Confirm the 0.4.0 upgrade path once more. A storefront, provisioning and
       registry database from the `marketplace-v0.4.0` floor fixtures migrate, the replay
       tables gone and the SQLite files compacted. The registry's version 2 publication
       evidence is carried under `publication` and still verifies, and the storefronts'
       lifecycle transport rows are gone. Verify by the migration-chain tests named in
       6.4, 7.10 and 9.22 run together.
-- [ ] 16.3 Verify the section: the full local suites through the pre-commit functional
+
+      *Done:* the migration-chain tests run together, library integration against real
+      SQLite but for the registry file's one case starting its application on an unmigrated
+      database: the registry's `test_migrations.py` 23 passed, provisioning's
+      `test_migration_chain.py` 13, the VM storefront's 17, the bare-metal storefront's 13,
+      the API-credits storefront's 6 — the floor fixtures adopted, the 0.4.0 replay tables
+      dropped and each file compacted, the storefronts' lifecycle transport rows gone with
+      every other operation row and evidence item kept. The registry's carried version 2
+      publication had a placeholder proof, so it showed the evidence carried under
+      `publication` but not that it still verifies: it is now a real version 2 publication
+      (`build_v2_request`), and after the migration it verifies as the seller's through
+      `verify_request_evidence`. On the buyer's side, a version 2 publication served under
+      `publication` verifies through the VM buyer's check
+      (`test_pricing_record.py::test_a_version_2_publication_the_registry_carried_under_publication_verifies`,
+      unit; the VM buyer's pricing tests 25 passed).
+- [x] 16.3 Verify the section: the full local suites through the pre-commit functional
       checks.
       End-to-end: every lane's scenarios — `e2e_deal`, `e2e_buy`, `e2e_deal_buyer_cli`,
       `e2e_credits_deal`, `e2e_credits_payment_deal`, `e2e_bare_metal_deal`,
@@ -4637,6 +4663,21 @@ its fix and test land here.
       `e2e_bare_metal_introduction`, `e2e_compute_dynamic_listings`, `registry`,
       `storefront`, `provisioning`, `provisioning_security`, `multi_registry` — the
       first commit on which they are evidence for the change.
+
+      *Done:* the pre-commit functional checks passed on this section's tree (16.1), and the
+      repository's checks after them.
+      End-to-end: confirmed as planned — every lane's scenarios listed above; this section's
+      commit is the first on which they are evidence for the change. No evidence is owed by
+      validation: nothing here needs a push to produce.
+
+Notes (section 16):
+
+- **Implemented (2026-11-29), with section 15, closing round 4.** No production code
+  changed: the lanes are not run by an implementation session, so no lane exposed a
+  defect here. The two test edits strengthen 16.2's proof (the registry's carried version
+  2 publication verifying, and the VM buyer reading one under `publication`).
+- What comes next is the round's validation, which runs the lanes and so is the first
+  end-to-end evidence for the whole cutover, and its implementation review.
 
 ## 17. Closeout
 

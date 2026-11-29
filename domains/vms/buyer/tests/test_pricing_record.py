@@ -106,6 +106,14 @@ def test_a_version_2_publication_retained_under_its_old_key_verifies():
     assert verified_pricing_publication(record)["listing_id"] == record["listing_id"]
 
 
+def test_a_version_2_publication_the_registry_carried_under_publication_verifies():
+    """A registry migrated from 0.4.0 serves a listing published then with its
+    version 2 publication under ``publication``."""
+    record = _signed_record(version=2)
+    record["publication"] = record.pop("publisher_publication")
+    assert verified_pricing_publication(record)["listing_id"] == record["listing_id"]
+
+
 @pytest.mark.parametrize("version", [3, 2])
 def test_a_record_that_kept_no_publication_proof_fails_closed(version):
     record = {key: value for key, value in _signed_record(version=version).items()

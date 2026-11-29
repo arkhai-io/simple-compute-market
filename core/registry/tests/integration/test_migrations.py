@@ -18,6 +18,7 @@ environment.
 
 from __future__ import annotations
 
+import base64
 import json
 import sqlite3
 import subprocess
@@ -27,6 +28,8 @@ from pathlib import Path
 
 import pytest
 from alembic import command
+from market_identity import Ed25519Signer, TrustedIdentitySet, verify_request_evidence
+from market_identity.fixtures.messages import build_v2_request
 from market_schema_migrations import (
     CheckState,
     MigrationRefused,
@@ -389,20 +392,16 @@ def test_the_console_script_entry_point_is_the_command() -> None:
     assert script.load() is migrate.main
 
 
+# A deterministic development key, never used on a public network: the seller
+# whose version 2 publication a 0.4.0 registry kept.
+_V2_SELLER = Ed25519Signer(bytes([41]) * 32)
+_V2_BODY = b'{"listing_id":"listing-1"}'
 _V2_PUBLICATION = {
-    "body_base64": "eyJsaXN0aW5nX2lkIjoibGlzdGluZy0xIn0=",
-    "request": {
-        "protocol": "arkhai.market-request-signature.v2",
-        "role": "seller",
-        "principal": {"scheme": "ed25519", "identifier": "a" * 43},
-        "method": "POST",
-        "operation": "listing.publish",
-        "resource": "listings",
-        "request_id": "v2-request",
-        "timestamp": 1_790_000_000,
-        "body_hash": "b" * 64,
-        "proof": {"scheme": "ed25519", "value": "c" * 86},
-    },
+    "body_base64": base64.b64encode(_V2_BODY).decode(),
+    "request": build_v2_request(
+        signer=_V2_SELLER, body=json.loads(_V2_BODY), role="seller", method="POST",
+        operation="listing.publish", resource="listings", request_id="v2-request", timestamp=1_790_000_000,
+    ).model_dump(mode="json"),
 }
 
 
@@ -463,6 +462,14 @@ def test_the_0_4_0_replay_table_is_dropped_its_evidence_renamed_and_the_file_com
         connection.close()
     assert json.loads(publication) == _V2_PUBLICATION
     assert json.loads(updates) == {"status": _V2_PUBLICATION}
+    # The carried publication still verifies as the seller's, through the evidence
+    # verifier a buyer reads it with.
+    carried = json.loads(publication)
+    assert verify_request_evidence(
+        carried["request"], body=base64.b64decode(carried["body_base64"]),
+        trusted=TrustedIdentitySet(identities=(_V2_SELLER.identity,)),
+        expected_role="seller", expected_operation="listing.publish",
+    ).verified
     fresh = tmp_path / "fresh.db"
     migrate_database(_url(fresh))
     assert _snapshot(database) == _snapshot(fresh)
