@@ -156,6 +156,11 @@
       "dist": "arkhai-kit-capacity-publication"
     },
     {
+      "key": "kit-introduction-custody",
+      "path": "kit/introduction-custody",
+      "dist": "arkhai-kit-introduction-custody"
+    },
+    {
       "key": "kit-contact-exchange",
       "path": "kit/contact-exchange",
       "dist": "arkhai-kit-contact-exchange"

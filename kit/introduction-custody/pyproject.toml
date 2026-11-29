@@ -1,0 +1,45 @@
+[project]
+name = "arkhai-kit-introduction-custody"
+version = "0.1.0"
+description = "Introduction custody: the encrypted, one-way-redacted contacts of every introduction a host makes"
+requires-python = ">=3.12,<3.14"
+license = "MIT"
+dependencies = [
+  "arkhai-injected-time>=0.1.0",
+  "arkhai-keyset-aead>=0.1.0",
+  "sqlalchemy>=2.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/market_introduction_custody"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "tests"]
+testpaths = ["tests/unit", "tests/integration"]
+asyncio_mode = "auto"
+
+[dependency-groups]
+dev = [
+  "pytest>=8.3.4,<9.0.0",
+  "pytest-asyncio>=0.23",
+  # Tests build and rotate keysets with Tink's own keyset builder, as an
+  # operator does with Tinkey; the package itself reaches Tink only through
+  # arkhai-keyset-aead.
+  "tink>=1.16.1",
+]
+
+# The package allowlist: every distribution this package may declare or import
+# beyond the standard library, because its lightness is part of its contract.
+# make check-architecture holds it; see docs/guidance/repository/package-layers.md, "Kind".
+[tool.arkhai.architecture]
+allowed-dependencies = ["arkhai-injected-time", "arkhai-keyset-aead", "sqlalchemy"]
+
+# The time and keyed-encryption components' import names differ from their
+# distributions'.
+[tool.arkhai.architecture.import-roots]
+injected_time = "arkhai-injected-time"
+keyset_aead = "arkhai-keyset-aead"
