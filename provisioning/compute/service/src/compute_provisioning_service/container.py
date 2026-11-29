@@ -443,7 +443,8 @@ def _make_lease_lifecycle(
     jobs,
 ):
     """The lease lifecycle, delivering what its transitions record for the
-    storefront through the event delivery worker before each command returns."""
+    storefront through the event delivery worker before each command returns,
+    unless the worker is paused, when the worker's next cycle delivers it."""
     return LeaseLifecycleService(
         cfg,
         site_authority,

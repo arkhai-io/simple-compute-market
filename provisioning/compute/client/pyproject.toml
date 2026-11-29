@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-compute-provisioning-client"
-version = "0.13.0"
+version = "0.14.0"
 license = "MIT"
 description = "Typed async and sync clients for the compute provisioning family's routes."
 requires-python = ">=3.12"
@@ -8,7 +8,7 @@ requires-python = ">=3.12"
 # provisioning service installs none of its service code.
 dependencies = [
     # The job view carrying its structured failure.
-    "arkhai-compute-provisioning-contracts>=0.18.0",
+    "arkhai-compute-provisioning-contracts>=0.19.0",
     # VersionedEnvelope, which fulfillment results arrive in.
     "arkhai-core>=0.4.0",
     # The process time source every request timestamp and response freshness

@@ -280,7 +280,7 @@ the service's composition (`container.py`, `app_runtime.py`) and system routes
 (`controllers/system_controller.py`), `provisioning/compute/contracts` (`routes.py`,
 `system.py`) and `provisioning/compute/client`.
 
-- [ ] 3.1 Make the lease lifecycle's inline delivery (`_deliver_events`, through the
+- [x] 3.1 Make the lease lifecycle's inline delivery (`_deliver_events`, through the
   composed `EventDeliveryWorker.deliver`) send nothing while event delivery is paused,
   leaving the recorded events for `POST /api/v1/system/event-delivery/run-cycle`; a pause
   holds the inline sends that start after it is acknowledged, an inline delivery already
@@ -291,7 +291,29 @@ the service's composition (`container.py`, `app_runtime.py`) and system routes
   nothing to a stub storefront peer, and one `run-cycle` delivers each with its original
   identity and instant; a stepped lease-watchdog cycle the same; unpaused, a terminate's
   report is delivered before it returns (the delta's first three scenarios).
-- [ ] 3.2 Give the capacity-reservation watchdog a gate its timer holds at while paused,
+  Done: the hold is in `EventDeliveryWorker.deliver`, which the lease lifecycle's
+  `deliver_events` reaches through the composition: while paused it runs no consumer
+  and reports none, the pause read on the event loop before any hand-off to a thread, so
+  a `deliver` asked for after the pause answered is held and one already handed off
+  completes; `run_cycle` runs paused or not; the gate still counts timer cycles only.
+  `lease_lifecycle.py` and `container.py` change only in docstrings; `app_runtime.py`
+  is untouched, and `main.py`, which the plan did not list, passes the new watchdog
+  accessor to the system routes (3.2). Application integration, through the typed
+  clients against the composed service with the storefront peer double at its client's
+  transport, new module
+  `provisioning/compute/service/tests/integration/test_paused_site_sends.py`: with event
+  delivery paused, a terminate, a retry-release and a force-release each record and send
+  nothing, then one `run-cycle` sends what they recorded — the terminate's report byte
+  for byte as kept, at its original instant after time moved on, and its callback; the
+  force-release's report, checked for its cause, and its callback; the retry's callback
+  (a `release_failed` transition sends a lease-end report too, before the pause, so the
+  retry case reads only what reaches the peer after it). A `check-leases` cycle stepped
+  with event delivery and the lease watchdog paused records the release and sends
+  nothing; the cycle then sends the report, its `effective_at` the lease's end, and the
+  callback. Unpaused, a terminate's report and callback have reached the peer when it
+  returns. `change-workflow run test-before` at `acede8734`: the four paused cases fail;
+  the unpaused case passes there, as it pins unchanged behaviour.
+- [x] 3.2 Give the capacity-reservation watchdog a gate its timer holds at while paused,
   and pause, resume and one-cycle routes beside the lease watchdog's, each a route
   contract in `provisioning/compute/contracts` bound by a typed method of
   `provisioning/compute/client`, answering `paused` and `at_gate` as
@@ -299,13 +321,54 @@ the service's composition (`container.py`, `app_runtime.py`) and system routes
   client: paused and at its gate, the watchdog records no expiry of a hold past its
   time, and one stepped cycle expires it and records its event (the delta's scenario
   "The capacity-reservation watchdog is held").
-- [ ] 3.3 Verify the section: the provisioning service's, contracts' and client's unit and
+  Done: `CapacityReservationWatchdog` gains `pause`, `resume`, `is_paused`, `is_at_gate`
+  and `run_cycle` (its production cycle, `expire_due_holds`); its timer waits out its
+  interval through an event a pause sets, as the event delivery worker's does, and holds
+  at a gate read again after each wake. Routes
+  `POST /api/v1/system/capacity-reservation-watchdog/{run-cycle,pause,resume}`, each
+  answering `WorkerPauseResponse` (the cycle too: `expire_due_holds` reports nothing, so
+  `contracts/system.py` is unchanged), their contracts in `PROVISIONING_ROUTE_CONTRACTS`
+  among the administrator's operations, and `run_capacity_reservation_watchdog_cycle`,
+  `pause_capacity_reservation_watchdog` and `resume_capacity_reservation_watchdog` on
+  both the async and sync family clients. Application integration, same module,
+  `test_the_capacity_reservation_watchdog_is_held`, on the harness's composed watchdog,
+  which runs no timer task: paused and at its gate, with time past a hold's expiry and
+  no cycle stepped, the hold stays `reserved` with no `site.lease_ended` event; one
+  stepped cycle answers held, and before the resume the hold is lapsed
+  (`hold_expired`) with its `site.lease_ended` event recorded. test-before: fails (the
+  routes answer 404). Unit, new `service/tests/unit/services/test_capacity_reservation_watchdog_gate.py`,
+  the timer loop with its cycle held on an event as the convergence gate's unit tests
+  run it: a paused timer runs no cycle until resumed, a cycle in flight keeps a paused
+  watchdog off its gate, a pause straight after a resume holds the cycle it woke, and
+  an explicit cycle never counts; test-before fails there on the missing `pause`.
+  Unit, `test_system_controller.py`: the three routes answer 503 with no watchdog
+  composed. Versions: `arkhai-compute-provisioning-contracts` 0.19.0; client 0.14.0 and
+  service 0.30.0, each requiring contracts `>=0.19.0`, the service the client
+  `>=0.14.0`; `arkhai-compute-provisioning` 0.31.1 for its docstring.
+- [x] 3.3 Verify the section: the provisioning service's, contracts' and client's unit and
   integration suites and `change-workflow run pre-commit converge-ongoing-compute-leases`
   passing. End-to-end: every compute-lane marker meets the site's sends; section 4 holds
   them and steps event delivery, after which `e2e_deal`, `e2e_bare_metal_mock_deal`,
   `e2e_bare_metal_payment_deal`, `e2e_vm_recurring_purchase`,
   `e2e_bare_metal_recurring_purchase`, `e2e_vm_rate_servicing` and
   `e2e_bare_metal_rate_servicing` exercise them.
+  Done: `provisioning/compute/service` unit passed (682) and integration (621),
+  `provisioning/compute/contracts` (180), `provisioning/compute/client` (88) and
+  `provisioning/compute` (624), and `change-workflow run pre-commit`, whose one failure
+  is the expected citation of section 7's attachment. No end-to-end run in this
+  section: until section 4 holds event delivery in the lanes, every compute-lane marker
+  runs the unpaused path, and the markers named above take the held one once it does.
+
+  Handoff:
+  - A `release_failed` transition records a lease-end report as well as its
+    `provisioning.lease_release_failed` event, so a lane stage that fails a release
+    with event delivery held has a report waiting for its next event-delivery step.
+  - The client and the contracts change together: `make dist-compute-provisioning-client
+    dist-compute-provisioning-service`, then `make lock`, rebuilds what the service and
+    e2e suites install; the e2e project's bound on the client is section 4's to raise.
+  - The harness composes the capacity-reservation watchdog but runs no timer task, so
+    any timer behaviour is proven at unit level, the cycle replaced as the convergence
+    watchdog's gate tests replace it.
 
 ## 4. The lanes hold the site's sends
 
