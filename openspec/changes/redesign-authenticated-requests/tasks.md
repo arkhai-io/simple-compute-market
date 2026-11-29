@@ -3082,6 +3082,78 @@ is signed by the Agreement's seller"). Touches:
       End-to-end: `e2e_vm_payment_deal`, `e2e_vm_dispute_ruled_end` — evidence once
       section 16 lands.
 
+Notes (section 9):
+
+- **Stopped before 9.1 (2026-11-29); the change returns to planning.** Section 9 cannot
+  pass a functional commit's checks alone, which round 4 asks of it as a session of its
+  own (`[[7], [9], [10–14], [15, 16]]`):
+  - The lifecycle administrator routes (`lifecycle_list`, `lifecycle_submit`,
+    `lifecycle_seller_read`) are called through `SellerLifecycleClient` and
+    `SyncSellerLifecycleClient`
+    (`kit/deal-lifecycle-client/src/market_deal_lifecycle_client/seller.py`), which sign
+    nothing themselves: they send through the storefront client's
+    `authenticated_request` (`core/storefront-client/src/storefront_client/client.py`,
+    the async method at line 580 and the sync one at 1870), which signs version 2
+    (`auth.py`, `sign_request`) until 10.3 moves it. Once 9.2 puts those routes behind
+    the core, which admits version 3 alone (D9), every caller is refused:
+    - the seller's commands, the VM storefront's `deals` group
+      (`domains/vms/storefront/src/market_storefront/groups/deals.py`) and bare metal's
+      (`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/deals_cli.py`);
+    - the integration suites `domains/vms/storefront/tests/integration/`
+      `test_lifecycle_cycle.py`, `test_spot_notice.py` and `test_degraded_startup.py`,
+      and `domains/bare_metal/storefront/tests/integration/` `test_lifecycle_dispatch.py`,
+      `test_spot_notice.py` and `test_unserviceable_startup.py`;
+    - `kit/deal-servicing/examples/preempt_first_use.py`, which
+      `kit/deal-servicing/tests/integration/test_preempt_first_use.py` runs.
+
+    9.4 moves "the deal-lifecycle client" and its end receipt, which is
+    `LifecycleClient`, the buyer's; no task names the seller client or these callers.
+    No order of the tasks lets section 9 commit alone: either the seller lifecycle client
+    signs version 3 itself, or the storefront client moves first, and moving it (10.3)
+    breaks every storefront route still served under version 2 until 11–13.
+  - The dependency form needs the core's application wrapper. `RouteAdmission` raises
+    when the wrapper has not left the request's body in its state
+    (`kit/authenticated-requests/src/market_authenticated_requests/dependency.py`), and
+    only the wrapper finishes, records and signs what a route admitted
+    (`application.py`, `_dependency_form`). 9.2 says the core's application-level
+    fallback, which is that wrapper, is installed over a storefront only once 11 and 12
+    extend the core to every route, and does not say how the lifecycle routes are
+    wrapped until then:
+    - `install` refuses a storefront, its inventory naming every undeclared route;
+    - the wrapper built directly over the whole storefront holds every response until
+      it is whole (`tools/request-replay/src/request_replay/asgi.py`, `capture`), so the
+      VM storefront's stage-event stream
+      (`domains/vms/storefront/src/market_storefront/controllers/system_controller.py`,
+      its `StreamingResponse`) would never be sent.
+
+    A wrapper scoped to the requests the application routes to a route admitting through
+    the core, passing every other request to the application untouched, would serve; it
+    is an addition to `kit/authenticated-requests` no task names. Section 11 meets the
+    stream again when the wrapper covers every VM storefront route.
+  - Read as covered, not stopped on: lifecycle trust is per Agreement (a buyer route
+    admits only the Agreement's buyer), while the core's trust is per role
+    (`AdmissionCore(trust=...)`, called with the role). The buyer role's trust admits
+    every verified principal and the route checks the Agreement's buyer, as the core's
+    `Trust` admits. A wrong buyer is then refused by the route after admission, its
+    request ID reserved, rather than by the core's 403 before it; planning may confirm.
+- Recommendation for planning:
+  - (a) Section 9 moves the seller lifecycle client to sign version 3 itself:
+    `SellerLifecycleClient` and its sync twin take a base URL, the administrator's signer,
+    the storefront's expected principals as audience and a transport, as `LifecycleClient`
+    does, building each request from the lifecycle route contract; 9.4 names it and the
+    callers above, and 10.3 leaves it. Or (b) section 9 joins the session of sections
+    10–14 after 10, so the storefront client moves first, which planning would size,
+    since 10 alone moves the storefront client while 11–13's routes stay version 2.
+    Recommended (a): round 4's sessions stay as they are, and a capability's typed
+    client signing from its own route contract is the repository's pattern
+    (`docs/guidance/engineering/implementation.md`, "Route contracts and their HTTP
+    binding").
+  - Either way, 9.2 names how the lifecycle routes are wrapped before 11 and 12: the
+    scoped wrapper above, in `kit/authenticated-requests` with its unit test, or another
+    form planning chooses.
+- Nothing of section 9 was implemented by this session, and no task is checked. This
+  commit holds only these notes.
+
 ## 10. The core storefront and its client on the admission core
 
 Moves core's storefront authentication and the storefront client onto the core, drops
