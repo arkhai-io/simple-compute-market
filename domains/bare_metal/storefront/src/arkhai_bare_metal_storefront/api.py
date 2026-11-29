@@ -67,9 +67,11 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from market_contact_exchange import (
     DELETE_INTRODUCTION_PAYLOADS_OPERATION,
+    INTRODUCTION_END_ROUTE,
     INTRODUCTION_PAYLOADS_ROUTE,
     INTRODUCTION_ROUTE,
     AuthorizedIntroductionRequest,
+    IntroductionEnd,
     IntroductionRouteError,
     IntroductionStart,
 )
@@ -412,11 +414,7 @@ async def _authorize_introduction_request(
         operation=operation,
         resource=resource,
     )
-    return AuthorizedIntroductionRequest(
-        principal=authenticated.principal,
-        exact_retry=bool(authenticated.exact_retry),
-        recorded_outcome=authenticated.recorded_outcome,
-    )
+    return AuthorizedIntroductionRequest(principal=authenticated.principal)
 
 
 def _introduction_service(request: Request) -> Any:
@@ -450,6 +448,19 @@ async def read_introduction(
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
+@router.post(INTRODUCTION_END_ROUTE)
+async def end_introduction(
+    obligation_ref: str,
+    body: IntroductionEnd,
+    request: Request,
+) -> Mapping[str, Any]:
+    """End one introduction's contact access for both parties, as either party."""
+    try:
+        return await _introduction_service(request).end(request, obligation_ref, body)
+    except IntroductionRouteError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
 @router.delete(INTRODUCTION_PAYLOADS_ROUTE)
 async def delete_introduction_payloads(
     obligation_ref: str,
@@ -467,10 +478,10 @@ async def delete_introduction_payloads(
         operation=DELETE_INTRODUCTION_PAYLOADS_OPERATION,
         resource=obligation_ref,
     )
-    retention = runtime.introduction_retention()
-    if retention is None:
+    deleted = await runtime.delete_introduction(obligation_ref)
+    if deleted is None:
         raise HTTPException(status_code=404, detail="contact exchange is disabled")
-    return await retention.delete_one(obligation_ref)
+    return deleted
 
 
 def _listing_response(

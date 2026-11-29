@@ -5,11 +5,12 @@ site's operator declares one pool with two whole hosts, and a storefront pool
 override offers that pool by introduction alone. A buyer discovers each
 listing, negotiates it, and reveals the introduction through the production
 buyer's own transport, reading the retention window on the storefront's
-public readiness before committing a contact and again in the reveal. The
-scenario ends with an operator deleting the first introduction's payloads. The
-held retention sweep is defined by its window passing, which no stage waits
-for: the storefronts' integration tests prove it, back-dating a reveal and
-stepping the held sweep
+public readiness before committing a contact and again in the reveal. An
+operator then deletes the first introduction's payloads, and the scenario ends
+with the buyer ending the second: the storefront deletes both parties' contacts
+and a further read answers the deleted outcome. The held retention sweep is
+defined by its window passing, which no stage waits for: the storefronts'
+integration tests prove it, back-dating a reveal and stepping the held sweep
 (`domains/bare_metal/storefront/tests/test_http_introductions.py`).
 
 Two hosts rather than one listing taken twice: each whole host is one exclusive
@@ -27,7 +28,11 @@ from typing import Any
 
 import injected_time
 import pytest
-from core_buyer.introductions import IntroductionPayloadsDeleted, IntroductionTransport
+from core_buyer.introductions import (
+    INTRODUCTION_PAYLOADS_DELETED,
+    IntroductionPayloadsDeleted,
+    IntroductionTransport,
+)
 from market_contact_exchange import SyncIntroductionAdminClient
 from market_identity import Identity, TrustedIdentitySet, create_signer
 from market_pool_overrides import SyncPoolOverrideClient
@@ -313,3 +318,30 @@ class TestStage03_OperatorDeletion:
                 contact_payload=dict(BUYER_CONTACT),
             )
         state.operator_deleted = True
+
+
+class TestStage04_BuyerEnd:
+    def test_04_the_buyer_ends_the_other_introduction_for_both_parties(
+        self,
+        introductions: IntroductionTransport,
+        state: IntroductionState,
+    ):
+        """The buyer ends contact access to the introduction the operator left
+        revealed: the storefront deletes both parties' contacts, a further read
+        answers the deleted outcome, and ending again converges on the same
+        deletion."""
+        require_state(state, "operator_deleted")
+        negotiation_id, obligation_ref = state.negotiations[1], state.obligation_refs[1]
+        # Deleting the first introduction left this one revealed.
+        assert introductions.read(obligation_ref=obligation_ref)["revealed"] is True
+
+        ended = introductions.end(negotiation_id=negotiation_id, obligation_ref=obligation_ref)
+
+        assert ended["code"] == INTRODUCTION_PAYLOADS_DELETED, ended
+        assert ended["payloads_deleted_at"], ended
+        with pytest.raises(IntroductionPayloadsDeleted) as on_read:
+            introductions.read(obligation_ref=obligation_ref)
+        assert on_read.value.obligation_ref == obligation_ref
+        assert on_read.value.payloads_deleted_at == ended["payloads_deleted_at"]
+        again = introductions.end(negotiation_id=negotiation_id, obligation_ref=obligation_ref)
+        assert again["payloads_deleted_at"] == ended["payloads_deleted_at"], again

@@ -12,7 +12,6 @@ from typing import Any
 
 import pytest
 from market_contact_exchange import (
-    AuthorizedIntroductionRequest,
     ContactExchangeComposition,
     ContactSettlementConfig,
     CustodyIntroductionStore,
@@ -20,10 +19,8 @@ from market_contact_exchange import (
     IntroductionEnd,
     IntroductionPayloadsDeletedError,
     IntroductionRouteError,
-    SQLiteIntroductionStore,
     SQLiteSellerDispatchClaims,
 )
-from market_identity import Identity
 from market_introduction_custody import RetentionPolicy, retention_disclosure
 from sqlalchemy import Engine
 
@@ -158,7 +155,7 @@ async def test_ending_an_introduction_never_started_is_refused_and_a_later_start
     assert revealed["revealed"] is True
 
 
-async def test_an_exact_retry_of_a_failed_start_completes_it_with_one_dispatch(
+async def test_a_repeat_of_a_failed_start_completes_it_with_one_dispatch(
     custody_store: CustodyIntroductionStore, claims: SQLiteSellerDispatchClaims
 ) -> None:
     delivered: list[tuple[Mapping[str, Any], IntroductionAgreement]] = []
@@ -179,23 +176,10 @@ async def test_an_exact_retry_of_a_failed_start_completes_it_with_one_dispatch(
         await service.start(BUYER, start_request(ref))
     assert failed.value.status_code == 503
 
-    async def exact_retry(
-        request_context: Identity,
-        operation: str,
-        resource_id: str,
-        allowed: tuple[Identity, ...],
-        body: Mapping[str, Any] | None,
-    ) -> AuthorizedIntroductionRequest:
-        return AuthorizedIntroductionRequest(
-            principal=request_context,
-            exact_retry=True,
-            recorded_outcome=(failed.value.status_code, failed.value.detail),
-        )
-
-    retried = composition.reveal_service(exact_retry)
-    assert retried is not None
-    revealed = await retried.start(BUYER, start_request(ref))
-    await retried.start(BUYER, start_request(ref))
+    # An exact retry reaches the service as a repeated start: the storefront
+    # records no outcome to answer it with.
+    revealed = await service.start(BUYER, start_request(ref))
+    await service.start(BUYER, start_request(ref))
 
     assert revealed["counterparty_contact"] == {"email": "ops@west.example"}
     assert len(delivered) == 1
@@ -246,8 +230,8 @@ def test_retention_is_custody_s_sweep_and_disclosure(
     assert composition.disclosures() == {
         "introduction_retention": retention_disclosure(RetentionPolicy(window_seconds=3600))
     }
-    # The SQLite table's retention service has nothing to hold.
-    assert composition.retention() is None
+    rekey = composition.rekey()
+    assert rekey is not None
 
 
 def test_a_disabled_mechanism_offers_nothing(
@@ -265,26 +249,43 @@ def test_a_disabled_mechanism_offers_nothing(
     )
     assert composition.reveal_service(authorize) is None
     assert composition.retention_sweep() is None
+    assert composition.rekey() is None
     assert composition.disclosures() == {}
 
 
-def test_introductions_are_held_in_exactly_one_place(
-    custody_store: CustodyIntroductionStore, claims: SQLiteSellerDispatchClaims, tmp_path
+def test_a_configured_mechanism_needs_custody(
+    claims: SQLiteSellerDispatchClaims,
 ) -> None:
-    table = SQLiteIntroductionStore(tmp_path / "table.db")
-    common: dict[str, Any] = {
-        "config": lambda: None,
-        "load_thread": None,
-        "load_obligation": None,
-        "load_origin": None,
-        "settlement_runtime": Runtime(),
-        "known_origins": (),
-    }
-    for holdings in (
-        {},
-        {"store": table, "custody": custody_store, "claims": claims},
-        {"custody": custody_store},
-        {"store": table, "claims": claims},
-    ):
-        with pytest.raises(TypeError, match="holds introductions"):
-            ContactExchangeComposition(**common, **holdings)
+    with pytest.raises(TypeError, match="need custody"):
+        ContactExchangeComposition(
+            config=contact_config,
+            custody=None,
+            claims=claims,
+            load_thread=None,  # type: ignore[arg-type]
+            load_obligation=None,  # type: ignore[arg-type]
+            load_origin=None,  # type: ignore[arg-type]
+            settlement_runtime=Runtime(),
+            known_origins=("dc-west", "dc-east"),
+        )
+
+
+async def test_a_storefront_composing_no_mechanism_holds_no_introductions(
+    claims: SQLiteSellerDispatchClaims,
+) -> None:
+    composition = ContactExchangeComposition(
+        config=lambda: None,
+        custody=None,
+        claims=claims,
+        load_thread=None,  # type: ignore[arg-type]
+        load_obligation=None,  # type: ignore[arg-type]
+        load_origin=None,  # type: ignore[arg-type]
+        settlement_runtime=Runtime(),
+        known_origins=(),
+    )
+    assert composition.custody is None
+    assert composition.reveal_service(authorize) is None
+    assert composition.retention_sweep() is None
+    assert composition.rekey() is None
+    assert await composition.delete_introduction("ab" * 32) is None
+    with pytest.raises(ValueError, match="holds no introductions"):
+        await composition.load_revealed("ab" * 32)

@@ -102,7 +102,7 @@ async def test_every_sink_failing_leaves_the_reveal_and_the_deal_intact(
     assert projection["counterparty_contact"] == _SELLER_CONTACT
     status = await runtime.settlement_runtime.get_status(negotiation_id)
     assert status.status == "complete"
-    record = await runtime.contact_exchange.store.load(obligation_ref)
+    record = await runtime.contact_exchange.custody.read(obligation_ref, agreement_ref="")
     assert record is not None
 
 
@@ -189,7 +189,8 @@ async def test_redelivery_of_a_deleted_introduction_contacts_no_sink(tmp_path) -
     option = await _insert_contact_listing(runtime)
     with serving(_app(runtime)) as base_url:
         _, obligation_ref, _ = await _accept_and_start(base_url, option)
-    deleted = await runtime.introduction_retention().delete_one(obligation_ref)
+    deleted = await runtime.delete_introduction(obligation_ref)
+    assert deleted is not None
 
     received: list = []
     with pytest.raises(IntroductionPayloadsDeletedError) as refused:

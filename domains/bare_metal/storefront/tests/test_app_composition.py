@@ -22,6 +22,7 @@ from core_storefront.identity_authority import (
 from market_identity import Ed25519Signer, Eip191Signer, TrustedIdentitySet
 from market_settlement_runtime import SettlementPublicationClause
 from settlement_compositions import alkahest_composition
+from custody_keysets import custody_store
 from arkhai_bare_metal_storefront.alkahest_lifecycle import BareMetalAlkahestLifecycle
 from arkhai_bare_metal_storefront.lifecycle_steps import register_bare_metal_loops
 from arkhai_bare_metal_storefront.settlement_stages import DeclinedServicing
@@ -198,6 +199,7 @@ def _direct_runtime(tmp_path, **overrides):
     migrate_storefront_database(tmp_path / "storefront.db")
     values = dict(
         db=SQLiteClient(str(tmp_path / "storefront.db"), domain=domain),
+        introduction_custody=custody_store(tmp_path / "storefront.db"),
         domain=domain,
         seller_principal=COMPOSITION_SIGNER.identity,
         admin_principals=TrustedIdentitySet(identities=(COMPOSITION_SIGNER.identity,)),

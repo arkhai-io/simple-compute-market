@@ -2,16 +2,14 @@
 
 Library integration: the adapter over a real SQLite database built as a
 storefront chain builds it, with the process time source injected. Each
-operation is held to what the kit's SQLite introduction table answers for the
-same introduction, so the reveal and its wire form are those of any introduction.
+operation answers contact exchange's own record of the introduction, so the
+reveal and its wire form read as they do for any introduction.
 """
 
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 
-import injected_time
 import pytest
 from injected_time import InjectedTime
 from market_contact_exchange import (
@@ -19,11 +17,11 @@ from market_contact_exchange import (
     IntroductionNotRevealedError,
     IntroductionPayloadsDeletedError,
     IntroductionRecord,
-    SQLiteIntroductionStore,
+    RestoreRedaction,
     SQLiteSellerDispatchClaims,
     introduction_projection,
+    redact_restored_introductions,
 )
-from market_contact_exchange.migrations import BASELINE
 from market_introduction_custody import IntroductionCustody, RevealedIntroduction
 from sqlalchemy import Engine
 
@@ -42,29 +40,15 @@ def _record(**overrides: object) -> IntroductionRecord:
     return IntroductionRecord.model_validate(values)
 
 
-@pytest.fixture
-def table(tmp_path: Path) -> SQLiteIntroductionStore:
-    """The kit's SQLite introduction table, which every projection is held to."""
-    path = tmp_path / "table.db"
-    conn = sqlite3.connect(path)
-    try:
-        BASELINE.apply(conn)
-        conn.commit()
-    finally:
-        conn.close()
-    return SQLiteIntroductionStore(path)
-
-
-async def test_a_reveal_and_its_read_project_as_the_introduction_table_does(
-    custody_store: CustodyIntroductionStore, table: SQLiteIntroductionStore
+async def test_a_reveal_and_its_read_answer_the_introduction_s_record(
+    custody_store: CustodyIntroductionStore,
 ) -> None:
     revealed = await custody_store.reveal(_record())
     read = await custody_store.read(_REF, agreement_ref="neg-1")
-    expected = await table.insert(_record())
-    assert revealed == read == expected == await table.load(_REF)
+    assert revealed == read == _record()
     for role in ("buyer", "seller"):
         assert introduction_projection(read, for_role=role) == introduction_projection(  # type: ignore[arg-type]
-            expected, for_role=role
+            _record(), for_role=role
         )
 
 
@@ -105,21 +89,20 @@ async def test_an_identical_repeat_returns_the_reveal_and_a_different_one_is_ref
     assert await custody_store.read(_REF, agreement_ref="neg-1") == first
 
 
-async def test_a_redaction_leaves_the_tombstone_the_introduction_table_leaves(
+async def test_a_redaction_leaves_a_tombstone_keeping_the_agreed_context(
     custody_store: CustodyIntroductionStore,
-    table: SQLiteIntroductionStore,
     clock: InjectedTime,
 ) -> None:
     await custody_store.reveal(_record())
-    await table.insert(_record())
     clock.set(clock.now() + 3600)
 
     redacted = await custody_store.redact(_REF)
-    await table.delete_payloads(_REF, injected_time.now_datetime())
 
     tombstone = await custody_store.read(_REF, agreement_ref="neg-1")
     assert redacted == (True, "2026-11-16T13:30:00Z")
-    assert tombstone == await table.load(_REF)
+    assert tombstone == _record(
+        buyer_contact={}, seller_contact={}, payloads_deleted_at="2026-11-16T13:30:00Z"
+    )
     assert tombstone is not None
     assert tombstone.payloads_deleted_at == "2026-11-16T13:30:00Z"
     assert tombstone.buyer_contact == tombstone.seller_contact == {}
@@ -173,3 +156,24 @@ async def test_a_seller_dispatch_is_claimed_once_beside_custody(
     assert await claims.claim(_REF) is True
     assert await claims.claim(_REF) is False
     assert await claims.claim("cd" * 32) is True
+
+
+async def test_a_restored_database_s_contacts_are_redacted_and_its_preview_writes_nothing(
+    custody_store: CustodyIntroductionStore, database: Path
+) -> None:
+    await custody_store.reveal(_record())
+    await custody_store.reveal(_record(obligation_ref="cd" * 32))
+    await custody_store.redact("cd" * 32)
+
+    assert redact_restored_introductions(database, preview=True) == RestoreRedaction(
+        introductions=1, held_contacts=0
+    )
+    assert (await custody_store.read(_REF, agreement_ref="neg-1")) == _record()
+    assert redact_restored_introductions(database) == RestoreRedaction(
+        introductions=1, held_contacts=0
+    )
+    tombstone = await custody_store.read(_REF, agreement_ref="neg-1")
+    assert tombstone is not None and tombstone.payloads_deleted_at is not None
+    assert redact_restored_introductions(database) == RestoreRedaction(
+        introductions=0, held_contacts=0
+    )

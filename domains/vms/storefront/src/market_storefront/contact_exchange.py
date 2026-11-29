@@ -1,10 +1,11 @@
 """Contact exchange composed into the VM storefront.
 
-The mechanism's accepted-state interpretation, persistence, retention, and
-reveal belong to the contact-exchange kit, and seller-side delivery to the
-delivery kit. What this module supplies is the VM storefront's half: its
-negotiation and obligation reads, the origin its negotiation bindings record,
-its configured sites as the known origins, its ``[Delivery]`` section, and its
+The mechanism's accepted-state interpretation, retention, and reveal belong to
+the contact-exchange kit, its introductions to introduction custody, and
+seller-side delivery to the delivery kit. What this module supplies is the VM
+storefront's half: its negotiation and obligation reads, the origin its
+negotiation bindings record, its configured sites as the known origins, its
+database and custody's keyset setting, its ``[Delivery]`` section, and its
 signer.
 """
 
@@ -21,7 +22,8 @@ from market_contact_exchange import (
     CONTACT_CONFIG_KEY,
     ContactExchangeComposition,
     ContactSettlementConfig,
-    SQLiteIntroductionStore,
+    SQLiteSellerDispatchClaims,
+    open_custody_store,
 )
 from market_delivery import (
     SellerIntroductionDelivery,
@@ -69,7 +71,13 @@ def build_vm_contact_exchange(
     known_origins: Collection[str],
     delivery: SellerIntroductionDelivery | None,
 ) -> ContactExchangeComposition:
-    """Compose contact exchange over this storefront's state and configuration."""
+    """Compose contact exchange over this storefront's state and configuration.
+
+    While the mechanism is composed its introductions are held in custody,
+    opened from ``[introduction_custody] keyset`` in the Secret overlay over the
+    storefront's database; custody refuses an absent or malformed keyset, and
+    one lacking a key a stored contact names, so the storefront does not start.
+    """
 
     def config() -> ContactSettlementConfig | None:
         settlement = settlement_composition.settlement_config
@@ -78,9 +86,17 @@ def build_vm_contact_exchange(
         section = settlement.mechanism_config(CONTACT_CONFIG_KEY)
         return section if isinstance(section, ContactSettlementConfig) else None
 
+    custody = (
+        open_custody_store(
+            sqlite_client.db_path, storefront_config.introduction_custody_keyset()
+        )
+        if config() is not None
+        else None
+    )
     return ContactExchangeComposition(
         config=config,
-        store=SQLiteIntroductionStore(sqlite_client.db_path),
+        custody=custody,
+        claims=SQLiteSellerDispatchClaims(sqlite_client.db_path),
         load_thread=sqlite_client.load_negotiation_thread_row,
         load_obligation=settlement_composition.repository.load_settlement_obligation,
         load_origin=_negotiation_origin(sqlite_client),

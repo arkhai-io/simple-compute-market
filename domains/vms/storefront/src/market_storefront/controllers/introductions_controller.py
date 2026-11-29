@@ -1,10 +1,11 @@
-"""Introduction reveal routes: the contact-exchange kit's service, bound here.
+"""Introduction routes: the contact-exchange kit's service, bound here.
 
 The buyer of an accepted introduction deal starts the reveal, and either party
-may read it; authorization admits the buyer and seller roles against the
-principals the kit names for each request, which for a start is the buyer
-alone. The response is signed and its outcome recorded
-by the listing lifecycle middleware, which recognizes both routes.
+may read it or end it; authorization admits the buyer and seller roles against
+the principals the kit names for each request, which for a start is the buyer
+alone. The response is signed and its outcome recorded by the listing
+lifecycle middleware, which recognizes each route and records no contact: an
+exact retry runs the route again rather than replaying a recorded answer.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from core_storefront.auth import AuthError, authenticate_request
 from fastapi import APIRouter, HTTPException, Request
 from market_contact_exchange import (
     AuthorizedIntroductionRequest,
+    IntroductionEnd,
     IntroductionRouteError,
     IntroductionStart,
 )
@@ -57,11 +59,7 @@ async def authorize_introduction_request(
     except AuthError as exc:
         raise IntroductionRouteError(exc.status_code, exc.detail) from exc
     request.state.marketplace_authenticated = authenticated
-    return AuthorizedIntroductionRequest(
-        principal=authenticated.principal,
-        exact_retry=bool(authenticated.exact_retry),
-        recorded_outcome=authenticated.recorded_outcome,
-    )
+    return AuthorizedIntroductionRequest(principal=authenticated.principal)
 
 
 def _service() -> Any:
@@ -90,5 +88,18 @@ async def start_introduction(body: IntroductionStart, request: Request) -> Mappi
 async def read_introduction(obligation_ref: str, request: Request) -> Mapping[str, Any]:
     try:
         return await _service().read(request, obligation_ref)
+    except IntroductionRouteError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
+@router.post(
+    "/introductions/{obligation_ref}/end",
+    summary="End one introduction's contact access for both parties",
+)
+async def end_introduction(
+    obligation_ref: str, body: IntroductionEnd, request: Request
+) -> Mapping[str, Any]:
+    try:
+        return await _service().end(request, obligation_ref, body)
     except IntroductionRouteError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc

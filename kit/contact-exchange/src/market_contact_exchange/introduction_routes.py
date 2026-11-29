@@ -26,7 +26,11 @@ from market_identity import Identity
 from market_introduction_custody import validate_contact_payload
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .seller_client import INTRODUCTION_END_OPERATION, INTRODUCTION_READ_OPERATION
+from .seller_client import (
+    INTRODUCTION_END_OPERATION,
+    INTRODUCTION_READ_OPERATION,
+    INTRODUCTION_START_OPERATION,
+)
 from .settlement_config import MECHANISM
 
 
@@ -84,13 +88,12 @@ class IntroductionAgreement:
 class AuthorizedIntroductionRequest:
     """Authentication result returned by the owning storefront boundary.
 
-    ``exact_retry`` and ``recorded_outcome`` report what the boundary found;
-    the route service reads neither, since it runs every exact retry again.
+    The introduction routes are credential-capable: the boundary records no
+    contact for exact retry and runs every exact retry again, so it reports
+    only who is calling.
     """
 
     principal: Identity
-    exact_retry: bool = False
-    recorded_outcome: tuple[int, Any] | None = None
 
 
 class IntroductionRecord(BaseModel):
@@ -402,7 +405,7 @@ class IntroductionRouteService:
         agreement = await self._prepare(start.negotiation_id, start.obligation_ref)
         auth = await self._callbacks.authorize(
             request_context,
-            "introduction_start",
+            INTRODUCTION_START_OPERATION,
             agreement.obligation_ref,
             (agreement.buyer_principal,),
             start.model_dump(mode="json"),

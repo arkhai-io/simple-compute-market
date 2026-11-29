@@ -7,6 +7,7 @@ import uuid
 from dataclasses import replace
 from datetime import datetime, timedelta
 
+from custody_keysets import custody_store
 from arkhai_bare_metal_storefront.domain_runtime import get_market_domain_contract
 from arkhai_bare_metal_storefront.migrations import migrate_storefront_database
 from arkhai_bare_metal_storefront.runtime import BareMetalStorefrontRuntime
@@ -148,6 +149,7 @@ def _runtime(path: str) -> BareMetalStorefrontRuntime:
     migrate_storefront_database(path)
     return BareMetalStorefrontRuntime(
         db=SQLiteClient(path, domain=domain),
+        introduction_custody=custody_store(path),
         domain=domain,
         seller_principal=SELLER_SIGNER.identity,
         admin_principals=TrustedIdentitySet(
@@ -1615,6 +1617,7 @@ def _contact_runtime(path: str, site: SourceSite) -> BareMetalStorefrontRuntime:
     migrate_storefront_database(path)
     return BareMetalStorefrontRuntime(
         db=SQLiteClient(path, domain=domain),
+        introduction_custody=custody_store(path),
         domain=domain,
         seller_principal=SELLER_SIGNER.identity,
         admin_principals=TrustedIdentitySet(identities=(ADMIN_SIGNER.identity,)),

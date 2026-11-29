@@ -4,7 +4,8 @@ The shared stages in ``helpers/introduction_stages.py`` hold the scenario's
 control flow and every assertion that is not VM's. This driver holds VM's: the
 executor host and capacity behind the backed pool, the unbacked pool and the
 override offering it by introduction, discovery through the VM registry's own
-filter specification, and the VM buyer's root-level CLI verbs.
+filter specification, and the VM buyer's root-level CLI verbs, among them the
+re-read and end its scenario's own stage runs after the shared ones.
 """
 
 from __future__ import annotations
@@ -199,3 +200,11 @@ class VmIntroductionDriver:
             "--run-id", run_id,
             "--contact", f"email={contact_email}",
         ]
+
+    def read_introduction_args(self, run_id: str) -> list[str]:
+        """The ``market`` arguments that re-read a revealed introduction."""
+        return ["settlement", "contact", "introduction", "--run-id", run_id]
+
+    def end_introduction_args(self, run_id: str) -> list[str]:
+        """The ``market`` arguments that end an introduction for both parties."""
+        return ["settlement", "contact", "introduction", "end", "--run-id", run_id]

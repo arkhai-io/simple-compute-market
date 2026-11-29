@@ -18,7 +18,6 @@ from core_buyer.introductions import IntroductionPayloadsDeleted
 from market_contact_exchange import (
     IntroductionAdminClient,
     IntroductionPayloadsDeletedError,
-    format_introduction_timestamp,
 )
 
 from tests.introduction_deals import (
@@ -41,28 +40,28 @@ def _backdate_reveal(db_path: str, obligation_ref: str, *, days: int) -> None:
     """Make one revealed introduction ``days`` old.
 
     Service-internal precondition state no API can express: the reveal time is
-    the storefront's clock at insert, and the persistence triggers refuse any
-    change to it. The fixture steps around them the way a database owner
+    the storefront's clock when custody stores it, and custody's triggers refuse
+    any change to it. The fixture steps around them the way a database owner
     repairing data would, and restores them before the storefront reads again.
     """
     conn = sqlite3.connect(db_path)
     try:
         triggers = conn.execute(
-            "SELECT sql FROM sqlite_master WHERE type='trigger' "
-            "AND tbl_name='contact_introductions'"
+            "SELECT name, sql FROM sqlite_master WHERE type='trigger' "
+            "AND tbl_name='custody_introductions'"
         ).fetchall()
-        conn.execute("DROP TRIGGER contact_introductions_redaction_only")
-        conn.execute("DROP TRIGGER contact_introductions_keep_unredacted")
+        for name, _ in triggers:
+            conn.execute(f"DROP TRIGGER {name}")
         conn.execute(
-            "UPDATE contact_introductions SET created_at=? WHERE obligation_ref=?",
+            "UPDATE custody_introductions SET revealed_at=? WHERE introduction_id=?",
             (
-                format_introduction_timestamp(
-                    datetime.now(timezone.utc) - timedelta(days=days)
+                (datetime.now(timezone.utc) - timedelta(days=days)).strftime(
+                    "%Y-%m-%dT%H:%M:%SZ"
                 ),
                 obligation_ref,
             ),
         )
-        for (sql,) in triggers:
+        for _, sql in triggers:
             conn.execute(sql)
         conn.commit()
     finally:
@@ -153,7 +152,7 @@ async def test_the_retention_sweep_deletes_what_its_preview_named(world) -> None
         assert introduction_transport(base_url).read(obligation_ref=expired)
 
         stepped = await world.client.admin_run_lifecycle_cycle("introduction-retention")
-        assert stepped == {"loop": "introduction_retention", "deleted": 1}
+        assert (stepped["loop"], stepped["deleted"]) == ("introduction_retention", 1)
         with pytest.raises(IntroductionPayloadsDeleted):
             introduction_transport(base_url).read(obligation_ref=expired)
         assert (

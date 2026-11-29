@@ -1505,6 +1505,24 @@
             }
           }
         },
+        "^[iI][nN][tT][rR][oO][dD][uU][cC][tT][iI][oO][nN]_[cC][uU][sS][tT][oO][dD][yY]$": {
+          "additionalProperties": false,
+          "type": [
+            "object",
+            "null"
+          ],
+          "patternProperties": {
+            "^[kK][eE][yY][sS][eE][tT]$": false,
+            "^[rR][eE][kK][eE][yY]_[iI][nN][tT][eE][rR][vV][aA][lL]_[sS][eE][cC][oO][nN][dD][sS]$": {
+              "exclusiveMinimum": 0,
+              "maximum": 62135596800.0,
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          }
+        },
         "^[rR][eE][gG][iI][sS][tT][rR][yY]$": {
           "additionalProperties": true,
           "type": [

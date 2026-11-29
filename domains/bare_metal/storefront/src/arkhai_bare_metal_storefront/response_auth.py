@@ -10,6 +10,11 @@ from typing import Any
 
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
+from market_contact_exchange import (
+    INTRODUCTION_END_OPERATION,
+    INTRODUCTION_READ_OPERATION,
+    INTRODUCTION_START_OPERATION,
+)
 from market_identity import EMPTY_BODY
 from market_deal_servicing.evidence import EvidenceSession, transaction
 
@@ -18,7 +23,7 @@ from market_storefront_kit import get_storefront_container
 from .runtime import BareMetalStorefrontRuntime
 from core_storefront.auth import AuthenticatedPrincipal, signed_response_headers
 
-#: The buyer routes whose answer can carry access material, by operation, each
+#: The party routes whose answer can carry access material, by operation, each
 #: with the response members that hold it. Such a route's outcome is recorded
 #: without those members, and an exact retry runs the route again, which reads
 #: afresh under current admission and is refused after an end, rather than
@@ -28,9 +33,21 @@ from core_storefront.auth import AuthenticatedPrincipal, signed_response_headers
 #: signing are as for every route. See
 #: openspec/specs/marketplace-identity/spec.md, "Body-bound authenticated
 #: request and response version".
+#:
+#: An introduction's start and read answer the counterparty's contact; its end
+#: answers none, but is retried by running again as they are. Each answer is
+#: re-derived from custody's record, which only a one-way redaction changes, so
+#: a retry differs from the first answer only where it must: after a redaction
+#: it answers the deleted outcome, and a start whose completion failed
+#: completes. These routes admit the deal's seller as well as its buyer. See
+#: openspec/specs/contact-exchange-settlement/spec.md, "Introduction routes
+#: record no contact for exact retry".
 CREDENTIAL_CAPABLE_ROUTES: Mapping[str, frozenset[str]] = MappingProxyType({
     "bare_metal_fulfillment_access": frozenset({"host", "port", "username"}),
     "bare_metal_fulfillment_status": frozenset(),
+    INTRODUCTION_START_OPERATION: frozenset({"counterparty_contact"}),
+    INTRODUCTION_READ_OPERATION: frozenset({"counterparty_contact"}),
+    INTRODUCTION_END_OPERATION: frozenset(),
 })
 
 

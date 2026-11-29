@@ -13,7 +13,6 @@ from market_contact_exchange import MECHANISM as CONTACT_MECHANISM
 from market_contact_exchange import (
     IntroductionAdminClient,
     IntroductionSellerClient,
-    format_introduction_timestamp,
 )
 from core_storefront.publication_runner import NoSettlementOption
 from market_core.schemas import derive_settlement_option_id
@@ -23,6 +22,7 @@ from market_identity import (
 )
 from market_settlement_runtime import SettlementPublicationClause, derive_obligation_ref
 
+from custody_keysets import custody_store
 from arkhai_bare_metal_storefront.domain_runtime import get_market_domain_contract
 from arkhai_bare_metal_storefront.migrations import migrate_storefront_database
 from arkhai_bare_metal_storefront.runtime import BareMetalStorefrontRuntime
@@ -84,6 +84,7 @@ def _runtime(
     migrate_storefront_database(path)
     return BareMetalStorefrontRuntime(
         db=SQLiteClient(path, domain=domain),
+        introduction_custody=custody_store(path),
         domain=domain,
         seller_principal=SELLER_SIGNER.identity,
         admin_principals=TrustedIdentitySet(identities=(ADMIN_SIGNER.identity,)),
@@ -666,28 +667,28 @@ def _backdate_reveal(db_path: str, obligation_ref: str, *, days: int) -> None:
     """Make one revealed introduction ``days`` old.
 
     Service-internal precondition state no API can express: the reveal time is
-    the storefront's clock at insert, and the persistence triggers refuse any
-    change to it. The fixture steps around them the way a database owner
+    the storefront's clock when custody stores it, and custody's triggers refuse
+    any change to it. The fixture steps around them the way a database owner
     repairing data would, and restores them before the storefront reads again.
     """
     conn = sqlite3.connect(db_path)
     try:
         triggers = conn.execute(
-            "SELECT sql FROM sqlite_master WHERE type='trigger' "
-            "AND tbl_name='contact_introductions'"
+            "SELECT name, sql FROM sqlite_master WHERE type='trigger' "
+            "AND tbl_name='custody_introductions'"
         ).fetchall()
-        conn.execute("DROP TRIGGER contact_introductions_redaction_only")
-        conn.execute("DROP TRIGGER contact_introductions_keep_unredacted")
+        for name, _ in triggers:
+            conn.execute(f"DROP TRIGGER {name}")
         conn.execute(
-            "UPDATE contact_introductions SET created_at=? WHERE obligation_ref=?",
+            "UPDATE custody_introductions SET revealed_at=? WHERE introduction_id=?",
             (
-                format_introduction_timestamp(
-                    datetime.now(timezone.utc) - timedelta(days=days)
+                (datetime.now(timezone.utc) - timedelta(days=days)).strftime(
+                    "%Y-%m-%dT%H:%M:%SZ"
                 ),
                 obligation_ref,
             ),
         )
-        for (sql,) in triggers:
+        for _, sql in triggers:
             conn.execute(sql)
         conn.commit()
     finally:
@@ -771,7 +772,7 @@ async def test_operator_deletion_keeps_the_deal_and_stops_every_reveal(tmp_path)
     assert on_read.value.payloads_deleted_at == deleted.payloads_deleted_at
     assert on_start.value.outcome()["revealed"] is False
     # Nothing was persisted again and the seller was not told a second time.
-    stored = await runtime.contact_exchange.store.load(obligation_ref)
+    stored = await runtime.contact_exchange.custody.read(obligation_ref, agreement_ref="")
     assert stored is not None and stored.buyer_contact == {}
     assert deliveries == [obligation_ref]
     # The deal remains: its obligation record resolves and correlates.
@@ -803,7 +804,7 @@ async def test_held_retention_sweep_deletes_what_it_previewed(
             assert _introductions(base_url).read(obligation_ref=expired_ref)
 
             stepped = await admin.admin_run_lifecycle_cycle("introduction-retention")
-            assert stepped == {"loop": "introduction_retention", "deleted": 1}
+            assert (stepped["loop"], stepped["deleted"]) == ("introduction_retention", 1)
             with pytest.raises(IntroductionPayloadsDeleted):
                 _introductions(base_url).read(obligation_ref=expired_ref)
             assert _introductions(base_url).read(obligation_ref=fresh_ref)[

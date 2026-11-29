@@ -6,9 +6,8 @@ exactly one contact-exchange obligation, re-derive that obligation's reference,
 and drive it to collected. That interpretation lives here once. A composing
 storefront supplies only the reads it alone can answer -- its negotiation
 thread, its settlement obligation, and the origin its negotiation's binding
-recorded -- plus its configuration and route bindings, and where its
-introductions are held: in introduction custody, or in the kit's SQLite
-introduction table.
+recorded -- plus its configuration and route bindings, its introductions in
+introduction custody, and the seller-dispatch claims beside them.
 """
 
 from __future__ import annotations
@@ -17,10 +16,9 @@ import uuid
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from typing import Any, Protocol
 
-import injected_time
 from market_core.schemas import SettlementObligation, SettlementPlan
 from market_identity import Identity
-from market_introduction_custody import IntroductionRetentionSweep
+from market_introduction_custody import IntroductionRekey, IntroductionRetentionSweep
 from market_settlement_runtime import SettlementObligationRecord, derive_obligation_ref
 
 from .custody_store import CustodyIntroductionStore
@@ -29,25 +27,19 @@ from .introduction_routes import (
     introduction_projection,
     DeliverIntroduction,
     IntroductionAgreement,
-    IntroductionNotRevealedError,
     IntroductionPayloadsDeletedError,
     IntroductionRecord,
     IntroductionRouteCallbacks,
     IntroductionRouteService,
 )
-from .retention import (
-    IntroductionRetentionPolicy,
-    IntroductionRetentionService,
-    retention_disclosure,
-    retention_policy,
-)
+from .retention import retention_disclosure, retention_policy
 from .settlement_config import (
     MECHANISM,
     ContactSettlementConfig,
     resolve_seller_contact,
     validate_contact_origins,
 )
-from .store import SQLiteIntroductionStore, SQLiteSellerDispatchClaims
+from .store import SQLiteSellerDispatchClaims
 
 
 class LoadNegotiationThread(Protocol):
@@ -138,44 +130,13 @@ def _worker(operation: str) -> str:
     return f"{operation}:{uuid.uuid4().hex}"
 
 
-class _SQLiteIntroductions:
-    """Introductions in the kit's SQLite introduction table.
-
-    Both holdings answer the same operations: ``find`` loads an introduction
-    from its ref alone, with the agreement it belongs to, and ``delete``
-    redacts one through the one deletion operation, answering whether this call
-    did and when its payloads were deleted.
-    """
-
-    def __init__(self, store: SQLiteIntroductionStore) -> None:
-        self.store = store
-
-    async def persist(self, record: IntroductionRecord) -> IntroductionRecord:
-        return await self.store.insert(record)
-
-    async def load(self, agreement: IntroductionAgreement) -> IntroductionRecord | None:
-        return await self.store.load(agreement.obligation_ref)
-
-    async def find(self, obligation_ref: str) -> IntroductionRecord | None:
-        return await self.store.load(obligation_ref)
-
-    async def delete(self, obligation_ref: str) -> tuple[bool, str | None]:
-        redacted = await self.store.delete_payloads(obligation_ref, injected_time.now_datetime())
-        record = await self.store.load(obligation_ref)
-        return redacted, record.payloads_deleted_at if record is not None else None
-
-    async def end(self, agreement: IntroductionAgreement) -> str:
-        _, payloads_deleted_at = await self.delete(agreement.obligation_ref)
-        if payloads_deleted_at is None:
-            raise IntroductionNotRevealedError(agreement.obligation_ref)
-        return payloads_deleted_at
-
-    async def claim_seller_dispatch(self, obligation_ref: str) -> bool:
-        return await self.store.claim_seller_dispatch(obligation_ref)
-
-
 class _CustodyIntroductions:
-    """Introductions in introduction custody, with seller-dispatch claims beside them."""
+    """Introductions in introduction custody, with seller-dispatch claims beside them.
+
+    ``find`` loads an introduction from its ref alone, with the agreement it
+    belongs to, and ``delete`` redacts one through the one deletion operation,
+    answering whether this call did and when its payloads were deleted.
+    """
 
     def __init__(
         self,
@@ -223,9 +184,12 @@ class ContactExchangeComposition:
     same policy. Construction refuses a contact configuration that does not
     fit the storefront's origins, so the mistake surfaces at startup.
 
-    Introductions are held in the kit's SQLite table (``store``), or in
-    introduction custody (``custody``, with the seller-dispatch ``claims``
-    beside it): exactly one of the two is given.
+    Introductions are held in introduction custody (``custody``), with the
+    seller-dispatch ``claims`` beside it. A storefront opens custody from its
+    keyset only where it composes the mechanism, so ``custody`` is None where
+    it composes none; a composition with a contact-exchange section configured
+    and no custody is refused, since it would have nowhere to hold the
+    introductions it reveals.
     """
 
     def __init__(
@@ -237,21 +201,16 @@ class ContactExchangeComposition:
         load_origin: LoadAgreementOrigin,
         settlement_runtime: IntroductionSettlementRuntime,
         known_origins: Collection[str],
+        claims: SQLiteSellerDispatchClaims,
+        custody: CustodyIntroductionStore | None,
         deliver: DeliverIntroduction | None = None,
-        store: SQLiteIntroductionStore | None = None,
-        custody: CustodyIntroductionStore | None = None,
-        claims: SQLiteSellerDispatchClaims | None = None,
     ) -> None:
-        self._introductions: _SQLiteIntroductions | _CustodyIntroductions
-        if store is not None and custody is None and claims is None:
-            self._introductions = _SQLiteIntroductions(store)
-        elif store is None and custody is not None and claims is not None:
-            self._introductions = _CustodyIntroductions(custody, claims, load_obligation)
-        else:
-            raise TypeError(
-                "contact exchange holds introductions either in its SQLite store, "
-                "or in custody with its seller-dispatch claims"
-            )
+        self._custody = custody
+        self._introductions = (
+            _CustodyIntroductions(custody, claims, load_obligation)
+            if custody is not None
+            else None
+        )
         self._config = config
         self._load_thread = load_thread
         self._load_obligation = load_obligation
@@ -261,59 +220,40 @@ class ContactExchangeComposition:
         self._known_origins = frozenset(known_origins)
         section = config()
         if section is not None:
+            if custody is None:
+                raise TypeError(
+                    "contact exchange is configured, so its introductions need custody"
+                )
             validate_contact_origins(section, known_origins)
 
     @property
-    def store(self) -> SQLiteIntroductionStore | None:
-        """The SQLite introduction table, when introductions are held there."""
-
-        introductions = self._introductions
-        return introductions.store if isinstance(introductions, _SQLiteIntroductions) else None
-
-    @property
     def custody(self) -> CustodyIntroductionStore | None:
-        """Introduction custody, when introductions are held there."""
+        """Introduction custody, or None where the storefront composes the mechanism nowhere."""
 
-        introductions = self._introductions
-        return introductions.custody if isinstance(introductions, _CustodyIntroductions) else None
+        return self._custody
+
+    def _held(self) -> _CustodyIntroductions:
+        if self._introductions is None:
+            raise ValueError("contact exchange holds no introductions on this storefront")
+        return self._introductions
 
     def config(self) -> ContactSettlementConfig | None:
         """The contact-exchange section while the mechanism is enabled, else None."""
 
         return self._config()
 
-    def retention(self) -> IntroductionRetentionService | None:
-        """Retention of the SQLite introduction table under the running configuration.
-
-        Present whenever contact exchange is enabled and its introductions are
-        held in the SQLite table, whether or not a contact is configured to
-        reveal: payloads already revealed are held under the window either way.
-        ``None`` while the mechanism is disabled, and for introductions held in
-        custody, whose sweep is :meth:`retention_sweep` and whose operator
-        deletion is :meth:`delete_introduction`.
-        """
-
-        section = self._config()
-        store = self.store
-        if section is None or store is None:
-            return None
-        return IntroductionRetentionService(
-            policy=IntroductionRetentionPolicy.from_config(section),
-            select_expired=store.select_expired,
-            delete_payloads=store.delete_payloads,
-            load=store.load,
-        )
-
     def retention_sweep(self) -> IntroductionRetentionSweep | None:
         """Custody's retention sweep under the running configuration's window.
 
-        Present whenever contact exchange is enabled and its introductions are
-        held in custody; ``None`` otherwise. The ``[Settlement.contact]``
-        ``retention_seconds`` is custody's window, and the storefront's timer
-        runs the sweep every ``retention_sweep_interval_seconds``. Each call builds a worker under
+        Present whenever contact exchange is enabled, whether or not a contact
+        is configured to reveal: payloads already revealed are held under the
+        window either way; ``None`` while it is disabled. The
+        ``[Settlement.contact]`` ``retention_seconds`` is custody's window, and
+        the storefront's timer runs the sweep every
+        ``retention_sweep_interval_seconds``. Each call builds a worker under
         the window configured when it is called, with a gate, lock and last
-        cycle of its own, so a host whose timer and operator's step must share
-        them keeps the worker it got.
+        cycle of its own; a storefront's loop controller gates, locks and
+        records its own loops, so it builds one per cycle.
         """
 
         section = self._config()
@@ -321,6 +261,18 @@ class ContactExchangeComposition:
         if section is None or custody is None:
             return None
         return IntroductionRetentionSweep(custody.engine, retention_policy(section))
+
+    def rekey(self) -> IntroductionRekey | None:
+        """Custody's re-encryption worker, under the keyset custody was opened with.
+
+        Present, and ``None``, exactly when :meth:`retention_sweep` is. Each
+        call builds a worker with a gate, lock and last cycle of its own.
+        """
+
+        custody = self.custody
+        if self._config() is None or custody is None:
+            return None
+        return IntroductionRekey(custody.engine, custody.custody)
 
     async def delete_introduction(self, obligation_ref: str) -> dict[str, Any] | None:
         """Delete one introduction's payloads now, whatever the window says.
@@ -334,7 +286,7 @@ class ContactExchangeComposition:
 
         if self._config() is None:
             return None
-        redacted, payloads_deleted_at = await self._introductions.delete(obligation_ref)
+        redacted, payloads_deleted_at = await self._held().delete(obligation_ref)
         return {
             "obligation_ref": obligation_ref,
             "redacted": redacted,
@@ -345,7 +297,7 @@ class ContactExchangeComposition:
         section = self._config()
         if section is None:
             return None
-        return retention_disclosure(IntroductionRetentionPolicy.from_config(section))
+        return retention_disclosure(section)
 
     def disclosures(self) -> dict[str, dict[str, Any]]:
         """Readiness disclosures, keyed by subject; empty while disabled.
@@ -384,7 +336,7 @@ class ContactExchangeComposition:
         buyer_contact: Mapping[str, str],
         seller_contact: Mapping[str, str],
     ) -> IntroductionRecord:
-        return await self._introductions.persist(
+        return await self._held().persist(
             IntroductionRecord(
                 obligation_ref=agreement.obligation_ref,
                 agreement_ref=agreement.agreement_ref,
@@ -401,6 +353,7 @@ class ContactExchangeComposition:
 
         if self._config() is None:
             return None
+        introductions = self._held()
 
         async def prepare(
             negotiation_id: str | None,
@@ -454,10 +407,10 @@ class ContactExchangeComposition:
                 prepare=prepare,
                 authorize=authorize,
                 persist=self._persist,
-                load=self._introductions.load,
+                load=introductions.load,
                 complete=complete,
-                claim_seller_dispatch=self._introductions.claim_seller_dispatch,
-                end=self._introductions.end,
+                claim_seller_dispatch=introductions.claim_seller_dispatch,
+                end=introductions.end,
             ),
             resolve_seller_contact=self._resolve_seller_contact,
             deliver=self._deliver,
@@ -481,7 +434,7 @@ class ContactExchangeComposition:
         is nothing it may send.
         """
 
-        record = await self._introductions.find(obligation_ref)
+        record = await self._held().find(obligation_ref)
         if record is None:
             raise ValueError("introduction has not been revealed")
         if record.payloads_deleted_at is not None:

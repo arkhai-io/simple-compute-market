@@ -445,10 +445,14 @@ class AdminController:
         record remain; repeating the request converges.
         """
         composition = _container.resolved_contact_exchange
-        retention = composition.retention() if composition is not None else None
-        if retention is None:
+        deleted = (
+            await composition.delete_introduction(obligation_ref)
+            if composition is not None
+            else None
+        )
+        if deleted is None:
             raise HTTPException(status_code=404, detail="contact exchange is disabled")
-        return await retention.delete_one(obligation_ref)
+        return deleted
 
     @router.post(
         "/lifecycle/pause",

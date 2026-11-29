@@ -1,37 +1,22 @@
-"""Contact-exchange-owned SQLite persistence for revealed introductions.
+"""Contact exchange's migrations in a storefront chain, and its seller-dispatch claim.
 
-Contact payloads are deliberate, bounded PII persistence: one row per
-introduced deal, keyed by the neutral obligation ref, written exactly once at
-introduction start. Deleting the payloads redacts that row in place rather
-than removing it, because the row is also the only record that the
-introduction was revealed: without it, a later start would reveal again. See
-openspec/specs/contact-exchange-settlement/spec.md, "Deleting contact payloads
-leaves a tombstone". Beside it, one claim row per introduction records which
-start dispatches the seller-side delivery, so it is dispatched at most once.
+A storefront's introductions are held in introduction custody, whose tables
+:data:`INTRODUCTIONS_INTO_CUSTODY` creates. :data:`BASELINE` is the plaintext
+introduction table the marketplace 0.3.0 and 0.4.0 storefronts held, which
+that migration empties into custody as tombstones and drops; both stay in every
+chain, since an adopted database records them. Beside custody, one claim row
+per introduction records which start dispatches the seller-side delivery, so it
+is dispatched at most once: delivery state is contact exchange's, never
+custody's.
 """
 
 from __future__ import annotations
 
-import json
 import sqlite3
-from datetime import datetime, timezone
 
 import injected_time
-from market_introduction_custody import schema_statements
+from market_introduction_custody import format_timestamp, schema_statements
 from market_schema_migrations import Migration
-
-from .introduction_routes import IntroductionPayloadsDeletedError, IntroductionRecord
-
-#: The text form of every timestamp in ``contact_introductions``: UTC, second
-#: precision, the form of the ``created_at`` column's DDL default,
-#: ``strftime('%Y-%m-%dT%H:%M:%SZ','now')``. One fixed-width form is what lets
-#: eligibility compare timestamps as strings, which an index serves.
-_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
-
-#: What a redacted row's contact columns hold. Not NULL: the columns are
-#: ``NOT NULL`` and a redacted record still decodes as a mapping.
-_REDACTED_CONTACT = "{}"
-
 
 _BASELINE_DDL: tuple[str, ...] = (
     """
@@ -152,11 +137,14 @@ def _move_introductions_into_custody(conn: sqlite3.Connection) -> None:
             "revealed_at, redacted_at) "
             "SELECT obligation_ref, 'buyer', NULL, 'seller', NULL, introduction_package, "
             "created_at, COALESCE(payloads_deleted_at, ?) FROM contact_introductions",
-            (format_introduction_timestamp(injected_time.now_datetime()),),
+            (format_timestamp(injected_time.now_datetime()),),
         )
         conn.execute("DROP TABLE contact_introductions")
     finally:
-        conn.execute(f"PRAGMA secure_delete = {int(secure_delete)}")
+        # The pragma reads back 2 for FAST, which it is not set by.
+        conn.execute(
+            f"PRAGMA secure_delete = {'FAST' if secure_delete == 2 else int(secure_delete)}"
+        )
 
 
 INTRODUCTIONS_INTO_CUSTODY: Migration[sqlite3.Connection] = Migration(
@@ -168,104 +156,6 @@ compose after :data:`BASELINE`; the chain's command vacuums the database once
 it has committed. See
 openspec/specs/contact-exchange-settlement/spec.md, "An upgraded storefront
 holds no plaintext contact"."""
-
-
-def format_introduction_timestamp(value: datetime) -> str:
-    """Render a timezone-aware instant in the table's own timestamp text form."""
-
-    if value.tzinfo is None:
-        raise ValueError("introduction timestamps must be timezone-aware")
-    return value.astimezone(timezone.utc).strftime(_TIMESTAMP_FORMAT)
-
-
-def insert_introduction(
-    conn: sqlite3.Connection,
-    record: IntroductionRecord,
-) -> IntroductionRecord:
-    """Persist one introduction exactly once; identical re-inserts are idempotent.
-
-    A redacted introduction is never persisted over: its payloads were deleted,
-    and storing a fresh pair would reveal it again.
-    """
-
-    existing = load_introduction(conn, record.obligation_ref)
-    if existing is not None:
-        if existing.payloads_deleted_at is not None:
-            raise IntroductionPayloadsDeletedError(existing.payloads_deleted_at)
-        if existing != record:
-            raise ValueError(
-                "introduction already revealed with different contact payloads"
-            )
-        return existing
-    # The reveal time is the process time source's, never the database's: the
-    # retention sweep compares it with a cutoff read from that source.
-    conn.execute(
-        "INSERT INTO contact_introductions "
-        "(obligation_ref, agreement_ref, buyer_contact, seller_contact, "
-        "introduction_package, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-        (
-            record.obligation_ref,
-            record.agreement_ref,
-            json.dumps(record.buyer_contact, sort_keys=True),
-            json.dumps(record.seller_contact, sort_keys=True),
-            json.dumps(record.introduction_package, sort_keys=True),
-            format_introduction_timestamp(injected_time.now_datetime()),
-        ),
-    )
-    return record
-
-
-def load_introduction(
-    conn: sqlite3.Connection,
-    obligation_ref: str,
-) -> IntroductionRecord | None:
-    """Load one introduction; a redacted one carries empty contacts."""
-
-    row = conn.execute(
-        "SELECT obligation_ref, agreement_ref, buyer_contact, seller_contact, "
-        "introduction_package, payloads_deleted_at "
-        "FROM contact_introductions WHERE obligation_ref=?",
-        (obligation_ref,),
-    ).fetchone()
-    if row is None:
-        return None
-    return IntroductionRecord(
-        obligation_ref=row[0],
-        agreement_ref=row[1],
-        buyer_contact=json.loads(row[2]),
-        seller_contact=json.loads(row[3]),
-        introduction_package=json.loads(row[4]),
-        payloads_deleted_at=row[5],
-    )
-
-
-def delete_introduction_payloads(
-    conn: sqlite3.Connection,
-    obligation_ref: str,
-    *,
-    deleted_at: datetime,
-) -> bool:
-    """Redact one introduction's contact payloads in place, once.
-
-    Both payloads empty and the tombstone time set in one statement, so a
-    concurrent reader sees the whole introduction or the tombstone and never a
-    record with one payload gone. Returns ``True`` when this call redacted, and
-    ``False`` for an already-redacted introduction or a deal that never started
-    one, so a retried deletion converges rather than failing.
-    """
-
-    cursor = conn.execute(
-        "UPDATE contact_introductions "
-        "SET payloads_deleted_at=?, buyer_contact=?, seller_contact=? "
-        "WHERE obligation_ref=? AND payloads_deleted_at IS NULL",
-        (
-            format_introduction_timestamp(deleted_at),
-            _REDACTED_CONTACT,
-            _REDACTED_CONTACT,
-            obligation_ref,
-        ),
-    )
-    return cursor.rowcount > 0
 
 
 def claim_seller_dispatch(conn: sqlite3.Connection, obligation_ref: str) -> bool:
@@ -282,41 +172,3 @@ def claim_seller_dispatch(conn: sqlite3.Connection, obligation_ref: str) -> bool
         (obligation_ref,),
     )
     return cursor.rowcount == 1
-
-
-def select_expired_introductions(
-    conn: sqlite3.Connection,
-    *,
-    cutoff: datetime,
-    limit: int,
-) -> list[str]:
-    """Obligation refs of unredacted introductions revealed at or before ``cutoff``.
-
-    ``created_at`` is set at first persist, which is the reveal, so an
-    introduction revealed at ``cutoff`` or earlier has reached a window of
-    ``now - cutoff``. Oldest first, so a bounded sweep drains the backlog in
-    reveal order.
-    """
-
-    if limit <= 0:
-        raise ValueError("an expired-introduction query requires a positive limit")
-    rows = conn.execute(
-        "SELECT obligation_ref FROM contact_introductions "
-        "WHERE payloads_deleted_at IS NULL AND created_at <= ? "
-        "ORDER BY created_at, obligation_ref LIMIT ?",
-        (format_introduction_timestamp(cutoff), int(limit)),
-    ).fetchall()
-    return [str(row[0]) for row in rows]
-
-
-__all__ = [
-    "BASELINE",
-    "BASELINE_TABLES",
-    "INTRODUCTIONS_INTO_CUSTODY",
-    "claim_seller_dispatch",
-    "delete_introduction_payloads",
-    "format_introduction_timestamp",
-    "insert_introduction",
-    "load_introduction",
-    "select_expired_introductions",
-]

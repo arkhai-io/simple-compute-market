@@ -19,6 +19,8 @@ from pydantic import BaseModel, ConfigDict
 INTRODUCTION_ROUTE = "/api/v1/introductions/{obligation_ref}"
 #: The semantic operation the route authenticates; the resource is the obligation ref.
 INTRODUCTION_READ_OPERATION = "introduction_read"
+#: The signed operation a buyer starts an introduction under.
+INTRODUCTION_START_OPERATION = "introduction_start"
 #: The route, under ``POST``, a storefront composing contact exchange serves for
 #: ending an introduction; its body names the deal's negotiation.
 INTRODUCTION_END_ROUTE = "/api/v1/introductions/{obligation_ref}/end"
@@ -142,6 +144,7 @@ __all__ = [
     "INTRODUCTION_END_OPERATION",
     "INTRODUCTION_END_ROUTE",
     "INTRODUCTION_READ_OPERATION",
+    "INTRODUCTION_START_OPERATION",
     "INTRODUCTION_ROUTE",
     "IntroductionDeletedOutcome",
     "IntroductionReveal",

@@ -91,6 +91,7 @@ from market_storefront.utils import config as storefront_config
 from market_storefront.utils.migrations import migrate_storefront_database
 from market_storefront.utils.sqlite_client import SQLiteClient
 from tests._settings_overrides import replaced_setting, settings_overrides
+from tests.custody_keysets import keyset_text
 from tests.fake_site import (
     TEST_MARKETPLACE_SIGNER,
     FakeProjectionSite,
@@ -596,6 +597,11 @@ class PublicationApp:
         )
 
 
+#: The harness's introduction custody keyset, one per test process, so an app
+#: restarted over another's database holds the key its contacts were stored under.
+HARNESS_KEYSET = keyset_text()
+
+
 @contextlib.asynccontextmanager
 async def publication_app(
     tmp_path: Path,
@@ -609,6 +615,7 @@ async def publication_app(
     unreachable_sites: Collection[str] = (),
     settlement_configuration: Mapping[str, Any] | None = None,
     settlement_composition_factory: Callable[[Mapping[str, bool]], Any] = SettlementCompositionDouble,
+    custody_keyset: str | None = None,
 ) -> AsyncIterator[PublicationApp]:
     """Run the VM storefront app for publication tests.
 
@@ -623,7 +630,10 @@ async def publication_app(
     ``contacts`` composes contact exchange, keyed by site, as the lifespan composes
     it: the real registry builds its options and acceptance, a real settlement
     runtime over the app's database drives its obligation, and the introduction
-    routes are mounted. Implies ``negotiation``.
+    routes are mounted. Implies ``negotiation``. Its introductions are held in
+    custody under ``custody_keyset``, ``[introduction_custody] keyset``, or the
+    harness's own keyset, which every app in the process shares so a restart
+    reads what the first app stored.
     ``admissibility_default`` is configured as ``[admissibility.defaults.vm]``
     and parsed as the lifespan parses it, so publication, reconciliation, and the
     override write check all judge against it.
@@ -662,6 +672,12 @@ async def publication_app(
 
         stack.enter_context(
             replaced_setting("pricing.settlements", [settlement_clause()])
+        )
+        stack.enter_context(
+            replaced_setting(
+                "introduction_custody",
+                {"keyset": custody_keyset if custody_keyset is not None else HARNESS_KEYSET},
+            )
         )
         if admissibility_default is not None:
             # Replaced at its root: unsetting a dotted key leaves the table behind.

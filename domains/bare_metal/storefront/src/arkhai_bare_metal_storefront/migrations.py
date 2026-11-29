@@ -23,6 +23,7 @@ from pathlib import Path
 
 from core_storefront import migrations as core_migrations
 from market_contact_exchange import migrations as contact_exchange_migrations
+from market_contact_exchange import strip_recorded_reveal
 from market_deal_servicing import create_page_position, create_payment_observations
 from market_deal_servicing import create_schema as create_servicing_schema
 from market_pool_overrides import migrations as pool_override_migrations
@@ -316,6 +317,13 @@ FLOOR_IDS: tuple[str, ...] = (
 )
 """Every ID the v0.3.0 release's bare-metal storefront chain recorded."""
 
+RECORDED_REVEALS_STRIPPED: Migration[sqlite3.Connection] = Migration(
+    "bare-metal-storefront-0022-recorded-reveals-stripped",
+    core_migrations.rewrite_recorded_outcomes(strip_recorded_reveal),
+)
+"""Every recorded introduction reveal without its counterparty's contact: the
+introduction routes record none for exact retry, and run every retry again."""
+
 CHAIN: Chain[sqlite3.Connection] = Chain(
     service="the bare-metal storefront",
     command=MIGRATION_COMMAND,
@@ -338,8 +346,18 @@ CHAIN: Chain[sqlite3.Connection] = Chain(
         Migration("bare-metal-storefront-0019-payment-observations", create_payment_observations),
         Migration("bare-metal-storefront-0020-servicing-page-position", _servicing_page_position),
         Migration("bare-metal-storefront-0021-drop-hosted-lifecycle", _drop_hosted_lifecycle),
+        # Every introduction into custody as a tombstone, and no recorded
+        # introduction outcome keeping a counterparty's contact.
+        contact_exchange_migrations.INTRODUCTIONS_INTO_CUSTODY,
+        RECORDED_REVEALS_STRIPPED,
     ),
     floor=Floor("marketplace 0.3.0", FLOOR_IDS),
+)
+
+#: The migrations after which the command vacuums the database (see
+#: :func:`migrate_storefront_database`).
+_VACUUMED_AFTER = frozenset(
+    {contact_exchange_migrations.INTRODUCTIONS_INTO_CUSTODY.id, RECORDED_REVEALS_STRIPPED.id}
 )
 
 
@@ -349,12 +367,21 @@ def migrate_storefront_database(db_path: str | Path) -> MigrateReport:
     Refuses an ahead or unsupported database applying nothing
     (``MigrationRefused``); a failing migration leaves the ones before it
     recorded (``MigrationFailed``).
+
+    A run that moved introductions into custody or stripped recorded reveals
+    vacuums the database once the chain has committed: a page an earlier
+    release freed with a contact on it may since have been reused by any
+    table, where no statement in a transaction reaches it, and only a vacuum,
+    which rewrites every page from the live rows, removes it.
     """
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path)
     try:
-        return migrate(CHAIN, SqliteMigrationConnection(connection))
+        report = migrate(CHAIN, SqliteMigrationConnection(connection))
+        if _VACUUMED_AFTER.intersection(report.applied):
+            connection.execute("VACUUM")
+        return report
     finally:
         connection.close()
 

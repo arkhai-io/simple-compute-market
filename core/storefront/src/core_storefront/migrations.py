@@ -11,7 +11,10 @@ See openspec/specs/deployment-state/spec.md.
 
 from __future__ import annotations
 
+import json
 import sqlite3
+from collections.abc import Callable
+from typing import Any
 
 from market_schema_migrations import Migration
 
@@ -663,3 +666,59 @@ MIGRATIONS: tuple[Migration[sqlite3.Connection], ...] = (
     Migration("20261111_003_listing_availability", _add_listing_availability),
 )
 """Core's migrations after the baseline, composed by every storefront chain."""
+
+
+def rewrite_recorded_outcomes(
+    rewrite: Callable[[Any], Any],
+) -> Callable[[sqlite3.Connection], None]:
+    """A migration body rewriting every outcome recorded for exact retry.
+
+    ``auth_replay_reservations`` keeps each recorded response body as JSON and
+    no operation name, so a route family that stops recording part of its
+    outcomes finds them by their body: ``rewrite`` is given each decoded body
+    and returns it unchanged, or rewritten. A body ``rewrite`` returns unchanged,
+    and one that is not JSON, is left exactly as stored; a rewritten one is
+    stored in the form outcomes are recorded in. The rewrite runs with
+    ``secure_delete`` on, so the space a shortened body frees is overwritten;
+    the connection's setting is restored after.
+    """
+
+    def apply(connection: sqlite3.Connection) -> None:
+        secure_delete = connection.execute("PRAGMA secure_delete").fetchone()[0]
+        connection.execute("PRAGMA secure_delete = ON")
+        try:
+            rows = connection.execute(
+                "SELECT principal_scheme, principal_identifier, request_id, response_body "
+                "FROM auth_replay_reservations WHERE response_body IS NOT NULL"
+            ).fetchall()
+            for scheme, identifier, request_id, stored in rows:
+                try:
+                    body = json.loads(stored)
+                except ValueError:
+                    continue
+                rewritten = rewrite(body)
+                if rewritten == body:
+                    continue
+                connection.execute(
+                    "UPDATE auth_replay_reservations SET response_body = ? "
+                    "WHERE principal_scheme = ? AND principal_identifier = ? "
+                    "AND request_id = ?",
+                    (
+                        json.dumps(
+                            rewritten,
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                            sort_keys=True,
+                        ),
+                        scheme,
+                        identifier,
+                        request_id,
+                    ),
+                )
+        finally:
+            # The pragma reads back 2 for FAST, which it is not set by.
+            connection.execute(
+                f"PRAGMA secure_delete = {'FAST' if secure_delete == 2 else int(secure_delete)}"
+            )
+
+    return apply

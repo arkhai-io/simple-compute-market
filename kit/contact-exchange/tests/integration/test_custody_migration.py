@@ -346,3 +346,21 @@ def test_a_database_holding_no_introduction_migrates_to_empty_custody(
         assert conn.execute("SELECT COUNT(*) FROM custody_held_contacts").fetchone() == (0,)
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize("setting", ["ON", "FAST"])
+def test_the_chain_s_connection_keeps_a_secure_delete_it_set(
+    tmp_path: Path, clock: InjectedTime, setting: str
+) -> None:
+    path = tmp_path / "storefront.db"
+    conn = sqlite3.connect(path)
+    try:
+        conn.execute(f"PRAGMA secure_delete = {setting}")
+        before = conn.execute("PRAGMA secure_delete").fetchone()
+        engine = SqliteMigrationConnection(conn)
+        with engine.transaction():
+            BASELINE.apply(engine.native)
+            INTRODUCTIONS_INTO_CUSTODY.apply(engine.native)
+        assert conn.execute("PRAGMA secure_delete").fetchone() == before
+    finally:
+        conn.close()

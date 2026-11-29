@@ -160,7 +160,7 @@ async def test_a_reveal_whose_site_lost_its_contact_is_refused_before_anything(
                 )
 
         assert "seller_contact_unavailable" in str(refused.value)
-        assert await world.contact_exchange.store.load(obligation_ref) is None
+        assert await world.contact_exchange.custody.read(obligation_ref, agreement_ref="") is None
         assert await world.composition.repository.load_settlement_obligation(
             obligation_ref
         ) is None
@@ -188,8 +188,8 @@ async def test_a_reveal_against_another_obligation_is_refused_with_no_payload(
 
         assert "404" in str(refused.value)
         assert SITE_CONTACTS[SITE]["email"] not in str(refused.value)
-        assert await world.contact_exchange.store.load(obligation_ref) is None
-        assert await world.contact_exchange.store.load("0" * 64) is None
+        assert await world.contact_exchange.custody.read(obligation_ref, agreement_ref="") is None
+        assert await world.contact_exchange.custody.read("0" * 64, agreement_ref="") is None
 
 
 async def test_a_deal_accepted_by_introduction_is_refused_settlement(

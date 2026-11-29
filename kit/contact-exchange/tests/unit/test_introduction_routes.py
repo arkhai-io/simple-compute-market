@@ -42,8 +42,6 @@ class Harness:
         self.completions: list[str] = []
         self.claims: set[str] = set()
         self.authorized: list[tuple[str, tuple[Identity, ...]]] = []
-        #: What every authorization answers, once set, instead of a fresh request.
-        self.replay: AuthorizedIntroductionRequest | None = None
         self.agreement = IntroductionAgreement(
             agreement_ref="neg-1",
             obligation_ref=_OBLIGATION_REF,
@@ -71,8 +69,6 @@ class Harness:
         self.authorized.append((operation, allowed_principals))
         if caller not in allowed_principals:
             raise IntroductionRouteError(403, "caller is not an introduction party")
-        if self.replay is not None:
-            return self.replay
         return AuthorizedIntroductionRequest(principal=caller)
 
     async def persist(
@@ -497,24 +493,16 @@ def _failing_once(harness: Harness) -> None:
     harness.complete = complete  # type: ignore[method-assign]
 
 
-def _exact_retry(recorded: tuple[int, Any] | None) -> AuthorizedIntroductionRequest:
-    """What a storefront's authentication reports for an exact retry of a request."""
-    return AuthorizedIntroductionRequest(
-        principal=BUYER, exact_retry=True, recorded_outcome=recorded
-    )
-
-
-async def test_an_exact_retry_of_a_completed_start_runs_again_and_dispatches_nothing() -> None:
+async def test_a_repeated_start_runs_again_and_dispatches_nothing() -> None:
+    """An exact retry reaches the service as a repeated start, since the
+    storefront records no outcome to answer it with: it answers the reveal read
+    from the introduction record."""
     harness = Harness()
     delivered: list[str] = []
     service = harness.service(deliver=_recording(delivered))
     first = await service.start({"principal": BUYER}, _start())
     harness.completions.clear()
 
-    # The recorded outcome holds no contact; the retry answers the reveal read
-    # from the introduction record instead.
-    recorded = {key: value for key, value in first.items() if key != "counterparty_contact"}
-    harness.replay = _exact_retry((200, recorded))
     assert await service.start({"principal": BUYER}, _start()) == first
 
     assert delivered == [_OBLIGATION_REF]
@@ -522,26 +510,17 @@ async def test_an_exact_retry_of_a_completed_start_runs_again_and_dispatches_not
     assert harness.completions == [_OBLIGATION_REF]
 
 
-async def test_an_exact_retry_of_a_read_after_deletion_answers_the_deleted_outcome() -> None:
+async def test_a_read_repeated_after_deletion_answers_the_deleted_outcome() -> None:
     harness = Harness()
     service = harness.service()
     await service.start({"principal": BUYER}, _start())
-    revealed = await service.read({"principal": BUYER}, _OBLIGATION_REF)
+    await service.read({"principal": BUYER}, _OBLIGATION_REF)
     harness.redact()
 
-    harness.replay = _exact_retry((200, revealed))
     with pytest.raises(IntroductionRouteError) as caught:
         await service.read({"principal": BUYER}, _OBLIGATION_REF)
     assert caught.value.status_code == 410
     assert caught.value.detail == _DELETED
-
-
-async def test_an_exact_retry_still_pending_runs_again() -> None:
-    harness = Harness()
-    service = harness.service()
-    harness.replay = _exact_retry(None)
-    projection = await service.start({"principal": BUYER}, _start())
-    assert projection["counterparty_contact"] == _SELLER_CONTACT
 
 
 async def test_a_new_start_completes_a_reveal_whose_first_completion_failed() -> None:
@@ -564,32 +543,6 @@ async def test_a_new_start_completes_a_reveal_whose_first_completion_failed() ->
     assert revealed["revealed"] is True
     assert delivered == [_OBLIGATION_REF]
 
-    await service.start({"principal": BUYER}, _start())
-    assert delivered == [_OBLIGATION_REF]
-
-
-async def test_an_exact_retry_of_a_failed_start_completes_the_reveal_with_one_dispatch() -> None:
-    harness = Harness()
-    delivered: list[str] = []
-    _failing_once(harness)
-    service = harness.service(deliver=_recording(delivered))
-    with pytest.raises(IntroductionRouteError) as failed:
-        await service.start({"principal": BUYER}, _start())
-    assert failed.value.status_code == 503
-    assert delivered == []
-
-    harness.replay = _exact_retry((failed.value.status_code, failed.value.detail))
-    revealed = await service.start({"principal": BUYER}, _start())
-
-    assert revealed["revealed"] is True
-    assert revealed["counterparty_contact"] == _SELLER_CONTACT
-    assert harness.completions == [_OBLIGATION_REF]
-    assert harness.claims == {_OBLIGATION_REF}
-    assert delivered == [_OBLIGATION_REF]
-
-    # Neither another exact retry nor a new start dispatches again.
-    await service.start({"principal": BUYER}, _start())
-    harness.replay = None
     await service.start({"principal": BUYER}, _start())
     assert delivered == [_OBLIGATION_REF]
 

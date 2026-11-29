@@ -26,7 +26,14 @@ from typing import Any
 from core_storefront.stage_log import stage_event
 from market_alkahest import ALKAHEST_CHAIN_PROBE_LOOP, ALKAHEST_CHAIN_PROBE_ROUTE
 from market_capacity_publication import SiteProjectionState
-from market_contact_exchange import INTRODUCTION_RETENTION_ROUTE
+from market_contact_exchange import (
+    INTRODUCTION_REKEY_ROUTE,
+    INTRODUCTION_RETENTION_ROUTE,
+    rekey_cycle,
+    rekey_preview,
+    retention_cycle,
+    retention_preview,
+)
 from market_storefront_kit import (
     LifecycleRouteError,
     NegotiationWatchdogPolicy,
@@ -39,6 +46,7 @@ from market_storefront.lifecycle import (
     DEAL_SERVICING,
     DELIVERY_RECOVERY,
     enter_stage,
+    INTRODUCTION_REKEY,
     INTRODUCTION_RETENTION,
     NEGOTIATION_WATCHDOG,
     PAYMENT_RECONCILIATION,
@@ -219,30 +227,37 @@ async def publication_preview() -> Mapping[str, Any]:
     )
 
 
-def _introduction_retention() -> Any:
-    composition = _container.resolved_contact_exchange
-    return composition.retention() if composition is not None else None
+def _contact_exchange() -> Any:
+    return _container.resolved_contact_exchange
 
 
 async def introduction_retention_step() -> Mapping[str, Any]:
-    """Run one retention sweep now; answers disabled while contact exchange is."""
-    retention = _introduction_retention()
-    if retention is None:
-        return {"loop": INTRODUCTION_RETENTION, "enabled": False}
-    report = await retention.sweep_once()
-    if report.get("deleted"):
-        logger.info(
-            "[RETENTION] deleted payloads of %d introduction(s)", report["deleted"]
-        )
-    return report
+    """Run one custody retention sweep now; answers disabled while contact exchange is."""
+    composition = _contact_exchange()
+    return await retention_cycle(
+        composition.retention_sweep() if composition is not None else None
+    )
 
 
 async def introduction_retention_preview() -> Mapping[str, Any]:
     """Which introductions the next sweep would delete, deleting none."""
-    retention = _introduction_retention()
-    if retention is None:
-        return {"loop": INTRODUCTION_RETENTION, "enabled": False}
-    return await retention.preview()
+    composition = _contact_exchange()
+    return await retention_preview(
+        composition.retention_sweep() if composition is not None else None
+    )
+
+
+async def introduction_rekey_step() -> Mapping[str, Any]:
+    """Re-encrypt one batch of contacts under custody's primary key now, and report
+    what each key still holds; answers disabled while contact exchange is."""
+    composition = _contact_exchange()
+    return await rekey_cycle(composition.rekey() if composition is not None else None)
+
+
+async def introduction_rekey_preview() -> Mapping[str, Any]:
+    """Which contacts the next re-encryption would rewrite, and each key's holdings."""
+    composition = _contact_exchange()
+    return await rekey_preview(composition.rekey() if composition is not None else None)
 
 
 async def alkahest_chain_probe_step() -> Mapping[str, Any]:
@@ -283,6 +298,12 @@ def register_vm_lifecycle_steps() -> None:
         route=INTRODUCTION_RETENTION_ROUTE,
         step=introduction_retention_step,
         preview=introduction_retention_preview,
+    )
+    register_step(
+        INTRODUCTION_REKEY,
+        route=INTRODUCTION_REKEY_ROUTE,
+        step=introduction_rekey_step,
+        preview=introduction_rekey_preview,
     )
     register_step(
         ALKAHEST_CHAIN_PROBE_LOOP,
@@ -327,6 +348,7 @@ def register_capacity_events_fan_out() -> None:
 def register_vm_loops(
     *,
     retention_interval_seconds: float | None = None,
+    rekey_interval_seconds: float | None = None,
     alkahest_probe_interval_seconds: float | None = None,
 ) -> dict[str, float]:
     """Register each loop's timer over its step, with its configured interval,
@@ -336,12 +358,14 @@ def register_vm_loops(
     configuration states. Publication and the site-projection poller run their
     first cycle as soon as their timers start; the watchdog, the four servicing
     loops (deal servicing, delivery recovery, payment reconciliation and
-    settlement servicing) and the retention sweep run theirs one interval
-    later. Those sweeps change durable deals and introductions, and holding the
-    first one back gives an operator who holds the loops as the storefront
-    starts a whole interval to do so. The retention sweep is registered only
-    when ``retention_interval_seconds`` is given, which startup does while
-    contact exchange is composed, and the Alkahest chain probe only when
+    settlement servicing), the retention sweep and the re-encryption worker
+    run theirs one interval later. Those sweeps change durable deals and
+    introductions, and holding the first one back gives an operator who holds
+    the loops as the storefront starts a whole interval to do so. The
+    retention sweep and the re-encryption worker are registered only when
+    ``retention_interval_seconds`` and ``rekey_interval_seconds`` are given,
+    which startup does while contact exchange is composed, and the Alkahest
+    chain probe only when
     ``alkahest_probe_interval_seconds`` is, which startup does while an
     Alkahest section is configured; the probe's first cycle runs as its timer
     starts, since readiness reads every chain unprobed until it has run.
@@ -396,6 +420,16 @@ def register_vm_loops(
             preview=introduction_retention_preview,
             interval_seconds=retention_interval_seconds,
             initial_delay_seconds=retention_interval_seconds,
+        )
+    if rekey_interval_seconds is not None:
+        intervals[INTRODUCTION_REKEY] = rekey_interval_seconds
+        register_loop(
+            INTRODUCTION_REKEY,
+            route=INTRODUCTION_REKEY_ROUTE,
+            step=introduction_rekey_step,
+            preview=introduction_rekey_preview,
+            interval_seconds=rekey_interval_seconds,
+            initial_delay_seconds=rekey_interval_seconds,
         )
     if alkahest_probe_interval_seconds is not None:
         intervals[ALKAHEST_CHAIN_PROBE_LOOP] = alkahest_probe_interval_seconds

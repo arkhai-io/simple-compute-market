@@ -1,4 +1,8 @@
-"""The promoted accepted-state interpretation against a real introduction table."""
+"""The promoted accepted-state interpretation against introductions held in custody.
+
+Library integration over a real SQLite database built as a storefront chain
+builds it, with custody's keyset and the seller-dispatch claims beside it.
+"""
 
 from __future__ import annotations
 
@@ -9,22 +13,21 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from market_contact_exchange.migrations import BASELINE
 from market_contact_exchange import (
     ContactExchangeComposition,
     ContactSettlementConfig,
+    CustodyIntroductionStore,
     IntroductionAgreement,
-    IntroductionEnd,
     IntroductionPayloadsDeletedError,
+    IntroductionRecord,
     IntroductionRouteError,
-    SQLiteIntroductionStore,
+    SQLiteSellerDispatchClaims,
     claim_seller_dispatch,
 )
 
 from .accepted_deal import (
     BUYER,
     NEGOTIATION,
-    SELLER,
     Runtime,
     accepted_plan,
     authorize,
@@ -33,24 +36,24 @@ from .accepted_deal import (
 )
 
 
-@pytest.fixture
-def db_path(tmp_path: Path) -> Path:
-    return tmp_path / "storefront.db"
+class Held:
+    """Custody and the claims beside it, as one storefront holds them."""
+
+    def __init__(self, custody: CustodyIntroductionStore, claims: SQLiteSellerDispatchClaims):
+        self.custody = custody
+        self.claims = claims
+
+    async def load(self, ref: str) -> IntroductionRecord | None:
+        return await self.custody.read(ref, agreement_ref=NEGOTIATION)
 
 
 @pytest.fixture
-def store(db_path: Path) -> SQLiteIntroductionStore:
-    conn = sqlite3.connect(db_path)
-    try:
-        BASELINE.apply(conn)
-        conn.commit()
-    finally:
-        conn.close()
-    return SQLiteIntroductionStore(db_path)
+def store(custody_store: CustodyIntroductionStore, claims: SQLiteSellerDispatchClaims) -> Held:
+    return Held(custody_store, claims)
 
 
 def _composition(
-    store: SQLiteIntroductionStore,
+    store: Held,
     *,
     origin: str | None = "dc-west",
     config: ContactSettlementConfig | None = None,
@@ -68,14 +71,24 @@ def _composition(
         return {"terminal_state": terminal_state, "settlement_plan": plan}
 
     async def load_obligation(obligation_ref: str) -> Mapping[str, Any] | None:
-        return None
+        # The obligation exists once a start's completion registered its plan.
+        if obligation_ref != ref or "register" not in runtime.calls:
+            return None
+        return {
+            "obligation_ref": ref,
+            "agreement_ref": NEGOTIATION,
+            "obligation_index": 0,
+            "obligation_hash": "0" * 64,
+            "obligation": plan["obligations"][0],
+        }
 
     async def load_origin(negotiation_id: str) -> str | None:
         return origin
 
     composition = ContactExchangeComposition(
         config=lambda: section,
-        store=store,
+        custody=store.custody,
+        claims=store.claims,
         load_thread=load_thread,
         load_obligation=load_obligation,
         load_origin=load_origin,
@@ -151,9 +164,7 @@ async def test_redelivery_reads_the_durable_reveal_and_stops_after_deletion(stor
     assert record.buyer_contact == {"email": "buyer@example.com"}
     assert agreement.origin == "dc-west"
 
-    retention = composition.retention()
-    assert retention is not None
-    await retention.delete_one(ref)
+    await composition.delete_introduction(ref)
     with pytest.raises(IntroductionPayloadsDeletedError):
         await composition.load_revealed(ref)
 
@@ -210,7 +221,8 @@ def test_construction_refuses_contacts_that_do_not_fit_the_origins(store) -> Non
 def test_disabled_contact_exchange_offers_nothing(store) -> None:
     composition = ContactExchangeComposition(
         config=lambda: None,
-        store=store,
+        custody=store.custody,
+        claims=store.claims,
         load_thread=None,  # type: ignore[arg-type]
         load_obligation=None,  # type: ignore[arg-type]
         load_origin=None,  # type: ignore[arg-type]
@@ -218,7 +230,7 @@ def test_disabled_contact_exchange_offers_nothing(store) -> None:
         known_origins=(),
     )
     assert composition.reveal_service(authorize) is None
-    assert composition.retention() is None
+    assert composition.retention_sweep() is None
     assert composition.disclosures() == {}
 
 
@@ -228,14 +240,14 @@ def test_disclosures_state_the_retention_window(store) -> None:
 
 
 def test_of_two_independent_sessions_exactly_one_claims_the_seller_dispatch(
-    store, db_path
+    database: Path,
 ) -> None:
     """One session's uncommitted claim blocks the other's; once it commits,
     the other finds the introduction claimed. A rolled-back claim leaves it
     claimable."""
     ref = "ab" * 32
-    first = sqlite3.connect(db_path, timeout=0)
-    second = sqlite3.connect(db_path, timeout=0)
+    first = sqlite3.connect(database, timeout=0)
+    second = sqlite3.connect(database, timeout=0)
     try:
         first.execute("BEGIN IMMEDIATE")
         assert claim_seller_dispatch(first, ref) is True
@@ -260,33 +272,24 @@ def test_of_two_independent_sessions_exactly_one_claims_the_seller_dispatch(
 
 async def test_concurrent_store_claims_have_one_winner(store) -> None:
     ref = "ab" * 32
-    results = await asyncio.gather(
-        *(store.claim_seller_dispatch(ref) for _ in range(4))
-    )
+    results = await asyncio.gather(*(store.claims.claim(ref) for _ in range(4)))
     assert sorted(results) == [False, False, False, True]
-    assert await store.claim_seller_dispatch(ref) is False
+    assert await store.claims.claim(ref) is False
 
 
-async def test_a_claimed_introduction_keeps_the_redaction_only_rule(store, db_path) -> None:
+async def test_a_claimed_introduction_is_still_redacted_through_custody(
+    store, database: Path
+) -> None:
     composition, _, ref = _composition(store)
     await composition.reveal_service(authorize).start(BUYER, start_request(ref))
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(database)
     try:
         assert conn.execute(
             "SELECT obligation_ref FROM contact_introduction_seller_dispatches"
         ).fetchall() == [(ref,)]
-        for statement in (
-            "UPDATE contact_introductions SET agreement_ref='other'",
-            "UPDATE contact_introductions SET buyer_contact='{\"email\": \"x@x.example\"}'",
-        ):
-            with pytest.raises(sqlite3.IntegrityError, match="one-way payload redaction"):
-                conn.execute(statement)
-        conn.rollback()
     finally:
         conn.close()
-    retention = composition.retention()
-    assert retention is not None
-    await retention.delete_one(ref)
+    await composition.delete_introduction(ref)
     record = await store.load(ref)
     assert record is not None and record.payloads_deleted_at is not None
 
@@ -317,37 +320,3 @@ async def test_a_reveal_whose_first_completion_failed_dispatches_once_on_the_nex
     await service.start(BUYER, start_request(ref))
     await service.start(BUYER, start_request(ref))
     assert len(delivered) == 1
-
-
-async def test_an_end_redacts_the_table_s_introduction_and_converges(store) -> None:
-    composition, _, ref = _composition(store)
-    service = composition.reveal_service(authorize)
-    assert service is not None
-    end = IntroductionEnd(negotiation_id=NEGOTIATION)
-    with pytest.raises(IntroductionRouteError) as never:
-        await service.end(BUYER, ref, end)
-    assert never.value.status_code == 409
-    assert never.value.detail["code"] == "introduction_not_revealed"
-    assert await store.load(ref) is None
-
-    await service.start(BUYER, start_request(ref))
-    ended = await service.end(BUYER, ref, end)
-    assert ended["code"] == "introduction_payloads_deleted"
-    assert await service.end(SELLER, ref, end) == ended
-    record = await store.load(ref)
-    assert record is not None and record.payloads_deleted_at == ended["payloads_deleted_at"]
-
-
-async def test_the_operator_s_deletion_of_the_table_s_introduction_converges(store) -> None:
-    composition, _, ref = _composition(store)
-    service = composition.reveal_service(authorize)
-    assert service is not None
-    assert await composition.delete_introduction(ref) == {
-        "obligation_ref": ref,
-        "redacted": False,
-        "payloads_deleted_at": None,
-    }
-    await service.start(BUYER, start_request(ref))
-    first = await composition.delete_introduction(ref)
-    assert first is not None and first["redacted"] is True
-    assert await composition.delete_introduction(ref) == {**first, "redacted": False}

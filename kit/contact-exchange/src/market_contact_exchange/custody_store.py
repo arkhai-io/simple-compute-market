@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from pathlib import Path
 from typing import TypeVar
 
 from market_introduction_custody import (
@@ -24,15 +25,20 @@ from market_introduction_custody import (
     IntroductionRedactedError,
     Party,
     RedactedIntroduction,
+    RestoreRedaction,
     RevealedIntroduction,
+    check_stored_keys,
     end,
     format_timestamp,
+    load_keyset,
+    preview_restored,
     redact,
+    redact_restored,
 )
 from market_introduction_custody import (
     IntroductionNotRevealedError as CustodyNotRevealedError,
 )
-from sqlalchemy import Connection, Engine
+from sqlalchemy import Connection, Engine, create_engine
 
 from .introduction_routes import (
     IntroductionNotRevealedError,
@@ -44,6 +50,10 @@ from .introduction_routes import (
 #: ``a``, the seller in slot ``b``.
 BUYER_ROLE = "buyer"
 SELLER_ROLE = "seller"
+
+#: The setting a storefront reads custody's keyset from, in its Secret overlay,
+#: as every keyset refusal names it.
+KEYSET_SETTING = "[introduction_custody] keyset"
 
 _T = TypeVar("_T")
 
@@ -91,6 +101,15 @@ class CustodyIntroductionStore:
     @property
     def engine(self) -> Engine:
         return self._engine
+
+    @property
+    def custody(self) -> IntroductionCustody:
+        return self._custody
+
+    def dispose(self) -> None:
+        """Close the engine's pooled connections; a later operation opens new ones."""
+
+        self._engine.dispose()
 
     async def _write(self, operation: Callable[[Connection], _T]) -> _T:
         def run() -> _T:
@@ -175,9 +194,61 @@ class CustodyIntroductionStore:
         return _redaction_time(tombstone)
 
 
+def open_custody_store(db_path: str | Path, keyset_text: str | None) -> CustodyIntroductionStore:
+    """A storefront's introductions in custody, in its SQLite database at ``db_path``.
+
+    The checks a storefront composing custody runs before it serves: the keyset
+    text, ``[introduction_custody] keyset`` from the Secret overlay, is refused
+    when absent or not a keyset custody admits, and a keyset lacking a key any
+    stored contact names is refused naming the key ids, so a storefront never
+    starts with contacts it cannot read. Each refusal is a custody error whose
+    message names the setting or the ids and never the keyset. The engine is
+    custody's alone, over the storefront's existing file; its own tables stay
+    on ``sqlite3``. A file engine pools connections across the threads the
+    store runs custody on.
+    """
+
+    keyset = load_keyset(keyset_text, setting=KEYSET_SETTING)
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        with engine.connect() as conn:
+            check_stored_keys(conn, keyset)
+    except BaseException:
+        engine.dispose()
+        raise
+    return CustodyIntroductionStore(engine, IntroductionCustody(keyset))
+
+
+def redact_restored_introductions(
+    db_path: str | Path, *, preview: bool = False
+) -> RestoreRedaction:
+    """Redact every contact a restored storefront database holds, before it starts.
+
+    A restore undoes every redaction made after the backup, and the evidence of
+    an early end or an operator's deletion was in the database that was lost,
+    so every introduction still holding contacts is redacted, through custody's
+    one deletion operation, and every held contact discarded, in one
+    transaction; ``preview`` counts them and changes nothing. Needs no keyset:
+    nothing is decrypted.
+    """
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        if preview:
+            with engine.connect() as conn:
+                return preview_restored(conn)
+        with engine.begin() as conn:
+            return redact_restored(conn)
+    finally:
+        engine.dispose()
+
+
 __all__ = [
     "BUYER_ROLE",
+    "KEYSET_SETTING",
     "SELLER_ROLE",
     "CustodyIntroductionStore",
     "introduction_record",
+    "open_custody_store",
+    "redact_restored_introductions",
 ]

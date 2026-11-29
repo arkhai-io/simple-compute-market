@@ -16,13 +16,18 @@ from core_storefront.auth import (
     signed_response_headers,
 )
 from fastapi import Request
+from market_contact_exchange import (
+    INTRODUCTION_END_OPERATION,
+    INTRODUCTION_READ_OPERATION,
+    INTRODUCTION_START_OPERATION,
+)
 from market_identity import EMPTY_BODY, Identity
 from starlette.responses import JSONResponse, Response
 from storefront_client.settlement_routes import REFUND, SETTLE, SETTLE_STATUS, bind_settlement_route
 
 import market_storefront.container as _container
 
-#: The buyer routes whose answer can carry access material, by operation, each
+#: The party routes whose answer can carry access material, by operation, each
 #: with the response members that hold it. Such a route's outcome is recorded
 #: without those members, and an exact retry runs the route again, which reads
 #: the material afresh under current admission and is refused after an end,
@@ -30,9 +35,20 @@ import market_storefront.container as _container
 #: changed-request refusal and response signing are as for every route. See
 #: openspec/specs/marketplace-identity/spec.md, "Body-bound authenticated
 #: request and response version".
+#:
+#: An introduction's start and read answer the counterparty's contact; its end
+#: answers none, but is retried by running again as they are. Each answer is
+#: re-derived from custody's record, which only a one-way redaction changes, so
+#: a retry differs from the first answer only where it must: after a redaction
+#: it answers the deleted outcome, and a start whose completion failed
+#: completes. See openspec/specs/contact-exchange-settlement/spec.md,
+#: "Introduction routes record no contact for exact retry".
 CREDENTIAL_CAPABLE_ROUTES: Mapping[str, frozenset[str]] = MappingProxyType({
     SETTLE.operation: frozenset({"tenant_credentials"}),
     SETTLE_STATUS.operation: frozenset({"tenant_credentials"}),
+    INTRODUCTION_START_OPERATION: frozenset({"counterparty_contact"}),
+    INTRODUCTION_READ_OPERATION: frozenset({"counterparty_contact"}),
+    INTRODUCTION_END_OPERATION: frozenset(),
 })
 
 
@@ -306,6 +322,13 @@ def exact_retry_response(
 
 
 def _buyer_response_contract(request: Request, body: Any) -> tuple[str, str] | None:
+    """The operation and resource a party route's response is signed under.
+
+    Most of these routes are the buyer's. The introduction routes admit the
+    deal's buyer and seller principals and authenticate their caller
+    themselves, so for them the contract names the route alone, whichever
+    party calls it.
+    """
     path = request.url.path.rstrip("/")
     method = request.method
     if method == "POST" and path == "/api/v1/negotiate/new":
@@ -326,11 +349,13 @@ def _buyer_response_contract(request: Request, body: Any) -> tuple[str, str] | N
         resource = (
             str(body.get("obligation_ref") or "") if isinstance(body, dict) else ""
         )
-        return "introduction_start", resource
-    if path.startswith("/api/v1/introductions/") and method == "GET":
-        suffix = path[len("/api/v1/introductions/") :]
-        if "/" not in suffix:
-            return "introduction_read", suffix
+        return INTRODUCTION_START_OPERATION, resource
+    if path.startswith("/api/v1/introductions/"):
+        parts = path[len("/api/v1/introductions/") :].split("/")
+        if method == "GET" and len(parts) == 1:
+            return INTRODUCTION_READ_OPERATION, parts[0]
+        if method == "POST" and len(parts) == 2 and parts[1] == "end":
+            return INTRODUCTION_END_OPERATION, parts[0]
     return None
 
 
@@ -507,6 +532,8 @@ async def listing_lifecycle_middleware(request: Request, call_next):
             try:
                 # A credential-capable route resolves its own exact retry by
                 # running again; every other route replays its recorded outcome.
+                # A route that authenticates its caller itself, as the
+                # introduction routes do, has no ``auth`` here and runs.
                 if (
                     auth is not None
                     and auth.exact_retry
