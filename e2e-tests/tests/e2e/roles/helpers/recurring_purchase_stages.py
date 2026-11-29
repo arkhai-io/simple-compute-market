@@ -138,10 +138,25 @@ class RateTerms:
     The lanes' are ``LANE_RATE_TERMS``, a ``PERIOD`` long; a live run states
     its own period (``helpers/live_verification.py``), since on wall time a
     period passes only in real time. The option reserves one period ahead, so
-    approval reserves one period's price.
+    approval reserves one period's price. A setup-priced option, which only a
+    lane's setup rows list, also charges ``setup_amount`` once: its mandate's
+    first part is that once part, owed from approval, and its rate part
+    follows.
     """
 
     period_seconds: int
+    setup_amount: int | None = None
+
+    @property
+    def rate_part(self) -> int:
+        """The rate part's index in the mandate, the receipt and the snapshot:
+        after the setup's once part where the option prices one."""
+        return 0 if self.setup_amount is None else 1
+
+    @property
+    def setup_once(self) -> int:
+        """The setup charge in USD/6 base units: none is zero."""
+        return self.setup_amount or 0
 
     @property
     def period(self) -> str:
@@ -168,17 +183,20 @@ def recurring_settlement(
 ) -> dict[str, Any]:
     """The payments publication clause of a recurring option.
 
-    USD 1.00 an hour paid to ``seller_account`` per ``terms``' period, with no
-    setup charge, so a shipped preset: the payer's stop charges its started
-    period, and the term end returns the last one. With no payee notice it is
-    the on-demand preset; ``payee_notice_seconds`` makes it the spot preset,
-    whose seller may stop with that notice, returning the period it stops in.
-    The run's dispute coverage covers ``delivery_deadline_seconds``.
+    USD 1.00 an hour paid to ``seller_account`` per ``terms``' period, with the
+    setup charge ``terms`` prices, if any: with none, a shipped preset. The
+    payer's stop charges its started period, and the term end returns the last
+    one. With no payee notice it is the on-demand preset;
+    ``payee_notice_seconds`` makes it the spot preset, whose seller may stop
+    with that notice, returning the period it stops in. The run's dispute
+    coverage covers ``delivery_deadline_seconds``.
     """
     recurring: dict[str, Any] = {"period": terms.period,
                                  "reserve_ahead_seconds": terms.reserve_ahead_seconds}
     if payee_notice_seconds is not None:
         recurring["payee_notice_seconds"] = payee_notice_seconds
+    if terms.setup_amount is not None:
+        recurring["setup_amount"] = str(terms.setup_amount)
     return {
         "mechanism": ARKHAI_PAYMENTS_MECHANISM, "asset": ASSET, "rate": HOURLY_RATE, "per": "hour",
         "recurring": recurring,
@@ -200,13 +218,15 @@ def check_recurring_option(
     """What the seller published for ``recurring_settlement``: one period's
     price per ``terms``' period, the entitlements a default buyer accepts — the
     payer's alone for on-demand, beside the seller's notice stop returning its
-    period for spot — and the pool's delivery deadline."""
+    period for spot — the setup charge ``terms`` prices, or none, and the
+    pool's delivery deadline."""
     params = option.settlement_params
     assert (params.get("period"), params.get("reserve_ahead_seconds")) == (
         terms.period, terms.reserve_ahead_seconds,
     ), option
     assert params.get("approval_window") == APPROVAL_WINDOW, option
-    assert "setup_amount" not in params, option
+    setup = None if terms.setup_amount is None else str(terms.setup_amount)
+    assert params.get("setup_amount") == setup, option
     assert option.price_asset == ASSET, option
     assert compute_rate_total(option.price_rates[0],
                               terms.period_seconds) == terms.period_gross, option
@@ -447,11 +467,13 @@ class Recurring04_MandateApproved:
 
         ``Purchase04`` correlated the run's events as one paid deal; its
         mandate is one rate part charging one period's price per period of the
-        driver's ``rate_terms``. The authority's snapshot and receipt — the
+        driver's ``rate_terms``, after a once part of their setup charge where
+        they price one. The authority's snapshot and receipt — the
         lane's double's, or a live module's external target's — verify against the receipt keys the
         payments configuration trusts, bound to that Agreement and mandate;
-        the receipt reserves whole periods of that price, and the payer's
-        available balance fell by exactly the receipt's gross, while nothing
+        the receipt reserves whole periods of that price and the whole setup
+        charge, and the payer's available balance fell by exactly the
+        receipt's gross, while nothing
         else spends from the payer account (a topology guarantee this scenario
         cannot check, so it is logged beside the result). Read before
         ``Stage09a`` converges the fulfillment, so before delivery can start
@@ -467,14 +489,19 @@ class Recurring04_MandateApproved:
         terms = deal_driver.rate_terms
 
         mandate = data.mandate.model_dump(mode="json", by_alias=True, exclude_none=True)
-        assert len(mandate["parts"]) == 1, (
+        assert len(mandate["parts"]) == terms.rate_part + 1, (
             f"the mandate of {negotiation_id} has {len(mandate['parts'])} parts, where a "
-            f"recurring option with no setup charge has one rate part: {mandate['parts']}"
+            f"recurring option has one rate part, after one once part for a setup charge: "
+            f"{mandate['parts']}"
         )
-        (part,) = mandate["parts"]
+        part = mandate["parts"][terms.rate_part]
         assert (part["kind"], part["asset"], part["amount"], part["period"]) == (
             "rate", ASSET, str(terms.period_gross), terms.period,
         ), part
+        if terms.setup_amount is not None:
+            setup = mandate["parts"][0]
+            assert (setup["kind"], setup["asset"], setup["amount"]) == (
+                "once", ASSET, str(terms.setup_amount)), setup
 
         payer = str(deal_state.payer_account)
         payee = str(payment_setting("SELLER_ACCOUNT"))
@@ -493,11 +520,15 @@ class Recurring04_MandateApproved:
         )
         receipt = signed.snapshot.receipt.receipt.model_dump(mode="json", by_alias=True, exclude_none=True)
         assert (receipt["from"], receipt["to"]) == (payer, payee), receipt
-        assert len(receipt["parts"]) == 1, receipt["parts"]
-        (reserved,) = receipt["parts"]
+        assert len(receipt["parts"]) == terms.rate_part + 1, receipt["parts"]
+        reserved = receipt["parts"][terms.rate_part]
         assert reserved["rate"]["period"] == terms.period, reserved
-        gross = int(reserved["gross"])
-        assert gross == terms.period_gross * int(reserved["rate"]["periodsReserved"]) > 0, reserved
+        rate_gross = int(reserved["gross"])
+        assert rate_gross == terms.period_gross * int(reserved["rate"]["periodsReserved"]) > 0, (
+            reserved)
+        if terms.setup_amount is not None:
+            assert int(receipt["parts"][0]["gross"]) == terms.setup_amount, receipt["parts"]
+        gross = rate_gross + terms.setup_once
 
         before = deal_state.payer_available_before
         dropped = {
@@ -584,7 +615,9 @@ class Recurring06_RateStartedAfterActivation:
 
         snapshot = transaction_snapshot(payments_config, deal_state.payer_account,
                                         deal_state.settlement_id)
-        (part,) = snapshot["parts"]
+        terms = deal_driver.rate_terms
+        assert len(snapshot["parts"]) == terms.rate_part + 1, snapshot["parts"]
+        part = snapshot["parts"][terms.rate_part]
         assert part.get("started") is not None, (
             f"the payments authority records no rate start: {part}")
         assert int(part["started"]) >= activated, (
@@ -615,8 +648,9 @@ class Recurring07_AcceptedMoneyShown:
 
         ``Purchase09`` waited for the command to end, once the settlement read
         ready. Its stderr holds the accepted Agreement's terms: the per-period
-        price, the setup charge, the initial reserve — the receipt's gross,
-        what approval took from the payer — and the maximum accepted end, the
+        price, the setup charge, the initial reserve — the receipt's gross
+        beside the setup charge, what approval reserved of the rate part — and
+        the maximum accepted end, the
         Agreement's start plus its duration. This stage observes only that
         stderr holds them, not when they were printed; each buyer's own tests
         prove they precede its settlement stage, which approves (bare metal's
@@ -637,8 +671,9 @@ class Recurring07_AcceptedMoneyShown:
             DISCLOSURE_TITLE,
             f"  Accepted price: {terms.period_gross} minor units of {ASSET} per_period "
             f"({terms.period}, {terms.period_seconds} seconds)",
-            f"  Setup once charge: 0 minor units of {ASSET}",
-            f"  Initial reserve: {deal_state.receipt_gross} minor units of {ASSET};",
+            f"  Setup once charge: {terms.setup_once} minor units of {ASSET}",
+            f"  Initial reserve: {deal_state.receipt_gross - terms.setup_once} minor units "
+            f"of {ASSET};",
             f"  Maximum accepted end: {end.isoformat()}",
         )
         missing = [row for row in expected if row not in shown]
@@ -696,11 +731,12 @@ class Recurring08_BuyerEnds:
 
         snapshot = transaction_snapshot(payments_config, deal_state.payer_account,
                                         deal_state.settlement_id)
-        assert len(snapshot["parts"]) == 1, snapshot["parts"]
         terms = deal_driver.rate_terms
+        assert len(snapshot["parts"]) == terms.rate_part + 1, snapshot["parts"]
         assert_payer_stop(snapshot, payer=str(deal_state.payer_account),
-                          period_price=terms.period_gross, period_seconds=terms.period_seconds)
-        stop = snapshot["parts"][0]["stop"]
+                          period_price=terms.period_gross, period_seconds=terms.period_seconds,
+                          part=terms.rate_part)
+        stop = snapshot["parts"][terms.rate_part]["stop"]
 
         read = deal_driver.lifecycle_read(deal_state.negotiation_id)
         assert read.delivery.recorded_end is not None, read.delivery
@@ -728,19 +764,20 @@ class Recurring09_PayerChargedOnePeriod:
     ):
         """The started period was charged and the rest of the reservation
         returned: the payer's available balance is what ``Purchase01`` read,
-        less one period's price, while nothing else spends from the account."""
+        less one period's price and any setup charge, which a payment stop
+        alone does not reverse, while nothing else spends from the account."""
         require_state(deal_state, "buyer_end", "payer_account", "payer_available_before")
         payer = str(deal_state.payer_account)
-        price = deal_driver.rate_terms.period_gross
+        price = deal_driver.rate_terms.period_gross + deal_driver.rate_terms.setup_once
         after = payer_available(payments_config, payer)
         before = deal_state.payer_available_before
         expected = {**before, ASSET: before.get(ASSET, 0) - price}
         assert after == expected, (
             f"payer {payer}'s available balance is {after} after the buyer's stop; it was "
-            f"{before} before the purchase, and one period costs {price} {ASSET}"
+            f"{before} before the purchase, and one period and the setup cost {price} {ASSET}"
         )
         deal_state._payer_charged = True
-        log.info("[r09] Payer %s available %s: one period's %s %s charged", payer, after,
+        log.info("[r09] Payer %s available %s: one period and the setup, %s %s, charged", payer, after,
                  price, ASSET)
 
 

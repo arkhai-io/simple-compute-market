@@ -27,10 +27,30 @@ Agreement's start and the rate part's start. It then arms the teardown gate
   (``Reservation06``) and lane time set there; the rate part ends with
   ``returned``, the storefront records the term end and tears the deal down, and
   the buyer's read does not call it funds running out (``MaximumTerm07``,
-  ``MaximumTerm08``).
+  ``MaximumTerm08``). Its late-start variant has the site activate the deal
+  after the Agreement's start (``LateStart08``), so the part starts late and
+  the Agreement's end falls inside a period, which is returned
+  (``LateStart09``);
+- **the buyer's stop during a spot notice** — the seller's notice held as a
+  pending stop (``Preemption07``), then the buyer's own ``end`` before it is due
+  (``Recurring08``): the payer's stop charges the started period, and once lane
+  time passes the notice's instant the payer's end still stands, with no
+  seller's stop (``NoticeBuyerStop09``);
+- **the on-demand notice refused** — the seller's notice on an on-demand deal,
+  whose option entitles no seller stop, refused by the storefront naming
+  ``delivery_end`` before any request reaches the payments authority
+  (``NoticeRefused07``); the buyer then ends the deal by its own stop.
 
-Each then runs the canonical teardown, ``Stage11a2`` and ``Stage11b``. Every
-instant is reached by setting lane time straight to it, never by waiting.
+Those that end by the buyer's stop share the recurring purchase's ``Recurring08``
+to ``Recurring10``. Each runs the canonical teardown, ``Stage11a2`` and
+``Stage11b``. Every instant is reached by setting lane time straight to it,
+never by waiting.
+
+A setup row lists the lane's setup-priced option (``SETUP_AMOUNT``), its
+mandate's once part beside the rate part; the recurring purchase's stages read
+the rate part by its index (``RateTerms.rate_part``). The baseline's setup
+variant ends by the buyer's stop, which leaves the setup charge with the seller
+(``SetupBaseline11``).
 
 The payments service reserves a started rate part further by its own
 scheduler; the lane's payments double reserves only when its reservation
@@ -66,14 +86,17 @@ from typing import Any, Optional
 import pytest
 from market_deal_lifecycle_buyer import FUNDING_STOP
 from market_deal_lifecycle_client import SyncSellerLifecycleClient
+from market_deal_lifecycle_contracts.models import Rejected
 
 from tests.e2e.roles.helpers.compute_deal import advance_storefront, assert_lease_watchdog_held
+from tests.e2e.roles.helpers.compute_deal_stages import reach_agreement_instant
 from tests.e2e.roles.helpers.domain_deal import require_state
 from tests.e2e.roles.helpers.lane_doubles import payments_controls
 from tests.e2e.roles.helpers.lane_time import LaneTime
 from tests.e2e.roles.helpers.payments import payment_setting
 from tests.e2e.roles.helpers.producer_assertions import (
     assert_funds_exhausted,
+    assert_payer_stop,
     assert_payee_stop,
     assert_payee_stop_pending,
     assert_term_end,
@@ -104,6 +127,12 @@ FIRST_RESERVATION_PERIODS = 2
 FUNDED_PERIODS = FIRST_RESERVATION_PERIODS + 1
 #: The spot row's seller notice: the shipped spot preset's realistic notice.
 SPOT_NOTICE_SECONDS = 120
+#: The setup charge a setup row's option prices, in USD/6 base units: USD 0.10.
+SETUP_AMOUNT = 100_000
+#: How long after the Agreement's start the late-start row's site activates
+#: the deal: inside the lane's delivery deadline, and not a whole number of
+#: periods, so the Agreement's end falls inside a period of the late part.
+LATE_START_SECONDS = 120
 
 
 @dataclass
@@ -506,3 +535,153 @@ class MaximumTerm08_NotFundsRunningOut:
         deal_state._payer_charged = True
         log.info("[m08] The buyer's read of Agreement %s names no funding stop",
                  deal_state.negotiation_id)
+
+
+# ===========================================================================
+# The maximum term after a late start
+# ===========================================================================
+
+class LateStart08_ActivationAfterTheStart:
+    def test_l08_lane_time_passes_the_agreements_start_before_activation(
+        self, lane_time, deal_state: RateServicingState,
+    ):
+        """Lane time moves past the Agreement's start before the site activates.
+
+        The fulfillment has not converged yet, so the site's activation, and
+        with it the rate part's start, falls at this later instant, inside the
+        delivery deadline: the deal is delivered late, not undelivered.
+        """
+        require_state(deal_state, "agreement_start", "settlement_id")
+        _require_lane_double(lane_time, "a late activation")
+        start = int(deal_state.agreement_start.timestamp())
+        reach_lane_instant(lane_time, start + LATE_START_SECONDS, fixed_by_agreement=False)
+        log.info("[l08] Lane at %s, %ss past the Agreement's start, before activation",
+                 start + LATE_START_SECONDS, LATE_START_SECONDS)
+
+
+class LateStart09_TermEndedInsideAPeriod:
+    def test_l09_the_agreements_end_fell_inside_a_period_of_the_late_part(
+        self, payments_config, deal_state: RateServicingState,
+    ):
+        """The late part's periods run from its own start, so the Agreement's
+        end falls inside one, which the term end returned: the part settled only
+        the whole periods before it, as ``MaximumTerm07``'s assertion held."""
+        require_state(deal_state, "_deal_ended", "agreement_start", "agreement_end",
+                      "payer_account", "settlement_id")
+        part = _the_part(payments_config, deal_state)
+        started = int(part["started"])
+        end = math.ceil(deal_state.agreement_end.timestamp())
+        assert started == int(deal_state.agreement_start.timestamp()) + LATE_START_SECONDS, (
+            f"the part started at {started}, not {LATE_START_SECONDS}s after the Agreement's "
+            f"start {deal_state.agreement_start}: {part}"
+        )
+        into_period = (end - started) % PERIOD_SECONDS
+        assert into_period, f"the Agreement's end {end} falls on a period boundary of {part}"
+        assert int(part["stop"]["settled"]["gross"]) == (end - started) // PERIOD_SECONDS * (
+            PERIOD_GROSS), part
+        log.info("[l09] Agreement %s ended %ss into a period of its part started at %s",
+                 deal_state.negotiation_id, into_period, started)
+
+
+# ===========================================================================
+# The buyer's stop during a spot notice
+# ===========================================================================
+
+class NoticeBuyerStop09_PayerStopStands:
+    def test_n09_the_buyers_stop_stands_once_the_notice_falls_due(
+        self, payments_config, storefront_admin_client, lane_time,
+        deal_driver: RecurringPurchaseDriver, deal_state: RateServicingState,
+    ):
+        """The buyer's stop, before the seller's notice was due, is the part's.
+
+        ``Recurring08`` stopped the part a minute into its first period, before
+        the instant the seller's notice takes effect. Lane time is set past that
+        instant and the storefront's servicing steps once: the part's stop is
+        still the payer's, at the buyer's instant, charging its started period,
+        and the storefront's recorded end is still the payer's, with nothing
+        filed.
+        """
+        require_state(deal_state, "buyer_end", "stop_effective_at", "payer_account",
+                      "settlement_id", "negotiation_id")
+        part = _the_part(payments_config, deal_state)
+        stopped_at = int(part["stop"]["effectiveAt"])
+        assert stopped_at < deal_state.stop_effective_at, (
+            f"the buyer's stop took effect at {stopped_at}, not before the seller's notice "
+            f"due at {deal_state.stop_effective_at}: {part}"
+        )
+        reach_lane_instant(lane_time, deal_state.stop_effective_at + 1, fixed_by_agreement=False)
+        advance_storefront(storefront_admin_client, deal_driver.servicing_loop)
+
+        snapshot = _the_snapshot(payments_config, deal_state)
+        assert_payer_stop(snapshot, payer=str(deal_state.payer_account),
+                          period_price=PERIOD_GROSS, period_seconds=PERIOD_SECONDS)
+        assert int(snapshot["parts"][0]["stop"]["effectiveAt"]) == stopped_at, snapshot["parts"]
+        _recorded_end_with_no_filing(deal_driver, deal_state, cause="payer", at=stopped_at)
+        log.info("[n09] Agreement %s: the buyer's stop at %s stands past the seller's notice "
+                 "due at %s", deal_state.negotiation_id, stopped_at, deal_state.stop_effective_at)
+
+
+# ===========================================================================
+# The on-demand notice refused
+# ===========================================================================
+
+class NoticeRefused07_OnDemandNoticeRefused:
+    def test_n07_the_storefront_refuses_a_notice_no_seller_stop_entitles(
+        self, payments_config, storefront_admin_client, deal_driver: RecurringPurchaseDriver,
+        deal_state: RateServicingState,
+    ):
+        """The seller's notice on an on-demand deal is refused, naming ``delivery_end``.
+
+        The storefront's administrator submits it through the typed seller
+        lifecycle client, the call ``deals preempt`` makes. The accepted option
+        entitles no seller stop, so the storefront refuses it before any
+        request reaches the payments authority, saying that a seller's actual
+        non-delivery is a ``delivery_end``. The part runs on with no pending or
+        final stop, and a servicing step records no end.
+        """
+        require_state(deal_state, "_accepted_money_shown", "payer_account", "settlement_id",
+                      "negotiation_id")
+        answer = SyncSellerLifecycleClient(storefront_admin_client).notice(
+            deal_state.negotiation_id, operation_key=f"preempt-{deal_state.negotiation_id}",
+        )
+        assert isinstance(answer.outcome, Rejected), answer
+        assert "delivery_end" in answer.outcome.reason, answer
+        part = _the_part(payments_config, deal_state)
+        assert (part.get("pendingStop"), part.get("stop")) == (None, None), part
+        advance_storefront(storefront_admin_client, deal_driver.servicing_loop)
+        read = deal_driver.lifecycle_read(deal_state.negotiation_id)
+        assert (read.delivery.progress, read.delivery.recorded_end) == ("active", None), (
+            read.delivery)
+        assert read.filings == [], read.filings
+        log.info("[n07] The seller's notice on on-demand Agreement %s refused: %s",
+                 deal_state.negotiation_id, answer.outcome.reason)
+
+
+# ===========================================================================
+# The baseline's setup variant
+# ===========================================================================
+
+class SetupBaseline11_SetupChargeKept:
+    def test_sb11_the_buyers_stop_leaves_the_setup_charge_with_the_seller(
+        self, payments_config, deal_driver: RecurringPurchaseDriver,
+        deal_state: RateServicingState,
+    ):
+        """A payment stop alone does not reverse the setup charge.
+
+        The deal was delivered, so nothing established non-delivery: the once
+        part, owed from approval, is kept for the payee, nothing of it reversed
+        or refunded, while the rate part's stop charged its started period
+        (``Recurring08``).
+        """
+        require_state(deal_state, "buyer_end", "payer_account", "settlement_id")
+        terms = deal_driver.rate_terms
+        assert terms.setup_amount is not None, "a setup row prices a setup charge"
+        snapshot = transaction_snapshot(payments_config, deal_state.payer_account,
+                                        deal_state.settlement_id)
+        assert len(snapshot["parts"]) == 2, snapshot["parts"]
+        setup = snapshot["parts"][0]
+        kept = int(setup["held"]) + int(setup["released"])
+        assert (int(setup["gross"]), kept) == (terms.setup_amount, terms.setup_amount), setup
+        assert (int(setup["reversed"]), int(setup["refunded"])) == (0, 0), setup
+        log.info("[sb11] Agreement %s's setup charge of %s kept for the seller",
+                 deal_state.negotiation_id, terms.setup_amount)

@@ -571,6 +571,22 @@ deals and dispute filings are verified live against a prepared topology". Touche
   option (D10). Verify that the existing rate rows' fixtures select the setup-free
   option and that the storefront starts with the declaration (its startup refusal
   passes).
+  Its evidence passed, but it is left unchecked, since the section returns to planning
+  with its work committed in progress. Done: `storefront.bob.lane.toml` declares `setup = true`; the clause's setup amount is
+  the row's, not the storefront's: `RateTerms` (`recurring_purchase_stages.py`) gains
+  `setup_amount`, which `recurring_settlement` writes as the clause's
+  `recurring.setup_amount` and `check_recurring_option` holds the published option to
+  (absent for every other row), and a rate row states it on its `RateRow`
+  (`SETUP_AMOUNT`, USD 0.10, in `rate_servicing_stages.py`). The recurring purchase's
+  stages read the rate part by `RateTerms.rate_part`, after the setup's once part:
+  `Recurring04` (mandate, receipt, payer's drop including the setup), `Recurring06`,
+  `Recurring07` (the setup line, and an initial reserve that excludes it, as the buyer
+  prints it), `Recurring08` and `Recurring09` (the setup charge not returned by a stop).
+  System level, the VM lane locally under `E2E_VMS_PROJECT=coc-converge-vm`: the
+  storefront started with the declaration, and `e2e_vm_rate_servicing` passed in full on
+  a fresh stack (217), its existing rows' options checked setup-free.
+  `test_domain_stack_configuration.py` already drops the lane's `rate_servicing` table
+  from its comparison with `storefront.bob.toml`, and passed.
 - [ ] 5.2 Add the servicing rows to `vms/rate_servicing/` under `e2e_vm_rate_servicing`,
   each on its own deal on lane time with every timer held: the baseline's setup variant;
   the buyer's earlier stop during a spot notice; the on-demand notice refused at
@@ -580,6 +596,34 @@ deals and dispute filings are verified live against a prepared topology". Touche
   variant among them; a late start and an end inside a period at the maximum term (D9,
   D10; the delta's scenario "A setup charge is returned for a deal never delivered").
   Verify each locally with `make -C e2e-tests test-e2e-vm E2E_MODULE=<marker>`.
+  In progress, four rows of seven written and passing; the rest not started:
+  - Written, each a module in `vms/rate_servicing/` under `e2e_vm_rate_servicing`, its
+    stages in `rate_servicing_stages.py`, its order in
+    `tests/unit/test_recurring_purchase_stages.py`, its host, pool, resource and GPU
+    model in `host_registry.py`: `test_setup_baseline.py` (the recurring purchase on the
+    setup-priced option, ended by the buyer's stop; `SetupBaseline11` holds the once
+    part kept, nothing reversed or refunded); `test_notice_buyer_stop.py`
+    (`Preemption07`, then `Recurring08` before the notice is due; `NoticeBuyerStop09`
+    holds the payer's stop standing once lane time passes the notice's instant);
+    `test_notice_refused.py` (`NoticeRefused07`: the storefront refuses the on-demand
+    notice naming `delivery_end`, nothing reaches the payments double, then the buyer's
+    stop); `test_maximum_term_late_start.py` (`LateStart08` moves lane time 120s past
+    the Agreement's start before convergence activates the deal; `LateStart09` holds the
+    Agreement's end inside a period of the late part, returned) — one row for "a late
+    start and an end inside a period", since the late start is what puts the end inside
+    a period. System level, the VM lane locally, on a fresh stack: `e2e_vm_rate_servicing`
+    passed (217). Differs from the plan: the refused notice is sent through the typed
+    seller lifecycle client, the call `market-storefront deals preempt` makes, as the
+    preemption row sends its notice; the command itself signs with the storefront's own
+    configured signer and settings, which the harness container does not hold.
+  - Not started: the undelivered rate deal past its delivery deadline (setup returned,
+    `delivered: false`), and both orders of an activated deal never available (the setup
+    variant among them). Each needs a ruling programmed from the producer's traces
+    (`payee-filed-undelivered-capped-penalty`, `payee-filed-delivered-keeps-setup` in
+    `kit/arkhai-mediation/.../mediation.vectors.json`), and the never-available orders a
+    lane mechanism holding `available` back after activation, which no stage has yet:
+    the create gate (`Stage07a`) held past the deadline gives the undelivered row, not an
+    activated one.
 - [ ] 5.3 Add the dispute rows to `vms/rate_dispute/` under `e2e_vm_rate_dispute`, each
   ruling programmed at the mediation double from the producer's published traces and
   gated with `pause_before_effects` where servicing is stepped while it waits: the
@@ -617,6 +661,31 @@ deals and dispute filings are verified live against a prepared topology". Touche
   `e2e_vm_rate_servicing` and `e2e_vm_rate_dispute`, which validation's pipeline run must
   show passing; `e2e_vm_live_dispute`'s revision scenario is live evidence the
   coordinator supplies (section 7).
+
+  Handoff (the section stopped part-way, sized for one session and needing several; the
+  owner chose to commit its work in progress and return the change to planning, to split
+  what remains into sections of one session each, and lets the plan split a round's
+  sessions wherever it asks):
+  - Done and passing locally: 5.1, and four of 5.2's rows. Not started: 5.2's
+    undelivered and never-available rows, every row of 5.3, 5.4's live scenario. 5.5:
+    the four rows run under the existing `e2e_vm_rate_servicing` marker, whose
+    description in `e2e-tests/pyproject.toml` and comment in `e2e-tests/Makefile` name
+    them; any marker 5.3 or 5.4 adds is still owed.
+  - The stack stays up between runs: `make -C e2e-tests test-buyer-machine
+    NETWORK=coc-converge-vm_default BUYER_MODULE=<marker> RUNNER_PROFILES=docker,payments-lane,vms-lane
+    PYTEST_ARGS=<module paths>` runs rows against it in about a minute, the test tree
+    mounted read-only, so no rebuild is needed for a test edit. A module that already
+    ran on a stack cannot run there again, since a listing's binding to its resource
+    outlives the listing: rerun on a fresh stack (`test-e2e-vm`, which takes it down
+    first). Take it down after: `make -C e2e-tests e2e-vm-down
+    E2E_VMS_PROJECT=coc-converge-vm`.
+  - A setup row reads the rate part at `RateTerms.rate_part` (1) and the setup's once
+    part at 0. The VM buyer's "Initial reserve" excludes the setup charge, which it
+    prints as "Setup once charge"; the payer's drop at approval includes both.
+  - Each row needs a GPU model of the registry's filter spec no other module declares;
+    still unused: `V100`, `T4`, `RTX A6000`, `RTX A5500`, `RTX A4500`, `RTX A4000`,
+    the workstation Ada models and the datacenter Hopper and Blackwell models but those
+    `grep` finds.
 
 ## 6. The bare-metal lane's rows and twins
 

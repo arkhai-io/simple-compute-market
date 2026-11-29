@@ -159,6 +159,35 @@ MAXIMUM_TERM_ORDER = [
     *READINESS, *PURCHASE, *DELIVERY, RESERVATION, "MaximumTerm07_TermEnds", *TEARDOWN,
     "MaximumTerm08_NotFundsRunningOut",
 ]
+#: The baseline's setup variant: the recurring purchase on the setup-priced
+#: option, the setup charge kept after the payer's return.
+SETUP_BASELINE_ORDER = [
+    *READINESS, *PURCHASE, *DELIVERY, "Recurring08_BuyerEnds", *TEARDOWN,
+    "Recurring09_PayerChargedOnePeriod", "SetupBaseline11_SetupChargeKept",
+    "Recurring10_SellerListsTheDealEnded",
+]
+#: The buyer's stop during a spot notice: the notice held, the buyer's end
+#: before it is due, the stop standing past the notice's instant, then the
+#: recurring purchase's teardown, balance and list.
+NOTICE_BUYER_STOP_ORDER = [
+    *READINESS, *PURCHASE, *DELIVERY, "Preemption07_SellerNoticeHeld",
+    "Recurring08_BuyerEnds", "NoticeBuyerStop09_PayerStopStands", *TEARDOWN,
+    "Recurring09_PayerChargedOnePeriod", "Recurring10_SellerListsTheDealEnded",
+]
+#: The on-demand notice refused, then the recurring purchase's buyer end.
+NOTICE_REFUSED_ORDER = [
+    *READINESS, *PURCHASE, *DELIVERY, "NoticeRefused07_OnDemandNoticeRefused",
+    "Recurring08_BuyerEnds", *TEARDOWN,
+    "Recurring09_PayerChargedOnePeriod", "Recurring10_SellerListsTheDealEnded",
+]
+#: The maximum term after a late start: lane time past the Agreement's start
+#: before convergence activates the deal, then the maximum term's row with the
+#: end checked to fall inside a period.
+LATE_START_ORDER = [
+    *READINESS, *PURCHASE, "LateStart08_ActivationAfterTheStart", *DELIVERY, RESERVATION,
+    "MaximumTerm07_TermEnds", "LateStart09_TermEndedInsideAPeriod", *TEARDOWN,
+    "MaximumTerm08_NotFundsRunningOut",
+]
 #: The watchdog's cases on one deal, delivered while the in-process ``buy``
 #: waits at the harness's gate: monitored from available and into the first
 #: period, killed and stale, resumed, then, inside the teardown gate, the access
@@ -207,6 +236,15 @@ ORDERS = {
             ("test_funds_exhausted.py", FUNDS_EXHAUSTED_ORDER),
             ("test_preemption.py", PREEMPTION_ORDER),
             ("test_maximum_term.py", MAXIMUM_TERM_ORDER),
+        )
+    },
+    **{
+        SCENARIOS / "vms" / "rate_servicing" / module: order
+        for module, order in (
+            ("test_setup_baseline.py", SETUP_BASELINE_ORDER),
+            ("test_notice_buyer_stop.py", NOTICE_BUYER_STOP_ORDER),
+            ("test_notice_refused.py", NOTICE_REFUSED_ORDER),
+            ("test_maximum_term_late_start.py", LATE_START_ORDER),
         )
     },
     **{
