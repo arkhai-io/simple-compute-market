@@ -1010,6 +1010,9 @@ remain.
 - `api-credits`: `idempotency_key` required on consume and consume-batch.
 - `deployment-state`: the migrate command's `VACUUM`, and the replay table owned by
   `kit/authenticated-requests`.
+- `market-composition`: the stage-event read's route service answering one page, a
+  stream request refused signed after admission, and the page chosen from the signed
+  query alone (D45–D47).
 
 `settlement-servicing`'s identical-retry scenario concerns the payments service's own
 replay and does not change; its signed heartbeat requirement does (D36).
@@ -1780,6 +1783,81 @@ D20's cadence and D29's reviewed foundation round stand. The plan adds
 unauthenticated mark to the API-credits wiring, which section 7 took over from section
 8 when the two were joined, and section 7 resumes at its route check. No round or
 section is added.
+
+### D45 — The stage-event read is a page, its query admitted as every route's
+
+The storefronts' stage-event read, `GET /api/v1/system/events` (`admin_system_events`,
+`RERUN`, no target under D28), answers one page of the log and never an event stream.
+It refuses a `stream` parameter whose value is other than `false` with 400, naming
+polling; it admits an unknown or repeated query parameter as every other route does,
+under the framework's parsing (an unknown one ignored, a repeated scalar read as its
+last value); and it reads no request header, so `Last-Event-ID` no longer moves
+`since_id`. `StageEventRouteService.signed_resource` and its allowed-parameter set,
+`resume_point`, `StageEventRouteService.stream`, and the VM and API-credits handlers'
+`StreamingResponse` branches go.
+
+Version 2 refused an unknown parameter, a repeated one and a stream because each could
+change what is read without changing the canonical resource that was signed. Under
+version 3 every request's signature covers `@query` (D25), verified against the raw
+query string received, so a parameter reaching the handler is one the administrator
+signed and the first two refusals protect nothing. The stream refusal keeps its own
+ground: the core's wrapper holds every answer whole before signing it
+(`tools/request-replay/src/request_replay/asgi.py`, `capture`), so an admitted stream
+would never be sent. Nothing sends a stream request or `Last-Event-ID`: the canonical
+client sends `stream=false` and polls, every stream request has been refused before the
+handlers' stream branches since before 0.4.0, and only the VM storefront refused the
+header, while bare metal and API credits let an unsigned header move the page (0.4.0
+included). Not reading it closes that gap without a check. `docs/configuration.md`'s
+"and its SSE stream" goes with the branches.
+
+Rejected: keeping every refusal and applying the header's on every storefront, which
+leaves one route with a closed query, the per-route query declaration D25 rejected, for
+no remaining protection; refusing a repeated parameter alone, the same objection for one
+check; refusing `Last-Event-ID` explicitly, a check on a header nothing sends, which an
+intermediary could use to fail a valid read; designing signed streaming, a new profile
+and wrapper capability no roadmap goal names; leaving `market-composition` unrestated,
+which after the archive would prescribe a mechanism this change deletes.
+
+### D46 — The stream refusal is the kit route service's, signed after admission
+
+The storefront kit's stage-event route service makes the stream refusal, after the
+request is admitted and before the log is read, for every storefront binding it; bare
+metal, whose handler declares no `stream` parameter today, passes the parameter's value
+to it as the VM and API-credits handlers do. The core signs the 400 as every answer to
+a request carrying a request identity (D11), and the request ID is reserved; the read
+being `RERUN`, an exact retry re-runs and is refused again, no outcome recorded.
+
+Rejected: refusing before admission, unsigned, as each storefront does today, which
+goes against D11 and needs the core's wrapper or each storefront's own code ahead of it
+to know one route's query; a refusal in each storefront's handler, a domain-local copy
+of a control the storefronts bind, which `market-composition` forbids.
+
+### D47 — `market-composition`'s deal-control requirement is restated
+
+`market-composition`'s "Storefront deal controls are kit-owned route services" is
+restated whole, its stage-event sentence and scenario replaced by D45 and D46: the read
+answers one page, refuses a stream request with 400 after admission and before reading
+the log, and chooses the page from the signed query alone. Its new scenarios are a
+stream request refused with a signed 400 and a `Last-Event-ID` header that does not move
+the page. The existing scenario "An event read carries a parameter the signature does
+not bind" keeps its title, since a restated requirement keeps every scenario it had, and
+now says what its title means under version 3: a parameter an intermediary added,
+removed or changed after signing is refused by the signature, 401, before the log is
+read. An unknown or repeated parameter the administrator signed gains no scenario here:
+it is admitted, and its coverage is `marketplace-identity`'s `@query` requirement (D25),
+which a further scenario would restate in a second home. Today's status-only refusal tests become an integration test
+per storefront, through the typed client and a raw request, proving both scenarios.
+
+Rejected: placing the rule under another capability, which cannot modify
+`market-composition`'s requirement.
+
+### D48 — The implementation cadence is unchanged again
+
+D44 stands. D45–D47's work joins section 9, whose tasks 9.3, 9.4, 9.12 and 9.15 already
+touch the stage-event handlers and whose route services section 9 binds; the remaining
+work is section 9 with section 14, then sections 15–16, as one review round, as the
+owner directed at seq 168. Rejected: a separate round for the stage-event read, a
+review round for a few lines.
 
 ## Open Questions
 

@@ -131,6 +131,11 @@ transaction the attempt still holds, and
 - **Corrections that fall out of the move:** the deal-lifecycle routes reserve request
   IDs and stop signing refusals over an invented identity; the VM callback middleware's
   refusals are signed (D3, D15).
+- **The stage-event read is a page:** with every query covered by `@query`, the
+  storefronts' stage-event read stops rebuilding a signed resource and admits its query
+  as every route does; it refuses a stream request in the storefront kit's route
+  service, signed after admission, and reads no `Last-Event-ID` header; its unreachable
+  stream branches go (D45–D47).
 
 The identity-lifecycle remainder of `service-identity-signing` — the API-credits
 `X-Admin-Key` fallback's removal, durable rotation of the API-credits service's trust,
@@ -174,6 +179,9 @@ None.
   the key's status.
 - `deployment-state`: the migrate command reclaims space; the replay table belongs to
   `kit/authenticated-requests`; the deal-lifecycle transport rows are deleted.
+- `market-composition`: the stage-event read's route service answers one page, refuses
+  a stream request signed after admission, and chooses the page from the signed query
+  alone.
 
 ## Non-Goals
 
@@ -218,7 +226,8 @@ authority's authentication code listed in the design's findings; every typed cli
 Alembic revisions, the registry's renamed evidence columns among them; the API-credits
 consume models; the evidence carriers and verifiers of `kit/deal-lifecycle-contracts`,
 `kit/deal-lifecycle`, `kit/deal-lifecycle-buyer`, `kit/deal-servicing` and the VM
-buyer. Configuration: a retention key and a
+buyer; `kit/storefront`'s stage-event route service and the three storefronts'
+event-read handlers (D45, D46). Configuration: a retention key and a
 sweep-interval key on every authority, in its settings and Helm values schema. Packages: `arkhai-kit-identity`
 takes an incompatible minor bump and every dependent's bound moves (D17).
 
@@ -230,7 +239,8 @@ takes an incompatible minor bump and every dependent's bound moves (D17).
 - [x] Existing subsystem specifications — `marketplace-identity`,
       `physical-provisioning`, `registry-discovery`, `storefront-publication`,
       `introduction-delivery`, `compute-provisioning-contract`, `api-credits`,
-      `deployment-state`, `deal-lifecycle`, `site-capacity`, `settlement-servicing`
+      `deployment-state`, `deal-lifecycle`, `site-capacity`, `settlement-servicing`,
+      `market-composition`
 - [ ] New subsystem specification
 - [ ] No permanent documentation change
 
@@ -355,3 +365,11 @@ section on idempotent operations (D30).
 - D43 the unauthenticated marks named: `marketplace-identity` `architecture.md`, with
   D41; the rest is the route contracts' declarations.
 - D44: no permanent destination — the cadence is the plan's, not current behaviour.
+- D45 the stage-event read a page, its query admitted: `market-composition` spec,
+  "Storefront deal controls are kit-owned route services"; `docs/configuration.md`'s
+  failure-policy table drops "and its SSE stream".
+- D46 the stream refusal the kit route service's, signed after admission:
+  `market-composition` spec, the same requirement.
+- D47: no permanent destination — the restated requirement is D45's and D46's
+  destination; the decision records only where it goes.
+- D48: no permanent destination — the cadence is the plan's, not current behaviour.
