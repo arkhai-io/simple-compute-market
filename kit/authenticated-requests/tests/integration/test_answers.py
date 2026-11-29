@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 from pathlib import Path
 
 import httpx
@@ -133,6 +134,33 @@ def test_the_signed_outcome_hook_receives_both_records_and_both_bodies(world: Wo
         )
         assert request.verified and answer.verified
         assert answer.evidence is not None and answer.evidence.request_id == outcome.request.request_id
+
+
+def test_the_signed_outcome_hook_runs_off_the_event_loop_before_the_answer_is_sent(
+    tmp_path: Path, form: str, caller_signer: Signer
+) -> None:
+    # A hook writing evidence to a database waits on its lock; run on the event
+    # loop it would stall every other request meanwhile.
+    loop_threads: list[int] = []
+    hook_threads: list[int] = []
+    sent_before_hook: list[bool] = []
+    received: list[httpx.Response] = []
+
+    def hook(outcome: object) -> None:
+        hook_threads.append(threading.get_ident())
+        sent_before_hook.append(bool(received))
+
+    world = make_world(tmp_path, form, caller_signer, on_signed_outcome=hook)
+
+    async def scenario(caller: Caller) -> None:
+        loop_threads.append(threading.get_ident())
+        received.append(await caller.send("POST", "/items/a/set", operation="item_set", resource="a", body={"value": 5}))
+
+    world.run(scenario)
+
+    assert received[0].status_code == 200
+    assert len(hook_threads) == 1 and hook_threads[0] != loop_threads[0]
+    assert sent_before_hook == [False]
 
 
 class LosesItsRecord:

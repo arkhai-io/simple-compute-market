@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi import HTTPException
 from market_capacity_publication import PublicationBinding
@@ -13,6 +15,10 @@ from tests.fulfillment_fixtures import (
     VmLifecycleFixture,
     make_vm_lifecycle_fixture,
 )
+
+
+#: The administrator request the admission core admitted.
+ADMITTED = SimpleNamespace(request=SimpleNamespace(principal=SELLER_PRINCIPAL))
 
 
 async def _commit_plan(lifecycle: VmLifecycleFixture, *, interruptible: bool) -> None:
@@ -72,7 +78,6 @@ def _controller(
     ctl = AdminController(
         db=lifecycle.db,
         capacity_runtime=capacity,
-        _key=None,
     )
 
     async def find_reservation(escrow_uid: str):
@@ -107,6 +112,7 @@ async def test_interrupt_deal_dry_run_does_not_truncate(
             interrupted_at_utc="2026-06-24T10:11:12Z",
             dry_run=True,
         ),
+        ADMITTED,
     )
 
     assert out.status == "dry_run"
@@ -142,6 +148,7 @@ async def test_interrupt_deal_truncates_capacity_lease(
             seller_amount=7,
             refund_amount=3,
         ),
+        ADMITTED,
     )
 
     assert out.status == "interrupted"
@@ -176,7 +183,7 @@ async def test_interrupt_deal_rejects_a_deal_its_plan_did_not_make_interruptible
     ctl = _controller(lifecycle, _FakeCapacity(), monkeypatch)
 
     with pytest.raises(HTTPException) as exc_info:
-        await ctl.interrupt_deal("escrow-1", InterruptDealRequest())
+        await ctl.interrupt_deal("escrow-1", InterruptDealRequest(), ADMITTED)
 
     assert exc_info.value.status_code == 409
     assert "not marked interruptible" in str(exc_info.value.detail)
@@ -194,6 +201,7 @@ async def test_interrupt_deal_unknown_escrow_returns_404(
     ctl = _controller(lifecycle, _FakeCapacity(), monkeypatch)
 
     with pytest.raises(HTTPException) as exc_info:
-        await ctl.interrupt_deal("missing", InterruptDealRequest())
+        await ctl.interrupt_deal("missing", InterruptDealRequest(), ADMITTED)
 
     assert exc_info.value.status_code == 404
+

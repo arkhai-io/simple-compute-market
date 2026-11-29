@@ -84,7 +84,10 @@ class StorefrontLifecycleEventSink:
             logger.exception("Lease-ended report delivery failed for event %s", event.event_id)
             return "retry"
 
-    async def deliver(self, event: LifecycleEvent) -> bool:
+    async def deliver(self, event: LifecycleEvent, *, origin: int) -> bool:
+        """Send one lifecycle event under its stable request identity and
+        ``origin``, the instant its notification was first queued, so every
+        resend is the same request re-signed, which the storefront re-runs."""
         request_id = "capacity-release-" + hashlib.sha256(
             event.event_id.encode("utf-8")
         ).hexdigest()
@@ -98,6 +101,7 @@ class StorefrontLifecycleEventSink:
                 site_id=self._identity.storefront_site_id,
                 released_at=event.payload.get("released_at"),
                 request_id=request_id,
+                origin=origin,
             )
             return True
         except StorefrontClientError as exc:
@@ -196,8 +200,10 @@ async def notify_storefront_capacity_released(
     reservation: dict[str, Any],
     *,
     sink: StorefrontLifecycleEventSink,
+    origin: int,
 ) -> bool:
-    """Translate a release fact into the versioned narrow event-sink contract."""
+    """Translate a release fact into the versioned narrow event-sink contract,
+    sent under ``origin``, its outbox notification's first queuing instant."""
     released_at = reservation.get("released_at")
     offering_mode = reservation.get("offering_mode")
     if not offering_mode:
@@ -216,4 +222,4 @@ async def notify_storefront_capacity_released(
         payload={"released_at": released_at},
         occurred_at=injected_time.now_datetime(),
     )
-    return await sink.deliver(event)
+    return await sink.deliver(event, origin=origin)

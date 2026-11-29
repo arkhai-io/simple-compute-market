@@ -392,7 +392,7 @@ def _end_recorded(runtime, negotiation_id) -> None:
 async def test_an_exact_access_retry_after_an_end_reads_again_and_is_refused(tmp_path) -> None:
     """The buyer's transport repeats one request identity: the exact retry
     reads access again, and once an end is journaled it is refused rather
-    than replayed, its recorded outcome keeping no host, port or username."""
+    than replayed. The route re-runs, so its reservation records no body."""
     runtime, negotiation_id = await _verified(tmp_path)
     await _deliver(runtime, negotiation_id)
     request_id = "access-retry-1"
@@ -408,11 +408,9 @@ async def test_an_exact_access_retry_after_an_end_reads_again_and_is_refused(tmp
     assert (first["method"], first["username"]) == ("ssh", "tenant-a")
     assert refused.value.status_code == 410
     with sqlite3.connect(runtime.db.db_path) as conn:
-        status, body = conn.execute(
-            "SELECT response_status, response_body FROM auth_replay_reservations "
+        resolution, status, body = conn.execute(
+            "SELECT resolution, outcome_status, outcome_body FROM authenticated_request_replay "
             "WHERE request_id=?",
             (request_id,),
         ).fetchone()
-    assert status == 200
-    assert '"host"' not in body and '"port"' not in body and '"username"' not in body
-    assert '"method":"ssh"' in body
+    assert (resolution, status, body) == ("rerun", None, None)

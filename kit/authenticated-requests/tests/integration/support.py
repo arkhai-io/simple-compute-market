@@ -439,6 +439,7 @@ def make_core(
     store_kind: str = "sqlite3",
     busy_timeout: float = 5.0,
     trust: Callable[[str], Trust] | None = None,
+    on_signed_outcome: Callable[[SignedOutcome], None] | None = None,
 ) -> AdmissionCore:
     trusted = {
         "seller": TrustedIdentitySet(identities=(caller.identity,)),
@@ -453,7 +454,7 @@ def make_core(
         lease_seconds=LEASE,
         time_setting_operation="time_set",
         sleep=sleep,
-        on_signed_outcome=outcomes.append if outcomes is not None else None,
+        on_signed_outcome=on_signed_outcome or (outcomes.append if outcomes is not None else None),
     )
 
 
@@ -508,6 +509,7 @@ def make_world(
     store_kind: str = "sqlite3",
     busy_timeout: float = 5.0,
     trust: Callable[[str], Trust] | None = None,
+    on_signed_outcome: Callable[[SignedOutcome], None] | None = None,
 ) -> World:
     """The toy in ``form`` over a replay store of ``store_kind``; a test meeting a
     held write lock passes ``busy_timeout=0``."""
@@ -517,6 +519,6 @@ def make_world(
     outcomes: list[SignedOutcome] = []
     core = make_core(
         toy, caller=caller_signer, authority=signer, outcomes=outcomes, sleep=sleep, wrap_store=wrap_store,
-        store_kind=store_kind, busy_timeout=busy_timeout, trust=trust,
+        store_kind=store_kind, busy_timeout=busy_timeout, trust=trust, on_signed_outcome=on_signed_outcome,
     )
     return World(toy=toy, core=core, app=build_app(toy, core, form=form), caller_signer=caller_signer, authority=signer, outcomes=outcomes)

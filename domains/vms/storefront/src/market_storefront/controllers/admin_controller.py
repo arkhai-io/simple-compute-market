@@ -1,16 +1,19 @@
 """Admin controller — global pause/resume, status, and resource maintenance.
 
-require_admin_key is applied via __init__ Depends (not router-level) to avoid
-a fastapi_utils @cbv + router-level dependencies interaction issue that causes
-routes to return 404.
+Each route admits its request through the storefront's admission core under its
+own declaration, taken as one of the route's parameters; the capacity-released
+callback admits the site's service peer, every other route an administrator.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
 import logging
 from collections.abc import Mapping
+from urllib.parse import parse_qsl
 from datetime import datetime, timezone
 from typing import Any
 
@@ -20,12 +23,13 @@ from arkhai_vms_listings.reconciler import (
     closed_available_listing_ids,
     stale_open_listing_ids,
 )
-from core_storefront.auth import AuthenticatedPrincipal
+from core_storefront.admission import ADMIN_TIME_OPERATION
 from core_storefront.identity_authority import (
     IdentityAuthorityError,
     StorefrontIdentityAuthority,
 )
 from core_storefront.identity_lifecycle import (
+    identity_subject_resource,
     inspect_identity,
     retire_rotated_identity,
     rotate_identity,
@@ -39,7 +43,19 @@ from core_storefront.stage_log import stage_event
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi_utils.cbv import cbv
-from market_identity import RotationRequest
+from market_authenticated_requests import (
+    Admitted,
+    BoundRequest,
+    ResourceUnbound,
+    RouteBinding,
+)
+from market_contact_exchange import (
+    DELETE_INTRODUCTION_PAYLOADS_OPERATION,
+    INTRODUCTION_ROUTES,
+)
+from market_deal_lifecycle_contracts.models import EvidenceItem
+from market_deal_servicing.evidence import EvidenceSession, in_transaction
+from market_identity import ExactRetry, RotationRequest, canonical_json
 
 import market_storefront.container as _container
 from market_storefront.services.capacity_client import (
@@ -47,7 +63,15 @@ from market_storefront.services.capacity_client import (
     site_pool_projection,
 )
 from market_storefront.services.shape_feasibility import vm_shape_feasibility
-from market_storefront.middleware.admin_auth import require_admin_key
+from market_storefront.admission import (
+    ADMIN_ROLE,
+    SERVICE_ROLE,
+    admission,
+    body_resource,
+    contract_admission,
+    path_resource,
+    site_peer_principals,
+)
 from market_storefront.models.capacity_admin_models import (
     CapacityReleasedEventRequest,
     FulfillmentEventResponse,
@@ -69,6 +93,7 @@ from market_storefront_kit import (
 )
 from market_pool_overrides import (
     POOL_OVERRIDES_PATH,
+    PoolOverrideContractError,
     PoolOverrideDeleteResponse,
     PoolOverrideListResponse,
     PoolOverrideRecord,
@@ -76,6 +101,7 @@ from market_pool_overrides import (
     PoolOverrideRouteError,
     PoolOverrideRouteService,
     PoolOverrideWriteResponse,
+    pool_override_contract,
 )
 from market_capacity_publication import (
     CapacityAdminRouteError,
@@ -98,18 +124,67 @@ _INTERRUPTIBLE_HELD_STATES = frozenset({"reserved", "leased", "releasing"})
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
 # Unprefixed: its routes are declared at the pool-override kit's
-# `POOL_OVERRIDES_PATH`, the path the kit's client signs and the administrator
-# middleware binds, so the three name one path by construction.
+# `POOL_OVERRIDES_PATH`, the path the kit's client signs and the storefront's
+# `contract_admission` binds through `pool_override_contract`, so the three name
+# one path by construction.
 pool_overrides_router = APIRouter(tags=["admin"])
 
 # The time-setting route, a router of its own because the application mounts it
-# only while the process's source is injected; the administrator middleware
-# authenticates it as `admin_time`, without its timestamp's freshness.
+# only while the process's source is injected; the admission core admits it as
+# `admin_time` without its freshness bounds there.
 time_router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
 
+def _admin(operation: str, exact_retry: ExactRetry, resource=None):  # type: ignore[no-untyped-def]
+    return admission(operation, roles=(ADMIN_ROLE,), exact_retry=exact_retry, resource=resource)
+
+
+def _identity_subject(carrier: str | None):  # type: ignore[no-untyped-def]
+    """The identity subject an identity change names in its body, ``intent`` or
+    the body itself, as the resource of its operation."""
+
+    def resource(path_params: dict[str, str], body: bytes) -> str:
+        try:
+            value = json.loads(body) if body else None
+            if carrier is not None and isinstance(value, dict):
+                value = value.get(carrier)
+            if not isinstance(value, dict):
+                raise ValueError("identity lifecycle subject is missing")
+            return identity_subject_resource(value.get("authority"), value.get("subject"))
+        except (TypeError, ValueError) as exc:
+            raise ResourceUnbound(str(exc)) from exc
+
+    return resource
+
+
+def _pool_override_binding(request: BoundRequest) -> RouteBinding:
+    """Bind an override request through the pool-override kit's contract, which
+    the kit's client binds its requests with too."""
+    try:
+        body = json.loads(request.body) if request.body else None
+        contract = pool_override_contract(
+            request.method,
+            parse_qsl(request.query.removeprefix("?"), keep_blank_values=True),
+            body,
+        )
+    except (ValueError, PoolOverrideContractError) as exc:
+        raise ResourceUnbound(str(exc)) from exc
+    route = contract.route
+    return RouteBinding(contract.operation, contract.resource, route.roles, route.exact_retry)
+
+
+_DELETE_PAYLOADS = INTRODUCTION_ROUTES[DELETE_INTRODUCTION_PAYLOADS_OPERATION]
+
+#: The evidence ID prefix of a splitter interruption's record, its operation key
+#: after it.
+_SPLITTER_INTERRUPT = "splitter-interrupt:"
+
+
 @time_router.post("/time")
-async def set_time(request: Request) -> JSONResponse:
+async def set_time(
+    request: Request,
+    _admitted: Admitted = _admin(ADMIN_TIME_OPERATION, ExactRetry.RERUN),
+) -> JSONResponse:
     """Set the storefront's injected time to the instant the body carries."""
     try:
         answer = StorefrontTimeRouteService().set_time(await request.body())
@@ -184,7 +259,6 @@ class AdminController:
         service_peer_trust=Depends(  # noqa: B008
             lambda: _container.resolved_service_peer_trust
         ),
-        _key: None = Depends(require_admin_key),
     ) -> None:
         self._db = db
         self._capacity_runtime = capacity_runtime
@@ -204,16 +278,6 @@ class AdminController:
             )
         return self._service_peer_trust.identity_authority()
 
-    @staticmethod
-    def _operator(request: Request) -> AuthenticatedPrincipal:
-        authenticated = getattr(request.state, "marketplace_authenticated", None)
-        if not isinstance(authenticated, AuthenticatedPrincipal):
-            raise HTTPException(
-                status_code=403,
-                detail="Administrator principal authentication is required",
-            )
-        return authenticated
-
     @router.post(
         "/identity/rotations",
         response_model=IdentityStatusResponse,
@@ -222,15 +286,16 @@ class AdminController:
     async def rotate_marketplace_identity(
         self,
         body: RotationRequest,
-        request: Request,
+        admitted: Admitted = _admin(
+            "admin_rotate_identity", ExactRetry.RERUN, _identity_subject("intent")
+        ),
     ) -> IdentityStatusResponse:
-        operator = self._operator(request)
         try:
             return await asyncio.to_thread(
                 rotate_identity,
                 self._changing_identity_authority(),
                 request=body,
-                operator=operator.principal,
+                operator=admitted.request.principal,
                 now=injected_time.now(),
             )
         except IdentityAuthorityError as exc:
@@ -243,11 +308,10 @@ class AdminController:
     )
     async def marketplace_identity_status(
         self,
-        request: Request,
         authority: str = Query(min_length=1, max_length=256),
         subject: str = Query(min_length=1, max_length=256),
+        _admitted: Admitted = _admin("admin_identity_status", ExactRetry.RERUN),
     ) -> IdentityStatusResponse:
-        self._operator(request)
         try:
             return await asyncio.to_thread(
                 inspect_identity,
@@ -267,15 +331,16 @@ class AdminController:
     async def retire_marketplace_identity(
         self,
         body: IdentityRetirementRequest,
-        request: Request,
+        admitted: Admitted = _admin(
+            "admin_retire_identity", ExactRetry.RERUN, _identity_subject(None)
+        ),
     ) -> IdentityStatusResponse:
-        operator = self._operator(request)
         try:
             return await asyncio.to_thread(
                 retire_rotated_identity,
                 self._changing_identity_authority(),
                 request=body,
-                operator=operator.principal,
+                operator=admitted.request.principal,
                 now=injected_time.now(),
             )
         except IdentityAuthorityError as exc:
@@ -286,7 +351,9 @@ class AdminController:
         response_model=AdminPauseResponse,
         summary="Pause new negotiations globally (admin)",
     )
-    async def pause(self) -> AdminPauseResponse:
+    async def pause(
+        self, _admitted: Admitted = _admin("admin_pause", ExactRetry.RECORDED)
+    ) -> AdminPauseResponse:
         return TradingPauseRouteService(_lifecycle.trading_pause()).pause()
 
     @router.post(
@@ -294,7 +361,9 @@ class AdminController:
         response_model=AdminPauseResponse,
         summary="Resume new negotiations globally (admin)",
     )
-    async def resume(self) -> AdminPauseResponse:
+    async def resume(
+        self, _admitted: Admitted = _admin("admin_resume", ExactRetry.RECORDED)
+    ) -> AdminPauseResponse:
         return TradingPauseRouteService(_lifecycle.trading_pause()).resume()
 
     @router.post(
@@ -306,7 +375,9 @@ class AdminController:
         self,
         escrow_uid: str,
         body: InterruptDealRequest,
-        request: Request = None,
+        admitted: Admitted = _admin(
+            "admin_interrupt_deal", ExactRetry.RERUN, path_resource("escrow_uid")
+        ),
     ) -> InterruptDealResponse:
         """Interrupt a hosted negotiation or a splitter-backed escrow.
 
@@ -324,7 +395,7 @@ class AdminController:
                         raise HTTPException(status_code=400, detail="Hosted interruption accepts no at or payout amounts")
                     try:
                         result = await lifecycle.interrupt(
-                            escrow_uid, actor=self._operator(request).principal, operation_key=body.operation_key,
+                            escrow_uid, actor=admitted.request.principal, operation_key=body.operation_key,
                             reason=body.reason, interruption_kind=body.interruption_kind, dry_run=body.dry_run,
                         )
                     except (KeyError, ValueError) as exc:
@@ -343,6 +414,25 @@ class AdminController:
                 status_code=404,
                 detail=f"Unknown escrow {escrow_uid!r}",
             )
+        # A splitter interruption is recognised by its operation key, as a
+        # hosted one is: an applied one is answered from its record before
+        # anything that governs only a new interruption, so a repeat after a
+        # later write truncates nothing again.
+        request_facts = {
+            "escrow_uid": escrow_uid,
+            "administrator": admitted.request.principal.model_dump(mode="json"),
+            **body.model_dump(mode="json", exclude={"dry_run", "operation_key"}),
+        }
+        interrupt_key = body.operation_key or hashlib.sha256(canonical_json(request_facts)).hexdigest()
+        negotiation_id = str(escrow["negotiation_id"])
+        if not body.dry_run:
+            recorded = await self._recorded_interrupt(negotiation_id, interrupt_key)
+            if recorded is not None:
+                if recorded["request"] != request_facts:
+                    raise HTTPException(
+                        status_code=409, detail="interruption operation key changes content"
+                    )
+                return InterruptDealResponse.model_validate(recorded["answer"])
         listing_id = await self._db.get_listing_id_by_escrow_uid(escrow_uid=escrow_uid)
         if not listing_id:
             raise HTTPException(
@@ -413,7 +503,7 @@ class AdminController:
                 settlement_action="splitter_declaration_pending",
             )
 
-        return InterruptDealResponse(
+        answer = InterruptDealResponse(
             escrow_uid=escrow_uid,
             status="dry_run" if body.dry_run else "interrupted",
             capacity_reservation_id=capacity_reservation_id,
@@ -424,6 +514,37 @@ class AdminController:
             seller_amount=body.seller_amount,
             refund_amount=body.refund_amount,
             reservation=truncated or reservation,
+        )
+        if not body.dry_run:
+            await self._record_interrupt(
+                negotiation_id,
+                interrupt_key,
+                {"request": request_facts, "answer": answer.model_dump(mode="json")},
+            )
+        return answer
+
+    async def _recorded_interrupt(self, negotiation_id: str, key: str) -> dict[str, Any] | None:
+        """The splitter interruption recorded under ``key``, its request and answer."""
+
+        def read(conn):  # type: ignore[no-untyped-def]
+            items = EvidenceSession(conn).read(negotiation_id).items
+            return next(
+                (item for item in items if item.evidence_id == _SPLITTER_INTERRUPT + key), None
+            )
+
+        item = await in_transaction(self._db.db_path, read)
+        return None if item is None else json.loads(item.body)
+
+    async def _record_interrupt(self, negotiation_id: str, key: str, record: dict[str, Any]) -> None:
+        item = EvidenceItem(
+            evidence_id=_SPLITTER_INTERRUPT + key,
+            kind="administrator_interrupt",
+            classification="seller_assertion",
+            recorded_at=injected_time.now(),
+            body=base64.b64encode(canonical_json(record)),
+        )
+        await in_transaction(
+            self._db.db_path, lambda conn: EvidenceSession(conn).put(negotiation_id, item)
         )
 
     # ------------------------------------------------------------------
@@ -438,7 +559,16 @@ class AdminController:
         "/introductions/{obligation_ref}/payloads",
         summary="Delete one introduction's contact payloads now (admin)",
     )
-    async def delete_introduction_payloads(self, obligation_ref: str) -> dict:
+    async def delete_introduction_payloads(
+        self,
+        obligation_ref: str,
+        _admitted: Admitted = admission(
+            _DELETE_PAYLOADS.operation,
+            roles=_DELETE_PAYLOADS.roles,
+            exact_retry=_DELETE_PAYLOADS.exact_retry,
+            resource=path_resource(_DELETE_PAYLOADS.resource_field),
+        ),
+    ) -> dict:
         """Delete one introduction's contact payloads, whatever the window says.
 
         The same deletion the retention sweep runs. The deal and its obligation
@@ -454,7 +584,9 @@ class AdminController:
         "/lifecycle/pause",
         summary="Hold every timer-driven loop idle (admin)",
     )
-    async def pause_lifecycle_loops(self) -> dict:
+    async def pause_lifecycle_loops(
+        self, _admitted: Admitted = _admin("admin_pause_lifecycle_loops", ExactRetry.RECORDED)
+    ) -> dict:
         """Hold the timer loops idle. Trading is unaffected.
 
         Two controls, deliberately separate. `/admin/pause` stops the
@@ -475,7 +607,9 @@ class AdminController:
         "/lifecycle/resume",
         summary="Return every timer-driven loop to work (admin)",
     )
-    async def resume_lifecycle_loops(self) -> dict:
+    async def resume_lifecycle_loops(
+        self, _admitted: Admitted = _admin("admin_resume_lifecycle_loops", ExactRetry.RECORDED)
+    ) -> dict:
         """Return the loops to work; each performs its next cycle."""
         result = await _lifecycle_routes().resume()
         logger.info("[ADMIN] Timer loops resumed: %s", result["loops"])
@@ -485,7 +619,13 @@ class AdminController:
         "/lifecycle/{loop}/run-cycle",
         summary="Run one cycle of one lifecycle loop now (admin)",
     )
-    async def run_lifecycle_cycle(self, loop: str) -> dict:
+    async def run_lifecycle_cycle(
+        self,
+        loop: str,
+        _admitted: Admitted = _admin(
+            "admin_run_lifecycle_cycle", ExactRetry.RECORDED, path_resource("loop")
+        ),
+    ) -> dict:
         """Run exactly the cycle the loop's timer runs, whether or not loops are held."""
         try:
             return dict(await _lifecycle_routes().run_cycle(loop))
@@ -496,7 +636,13 @@ class AdminController:
         "/lifecycle/{loop}/dry-run",
         summary="Report what one cycle of one lifecycle loop would do (admin)",
     )
-    async def dry_run_lifecycle_cycle(self, loop: str) -> dict:
+    async def dry_run_lifecycle_cycle(
+        self,
+        loop: str,
+        _admitted: Admitted = _admin(
+            "admin_dry_run_lifecycle_cycle", ExactRetry.RERUN, path_resource("loop")
+        ),
+    ) -> dict:
         """Report the loop's next cycle without applying it, where it offers a preview."""
         try:
             return dict(await _lifecycle_routes().dry_run(loop))
@@ -507,7 +653,9 @@ class AdminController:
         "/capacity/projections/refresh",
         summary="Pull site-authority projections now (admin)",
     )
-    async def refresh_site_projections(self) -> dict[str, Any]:
+    async def refresh_site_projections(
+        self, _admitted: Admitted = _admin("admin_refresh_site_projections", ExactRetry.RECORDED)
+    ) -> dict[str, Any]:
         """Run the projection poller's cycle now and report what each site holds.
 
         Projections are pull-synchronized on a poller interval. A caller that
@@ -800,7 +948,19 @@ class AdminController:
     async def capacity_released(
         self,
         body: CapacityReleasedEventRequest,
+        admitted: Admitted = admission(
+            "fulfillment_capacity_released",
+            roles=(SERVICE_ROLE,),
+            exact_retry=ExactRetry.RERUN,
+            resource=body_resource("capacity_reservation_id"),
+        ),
     ) -> FulfillmentEventResponse:
+        # Any configured site's peer is admitted; only the releasing site's
+        # own peer may report its capacity returned.
+        if admitted.request.principal not in site_peer_principals((body.site_id,)):
+            raise HTTPException(
+                status_code=403, detail="caller is not the releasing site's service peer"
+            )
         try:
             recorded = await CapacityAdminRouteService(
                 reserve=None, released=self._record_capacity_released
@@ -849,7 +1009,7 @@ class AdminController:
     async def reserve_capacity(
         self,
         body: ReserveCapacityRequest,
-        request: Request,
+        admitted: Admitted = _admin("admin_reserve_capacity", ExactRetry.RECORDED),
     ) -> ReserveCapacityResponse:
         """Force-reserve compute capacity using the reservation model.
 
@@ -943,7 +1103,7 @@ class AdminController:
 
         # The hold is this administrator request's own placement, so a repeat
         # of the request is answered with the hold it made.
-        placement_key = f"admin:{self._operator(request).request_id}"
+        placement_key = f"admin:{admitted.record.request_id}"
         try:
             result = await CapacityAdminRouteService(
                 reserve=reserve, released=self._record_capacity_released
@@ -957,7 +1117,9 @@ class AdminController:
         response_model=ReleaseReservationsResponse,
         summary="Release every held site reservation (admin)",
     )
-    async def release_reservations(self) -> ReleaseReservationsResponse:
+    async def release_reservations(
+        self, _admitted: Admitted = _admin("admin_release_reservations", ExactRetry.RECORDED)
+    ) -> ReleaseReservationsResponse:
         """Release every held reservation at every configured site.
 
         Releases each ``reserved``, ``provisioning``, ``leased``, or
@@ -1015,9 +1177,8 @@ class AdminController:
 
 @cbv(pool_overrides_router)
 class PoolOverrideController:
-    def __init__(self, _key: None = Depends(require_admin_key)) -> None:
-        """Refuse a request no authenticating middleware admitted, as every
-        admin route does."""
+    """The override routes, one path serving four operations told apart by
+    method and query, each admitted under the kit contract's declaration."""
 
     @staticmethod
     def _pool_overrides() -> PoolOverrideRouteService:
@@ -1033,7 +1194,9 @@ class PoolOverrideController:
         summary="Replace one pool override, checked against the live site (admin)",
     )
     async def put_pool_override(
-        self, record: PoolOverrideRecord
+        self,
+        record: PoolOverrideRecord,
+        _admitted: Admitted = contract_admission("pool-override write", _pool_override_binding),
     ) -> PoolOverrideWriteResponse:
         """Replace the whole override at the record's site, pool, and offering mode.
 
@@ -1057,6 +1220,7 @@ class PoolOverrideController:
         site_id: str | None = Query(default=None),  # noqa: B008
         pool_id: str | None = Query(default=None),  # noqa: B008
         offering_mode: str | None = Query(default=None),  # noqa: B008
+        _admitted: Admitted = contract_admission("pool-override read", _pool_override_binding),
     ) -> PoolOverrideResponse | PoolOverrideListResponse:
         """With a site, pool, and offering mode, one override; otherwise a list,
         optionally narrowed to a site or to one site's pool."""
@@ -1077,6 +1241,7 @@ class PoolOverrideController:
         site_id: str = Query(),  # noqa: B008
         pool_id: str = Query(),  # noqa: B008
         offering_mode: str = Query(),  # noqa: B008
+        _admitted: Admitted = contract_admission("pool-override delete", _pool_override_binding),
     ) -> PoolOverrideDeleteResponse:
         try:
             return await self._pool_overrides().delete(

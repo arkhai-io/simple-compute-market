@@ -19,7 +19,9 @@ from pathlib import Path
 
 from core_storefront import migrations as core_migrations
 from market_contact_exchange import migrations as contact_exchange_migrations
-from market_deal_servicing import create_page_position, create_payment_observations
+from market_deal_servicing import (
+    create_page_position, create_payment_observations, delete_lifecycle_transport_rows,
+)
 from market_deal_servicing import create_schema as create_servicing_schema
 from market_pool_overrides import migrations as pool_override_migrations
 from market_schema_migrations import (
@@ -245,6 +247,10 @@ CHAIN: Chain[sqlite3.Connection] = Chain(
         Migration("20261115_001_vm_payment_observations", create_payment_observations),
         # Each deal servicing loop's page position, kept across restarts.
         Migration("20261116_001_vm_servicing_page_position", create_page_position),
+        *core_migrations.ADMISSION_MIGRATIONS,
+        # The lifecycle routes' transport rows: replay state no request reads and
+        # no evidence, deleted and the space returned.
+        Migration("20261129_002_vm_lifecycle_transport_rows_deleted", delete_lifecycle_transport_rows, frees_space=True),
     ),
     floor_ids=FLOOR_IDS,
 )

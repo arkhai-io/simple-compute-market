@@ -197,7 +197,7 @@ async def _started(settlement: dict, *, probed: bool = True, seams=None, migrate
                 expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
                 transport=transport,
             ) as admin:
-                yield ApiCreditListingClient(seller, seller=SELLER_SIGNER.identity), public, admin
+                yield ApiCreditListingClient(seller), public, admin
 
 
 def _supplied_escrows() -> dict:

@@ -301,3 +301,123 @@ async def test_rotation_coordinator_carries_nonce_into_retirement() -> None:
         "rotation_nonce": intent.nonce,
         "principal": current.identity,
     }
+
+def _rotation(current, replacement, *, nonce: str, expires_at: int, overlap_seconds: int = 30):
+    return sign_rotation(
+        current_signer=current,
+        replacement_signer=replacement,
+        intent=RotationIntent(
+            authority="storefront.administrator",
+            subject="administrator",
+            nonce=nonce,
+            current=current.identity,
+            replacement=replacement.identity,
+            overlap_seconds=overlap_seconds,
+            expires_at=expires_at,
+        ),
+    )
+
+
+def test_an_applied_rotation_retried_after_its_proofs_expired_is_answered_as_applied(
+    tmp_path,
+) -> None:
+    """marketplace-identity, "An applied rotation is retried after its proofs
+    expired": the nonce's applied intent is answered with the subject's status
+    before proof expiry and the overlap bound, even after a later rotation."""
+    db_path = core_database(tmp_path / "authority.db")
+    authority = StorefrontIdentityAuthority(db_path, max_overlap_seconds=60)
+    first, second, third = (Ed25519Signer(bytes([n]) * 32) for n in (1, 2, 3))
+    authority.register_subject(
+        authority="storefront.administrator",
+        subject="administrator",
+        role="admin",
+        principal=first.identity,
+        now=1_000,
+    )
+    applied = _rotation(first, second, nonce="rotate-1", expires_at=1_100)
+    authority.apply_rotation(applied, operator=first.identity, now=1_000)
+    authority.complete_rotation(
+        authority="storefront.administrator",
+        subject="administrator",
+        rotation_nonce="rotate-1",
+        principal=first.identity,
+        operator=second.identity,
+        now=1_010,
+    )
+    authority.apply_rotation(
+        _rotation(second, third, nonce="rotate-2", expires_at=1_200),
+        operator=second.identity,
+        now=1_020,
+    )
+
+    # Its proofs expired at 1_100 and an overlap of the later rotation is
+    # active, either of which refuses a new intent.
+    status = authority.apply_rotation(applied, operator=first.identity, now=5_000)
+
+    assert status.primary == third.identity
+    with sqlite3.connect(db_path) as connection:
+        assert connection.execute(
+            "SELECT nonce FROM identity_rotations ORDER BY applied_at"
+        ).fetchall() == [("rotate-1",), ("rotate-2",)]
+
+
+def test_a_new_rotation_is_still_refused_once_its_proofs_expired(tmp_path) -> None:
+    db_path = core_database(tmp_path / "authority.db")
+    authority = StorefrontIdentityAuthority(db_path, max_overlap_seconds=60)
+    first, second = (Ed25519Signer(bytes([n]) * 32) for n in (1, 2))
+    authority.register_subject(
+        authority="storefront.administrator",
+        subject="administrator",
+        role="admin",
+        principal=first.identity,
+        now=1_000,
+    )
+
+    with pytest.raises(IdentityAuthorityError, match="unexpired proofs"):
+        authority.apply_rotation(
+            _rotation(first, second, nonce="late", expires_at=1_100),
+            operator=first.identity,
+            now=5_000,
+        )
+
+
+def test_a_retirement_retried_after_a_later_rotation_is_answered_with_its_status(
+    tmp_path,
+) -> None:
+    """The retired identity is answered before "replacement still primary",
+    which a later rotation made false."""
+    db_path = core_database(tmp_path / "authority.db")
+    authority = StorefrontIdentityAuthority(db_path, max_overlap_seconds=60)
+    first, second, third = (Ed25519Signer(bytes([n]) * 32) for n in (1, 2, 3))
+    authority.register_subject(
+        authority="storefront.administrator",
+        subject="administrator",
+        role="admin",
+        principal=first.identity,
+        now=1_000,
+    )
+    authority.apply_rotation(
+        _rotation(first, second, nonce="rotate-1", expires_at=1_100),
+        operator=first.identity,
+        now=1_000,
+    )
+    retire = dict(
+        authority="storefront.administrator",
+        subject="administrator",
+        rotation_nonce="rotate-1",
+        principal=first.identity,
+        operator=second.identity,
+    )
+    authority.complete_rotation(**retire, now=1_010)
+    authority.apply_rotation(
+        _rotation(second, third, nonce="rotate-2", expires_at=1_200, overlap_seconds=0),
+        operator=second.identity,
+        now=1_020,
+    )
+
+    status = authority.complete_rotation(**retire, now=1_030)
+
+    assert status.primary == third.identity
+    assert {binding.principal: binding.status for binding in status.bindings}[
+        first.identity
+    ] == "retired"

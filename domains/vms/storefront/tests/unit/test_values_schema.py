@@ -429,3 +429,20 @@ def test_public_delivery_settings_are_accepted() -> None:
 def test_an_instance_of_an_unshipped_sink_stays_open_when_spelled_correctly() -> None:
     assert _accepts({"enabled": ["pager"], "pager": {"sink": "pager", "anything": 1}})
 
+
+
+def test_authenticated_requests_take_two_positive_whole_seconds(definition) -> None:
+    section = _section(definition, "authenticated_requests")
+    assert section["additionalProperties"] is False
+    assert _allowed(
+        section, "recorded_outcome_retention_seconds", "replay_prune_interval_seconds"
+    )
+    validator = Draft7Validator(section)
+    assert validator.is_valid({"recorded_outcome_retention_seconds": 600})
+    for refused in (
+        {"recorded_outcome_retention_seconds": 0},
+        {"replay_prune_interval_seconds": -1},
+        {"replay_prune_interval_seconds": "a-day"},
+        {"retention": 60},
+    ):
+        assert not validator.is_valid(refused), refused

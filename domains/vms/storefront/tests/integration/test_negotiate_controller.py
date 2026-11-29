@@ -22,7 +22,13 @@ import pytest_asyncio
 from fastapi import FastAPI
 from market_alkahest.alkahest import encode_recipient_demand, get_recipient_arbiter
 from market_alkahest.dev_chain import anvil_address_book_path
-from market_identity import Ed25519Signer, TrustedIdentitySet
+from market_identity import (
+    Ed25519Signer,
+    TrustedIdentitySet,
+    VerificationCode,
+    verify_request_evidence,
+    verify_response_evidence,
+)
 from market_policy.negotiation_middleware import (
     NegotiationDecision,
     their_last_proposal,
@@ -33,6 +39,7 @@ from storefront_client import StorefrontClient, StorefrontClientError
 from market_capacity_publication import RESOURCE_POOL, publication_binding
 
 import market_storefront.container as _container
+from market_storefront.admission import install_admission
 # The server module completes the controllers' import cycle; the admin
 # controller, imported first, would be partially initialized.
 import market_storefront.server  # noqa: F401  (import order, see above)
@@ -40,7 +47,7 @@ from market_storefront import lifecycle, lifecycle_steps
 from market_storefront.controllers.admin_controller import router as admin_router
 from market_storefront.utils.config import site_projection_poll_interval
 import market_storefront.utils.config as _storefront_config
-import market_storefront.middleware.admin_identity as _admin_identity
+import market_storefront.admission as _admission
 from market_storefront.controllers.negotiations_controller import (
     router as negotiations_router,
 )
@@ -52,7 +59,6 @@ from market_storefront.domain_runtime import (
     build_vm_storefront_domain,
     build_vm_storefront_registry,
 )
-from market_storefront.middleware.seller_auth import listing_lifecycle_middleware
 from tests._settings_overrides import settings_overrides
 from market_storefront.utils.migrations import migrate_storefront_database
 from tests.fake_site import FakeProjectionSite, site_projection_state
@@ -329,18 +335,17 @@ async def client(db, monkeypatch):
     deal_lifecycle = VmDealLifecycle(db, _SELLER_SIGNER, None, RegistryDisputePolicy.from_document({}))
     monkeypatch.setattr(_container, "resolved_settlement_composition", SimpleNamespace(lifecycle=deal_lifecycle))
     monkeypatch.setattr(
-        _admin_identity,
-        "get_administrator_configs",
+        _admission,
+        "administrator_configs",
         lambda: {"operator": TrustedIdentitySet(identities=(_ADMIN_SIGNER.identity,))},
     )
-    _admin_identity.initialize_administrator_identities(db.db_path)
+    _admission.initialize_administrator_identities(db.db_path)
     app = FastAPI()
     app.include_router(negotiate_router)
     app.include_router(negotiations_router)
     # The lifecycle routes, for tests that hold the loops and step them.
     app.include_router(admin_router)
-    app.middleware("http")(listing_lifecycle_middleware)
-    app.middleware("http")(_admin_identity.administrator_identity_middleware)
+    app = install_admission(app)
     _APPS[:] = [app]
 
     # The injected seller-round and acceptance-hold collaborator runs against
@@ -434,9 +439,10 @@ class TestNegotiateNew:
     """POST /api/v1/negotiate/new — validation and happy path."""
 
     async def test_missing_listing_id_raises_422(self, client):
-        """listing_id is required — Pydantic rejects the request."""
+        """listing_id is required: the client refuses to sign a request naming
+        no listing, the target of an opening."""
         c, _ = client
-        with pytest.raises(StorefrontClientError):
+        with pytest.raises(ValueError):
             await c.negotiate_new(
                 listing_id="",
                 initial_amount=8000,
@@ -473,6 +479,32 @@ class TestNegotiateNew:
         _assert_canonical_owners(result)
         assert "negotiation_id" in result
         assert result["action"] in ("accept", "counter", "exit")
+
+    async def test_an_exact_retry_is_answered_from_the_recorded_round(self, client, db):
+        """An opening is recorded: its exact retry is answered with the
+        recorded outcome and opens no second negotiation."""
+        c, db = client
+        await _seed_listing(db, "neg-listing-retried", demand_amount=5000)
+        opening = dict(
+            listing_id="neg-listing-retried",
+            settlement_selection=await _selection(db, "neg-listing-retried"),
+            initial_amount=5000,
+            provision_terms=_vm_provision(),
+            token=_TOKEN,
+            chain_name="anvil",
+            escrow_address="0x" + "11" * 20,
+            demands=_AUTHORIZED,
+            request_id="opening-once",
+        )
+        first = await c.negotiate_new(**opening)
+        retried = await c.negotiate_new(**opening)
+
+        assert retried == first
+        with sqlite3.connect(db.db_path) as conn:
+            assert conn.execute(
+                "SELECT COUNT(*) FROM negotiation_threads WHERE our_listing_id = ?",
+                ("neg-listing-retried",),
+            ).fetchone() == (1,)
 
     async def test_selectionless_proposal_is_not_implicitly_accepted_as_alkahest(self, client, db):
         c, db = client
@@ -676,11 +708,26 @@ class TestNegotiateNew:
         _assert_canonical_owners(result)
 
         assert result["action"] == "accept"
+        # deal-lifecycle "A storefront keeps the buyer's signed opening": the
+        # buyer's request and the storefront's signed answer are kept as the
+        # records of their signed values with their exact bodies, no headers,
+        # and each verifies offline through the evidence verifiers.
         record = await _container.resolved_settlement_composition.lifecycle.evidence.read(result["negotiation_id"])
         assert len(record.items) == 2
-        assert any(json.loads(item.body) == result and any(
-            key.lower() == "x-market-signature" for key in item.headers
-        ) for item in record.items)
+        kept = {item.evidence_id.split(":", 1)[0]: item for item in record.items}
+        opening, answer = kept["buyer-envelope"], kept["seller-envelope"]
+        assert not opening.headers and not answer.headers
+        assert verify_request_evidence(
+            opening.context["request"], body=opening.body,
+            trusted=TrustedIdentitySet(identities=(_BUYER_SIGNER.identity,)),
+            expected_role="buyer", expected_operation="negotiate_new",
+            expected_resource="neg-listing-attestation",
+        ).code == VerificationCode.VERIFIED
+        assert json.loads(answer.body) == result
+        assert verify_response_evidence(
+            answer.context["response"], body=answer.body, trusted=_EXPECTED_PUBLISHERS,
+            expected_operation="negotiate_new",
+        ).code == VerificationCode.VERIFIED
         assert "amount" not in result["proposal"]["fields"]
         assert result["accepted_escrow_proposal"]["literal_fields"] == literals
 

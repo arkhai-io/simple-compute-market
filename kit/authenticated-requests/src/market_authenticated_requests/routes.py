@@ -15,9 +15,10 @@ the dependency form.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Any, Protocol
 
 from market_identity import ExactRetry
 
@@ -134,6 +135,27 @@ def path_resource(name: str) -> ResourceOf:
 
     def resource(path_params: dict[str, str], body: bytes) -> str:
         return str(path_params[name])
+
+    return resource
+
+
+def body_resource(*keys: str) -> ResourceOf:
+    """A resource that is the JSON body's member at ``keys``, a non-empty string;
+    a body naming none is :class:`ResourceUnbound`, refused signed with 400."""
+
+    if not keys:
+        raise ValueError("a body resource names the member it is read from")
+
+    def resource(path_params: dict[str, str], body: bytes) -> str:
+        try:
+            value: Any = json.loads(body)
+            for key in keys:
+                value = value[key]
+        except (ValueError, KeyError, TypeError, IndexError):
+            value = None
+        if not isinstance(value, str) or not value:
+            raise ResourceUnbound(f"the request body names no {'.'.join(keys)}")
+        return value
 
     return resource
 

@@ -118,6 +118,20 @@ class AuthenticatedApplication:
         self._routes = routes
         self._unauthenticated = unauthenticated
 
+    @property
+    def wrapped(self) -> Any:
+        """The application the core wraps."""
+
+        return self._app
+
+    def __getattr__(self, name: str) -> Any:
+        # Everything but serving a request is the wrapped application's -- its
+        # state, routes, dependency overrides and lifespan -- so a composition
+        # root hands out the wrapper in place of its application.
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return getattr(self._app, name)
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self._app(scope, receive, send)
@@ -254,8 +268,8 @@ class AuthenticatedApplication:
     def _app_routes(self) -> list[BaseRoute]:
         return served_routes(self._app)
 
-    @staticmethod
-    async def _send(send: Send, answer: Answer) -> None:
+    async def _send(self, send: Send, answer: Answer) -> None:
+        await self._core.capture(answer)
         await send_response(send, answer.status, answer.headers, answer.body)
 
 

@@ -2,14 +2,13 @@
 
 import asyncio
 import json
-import time
 
 import httpx
+import injected_time
 from market_deal_lifecycle_client import LifecycleClient, LifecycleClientError
 from market_deal_lifecycle_contracts.models import CommitMessage, HintMessage
 from market_identity import (
-    EMPTY_BODY, Ed25519Signer, RequestEnvelope, ResponseEnvelope, TrustedIdentitySet,
-    canonical_body_hash, canonical_json, sign_response,
+    Ed25519Signer, TrustedIdentitySet, canonical_json, sign_market_response, verify_market_request,
 )
 
 
@@ -30,24 +29,14 @@ async def main():
             payload = {"negotiation_id": "example", "commitment_ref": "example-commitment",
                        "authority": {"outcome": {"status": "rejected", "reason": "no adapter"}},
                        "delivery": {"progress": "active"}}
-        body = json.loads(request.content) if request.content else None
-        envelope = RequestEnvelope(
-            role="buyer", principal=buyer.identity, method=request.method, operation=operation,
-            resource="example", request_id=request.headers["X-Market-Request-ID"],
-            timestamp=int(request.headers["X-Market-Timestamp"]), body_hash=canonical_body_hash(body) if body is not None else canonical_body_hash(EMPTY_BODY),
-        )
-        signed = sign_response(signer=seller, envelope=ResponseEnvelope(
-            role="seller", principal=seller.identity, method=envelope.method, operation=operation,
-            resource="example", request_id=envelope.request_id, timestamp=int(time.time()),
-            status=200, body_hash=canonical_body_hash(payload),
-        ))
-        headers = {
-            "X-Market-Signature-Version": signed.protocol,
-            "X-Market-Identity-Scheme": signed.principal.scheme.value,
-            "X-Market-Identity-Identifier": signed.principal.identifier,
-            "X-Market-Role": signed.role, "X-Market-Request-ID": signed.request_id,
-            "X-Market-Timestamp": str(signed.timestamp), "X-Market-Signature": signed.proof.value,
-        }
+        verified = verify_market_request(method=request.method, headers=request.headers, body=request.content)
+        assert verified.verified and verified.request.operation == operation
+        assert verified.request.principal == buyer.identity
+        content = canonical_json(payload)
+        headers = sign_market_response(
+            signer=seller, status=200, body=content, request=verified.request.binding,
+            created=injected_time.now(),
+        ).headers
         if mode == "tampered":
             payload = {"outcome": {"status": "rejected", "reason": "tampered"}}
         if mode == "unsigned":
@@ -77,7 +66,7 @@ async def main():
         else:
             raise AssertionError("changed retry reached transport")
         assert len(calls) == 5
-    print("commit, hint and delivery read verified; tampering, unsigned answers and changed retries refused; exact envelopes captured")
+    print("commit, hint and delivery read verified; tampering, unsigned answers and changed retries refused; exact records captured")
 
 
 asyncio.run(main())

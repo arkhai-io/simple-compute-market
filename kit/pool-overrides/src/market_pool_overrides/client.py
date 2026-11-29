@@ -3,8 +3,8 @@
 The core storefront client carries no market's vocabulary, so these methods wrap
 its market-neutral ``authenticated_request``. ``PoolOverrideClient`` wraps the
 async client and ``SyncPoolOverrideClient`` the sync one, with identical method
-signatures. Resources come from ``contract``, the same module the storefront's
-identity middleware binds them with.
+signatures. Operations and resources come from ``contract``, the same module the
+storefront's binding admits them with; a read's filters travel as the query.
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ from market_pool_overrides.contract import (
     PUT_OPERATION,
     address_resource,
     read_query,
-    read_resource,
 )
 from market_pool_overrides.records import (
     PoolOverride,
@@ -61,15 +60,15 @@ def _get(site_id: str, pool_id: str, offering_mode: str) -> tuple[tuple, dict[st
         [("site_id", site_id), ("pool_id", pool_id), ("offering_mode", offering_mode)]
     )
     return ("GET", POOL_OVERRIDES_PATH), {
-        "role": "admin", "operation": GET_OPERATION, "resource": read_resource(query),
-        "params": query,
+        "role": "admin", "operation": GET_OPERATION,
+        "resource": address_resource(site_id, pool_id, offering_mode), "params": query,
     }
 
 
 def _list(site_id: str | None, pool_id: str | None) -> tuple[tuple, dict[str, Any]]:
     query = _list_query(site_id, pool_id)
     return ("GET", POOL_OVERRIDES_PATH), {
-        "role": "admin", "operation": LIST_OPERATION, "resource": read_resource(query),
+        "role": "admin", "operation": LIST_OPERATION, "resource": None,
         "params": query or None,
     }
 

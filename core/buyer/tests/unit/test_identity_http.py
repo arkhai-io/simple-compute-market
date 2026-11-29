@@ -13,10 +13,12 @@ from core_buyer.negotiation_client import AuthenticatedHTTPError, _authenticated
 from core_buyer.orchestration import submit_settlement_request
 from market_identity import (
     Ed25519Signer,
-    ResponseEnvelope,
+    RequestBinding,
+    RequestRecord,
+    ResponseRecord,
     TrustedIdentitySet,
-    canonical_body_hash,
-    sign_response,
+    sign_market_response,
+    verify_market_request,
 )
 
 _NOW = 2_000_000_000
@@ -58,32 +60,21 @@ def _response_headers(
     payload: dict,
     request_id: str,
     operation: str,
-    resource: str,
+    resource: str | None,
     status: int = 200,
+    method: str = "POST",
 ) -> dict[str, str]:
-    authenticated = sign_response(
+    """A version 3 response signature over ``payload`` as served, ``json.dumps``."""
+
+    return sign_market_response(
         signer=signer,
-        envelope=ResponseEnvelope(
-            role="seller",
-            principal=signer.identity,
-            method="POST",
-            operation=operation,
-            resource=resource,
-            request_id=request_id,
-            timestamp=_NOW,
-            status=status,
-            body_hash=canonical_body_hash(payload),
+        status=status,
+        body=json.dumps(payload).encode("utf-8"),
+        request=RequestBinding(
+            method=method, operation=operation, resource=resource, request_id=request_id
         ),
-    )
-    return {
-        "X-Market-Signature-Version": authenticated.protocol,
-        "X-Market-Identity-Scheme": authenticated.principal.scheme.value,
-        "X-Market-Identity-Identifier": authenticated.principal.identifier,
-        "X-Market-Role": authenticated.role,
-        "X-Market-Request-ID": authenticated.request_id,
-        "X-Market-Timestamp": str(authenticated.timestamp),
-        "X-Market-Signature": authenticated.proof.value,
-    }
+        created=_NOW,
+    ).headers
 
 
 def _opener(
@@ -137,22 +128,32 @@ def test_ed25519_request_and_signed_response_need_no_wallet(monkeypatch) -> None
         operation="negotiate_new",
         resource="listing-1",
         request_id="request.1",
-        timestamp=_NOW,
+        origin=_NOW,
         expected_response_principals=_trust(seller),
         capture=envelopes.append,
     )
 
     request = captured["request"]
-    headers = {key.lower(): value for key, value in request.header_items()}
+    headers = dict(request.header_items())
+    verified = verify_market_request(method="POST", headers=headers, body=request.data)
     assert result == response
+    assert verified.verified and verified.request is not None
+    assert verified.request.principal == buyer.identity
+    assert verified.request.role == "buyer"
+    assert verified.request.operation == "negotiate_new"
+    assert verified.request.resource == "listing-1"
+    assert verified.request.origin == _NOW
+    # Addressed to the storefront principals the answer must come from.
+    assert verified.request.addressed_to(seller.identity)
+    # The response is captured first, then the request, each as its record and
+    # exact body, with no headers.
+    assert isinstance(envelopes[0].envelope, ResponseRecord)
     assert envelopes[0].body == json.dumps(response).encode("utf-8")
-    assert envelopes[0].headers["X-Market-Signature"]
     assert envelopes[0].envelope.resource == "listing-1"
+    assert envelopes[0].headers == {}
+    assert isinstance(envelopes[1].envelope, RequestRecord)
     assert envelopes[1].body == request.data
-    assert headers["x-market-signature-version"] == "arkhai.market-request-signature.v2"
-    assert headers["x-market-identity-scheme"] == "ed25519"
-    assert headers["x-market-identity-identifier"] == buyer.identity.identifier
-    assert headers["x-market-role"] == "buyer"
+    assert envelopes[1].headers == {}
     assert json.loads(request.data)["buyer_principal"] == body["buyer_principal"]
     assert "buyer_address" not in json.loads(request.data)
 
@@ -177,7 +178,7 @@ def test_response_trust_accepts_overlap_and_rejects_retired_principal(
         operation="negotiate_new",
         resource="listing-1",
         request_id="request.1",
-        timestamp=_NOW,
+        origin=_NOW,
     )
 
     assert (
@@ -217,7 +218,7 @@ def test_signed_response_body_mutation_is_rejected(monkeypatch) -> None:
             operation="negotiate_new",
             resource="listing-1",
             request_id="request.1",
-            timestamp=_NOW,
+            origin=_NOW,
             expected_response_principals=_trust(seller),
             capture=envelopes.append,
         )
@@ -237,7 +238,7 @@ def test_response_replay_under_another_request_id_is_rejected(monkeypatch) -> No
         ),
     )
 
-    with pytest.raises(RuntimeError, match="context_mismatch"):
+    with pytest.raises(RuntimeError, match="response authentication failed"):
         _authenticated_json(
             "http://seller/api/v1/negotiate/new",
             {},
@@ -247,7 +248,7 @@ def test_response_replay_under_another_request_id_is_rejected(monkeypatch) -> No
             operation="negotiate_new",
             resource="listing-1",
             request_id="request.1",
-            timestamp=_NOW,
+            origin=_NOW,
             expected_response_principals=_trust(seller),
         )
 
@@ -263,8 +264,8 @@ def test_legacy_response_authentication_is_rejected(monkeypatch) -> None:
         ),
     )
 
-    # Version-1 headers are none of the version-2 ones, so from this side the
-    # answer simply arrived unauthenticated -- and it says so, with its status.
+    # Legacy headers are none of the profile's, so from this side the answer
+    # simply arrived unauthenticated -- and it says so, with its status.
     with pytest.raises(RuntimeError, match=r"HTTP 200 carried no response authentication"):
         _authenticated_json(
             "http://seller/api/v1/negotiate/new",
@@ -275,7 +276,7 @@ def test_legacy_response_authentication_is_rejected(monkeypatch) -> None:
             operation="negotiate_new",
             resource="listing-1",
             request_id="request.1",
-            timestamp=_NOW,
+            origin=_NOW,
             expected_response_principals=_trust(seller),
         )
 
@@ -355,7 +356,7 @@ def test_valid_signed_http_error_is_verified_before_status_propagation(
             operation="negotiate_new",
             resource="listing-1",
             request_id="request.1",
-            timestamp=_NOW,
+            origin=_NOW,
             expected_response_principals=_trust(seller),
         )
     # Typed, carrying the verified status and body, and still a RuntimeError.
@@ -369,7 +370,7 @@ def test_valid_signed_http_error_is_verified_before_status_propagation(
     [
         ("unsigned", r"HTTP 409 carried no response authentication"),
         ("forged", "wrong_principal"),
-        ("mutated", "invalid_proof"),
+        ("mutated", "response authentication failed"),
     ],
 )
 def test_untrusted_http_errors_are_rejected(
@@ -410,7 +411,7 @@ def test_untrusted_http_errors_are_rejected(
             operation="negotiate_new",
             resource="listing-1",
             request_id="request.1",
-            timestamp=_NOW,
+            origin=_NOW,
             expected_response_principals=_trust(seller),
         )
 
@@ -441,7 +442,7 @@ def test_settlement_retry_reuses_the_exact_authenticated_request(monkeypatch) ->
 
     assert result == {"status": "provisioning"}
     assert len({call["request_id"] for call in calls}) == 1
-    assert len({call["timestamp"] for call in calls}) == 1
+    assert len({call["origin"] for call in calls}) == 1
     assert all(call["principal"] == buyer.identity for call in calls)
     assert all(call["body"]["mechanism_input"] == {"value": "opaque"} for call in calls)
 
@@ -470,10 +471,10 @@ def test_a_refused_response_names_its_status_without_quoting_it(monkeypatch) -> 
             signer=buyer,
             principal=buyer.identity,
             method="GET",
-            operation="settlement_status",
+            operation="settle_status",
             resource="esc-1",
             request_id="request.1",
-            timestamp=_NOW,
+            origin=_NOW,
             expected_response_principals=_trust(seller),
         )
 
@@ -498,7 +499,7 @@ def test_a_partly_authenticated_response_reads_differently(monkeypatch) -> None:
         operation="negotiate_new",
         resource="listing-1",
     )
-    del headers["X-Market-Timestamp"]
+    del headers["Content-Digest"]
     monkeypatch.setattr(
         "core_buyer.negotiation_client.urllib.request.urlopen",
         lambda *_args, **_kwargs: _Response(payload, headers),
@@ -514,12 +515,12 @@ def test_a_partly_authenticated_response_reads_differently(monkeypatch) -> None:
             operation="negotiate_new",
             resource="listing-1",
             request_id="request.1",
-            timestamp=_NOW,
+            origin=_NOW,
             expected_response_principals=_trust(seller),
         )
 
     message = str(refused.value)
     assert "incomplete response authentication" in message
-    assert "X-Market-Timestamp" in message
+    assert "Content-Digest" in message
     # A header name locates the fault; a header value fingerprints the exchange.
-    assert headers["X-Market-Signature"] not in message
+    assert headers["Signature"] not in message

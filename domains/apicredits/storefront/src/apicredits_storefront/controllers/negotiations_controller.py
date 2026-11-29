@@ -1,8 +1,8 @@
 """Negotiations controller — the administrator's reads and controls of threads.
 
-Every route here is the administrator's, verified under the operation and
+Every route here is the administrator's, admitted under the operation and
 resource the canonical storefront client signs for it, which every storefront
-verifies too: a thread carries its buyer's principal and the agreed terms, and
+admits too: a thread carries its buyer's principal and the agreed terms, and
 the administrator acts on it only as the administrator, so the round it drives
 is recorded as its own.
 """
@@ -12,16 +12,14 @@ from __future__ import annotations
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi_utils.cbv import cbv
+from market_authenticated_requests import Admitted
 from market_identity import Identity
 from market_storefront_kit import DealControlRouteError, NegotiationControlRouteService
 
 import apicredits_storefront.container as _container
-from apicredits_storefront.middleware.admin_auth import (
-    authenticate_admin,
-    negotiation_list_resource,
-)
+from apicredits_storefront.admission import admission
 from core_storefront.models.negotiation_models import (
     AdvanceRequest,
     AdvanceResponse,
@@ -53,18 +51,13 @@ class NegotiationsController:
     async def list_negotiations(
         self,
         listing_id: str,
-        request: Request,
+        admitted: Admitted = admission("admin_list_negotiations"),
         terminal_state: Annotated[str | None, Query()] = None,
         buyer_scheme: Annotated[str | None, Query()] = None,
         buyer_identifier: Annotated[str | None, Query()] = None,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
         offset: Annotated[int, Query(ge=0)] = 0,
     ) -> NegotiationListResponse:
-        await authenticate_admin(
-            request,
-            operation="admin_list_negotiations",
-            resource=negotiation_list_resource(request, listing_id),
-        )
         if (buyer_scheme is None) != (buyer_identifier is None):
             raise HTTPException(
                 status_code=422,
@@ -105,13 +98,8 @@ class NegotiationsController:
         self,
         listing_id: str,
         neg_id: str,
-        request: Request,
+        admitted: Admitted = admission("admin_get_negotiation"),
     ) -> NegotiationDetailResponse:
-        await authenticate_admin(
-            request,
-            operation="admin_get_negotiation",
-            resource=f"{listing_id}/negotiations/{neg_id}",
-        )
         try:
             detail = await self._svc.get_detail(listing_id=listing_id, neg_id=neg_id)
         except NegotiationServiceError as exc:
@@ -128,13 +116,9 @@ class NegotiationsController:
         listing_id: str,
         neg_id: str,
         body: AdvanceRequest,
-        request: Request,
+        admitted: Admitted = admission("admin_advance_negotiation"),
     ) -> AdvanceResponse:
-        actor_principal = await authenticate_admin(
-            request,
-            operation="admin_advance_negotiation",
-            resource=f"{listing_id}/{neg_id}",
-        )
+        actor_principal = admitted.request.principal
         try:
             result = await self._svc.advance(
                 listing_id=listing_id,
@@ -161,13 +145,9 @@ class NegotiationsController:
         listing_id: str,
         neg_id: str,
         body: ForceAcceptRequest,
-        request: Request,
+        admitted: Admitted = admission("admin_force_accept_negotiation"),
     ) -> ForceAcceptResponse:
-        actor_principal = await authenticate_admin(
-            request,
-            operation="admin_force_accept_negotiation",
-            resource=f"{listing_id}/{neg_id}",
-        )
+        actor_principal = admitted.request.principal
         runtime = _container.resolved_negotiation_runtime
         if runtime is None:
             raise HTTPException(

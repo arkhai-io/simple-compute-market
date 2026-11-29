@@ -50,7 +50,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-core-storefront-client"
-version = "0.30.1"
+version = "0.31.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -58,7 +58,7 @@ dependencies = [
     { name = "httpx" },
 ]
 wheels = [
-    { path = "arkhai_core_storefront_client-0.30.1-py3-none-any.whl" },
+    { path = "arkhai_core_storefront_client-0.31.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -106,8 +106,25 @@ wheels = [
 ]
 
 [[package]]
+name = "arkhai-kit-authenticated-requests"
+version = "0.1.0"
+source = { registry = "../../.dist" }
+dependencies = [
+    { name = "arkhai-injected-time" },
+    { name = "arkhai-kit-identity" },
+    { name = "arkhai-kit-schema-migrations" },
+    { name = "arkhai-request-replay" },
+    { name = "fastapi" },
+    { name = "pydantic" },
+    { name = "starlette" },
+]
+wheels = [
+    { path = "arkhai_kit_authenticated_requests-0.1.0-py3-none-any.whl" },
+]
+
+[[package]]
 name = "arkhai-kit-deal-lifecycle"
-version = "0.5.1"
+version = "0.6.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-kit-deal-lifecycle-contracts" },
@@ -115,12 +132,12 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_deal_lifecycle-0.5.1-py3-none-any.whl" },
+    { path = "arkhai_kit_deal_lifecycle-0.6.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-deal-lifecycle-client"
-version = "0.2.1"
+version = "0.3.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -129,26 +146,27 @@ dependencies = [
     { name = "httpx" },
 ]
 wheels = [
-    { path = "arkhai_kit_deal_lifecycle_client-0.2.1-py3-none-any.whl" },
+    { path = "arkhai_kit_deal_lifecycle_client-0.3.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-deal-lifecycle-contracts"
-version = "0.3.1"
+version = "0.4.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-kit-identity" },
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_deal_lifecycle_contracts-0.3.1-py3-none-any.whl" },
+    { path = "arkhai_kit_deal_lifecycle_contracts-0.4.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-deal-servicing"
-version = "0.4.1"
+version = "0.5.0"
 source = { editable = "." }
 dependencies = [
+    { name = "arkhai-kit-authenticated-requests" },
     { name = "arkhai-kit-deal-lifecycle" },
     { name = "arkhai-kit-deal-lifecycle-contracts" },
     { name = "arkhai-kit-identity" },
@@ -159,9 +177,11 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "arkhai-core-storefront-client" },
+    { name = "arkhai-injected-time" },
     { name = "arkhai-kit-arkhai-mediation" },
     { name = "arkhai-kit-arkhai-payments" },
     { name = "arkhai-kit-deal-lifecycle-client" },
+    { name = "arkhai-request-replay" },
     { name = "httpx" },
     { name = "mypy" },
     { name = "pytest" },
@@ -170,8 +190,9 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "arkhai-kit-deal-lifecycle", specifier = ">=0.5.0" },
-    { name = "arkhai-kit-deal-lifecycle-contracts", specifier = ">=0.3.0" },
+    { name = "arkhai-kit-authenticated-requests", specifier = ">=0.1.0" },
+    { name = "arkhai-kit-deal-lifecycle", specifier = ">=0.6.0" },
+    { name = "arkhai-kit-deal-lifecycle-contracts", specifier = ">=0.4.0" },
     { name = "arkhai-kit-identity", specifier = ">=0.6.0" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "pydantic", specifier = ">=2.7" },
@@ -179,10 +200,12 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "arkhai-core-storefront-client", specifier = ">=0.28.0" },
+    { name = "arkhai-core-storefront-client", specifier = ">=0.31.0" },
+    { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "arkhai-kit-arkhai-mediation", specifier = ">=0.3.1" },
     { name = "arkhai-kit-arkhai-payments", specifier = ">=0.8.0" },
-    { name = "arkhai-kit-deal-lifecycle-client", specifier = ">=0.1.0" },
+    { name = "arkhai-kit-deal-lifecycle-client", specifier = ">=0.3.0" },
+    { name = "arkhai-request-replay", specifier = ">=0.1.0" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "mypy", specifier = ">=1.15,<2" },
     { name = "pytest", specifier = ">=8.3.4,<9" },
@@ -229,6 +252,14 @@ dependencies = [
 ]
 wheels = [
     { path = "arkhai_kit_settlement_runtime-0.8.2-py3-none-any.whl" },
+]
+
+[[package]]
+name = "arkhai-request-replay"
+version = "0.1.0"
+source = { registry = "../../.dist" }
+wheels = [
+    { path = "arkhai_request_replay-0.1.0-py3-none-any.whl" },
 ]
 
 [[package]]

@@ -99,11 +99,17 @@ Headers = list[tuple[bytes, bytes]]
 
 @dataclass(frozen=True)
 class Answer:
-    """A whole response the core sends as it is."""
+    """A whole response the core sends as it is.
+
+    ``outcome`` is the signed answer's records for the signed-outcome hook, when
+    the answer is signed for a request that verified; the application wrapper
+    hands it to the hook before it sends the answer.
+    """
 
     status: int
     headers: Headers
     body: bytes
+    outcome: SignedOutcome | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -188,7 +194,9 @@ class AdmissionCore:
     exempt from both freshness bounds, every other check kept. ``clock`` is the
     process's time source in whole seconds; ``sleep`` waits durations of the
     core's own loops, on the monotonic clock. ``on_signed_outcome`` receives
-    every signed answer to a request that verified, as both records and bodies.
+    every signed answer to a request that verified, as both records and bodies,
+    in a worker thread before the answer is sent (:meth:`capture`), so a hook
+    that writes evidence to a database never blocks the event loop.
     """
 
     def __init__(
@@ -580,16 +588,23 @@ class AdmissionCore:
             *headers,
             *((name.lower().encode("latin-1"), value.encode("latin-1")) for name, value in signature.headers.items()),
         ]
+        outcome = None
         if verified is not None and self._on_signed_outcome is not None:
-            self._on_signed_outcome(
-                SignedOutcome(
-                    request=verified.record,
-                    request_body=verified.body,
-                    response=signature.record,
-                    response_body=body,
-                )
+            outcome = SignedOutcome(
+                request=verified.record,
+                request_body=verified.body,
+                response=signature.record,
+                response_body=body,
             )
-        return Answer(status, signed, body)
+        return Answer(status, signed, body, outcome)
+
+    async def capture(self, answer: Answer) -> None:
+        """Hand a signed answer's records to the signed-outcome hook, in a worker
+        thread, before the answer is sent; a hook that raises keeps the answer
+        from being sent."""
+
+        if answer.outcome is not None and self._on_signed_outcome is not None:
+            await asyncio.to_thread(self._on_signed_outcome, answer.outcome)
 
     def _exempt_from_freshness(self, binding: RouteBinding) -> bool:
         return (

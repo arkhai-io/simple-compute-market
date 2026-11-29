@@ -114,7 +114,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-apicredits-buyer"
-version = "0.8.2"
+version = "0.9.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "alkahest-py" },
@@ -135,7 +135,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_apicredits_buyer-0.8.2-py3-none-any.whl" },
+    { path = "arkhai_apicredits_buyer-0.9.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -172,6 +172,7 @@ dependencies = [
     { name = "arkhai-kit-alkahest" },
     { name = "arkhai-kit-arkhai-mediation" },
     { name = "arkhai-kit-arkhai-payments" },
+    { name = "arkhai-kit-authenticated-requests" },
     { name = "arkhai-kit-capacity-publication" },
     { name = "arkhai-kit-config" },
     { name = "arkhai-kit-identity" },
@@ -195,6 +196,7 @@ dependencies = [
 dev = [
     { name = "arkhai-apicredits-buyer" },
     { name = "arkhai-core-buyer" },
+    { name = "arkhai-request-replay" },
     { name = "jsonschema" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -208,11 +210,12 @@ requires-dist = [
     { name = "arkhai-core", specifier = ">=0.4.0" },
     { name = "arkhai-core-registry-client", specifier = ">=0.14.0" },
     { name = "arkhai-core-storefront", specifier = ">=0.20.0" },
-    { name = "arkhai-core-storefront-client", specifier = ">=0.30.0" },
+    { name = "arkhai-core-storefront-client", specifier = ">=0.31.0" },
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "arkhai-kit-alkahest", specifier = ">=0.14.0" },
     { name = "arkhai-kit-arkhai-mediation", specifier = ">=0.1.0" },
     { name = "arkhai-kit-arkhai-payments", specifier = ">=0.9.0" },
+    { name = "arkhai-kit-authenticated-requests", specifier = ">=0.1.0" },
     { name = "arkhai-kit-capacity-publication", specifier = "==0.13.0" },
     { name = "arkhai-kit-config", specifier = ">=0.5.0" },
     { name = "arkhai-kit-identity", specifier = "==0.6.0" },
@@ -222,7 +225,7 @@ requires-dist = [
     { name = "arkhai-kit-schema-migrations", specifier = ">=0.1.0" },
     { name = "arkhai-kit-settlement-runtime", specifier = ">=0.8.0" },
     { name = "arkhai-kit-site-client", specifier = ">=0.14.0" },
-    { name = "arkhai-kit-storefront", specifier = "==0.12.1" },
+    { name = "arkhai-kit-storefront", specifier = "==0.13.0" },
     { name = "dynaconf", specifier = ">=3.0.0" },
     { name = "fastapi", specifier = "~=0.115.8" },
     { name = "fastapi-utils", extras = ["all"], specifier = ">=0.8.0" },
@@ -234,8 +237,9 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "arkhai-apicredits-buyer", specifier = ">=0.5.0" },
-    { name = "arkhai-core-buyer", specifier = ">=0.5.0" },
+    { name = "arkhai-apicredits-buyer", specifier = ">=0.9.0" },
+    { name = "arkhai-core-buyer", specifier = ">=0.9.0" },
+    { name = "arkhai-request-replay", specifier = ">=0.1.0" },
     { name = "jsonschema", specifier = ">=4.0" },
     { name = "pytest", specifier = ">=8.3.4,<9.0.0" },
     { name = "pytest-asyncio", specifier = ">=0.23.8,<1.0.0" },
@@ -255,7 +259,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-core-buyer"
-version = "0.8.1"
+version = "0.9.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -270,7 +274,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_core_buyer-0.8.1-py3-none-any.whl" },
+    { path = "arkhai_core_buyer-0.9.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -295,6 +299,7 @@ dependencies = [
     { name = "arkhai-core" },
     { name = "arkhai-core-registry-client" },
     { name = "arkhai-injected-time" },
+    { name = "arkhai-kit-authenticated-requests" },
     { name = "arkhai-kit-config" },
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-resource-pools-contracts" },
@@ -310,7 +315,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-core-storefront-client"
-version = "0.30.1"
+version = "0.31.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -318,7 +323,7 @@ dependencies = [
     { name = "httpx" },
 ]
 wheels = [
-    { path = "arkhai_core_storefront_client-0.30.1-py3-none-any.whl" },
+    { path = "arkhai_core_storefront_client-0.31.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -385,6 +390,23 @@ wheels = [
 ]
 
 [[package]]
+name = "arkhai-kit-authenticated-requests"
+version = "0.1.0"
+source = { registry = "../../../.dist" }
+dependencies = [
+    { name = "arkhai-injected-time" },
+    { name = "arkhai-kit-identity" },
+    { name = "arkhai-kit-schema-migrations" },
+    { name = "arkhai-request-replay" },
+    { name = "fastapi" },
+    { name = "pydantic" },
+    { name = "starlette" },
+]
+wheels = [
+    { path = "arkhai_kit_authenticated_requests-0.1.0-py3-none-any.whl" },
+]
+
+[[package]]
 name = "arkhai-kit-capability-admissibility"
 version = "0.1.1"
 source = { registry = "../../../.dist" }
@@ -434,7 +456,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-deal-lifecycle"
-version = "0.5.1"
+version = "0.6.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-kit-deal-lifecycle-contracts" },
@@ -442,19 +464,19 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_deal_lifecycle-0.5.1-py3-none-any.whl" },
+    { path = "arkhai_kit_deal_lifecycle-0.6.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-deal-lifecycle-contracts"
-version = "0.3.1"
+version = "0.4.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-kit-identity" },
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_deal_lifecycle_contracts-0.3.1-py3-none-any.whl" },
+    { path = "arkhai_kit_deal_lifecycle_contracts-0.4.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -586,7 +608,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-storefront"
-version = "0.12.1"
+version = "0.13.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "alkahest-py" },
@@ -594,13 +616,22 @@ dependencies = [
     { name = "arkhai-core-storefront" },
     { name = "arkhai-injected-time" },
     { name = "arkhai-kit-alkahest" },
+    { name = "arkhai-kit-authenticated-requests" },
     { name = "arkhai-kit-deal-lifecycle" },
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-negotiation-runtime" },
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_storefront-0.12.1-py3-none-any.whl" },
+    { path = "arkhai_kit_storefront-0.13.0-py3-none-any.whl" },
+]
+
+[[package]]
+name = "arkhai-request-replay"
+version = "0.1.0"
+source = { registry = "../../../.dist" }
+wheels = [
+    { path = "arkhai_request_replay-0.1.0-py3-none-any.whl" },
 ]
 
 [[package]]

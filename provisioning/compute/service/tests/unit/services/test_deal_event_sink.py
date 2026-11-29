@@ -64,6 +64,7 @@ async def test_release_event_uses_service_signer_site_and_storefront_pin(
             SimpleNamespace(storefront_url="https://configured.example/"),
             reservation,
             sink=sink,
+            origin=1_790_000_000,
         )
         await sink.close()
 
@@ -81,6 +82,7 @@ async def test_release_event_uses_service_signer_site_and_storefront_pin(
         site_id="site-west",
         released_at="2026-07-13T12:00:00+00:00",
         request_id=request_id,
+        origin=1_790_000_000,
     )
     storefront.close.assert_awaited_once_with()
 
@@ -115,7 +117,7 @@ async def test_the_sink_sends_nothing_for_an_event_other_than_capacity_release(e
     )
 
     with patch("compute_provisioning_service.services.deal_event_sink.StorefrontClient") as client:
-        assert await sink.deliver(event) is False
+        assert await sink.deliver(event, origin=1_790_000_000) is False
 
     client.assert_not_called()
 
@@ -147,13 +149,14 @@ async def test_uncertain_ack_retry_reuses_the_same_client_and_request_identity()
 
     with patch("compute_provisioning_service.services.deal_event_sink.StorefrontClient", return_value=storefront) as client:
         assert await notify_storefront_capacity_released(
-            SimpleNamespace(storefront_url="ignored"), reservation, sink=sink
+            SimpleNamespace(storefront_url="ignored"), reservation, sink=sink, origin=1_790_000_000
         ) is False
         assert await notify_storefront_capacity_released(
-            SimpleNamespace(storefront_url="ignored"), reservation, sink=sink
+            SimpleNamespace(storefront_url="ignored"), reservation, sink=sink, origin=1_790_000_000
         ) is True
 
     client.assert_called_once()
     first, second = storefront.notify_capacity_released.await_args_list
     assert first.kwargs["request_id"] == second.kwargs["request_id"]
+    assert first.kwargs["origin"] == second.kwargs["origin"] == 1_790_000_000
     assert first.kwargs["site_id"] == second.kwargs["site_id"] == "default"

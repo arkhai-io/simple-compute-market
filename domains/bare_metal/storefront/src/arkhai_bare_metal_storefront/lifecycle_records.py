@@ -11,10 +11,13 @@ from market_deal_lifecycle.adapters import PaymentSelector
 from market_deal_lifecycle.terms import decode_terms
 from market_deal_servicing import DeliveryRecord, EndSession, EvidenceSession, SellerDeal, SellerSession
 from market_identity import CapturedEnvelope, Identity, canonical_json
+from market_identity.records import principal_identity
 
 
 # Request-local capture follows acceptance into asyncio.to_thread without ever
-# sharing one buyer's envelope with another concurrent negotiation.
+# sharing one buyer's signed message with another concurrent negotiation. The
+# message is the admitted request's record and exact body, which the item keeps
+# in place of headers.
 acceptance_envelope: ContextVar[CapturedEnvelope | None] = ContextVar("bare_metal_acceptance", default=None)
 
 
@@ -54,7 +57,7 @@ def register_agreement(conn, agreement_bytes: bytes, settlement_data=None, *, ca
         )
         evidence.accept(
             agreement.negotiation_id, message_id=envelope.request_id,
-            accepted_by=envelope.principal, expires_at=expiry if expiry is not None else start + agreement.duration_seconds,
+            accepted_by=principal_identity(envelope.principal), expires_at=expiry if expiry is not None else start + agreement.duration_seconds,
             terms=terms,
         )
     EndSession(conn).register(DeliveryRecord(

@@ -3,7 +3,8 @@
 An authority that authenticates inside its routes cannot see a route that forgot
 to, so the core reads the application's own route table when it is installed and
 refuses to start, naming each route that admits through the core with neither a
-declaration nor a public operation's mark, and is not marked unauthenticated.
+declaration -- a route's own, or its contract's for each request -- nor a public
+operation's mark, and is not marked unauthenticated.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from fastapi.routing import APIRoute
 
 from market_authenticated_requests.application import AuthenticatedApplication, served_routes
 from market_authenticated_requests.core import AdmissionCore
-from market_authenticated_requests.dependency import PublicAdmission, RouteAdmission
+from market_authenticated_requests.dependency import ContractAdmission, PublicAdmission, RouteAdmission
 from market_authenticated_requests.routes import RouteTable, Unauthenticated
 
 class RouteInventoryError(RuntimeError):
@@ -89,6 +90,6 @@ def _is_api_route(route: Any) -> bool:
 
 
 def _admits(dependant: Dependant) -> bool:
-    if isinstance(dependant.call, (RouteAdmission, PublicAdmission)):
+    if isinstance(dependant.call, (RouteAdmission, ContractAdmission, PublicAdmission)):
         return True
     return any(_admits(child) for child in dependant.dependencies)

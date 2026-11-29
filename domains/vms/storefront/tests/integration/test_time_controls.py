@@ -14,6 +14,10 @@ never used on a public network.
 
 from __future__ import annotations
 
+import re
+
+from request_replay.harness import DoubleDispatchCase, run_double_dispatch
+
 import base64
 import logging
 import os
@@ -53,7 +57,8 @@ T = 1794822300
 
 
 class _Recording(httpx.AsyncBaseTransport):
-    """The app's transport, keeping each response's signed timestamp."""
+    """The app's transport, keeping each response's signing time, its
+    signature's ``created``."""
 
     def __init__(self, app) -> None:
         self._inner = httpx.ASGITransport(app=app, raise_app_exceptions=False)
@@ -61,9 +66,9 @@ class _Recording(httpx.AsyncBaseTransport):
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         response = await self._inner.handle_async_request(request)
-        stamp = response.headers.get("X-Market-Timestamp")
-        if stamp is not None:
-            self.timestamps.append(int(stamp))
+        created = re.search(r";created=(\d+)", response.headers.get("signature-input", ""))
+        if created is not None:
+            self.timestamps.append(int(created.group(1)))
         return response
 
 
@@ -191,3 +196,32 @@ def test_a_storefront_started_with_a_misspelled_source_refuses_naming_it():
     assert started.returncode != 0
     assert "InvalidTimeSource" in started.stderr
     assert "[Time] source" in started.stderr and "injectd" in started.stderr
+
+
+async def test_a_time_setting_retried_after_a_later_one_changes_nothing(
+    tmp_path, monkeypatch, lifecycle_registry, installed_source
+):
+    """The time-setting's double-dispatch case: a time-set only moves forward,
+    so its exact retry after a later set leaves the storefront at the later
+    instant, and is refused as a first request to that instant is now."""
+    async with _started(tmp_path, monkeypatch, source=InjectedTime(start=T)) as (admin, _):
+
+        async def status_of(call) -> int:
+            try:
+                await call
+            except StorefrontClientError as exc:
+                return exc.status_code
+            return 200
+
+        await run_double_dispatch(
+            DoubleDispatchCase(
+                operation="admin_time",
+                request=lambda: status_of(admin.set_time(T + 900, request_id="set-once")),
+                later_write=lambda: status_of(admin.set_time(T + 1800)),
+                exact_retry=lambda: status_of(admin.set_time(T + 900, request_id="set-once")),
+                current_answer=lambda: status_of(admin.set_time(T + 900)),
+            ),
+            # The storefront's state a time-set writes is its injected instant.
+            snapshot=lambda: injected_time.installed().now(),
+        )
+        assert injected_time.installed().now() == T + 1800

@@ -38,11 +38,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Any
 
+from core_storefront.admission import AUTHENTICATED_REQUESTS_SECTION, authenticated_requests_settings
 from core_storefront.identity_config import IdentityConfig, resolve_storefront_signer
 from core_storefront.multi_registry_client import RegistryAuthorityTrust
 from core_storefront.service_peers import ServicePeerConfigs
 from dynaconf import Dynaconf
 from market_alkahest import retired_address_book_keys, retired_address_book_refusal
+from market_authenticated_requests import AuthenticatedRequestsSettings
 from market_config.config_loader import storefront_config_files
 from market_config.registry_url import normalize_registry_url
 from market_config.setting_types import PositiveSeconds, positive_seconds
@@ -297,6 +299,16 @@ class TimeSettings(_Section):
     source: TimeSourceSetting = "wall"
 
 
+def configured_authenticated_requests(source: Dynaconf | None = None) -> AuthenticatedRequestsSettings:
+    """The ``[authenticated_requests]`` section, its defaults where it is absent.
+
+    Read alone, ahead of the whole model, since the admission core is built
+    with the application.
+    """
+    raw = (source or settings_source()).get(AUTHENTICATED_REQUESTS_SECTION)
+    return authenticated_requests_settings({} if raw is None else raw)
+
+
 def configured_time_source(source: Dynaconf | None = None) -> Any:
     """The value ``[Time] source`` states, or ``None`` when unset.
 
@@ -351,6 +363,16 @@ class BareMetalStorefrontSettings(_Section):
     wallet: WalletSettings = Field(default_factory=WalletSettings)
     chains: dict[str, ChainSettings] = Field(default_factory=dict)
     time: TimeSettings = Field(default_factory=TimeSettings)
+    #: The admission core's settings: the retention of recorded outcomes and
+    #: the sweep's interval, each 86400 seconds unless stated.
+    authenticated_requests: AuthenticatedRequestsSettings = Field(
+        default_factory=AuthenticatedRequestsSettings
+    )
+
+    @field_validator("authenticated_requests", mode="before")
+    @classmethod
+    def _authenticated_requests_in_any_case(cls, value: Any) -> Any:
+        return authenticated_requests_settings(value)
 
     @field_validator("settlement", mode="before")
     @classmethod

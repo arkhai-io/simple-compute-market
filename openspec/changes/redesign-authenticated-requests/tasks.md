@@ -3086,13 +3086,21 @@ each storefront's, and the clients, doubles and migrations last. Section 6's han
 applies: keep `dependency.py`'s annotations evaluated, for the older FastAPI some
 authorities lock; section 7's handoff too: the inventory walks lazily included routers.
 
-- [ ] 9.1 Declare each lifecycle route as D6's table gives it and record it in this task's
+- [x] 9.1 Declare each lifecycle route as D6's table gives it and record it in this task's
       note: submit and peer keyed by `operation_key`, reads `RERUN`. Each names its
       negotiation as its target, but `lifecycle_list`, a collection read with no
       target, whose filters `dispatch` folds into its resource today: they travel as
       the query, covered by `@query` (D25, D28). A route the table does not list stops
       the section (D39).
-- [ ] 9.2 Declare and bind the shared route services' operations (deal-control routes,
+
+      *Declared:* `LIFECYCLE_ROUTES` (`kit/deal-lifecycle-contracts`, 0.4.0) gives all five
+      routes `exact_retry: RERUN`, and `has_target(operation)` reads the target from the
+      route's `path_resource`: `lifecycle_submit`, `lifecycle_seller_read`, `lifecycle_peer`
+      and `lifecycle_buyer_read` name their negotiation; `lifecycle_list` names none, its
+      filters travelling as the query. `create_lifecycle_router` builds each route's
+      `RouteAdmission` from that table. No route outside D6's table. Unit: the contracts
+      suite (`tests/unit/test_routes.py`; 57 passed).
+- [x] 9.2 Declare and bind the shared route services' operations (deal-control routes,
       lifecycle routes, pool overrides) as D6's table gives them, each naming whether it
       has a target (the plan's preamble): among them trading, listing and lifecycle-loop
       pause and resume, the pool-override `PUT` and `DELETE`, force-accept, admin reserve
@@ -3114,7 +3122,35 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
       `kit/storefront`'s unit suite proves the stream check: `stream=true`, `stream=0`
       and `stream=TRUE` refused 400, an absent or `false` value admitted, and no page
       read on a refusal.
-- [ ] 9.3 Declare every VM storefront route as D6's table gives it; credential-bearing
+
+      *Declared and bound:* no route-contract table for the shared deal-control, lifecycle-loop
+      or trading routes exists in `kit/storefront` (its route services carry no operation
+      names), so each storefront declares those operations where it binds them, from D6's
+      table (9.3–9.5 list them): trading, listing and lifecycle-loop pause and resume,
+      force-accept, administrator reserve and release, run-cycle and projection refresh
+      `RECORDED`; dry-run, evaluate and the reads `RERUN`. `kit/pool-overrides` (0.4.0)
+      declares its four operations in `POOL_OVERRIDE_ROUTES` (`PoolOverrideRoute`: put and
+      delete `RECORDED` with the address as target, get `RERUN` with the address, list
+      `RERUN` with no target, its filters as the query; every one `admin`); its single read
+      and list share `GET /api/v1/admin/pool-overrides`, told apart by the query, so the
+      storefronts bind them through the core's new `ContractAdmission`, fed by
+      `pool_override_contract(method, query_items, body)` (outside the plan, in
+      `kit/authenticated-requests`: a dependency-form admission whose contract binds each
+      request's operation and resource; library integration `test_contract_admission.py`,
+      the inventory counting it as declared). The stage-event route service is a page read:
+      `signed_resource`, `_EVENT_QUERY`, `resume_point`, `stream` and `poll_seconds` are gone,
+      and `StageEventRouteService.check_stream(stream)` admits only an absent value or exactly
+      `false`, refusing anything else with `DealControlRouteError(400, "event streaming is
+      unsupported; poll the page read")`. `docs/configuration.md`'s `emit_event` row drops "and
+      its SSE stream". Unit (`kit/storefront` `test_deal_control_routes.py`): `stream=true`,
+      `stream=0` and `stream=TRUE` refused 400, absent and `false` answered with the page (a
+      log double counting reads; that a refusal reads no page is proven through each
+      storefront's handler, 9.12, 9.15, 9.17); `kit/storefront` 148 passed,
+      `kit/pool-overrides` 85 passed (declarations, a get binding its address, the list with
+      no target, client and contract agreeing). Application integration through the storefront
+      client (VM `test_listings_api`): a delayed exact retry of a listing pause after a later
+      resume answered with the recorded pause, the listing left resumed.
+- [x] 9.3 Declare every VM storefront route as D6's table gives it; credential-bearing
       and contact-bearing routes `RERUN` recording no body (D38); each operation names
       whether it has a target (the plan's preamble). The lifecycle-loop `pause` and
       `resume` paths precede the lifecycle router's
@@ -3126,7 +3162,45 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
       the kit's stream check and stops reading `Last-Event-ID` (D45). Record the
       declarations in this task's note; a route the table does not list stops the
       section (D39).
-- [ ] 9.4 Declare every bare-metal storefront route as D6's table gives it, naming
+
+      *Declared:* every route admits through `market_storefront/admission.py`: `admission(...)`
+      wraps `RouteAdmission`, `contract_admission(...)` wraps `ContractAdmission` for the pool
+      overrides, bound by `pool_override_contract`; the introduction routes take
+      `INTRODUCTION_ROUTES`.
+      - `RECORDED`, no target: `admin_pause`, `admin_resume`, `admin_pause_lifecycle_loops`,
+        `admin_resume_lifecycle_loops`, `admin_refresh_site_projections`,
+        `admin_reserve_capacity`, `admin_release_reservations`, `create_listing`.
+      - `RECORDED`, with a target: `admin_run_lifecycle_cycle` (the loop),
+        `admin_pause_listing`, `admin_resume_listing`, `close_listing`, `refund_listing`,
+        `claim_listing`, `arbitrate_listing`, `reclaim_listing` (buyer) (the listing),
+        `admin_delete_introduction_payloads` (obligation), `admin_advance_negotiation` and
+        `admin_force_accept_negotiation` (`{listing}/{neg}`), `negotiate_new` (the body's
+        `listing_id`), `negotiate_continue` (negotiation); the pool-override put and delete
+        (the address).
+      - `RERUN`, with a target, no body recorded where the answer carries a credential or
+        contact: `settle_escrow`, `settle_status`, `refund_settlement`, `deal_heartbeat`,
+        `introduction_start` (the body's `obligation_ref`), `introduction_read` (buyer and
+        seller), `admin_interrupt_deal`, `admin_rotate_identity` and `admin_retire_identity`
+        (the body's `quote(authority)/quote(subject)`), `fulfillment_capacity_released`
+        (service; the body's reservation), `lease_ended` (service), `admin_evaluate_negotiation`,
+        `admin_verify_settlement`, `admin_evaluate_settlement`, `admin_dry_run_lifecycle_cycle`,
+        `admin_list_negotiations` (its listing alone, the buyer filter the query),
+        `admin_get_negotiation`, `admin_settle_wait`; the pool-override get; the lifecycle
+        routes from the kit.
+      - `RERUN`, no target: `admin_time`, `admin_system_status` (admin or service),
+        `admin_system_events` (its filters the query, keeping `stream` for the kit's check,
+        reading no `Last-Event-ID`), `admin_identity_status`, `lifecycle_list`, the
+        pool-override list.
+      - Unauthenticated: `/health`, `/api/v1/system/health` (read as 9.4's note reads it), the
+        public listing reads and the OpenAPI pages.
+      - The lifecycle-loop pause and resume precede the lifecycle router's `/{negotiation_id}`.
+
+      The four middlewares (`seller_auth.py`, `admin_identity.py`, `buyer_auth.py`,
+      `service_peer_auth.py`) and `admin_auth.py` are removed. No route outside D6's table.
+      Unit (`tests/unit/test_route_declarations.py`): every route of the built application
+      against this table, each admitting exactly once, the unauthenticated marks, the route
+      order.
+- [x] 9.4 Declare every bare-metal storefront route as D6's table gives it, naming
       whether each operation has a target (the plan's preamble), replacing `CREDENTIAL_CAPABLE_ROUTES` and `without_access_material` with
       `RERUN` declarations that record no body. The negotiation list names its listing
       alone and the stage-event read none, their filters (`api.py`'s
@@ -3135,7 +3209,44 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
       stream check and stops reading `Last-Event-ID` (D45). The lifecycle-loop `pause`
       and `resume` paths precede the lifecycle router's `/{negotiation_id}` route (D39). Record the declarations in this task's
       note; a route the table does not list stops the section (D39).
-- [ ] 9.5 Declare every API-credits storefront route as D6's table gives it, naming
+
+      *Declared:* `api.py` holds one route table, `STOREFRONT_ROUTES`, every route added
+      through `build_storefront_routers(core, time_route=...)` with its `RouteAdmission`.
+      - `RECORDED`: `close_listing` (seller; listing), `admin_pause_listing` and
+        `admin_resume_listing` (listing), `negotiate_new` (the body's `listing_id`),
+        `negotiate_continue` (negotiation), `admin_force_accept_negotiation`
+        (`{listing}/{neg}`), `admin_reserve_capacity`, `admin_pause`, `admin_resume`,
+        `admin_pause_lifecycle_loops`, `admin_resume_lifecycle_loops` (no target),
+        `admin_run_lifecycle_cycle` (the loop), `admin_delete_introduction_payloads`
+        (obligation); the pool-override put and delete.
+      - `RERUN`, recording no body where the answer carries a credential or contact
+        (replacing `CREDENTIAL_CAPABLE_ROUTES` and `without_access_material`):
+        `introduction_start` (buyer; the body's `obligation_ref`), `introduction_read` (buyer
+        or seller), `settle_escrow`, `settle_status`, `bare_metal_fulfillment_status`,
+        `_access`, `_result` (buyer; negotiation), `refund_settlement` (seller), lease-ready
+        evidence (`resolve_bare_metal_lease_ready_evidence`; buyer, seller or admin; its
+        digest), `admin_system_status` (admin or service; no target), `admin_system_events`
+        (no target; its filters the query, taking `stream`, reading no `Last-Event-ID`),
+        `admin_list_negotiations` (its listing alone, filters the query),
+        `admin_get_negotiation` (`{listing}/negotiations/{neg}`), `admin_evaluate_negotiation`,
+        `admin_verify_settlement`, `admin_evaluate_settlement`, `admin_settle_wait` (escrow),
+        `admin_interrupt_deal` (negotiation), `fulfillment_capacity_released` (service; the
+        body's reservation), `lease_ended` (service; the path's reservation),
+        `admin_rotate_identity` and `admin_retire_identity` (the body's
+        `quote(authority)/quote(subject)`), `admin_identity_status` and `admin_time` (no
+        target), `admin_dry_run_lifecycle_cycle` (the loop); the pool-override get and list;
+        the lifecycle routes from the kit.
+      - Unauthenticated: `/health`, `/api/v1/system/health`, the public listing reads
+        `/api/v1/listings` and `/api/v1/listings/{listing_id}`, and the OpenAPI pages. The
+        storefront's `/api/v1/system/health` is read as D6's "Health … unauthenticated on
+        every authority", though D3's list names it only for the API-credits service: the
+        review may confirm.
+      - The lifecycle-loop pause and resume precede the lifecycle router's submit route.
+
+      No route outside D6's table. Unit (`tests/unit/test_route_declarations.py`, 5): every
+      declaration against the table, the pool-override contract routes, the unauthenticated
+      set exactly, the time route, and the pause/resume order.
+- [x] 9.5 Declare every API-credits storefront route as D6's table gives it, naming
       whether each operation has a target (the plan's preamble); `publish-from-quota` and the shared `RECORDED` routes are `RECORDED`. The
       negotiation list names its listing alone, its buyer filter
       (`admin_auth.py`'s `negotiation_list_resource`) travelling as the query (D25,
@@ -3143,7 +3254,35 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
       reads no `Last-Event-ID` (D45). `settle` and `settle_status` are `RERUN` recording no body, their answers
       carrying the buyer's API key (D38). Record the declarations in this task's note; a
       route the table does not list stops the section (D39).
-- [ ] 9.6 Replace `core_storefront.auth`'s request authentication, `ReplayStore` and the
+
+      *Declared:* `apicredits_storefront/admission.py` holds `storefront_core`, the `ROUTES`
+      table and `admission(operation)`.
+      - `RECORDED`: with no target `create_listing` (publish-from-quota, seller),
+        `admin_pause`, `admin_resume`, `admin_pause_lifecycle_loops`,
+        `admin_resume_lifecycle_loops`; `admin_pause_listing` and `admin_resume_listing`
+        (listing); `negotiate_new` (the body's `listing_id`), `negotiate_continue`
+        (negotiation); `admin_advance_negotiation` and `admin_force_accept_negotiation`
+        (`{listing}/{neg}`); `admin_run_lifecycle_cycle` (the loop).
+      - `RERUN`: `admin_system_status`, `admin_system_events` (filters the query, no
+        `Last-Event-ID`) and `admin_time` with no target; `close_listing` (seller; listing);
+        `admin_list_negotiations` (its listing alone, its buyer filter the query);
+        `admin_get_negotiation`; `settle_escrow` and `settle_status` (buyer; escrow), recording
+        no body since their answers carry the buyer's API key; `admin_settle_wait` (escrow, its
+        timeout the query); `refund_settlement` (seller; negotiation);
+        `admin_dry_run_lifecycle_cycle` (the loop).
+      - Unauthenticated: `/health`, `/api/v1/system/health` (read as 9.4's note reads it), the
+        public listing reads and the OpenAPI pages.
+      - Publish-from-quota names no resource: it signed the seller's principal as a constant
+        resource, so `seller_resource` and `ApiCreditListingClient`'s `seller=` argument go.
+      - SQLite check, by reading the code: the negotiation rounds and publish-from-quota write
+        in several transactions, as D6's table says; listing pause and resume write one, resume
+        then calling the registry; the toggles write process memory. Reads named by D6
+        confirmed (the listings, the negotiation read).
+
+      No route outside D6's table. Unit (`tests/unit/test_route_declarations.py`): every route,
+      the time route included, declared as above or marked, and the core installing over them;
+      `test_admin_auth.py` is removed, replaced by it.
+- [x] 9.6 Replace `core_storefront.auth`'s request authentication, `ReplayStore` and the
       SQLite client's `claim_replay` and `record_replay_outcome` with the core, its store
       on the storefront's database through the `sqlite3` store, and install the core's
       application wrapper, its fallback and route inventory, over each storefront's whole
@@ -3162,7 +3301,64 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
         verifiers;
       - a storefront composed with a route carrying no declaration or mark refusing to
         start, naming it.
-- [ ] 9.7 Authenticate the lifecycle routes through the core's dependency form, the
+
+      *Done:* `core_storefront/admission.py` gives the role constants, `ADMIN_TIME_OPERATION`
+      (no target), `STOREFRONT_UNAUTHENTICATED_PATHS`, `AnyVerifiedPrincipal` (the buyer role's
+      trust; routes check the principal against the body, the durable owner or the Agreement
+      and refuse 403), `SignedOutcomeCaptures` (dispatching the signed outcome by operation,
+      refusing a duplicate registration) and `storefront_admission_core(signer, trust,
+      database_path, settings, captures)`, whose `sqlite3` replay store opens a connection per
+      step on the storefront's own database, its path read lazily. `core_storefront.auth`
+      keeps only `AuthError`; its version 2 request authentication, `ReplayStore`, the header
+      constants, the SQLite client's replay methods and `tests/unit/test_auth.py` are gone.
+      `kit/storefront`'s `StorefrontRouteHooks(routers, admission, unauthenticated=())` has no
+      `middleware` hook; `build_composed_storefront_app` returns `install(app, admission,
+      unauthenticated=Unauthenticated.of("/health", *extra))` and its lifespan runs
+      `admission.sweeping()`. The VM (`market_storefront/admission.py`), bare-metal
+      (`arkhai_bare_metal_storefront/admission.py`) and API-credits
+      (`apicredits_storefront/admission.py`) storefronts each build their core with it (trust:
+      `admin` their active administrators, `seller` their own signer, `service` their sites'
+      peers, `buyer` any verified principal) and compose with `admission=core`; every test
+      and example building a storefront application moved, a partial application installing
+      the core over itself. The storefront's evidence is taken from the admission and the
+      signed outcome (9.7, 9.12, 9.15). The storefront OpenAPI document and description name
+      the version 3 signature's fields.
+
+      Outside the plan, in `kit/authenticated-requests`: the installed `AuthenticatedApplication`
+      reads every public attribute through to the application it wraps (`.wrapped` names it),
+      so a composition hands out the wrapper as its application (unit,
+      `test_inventory.py`); and the signed-outcome hook runs in a worker thread before the
+      answer is sent (`AdmissionCore.capture`, called by the wrapper), since a storefront's
+      capture writes SQLite and on the event loop would stall every request while another
+      writer holds the lock (library integration, `test_answers.py`, the hook on another
+      thread than the loop's and before the answer reached the caller; `test-before` at the
+      round's base fails it on the test helper's missing hook parameter, which shows less
+      than its assertions would).
+
+      Verify:
+      - unit (`core/storefront` `test_admission.py`): dispatch, an unregistered operation not
+        captured, a duplicate registration refused, the buyer trust;
+      - library integration (`core/storefront` `tests/integration/test_admission.py`, a
+        minimal application over a migrated core database, signed through `kit/identity`): a
+        recorded route dispatched once, its exact retry answered from the replay row in the
+        storefront's database; an untrusted administrator refused with a signed 403; a signed
+        500 revealing nothing; `/health` unsigned; an undeclared route refusing install,
+        naming it;
+      - library integration of the same minimal application, with stand-in routes, sent
+        through `StorefrontClient`'s generic `authenticated_request`: a route raising
+        after authentication answered with a signed 500 the client verifies
+        (`test_a_route_raising_after_authentication_answers_a_500_the_typed_client_verifies`;
+        marketplace-identity "A storefront route raises after authentication"); a negotiation
+        message captured by `SignedOutcomeCaptures` whose request and response records verify
+        through the evidence verifiers
+        (`test_a_negotiation_message_sent_through_the_typed_client_is_captured_as_records`;
+        the real negotiation route's capture is 9.12's `test_negotiate_controller`);
+      - unit (`kit/storefront` `test_composition.py`): the application an
+        `AuthenticatedApplication`, the sweep running in the lifespan, an undeclared route
+        refusing the build naming it, an extra unauthenticated path served.
+
+      `make -C core/storefront test`: 255 passed.
+- [x] 9.7 Authenticate the lifecycle routes through the core's dependency form, the
       router taking the admission core its storefront composes, wherever
       `create_lifecycle_router` is built: the bare-metal and VM storefronts' `server.py`;
       the VM storefront's integration tests (`tests/recurring_world.py`,
@@ -3187,7 +3383,55 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
       - each evidence item's record verifying through the evidence verifiers with the
         Agreement's parties;
       - a double-dispatch case per `RERUN` mutation.
-- [ ] 9.8 Make the end-delivery receipt records (D21, D22). `SignedEndDeliveryReceipt` holds
+
+      *Done:* `create_lifecycle_router(services, *, core)` (`kit/deal-servicing` 0.5.0) runs in
+      the dependency form under the core its storefront composes; the services callable takes
+      no argument and `LifecycleRouteServices` loses `signer` and `administrators` (the core
+      signs and holds the trust). The version 2 verification, the routes' own response
+      signing and the invented `"unauthenticated"` refusal identity are gone: a request with no
+      request identity is answered unsigned by the core. A buyer route refuses a principal
+      other than the Agreement's buyer with a signed 403 after admission, its request ID
+      reserved. `lifecycle_list` reads its page selector from the query (a duplicate selector
+      still 422). Evidence as records, no headers: `lifecycle-request:` from the admission's
+      record and body; `buyer-end-envelope:` written by `DeliveryIngress.end_delivery(record,
+      *, body)` in its transaction (no signature verification of its own; a principal other
+      than the deal's buyer refused; an exact retry keeps the first copy);
+      `lifecycle_response` through `lifecycle_outcome_capture(services)`, which the VM and
+      bare-metal storefronts register for `LIFECYCLE_OPERATIONS`, keeping an answer only for a
+      known deal and a buyer request signed by its buyer, and running `verify_end_acknowledgement`
+      over the receipt built from both records on a 200 end_delivery. Built over the core:
+      both storefronts' `server.py`, the VM integration tests named here, and the router-only
+      applications (`kit/deal-servicing` examples, `examples/payment_smoke.py`,
+      `docs/attachments/lifecycle-routes/end_first_use.py`), each installing a core over
+      itself.
+
+      Library integration (`kit/deal-servicing` `test_routes.py`, the router under a real core
+      over migrated SQLite and an injected time source, through `LifecycleClient` and
+      `SellerLifecycleClient` over the version 3 `StorefrontClient`; rejection paths raw,
+      status and signature only; a submit other than a notice through the storefront
+      client's generic `authenticated_request`, and an exact retry signed raw, since the
+      typed lifecycle clients name no other command and take no request ID): a buyer
+      read signed by another principal a signed 403 keeping nothing; the administrator role
+      refused on the buyer routes; a reused request ID asking anything else refused 409 by its
+      reservation; `lifecycle_list` stating no resource admitted, one whose query an
+      intermediary changed a signed 401, one stating a resource 400; every evidence item
+      verifying through the evidence verifiers with the Agreement's parties; an unknown deal a
+      signed 404; a request with no identity answered unsigned. `test_route_double_dispatch.py`:
+      a case per `RERUN` mutation (submit, commit, hint, end_delivery), the submit's
+      moved-precondition variant, and the completeness test. `make -C kit
+      test-deal-servicing`: 149 passed, mypy clean, every first-use example run.
+
+      *Differs from the plan:* "a replayed lifecycle request inside the skew refused by its
+      reservation" cannot hold on a `RERUN` route (D5): a copy of the request is its exact
+      retry and is dispatched again, harmlessly; what the reservation refuses is a reused
+      request ID with changed content, which is the case proven. The double-dispatch snapshot
+      leaves out `servicing_evidence_items` beside the replay table, since each retry is a new
+      signed message kept as its own record; each case checks the retry added only
+      lifecycle-request, lifecycle-response or buyer-end-envelope items.
+      `docs/attachments/lifecycle-routes/end_first_use.py`, run by no suite, was already broken
+      before this section; it now reaches the end-delivery acknowledgement and then stops on
+      `EndDeliveryProgress.contested`, which the buyer kit no longer has (left as found).
+- [x] 9.8 Make the end-delivery receipt records (D21, D22). `SignedEndDeliveryReceipt` holds
       a request record with its body and a response record with its body. A receipt
       stored under version 2, in a buyer's end journal or as an `end_delivery_receipt`
       item, still decodes by its `protocol`. `verify_end_acknowledgement` verifies both
@@ -3199,25 +3443,73 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
       - a version 3 receipt verified against the Agreement;
       - a 0.4.0 receipt's JSON decoded and verified;
       - a receipt whose response a principal other than the seller signed refused.
-- [ ] 9.9 Answer a recorded lifecycle submit first (D36): `seller.py:submit` answers an
+
+      *Done:* `SignedEndDeliveryReceipt.request` is `RequestRecord | AuthenticatedRequest` and
+      `.response` `ResponseRecord | AuthenticatedResponse`, discriminated by `protocol`, its
+      JSON field names unchanged, so a receipt kept under version 2 — in a buyer's end journal
+      or as an `end_delivery_receipt` item — still decodes. `verify_end_acknowledgement` checks
+      both parts only through the evidence verifiers, with no version branch: the request with
+      the Agreement's buyer, role `buyer`, `lifecycle_peer` and the negotiation; the response
+      with the seller as the only trusted principal and no role; the response answering that
+      request ID with a 2xx. Deal-servicing's self-check calls it from its capture. Unit
+      (`kit/deal-lifecycle` `test_acknowledgements.py`, both schemes; 88 passed): a version 3
+      receipt verified; a 0.4.0 receipt's JSON decoded and verified; a response another
+      principal signed refused (`wrong_principal`); a response spliced from another request
+      refused; a 409 refused; a JSON round trip.
+- [x] 9.9 Answer a recorded lifecycle submit first (D36): `seller.py:submit` answers an
       `operation_key` already recorded for its negotiation with the same request before
       the Agreement authority's credential availability and the other checks that govern
       a new submission. Verify by `kit/deal-servicing`'s integration suite (deal-lifecycle
       "A dispute submit is retried after its credential was removed"), with the
       moved-precondition variant of the submit's double-dispatch case.
-- [ ] 9.10 Answer an applied identity rotation or retirement first (D36):
+
+      *Done:* `SellerServicing.submit` answers a command already recorded under its
+      `operation_key` with the same digest (`_recorded`, `_resubmit`) before the payee and
+      credential checks. A payment command, or a dispute command whose credential is present,
+      goes to the adapter's same-key resolution; a dispute command whose credential was removed
+      is answered `Pending` ("this operation key's submission is recorded; its outcome is read
+      once the Agreement authority credential is restored"), since nothing records the
+      authority's own answer locally — the review may judge whether that is "answers the
+      recorded submission". Library integration (`kit/deal-servicing` `test_routes.py`):
+      `test_a_dispute_submit_retried_after_its_credential_was_removed_is_answered_as_recorded`,
+      and a new submission still refused for the missing credential; the double-dispatch
+      moved-precondition variant (credential removed before the retry) in
+      `test_route_double_dispatch.py`.
+- [x] 9.10 Answer an applied identity rotation or retirement first (D36):
       `identity_authority.py:apply_rotation` answers a nonce applied with the same intent
       before proof expiry and the overlap bound, and `complete_rotation` answers "already
       retired" before "replacement still primary". Verify by `core/storefront`'s
       integration suite (marketplace-identity "An applied rotation is retried after its
       proofs expired"), and a retirement retried after a later rotation answered with its
       status.
-- [ ] 9.11 Answer an accepted heartbeat first (D36): `heartbeats.py:record_heartbeat`
+
+      *Done:* `apply_rotation` looks up the nonce's applied intent first — the same intent hash
+      answered with the subject's status, another refused — before proof verification and the
+      overlap bound; `complete_rotation` answers an already-retired identity before
+      "replacement is no longer the subject primary". Library integration (`core/storefront`
+      `tests/integration/test_identity_authority.py`, over a migrated database): an applied
+      rotation retried after its proofs expired and after a later rotation, during that
+      rotation's overlap, answered as applied with no second row; a new expired rotation still
+      refused; a retirement retried after a later rotation answered with its status.
+      `change-workflow run test-before`: the two reorder tests fail at the base, the rest pass.
+      Through the storefronts: bare metal's double-dispatch cases for rotate and retire (9.15),
+      the VM's (9.12).
+- [x] 9.11 Answer an accepted heartbeat first (D36): `heartbeats.py:record_heartbeat`
       answers a heartbeat already stored for the same deal, principals and send time as
       recorded, before the skew and "newer" checks. Verify by `core/storefront`'s unit
       suite and the VM storefront's heartbeat integration test in 9.12
       (settlement-servicing "An accepted heartbeat is retried").
-- [ ] 9.12 Replace the four middlewares and every controller's `recorded_outcome`
+
+      *Done:* `record_heartbeat` first asks `HeartbeatStore.stored_heartbeat(deal_ref,
+      sent_at)`; one stored with the same principals is answered as recorded before the skew
+      and "newer" checks (`SQLiteStorefrontClient` implements it through a shared row loader).
+      Unit (`core/storefront` `test_heartbeats.py`): an accepted heartbeat sent again after a
+      newer one, outside the skew, answered as recorded with nothing stored; the same send
+      time under other principals judged anew (403); an older heartbeat still 409.
+      `test-before`: the new case fails at the base. The VM's heartbeat send time is the
+      request's signed origin, so an exact retry, re-signed with a fresh `created`, keeps it;
+      its integration tests are 9.12's.
+- [x] 9.12 Replace the four middlewares and every controller's `recorded_outcome`
       handling with the core, the Alkahest settle stage's replay of `recorded_outcome`
       among them; handlers needing to know a retry read `exact_retry`
       (`settle_controller`'s `refuse_after_end` on `settle_status`); the Alkahest settle
@@ -3247,7 +3539,64 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
         after event 40;
       - a signed read whose query an intermediary changed refused 401;
       - a signed read with an unknown parameter answered with its page.
-- [ ] 9.13 Sign the service-peer callback's refusals (D15), and prove the resent
+
+      *Done:* the core is `market_storefront.admission.core`, built by
+      `storefront_admission_core` with everything read from the container per request (trust:
+      `admin` the active administrators, `initialize_administrator_identities` moved here;
+      `seller` the storefront's signer; `service` every configured site's peers; `buyer` any
+      verified principal). Every controller's `recorded_outcome` and stripped-body handling is
+      gone; ownership checks run in the routes after admission, each a 403 (the signing buyer
+      is the body's buyer; refund and reclaim against the durable buyer; the claimant the
+      storefront; settle and status the Agreement's buyer; callbacks and lease reports the
+      named site's peer). `settle_status` reads `admitted.exact_retry` for `refuse_after_end`;
+      the administrator reserve uses `admin:<admitted.record.request_id>`. Negotiation evidence
+      is kept as records, no headers (`VmDealLifecycle.capture_negotiation(outcome)`,
+      registered on `SignedOutcomeCaptures` beside `lifecycle_outcome_capture`), acceptance
+      recorded against the buyer's item. The Alkahest settle stage answers an existing
+      settlement job for the escrow and negotiation before its terms, chain and mechanism
+      checks. The heartbeat's send time is the request's signed origin. The stage-event read
+      calls `check_stream` then `page`; its stream branch and `Last-Event-ID` handling are gone.
+      `install_admission(app)` wraps a partial application for harnesses and examples.
+
+      Application integration through the typed clients: the kept buyer request's and seller
+      response's records verifying through the evidence verifiers (`test_negotiate_controller`;
+      deal-lifecycle "A storefront keeps the buyer's signed opening"); a `negotiate_new` exact
+      retry answered from the recorded round, one thread; a negotiation-list read whose buyer
+      filter an intermediary changed a signed 401 (`test_negotiations_api`); a `settle_status`
+      exact retry after an end refused 410 with no outcome recorded, no replay row holding
+      credentials (`test_vm_delivery_path`). Heartbeats (`test_deals_controller`, signed raw
+      under version 3, since no typed client sends one): an exact retry answered as recorded; a
+      changed reuse 409; a heartbeat retried outside the skew after a newer one answered as
+      recorded (settlement-servicing "An accepted heartbeat is retried"). The stage-event read
+      (`TestStageEventRead`, replacing
+      `test_an_event_read_the_signature_does_not_bind_is_refused`): `stream=true` refused 400
+      with a verifying signature and the log not read, and an altered query 401, as raw
+      rejection paths; `since_id=40` with `Last-Event-ID: 90` answered from event 41, through
+      `get_events` over a transport adding the header; an unknown signed parameter answered,
+      through `authenticated_request(..., params=...)`.
+      Double dispatch through `request_replay.harness.run_double_dispatch`: `settle_escrow` and
+      `refund_settlement` (`test_payment_settlement`), `deal_heartbeat`, `admin_time`
+      (`test_time_controls`), `admin_interrupt_deal` (9.14), `fulfillment_capacity_released`
+      and `lease_ended` (`test_site_trust`, `test_lifecycle_ends`: the latter's snapshot leaves
+      out `servicing_delivery`, since every report re-drives the physical end toward the end
+      recorded, comparing the recorded ends and evidence), `admin_rotate_identity` retried
+      after its retirement and its proofs' expiry, `admin_retire_identity` after a later
+      rotation and expiry (the moved-precondition variants); the completeness test
+      reading the built route table, excluding the dry
+      runs and, as covered by their kits' suites, `lifecycle_submit`, `lifecycle_peer` and
+      `introduction_start` (`tests/unit/test_double_dispatch_completeness.py`). Busy writer
+      (`test_lifecycle_database_execution.py`): the negotiation
+      capture, driven through `admission.core.capture`, waits off the loop while another writer
+      holds SQLite's lock, then keeps both records and the acceptance expiry.
+
+      *Differs from the plan:* a settle retried after the escrow's chain state moved is proven
+      at controller level (`tests/unit/test_settlement_start_authority.py::test_a_settle_retried_after_its_chain_left_is_answered_with_its_settlement`:
+      an existing settlement job answered at 200 with live credentials, the escrow's chain no
+      longer configured, the coordinator never called), not through the typed client: the VM
+      suite has no in-process double of an Alkahest mechanism client or chain, and a first
+      Alkahest settle verifies the escrow on chain before any job exists. The payments path's
+      settle retry is covered through the client.
+- [x] 9.13 Sign the service-peer callback's refusals (D15), and prove the resent
       capacity-released notification: provisioning's sender, through the version 3
       storefront client, resends a notification hours later under the same request
       identity and origin, re-signed, and the storefront dispatches it again, converging
@@ -3255,11 +3604,32 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
       acknowledgement is lost"; marketplace-identity "A notification is retried after its
       reservation expired"). Verify by application integration tests: a malformed
       callback answered with a signed refusal; the resent notification.
-- [ ] 9.14 Key the splitter-escrow interrupt (D40): `admin_controller.py`'s splitter
+
+      *Done:* the service-peer callback's refusals are signed by the core. Provisioning's sender
+      passes the outbox's recorded origin: `deliver(event, *, origin)`,
+      `notify_storefront_capacity_released(…, origin=)`, the container reading
+      `capacity_release_outbox.request_origin(...)`. Application integration (VM
+      `test_site_trust`): a notification resent four hours later under the same request ID and
+      origin, re-signed through the version 3 storefront client, dispatched again and answered
+      released (compute-provisioning-contract "The storefront's acknowledgement is lost";
+      marketplace-identity "A notification is retried after its reservation expired"); a
+      malformed callback refused 422, signed. Provisioning: `test_deal_event_sink` (unit) and
+      `test_ledger_lease_lifecycle` (integration) assert the origin sent; the provisioning
+      service's unit suite 692 passed, its related integration modules 105.
+- [x] 9.14 Key the splitter-escrow interrupt (D40): `admin_controller.py`'s splitter
       branch goes through the same `operation_key` as the hosted branch, so the route is
       `RERUN`. Verify by an application integration test: an interrupt retried after a
       later write truncates nothing again.
-- [ ] 9.15 Replace `response_auth.py` and `api.py`'s authentication with the core;
+
+      *Done:* the splitter interrupt is recognised by its operation key (the body's, or a
+      digest of the request), recorded as a `splitter-interrupt:<key>` evidence item and
+      answered from that record before any check, as the hosted branch is; `RERUN`.
+      Application integration through `StorefrontClient.admin_interrupt_deal(...,
+      operation_key=..., request_id=...)` (`tests/integration/test_interrupt_retries.py`, the
+      site doubled at the capacity runtime, recording each lease truncation): an interrupt, a
+      later escrow write, then the exact retry: the database unchanged, the answer equal to a
+      new request under the same key, the lease truncated once, the later write kept.
+- [x] 9.15 Replace `response_auth.py` and `api.py`'s authentication with the core;
       seller-response evidence captured as a record through the signed-outcome hook, no
       headers kept (D23). Verify by application integration tests through the typed
       client: the fulfillment access route retried after an end refused with no body
@@ -3275,12 +3645,61 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
       - a signed read with `since_id=40` and `Last-Event-ID: 90` answered with the page
         after event 40;
       - a signed read whose query an intermediary changed refused 401 (D25).
-- [ ] 9.16 Answer an applied settle first (D36): the settle answers its settlement's
+
+      *Done:* `response_auth.py` is removed and `api.py`'s authentication (`_principal`,
+      `_authorize_introduction_request`, the `X-Market-Request-ID` reads) replaced by the core
+      (`admission.py`: `RuntimeSlot`, which the lifespan fills since the routes are declared
+      before the runtime exists; `storefront_trust`; `bare_metal_admission_core` registering
+      `seller_response_capture` and `lifecycle_outcome_capture`). Ownership checks run in the
+      routes after admission (the buyer by the body or the deal, a site peer by the named
+      site's trust, the evidence readers). The administrator reserve's placement key is
+      `admin:<request_id>` from the admission's record. The `seller-response:` item is a
+      record with no headers, its first copy kept on an exact retry; the acceptance capture
+      keeps the admitted request's record; `lease_ended` passes the site report without
+      transport headers. The stage-event read: `read_events` takes `stream`, calls
+      `check_stream` before `page`, and reads no `Last-Event-ID`.
+
+      Application integration through the typed clients: the fulfillment access route retried
+      after an end refused, its replay row `rerun` with no outcome (`test_delivery_path.py`);
+      both the `seller-response:` record (the seller's principal) and the buyer's opening
+      record verifying through the evidence verifiers
+      (`test_http_negotiation.py::test_an_acceptance_keeps_both_signed_messages_as_records`).
+      The stage-event read (`tests/integration/test_http_events.py`, through `get_events` over
+      a transport adding the header or rewriting the query): `stream=true` refused with a
+      signed 400, the log not read; `since_id=40` with `Last-Event-ID: 90`
+      answered with events 41–45; a query altered after signing refused 401.
+      `tests/integration/test_double_dispatch.py` (11): settle, refund, interrupt,
+      `lease_ended`, `fulfillment_capacity_released`, `admin_time`; rotate retried after its
+      retirement and its proofs' expiry, retire after a later rotation made another principal
+      primary and that rotation's expiry (the moved-precondition variants, under injected
+      time); `introduction_start` (signed raw, since the buyer's introduction client takes no
+      request ID) retried after an operator's payload deletion, answered as a fresh start
+      would be, nothing persisted again and the seller told once; and the completeness test,
+      which leaves out the dry runs and `LIFECYCLE_OPERATIONS`, proven by
+      `kit/deal-servicing`'s suite.
+
+      Outside the plan: the capacity-released hook (`deal_controls.py`) rewrote the lifecycle
+      row, bumped the delivery revision and logged a second stage event on every repeat, which
+      its double-dispatch case found; a repeat now finds the release recorded and writes
+      nothing. An unsigned request is now answered 400 `unsupported_protocol`, unsigned, in
+      place of 401 (`test_alkahest_lifecycle.py`, `test_listing_controls.py`,
+      `test_http_system.py`).
+- [x] 9.16 Answer an applied settle first (D36): the settle answers its settlement's
       status before `physical_terms`, so a listing changed or removed since does not
       refuse it. Verify by an application integration test: a settle retried after its
       listing changed answered with its settlement, and the double-dispatch case's
       moved-precondition variant.
-- [ ] 9.17 Replace the four middlewares and `negotiate_controller`'s `recorded_outcome`
+
+      *Done:* `settle_payment` checks `physical_terms` only when verifying a new receipt, and
+      the Alkahest settle answers an adopted escrow before `physical_terms`, without
+      re-persisting verified evidence. Application integration (`test_double_dispatch.py`'s
+      moved-precondition variant): an Alkahest settle retried after its listing's machine
+      changed answered with its settlement, the listing left changed; the snapshot leaves out
+      the settlement-servicing progress tables a settle steps on every call. *Left:* a payment
+      settle retried after a listing change is still refused by the fulfillment drive's own
+      check that the evidence matches the current listing (`fulfillment_service._verified_evidence`),
+      a delivery-integrity check rather than the settle precondition D36 names.
+- [x] 9.17 Replace the four middlewares and `negotiate_controller`'s `recorded_outcome`
       handling with the core. `_prepare_alkahest_settlement` answers existing progress
       before `verify_escrow_against_plan` (D36). Verify by application integration tests through the typed
       client: a `publish-from-quota` retry answered with the recorded outcome and no
@@ -3300,7 +3719,38 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
       - a signed read with `since_id=40` and `Last-Event-ID: 90` answered with the page
         after event 40;
       - a signed read whose query an intermediary changed refused 401.
-- [ ] 9.18 Move the storefront and deal-lifecycle clients to version 3:
+
+      *Done:* the four middlewares and `negotiate_controller`'s recorded-outcome handling are
+      removed; buyer ownership runs after admission (`_require_buyer`, a wrong principal 403);
+      `time_controller` imports `ADMIN_TIME_OPERATION` from `core_storefront.admission`. The
+      storefront keeps no evidence of signed messages, so it registers no capture.
+      `_prepare_alkahest_settlement` answers from the obligation index the first verification
+      recorded in its settlement evidence (`_verified_obligation_index`) before
+      `verify_escrow_against_plan`. The stage-event read calls `check_stream` then `page`; its
+      `StreamingResponse` branch, `resume_point` and `Last-Event-ID` handling are gone.
+
+      Application integration through the typed client (`test_exact_retries.py`): a
+      publish-from-quota retry answered with its recorded outcome, one listing; a settle whose
+      answer carried the API key, retried, answering the same credentials from the settlement,
+      its replay row holding no status and no body (marketplace-identity "A settlement answer
+      carrying credentials is lost"); a double-dispatch case each for `settle_escrow`,
+      `refund_settlement`, `close_listing` and `admin_time`, and the completeness test.
+      `test_administrator_reach.py`: a negotiation-list read whose buyer filter was altered
+      after signing a signed 401. `test_trading_pause_api.py`'s parametrised refusal is
+      replaced, through the typed client's `get_events` over a transport adding the header
+      or rewriting the query after signing: `stream=true` refused 400 with a verified answer
+      and no page read (a counting database double); `since_id=40` with `Last-Event-ID: 90`
+      answered with events 41–45; an altered query a signed 401, no page read.
+
+      *Differs from the plan:* "a settle retried after its escrow expired" is library
+      integration at the settlement coordinator over the migrated database
+      (`tests/integration/test_settlement_retries.py`), not through the typed client: the
+      storefront's suites have no Alkahest escrow settle path to drive. It doubles the escrow
+      verification and the credits client by name, as its sibling coordinator tests do: the
+      coordinator's `prepare` is the domain runtime's partial, which takes neither. `test-before`: that test fails at the base,
+      the other 19 of its file pass. A skewed pause, or a skewed time-set under wall time, is
+      now 401 rather than 403, and an unsigned request 400 `unsupported_protocol`.
+- [x] 9.18 Move the storefront and deal-lifecycle clients to version 3:
       - `core/storefront-client`, sending its expected-authority set as the audience; its
         captures pass records through the seam (5a.6); replace its "reuse `request_id`"
         guidance with the declared resolution, and tell a caller answered
@@ -3320,12 +3770,66 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
 
       Verify by the clients' unit suites, their messages from 5a.7's fixture, and the
       suites named above.
-- [ ] 9.19 Move `core_buyer`'s negotiation client and every buyer plugin to version 3, the
+
+      *Done:*
+      - `core/storefront-client` (0.31.0) signs version 3 as `kit/site-client` does: the query
+        built by `encode_query` and sent as `path + suffix`, the body RFC 8785 bytes signed as
+        sent, the audience `expected_publishers`, the response checked by
+        `verify_market_response` before its status is judged (an unsigned answer raising
+        `StorefrontClientError` with its status), an exact retry under a remembered request ID
+        (up to 1024) repeating its origin, changed content, origin or signer refused locally.
+        Captures pass the response's and the request's records through the seam, no headers.
+        The version 2 header constants, `_query_resource` and `ADMIN_TIME_RESOURCE` are gone;
+        `build_authenticated_request(*, signer, role, method, operation, audience,
+        resource=None, body, query, request_id, origin, created)` and
+        `verify_authenticated_response(..., body: bytes) -> ResponseRecord` keep their names.
+        `authenticated_request` says how each declaration resolves an exact retry (a recorded
+        route answered from its outcome within the retention, a 410 `exact_retry_expired`
+        after; a re-run route run again) and that a 503 `admission_unavailable` asks the caller
+        to retry the same request. `notify_capacity_released` takes `origin=`. Every operation
+        states a resource exactly when it acts on one object (9.3–9.5 list them): run-cycle and
+        dry-run keep their loop as target, and `admin_reserve_capacity` has none, its old
+        body-derived resource having been empty on some messages. Unit suite (81 passed), every
+        storefront double verifying under version 3 (`tests/storefront_double.py`).
+      - `LifecycleClient` (`kit/deal-lifecycle-client` 0.3.0) signs version 3 itself, addressed
+        to the publishers, repeating a remembered origin, verifies with `verify_market_response`,
+        captures both records, and builds the end receipt from the record it sent and the one it
+        verified with their exact bytes. `SellerLifecycleClient` and its sync twin keep sending
+        through `authenticated_request`, now version 3, `lifecycle_list` with no resource and its
+        page selector as the query. Unit suite and example (6 passed), a receipt verifying
+        through the evidence verifiers.
+      - The callers pass under version 3: the VM storefront's `test_lifecycle_cycle.py`,
+        `test_spot_notice.py`, `test_degraded_startup.py`; bare metal's
+        `test_lifecycle_dispatch.py`, `test_spot_notice.py`, `test_unserviceable_startup.py` and
+        the `deals_cli` tests; `kit/deal-servicing/tests/integration/test_preempt_first_use.py`.
+- [x] 9.19 Move `core_buyer`'s negotiation client and every buyer plugin to version 3, the
       audience from `expected_response_principals`. Captures pass records through the seam
       (5a.6). The run log records version 3 request identities for recovery. Any query
       is built through 5d.3's encoding (D25). Verify by the buyer suites, including
       run-log recovery.
-- [ ] 9.20 Keep the buyer's evidence as records (D23). The buyer store captures a record,
+
+      *Done:* `core_buyer`'s one signing path, `_authenticated_json` (`core/buyer` 0.9.0), signs
+      with `sign_market_request` addressed to `expected_response_principals`, sends the body as
+      signed with no resource for an operation with no target, checks the answer with
+      `verify_market_response` before its status, refuses an unsigned or partly signed answer
+      naming its status and the missing fields, and captures the response's and the request's
+      records with their bodies and no headers; the version 2 header constants and
+      `expected_response_role` are gone. `timestamp=` becomes `origin=` on `_authenticated_json`,
+      `orchestration._signed_json` and `signed_storefront_json`; `submit_settlement_request`
+      repeats one request ID and origin on every attempt; bare metal's
+      `BareMetalFulfillmentTransport` remembers the origin of its last 1024 request IDs. The
+      run log records no request identity under either version and recovery never re-sends a
+      request, so nothing in it was version-specific; no buyer request carries a query. The VM,
+      bare-metal and API-credits buyers (0.14.0, 0.10.0, 0.9.0) follow, and their seller
+      doubles verify the request and sign the answer under version 3 (core/buyer
+      `test_identity_http.py`, `test_settlement_progress_privacy.py`; the VM buyer's
+      `identity_helpers.py` and the header assertions of `test_buyer_client.py`,
+      `test_buyer_client_resume.py`, `test_aggregation_policy.py`, `test_buy_orchestrator.py`;
+      bare metal's `test_run_log_recovery.py`, and a unit test that an exact retry of a
+      fulfillment read repeats its origin; API credits' `test_negotiation_flow.py`,
+      `test_negotiate_cli.py`). Suites: core/buyer 190, VM buyer 337, bare-metal buyer 88,
+      API-credits buyer 35 passed, run-log recovery included.
+- [x] 9.20 Keep the buyer's evidence as records (D23). The buyer store captures a record,
       its body and the expected principals, and keeps no headers. Its acceptance lookup
       and case export read version 3 records and stored version 2 items alike. Verify by
       `kit/deal-lifecycle-buyer`'s suites (deal-lifecycle "A buyer accepts", "The buyer's
@@ -3333,7 +3837,18 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
       - a version 3 acceptance captured and found as the commitment's acceptance;
       - a 0.4.0 evidence record's version 2 items still found and exported;
       - a case export's items verifying through the evidence verifiers.
-- [ ] 9.21 Move the suites in other packages that double the storefronts' version 2 wire
+
+      *Done:* `FileEvidenceStore.capture` (`kit/deal-lifecycle-buyer` 0.4.0) keeps a version 3
+      record in the item's context under `request` or `response`, with `expected_principals`,
+      `producer` and `digest`, and no headers; version 2 items keep their stored shape. The
+      acceptance lookup counts a captured response carrying a `response` record, and version 2
+      items with role `seller`; `retained_message(item)` hands the evidence verifiers the record
+      or the version 2 envelope. Library integration (`test_export.py`, for both versions): a
+      version 3 acceptance captured and found as the commitment's acceptance; a 0.4.0 evidence
+      record's version 2 items found and exported; every exported signed item verifying through
+      the evidence verifiers. `test_end_recovery.py` runs its receipt for both versions;
+      `test_negotiation_capture.py` passes through the version 3 `core_buyer`. Suite: 62 passed.
+- [x] 9.21 Move the suites in other packages that double the storefronts' version 2 wire
       to version 3: each signs or verifies a storefront request or answer under version
       2, or imports `core_storefront.auth`'s version 2 request code, against the
       installed clients. Any such suite the functional checks find, the end-to-end
@@ -3342,7 +3857,40 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
       pricing cannot pass behind this section, it moves here too, its move recorded in
       this task's note. Verify by those suites passing, via `make test-domains`, `make
       test-kits` and `make test-e2e-unit`.
-- [ ] 9.22 Migrations (D9, D37):
+
+      *Done:* moved to version 3, against the installed clients:
+      - the VM storefront: `test_admin_api` (the request builder), `test_deals_controller`,
+        `test_time_controls` (the signing time read from `Signature-Input`),
+        `test_lifecycle_acceptance`, `test_storefront_client` (now the typed client),
+        `test_vm_delivery_path`, `test_site_projection_state`, and every harness that mounted the
+        middlewares (`publication_app.py`, `recurring_world.py`, `test_listings_api`,
+        `test_negotiate_controller`, `test_negotiations_api`, `test_settle_controller`,
+        `test_site_trust`, `test_lifecycle_admin`, `test_lifecycle_ends`,
+        `test_introduction_origins`, `test_payment_settlement`, `test_administrator_reach`);
+        `test_admin_auth.py`, `test_identity_dispatch.py` and `test_service_peer_identity.py`
+        are removed, replaced by the declaration test and the integration cases;
+      - the bare-metal storefront: `test_http_negotiation.py`, `test_http_settlement.py`,
+        `test_http_system.py`, `test_time_controls.py`, `test_delivery_path.py`,
+        `test_deal_controls.py`, through a new `tests/signed_requests.py`;
+      - the API-credits storefront: `test_administrator_reach`, `test_credits_buy_selection`,
+        `test_credits_negotiate_cli`, `test_exact_selection_api`, `test_force_accept_api`,
+        `test_lifecycle_status`, `test_payment_settlement`, `test_time_controls`,
+        `test_trading_pause_api`, `test_lifecycle_routes`, `test_listing_publication_client`,
+        `test_alkahest_release_conditions`, behind the core through `tests/admission.py`;
+        `test_admin_auth.py` removed;
+      - the buyer doubles named in 9.19; `core/storefront`'s own (9.6);
+      - the end-to-end harness's unit suite: `e2e-tests/tests/unit/test_lane_time.py`'s wire
+        storefront verifies and signs under version 3. The harness's smoke and scenario signers
+        stay section 15's (15.6): `make test-e2e-unit` does not run them.
+
+      15.3's recovered-pricing check moved here: `pricing_record.verify_recovered_pricing`
+      (`domains/vms/buyer`) reads the buyer store's version 2 and version 3 items through the
+      evidence verifiers and `retained_message`, which the VM storefront's
+      `test_buyer_selection_negotiation` needs; its publication check stays 15.3's. Suites: VM
+      storefront 1169 unit (1 skipped) and 671 integration, bare metal 721, API-credits
+      storefront 313, the API-credits domain aggregate, the VM buyer 337, `make test-e2e-unit`
+      1334 passed.
+- [x] 9.22 Migrations (D9, D37):
       - add the kit's replay-table migration to core storefront's chain, and a
         space-freeing migration dropping `auth_replay_reservations`;
       - remove the lifecycle transport rows: the routes stop writing
@@ -3356,10 +3904,40 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
       a database holding the 0.4.0 table and the transport rows, the file compacted
       after (deployment-state "A storefront upgrades from marketplace 0.4.0", "A
       storefront upgrades with lifecycle transport rows").
-- [ ] 9.23 Add the retention and sweep-interval settings to core storefront's settings,
+
+      *Done:* `core_storefront.migrations.ADMISSION_MIGRATIONS` holds the kit's
+      `SQLITE_REPLAY_TABLE_MIGRATION`, then `20261129_001_drop_auth_replay_reservations`
+      (`frees_space`); the VM, bare-metal and API-credits chains append it after their own
+      later migrations. The lifecycle routes no longer write `_lifecycle_transport` rows;
+      `market_deal_servicing` exports `LIFECYCLE_TRANSPORT_NEGOTIATION`,
+      `LIFECYCLE_TRANSPORT_ROWS_DELETION` and `delete_lifecycle_transport_rows(conn)`, which the
+      VM (`20261129_002_vm_lifecycle_transport_rows_deleted`) and bare-metal
+      (`bare-metal-storefront-0021-lifecycle-transport-rows-deleted`) chains append after it,
+      `frees_space`. Library integration, each storefront's `test_migration_chain.py`: from
+      the floor fixture, a database with 2,000 rows in `auth_replay_reservations` has the table
+      dropped, `authenticated_request_replay` added, the file compacted to under a quarter of
+      its size, and the chain compatible (VM and bare metal; API credits, which has no floor,
+      from its previous head with the same rows); a floor database with 20,000 transport rows,
+      another operation row and an evidence item keeps only the latter two, compacted to under
+      half its size (deployment-state "A storefront upgrades from marketplace 0.4.0", "A
+      storefront upgrades with lifecycle transport rows"). VM 17 and bare metal 13
+      migration-chain cases passed.
+- [x] 9.23 Add the retention and sweep-interval settings to core storefront's settings,
       through `kit/config`'s values-schema generator into each storefront chart's schema.
       Verify by the configuration tests and the generated-schema test.
-- [ ] 9.24 Verify the section:
+
+      *Done:* each storefront reads `[authenticated_requests]`
+      `recorded_outcome_retention_seconds` and `replay_prune_interval_seconds` — keys in any
+      letter case, positive whole seconds, 86400 by default, anything else refused naming the
+      key — through `core_storefront.admission.authenticated_requests_settings`: the VM's
+      `market_storefront.utils.config.authenticated_requests()`, API credits'
+      `apicredits_storefront.utils.config.authenticated_requests()`, bare metal's
+      `BareMetalStorefrontSettings.authenticated_requests`; each `settings.toml` documents both.
+      The VM's and bare metal's generators wrote `helm/charts/storefront/values.schema.json`,
+      `helm/values.schema.json` and `helm/charts/bare-metal-storefront/values.schema.json`; API
+      credits has no chart. Unit: the VM's `test_config_loader.py` and `test_values_schema.py`,
+      bare metal's likewise, API credits' `test_authenticated_requests_settings.py`.
+- [x] 9.24 Verify the section:
       - `make test-core`, for the core storefront, its client, the buyer and the
         aggregation client;
       - `kit/deal-servicing`, `kit/deal-lifecycle-contracts`, `kit/deal-lifecycle`,
@@ -3375,6 +3953,16 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
       `e2e_bare_metal_deal`, `e2e_bare_metal_mock_deal`, `e2e_bare_metal_payment_deal`,
       `e2e_credits_deal`, `e2e_deal_buyer_cli`, `e2e_buy` — evidence once section 16
       lands.
+
+      *Done:* `change-workflow run pre-commit`: passed — the relock, then `make validate-local`
+      (`check-packaging`, then `make test`: `make test-core`, `make test-kits`, `make
+      test-domains`, `make test-e2e-unit`, the provisioning, registry and release-tooling suites
+      among them), then the repository's checks. Focused runs are in each task's note.
+      End-to-end: confirmed as planned — `storefront`, `e2e_deal`, `e2e_vm_payment_deal`,
+      `e2e_vm_dispute_ruled_end`, `e2e_vm_payment_purchase`, `e2e_vm_introduction`,
+      `e2e_bare_metal_deal`, `e2e_bare_metal_mock_deal`, `e2e_bare_metal_payment_deal`,
+      `e2e_credits_deal`, `e2e_deal_buyer_cli`, `e2e_buy` — evidence once section 16 lands. No
+      evidence is owed by validation: nothing here needs a push to produce.
 
 Notes (section 9):
 
@@ -3486,6 +4074,65 @@ Notes (section 9):
   9.15 and 9.17 move each storefront's read and prove the restated scenarios. Since
   every stream request is refused before the handler, 9.6's whole-application wrapper
   never holds a stream. The design review of D45–D48 was waived (seq 181).
+- **Implemented (2026-11-29), round 4's second session, with section 14.** Handoff for
+  sections 15 and 16 and the round's review:
+  - Every storefront authenticates in the core's dependency form: a route table
+    (middleware form) cannot sit beside the lifecycle router's `RouteAdmission`s, so every
+    storefront route takes `RouteAdmission`, the pool-override routes `ContractAdmission`
+    (one method and path serving the single read and the list, told apart by the query).
+    The composition returns the installed `AuthenticatedApplication`, which reads its
+    application's attributes through, so tests keep `app.state` and
+    `app.dependency_overrides`.
+  - The core's signed-outcome hook runs in a worker thread before the answer is sent; a
+    hook that raises keeps the answer from being sent. The storefronts' captures
+    (negotiation evidence, `seller-response:`, `lifecycle_response`) are synchronous
+    SQLite writes relying on that.
+  - An unsigned request to a storefront is now answered 400 `unsupported_protocol`,
+    unsigned, where version 2 answered 401; a skewed request 401 where some routes
+    answered 403.
+  - Read as covered, not stopped on: each storefront's `/api/v1/system/health` is marked
+    unauthenticated as health (D6's "Health … unauthenticated on every authority"), though
+    D3's list names that path only for the API-credits service; the review may confirm.
+  - 9.9 answers a dispute submit retried after its credential was removed `Pending`, the
+    submission recorded and its outcome read once the credential is restored, since
+    nothing records the authority's answer locally.
+  - Left for section 15: the end-to-end harness's smoke and scenario signers
+    (`e2e-tests/tests/smoke/test_storefront_smoke.py`,
+    `e2e-tests/tests/e2e/roles/scenarios/vms/conftest.py`), which `make test-e2e-unit` does
+    not run (15.6); `kit/deal-servicing/examples/first_use.py`'s version 2 `sign_request`
+    (15.7); `kit/delivery`'s webhook signing (15.4); the VM buyer's publication check
+    (15.3's other bullets — its recovered-pricing check moved here, 9.21).
+  - For closeout's promotion and citations: `openspec/specs/storefront-publication/spec.md`
+    cites `core/storefront/tests/unit/test_auth.py` and the VM's
+    `test_service_peer_identity.py` and `test_identity_dispatch.py`, which this section
+    removed; `docs/development/DEPLOYMENT_AND_CONFIG.md` still describes the stripped
+    bodies of `auth_replay_reservations`, now dropped. No delta touches either.
+  - Typed-client gaps the tests work around, recorded in the roadmap: the lifecycle
+    clients name no seller command but a notice and take no request ID, so an exact retry
+    or another command is sent through the storefront client's generic
+    `authenticated_request` or signed raw (`kit/deal-servicing` tests); the buyer's
+    introduction client takes no request ID (bare metal's `introduction_start`
+    double-dispatch case signs raw); no typed client sends the heartbeat
+    (`send_heartbeat` goes through `core_buyer.orchestration._signed_json`, with no
+    transport or request-ID seam), so the VM's heartbeat tests sign raw — the roadmap's
+    row for production buyers building storefront requests by hand
+    (`buyers-use-the-storefront-client`) covers it.
+  - The fresh-context check found 27 places; fixed here: the example and comments still
+    describing version 2 or the middlewares, tests replacing names their admission modules
+    import (each admission module now has its own administrator factory), three copies of a
+    body-resource reader (now the kit's `body_resource`), unreachable trust branches,
+    happy-path reads sent raw, rejection paths asserting body text, tests at the wrong
+    level or reading the wall clock, undeclared dev dependencies, stale lower bounds in the
+    buyers, two local imports, bare metal's rotate, retire and introduction cases that
+    proved only idempotence, and overstated notes. Declined, besides the nit below: the
+    API-credits coordinator's escrow verification and credits client stay doubled by name
+    (9.17's note), and the typed-client gaps above stay recorded rather than closed.
+  - The fresh-context check's nit on `kit/storefront` importing `core_storefront.admission`
+    was declined: the edge is the existing `arkhai-kit-storefront` → `arkhai-core-storefront`
+    exception, whose owner (`kit-owned-storefront-auth-and-persistence`) composes this core.
+  - `docs/attachments/lifecycle-routes/end_first_use.py`, `docs/attachments/vm-site-report`
+    and `vm-admin-interrupt` and `domains/vms/storefront/examples/payment_smoke.py` are run
+    by no suite; they were moved onto the core but not run end to end.
 
 ## 10. The core storefront and its client on the admission core
 
@@ -3702,7 +4349,7 @@ re-delivery is explicit"). Touches
 `kit/contact-exchange/src/market_contact_exchange/introduction_routes.py` and its tests,
 and the storefronts' introduction route declarations.
 
-- [ ] 14.1 Declare the introduction start, reads and reveal `RERUN`, and remove the
+- [x] 14.1 Declare the introduction start, reads and reveal `RERUN`, and remove the
       start's recorded-outcome path, its failed-start answer still saying a new start
       completes it. A start whose introduction holds a record with the same buyer
       payload is answered from it before the seller's contact is resolved (D36). Verify
@@ -3711,10 +4358,39 @@ and the storefronts' introduction route declarations.
       replayed dispatches nothing; a completed start replayed after the seller's
       configured contact changed answered from the stored reveal; no replay row holds a
       response body (introduction-delivery scenarios).
-- [ ] 14.2 Verify the section: `kit/contact-exchange` suites (via `make test-kits`) and
+
+      *Done:* `introduction_routes.py` (`kit/contact-exchange` 0.6.0) declares
+      `INTRODUCTION_ROUTES` (`IntroductionRoute(operation, method, path, roles, exact_retry,
+      resource_field, resource_in_body)`): the start `POST /api/v1/introductions`, buyer,
+      `RERUN`, its target the body's `obligation_ref`; the read `GET
+      /api/v1/introductions/{obligation_ref}`, buyer and seller, `RERUN`; the payload deletion
+      `admin_delete_introduction_payloads`, admin, `RECORDED`. The start's recorded-outcome
+      path is gone (`AuthorizedIntroductionRequest` carries only `principal`); its failed
+      start's 503 still says a new start completes it. *Differs from the plan:* a start whose
+      record holds the same buyer payload takes the seller's contact from that record before
+      any contact is resolved, but still goes through `persist`, so a deletion committing
+      between the read and the persist is still answered 410 (answering straight from the
+      record broke the redaction-racing-a-start case). Unit: the declarations, and a completed
+      start repeated after the contact changed answered from its record without resolving the
+      contact. Library integration (`tests/integration/test_introduction_admission.py`, the
+      routes under a real `AdmissionCore` over migrated SQLite, requests signed by
+      `kit/identity`, every answer verified): a failed start replayed exactly completes the
+      reveal and dispatches the seller's side once, a further replay nothing; a completed start
+      replayed dispatches nothing; one replayed after the seller's contact changed answered
+      from the stored reveal; the replay row's `outcome_body` NULL throughout.
+- [x] 14.2 Verify the section: `kit/contact-exchange` suites (via `make test-kits`) and
       the VM and bare-metal storefronts' introduction integration tests.
       End-to-end: `e2e_vm_introduction`, `e2e_bare_metal_introduction`,
       `e2e_bare_metal_unbacked_introduction` — evidence once section 16 lands.
+
+      *Done:* `make -C kit test-contact-exchange`: 150 passed. The VM and bare-metal storefronts
+      bind `INTRODUCTION_ROUTES` (the start's resource from the body's `obligation_ref`, the
+      read's from the path) and authorize only the principals the kit names; their introduction
+      integration suites pass under version 3 (VM `test_introduction_origins` and its
+      introduction tests; bare metal `test_http_introductions.py`, and its double-dispatch case
+      for `introduction_start`).
+      End-to-end: confirmed as planned — `e2e_vm_introduction`, `e2e_bare_metal_introduction`,
+      `e2e_bare_metal_unbacked_introduction`, evidence once section 16 lands.
 
 ## 15. Buyers, the harness, signed deliveries and the end of version 2 signing
 

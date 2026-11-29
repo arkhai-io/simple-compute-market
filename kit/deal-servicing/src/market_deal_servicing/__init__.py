@@ -4,8 +4,9 @@ from .end import BillingIntentResult, DomainEndPort, EndService, PhysicalResult,
 from .evidence import EvidenceSession, RetentionObservation, SQLiteEvidenceStore
 from .journal import Admission, Classification, DeliveryRecord, EndSession, FilingIntent, FinalRequest
 from .schema import (
-    PAGE_POSITION_SCHEMA, PAYMENT_OBSERVATIONS_SCHEMA, SERVICING_SCHEMA, create_page_position,
-    create_payment_observations, create_schema,
+    LIFECYCLE_TRANSPORT_NEGOTIATION, LIFECYCLE_TRANSPORT_ROWS_DELETION, PAGE_POSITION_SCHEMA,
+    PAYMENT_OBSERVATIONS_SCHEMA, SERVICING_SCHEMA, create_page_position, create_payment_observations,
+    create_schema, delete_lifecycle_transport_rows,
 )
 from .watch import DealWatch, WatchSession
 from .seller import (
@@ -16,19 +17,24 @@ from .respondent import RespondentPoller
 from .servicing import AgreementRespondent, RespondentPort, ServicingCycle
 from .retention import seller_retention
 from .diagnostics import SellerBudgetDiagnostics, ServicingBudget
-from .routes import LifecycleRouteBinding, LifecycleRouteServices, create_lifecycle_router
+from .routes import (
+    LIFECYCLE_OPERATIONS, LifecycleRouteBinding, LifecycleRouteServices, create_lifecycle_router,
+    lifecycle_outcome_capture,
+)
 from .ingress import DeliveryIngress, SiteReportVerifier, VerifiedSiteEnd
 
 __all__ = [
     "RespondentPoller", "seller_retention",
     "AgreementRespondent", "RespondentPort", "ServicingCycle",
     "SellerBudgetDiagnostics", "ServicingBudget",
-    "LifecycleRouteBinding", "LifecycleRouteServices", "create_lifecycle_router",
+    "LIFECYCLE_OPERATIONS", "LifecycleRouteBinding", "LifecycleRouteServices", "create_lifecycle_router",
+    "lifecycle_outcome_capture",
     "Admission", "BillingIntentResult", "Classification", "DealWatch", "DeliveryRecord", "DomainEndPort",
     "EndService", "EndSession", "EvidenceSession", "FilingIntent", "FinalRequest", "PhysicalResult",
     "RetentionObservation", "SERVICING_SCHEMA", "SQLiteEvidenceStore", "SQLiteOperationStore", "WatchSession",
     "PAGE_POSITION_SCHEMA", "PAYMENT_OBSERVATIONS_SCHEMA", "create_page_position",
     "create_payment_observations", "create_schema",
+    "LIFECYCLE_TRANSPORT_NEGOTIATION", "LIFECYCLE_TRANSPORT_ROWS_DELETION", "delete_lifecycle_transport_rows",
     "SellerDeal", "SellerServicing", "SellerSession", "DeliveryIngress", "SiteReportVerifier", "VerifiedSiteEnd",
     "InterruptionKind", "InterruptRefused", "InterruptResult", "interrupt_command", "interrupt_operation_key",
 ]

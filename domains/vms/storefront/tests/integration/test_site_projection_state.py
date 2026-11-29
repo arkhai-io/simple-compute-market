@@ -11,12 +11,14 @@ loop.
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 
 import pytest
+from market_authenticated_requests import REPLAY_TABLE
 
 from market_storefront import lifecycle, lifecycle_steps
 from market_storefront.utils.config import site_projection_poll_interval
-from tests.publication_app import ADMIN_SIGNER, SITE, SITE_B, pool, publication_app
+from tests.publication_app import SITE, SITE_B, pool, publication_app
 
 pytestmark = pytest.mark.asyncio
 
@@ -137,6 +139,13 @@ async def test_the_projection_step_is_run_while_held(world):
     assert len(world.wakes) == woken + 1
 
 
+def _reserved(world, request_id: str) -> bool:
+    with sqlite3.connect(world.db.db_path) as conn:
+        return conn.execute(
+            f"SELECT 1 FROM {REPLAY_TABLE} WHERE request_id = ?", (request_id,)
+        ).fetchone() is not None
+
+
 async def _authenticated(world, request_id: str) -> None:
     """Wait until the storefront has authenticated the administrator request
     ``request_id`` -- its replay reservation is recorded -- then yield so it can
@@ -147,7 +156,7 @@ async def _authenticated(world, request_id: str) -> None:
     yields could only let the request arrive after the running cycle, which a
     correct route answers the same way; it never fails the test spuriously.
     """
-    while await world.db.get_replay_reservation(ADMIN_SIGNER.identity, request_id) is None:
+    while not _reserved(world, request_id):
         await asyncio.sleep(0)
     for _ in range(500):
         await asyncio.sleep(0)

@@ -321,7 +321,7 @@ def _urlopen_sequence(responses):
             signed_response_headers(req, nxt)
             if not isinstance(nxt, str)
             and any(
-                key.lower() == "x-market-request-id"
+                key.lower() == "market-request-id"
                 for key, _value in req.header_items()
             )
             else {}
@@ -877,7 +877,7 @@ def test_payment_dispatch_and_run_recovery_ignore_stray_escrow(tmp_path, monkeyp
         assert submitted["commitment_ref"] == transaction_id(mandate)
         body = {"outcome": {"status": "accepted"}}
         legacy_request = Request(str(request.url), data=request.content, headers=dict(request.headers), method="POST")
-        return httpx.Response(200, json=body, headers=signed_response_headers(legacy_request, body))
+        return httpx.Response(200, content=json.dumps(body), headers=signed_response_headers(legacy_request, body))
 
     original_client = LifecycleClient.__init__
 

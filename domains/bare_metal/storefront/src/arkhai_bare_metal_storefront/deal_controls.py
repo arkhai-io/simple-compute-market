@@ -305,6 +305,10 @@ def capacity_admin_routes(
             raise LookupError(
                 f"capacity reservation {reservation_id!r} belongs to another site"
             )
+        if lifecycle["state"] == "released":
+            # A release is terminal: a repeat of the report -- a site resending
+            # it, or an exact retry -- finds it recorded and writes nothing.
+            return {"capacity_reservation_id": reservation_id, "state": "released"}
         recorded = await runtime.db.update_bare_metal_fulfillment_lifecycle(
             negotiation_id=str(lifecycle["negotiation_id"]),
             state="released",

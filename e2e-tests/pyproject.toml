@@ -56,7 +56,7 @@ dependencies = [
     # The `market` app the in-process watchdog cases run through its own entry
     # (tests/e2e/roles/helpers/in_process_buyer.py); 0.8.0 first paces the
     # settlement wait on its caller's clock.
-    "arkhai-core-buyer>=0.8.0",
+    "arkhai-core-buyer>=0.9.0",
     # The buyer's `market` CLI, run as a subprocess by the buyer-machine
     # e2e (tests/e2e/roles/buyer_cli.py). Installed so the binary is on
     # PATH inside arkhai:e2e-tests when the suite runs in-network.

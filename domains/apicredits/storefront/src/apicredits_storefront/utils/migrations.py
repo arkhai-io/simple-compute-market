@@ -128,7 +128,7 @@ CHAIN: Chain[sqlite3.Connection] = Chain(
         settlement_migrations.BASELINE,
         BASELINE,
     ),
-    migrations=core_migrations.MIGRATIONS,
+    migrations=(*core_migrations.MIGRATIONS, *core_migrations.ADMISSION_MIGRATIONS),
 )
 
 

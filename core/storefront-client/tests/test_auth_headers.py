@@ -1,4 +1,4 @@
-"""Behavioral coverage for the marketplace identity v2 client contract."""
+"""Behavioral coverage for the marketplace identity version 3 client contract."""
 
 from __future__ import annotations
 
@@ -6,18 +6,13 @@ import inspect
 
 import pytest
 from market_identity import (
-    AuthenticatedRequest,
     Ed25519Signer,
     Eip191Signer,
-    Identity,
-    ResponseEnvelope,
-    SignatureProof,
-    VerificationCode,
     TrustedIdentitySet,
-    canonical_body_hash,
+    VerificationCode,
     canonical_json,
-    sign_response,
-    verify_request,
+    sign_market_response,
+    verify_market_request,
 )
 
 from storefront_client import (
@@ -26,206 +21,140 @@ from storefront_client import (
     build_authenticated_request,
     verify_authenticated_response,
 )
-from storefront_client.auth import (
-    IDENTITY_IDENTIFIER_HEADER,
-    IDENTITY_SCHEME_HEADER,
-    REQUEST_ID_HEADER,
-    ROLE_HEADER,
-    SIGNATURE_HEADER,
-    SIGNATURE_VERSION_HEADER,
-    TIMESTAMP_HEADER,
-)
 
 _EIP_PRIVATE_KEY = (
     "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a"
 )
+_PUBLISHER = Ed25519Signer(bytes(range(1, 33)))
+_AUDIENCE = TrustedIdentitySet(identities=(_PUBLISHER.identity,))
 
 
 def _signers():
     return [Ed25519Signer(bytes(range(32))), Eip191Signer(_EIP_PRIVATE_KEY)]
 
 
-def _authenticated(request):
-    scheme = request.headers[IDENTITY_SCHEME_HEADER]
-    return AuthenticatedRequest(
-        protocol=request.headers[SIGNATURE_VERSION_HEADER],
-        role=request.headers[ROLE_HEADER],
-        principal=Identity(
-            scheme=scheme,
-            identifier=request.headers[IDENTITY_IDENTIFIER_HEADER],
-        ),
+def _verified(request, *, body=None, query=None):
+    return verify_market_request(
         method=request.method,
-        operation=request.operation,
-        resource=request.resource,
-        request_id=request.headers[REQUEST_ID_HEADER],
-        timestamp=int(request.headers[TIMESTAMP_HEADER]),
-        body_hash=canonical_body_hash(request.body),
-        proof=SignatureProof(
-            scheme=scheme,
-            value=request.headers[SIGNATURE_HEADER],
-        ),
+        headers=request.headers,
+        body=(request.content or b"") if body is None else body,
+        query=request.query if query is None else query,
     )
 
 
-def _response_headers(*, signer, request, body, status=200):
-    authenticated = sign_response(
-        signer=signer,
-        envelope=ResponseEnvelope(
-            role="seller",
-            principal=signer.identity,
-            method=request.method,
-            operation=request.operation,
-            resource=request.resource,
-            request_id=request.request_id,
-            timestamp=1_000,
-            status=status,
-            body_hash=canonical_body_hash(body),
-        ),
-    )
-    return {
-        SIGNATURE_VERSION_HEADER: authenticated.protocol,
-        IDENTITY_SCHEME_HEADER: authenticated.principal.scheme.value,
-        IDENTITY_IDENTIFIER_HEADER: authenticated.principal.identifier,
-        ROLE_HEADER: authenticated.role,
-        REQUEST_ID_HEADER: authenticated.request_id,
-        TIMESTAMP_HEADER: str(authenticated.timestamp),
-        SIGNATURE_HEADER: authenticated.proof.value,
-    }
+def _response_headers(*, signer, request, body: bytes, status=200, created=1_000):
+    return sign_market_response(
+        signer=signer, status=status, body=body, request=request.binding, created=created
+    ).headers
 
 
-@pytest.mark.parametrize("signer", _signers())
-def test_both_signer_schemes_use_one_body_bound_contract(signer):
-    body = {"listing_id": "listing-1", "nested": {"amount": 7}}
-    request = build_authenticated_request(
+def _negotiate(signer, **overrides):
+    values = dict(
         signer=signer,
         role="buyer",
         method="post",
         operation="negotiate_new",
         resource="listing-1",
-        body=body,
+        audience=_AUDIENCE,
+        body={"listing_id": "listing-1", "nested": {"amount": 7}},
         request_id="request-1",
-        timestamp=1_000,
+        created=1_000,
     )
+    return build_authenticated_request(**(values | overrides))
+
+
+@pytest.mark.parametrize("signer", _signers())
+def test_both_signer_schemes_use_one_body_bound_contract(signer):
+    body = {"listing_id": "listing-1", "nested": {"amount": 7}}
+    request = _negotiate(signer, body=body)
 
     assert request.content == canonical_json(body)
-    assert request.headers[IDENTITY_SCHEME_HEADER] == signer.identity.scheme.value
-    assert request.headers[IDENTITY_IDENTIFIER_HEADER] == signer.identity.identifier
-    assert request.headers[ROLE_HEADER] == "buyer"
-    assert request.headers[REQUEST_ID_HEADER] == "request-1"
-    result = verify_request(
-        _authenticated(request),
-        body=body,
-        now=1_000,
-        max_skew=0,
-        expected_role="buyer",
-        expected_method="POST",
-        expected_operation="negotiate_new",
-        expected_resource="listing-1",
-        expected_principals=TrustedIdentitySet(
-            identities=(signer.identity,)
-        ),
-    )
+    result = _verified(request)
     assert result.code == VerificationCode.VERIFIED
+    verified = result.request
+    assert verified.principal == signer.identity
+    assert (verified.role, verified.method, verified.operation, verified.resource) == (
+        "buyer", "POST", "negotiate_new", "listing-1",
+    )
+    assert verified.request_id == "request-1"
+    assert verified.origin == 1_000
+    assert verified.addressed_to(_PUBLISHER.identity)
+    assert request.record == verified.record
+
+
+def test_an_operation_with_no_target_states_no_resource():
+    request = _negotiate(_signers()[0], operation="create_listing", resource=None, role="seller")
+
+    assert "Market-Resource" not in request.headers
+    assert _verified(request).request.resource is None
+
+
+def test_the_query_is_signed_as_sent():
+    request = build_authenticated_request(
+        signer=_signers()[0],
+        role="admin",
+        method="GET",
+        operation="admin_list_negotiations",
+        resource="listing-1",
+        audience=_AUDIENCE,
+        query={"limit": 50, "terminal_state": None, "stream": False, "buyer": "a b&c"},
+        created=1_000,
+    )
+
+    assert request.query == "?limit=50&stream=false&buyer=a%20b%26c"
+    assert _verified(request).verified
+    assert _verified(request, query="?limit=51&stream=false&buyer=a%20b%26c").code == (
+        VerificationCode.INVALID_PROOF
+    )
+
+
+def test_an_exact_retry_repeats_its_origin_under_a_fresh_signature():
+    signer = _signers()[0]
+    first = _negotiate(signer, created=1_000)
+    retry = _negotiate(signer, created=1_200, origin=first.origin)
+
+    assert retry.origin == 1_000
+    assert retry.record.timestamp == 1_200
+    assert retry.headers["Signature"] != first.headers["Signature"]
+    assert _verified(retry).verified
+
+
+def test_signed_request_body_mutation_fails_closed():
+    request = _negotiate(_signers()[0], body={"amount": 7, "nested": {"region": "us"}})
+
+    result = _verified(request, body=canonical_json({"amount": 8, "nested": {"region": "us"}}))
+    assert result.code == VerificationCode.BODY_HASH_MISMATCH
 
 
 @pytest.mark.parametrize(
-    ("field", "value"),
+    ("header", "value"),
     [
-        ("role", "seller"),
-        ("method", "PATCH"),
-        ("operation", "negotiate_continue"),
-        ("resource", "listing-2"),
-        ("request_id", "request-2"),
+        ("Market-Role", "seller"),
+        ("Market-Operation", "negotiate_continue"),
+        ("Market-Resource", "listing-2"),
+        ("Market-Request-ID", "request-2"),
+        ("Market-Request-Origin", "999"),
     ],
 )
-def test_signed_request_context_mutations_fail_closed(field, value):
-    signer = Ed25519Signer(bytes(range(32)))
-    body = {"amount": 7}
-    request = build_authenticated_request(
-        signer=signer,
-        role="buyer",
-        method="POST",
-        operation="negotiate_new",
-        resource="listing-1",
-        body=body,
-        request_id="request-1",
-        timestamp=1_000,
-    )
-    envelope = _authenticated(request).model_copy(update={field: value})
+def test_signed_request_context_mutations_fail_closed(header, value):
+    request = _negotiate(_signers()[0])
+    headers = dict(request.headers) | {header: value}
 
-    result = verify_request(
-        envelope,
-        body=body,
-        now=1_000,
-        max_skew=0,
-        expected_role="buyer",
-        expected_method="POST",
-        expected_operation="negotiate_new",
-        expected_resource="listing-1",
-        expected_principals=TrustedIdentitySet(
-            identities=(signer.identity,)
-        ),
+    result = verify_market_request(
+        method=request.method, headers=headers, body=request.content, query=request.query
     )
     assert not result.verified
 
 
-def test_signed_request_body_mutation_fails_closed():
-    signer = Ed25519Signer(bytes(range(32)))
-    original = {"amount": 7, "nested": {"region": "us"}}
-    request = build_authenticated_request(
-        signer=signer,
-        role="buyer",
-        method="POST",
-        operation="negotiate_new",
-        resource="listing-1",
-        body=original,
-        request_id="request-1",
-        timestamp=1_000,
-    )
-
-    result = verify_request(
-        _authenticated(request),
-        body={"amount": 8, "nested": {"region": "us"}},
-        now=1_000,
-        max_skew=0,
-        expected_role="buyer",
-        expected_method="POST",
-        expected_operation="negotiate_new",
-        expected_resource="listing-1",
-        expected_principals=TrustedIdentitySet(
-            identities=(signer.identity,)
-        ),
-    )
-    assert result.code == VerificationCode.BODY_HASH_MISMATCH
-
-
 def test_response_verification_pins_publisher_and_body():
-    buyer = Ed25519Signer(bytes(range(32)))
-    publisher = Ed25519Signer(bytes(range(1, 33)))
-    request = build_authenticated_request(
-        signer=buyer,
-        role="buyer",
-        method="POST",
-        operation="negotiate_new",
-        resource="listing-1",
-        body={"amount": 7},
-        request_id="request-1",
-        timestamp=1_000,
-    )
-    response_body = {"action": "accept", "amount": 7}
-    headers = _response_headers(
-        signer=publisher,
-        request=request,
-        body=response_body,
-    )
+    request = _negotiate(Ed25519Signer(bytes(range(32))))
+    response_body = b'{"action":"accept","amount":7}'
+    headers = _response_headers(signer=_PUBLISHER, request=request, body=response_body)
 
-    verify_authenticated_response(
+    record = verify_authenticated_response(
         headers=headers,
         expected_publishers=TrustedIdentitySet(
-            identities=(
-                Ed25519Signer(bytes(range(2, 34))).identity,
-                publisher.identity,
-            )
+            identities=(Ed25519Signer(bytes(range(2, 34))).identity, _PUBLISHER.identity)
         ),
         request=request,
         status=200,
@@ -233,26 +162,22 @@ def test_response_verification_pins_publisher_and_body():
         now=1_000,
         max_skew=0,
     )
+    assert record.identity == _PUBLISHER.identity
+    assert record.request_id == "request-1"
     with pytest.raises(StorefrontAuthenticationError):
         verify_authenticated_response(
             headers=headers,
-            expected_publishers=TrustedIdentitySet(
-                identities=(publisher.identity,)
-            ),
+            expected_publishers=_AUDIENCE,
             request=request,
             status=200,
-            body={"action": "reject", "amount": 7},
+            body=b'{"action":"reject","amount":7}',
             now=1_000,
             max_skew=0,
         )
-    with pytest.raises(StorefrontAuthenticationError):
+    with pytest.raises(StorefrontAuthenticationError, match="wrong_principal"):
         verify_authenticated_response(
             headers=headers,
-            expected_publishers=TrustedIdentitySet(
-                identities=(
-                    Ed25519Signer(bytes(range(2, 34))).identity,
-                )
-            ),
+            expected_publishers=TrustedIdentitySet(identities=(Ed25519Signer(bytes(range(2, 34))).identity,)),
             request=request,
             status=200,
             body=response_body,
@@ -260,75 +185,51 @@ def test_response_verification_pins_publisher_and_body():
             max_skew=0,
         )
 
-@pytest.mark.parametrize(
-    ("header", "value"),
-    [
-        (ROLE_HEADER, "buyer"),
-        (REQUEST_ID_HEADER, "another-request"),
-        (TIMESTAMP_HEADER, "1001"),
-    ],
-)
-def test_response_context_mutations_fail_closed(header, value):
-    buyer = Ed25519Signer(bytes(range(32)))
-    publisher = Ed25519Signer(bytes(range(1, 33)))
-    request = build_authenticated_request(
-        signer=buyer,
-        role="buyer",
-        method="POST",
-        operation="negotiate_new",
-        resource="listing-1",
-        body={"amount": 7},
-        request_id="request-1",
-        timestamp=1_000,
-    )
-    body = {"action": "accept"}
-    headers = _response_headers(signer=publisher, request=request, body=body)
-    headers[header] = value
 
-    with pytest.raises(StorefrontAuthenticationError):
+def test_a_response_bound_to_another_request_or_status_fails_closed():
+    signer = Ed25519Signer(bytes(range(32)))
+    request = _negotiate(signer)
+    other = _negotiate(signer, request_id="another-request")
+    body = b'{"action":"accept"}'
+
+    for headers, status in (
+        (_response_headers(signer=_PUBLISHER, request=other, body=body), 200),
+        (_response_headers(signer=_PUBLISHER, request=request, body=body), 201),
+    ):
+        with pytest.raises(StorefrontAuthenticationError):
+            verify_authenticated_response(
+                headers=headers, expected_publishers=_AUDIENCE, request=request,
+                status=status, body=body, now=1_000, max_skew=10,
+            )
+
+
+def test_a_stale_response_fails_closed():
+    request = _negotiate(Ed25519Signer(bytes(range(32))))
+    body = b"{}"
+    headers = _response_headers(signer=_PUBLISHER, request=request, body=body, created=1_000)
+
+    with pytest.raises(StorefrontAuthenticationError, match="timestamp_skew"):
         verify_authenticated_response(
-            headers=headers,
-            expected_publishers=TrustedIdentitySet(
-                identities=(publisher.identity,)
-            ),
-            request=request,
-            status=200,
-            body=body,
-            now=1_000,
-            max_skew=10,
+            headers=headers, expected_publishers=_AUDIENCE, request=request,
+            status=200, body=body, now=1_400, max_skew=300,
         )
 
 
-def test_legacy_and_unknown_response_protocols_fail_closed():
-    buyer = Ed25519Signer(bytes(range(32)))
-    publisher = Ed25519Signer(bytes(range(1, 33)))
-    request = build_authenticated_request(
-        signer=buyer,
-        role="buyer",
-        method="GET",
-        operation="settle_status",
-        resource="escrow-1",
-        request_id="request-1",
-        timestamp=1_000,
-    )
-    body = {"status": "ready"}
-    headers = _response_headers(signer=publisher, request=request, body=body)
+def test_a_response_captured_hands_both_records_to_the_sink():
+    request = _negotiate(Ed25519Signer(bytes(range(32))))
+    body = b'{"action":"accept"}'
+    headers = _response_headers(signer=_PUBLISHER, request=request, body=body)
+    captured = []
 
-    for protocol in ("arkhai.market-response-signature.v1", "unknown"):
-        mutated = dict(headers)
-        mutated[SIGNATURE_VERSION_HEADER] = protocol
-        with pytest.raises(StorefrontAuthenticationError):
-            verify_authenticated_response(
-                headers=mutated,
-                expected_publishers=TrustedIdentitySet(
-                    identities=(publisher.identity,)
-                ),
-                request=request,
-                status=200,
-                body=body,
-                now=1_000,
-                max_skew=0,
-            )
+    verify_authenticated_response(
+        headers=headers, expected_publishers=_AUDIENCE, request=request,
+        status=200, body=body, now=1_000, max_skew=0, capture=captured.append,
+    )
+
+    response, sent = captured
+    assert response.envelope.request_id == "request-1" and response.body == body
+    assert sent.envelope == request.record and sent.body == request.content
+    assert response.headers == {} and sent.headers == {}
 
 
 def test_generic_client_has_no_private_key_or_identity_tag_configuration():
@@ -392,37 +293,27 @@ def test_seller_signer_and_publisher_pin_must_match():
         )
 
 
-def test_a_refusal_names_the_status_and_what_was_missing() -> None:
+def test_an_unsigned_answer_names_its_status() -> None:
     """An error answer and an unsigned acknowledgement are the same shape."""
 
-    import pytest
-
-    from storefront_client.auth import (
-        StorefrontAuthenticationError,
-        build_authenticated_request,
-        verify_authenticated_response,
-    )
-    from market_identity import Ed25519Signer, TrustedIdentitySet
-
-    seller = Ed25519Signer(b"\x21" * 32)
     request = build_authenticated_request(
         signer=Ed25519Signer(b"\x22" * 32),
         role="buyer",
         method="GET",
-        operation="settlement_status",
+        operation="settle_status",
         resource="esc-1",
+        audience=_AUDIENCE,
     )
-    trust = TrustedIdentitySet(identities=(seller.identity,))
 
     with pytest.raises(StorefrontAuthenticationError) as refused:
         verify_authenticated_response(
             headers={},
-            expected_publishers=trust,
+            expected_publishers=_AUDIENCE,
             request=request,
             status=404,
+            body=b"",
         )
 
     message = str(refused.value)
     assert "HTTP 404" in message
-    # Which header was absent locates the fault without quoting any value.
-    assert "X-Market-Signature-Version" in message
+    assert "without response authentication" in message

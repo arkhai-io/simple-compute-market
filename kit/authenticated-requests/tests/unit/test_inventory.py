@@ -293,3 +293,16 @@ def test_the_wrapper_answers_another_method_on_an_included_route_naming_its_meth
         max_skew=DEFAULT_MAX_SKEW_SECONDS,
     ).verified
     assert (health.status_code, health.json()) == (200, {"status": "ok"})
+
+
+def test_the_wrapper_reads_through_to_the_application_it_wraps() -> None:
+    app = admitted_app(core())
+    app.state.marker = "kept"
+    wrapped = install(app, core())
+
+    assert wrapped.wrapped is app
+    assert wrapped.state.marker == "kept"
+    assert wrapped.routes is app.routes
+    assert wrapped.dependency_overrides is app.dependency_overrides
+    with pytest.raises(AttributeError):
+        wrapped._private  # noqa: B018

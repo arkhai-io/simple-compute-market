@@ -22,28 +22,15 @@ import pytest
 from injected_time import InjectedTime, TimeFile, WallTime
 from lane_double_controls import TimeView
 from market_identity import (
-    EMPTY_BODY,
-    AuthenticatedRequest,
     Ed25519Signer,
     Identity,
-    ResponseEnvelope,
-    SignatureProof,
     TrustedIdentitySet,
-    canonical_body_hash,
-    sign_response,
-    verify_request,
+    VerifiedRequest,
+    sign_market_response,
+    verify_market_request,
 )
 from storefront_client import SyncStorefrontClient
-from storefront_client.auth import (
-    IDENTITY_IDENTIFIER_HEADER,
-    IDENTITY_SCHEME_HEADER,
-    REQUEST_ID_HEADER,
-    ROLE_HEADER,
-    SIGNATURE_HEADER,
-    SIGNATURE_VERSION_HEADER,
-    TIMESTAMP_HEADER,
-)
-from storefront_client.client import ADMIN_TIME_OPERATION, ADMIN_TIME_RESOURCE
+from storefront_client.client import ADMIN_TIME_OPERATION
 
 from tests.e2e.roles.buyer_cli import _time_section
 from tests.e2e.roles.helpers.compute_deal_stages import reach_agreement_instant
@@ -263,23 +250,23 @@ def test_a_signed_party_left_past_the_skew_beyond_every_unsigned_one_fails_namin
 
 _ADMIN_SEED = b"lane-time-suite-admin-seed-32byt"
 _PUBLISHER = Ed25519Signer(b"lane-time-suite-store-seed-32byt")
-#: The storefront routes lane time reaches, by path: the operation and resource
-#: each request is signed over.
+#: The storefront routes lane time reaches, by path: the operation each request
+#: is signed over. Neither acts on a target object, so neither states a resource.
 _STOREFRONT_ROUTES = {
-    "/api/v1/system/status": ("admin_system_status", "system/status"),
-    "/api/v1/admin/time": (ADMIN_TIME_OPERATION, ADMIN_TIME_RESOURCE),
+    "/api/v1/system/status": "admin_system_status",
+    "/api/v1/admin/time": ADMIN_TIME_OPERATION,
 }
 
 
 class WireStorefront:
     """A storefront on injected time, as its typed client meets it on the wire.
 
-    Each request's signature and timestamp are verified as the storefront's
-    administrator verification does it, a timestamp more than the signing skew
-    from the storefront's own instant refused but for the time setting's; each
-    answer is signed at the storefront's instant, which the client holds to the
-    skew against its own. It reserves no request id against replay, and its
-    status holds only the time section.
+    Each request's signature and signing time are verified as the storefront's
+    admission verifies them, a signing time more than the skew from the
+    storefront's own instant refused but for the time setting's; each answer is
+    signed at the storefront's instant, which the client holds to the skew
+    against its own. It reserves no request id against replay, and its status
+    holds only the time section.
     """
 
     def __init__(self, now: int) -> None:
@@ -287,30 +274,25 @@ class WireStorefront:
         self.stamps: list[tuple[str, int]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        operation, resource = _STOREFRONT_ROUTES[request.url.path]
-        body = json.loads(request.content) if request.content else EMPTY_BODY
-        principal = Identity(scheme=request.headers[IDENTITY_SCHEME_HEADER],
-                             identifier=request.headers[IDENTITY_IDENTIFIER_HEADER])
-        signed = AuthenticatedRequest(
-            protocol=request.headers[SIGNATURE_VERSION_HEADER],
-            role=request.headers[ROLE_HEADER], principal=principal, method=request.method,
-            operation=operation, resource=resource,
-            request_id=request.headers[REQUEST_ID_HEADER],
-            timestamp=int(request.headers[TIMESTAMP_HEADER]),
-            body_hash=canonical_body_hash(body),
-            proof=SignatureProof(scheme=principal.scheme,
-                                 value=request.headers[SIGNATURE_HEADER]))
-        self.stamps.append((operation, signed.timestamp))
-        result = verify_request(
-            signed, body=body, now=self.now, max_skew=SKEW, expected_role="admin",
-            expected_method=request.method, expected_operation=operation,
-            expected_resource=resource,
-            expected_principals=TrustedIdentitySet(
-                identities=(Ed25519Signer(_ADMIN_SEED).identity,)),
-            time_setting_operation=ADMIN_TIME_OPERATION)
-        if not result.verified:
-            return httpx.Response(401, json={"code": result.code.value})
+        operation = _STOREFRONT_ROUTES[request.url.path]
+        query = "?" + request.url.query.decode("latin-1") if request.url.query else ""
+        verification = verify_market_request(
+            method=request.method, headers=request.headers, body=request.content, query=query)
+        signed = verification.request
+        if not verification.verified or signed is None:
+            return httpx.Response(401, json={"code": verification.code.value})
+        self.stamps.append((operation, signed.created))
+        admitted = (
+            signed.operation == operation and signed.resource is None and signed.role == "admin"
+            and signed.principal == Ed25519Signer(_ADMIN_SEED).identity
+            and signed.addressed_to(_PUBLISHER.identity)
+            and (operation == ADMIN_TIME_OPERATION or signed.fresh(now=self.now, max_skew=SKEW))
+        )
+        if not admitted:
+            return self._answer(signed, 401, {"code": "refused"})
+        body = json.loads(request.content) if request.content else None
         if operation == ADMIN_TIME_OPERATION:
+            assert body is not None
             if body["now"] < self.now:
                 return self._answer(signed, 409, {"code": "time_moves_forward"})
             self.now = body["now"]
@@ -318,21 +300,12 @@ class WireStorefront:
         return self._answer(signed, 200, {"status": "ok",
                                           "time": {"source": "injected", "now": self.now}})
 
-    def _answer(self, signed: AuthenticatedRequest, status: int, body: dict) -> httpx.Response:
-        response = sign_response(signer=_PUBLISHER, envelope=ResponseEnvelope(
-            role="seller", principal=_PUBLISHER.identity, method=signed.method,
-            operation=signed.operation, resource=signed.resource,
-            request_id=signed.request_id, timestamp=self.now, status=status,
-            body_hash=canonical_body_hash(body)))
-        return httpx.Response(status, json=body, headers={
-            SIGNATURE_VERSION_HEADER: response.protocol,
-            IDENTITY_SCHEME_HEADER: response.principal.scheme.value,
-            IDENTITY_IDENTIFIER_HEADER: response.principal.identifier,
-            ROLE_HEADER: response.role,
-            REQUEST_ID_HEADER: response.request_id,
-            TIMESTAMP_HEADER: str(response.timestamp),
-            SIGNATURE_HEADER: response.proof.value,
-        })
+    def _answer(self, signed: VerifiedRequest, status: int, body: dict) -> httpx.Response:
+        content = json.dumps(body).encode()
+        response = sign_market_response(signer=_PUBLISHER, status=status, body=content,
+                                        request=signed.binding, created=self.now)
+        return httpx.Response(status, content=content, headers={
+            "content-type": "application/json", **response.headers})
 
 
 def test_a_session_starts_through_the_storefront_s_typed_client_on_a_stack_left_past_the_skew(
@@ -682,7 +655,8 @@ def test_a_client_built_in_an_injected_run_signs_at_the_harness_s_instant(restor
     stamps: list[str] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
-        stamps.append(request.headers["X-Market-Timestamp"])
+        # The signing time is the signature's ``created`` parameter.
+        stamps.append(request.headers["Signature-Input"].split("created=")[1].split(";")[0])
         return httpx.Response(503)
 
     signer = Ed25519Signer(_ADMIN_SEED)

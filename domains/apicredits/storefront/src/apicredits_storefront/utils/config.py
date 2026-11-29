@@ -23,6 +23,10 @@ from pathlib import Path
 from typing import Any
 
 from dynaconf import Dynaconf
+from core_storefront.admission import (
+    AUTHENTICATED_REQUESTS_SECTION,
+    authenticated_requests_settings,
+)
 from core_storefront.identity_config import IdentityConfig, resolve_storefront_signer
 from core_storefront.multi_registry_client import RegistryAuthorityTrust
 from market_alkahest import (
@@ -32,6 +36,7 @@ from market_alkahest import (
     retired_address_book_refusal,
     wallet_account_address,
 )
+from market_authenticated_requests import AuthenticatedRequestsSettings
 from market_identity import Identity, IdentityScheme, Signer, TrustedIdentitySet
 from market_config.config_loader import (
     ChainConfig,
@@ -363,6 +368,15 @@ def seconds_setting(key: str, default: float, source: Dynaconf | None = None) ->
         reason = str(exc)
     # Raised outside the handler, so the refusal carries no exception context.
     raise ValueError(f"[{key}] {reason}")
+
+
+def authenticated_requests(source: Dynaconf | None = None) -> AuthenticatedRequestsSettings:
+    """The admission core's settings, `[authenticated_requests]`: the retention
+    of recorded outcomes and the sweep's interval, each 86400 seconds unless
+    stated, refused by key unless a positive whole number of seconds."""
+
+    active = settings if source is None else source
+    return authenticated_requests_settings(active.get(AUTHENTICATED_REQUESTS_SECTION))
 
 
 def settlement_servicing_interval(source: Dynaconf | None = None) -> float:

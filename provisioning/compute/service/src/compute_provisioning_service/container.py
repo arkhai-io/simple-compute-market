@@ -390,7 +390,12 @@ def _make_lease_lifecycle(
         release_status=release_status,
         capacity_released_notifier=(
             lambda reservation: notify_storefront_capacity_released(
-                cfg, reservation, sink=lifecycle_event_sink
+                cfg,
+                reservation,
+                sink=lifecycle_event_sink,
+                origin=capacity_release_outbox.request_origin(
+                    str(reservation["capacity_reservation_id"])
+                ),
             )
         ),
         capacity_release_outbox=capacity_release_outbox,

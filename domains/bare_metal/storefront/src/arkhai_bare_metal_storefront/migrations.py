@@ -19,7 +19,9 @@ from pathlib import Path
 
 from core_storefront import migrations as core_migrations
 from market_contact_exchange import migrations as contact_exchange_migrations
-from market_deal_servicing import create_page_position, create_payment_observations
+from market_deal_servicing import (
+    create_page_position, create_payment_observations, delete_lifecycle_transport_rows,
+)
 from market_deal_servicing import create_schema as create_servicing_schema
 from market_pool_overrides import migrations as pool_override_migrations
 from market_schema_migrations import (
@@ -319,6 +321,12 @@ CHAIN: Chain[sqlite3.Connection] = Chain(
         # Deal servicing's record of each successful payment observation's instant.
         Migration("bare-metal-storefront-0019-payment-observations", create_payment_observations),
         Migration("bare-metal-storefront-0020-servicing-page-position", _servicing_page_position),
+        *core_migrations.ADMISSION_MIGRATIONS,
+        # The lifecycle routes' transport rows in deal servicing's operations:
+        # replay state, not evidence, which nothing reads -- the admission
+        # core's replay table holds every reservation -- so they are deleted and
+        # the space returned.
+        Migration("bare-metal-storefront-0021-lifecycle-transport-rows-deleted", delete_lifecycle_transport_rows, frees_space=True),
     ),
     floor_ids=FLOOR_IDS,
 )

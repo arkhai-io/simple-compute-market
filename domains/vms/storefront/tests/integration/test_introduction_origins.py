@@ -25,9 +25,9 @@ from market_identity import TrustedIdentitySet
 from storefront_client import StorefrontClient, StorefrontClientError
 
 import market_storefront.container as container
+from market_storefront.admission import install_admission
 from market_storefront.controllers.settle_controller import router as settle_router
 from market_storefront.domain_runtime import build_vm_storefront_domain
-from market_storefront.middleware.seller_auth import listing_lifecycle_middleware
 
 from tests.introduction_deals import (
     BUYER_CONTACT,
@@ -220,7 +220,7 @@ async def test_a_deal_accepted_by_introduction_is_refused_settlement(
         )
         settle_app = FastAPI()
         settle_app.include_router(settle_router)
-        settle_app.middleware("http")(listing_lifecycle_middleware)
+        settle_app = install_admission(settle_app)
         async with StorefrontClient(
             "http://test",
             transport=httpx.ASGITransport(app=settle_app),

@@ -15,7 +15,7 @@ are its seam", asks: ``fresh_identity``,
 opts into the watchdog, and ``wait_clock`` where a purchase waits out a timeout.
 Configuration is a real file read by the
 real loader. The seller is a fake served over loopback HTTP: it verifies each
-request's version 2 proof against the buyer's principal, derives the payment
+request's version 3 signature against the buyer's principal, derives the payment
 mandate through the payments kit's seller stage, accepts the buyer's lifecycle
 commit, and signs every response as the listing's publisher. Payment approval is
 the payments kit's real ``PaymentApproval`` over its in-memory
@@ -56,13 +56,10 @@ from market_core.schemas import (
 )
 from market_identity import (
     EMPTY_BODY,
-    AuthenticatedRequest,
     Ed25519Signer,
-    ResponseEnvelope,
     TrustedIdentitySet,
-    canonical_body_hash,
-    sign_response,
-    verify_request,
+    sign_market_response,
+    verify_market_request,
 )
 from registry_client import ListingSummary
 from typer.testing import CliRunner
@@ -206,67 +203,47 @@ def _served(seller: _Seller) -> Iterator[str]:
 
         def _answer(self) -> None:
             length = int(self.headers.get("Content-Length") or 0)
-            body = json.loads(self.rfile.read(length)) if length else EMPTY_BODY
-            operation, resource, payload = seller.route(self.command, self.path, body)
-            request_id = self.headers["X-Market-Request-ID"]
-            proof = verify_request(
-                AuthenticatedRequest.model_validate({
-                    "protocol": self.headers["X-Market-Signature-Version"],
-                    "role": self.headers["X-Market-Role"],
-                    "principal": {
-                        "scheme": self.headers["X-Market-Identity-Scheme"],
-                        "identifier": self.headers["X-Market-Identity-Identifier"],
-                    },
-                    "method": self.command,
-                    "operation": operation,
-                    "resource": resource,
-                    "request_id": request_id,
-                    "timestamp": int(self.headers["X-Market-Timestamp"]),
-                    "body_hash": canonical_body_hash(body),
-                    "proof": {
-                        "scheme": self.headers["X-Market-Identity-Scheme"],
-                        "value": self.headers["X-Market-Signature"],
-                    },
-                }),
-                body=body,
-                now=int(time.time()),
-                max_skew=300,
-                expected_role="buyer",
-                expected_method=self.command,
-                expected_operation=operation,
-                expected_resource=resource,
-                expected_principals=TrustedIdentitySet(identities=(_BUYER.identity,)),
+            raw = self.rfile.read(length) if length else b""
+            body = json.loads(raw) if raw else EMPTY_BODY
+            path, _, query = self.path.partition("?")
+            operation, resource, payload = seller.route(self.command, path, body)
+            verification = verify_market_request(
+                method=self.command,
+                headers=dict(self.headers),
+                body=raw,
+                query="?" + query if query else "",
             )
-            seller.requests.append((self.command, self.path))
-            if not proof.verified:
-                seller.refusals.append(f"{self.path}: {proof.code.value}")
-            status = 200 if proof.verified else 401
-            answer = payload if proof.verified else {"detail": proof.code.value}
-            signed = sign_response(
-                signer=_SELLER,
-                envelope=ResponseEnvelope(
-                    role="seller",
-                    principal=_SELLER.identity,
-                    method=self.command,
-                    operation=operation,
-                    resource=resource,
-                    request_id=request_id,
-                    timestamp=int(time.time()),
-                    status=status,
-                    body_hash=canonical_body_hash(answer),
-                ),
+            request = verification.request
+            verified = (
+                request is not None
+                and verification.verified
+                and request.principal == _BUYER.identity
+                and request.role == "buyer"
+                and (request.operation, request.resource) == (operation, resource)
+                and request.addressed_to(_SELLER.identity)
+                and request.fresh(now=int(time.time()), max_skew=300)
             )
+            seller.requests.append((self.command, path))
+            if not verified:
+                seller.refusals.append(f"{path}: {verification.code.value}")
+            status = 200 if verified else 401
+            answer = payload if verified else {"detail": verification.code.value}
             encoded = json.dumps(answer).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(encoded)))
-            self.send_header("X-Market-Signature-Version", signed.protocol)
-            self.send_header("X-Market-Role", signed.role)
-            self.send_header("X-Market-Identity-Scheme", signed.principal.scheme.value)
-            self.send_header("X-Market-Identity-Identifier", signed.principal.identifier)
-            self.send_header("X-Market-Request-ID", signed.request_id)
-            self.send_header("X-Market-Timestamp", str(signed.timestamp))
-            self.send_header("X-Market-Signature", signed.proof.value)
+            # A refusal of a request with no readable identity goes unsigned, as
+            # the storefront answers it.
+            if request is not None:
+                signed = sign_market_response(
+                    signer=_SELLER,
+                    status=status,
+                    body=encoded,
+                    request=request.binding,
+                    created=int(time.time()),
+                )
+                for name, value in signed.headers.items():
+                    self.send_header(name, value)
             self.end_headers()
             self.wfile.write(encoded)
 

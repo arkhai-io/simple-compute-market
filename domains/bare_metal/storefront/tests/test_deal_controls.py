@@ -158,7 +158,7 @@ def _durable_rows(db_path: str) -> dict[str, list[str]]:
             name
             for (name,) in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table' "
-                "AND name != 'auth_replay_reservations'"
+                "AND name != 'authenticated_request_replay'"
             )
         ]
         return {

@@ -1,79 +1,111 @@
-"""HTTP mapping for the marketplace identity v2 request/response contract."""
+"""HTTP mapping of the marketplace version 3 request and response profile.
+
+A request is signed through ``kit/identity``'s RFC 9421 profile: its role,
+operation, resource where its operation has a target, request ID, origin, and the
+storefront principals the caller would accept the answer from as its audience. The
+body bytes signed are the bytes sent, and the query suffix signed is the one
+appended to the path, built through ``kit/identity``'s one query encoding.
+"""
 
 from __future__ import annotations
 
-from market_identity import EnvelopeCapture, capture_envelope
-
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 import injected_time
 from market_identity import (
     EMPTY_BODY,
-    RESPONSE_PROTOCOL,
-    AuthenticatedRequest,
-    AuthenticatedResponse,
+    EnvelopeCapture,
     Identity,
-    RequestEnvelope,
-    SignatureProof,
+    MarketRequest,
+    RequestBinding,
+    RequestRecord,
+    ResponseRecord,
     Signer,
     TrustedIdentitySet,
     VerificationCode,
-    canonical_body_hash,
     canonical_json,
-    sign_request,
-    verify_response,
+    capture_envelope,
+    encode_query,
+    sign_market_request,
+    verify_market_response,
 )
+from market_identity.wire import SIGNATURE
 
-SIGNATURE_VERSION_HEADER = "X-Market-Signature-Version"
-IDENTITY_SCHEME_HEADER = "X-Market-Identity-Scheme"
-IDENTITY_IDENTIFIER_HEADER = "X-Market-Identity-Identifier"
-ROLE_HEADER = "X-Market-Role"
-REQUEST_ID_HEADER = "X-Market-Request-ID"
-TIMESTAMP_HEADER = "X-Market-Timestamp"
-SIGNATURE_HEADER = "X-Market-Signature"
-AUTH_HEADERS = frozenset(
-    {
-        SIGNATURE_VERSION_HEADER,
-        IDENTITY_SCHEME_HEADER,
-        IDENTITY_IDENTIFIER_HEADER,
-        ROLE_HEADER,
-        REQUEST_ID_HEADER,
-        TIMESTAMP_HEADER,
-        SIGNATURE_HEADER,
-    }
-)
-LEGACY_AUTH_HEADERS = frozenset(
-    {
-        "X-Signature",
-        "X-Timestamp",
-        "X-Identity-Scheme",
-        "X-Identity",
-    }
-)
 DEFAULT_MAX_RESPONSE_SKEW = 300
+
+Query = Mapping[str, Any] | Iterable[tuple[str, Any]] | None
+"""A request's query parameters, in the order they are sent; ``None`` values are
+left out."""
 
 
 class StorefrontAuthenticationError(ValueError):
-    """The peer did not satisfy the marketplace identity v2 contract."""
+    """The peer did not satisfy the marketplace identity version 3 contract."""
 
 
 @dataclass(frozen=True)
 class SignedRequest:
-    """Canonical body bytes and transport headers for one signed request."""
+    """One signed request as it is sent: the query suffix appended to its path,
+    its exact body bytes, the headers signing adds, and its evidence record."""
 
-    method: str
-    operation: str
-    resource: str
-    role: str
-    request_id: str
-    timestamp: int
-    body: Any
+    request: MarketRequest
+    query: str
     content: bytes | None
     headers: dict[str, str]
-    envelope: AuthenticatedRequest
+    record: RequestRecord
+    created: int
+
+    @property
+    def method(self) -> str:
+        return self.request.method
+
+    @property
+    def role(self) -> str:
+        return self.request.role
+
+    @property
+    def operation(self) -> str:
+        return self.request.operation
+
+    @property
+    def resource(self) -> str | None:
+        return self.request.resource
+
+    @property
+    def request_id(self) -> str:
+        return self.request.request_id
+
+    @property
+    def origin(self) -> int:
+        return self.request.origin
+
+    @property
+    def binding(self) -> RequestBinding:
+        """What the authority's signed answer binds of this request."""
+
+        return self.request.binding
+
+
+def query_suffix(query: Query) -> str:
+    """The query suffix a request both signs and sends: ``?`` and the encoded
+    parameters, or empty for none. A boolean is sent as ``true`` or ``false``."""
+
+    if query is None:
+        return ""
+    items = query.items() if isinstance(query, Mapping) else query
+    return encode_query(
+        (str(key), _query_value(value)) for key, value in items if value is not None
+    )
+
+
+def _query_value(value: Any) -> str:
+    if value is True:
+        return "true"
+    if value is False:
+        return "false"
+    return str(value)
 
 
 def build_authenticated_request(
@@ -82,61 +114,61 @@ def build_authenticated_request(
     role: str,
     method: str,
     operation: str,
-    resource: str,
+    audience: TrustedIdentitySet,
+    resource: str | None = None,
     body: Any = EMPTY_BODY,
+    query: Query = None,
     request_id: str | None = None,
-    timestamp: int | None = None,
+    origin: int | None = None,
+    created: int | None = None,
 ) -> SignedRequest:
-    """Build a scheme-neutral v2 request from one injected signer.
+    """Sign one version 3 request from one injected signer.
 
-    The principal and proof scheme are taken exclusively from ``signer``. JSON
-    requests are serialized once to RFC 8785 bytes, and those exact bytes are
-    sent by both clients.
+    ``resource`` names the one object the operation acts on, and is ``None`` for an
+    operation with no target. ``audience`` is the set of storefront principals the
+    caller would accept the answer from. A JSON body is serialized once to RFC 8785
+    bytes, and those exact bytes are both signed and sent. ``origin`` is the
+    request's first signing instant, which an exact retry repeats; ``created`` is
+    this signing's instant, the process's time by default, and the origin of a
+    first attempt.
     """
 
     if not isinstance(signer, Signer):
         raise TypeError("signer must implement market_identity.Signer")
     if not isinstance(signer.identity, Identity):
         raise TypeError("signer.identity must be a market_identity.Identity")
-    normalized_request_id = uuid.uuid4().hex if request_id is None else request_id
-    normalized_timestamp = injected_time.now() if timestamp is None else timestamp
+    if not isinstance(audience, TrustedIdentitySet):
+        raise TypeError("audience must be a market_identity.TrustedIdentitySet")
+    signed_at = injected_time.now() if created is None else created
     content = None if body is EMPTY_BODY else canonical_json(body)
-    authenticated = sign_request(
-        signer=signer,
-        envelope=RequestEnvelope(
-            role=role,
-            principal=signer.identity,
-            method=method,
-            operation=operation,
-            resource=resource,
-            request_id=normalized_request_id,
-            timestamp=normalized_timestamp,
-            body_hash=canonical_body_hash(body),
-        ),
+    suffix = query_suffix(query)
+    request = MarketRequest(
+        method=method.upper(),
+        role=role,
+        operation=operation,
+        resource=resource,
+        request_id=uuid.uuid4().hex if request_id is None else request_id,
+        origin=signed_at if origin is None else origin,
     )
-    headers = {
-        "Accept": "application/json",
-        SIGNATURE_VERSION_HEADER: authenticated.protocol,
-        IDENTITY_SCHEME_HEADER: authenticated.principal.scheme.value,
-        IDENTITY_IDENTIFIER_HEADER: authenticated.principal.identifier,
-        ROLE_HEADER: authenticated.role,
-        REQUEST_ID_HEADER: authenticated.request_id,
-        TIMESTAMP_HEADER: str(authenticated.timestamp),
-        SIGNATURE_HEADER: authenticated.proof.value,
-    }
+    signed = sign_market_request(
+        signer=signer,
+        request=request,
+        body=content or b"",
+        created=signed_at,
+        query=suffix,
+        audience=audience,
+    )
+    assert signed.record is not None
+    headers = {"Accept": "application/json", **signed.headers}
     if content is not None:
         headers["Content-Type"] = "application/json"
     return SignedRequest(
-        method=authenticated.method,
-        operation=authenticated.operation,
-        resource=authenticated.resource,
-        role=authenticated.role,
-        request_id=authenticated.request_id,
-        timestamp=authenticated.timestamp,
-        body=body,
+        request=request,
+        query=suffix,
         content=content,
         headers=headers,
-        envelope=authenticated,
+        record=signed.record,
+        created=signed_at,
     )
 
 
@@ -146,98 +178,55 @@ def verify_authenticated_response(
     expected_publishers: TrustedIdentitySet,
     request: SignedRequest,
     status: int,
-    body: Any = EMPTY_BODY,
+    body: bytes,
     now: int | None = None,
     max_skew: int = DEFAULT_MAX_RESPONSE_SKEW,
     capture: EnvelopeCapture | None = None,
-    raw_body: bytes | None = None,
-) -> None:
-    """Verify one response against an exact trusted publisher set."""
+) -> ResponseRecord:
+    """Verify one response against the request it answers and the exact trusted
+    publisher set, and return its record.
+
+    ``body`` is the response's exact bytes. A ``capture`` sink receives the
+    response's record and then the request's, each with its exact body, once the
+    response verified.
+    """
+
     if not isinstance(expected_publishers, TrustedIdentitySet):
         raise TypeError(
             "expected_publishers must be a market_identity.TrustedIdentitySet"
         )
-
-
-    # Which of these fails says what happened: a response with none of the
-    # headers was never an acknowledgement, and one missing a single header is
-    # a protocol fault. The status is carried into either, because an error
-    # answer and an unsigned acknowledgement are the same shape from here.
-    try:
-        protocol = _required_header(headers, SIGNATURE_VERSION_HEADER)
-        if protocol != RESPONSE_PROTOCOL:
-            raise StorefrontAuthenticationError(
-                "unsupported marketplace response signature version"
-            )
-        scheme = _required_header(headers, IDENTITY_SCHEME_HEADER)
-        principal = Identity(
-            scheme=scheme,
-            identifier=_required_header(headers, IDENTITY_IDENTIFIER_HEADER),
-        )
-        authenticated = AuthenticatedResponse(
-            protocol=protocol,
-            role=_required_header(headers, ROLE_HEADER),
-            principal=principal,
-            method=request.method,
-            operation=request.operation,
-            resource=request.resource,
-            request_id=_required_header(headers, REQUEST_ID_HEADER),
-            timestamp=int(_required_header(headers, TIMESTAMP_HEADER)),
-            status=status,
-            body_hash=canonical_body_hash(body),
-            proof=SignatureProof(
-                scheme=scheme,
-                value=_required_header(headers, SIGNATURE_HEADER),
-            ),
-        )
-    except StorefrontAuthenticationError as exc:
-        raise StorefrontAuthenticationError(f"HTTP {status}: {exc}") from exc
-    except (TypeError, ValueError) as exc:
+    # The status is carried into the error, since an error answer and an
+    # unsigned acknowledgement are the same shape from here.
+    if not any(str(name).lower() == SIGNATURE.lower() for name in headers):
         raise StorefrontAuthenticationError(
-            f"HTTP {status}: unreadable marketplace response authentication"
-        ) from exc
+            f"HTTP {status}: the storefront answered without response authentication"
+        )
     reference = injected_time.now() if now is None else now
-    result = verify_response(
-        authenticated,
+    result = verify_market_response(
+        status=status,
+        headers=headers,
         body=body,
+        request=request.binding,
+        expected_principals=expected_publishers,
         now=reference,
         max_skew=max_skew,
-        expected_role="seller",
-        expected_principals=expected_publishers,
-        expected_method=request.method,
-        expected_operation=request.operation,
-        expected_resource=request.resource,
-        expected_request_id=request.request_id,
-        capture=capture,
-        raw_body=raw_body,
-        headers=headers,
     )
-    if result.code != VerificationCode.VERIFIED:
+    if result.code != VerificationCode.VERIFIED or result.record is None:
         raise StorefrontAuthenticationError(
-            f"marketplace response authentication failed: {result.code.value}"
+            f"HTTP {status}: marketplace response authentication failed: {result.code.value}"
         )
-    capture_envelope(capture, envelope=request.envelope, raw_body=request.content or b"",
-                     headers=request.headers, verified_at=reference,
-                     expected_principals=TrustedIdentitySet(identities=(request.envelope.principal,)))
-
-
-def response_has_authentication(headers: Mapping[str, str]) -> bool:
-    """Return whether any v2 or rejected legacy authentication header is present."""
-
-    lower = {str(key).lower() for key in headers}
-    return any(
-        name.lower() in lower for name in AUTH_HEADERS | LEGACY_AUTH_HEADERS
+    capture_envelope(
+        capture,
+        envelope=result.record,
+        raw_body=body,
+        verified_at=reference,
+        expected_principals=expected_publishers,
     )
-
-
-def _required_header(headers: Mapping[str, str], name: str) -> str:
-    value = headers.get(name)
-    if value is None:
-        lowered = name.lower()
-        for key, candidate in headers.items():
-            if str(key).lower() == lowered:
-                value = candidate
-                break
-    if not isinstance(value, str) or not value:
-        raise StorefrontAuthenticationError(f"missing {name} header")
-    return value
+    capture_envelope(
+        capture,
+        envelope=request.record,
+        raw_body=request.content or b"",
+        verified_at=reference,
+        expected_principals=TrustedIdentitySet(identities=(request.record.identity,)),
+    )
+    return result.record

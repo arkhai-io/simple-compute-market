@@ -53,12 +53,12 @@ from apicredits_storefront.lifecycle_steps import (
     register_api_credit_lifecycle_steps,
     register_api_credit_loops,
 )
-from apicredits_storefront.middleware import admin_auth
 from apicredits_storefront.services.system_service import SystemService
 from apicredits_storefront.settlement_composition import (
     build_storefront_settlement_registry,
 )
 from apicredits_storefront.utils import config as storefront_config
+from tests.admission import trust_administrators
 from tests._settings_overrides import settings_overrides
 from tests.site_authority import signed_site_answer, verified_site_request
 from tests.integration.test_publish_reconcile import _QuotaRuntime, _quota_service
@@ -131,11 +131,7 @@ async def storefront(db, monkeypatch):
     monkeypatch.setattr(
         container, "resolved_system_service", SystemService(sqlite_client=db)
     )
-    monkeypatch.setattr(
-        admin_auth,
-        "resolve_admin_identities",
-        lambda: TrustedIdentitySet(identities=(ADMIN_SIGNER.identity,)),
-    )
+    trust_administrators(monkeypatch, ADMIN_SIGNER.identity)
     def start(site: _QuotaSite) -> None:
         register_api_credit_lifecycle_steps(loops)
         with settings_overrides(
@@ -512,10 +508,11 @@ async def test_the_seed_completes_once_the_credits_service_answers(
 
 
 async def test_an_unsigned_status_read_is_refused(storefront):
-    # Rejection path: system status is the administrator's signed read.
+    # Rejection path: system status is the administrator's signed read, and a
+    # request carrying no signature states no profile the storefront accepts.
     app = storefront[0]
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://seller"
     ) as client:
         response = await client.get("/api/v1/system/status")
-    assert response.status_code == 401
+    assert response.status_code == 400

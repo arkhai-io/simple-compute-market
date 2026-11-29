@@ -6,9 +6,11 @@ from market_identity import ExactRetry
 from market_authenticated_requests import (
     DOCUMENTATION_PATHS,
     PublicBinding,
+    ResourceUnbound,
     RouteBinding,
     RouteNotServed,
     Unauthenticated,
+    body_resource,
     fixed_resource,
 )
 
@@ -48,3 +50,14 @@ def test_a_public_route_binds_its_operation() -> None:
     assert PublicBinding("toy.descriptor.read").operation == "toy.descriptor.read"
     with pytest.raises(ValueError, match="operation"):
         PublicBinding("")
+
+
+def test_a_body_resource_is_the_member_its_keys_name() -> None:
+    assert body_resource("listing_id")({}, b'{"listing_id": "lst-1"}') == "lst-1"
+    assert body_resource("deal_ref", "id")({}, b'{"deal_ref": {"id": "d-1"}}') == "d-1"
+
+
+@pytest.mark.parametrize("body", [b"", b"not json", b"[]", b'{"listing_id": ""}', b'{"listing_id": 5}', b"{}"])
+def test_a_body_naming_no_resource_is_unbound(body: bytes) -> None:
+    with pytest.raises(ResourceUnbound, match="names no listing_id"):
+        body_resource("listing_id")({}, body)

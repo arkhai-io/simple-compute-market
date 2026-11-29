@@ -40,7 +40,11 @@ from core_storefront.identity_authority import SERVICE_PEER_AUTHORITY
 from core_storefront.service_peers import ServicePeerTrust
 from fastapi import FastAPI
 from market_capacity_publication import SiteProjectionState
+import sqlite3
+
 import injected_time
+from market_authenticated_requests import REPLAY_TABLE
+from request_replay.harness import DoubleDispatchCase, run_double_dispatch, sqlite_snapshot
 from market_identity import (
     Ed25519Signer,
     RequestBinding,
@@ -54,18 +58,13 @@ from market_site_client import SiteCapacityClient
 from storefront_client.client import StorefrontClient, StorefrontClientError
 
 import market_storefront.container as container
+from market_storefront.admission import install_admission
 from market_storefront.controllers.admin_controller import router as admin_router
 from market_storefront.domain_runtime import (
     build_vm_storefront_domain,
     build_vm_storefront_registry,
 )
-from market_storefront.middleware.admin_identity import (
-    administrator_identity_middleware,
-    initialize_administrator_identities,
-)
-from market_storefront.middleware.service_peer_auth import (
-    service_peer_callback_middleware,
-)
+from market_storefront.admission import initialize_administrator_identities
 from market_storefront.services import capacity_client
 from market_storefront.services.fulfillment_service import terminate_vm_lease
 from market_storefront.utils.migrations import migrate_storefront_database
@@ -275,8 +274,7 @@ async def world(tmp_path) -> AsyncIterator[World]:
             )
             app = FastAPI()
             app.include_router(admin_router)
-            app.middleware("http")(service_peer_callback_middleware)
-            app.middleware("http")(administrator_identity_middleware)
+            app = install_admission(app)
             async with StorefrontClient(
                 "http://test",
                 transport=httpx.ASGITransport(app=app),
@@ -333,8 +331,8 @@ async def _callback_accepted(world: World, signer: Ed25519Signer, reservation: s
         try:
             released = await service.notify_capacity_released(reservation, site_id="home")
         except StorefrontClientError as exc:
-            # Refused before any handler: an unsigned 403 the client reports.
-            assert str(exc).startswith("HTTP 403"), exc
+            # Refused before any handler: a signed 403 the client reports.
+            assert exc.status_code == 403, exc
             return False
     assert released["state"] == "released"
     return True
@@ -442,3 +440,222 @@ async def test_a_lease_terminates_only_at_its_sites_and_verifies_against_its_pee
         await terminate_vm_lease(
             world.fulfillment, capacity_reservation_id="reservation-9", site_id="away"
         )
+
+
+async def test_a_capacity_released_notification_resent_hours_later_converges(world: World):
+    """compute-provisioning-contract "The storefront's acknowledgement is lost";
+    marketplace-identity "A notification is retried after its reservation
+    expired": the provisioning service resends a notification hours later under
+    its request identity and origin, re-signed, and the storefront, the route
+    re-running, dispatches it again and answers the reservation released."""
+    previous = injected_time.installed()
+    source = injected_time.install(injected_time.InjectedTime(int(time.time())))
+    try:
+        world.sites["home"].signer = _HOME
+        reserved = await world.runtime.site_client("home").reserve(
+            placement_key="neg-1:hold",
+            claim={"offering_mode": "vm", "resource_id": "home-gpu", "gpu_count": 1},
+            deal_ref={"escrow_uid": "escrow-1"},
+        )
+        reservation = str(reserved["capacity_reservation_id"])
+        origin = source.now()
+        async with StorefrontClient(
+            "http://test",
+            transport=httpx.ASGITransport(app=world.app),
+            signer=_HOME,
+            caller_role="service",
+            expected_publishers=_pins(_STOREFRONT),
+        ) as service:
+            first = await service.notify_capacity_released(
+                reservation, site_id="home", request_id="release-once", origin=origin
+            )
+            source.set(origin + 4 * 3600)
+            resent = await service.notify_capacity_released(
+                reservation, site_id="home", request_id="release-once", origin=origin
+            )
+    finally:
+        injected_time.install(previous)
+
+    assert first["state"] == resent["state"] == "released"
+
+
+async def test_a_malformed_callback_is_refused_signed(world: World):
+    """A provisioning callback naming no site is refused with an answer the
+    sender can verify. A rejection-path test: the typed client builds no such
+    body, so it is sent through its generic signed request, status asserted."""
+    answers: list[httpx.Response] = []
+
+    class Recording(httpx.ASGITransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            answers.append(await super().handle_async_request(request))
+            return answers[-1]
+
+    async with StorefrontClient(
+        "http://test",
+        transport=Recording(app=world.app),
+        signer=_HOME,
+        caller_role="service",
+        expected_publishers=_pins(_STOREFRONT),
+    ) as service:
+        with pytest.raises(StorefrontClientError) as refused:
+            await service.authenticated_request(
+                "POST",
+                "/api/v1/admin/fulfillment/events/capacity-released",
+                role="service",
+                operation="fulfillment_capacity_released",
+                resource="reservation-1",
+                body={"capacity_reservation_id": "reservation-1"},
+            )
+
+    assert refused.value.status_code == 422
+    # The client judges a signed answer's status only once it verified, so a
+    # signed refusal names its status without calling the answer unsigned.
+    assert "Signature" in answers[-1].headers
+    assert "unsigned" not in str(refused.value).lower()
+
+
+async def test_a_capacity_released_notification_retried_after_a_later_hold_changes_nothing(
+    world: World, tmp_path
+):
+    """The capacity-released callback's double-dispatch case: it names the
+    reservation it reports, so its exact retry after a later hold on the same
+    capacity leaves the storefront as the hold left it, answering the
+    reservation released as the route answers it now."""
+    world.sites["home"].signer = _HOME
+    site = world.runtime.site_client("home")
+
+    async def reserve(placement_key: str) -> str:
+        reserved = await site.reserve(
+            placement_key=placement_key,
+            claim={"offering_mode": "vm", "resource_id": "home-gpu", "gpu_count": 1},
+            deal_ref={"escrow_uid": placement_key},
+        )
+        return str(reserved["capacity_reservation_id"])
+
+    reservation = await reserve("neg-1:hold")
+
+    def snapshot() -> dict:
+        with sqlite3.connect(tmp_path / "storefront.db") as conn:
+            return sqlite_snapshot(conn, exclude={REPLAY_TABLE, "stage_events"})
+
+    async with StorefrontClient(
+        "http://test",
+        transport=httpx.ASGITransport(app=world.app),
+        signer=_HOME,
+        caller_role="service",
+        expected_publishers=_pins(_STOREFRONT),
+    ) as service:
+        async def released(request_id: str | None) -> str:
+            answer = await service.notify_capacity_released(
+                reservation, site_id="home", request_id=request_id
+            )
+            return answer["state"]
+
+        await run_double_dispatch(
+            DoubleDispatchCase(
+                operation="fulfillment_capacity_released",
+                request=lambda: released("release-once"),
+                later_write=lambda: reserve("neg-2:hold"),
+                exact_retry=lambda: released("release-once"),
+                current_answer=lambda: released(None),
+            ),
+            snapshot=snapshot,
+        )
+
+
+_HOME_THIRD = Ed25519Signer(b"\x86" * 32)
+
+
+def _storefront_snapshot(tmp_path) -> dict:
+    with sqlite3.connect(tmp_path / "storefront.db") as conn:
+        return sqlite_snapshot(conn, exclude={REPLAY_TABLE, "stage_events"})
+
+
+class _Rotations:
+    """The administrator's rotations and retirements of the home site's peer,
+    over injected time, so a retry can follow its proofs' expiry."""
+
+    def __init__(self, world: World) -> None:
+        self.world = world
+        self.previous = injected_time.installed()
+        self.source = injected_time.install(injected_time.InjectedTime(int(time.time())))
+        self.expires_at = self.source.now() + 300
+
+    async def rotate(self, current, replacement, nonce, request_id=None, *, expires_at=None):
+        return await self.world.admin.admin_initiate_identity_rotation(
+            authority=SERVICE_PEER_AUTHORITY, subject="home-peer",
+            current_signer=current, replacement_signer=replacement, nonce=nonce,
+            overlap_seconds=_OVERLAP_SECONDS, expires_at=expires_at or self.expires_at,
+            request_id=request_id,
+        )
+
+    async def retire(self, request_id=None):
+        return await self.world.admin.admin_complete_identity_rotation(
+            rotation=_rotation(self.expires_at), request_id=request_id
+        )
+
+    def expire(self) -> None:
+        self.source.set(self.source.now() + 301)
+
+    def close(self) -> None:
+        injected_time.install(self.previous)
+
+
+async def test_an_identity_rotation_retried_after_its_retirement_and_expiry_changes_nothing(
+    world: World, tmp_path
+):
+    """The rotation's double-dispatch case, with the variant whose retry follows
+    the precondition its domain answers an applied rotation before
+    (marketplace-identity "An applied rotation is retried after its proofs
+    expired"): retried after its retirement and once its proofs expired, it is
+    answered as applied and writes nothing."""
+    rotations = _Rotations(world)
+
+    async def retire_then_expire():
+        await rotations.retire()
+        rotations.expire()
+
+    try:
+        await run_double_dispatch(
+            DoubleDispatchCase(
+                operation="admin_rotate_identity",
+                request=lambda: rotations.rotate(_HOME, _HOME_NEXT, _NONCE, "rotate-once"),
+                later_write=retire_then_expire,
+                exact_retry=lambda: rotations.rotate(_HOME, _HOME_NEXT, _NONCE, "rotate-once"),
+                current_answer=lambda: rotations.rotate(_HOME, _HOME_NEXT, _NONCE),
+            ),
+            snapshot=lambda: _storefront_snapshot(tmp_path),
+        )
+    finally:
+        rotations.close()
+
+
+async def test_an_identity_retirement_retried_after_a_later_rotation_and_expiry_changes_nothing(
+    world: World, tmp_path
+):
+    """The retirement's double-dispatch case, with its moved-precondition
+    variant: retried after a later rotation made another principal primary and
+    once its proofs expired, it is answered already retired and writes
+    nothing."""
+    rotations = _Rotations(world)
+
+    async def rotate_again_then_expire():
+        await rotations.rotate(
+            _HOME_NEXT, _HOME_THIRD, "rotate-home-2", expires_at=rotations.source.now() + 300
+        )
+        rotations.expire()
+
+    try:
+        await rotations.rotate(_HOME, _HOME_NEXT, _NONCE)
+        await run_double_dispatch(
+            DoubleDispatchCase(
+                operation="admin_retire_identity",
+                request=lambda: rotations.retire("retire-once"),
+                later_write=rotate_again_then_expire,
+                exact_retry=lambda: rotations.retire("retire-once"),
+                current_answer=lambda: rotations.retire(),
+            ),
+            snapshot=lambda: _storefront_snapshot(tmp_path),
+        )
+    finally:
+        rotations.close()

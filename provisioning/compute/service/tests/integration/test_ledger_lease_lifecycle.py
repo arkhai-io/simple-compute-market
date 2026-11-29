@@ -59,6 +59,7 @@ from compute_provisioning_service.db.models import Base
 from compute_provisioning_service.identity import ProvisioningIdentityContext
 from compute_provisioning_service.services.deal_event_sink import (
     StorefrontLifecycleEventSink,
+    SqlAlchemyCapacityReleaseOutbox,
     notify_storefront_capacity_released,
 )
 from compute_provisioning_service.services.fulfillment_convergence import (
@@ -240,6 +241,7 @@ def _lifecycle(session_factory, ledger, *, fulfillment_service=None, **settings_
         identities=(_STOREFRONT_SIGNER.identity,)
     )
     event_sink = StorefrontLifecycleEventSink(settings, _IDENTITY, principal_authority)
+    outbox = SqlAlchemyCapacityReleaseOutbox(session_factory)
     return LeaseLifecycleService(
         settings=settings,
         site_authority=LedgerSiteAuthority(ledger),
@@ -258,9 +260,13 @@ def _lifecycle(session_factory, ledger, *, fulfillment_service=None, **settings_
         ),
         capacity_released_notifier=(
             lambda reservation: notify_storefront_capacity_released(
-                settings, reservation, sink=event_sink
+                settings,
+                reservation,
+                sink=event_sink,
+                origin=outbox.request_origin(str(reservation["capacity_reservation_id"])),
             )
         ),
+        capacity_release_outbox=outbox,
     )
 
 
@@ -342,6 +348,11 @@ async def test_an_expired_lease_is_torn_down_then_released_and_notified(session_
     assert args == (capacity_reservation_id,)
     assert kwargs["site_id"] == "default"
     assert kwargs["request_id"].startswith("capacity-release-")
+    # Sent under the instant its notification was first queued, which every
+    # resend repeats.
+    assert kwargs["origin"] == SqlAlchemyCapacityReleaseOutbox(session_factory).request_origin(
+        capacity_reservation_id
+    )
     assert "resource_id" not in kwargs
     events, _ = ledger.events_after(0)
     assert events[-1]["kind"] == "released"

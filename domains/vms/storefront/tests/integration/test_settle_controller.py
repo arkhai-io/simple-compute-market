@@ -41,11 +41,9 @@ from market_identity import Ed25519Signer, Identity, TrustedIdentitySet
 from market_settlement_runtime import TERMINAL_SETTLEMENT_STATUSES
 
 import market_storefront.container as _container
+from market_storefront.admission import install_admission
 from market_storefront.controllers.settle_controller import admin_settle_router
-from market_storefront.middleware.admin_identity import (
-    administrator_identity_middleware,
-    initialize_administrator_identities,
-)
+from market_storefront.admission import initialize_administrator_identities
 from market_storefront.domain_runtime import build_vm_storefront_domain, build_vm_storefront_registry
 from market_storefront.utils.migrations import migrate_storefront_database
 from market_storefront.utils.sqlite_client import SQLiteClient
@@ -140,7 +138,7 @@ async def admin_client(
 ) -> AsyncIterator[tuple[StorefrontClient, SQLiteClient]]:
     """Admin settle controller wired with real v2 identity authentication."""
     monkeypatch.setattr(
-        "market_storefront.middleware.admin_identity.get_administrator_configs",
+        "market_storefront.admission.administrator_configs",
         lambda: {"integration-admin": ADMINISTRATORS},
     )
     initialize_administrator_identities(db.db_path)
@@ -150,7 +148,7 @@ async def admin_client(
 
     app = FastAPI()
     app.include_router(admin_settle_router)
-    app.middleware("http")(administrator_identity_middleware)
+    app = install_admission(app)
 
     transport = httpx.ASGITransport(app=app)
     async with site_capacity(

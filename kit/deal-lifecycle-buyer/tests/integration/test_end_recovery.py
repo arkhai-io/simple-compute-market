@@ -12,8 +12,10 @@ from market_deal_lifecycle.terms import DisputeAuthority
 from market_deal_lifecycle_contracts.models import (
     Accepted, EndDeliveryAcknowledgement, LifecycleCommand, SignedEndDeliveryReceipt, SubmitResponse, Unknown, PaymentEvent,
 )
+import pytest
 from market_identity import (
-    Ed25519Signer, RequestEnvelope, ResponseEnvelope, canonical_body_hash, canonical_json, sign_request, sign_response,
+    Ed25519Signer, MarketRequest, RequestEnvelope, ResponseEnvelope, TrustedIdentitySet, canonical_body_hash,
+    canonical_json, sign_market_request, sign_market_response, sign_request, sign_response,
 )
 from market_deal_lifecycle_buyer import BuyerDeal, BuyerLifecycle, FileEvidenceStore
 
@@ -54,9 +56,13 @@ class Dispute:
 
 
 class Peer:
-    def __init__(self, *, lose_first=False, earlier_failure=False):
+    """The seller's lifecycle peer; ``version`` is the profile its receipts are
+    signed under, 2 for a receipt kept before version 3."""
+
+    def __init__(self, *, lose_first=False, earlier_failure=False, version=3):
         self.lose_first = lose_first
         self.earlier_failure = earlier_failure
+        self.version = version
         self.keys = []
         self.receipt = None
 
@@ -76,15 +82,24 @@ class Peer:
                                         receipt_at=102, selected_end=end,
                                         delivery={"recorded_end": end, "progress": "end_recorded"},
                                         signed_delivery_end_claim=claim)
-        request = sign_request(signer=BUYER, envelope=RequestEnvelope(
-            role="buyer", principal=BUYER.identity, method="POST", operation="lifecycle_peer",
-            resource=negotiation_id, request_id="request", timestamp=102, body_hash=canonical_body_hash(request_body)))
-        response = sign_response(signer=SELLER, envelope=ResponseEnvelope(
-            role="seller", principal=SELLER.identity, method="POST", operation="lifecycle_peer",
-            resource=negotiation_id, request_id="request", timestamp=102, status=200, body_hash=canonical_body_hash(ack)))
+        request_bytes, response_bytes = canonical_json(request_body), canonical_json(ack)
+        if self.version == 2:
+            request = sign_request(signer=BUYER, envelope=RequestEnvelope(
+                role="buyer", principal=BUYER.identity, method="POST", operation="lifecycle_peer",
+                resource=negotiation_id, request_id="request", timestamp=102, body_hash=canonical_body_hash(request_body)))
+            response = sign_response(signer=SELLER, envelope=ResponseEnvelope(
+                role="seller", principal=SELLER.identity, method="POST", operation="lifecycle_peer",
+                resource=negotiation_id, request_id="request", timestamp=102, status=200, body_hash=canonical_body_hash(ack)))
+        else:
+            sent = MarketRequest(method="POST", role="buyer", operation="lifecycle_peer", resource=negotiation_id,
+                                 request_id="request", origin=102)
+            request = sign_market_request(signer=BUYER, request=sent, body=request_bytes, created=102,
+                                          audience=TrustedIdentitySet(identities=(SELLER.identity,))).record
+            response = sign_market_response(signer=SELLER, status=200, body=response_bytes,
+                                            request=sent.binding, created=102).record
         self.receipt = SignedEndDeliveryReceipt(request=request, response=response,
-                                               request_body=base64.b64encode(canonical_json(request_body)),
-                                               response_body=base64.b64encode(canonical_json(ack)))
+                                               request_body=base64.b64encode(request_bytes),
+                                               response_body=base64.b64encode(response_bytes))
         if self.lose_first:
             self.lose_first = False
             raise OSError("response lost after durable receipt")
@@ -105,9 +120,10 @@ def half(root, peer, dispute, *, rate=False, payment=None):
                           end_journal=evidence.end_journal, clock=lambda: 100)
 
 
-def test_lost_surrender_response_restarts_before_fixing_a_contested_claim(tmp_path):
+@pytest.mark.parametrize("version", [3, 2])
+def test_lost_surrender_response_restarts_before_fixing_a_contested_claim(tmp_path, version):
     async def drive():
-        peer, dispute = Peer(lose_first=True), Dispute()
+        peer, dispute = Peer(lose_first=True, version=version), Dispute()
         first = await half(tmp_path, peer, dispute).end_delivery("deal")
         assert first.delivery.status == "unknown"
         assert first.case.status == "pending" and dispute.commands == []

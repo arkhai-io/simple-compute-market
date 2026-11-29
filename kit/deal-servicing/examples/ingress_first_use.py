@@ -7,8 +7,8 @@ from tempfile import TemporaryDirectory
 
 from market_deal_lifecycle.adapters import PaymentSelector
 from market_identity import (
-    Ed25519Signer, RequestEnvelope, TrustedIdentitySet, canonical_body_hash,
-    canonical_json, sign_request, verify_request, AuthenticatedRequest,
+    Ed25519Signer, MarketRequest, RequestRecord, TrustedIdentitySet, VerificationCode, canonical_json,
+    sign_market_request, verify_request_evidence,
 )
 
 from market_deal_servicing import (
@@ -50,23 +50,30 @@ async def main():
                 ))
 
         # A domain verifies its own report codec and reservation/site bindings. This
-        # demo uses market envelopes; production compute uses its signed report codec.
+        # demo carries a market request record; production compute uses its signed
+        # report codec.
         def verify_site(negotiation, body, headers):
             value = json.loads(body)
-            envelope = AuthenticatedRequest.model_validate_json(headers["demo-envelope"])
-            result = verify_request(
-                envelope, body=value, now=envelope.timestamp, max_skew=0,
-                expected_role="service", expected_method="POST", expected_operation="lease_ended",
-                expected_resource="fixture-reservation", expected_principals=TrustedIdentitySet(
-                    identities=(site.identity,),
-                ),
+            result = verify_request_evidence(
+                RequestRecord.model_validate_json(headers["demo-record"]), body=body,
+                trusted=TrustedIdentitySet(identities=(site.identity,)), expected_role="service",
+                expected_operation="lease_ended", expected_resource="fixture-reservation",
             )
-            if not result.verified or negotiation != "site" or value["reservation"] != "fixture-reservation":
+            verified = result.code == VerificationCode.VERIFIED
+            if not verified or negotiation != "site" or value["reservation"] != "fixture-reservation":
                 raise ValueError("site signature or reservation binding failed")
             return VerifiedSiteEnd(
                 event_id=value["event_id"], capacity_reservation_id=value["reservation"],
                 ended_at=value["at"], actor=site.identity, cause=value["cause"],
             )
+
+        def record(signer, role, operation, resource, request_id, content):
+            return sign_market_request(
+                signer=signer, request=MarketRequest(
+                    method="POST", role=role, operation=operation, resource=resource,
+                    request_id=request_id, origin=now[0],
+                ), body=content, created=now[0], audience=TrustedIdentitySet(identities=(seller.identity,)),
+            ).record
 
         def ingress():
             return DeliveryIngress(
@@ -78,25 +85,20 @@ async def main():
 
         request = {"kind": "end_delivery", "negotiation_id": "surrender", "operation_key": "end-now"}
         body = canonical_json(request)
-        envelope = sign_request(signer=buyer, envelope=RequestEnvelope(
-            role="buyer", principal=buyer.identity, method="POST", operation="lifecycle_peer",
-            resource="surrender", request_id="surrender-1", timestamp=now[0], body_hash=canonical_body_hash(request),
-        ))
-        first = ingress().end_delivery(envelope, body=body, headers={"demo-envelope": envelope.model_dump_json()})
+        # The record of the buyer's request, as the storefront's admission core
+        # hands it to the route that admitted it.
+        surrender = record(buyer, "buyer", "lifecycle_peer", "surrender", "surrender-1", body)
+        first = ingress().end_delivery(surrender, body=body)
         await end.drive_physical("surrender")
         now[0] = 160
-        replay = ingress().end_delivery(envelope, body=body, headers={"demo-envelope": envelope.model_dump_json()})
+        replay = ingress().end_delivery(surrender, body=body)
         await end.drive_physical("surrender")
 
         site_body = canonical_json({
             "event_id": "failure", "reservation": "fixture-reservation", "at": 140, "cause": "start_failed",
         })
-        site_envelope = sign_request(signer=site, envelope=RequestEnvelope(
-            role="service", principal=site.identity, method="POST", operation="lease_ended",
-            resource="fixture-reservation", request_id="site-failure", timestamp=now[0],
-            body_hash=canonical_body_hash(json.loads(site_body)),
-        ))
-        headers = {"demo-envelope": site_envelope.model_dump_json()}
+        site_record = record(site, "service", "lease_ended", "fixture-reservation", "site-failure", site_body)
+        headers = {"demo-record": site_record.model_dump_json()}
         ingress().site_report("site", body=site_body, headers=headers)
         await end.drive_physical("site")
         now[0] = 170

@@ -1,79 +1,33 @@
 import asyncio
 import json
-import urllib.parse
 
 import httpx
 import pytest
 from market_identity import (
     EMPTY_BODY,
-    AuthenticatedRequest,
     Ed25519Signer,
-    Identity,
-    ResponseEnvelope,
     RotationIntent,
     TrustedIdentitySet,
-    SignatureProof,
-    canonical_body_hash,
-    sign_response,
     sign_rotation,
-    verify_request,
 )
 
-from storefront_client.auth import (
-    AUTH_HEADERS,
-    IDENTITY_IDENTIFIER_HEADER,
-    IDENTITY_SCHEME_HEADER,
-    REQUEST_ID_HEADER,
-    ROLE_HEADER,
-    SIGNATURE_HEADER,
-    SIGNATURE_VERSION_HEADER,
-    TIMESTAMP_HEADER,
-)
-from storefront_client.client import StorefrontClient, SyncStorefrontClient
+from storefront_client.client import StorefrontClient, StorefrontClientError, SyncStorefrontClient
 from storefront_client.models import NegotiationSummary
+from storefront_double import SIGNED_HEADERS as _SIGNED_HEADERS, signed_response, verify
 
 _SIGNER = Ed25519Signer(bytes(range(32)))
 _PUBLISHER = Ed25519Signer(bytes(range(1, 33)))
 _REPLACEMENT = Ed25519Signer(bytes(range(2, 34)))
 
-
 def _request_body(request: httpx.Request):
     return json.loads(request.content) if request.content else EMPTY_BODY
-
-
-def _response_context(request: httpx.Request) -> tuple[str, str]:
-    body = _request_body(request)
-    path = request.url.path
-    if path == _EXAMPLE_PATH:
-        return _EXAMPLE_OPERATION, _EXAMPLE_RESOURCE
-    if path.endswith("/identity/rotations"):
-        intent = body["intent"]
-        resource = "/".join(
-            urllib.parse.quote(value, safe="")
-            for value in (intent["authority"], intent["subject"])
-        )
-        return "admin_rotate_identity", resource
-    if path.endswith("/identity/retirements"):
-        resource = "/".join(
-            urllib.parse.quote(value, safe="")
-            for value in (body["authority"], body["subject"])
-        )
-        return "admin_retire_identity", resource
-    query = urllib.parse.urlencode(
-        sorted(request.url.params.multi_items()),
-        quote_via=urllib.parse.quote,
-        safe="",
-    )
-    if path.endswith("/identity/status"):
-        return "admin_identity_status", f"identity-status?{query}"
-    return "admin_list_negotiations", f"listing-1/negotiations?{query}"
 
 
 # A market-neutral route for the generic transport: the storefront would bind this
 # operation and resource; the client signs exactly what it is given.
 _EXAMPLE_PATH = "/api/v1/admin/example"
 _EXAMPLE_OPERATION = "admin_example"
-_EXAMPLE_RESOURCE = "example/a%2Fb"
+_EXAMPLE_RESOURCE = "example-a"
 
 
 def _response_body(request: httpx.Request) -> dict:
@@ -109,32 +63,8 @@ def _response_body(request: httpx.Request) -> dict:
 
 
 def _signed_response(request: httpx.Request) -> httpx.Response:
-    body = _response_body(request)
-    operation, resource = _response_context(request)
-    authenticated = sign_response(
-        signer=_PUBLISHER,
-        envelope=ResponseEnvelope(
-            role="seller",
-            principal=_PUBLISHER.identity,
-            method=request.method,
-            operation=operation,
-            resource=resource,
-            request_id=request.headers[REQUEST_ID_HEADER],
-            timestamp=int(request.headers[TIMESTAMP_HEADER]),
-            status=200,
-            body_hash=canonical_body_hash(body),
-        ),
-    )
-    headers = {
-        SIGNATURE_VERSION_HEADER: authenticated.protocol,
-        IDENTITY_SCHEME_HEADER: authenticated.principal.scheme.value,
-        IDENTITY_IDENTIFIER_HEADER: authenticated.principal.identifier,
-        ROLE_HEADER: authenticated.role,
-        REQUEST_ID_HEADER: authenticated.request_id,
-        TIMESTAMP_HEADER: str(authenticated.timestamp),
-        SIGNATURE_HEADER: authenticated.proof.value,
-    }
-    return httpx.Response(200, json=body, headers=headers, request=request)
+    verify(request)
+    return signed_response(request, _PUBLISHER, body=_response_body(request))
 
 
 class _AsyncTransport(httpx.AsyncBaseTransport):
@@ -155,29 +85,7 @@ class _SyncTransport(httpx.BaseTransport):
         return _signed_response(request)
 
 
-def _envelope(request: httpx.Request, *, operation: str, resource: str, body):
-    scheme = request.headers[IDENTITY_SCHEME_HEADER]
-    return AuthenticatedRequest(
-        protocol=request.headers[SIGNATURE_VERSION_HEADER],
-        role=request.headers[ROLE_HEADER],
-        principal=Identity(
-            scheme=scheme,
-            identifier=request.headers[IDENTITY_IDENTIFIER_HEADER],
-        ),
-        method=request.method,
-        operation=operation,
-        resource=resource,
-        request_id=request.headers[REQUEST_ID_HEADER],
-        timestamp=int(request.headers[TIMESTAMP_HEADER]),
-        body_hash=canonical_body_hash(body),
-        proof=SignatureProof(
-            scheme=scheme,
-            value=request.headers[SIGNATURE_HEADER],
-        ),
-    )
-
-
-def test_admin_list_negotiations_binds_effective_canonical_query(held_time):
+def test_admin_list_negotiations_names_its_listing_and_signs_its_filters_as_the_query(held_time):
     transport = _SyncTransport()
     buyer = Ed25519Signer(bytes(range(2, 34))).identity
     with SyncStorefrontClient(
@@ -197,36 +105,17 @@ def test_admin_list_negotiations_binds_effective_canonical_query(held_time):
         )
 
     request = transport.requests[0]
-    query = urllib.parse.urlencode(
-        [
-            ("buyer_identifier", buyer.identifier),
-            ("buyer_scheme", buyer.scheme.value),
-            ("limit", "50"),
-            ("offset", "0"),
-            ("terminal_state", "accepted"),
-        ],
-        quote_via=urllib.parse.quote,
-        safe="",
+    verified = verify(request)
+    assert (verified.operation, verified.resource, verified.role) == (
+        "admin_list_negotiations", "listing-1", "admin",
     )
-    resource = f"listing-1/negotiations?{query}"
-    result = verify_request(
-        _envelope(
-            request,
-            operation="admin_list_negotiations",
-            resource=resource,
-            body=EMPTY_BODY,
-        ),
-        now=1_000,
-        max_skew=0,
-        expected_role="admin",
-        expected_method="GET",
-        expected_operation="admin_list_negotiations",
-        expected_resource=resource,
-        expected_principals=TrustedIdentitySet(
-            identities=(_SIGNER.identity,)
-        ),
+    assert verified.principal == _SIGNER.identity
+    # The filters travel as the query, which the signature covers, in the order
+    # the client sends them.
+    assert verified.record.query == (
+        "?limit=50&offset=0&terminal_state=accepted"
+        f"&buyer_scheme={buyer.scheme.value}&buyer_identifier={buyer.identifier}"
     )
-    assert result.verified
     assert "buyer_address" not in request.url.params
 
 
@@ -343,26 +232,14 @@ def test_identity_rotation_sync_async_contract_is_byte_equivalent(held_time):
 
     assert len(async_transport.requests) == len(sync_transport.requests) == 3
     expected = (
-        (
-            "POST",
-            "admin_rotate_identity",
-            "storefront.administrator/tenant%2Fadmin",
-            _SIGNER.identity,
-        ),
-        (
-            "POST",
-            "admin_retire_identity",
-            "storefront.administrator/tenant%2Fadmin",
-            _REPLACEMENT.identity,
-        ),
+        ("POST", "admin_rotate_identity", "storefront.administrator/tenant%2Fadmin", _SIGNER.identity, "?"),
+        ("POST", "admin_retire_identity", "storefront.administrator/tenant%2Fadmin", _REPLACEMENT.identity, "?"),
         (
             "GET",
             "admin_identity_status",
-            (
-                "identity-status?"
-                "authority=storefront.administrator&subject=tenant%2Fadmin"
-            ),
+            None,
             _REPLACEMENT.identity,
+            "?authority=storefront.administrator&subject=tenant%2Fadmin",
         ),
     )
     for async_request, sync_request, contract in zip(
@@ -371,30 +248,16 @@ def test_identity_rotation_sync_async_contract_is_byte_equivalent(held_time):
         expected,
         strict=True,
     ):
-        method, operation, resource, principal = contract
+        method, operation, resource, principal, query = contract
         assert async_request.content == sync_request.content
-        for name in AUTH_HEADERS:
-            assert async_request.headers[name] == sync_request.headers[name]
-        body = _request_body(async_request)
-        result = verify_request(
-            _envelope(
-                async_request,
-                operation=operation,
-                resource=resource,
-                body=body,
-            ),
-            body=body,
-            now=1_000,
-            max_skew=0,
-            expected_role="admin",
-            expected_method=method,
-            expected_operation=operation,
-            expected_resource=resource,
-            expected_principals=TrustedIdentitySet(
-                identities=(principal,)
-            ),
+        for name in _SIGNED_HEADERS:
+            assert async_request.headers.get(name) == sync_request.headers.get(name)
+        verified = verify(async_request)
+        assert (verified.method, verified.operation, verified.resource, verified.role) == (
+            method, operation, resource, "admin",
         )
-        assert result.verified
+        assert verified.principal == principal
+        assert verified.record.query == query
 
     assert _request_body(async_transport.requests[0]) == rotation.model_dump(
         mode="json"
@@ -494,8 +357,8 @@ def test_authenticated_requests_are_byte_equivalent_across_variants(held_time):
         assert async_request.method == sync_request.method
         assert async_request.url == sync_request.url
         assert async_request.content == sync_request.content
-        for name in AUTH_HEADERS:
-            assert async_request.headers[name] == sync_request.headers[name]
+        for name in _SIGNED_HEADERS:
+            assert async_request.headers.get(name) == sync_request.headers.get(name)
 
 
 @pytest.mark.parametrize(
@@ -516,18 +379,12 @@ def test_an_authenticated_request_signs_exactly_what_it_is_given(
         answer = _example(client, method, **kwargs)
 
     (request,) = transport.requests
-    result = verify_request(
-        _envelope(request, operation=_EXAMPLE_OPERATION, resource=_EXAMPLE_RESOURCE, body=body),
-        body=body,
-        now=1_000,
-        max_skew=0,
-        expected_role="admin",
-        expected_method=method,
-        expected_operation=_EXAMPLE_OPERATION,
-        expected_resource=_EXAMPLE_RESOURCE,
-        expected_principals=TrustedIdentitySet(identities=(_SIGNER.identity,)),
+    verified = verify(request)
+    assert (verified.method, verified.operation, verified.resource, verified.role) == (
+        method, _EXAMPLE_OPERATION, _EXAMPLE_RESOURCE, "admin",
     )
-    assert result.verified
+    assert verified.principal == _SIGNER.identity
+    assert _request_body(request) == body
     assert answer["method"] == method
 
 
@@ -542,3 +399,52 @@ def test_an_unverifiable_answer_to_an_authenticated_request_raises(held_time):
 
     with client, pytest.raises(StorefrontClientError):
         _example(client, "PUT", body={"value": 1})
+
+
+class _UnsignedTransport(httpx.BaseTransport):
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, json={"code": "admission_unavailable"}, request=request)
+
+
+def test_an_unsigned_answer_raises_with_its_status(held_time):
+    client = SyncStorefrontClient(
+        "http://test", signer=_SIGNER, caller_role="admin",
+        expected_publishers=TrustedIdentitySet(identities=(_PUBLISHER.identity,)),
+        transport=_UnsignedTransport(),
+    )
+
+    with client, pytest.raises(StorefrontClientError, match="without response authentication") as raised:
+        _example(client, "GET")
+    assert raised.value.status_code == 503
+
+
+def test_a_verified_answer_captures_both_records_without_headers(held_time):
+    captured = []
+    client = SyncStorefrontClient(
+        "http://test", signer=_SIGNER, caller_role="admin",
+        expected_publishers=TrustedIdentitySet(identities=(_PUBLISHER.identity,)),
+        transport=_SyncTransport(), capture=captured.append,
+    )
+
+    with client:
+        _example(client, "PUT", body={"value": 1}, request_id="put-1")
+
+    response, request = captured
+    assert response.envelope.protocol == "arkhai.market-response-signature.v3"
+    assert request.envelope.protocol == "arkhai.market-request-signature.v3"
+    assert request.envelope.request_id == response.envelope.request_id == "put-1"
+    assert request.body == b'{"value":1}'
+    assert response.headers == {} and request.headers == {}
+
+
+def test_a_remembered_request_id_refuses_a_changed_origin(held_time):
+    client = SyncStorefrontClient(
+        "http://test", signer=_SIGNER, caller_role="admin",
+        expected_publishers=TrustedIdentitySet(identities=(_PUBLISHER.identity,)),
+        transport=_SyncTransport(),
+    )
+
+    with client:
+        _example(client, "PUT", body={"value": 1}, request_id="put-1")
+        with pytest.raises(ValueError, match="changed origin"):
+            _example(client, "PUT", body={"value": 1}, request_id="put-1", origin=1)

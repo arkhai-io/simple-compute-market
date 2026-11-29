@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-apicredits-buyer"
-version = "0.8.2"
+version = "0.9.0"
 license = "MIT"
 description = "API-credits buyer schema plugin for the core `market` CLI: discover credit listings, negotiate quantity x rate, settle into issued keys."
 requires-python = ">=3.12,<3.14"
@@ -13,7 +13,7 @@ dependencies = [
   # creation. Imported lazily from the domain-owned escrow client so
   # loading the CLI does not pay the native-binary cost unless a deal settles.
   "alkahest-py==1.1.2",
-  "arkhai-core-buyer>=0.7.0",
+  "arkhai-core-buyer>=0.9.0",
   "arkhai-core>=0.4.0",
   "arkhai-apicredits-domain>=0.11.0",
   "arkhai-injected-time>=0.1.0",
