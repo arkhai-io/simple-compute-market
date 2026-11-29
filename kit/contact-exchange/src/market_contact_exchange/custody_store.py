@@ -1,0 +1,183 @@
+"""Contact exchange's introductions held in introduction custody.
+
+Custody holds each introduction under its obligation ref, the buyer's contact
+in slot ``a`` under the role ``buyer`` and the seller's in slot ``b`` under
+``seller``, with the agreed introduction package as its context. This adapter
+runs custody's synchronous store on a SQLAlchemy engine off the event loop, one
+transaction per operation, and projects custody's records onto
+:class:`IntroductionRecord`, so the reveal and its wire form read as they do
+for any introduction. Custody records no agreement: a caller holding the
+agreement names its reference. See
+openspec/specs/contact-exchange-settlement/spec.md, "A storefront holds its
+introductions in introduction custody".
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from typing import TypeVar
+
+from market_introduction_custody import (
+    IntroductionConflictError,
+    IntroductionCustody,
+    IntroductionRedactedError,
+    Party,
+    RedactedIntroduction,
+    RevealedIntroduction,
+    end,
+    format_timestamp,
+    redact,
+)
+from market_introduction_custody import (
+    IntroductionNotRevealedError as CustodyNotRevealedError,
+)
+from sqlalchemy import Connection, Engine
+
+from .introduction_routes import (
+    IntroductionNotRevealedError,
+    IntroductionPayloadsDeletedError,
+    IntroductionRecord,
+)
+
+#: The role labels custody holds the two parties under: the buyer in slot
+#: ``a``, the seller in slot ``b``.
+BUYER_ROLE = "buyer"
+SELLER_ROLE = "seller"
+
+_T = TypeVar("_T")
+
+
+def introduction_record(
+    introduction: RevealedIntroduction | RedactedIntroduction,
+    *,
+    agreement_ref: str,
+) -> IntroductionRecord:
+    """Custody's introduction as contact exchange's record.
+
+    A redacted introduction becomes the tombstone record: empty contacts and
+    its redaction time in the record's timestamp form.
+    """
+
+    if isinstance(introduction, RedactedIntroduction):
+        return IntroductionRecord(
+            obligation_ref=introduction.introduction_id,
+            agreement_ref=agreement_ref,
+            buyer_contact={},
+            seller_contact={},
+            introduction_package=dict(introduction.context),
+            payloads_deleted_at=format_timestamp(introduction.redacted_at),
+        )
+    return IntroductionRecord(
+        obligation_ref=introduction.introduction_id,
+        agreement_ref=agreement_ref,
+        buyer_contact=dict(introduction.a.contact),
+        seller_contact=dict(introduction.b.contact),
+        introduction_package=dict(introduction.context),
+    )
+
+
+def _redaction_time(introduction: RedactedIntroduction) -> str:
+    return format_timestamp(introduction.redacted_at)
+
+
+class CustodyIntroductionStore:
+    """Asynchronous access to a storefront's introductions in custody."""
+
+    def __init__(self, engine: Engine, custody: IntroductionCustody) -> None:
+        self._engine = engine
+        self._custody = custody
+
+    @property
+    def engine(self) -> Engine:
+        return self._engine
+
+    async def _write(self, operation: Callable[[Connection], _T]) -> _T:
+        def run() -> _T:
+            with self._engine.begin() as conn:
+                return operation(conn)
+
+        return await asyncio.to_thread(run)
+
+    async def _read(self, operation: Callable[[Connection], _T]) -> _T:
+        def run() -> _T:
+            with self._engine.connect() as conn:
+                return operation(conn)
+
+        return await asyncio.to_thread(run)
+
+    async def reveal(self, record: IntroductionRecord) -> IntroductionRecord:
+        """Persist one revealed introduction once; an identical repeat returns it.
+
+        A repeat with other contacts or another package is refused, and an
+        introduction already redacted answers the deleted outcome: storing a
+        fresh pair would reveal it again.
+        """
+
+        def operation(conn: Connection) -> RevealedIntroduction:
+            return self._custody.reveal(
+                conn,
+                record.obligation_ref,
+                Party(BUYER_ROLE, dict(record.buyer_contact)),
+                Party(SELLER_ROLE, dict(record.seller_contact)),
+                context=record.introduction_package,
+            )
+
+        try:
+            revealed = await self._write(operation)
+        except IntroductionRedactedError as exc:
+            raise IntroductionPayloadsDeletedError(_redaction_time(exc.introduction)) from exc
+        except IntroductionConflictError as exc:
+            raise ValueError(
+                "introduction already revealed with different contact payloads"
+            ) from exc
+        return introduction_record(revealed, agreement_ref=record.agreement_ref)
+
+    async def read(
+        self, obligation_ref: str, *, agreement_ref: str
+    ) -> IntroductionRecord | None:
+        """One introduction, its tombstone once redacted, or ``None`` if never revealed."""
+
+        introduction = await self._read(lambda conn: self._custody.read(conn, obligation_ref))
+        if introduction is None:
+            return None
+        return introduction_record(introduction, agreement_ref=agreement_ref)
+
+    async def redact(self, obligation_ref: str) -> tuple[bool, str | None]:
+        """Delete one introduction's contacts through custody's one deletion operation.
+
+        Returns whether this call redacted, and when the contacts were deleted,
+        by this call or an earlier one, or ``None`` for an introduction never
+        revealed, so a repeated deletion converges.
+        """
+
+        def operation(conn: Connection) -> tuple[bool, str | None]:
+            redacted = redact(conn, obligation_ref)
+            # A redacted introduction is read without decrypting anything.
+            introduction = self._custody.read(conn, obligation_ref)
+            if isinstance(introduction, RedactedIntroduction):
+                return redacted, _redaction_time(introduction)
+            return redacted, None
+
+        return await self._write(operation)
+
+    async def end(self, obligation_ref: str) -> str:
+        """End one introduction for both parties; when its contacts were deleted.
+
+        Converges on an introduction already redacted. One never revealed raises
+        :class:`IntroductionNotRevealedError` and nothing is written.
+        """
+
+        try:
+            tombstone = await self._write(lambda conn: end(conn, obligation_ref))
+        except CustodyNotRevealedError as exc:
+            raise IntroductionNotRevealedError(obligation_ref) from exc
+        return _redaction_time(tombstone)
+
+
+__all__ = [
+    "BUYER_ROLE",
+    "SELLER_ROLE",
+    "CustodyIntroductionStore",
+    "introduction_record",
+]

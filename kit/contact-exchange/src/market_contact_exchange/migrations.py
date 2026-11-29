@@ -17,6 +17,7 @@ import sqlite3
 from datetime import datetime, timezone
 
 import injected_time
+from market_introduction_custody import schema_statements
 from market_schema_migrations import Migration
 
 from .introduction_routes import IntroductionPayloadsDeletedError, IntroductionRecord
@@ -117,6 +118,56 @@ them, for a storefront chain to compose after core storefront's baseline. A late
 change to them is a migration after it, never an edit to it, since an adopted
 v0.3.0 database records the baseline without running it.
 See openspec/specs/deployment-state/spec.md."""
+
+
+def _move_introductions_into_custody(conn: sqlite3.Connection) -> None:
+    """Create custody's tables and keep every introduction there as a tombstone.
+
+    Every introduction a storefront held in ``contact_introductions`` was
+    stored in plaintext, so none is carried into custody with its contacts:
+    each becomes a tombstone under its obligation ref, roles ``buyer`` and
+    ``seller``, revealed when it was persisted, redacted when its payloads were
+    deleted or, if they were not, now, and keeping its agreed introduction
+    package as stored. A later start or read of one answers the deleted
+    outcome, so nothing is revealed twice; both parties already hold the reveal.
+    Dropping the table takes its triggers and index with it. The seller-dispatch
+    claims stay as they are, keyed by the same obligation ref. Needs no key.
+
+    The migration runs with ``secure_delete`` on, so every page and cell it
+    frees is overwritten, the dropped table's among them. A page SQLite freed
+    earlier, when a redaction shrank a row that had overflowed it, can still
+    hold a contact wherever it has since been reused, which no statement in a
+    transaction reaches: the chain's command vacuums the database once this
+    migration has committed, rewriting every page from the live rows alone.
+    """
+
+    secure_delete = conn.execute("PRAGMA secure_delete").fetchone()[0]
+    conn.execute("PRAGMA secure_delete = ON")
+    try:
+        for statement in schema_statements("sqlite"):
+            conn.execute(statement)
+        conn.execute(
+            "INSERT INTO custody_introductions "
+            "(introduction_id, role_a, contact_a, role_b, contact_b, context, "
+            "revealed_at, redacted_at) "
+            "SELECT obligation_ref, 'buyer', NULL, 'seller', NULL, introduction_package, "
+            "created_at, COALESCE(payloads_deleted_at, ?) FROM contact_introductions",
+            (format_introduction_timestamp(injected_time.now_datetime()),),
+        )
+        conn.execute("DROP TABLE contact_introductions")
+    finally:
+        conn.execute(f"PRAGMA secure_delete = {int(secure_delete)}")
+
+
+INTRODUCTIONS_INTO_CUSTODY: Migration[sqlite3.Connection] = Migration(
+    "contact_exchange_introductions_into_custody", _move_introductions_into_custody
+)
+"""Introduction custody's tables, every earlier introduction kept there as a
+tombstone and ``contact_introductions`` dropped, for a storefront chain to
+compose after :data:`BASELINE`; the chain's command vacuums the database once
+it has committed. See
+openspec/specs/contact-exchange-settlement/spec.md, "An upgraded storefront
+holds no plaintext contact"."""
 
 
 def format_introduction_timestamp(value: datetime) -> str:
@@ -261,6 +312,7 @@ def select_expired_introductions(
 __all__ = [
     "BASELINE",
     "BASELINE_TABLES",
+    "INTRODUCTIONS_INTO_CUSTODY",
     "claim_seller_dispatch",
     "delete_introduction_payloads",
     "format_introduction_timestamp",

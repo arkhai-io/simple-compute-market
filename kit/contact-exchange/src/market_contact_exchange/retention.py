@@ -8,9 +8,12 @@ introduction, including those revealed under an earlier window. See
 openspec/specs/contact-exchange-settlement/spec.md, "Contact payloads are
 retained for a configured window".
 
-Framework-free, like the reveal service: a storefront binds the service into
-its own router behind its own administrator authentication, and registers the
-sweep with its own loop controller, which this kit cannot import.
+The window is introduction custody's policy and its disclosure custody's
+value, built here from the ``[Settlement.contact]`` retention keys, so every
+host of introductions discloses one shape. Framework-free, like the reveal
+service: a storefront binds the service into its own router behind its own
+administrator authentication, and registers the sweep with its own loop
+controller, which this kit cannot import.
 """
 
 from __future__ import annotations
@@ -23,22 +26,16 @@ from datetime import datetime, timedelta
 from typing import Any, Protocol
 
 import injected_time
+from market_introduction_custody import DISCLOSURE_BASIS, DISCLOSURE_SCOPE, RetentionPolicy
+from market_introduction_custody import retention_disclosure as custody_retention_disclosure
 
-from .introduction_routes import LoadIntroduction
+from .introduction_routes import IntroductionRecord
 from .settlement_config import INDEFINITE_RETENTION, ContactSettlementConfig
 
 #: The loop name a storefront registers the sweep under, and the route name its
 #: lifecycle controls step and preview it by.
 INTRODUCTION_RETENTION_LOOP = "introduction_retention"
 INTRODUCTION_RETENTION_ROUTE = "introduction-retention"
-
-#: The disclosure states the window as current storefront policy, which the
-#: operator may change or act ahead of at any time, rather than a commitment.
-DISCLOSURE_BASIS = "current_policy"
-#: The disclosure governs the storefront's introduction record only: not copies
-#: either side's delivery sinks or tooling already hold, and not responses the
-#: storefront recorded to answer an exact retry identically.
-DISCLOSURE_SCOPE = "introduction_record"
 
 #: How many introductions one sweep cycle redacts at most. A backlog larger
 #: than this drains over successive cycles; the bound keeps one cycle, and the
@@ -55,6 +52,20 @@ class SelectExpiredIntroductions(Protocol):
 
 class DeleteIntroductionPayloads(Protocol):
     def __call__(self, obligation_ref: str, deleted_at: datetime) -> Awaitable[bool]: ...
+
+
+class LoadIntroductionRecord(Protocol):
+    def __call__(self, obligation_ref: str) -> Awaitable[IntroductionRecord | None]: ...
+
+
+def retention_policy(config: ContactSettlementConfig) -> RetentionPolicy:
+    """Introduction custody's retention policy for the configured window.
+
+    ``retention_seconds`` is seconds counted from the reveal, or
+    ``indefinite`` for no deletion.
+    """
+
+    return RetentionPolicy.from_window(config.retention_seconds)
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,19 +98,14 @@ class IntroductionRetentionPolicy:
 
 
 def retention_disclosure(policy: IntroductionRetentionPolicy) -> dict[str, Any]:
-    """The one machine-readable disclosure of the effective window.
+    """Introduction custody's disclosure of the effective window.
 
     The same object is served on the storefront's public readiness projection,
     before a buyer commits contact data, and in the reveal itself, so the two
-    cannot disagree. Enumerated ``basis`` and ``scope`` carry what the window
-    means without prose that could drift between storefronts.
+    cannot disagree.
     """
 
-    return {
-        "window_seconds": policy.window_seconds,
-        "basis": DISCLOSURE_BASIS,
-        "scope": DISCLOSURE_SCOPE,
-    }
+    return custody_retention_disclosure(RetentionPolicy(window_seconds=policy.window_seconds))
 
 
 class IntroductionRetentionService:
@@ -117,7 +123,7 @@ class IntroductionRetentionService:
         policy: IntroductionRetentionPolicy,
         select_expired: SelectExpiredIntroductions,
         delete_payloads: DeleteIntroductionPayloads,
-        load: LoadIntroduction,
+        load: LoadIntroductionRecord,
         clock: Callable[[], datetime] = injected_time.now_datetime,
         batch_limit: int = SWEEP_BATCH_LIMIT,
     ) -> None:
@@ -262,7 +268,9 @@ __all__ = [
     "DeleteIntroductionPayloads",
     "IntroductionRetentionPolicy",
     "IntroductionRetentionService",
+    "LoadIntroductionRecord",
     "SelectExpiredIntroductions",
     "retention_disclosure",
+    "retention_policy",
     "run_introduction_retention_sweep",
 ]

@@ -54,7 +54,7 @@ def _deleted_detail(error: AuthenticatedHTTPError) -> Mapping[str, Any] | None:
 
 @dataclass(frozen=True, slots=True)
 class IntroductionTransport:
-    """Sign and verify the introduction reveal lifecycle.
+    """Sign and verify the introduction lifecycle: its reveal, re-reading and end.
 
     The transport knows only accepted marketplace identifiers, the buyer's own
     contact payload, marketplace identities, and the storefront's public
@@ -104,6 +104,25 @@ class IntroductionTransport:
             timeout=self.request_timeout,
             resolve_response_principals=self.resolve_seller_principals,
         ))
+
+    def end(self, *, negotiation_id: str, obligation_ref: str) -> dict[str, Any]:
+        """End the introduction for both parties: the storefront deletes its contacts.
+
+        Answers the deleted outcome, ``code`` and ``payloads_deleted_at``,
+        whether this end or an earlier deletion removed them, so ending again
+        converges.
+        """
+        return _signed_json(
+            self.seller_url.rstrip("/") + f"/api/v1/introductions/{obligation_ref}/end",
+            {"negotiation_id": negotiation_id},
+            signer=self.signer,
+            principal=self.principal,
+            method="POST",
+            operation="introduction_end",
+            resource=obligation_ref,
+            timeout=self.request_timeout,
+            resolve_response_principals=self.resolve_seller_principals,
+        )
 
     @staticmethod
     def _reveal(

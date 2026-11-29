@@ -107,6 +107,7 @@ class IntroductionContext:
             settlement_plan=deal.settlement_plan,
             start=transport.start,
             read=transport.read,
+            end=transport.end,
             record=record,
             deliver=deliver_copy if sinks is not None else None,
         )

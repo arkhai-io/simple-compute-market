@@ -9,8 +9,11 @@ from typing import Any
 import pytest
 from market_contact_exchange import (
     INTRODUCTION_COMPLETION_UNAVAILABLE,
+    INTRODUCTION_END_OPERATION,
     AuthorizedIntroductionRequest,
     IntroductionAgreement,
+    IntroductionEnd,
+    IntroductionNotRevealedError,
     IntroductionPayloadsDeletedError,
     IntroductionRecord,
     IntroductionRouteCallbacks,
@@ -38,6 +41,7 @@ class Harness:
         self.records: dict[str, IntroductionRecord] = {}
         self.completions: list[str] = []
         self.claims: set[str] = set()
+        self.authorized: list[tuple[str, tuple[Identity, ...]]] = []
         #: What every authorization answers, once set, instead of a fresh request.
         self.replay: AuthorizedIntroductionRequest | None = None
         self.agreement = IntroductionAgreement(
@@ -64,6 +68,7 @@ class Harness:
         body: Mapping[str, Any] | None,
     ) -> AuthorizedIntroductionRequest:
         caller = request_context["principal"]
+        self.authorized.append((operation, allowed_principals))
         if caller not in allowed_principals:
             raise IntroductionRouteError(403, "caller is not an introduction party")
         if self.replay is not None:
@@ -95,8 +100,17 @@ class Harness:
         self.records[agreement.obligation_ref] = record
         return record
 
-    async def load(self, obligation_ref: str) -> IntroductionRecord | None:
-        return self.records.get(obligation_ref)
+    async def load(self, agreement: IntroductionAgreement) -> IntroductionRecord | None:
+        return self.records.get(agreement.obligation_ref)
+
+    async def end(self, agreement: IntroductionAgreement) -> str:
+        if agreement.obligation_ref not in self.records:
+            raise IntroductionNotRevealedError(agreement.obligation_ref)
+        if self.records[agreement.obligation_ref].payloads_deleted_at is None:
+            self.redact("2026-10-02T08:00:00Z")
+        deleted_at = self.records[agreement.obligation_ref].payloads_deleted_at
+        assert deleted_at is not None
+        return deleted_at
 
     async def complete(self, agreement: IntroductionAgreement) -> None:
         self.completions.append(agreement.obligation_ref)
@@ -134,11 +148,15 @@ class Harness:
                 load=self.load,
                 complete=self.complete,
                 claim_seller_dispatch=self.claim_seller_dispatch,
+                end=self.end,
             ),
             resolve_seller_contact=resolve,
             deliver=deliver,
             disclosure=disclosure,
         )
+
+
+_END = IntroductionEnd(negotiation_id="neg-1")
 
 
 def _start() -> IntroductionStart:
@@ -399,9 +417,9 @@ async def test_a_redaction_racing_a_start_answers_the_deleted_outcome() -> None:
     delivered: list[Any] = []
     original_load = harness.load
 
-    async def stale_load(obligation_ref: str) -> IntroductionRecord | None:
+    async def stale_load(agreement: IntroductionAgreement) -> IntroductionRecord | None:
         # The start reads the record, then the sweep redacts it before persist.
-        record = await original_load(obligation_ref)
+        record = await original_load(agreement)
         harness.redact()
         return record
 
@@ -479,20 +497,51 @@ def _failing_once(harness: Harness) -> None:
     harness.complete = complete  # type: ignore[method-assign]
 
 
-async def test_an_exact_replay_of_a_completed_start_delivers_nothing_more() -> None:
+def _exact_retry(recorded: tuple[int, Any] | None) -> AuthorizedIntroductionRequest:
+    """What a storefront's authentication reports for an exact retry of a request."""
+    return AuthorizedIntroductionRequest(
+        principal=BUYER, exact_retry=True, recorded_outcome=recorded
+    )
+
+
+async def test_an_exact_retry_of_a_completed_start_runs_again_and_dispatches_nothing() -> None:
     harness = Harness()
     delivered: list[str] = []
     service = harness.service(deliver=_recording(delivered))
     first = await service.start({"principal": BUYER}, _start())
     harness.completions.clear()
 
-    harness.replay = AuthorizedIntroductionRequest(
-        principal=BUYER, exact_retry=True, recorded_outcome=(200, first)
-    )
+    # The recorded outcome holds no contact; the retry answers the reveal read
+    # from the introduction record instead.
+    recorded = {key: value for key, value in first.items() if key != "counterparty_contact"}
+    harness.replay = _exact_retry((200, recorded))
     assert await service.start({"principal": BUYER}, _start()) == first
 
     assert delivered == [_OBLIGATION_REF]
-    assert harness.completions == []
+    # The retry resumed the start: completion ran again, idempotently.
+    assert harness.completions == [_OBLIGATION_REF]
+
+
+async def test_an_exact_retry_of_a_read_after_deletion_answers_the_deleted_outcome() -> None:
+    harness = Harness()
+    service = harness.service()
+    await service.start({"principal": BUYER}, _start())
+    revealed = await service.read({"principal": BUYER}, _OBLIGATION_REF)
+    harness.redact()
+
+    harness.replay = _exact_retry((200, revealed))
+    with pytest.raises(IntroductionRouteError) as caught:
+        await service.read({"principal": BUYER}, _OBLIGATION_REF)
+    assert caught.value.status_code == 410
+    assert caught.value.detail == _DELETED
+
+
+async def test_an_exact_retry_still_pending_runs_again() -> None:
+    harness = Harness()
+    service = harness.service()
+    harness.replay = _exact_retry(None)
+    projection = await service.start({"principal": BUYER}, _start())
+    assert projection["counterparty_contact"] == _SELLER_CONTACT
 
 
 async def test_a_new_start_completes_a_reveal_whose_first_completion_failed() -> None:
@@ -519,28 +568,30 @@ async def test_a_new_start_completes_a_reveal_whose_first_completion_failed() ->
     assert delivered == [_OBLIGATION_REF]
 
 
-async def test_an_exact_replay_of_a_failed_start_answers_its_503_and_completes_nothing() -> None:
+async def test_an_exact_retry_of_a_failed_start_completes_the_reveal_with_one_dispatch() -> None:
     harness = Harness()
     delivered: list[str] = []
     _failing_once(harness)
     service = harness.service(deliver=_recording(delivered))
     with pytest.raises(IntroductionRouteError) as failed:
         await service.start({"principal": BUYER}, _start())
-    harness.completions.clear()
-
-    harness.replay = AuthorizedIntroductionRequest(
-        principal=BUYER,
-        exact_retry=True,
-        recorded_outcome=(failed.value.status_code, failed.value.detail),
-    )
-    with pytest.raises(IntroductionRouteError) as replayed:
-        await service.start({"principal": BUYER}, _start())
-
-    assert replayed.value.status_code == 503
-    assert replayed.value.detail == INTRODUCTION_COMPLETION_UNAVAILABLE
-    assert harness.completions == []
-    assert harness.claims == set()
+    assert failed.value.status_code == 503
     assert delivered == []
+
+    harness.replay = _exact_retry((failed.value.status_code, failed.value.detail))
+    revealed = await service.start({"principal": BUYER}, _start())
+
+    assert revealed["revealed"] is True
+    assert revealed["counterparty_contact"] == _SELLER_CONTACT
+    assert harness.completions == [_OBLIGATION_REF]
+    assert harness.claims == {_OBLIGATION_REF}
+    assert delivered == [_OBLIGATION_REF]
+
+    # Neither another exact retry nor a new start dispatches again.
+    await service.start({"principal": BUYER}, _start())
+    harness.replay = None
+    await service.start({"principal": BUYER}, _start())
+    assert delivered == [_OBLIGATION_REF]
 
 
 async def test_of_two_concurrent_completing_starts_exactly_one_dispatches() -> None:
@@ -639,3 +690,99 @@ async def test_a_deletion_committing_before_the_claim_leaves_the_start_its_dispa
         )
     assert caught.value.status_code == 410
     assert len(delivered) == 1
+
+
+async def test_the_buyer_ends_an_introduction_for_both_parties() -> None:
+    harness = Harness()
+    service = harness.service()
+    await service.start({"principal": BUYER}, _start())
+
+    ended = await service.end({"principal": BUYER}, _OBLIGATION_REF, _END)
+
+    deleted = {"code": "introduction_payloads_deleted", "payloads_deleted_at": "2026-10-02T08:00:00Z"}
+    assert ended == deleted
+    assert harness.authorized[-1] == (INTRODUCTION_END_OPERATION, (BUYER, SELLER))
+    for party in (BUYER, SELLER):
+        with pytest.raises(IntroductionRouteError) as caught:
+            await service.read({"principal": party}, _OBLIGATION_REF)
+        assert caught.value.status_code == 410
+        assert caught.value.detail == deleted
+
+
+async def test_the_seller_may_end_and_a_repeated_end_converges() -> None:
+    harness = Harness()
+    service = harness.service()
+    await service.start({"principal": BUYER}, _start())
+    first = await service.end({"principal": SELLER}, _OBLIGATION_REF, _END)
+    again = await service.end({"principal": BUYER}, _OBLIGATION_REF, _END)
+    assert first == again
+    assert first["code"] == "introduction_payloads_deleted"
+
+
+async def test_ending_an_introduction_already_deleted_answers_when_it_was_deleted() -> None:
+    harness = Harness()
+    service = harness.service()
+    await service.start({"principal": BUYER}, _start())
+    harness.redact("2026-10-01T12:00:00Z")
+    assert await service.end({"principal": BUYER}, _OBLIGATION_REF, _END) == _DELETED
+
+
+async def test_ending_an_introduction_never_revealed_is_refused_and_persists_nothing() -> None:
+    harness = Harness()
+    service = harness.service()
+    with pytest.raises(IntroductionRouteError) as caught:
+        await service.end({"principal": BUYER}, _OBLIGATION_REF, _END)
+    assert caught.value.status_code == 409
+    assert caught.value.detail == {
+        "code": "introduction_not_revealed",
+        "message": "introduction has not been started",
+    }
+    assert harness.records == {}
+    # The read route answers an introduction never revealed at the same status.
+    with pytest.raises(IntroductionRouteError) as read:
+        await service.read({"principal": BUYER}, _OBLIGATION_REF)
+    assert read.value.status_code == caught.value.status_code
+    # Nothing prevents the later reveal.
+    revealed = await service.start({"principal": BUYER}, _start())
+    assert revealed["revealed"] is True
+
+
+async def test_a_non_party_cannot_end_an_introduction() -> None:
+    harness = Harness()
+    service = harness.service()
+    await service.start({"principal": BUYER}, _start())
+    with pytest.raises(IntroductionRouteError) as caught:
+        await service.end({"principal": OUTSIDER}, _OBLIGATION_REF, _END)
+    assert caught.value.status_code == 403
+    assert harness.records[_OBLIGATION_REF].payloads_deleted_at is None
+
+
+async def test_ending_an_unaccepted_deal_is_not_found() -> None:
+    harness = Harness(accepted=False)
+    with pytest.raises(IntroductionRouteError) as caught:
+        await harness.service().end({"principal": BUYER}, _OBLIGATION_REF, _END)
+    assert caught.value.status_code == 404
+
+
+async def test_the_end_names_its_deal_by_its_negotiation() -> None:
+    harness = Harness()
+    prepared: list[str | None] = []
+    original = harness.prepare
+
+    async def recording(negotiation_id: str | None, obligation_ref: str) -> IntroductionAgreement:
+        prepared.append(negotiation_id)
+        return await original(negotiation_id, obligation_ref)
+
+    harness.prepare = recording  # type: ignore[method-assign]
+    with pytest.raises(IntroductionRouteError):
+        await harness.service().end({"principal": BUYER}, _OBLIGATION_REF, _END)
+    # Found from the accepted negotiation, as a start finds it: an introduction
+    # never started has no settlement obligation to find it by.
+    assert prepared == ["neg-1"]
+
+
+def test_the_end_admits_only_its_negotiation() -> None:
+    with pytest.raises(ValueError):
+        IntroductionEnd.model_validate({"negotiation_id": ""})
+    with pytest.raises(ValueError):
+        IntroductionEnd.model_validate({"negotiation_id": "neg-1", "obligation_ref": "ab" * 32})

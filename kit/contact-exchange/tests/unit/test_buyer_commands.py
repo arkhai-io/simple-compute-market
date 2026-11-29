@@ -67,6 +67,7 @@ class Context:
         self.events: list[tuple[str, dict]] = []
         self.delivered: list[Any] = []
         self.started: list[dict] = []
+        self.ended: list[tuple[str, str]] = []
         self.recovered_with_delivery: list[bool] = []
 
     def recover(self, run_id: str, config: str | None, *, deliver: bool) -> RecoveredIntroductionRun:
@@ -83,6 +84,13 @@ class Context:
                 raise Deleted(obligation_ref)
             return {"obligation_ref": obligation_ref, "revealed": True}
 
+        def end(*, negotiation_id: str, obligation_ref: str):
+            self.ended.append((negotiation_id, obligation_ref))
+            return {
+                "code": "introduction_payloads_deleted",
+                "payloads_deleted_at": "2026-10-01T12:00:00Z",
+            }
+
         def deliver_copy(projection):
             if self.failing_sink:
                 # A domain's delivery reports failures itself and never raises.
@@ -95,6 +103,7 @@ class Context:
             settlement_plan=self.plan,
             start=start,
             read=read,
+            end=end,
             record=lambda name, **fields: self.events.append((name, fields)),
             deliver=deliver_copy if deliver else None,
         )
@@ -175,3 +184,41 @@ def test_a_run_that_is_not_an_introduction_is_refused() -> None:
     context.plan = {"obligations": [], "service_terms": {}}
     result = CliRunner().invoke(_app(context), ["contact", "introduction", "--run-id", "run-1"])
     assert result.exit_code != 0
+
+
+def test_introduction_end_ends_the_run_s_introduction_and_prints_the_deleted_outcome() -> None:
+    context = Context()
+    result = CliRunner().invoke(_app(context), ["contact", "introduction", "end", "--run-id", "run-1"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == {
+        "obligation_ref": context.ref,
+        "revealed": False,
+        "code": "introduction_payloads_deleted",
+        "payloads_deleted_at": "2026-10-01T12:00:00Z",
+    }
+    assert context.ended == [("neg-1", context.ref)]
+    assert context.events == [
+        (
+            "introduction_ended",
+            {"obligation_ref": context.ref, "payloads_deleted_at": "2026-10-01T12:00:00Z"},
+        )
+    ]
+    # Ending builds no sinks: nothing is delivered.
+    assert context.recovered_with_delivery == [False]
+    assert context.delivered == []
+
+
+def test_introduction_end_refuses_a_run_that_is_not_an_introduction() -> None:
+    context = Context()
+    context.plan = {"obligations": [], "service_terms": {}}
+    result = CliRunner().invoke(_app(context), ["contact", "introduction", "end", "--run-id", "run-1"])
+    assert result.exit_code != 0
+    assert context.ended == []
+
+
+def test_reading_an_introduction_names_its_run() -> None:
+    context = Context()
+    result = CliRunner().invoke(_app(context), ["contact", "introduction"])
+    assert result.exit_code != 0
+    assert "--run-id" in result.output
+    assert context.recovered_with_delivery == []

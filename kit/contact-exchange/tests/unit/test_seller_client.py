@@ -9,14 +9,19 @@ import pytest
 from pydantic import ValidationError
 
 from market_contact_exchange import (
+    INTRODUCTION_END_OPERATION,
+    INTRODUCTION_END_ROUTE,
     INTRODUCTION_READ_OPERATION,
     INTRODUCTION_ROUTE,
+    IntroductionDeletedOutcome,
+    IntroductionEnd,
     IntroductionReveal,
     IntroductionSellerClient,
     SyncIntroductionSellerClient,
 )
 from market_contact_exchange.introduction_routes import (
     IntroductionRecord,
+    introduction_payloads_deleted_detail,
     introduction_projection,
 )
 
@@ -92,10 +97,55 @@ def test_both_variants_send_the_same_request() -> None:
     assert sync_recording.calls == async_recording.calls
 
 
-def test_the_variants_share_one_signature() -> None:
-    assert inspect.signature(
-        IntroductionSellerClient.read_introduction
-    ) == inspect.signature(SyncIntroductionSellerClient.read_introduction)
+@pytest.mark.parametrize("method", ["read_introduction", "end_introduction"])
+def test_the_variants_share_one_signature(method: str) -> None:
+    assert inspect.signature(getattr(IntroductionSellerClient, method)) == inspect.signature(
+        getattr(SyncIntroductionSellerClient, method)
+    )
+
+
+_DELETED = introduction_payloads_deleted_detail("2026-10-01T12:00:00Z")
+
+
+def test_the_end_is_the_request_the_storefront_binds() -> None:
+    recording = _Recording(_DELETED)
+    outcome = SyncIntroductionSellerClient(recording).end_introduction(
+        _REF, negotiation_id="neg-1", request_id="end-1"
+    )
+    assert outcome == IntroductionDeletedOutcome.model_validate(_DELETED)
+    assert recording.calls == [
+        (
+            "POST",
+            f"/api/v1/introductions/{_REF}/end",
+            {
+                "role": "seller",
+                "operation": "introduction_end",
+                "resource": _REF,
+                "body": {"negotiation_id": "neg-1"},
+                "request_id": "end-1",
+            },
+        )
+    ]
+    assert INTRODUCTION_END_ROUTE.format(obligation_ref=_REF) == recording.calls[0][1]
+    assert INTRODUCTION_END_OPERATION == recording.calls[0][2]["operation"]
+    # The body is the one the route service's wire model admits.
+    IntroductionEnd.model_validate(recording.calls[0][2]["body"])
+
+
+def test_both_variants_send_the_same_end() -> None:
+    sync_recording, async_recording = _Recording(_DELETED), _AsyncRecording(_DELETED)
+    SyncIntroductionSellerClient(sync_recording).end_introduction(_REF, negotiation_id="neg-1")
+    asyncio.run(
+        IntroductionSellerClient(async_recording).end_introduction(_REF, negotiation_id="neg-1")
+    )
+    assert sync_recording.calls == async_recording.calls
+
+
+def test_an_end_answering_anything_but_the_deleted_outcome_is_refused() -> None:
+    with pytest.raises(ValidationError):
+        SyncIntroductionSellerClient(
+            _Recording(introduction_projection(_record(), for_role="seller"))
+        ).end_introduction(_REF, negotiation_id="neg-1")
 
 
 def test_an_unexpected_answer_is_refused() -> None:

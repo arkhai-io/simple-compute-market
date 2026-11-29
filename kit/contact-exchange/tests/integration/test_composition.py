@@ -11,91 +11,26 @@ from typing import Any
 import pytest
 from market_contact_exchange.migrations import BASELINE
 from market_contact_exchange import (
-    AuthorizedIntroductionRequest,
     ContactExchangeComposition,
     ContactSettlementConfig,
     IntroductionAgreement,
+    IntroductionEnd,
     IntroductionPayloadsDeletedError,
     IntroductionRouteError,
-    IntroductionStart,
     SQLiteIntroductionStore,
     claim_seller_dispatch,
-    contact_accepted_obligation_builder,
 )
-from market_core.schemas import SettlementPlan, derive_settlement_option_id
-from market_identity import Identity, IdentityScheme
-from market_settlement_runtime import derive_obligation_ref
 
-BUYER = Identity(scheme=IdentityScheme.EIP191, identifier="0x" + "11" * 20)
-SELLER = Identity(scheme=IdentityScheme.EIP191, identifier="0x" + "22" * 20)
-NEGOTIATION = "neg-1"
-
-
-def _config(**overrides: Any) -> ContactSettlementConfig:
-    section: dict[str, Any] = {
-        "enabled": True,
-        "origins": {
-            "dc-west": {"contact_payload": {"email": "ops@west.example"}},
-            "dc-east": {"contact_payload": {"email": "sales@east.example"}},
-        },
-        "profiles": {"default": {"channel": "email", "terms": "Quoted per engagement."}},
-    }
-    section.update(overrides)
-    return ContactSettlementConfig.model_validate(section)
-
-
-def _plan() -> tuple[dict[str, Any], str]:
-    params = {
-        "profile": "default",
-        "channel": "email",
-        "terms": "Quoted per engagement.",
-        "claimant_principal": SELLER.model_dump(mode="json"),
-    }
-    option = {
-        "option_id": derive_settlement_option_id(
-            settlement={"schema": "contact-exchange.v1", **(params or {})}
-        ),
-        "settlement": {"schema": "contact-exchange.v1", **(params or {})},
-    }
-    artifacts = contact_accepted_obligation_builder(
-        _config(),
-        option,
-        {
-            "buyer_principal": BUYER,
-            "seller_principal": SELLER,
-            "expiration_unix": 4_000_000_000,
-        },
-    )
-    obligation = artifacts.obligation
-    plan = {
-        "obligations": [obligation],
-        "service_terms": dict(artifacts.service_terms),
-    }
-    validated = SettlementPlan.model_validate(plan)
-    ref = derive_obligation_ref(
-        NEGOTIATION, 0, validated.obligations[0].model_dump(mode="json")
-    )
-    return validated.model_dump(mode="json"), ref
-
-
-class Runtime:
-    def __init__(self) -> None:
-        self.calls: list[str] = []
-
-    async def register_plan(self, *, agreement_ref: str, obligations: list[Any]) -> None:
-        self.calls.append("register")
-
-    async def materialize(self, **_: Any) -> None:
-        self.calls.append("materialize")
-
-    async def bind_fulfillment(self, *_: Any, **__: Any) -> None:
-        self.calls.append("bind")
-
-    async def check(self, **_: Any) -> None:
-        self.calls.append("check")
-
-    async def collect(self, **_: Any) -> None:
-        self.calls.append("collect")
+from .accepted_deal import (
+    BUYER,
+    NEGOTIATION,
+    SELLER,
+    Runtime,
+    accepted_plan,
+    authorize,
+    contact_config,
+    start_request,
+)
 
 
 @pytest.fixture
@@ -123,9 +58,9 @@ def _composition(
     known_origins: tuple[str, ...] = ("dc-west", "dc-east"),
     delivered: list[tuple[Mapping[str, Any], IntroductionAgreement]] | None = None,
 ) -> tuple[ContactExchangeComposition, Runtime, str]:
-    plan, ref = _plan()
+    plan, ref = accepted_plan()
     runtime = Runtime()
-    section = config or _config()
+    section = config or contact_config()
 
     async def load_thread(*, negotiation_id: str) -> Mapping[str, Any] | None:
         if negotiation_id != NEGOTIATION:
@@ -155,24 +90,6 @@ def _composition(
     return composition, runtime, ref
 
 
-async def _authorize(
-    request_context: Any,
-    operation: str,
-    resource_id: str,
-    allowed: tuple[Identity, ...],
-    body: Mapping[str, Any] | None,
-) -> AuthorizedIntroductionRequest:
-    return AuthorizedIntroductionRequest(principal=request_context)
-
-
-def _start(ref: str) -> IntroductionStart:
-    return IntroductionStart(
-        negotiation_id=NEGOTIATION,
-        obligation_ref=ref,
-        contact_payload={"email": "buyer@example.com"},
-    )
-
-
 @pytest.mark.parametrize(
     ("origin", "expected"),
     [("dc-west", "ops@west.example"), ("dc-east", "sales@east.example")],
@@ -181,7 +98,7 @@ async def test_a_reveal_carries_the_contact_of_its_own_origin(
     store, origin: str, expected: str
 ) -> None:
     composition, runtime, ref = _composition(store, origin=origin)
-    projection = await composition.reveal_service(_authorize).start(BUYER, _start(ref))
+    projection = await composition.reveal_service(authorize).start(BUYER, start_request(ref))
     stored = await store.load(ref)
     assert stored is not None
     assert stored.seller_contact == {"email": expected}
@@ -192,9 +109,9 @@ async def test_a_reveal_carries_the_contact_of_its_own_origin(
 async def test_an_origin_without_a_contact_refuses_before_persisting(store) -> None:
     delivered: list[Any] = []
     composition, runtime, ref = _composition(store, origin="dc-north", delivered=delivered)
-    service = composition.reveal_service(_authorize)
+    service = composition.reveal_service(authorize)
     with pytest.raises(IntroductionRouteError) as caught:
-        await service.start(BUYER, _start(ref))
+        await service.start(BUYER, start_request(ref))
     assert caught.value.status_code == 503
     assert await store.load(ref) is None
     assert runtime.calls == []
@@ -203,9 +120,9 @@ async def test_an_origin_without_a_contact_refuses_before_persisting(store) -> N
 
 async def test_a_mismatched_obligation_ref_is_refused_without_a_payload(store) -> None:
     composition, _, ref = _composition(store)
-    service = composition.reveal_service(_authorize)
+    service = composition.reveal_service(authorize)
     with pytest.raises(IntroductionRouteError) as caught:
-        await service.start(BUYER, _start("0" * 64))
+        await service.start(BUYER, start_request("0" * 64))
     assert caught.value.status_code == 404
     assert "does not match" in str(caught.value.detail)
     assert await store.load(ref) is None
@@ -214,14 +131,14 @@ async def test_a_mismatched_obligation_ref_is_refused_without_a_payload(store) -
 async def test_an_unaccepted_deal_is_not_found(store) -> None:
     composition, _, ref = _composition(store, terminal_state="failure")
     with pytest.raises(IntroductionRouteError) as caught:
-        await composition.reveal_service(_authorize).start(BUYER, _start(ref))
+        await composition.reveal_service(authorize).start(BUYER, start_request(ref))
     assert caught.value.status_code == 404
 
 
 async def test_the_seller_dispatch_sees_the_agreement_origin(store) -> None:
     delivered: list[tuple[Mapping[str, Any], IntroductionAgreement]] = []
     composition, _, ref = _composition(store, origin="dc-east", delivered=delivered)
-    await composition.reveal_service(_authorize).start(BUYER, _start(ref))
+    await composition.reveal_service(authorize).start(BUYER, start_request(ref))
     ((projection, agreement),) = delivered
     assert agreement.origin == "dc-east"
     assert projection["counterparty_contact"] == {"email": "buyer@example.com"}
@@ -229,7 +146,7 @@ async def test_the_seller_dispatch_sees_the_agreement_origin(store) -> None:
 
 async def test_redelivery_reads_the_durable_reveal_and_stops_after_deletion(store) -> None:
     composition, _, ref = _composition(store)
-    await composition.reveal_service(_authorize).start(BUYER, _start(ref))
+    await composition.reveal_service(authorize).start(BUYER, start_request(ref))
     record, agreement = await composition.load_revealed(ref)
     assert record.buyer_contact == {"email": "buyer@example.com"}
     assert agreement.origin == "dc-west"
@@ -264,7 +181,7 @@ async def test_the_single_form_refuses_any_origin_but_its_own(store, origin) -> 
         delivered=delivered,
     )
     with pytest.raises(IntroductionRouteError) as caught:
-        await composition.reveal_service(_authorize).start(BUYER, _start(ref))
+        await composition.reveal_service(authorize).start(BUYER, start_request(ref))
     assert caught.value.status_code == 503
     assert caught.value.detail["code"] == "seller_contact_unavailable"
     assert await store.load(ref) is None
@@ -276,7 +193,7 @@ async def test_the_single_form_reveals_for_its_own_origin(store) -> None:
     composition, _, ref = _composition(
         store, origin="new-site", config=_single(), known_origins=("new-site",)
     )
-    projection = await composition.reveal_service(_authorize).start(BUYER, _start(ref))
+    projection = await composition.reveal_service(authorize).start(BUYER, start_request(ref))
     assert projection["counterparty_contact"] == {"email": "one@x.example"}
 
 
@@ -300,13 +217,13 @@ def test_disabled_contact_exchange_offers_nothing(store) -> None:
         settlement_runtime=Runtime(),
         known_origins=(),
     )
-    assert composition.reveal_service(_authorize) is None
+    assert composition.reveal_service(authorize) is None
     assert composition.retention() is None
     assert composition.disclosures() == {}
 
 
 def test_disclosures_state_the_retention_window(store) -> None:
-    composition, _, _ = _composition(store, config=_config(retention_seconds=3600))
+    composition, _, _ = _composition(store, config=contact_config(retention_seconds=3600))
     assert composition.disclosures()["introduction_retention"]["window_seconds"] == 3600
 
 
@@ -352,7 +269,7 @@ async def test_concurrent_store_claims_have_one_winner(store) -> None:
 
 async def test_a_claimed_introduction_keeps_the_redaction_only_rule(store, db_path) -> None:
     composition, _, ref = _composition(store)
-    await composition.reveal_service(_authorize).start(BUYER, _start(ref))
+    await composition.reveal_service(authorize).start(BUYER, start_request(ref))
     conn = sqlite3.connect(db_path)
     try:
         assert conn.execute(
@@ -389,14 +306,48 @@ async def test_a_reveal_whose_first_completion_failed_dispatches_once_on_the_nex
         await collect(**kwargs)
 
     runtime.collect = collect_failing_once  # type: ignore[method-assign]
-    service = composition.reveal_service(_authorize)
+    service = composition.reveal_service(authorize)
 
     with pytest.raises(IntroductionRouteError) as caught:
-        await service.start(BUYER, _start(ref))
+        await service.start(BUYER, start_request(ref))
     assert caught.value.status_code == 503
     assert await store.load(ref) is not None
     assert delivered == []
 
-    await service.start(BUYER, _start(ref))
-    await service.start(BUYER, _start(ref))
+    await service.start(BUYER, start_request(ref))
+    await service.start(BUYER, start_request(ref))
     assert len(delivered) == 1
+
+
+async def test_an_end_redacts_the_table_s_introduction_and_converges(store) -> None:
+    composition, _, ref = _composition(store)
+    service = composition.reveal_service(authorize)
+    assert service is not None
+    end = IntroductionEnd(negotiation_id=NEGOTIATION)
+    with pytest.raises(IntroductionRouteError) as never:
+        await service.end(BUYER, ref, end)
+    assert never.value.status_code == 409
+    assert never.value.detail["code"] == "introduction_not_revealed"
+    assert await store.load(ref) is None
+
+    await service.start(BUYER, start_request(ref))
+    ended = await service.end(BUYER, ref, end)
+    assert ended["code"] == "introduction_payloads_deleted"
+    assert await service.end(SELLER, ref, end) == ended
+    record = await store.load(ref)
+    assert record is not None and record.payloads_deleted_at == ended["payloads_deleted_at"]
+
+
+async def test_the_operator_s_deletion_of_the_table_s_introduction_converges(store) -> None:
+    composition, _, ref = _composition(store)
+    service = composition.reveal_service(authorize)
+    assert service is not None
+    assert await composition.delete_introduction(ref) == {
+        "obligation_ref": ref,
+        "redacted": False,
+        "payloads_deleted_at": None,
+    }
+    await service.start(BUYER, start_request(ref))
+    first = await composition.delete_introduction(ref)
+    assert first is not None and first["redacted"] is True
+    assert await composition.delete_introduction(ref) == {**first, "redacted": False}

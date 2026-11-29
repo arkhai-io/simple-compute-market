@@ -1,7 +1,7 @@
 """The buyer's introduction commands, owned by the mechanism.
 
-Starting an introduction from an accepted run, re-reading it, and re-delivering
-it are the same in every domain, so they live here once and every domain buyer
+Starting an introduction from an accepted run, re-reading it, re-delivering it,
+and ending it are the same in every domain, so they live here once and every domain buyer
 mounts them, as a mechanism's buyer commands are mounted under
 ``settlement <mechanism>``. What differs by domain -- how a recorded run is
 reloaded under that domain's configuration and registry trust, the transport,
@@ -37,6 +37,12 @@ class ReadIntroduction(Protocol):
     def __call__(self, *, obligation_ref: str) -> Mapping[str, Any]: ...
 
 
+class EndIntroduction(Protocol):
+    """End the introduction for both parties; answers the deleted outcome."""
+
+    def __call__(self, *, negotiation_id: str, obligation_ref: str) -> Mapping[str, Any]: ...
+
+
 @dataclass(frozen=True)
 class RecoveredIntroductionRun:
     """One accepted run, reloaded by the domain buyer for an introduction command.
@@ -50,6 +56,7 @@ class RecoveredIntroductionRun:
     settlement_plan: Mapping[str, Any] | None
     start: StartIntroduction
     read: ReadIntroduction
+    end: EndIntroduction
     record: Callable[..., None]
     deliver: Callable[[Mapping[str, Any]], None] | None = None
 
@@ -124,7 +131,8 @@ def _report_deleted(run: RecoveredIntroductionRun, deleted: Any) -> None:
 def create_contact_command_group(
     context_factory: Callable[[], IntroductionCommandContext],
 ) -> typer.Typer:
-    """Build ``introduce`` and ``introduction`` over a domain buyer's context."""
+    """Build ``introduce``, and ``introduction`` with ``introduction end``, over a
+    domain buyer's context."""
 
     group = typer.Typer(
         no_args_is_help=True,
@@ -163,9 +171,15 @@ def create_contact_command_group(
         if run.deliver is not None:
             run.deliver(projection)
 
-    @group.command("introduction")
+    introduction = typer.Typer(
+        invoke_without_command=True,
+        help="Re-read the revealed introduction, or end it.",
+    )
+
+    @introduction.callback()
     def read_introduction(
-        run_id: str = typer.Option(...),
+        ctx: typer.Context,
+        run_id: str | None = typer.Option(None, "--run-id"),
         deliver: bool = typer.Option(
             False,
             "--deliver",
@@ -175,6 +189,10 @@ def create_contact_command_group(
     ) -> None:
         """Re-read the revealed introduction; the reveal is durable."""
 
+        if ctx.invoked_subcommand is not None:
+            return
+        if run_id is None:
+            raise typer.BadParameter("a run is required", param_hint="--run-id")
         context = context_factory()
         run = context.recover(run_id, config, deliver=deliver)
         obligation_ref = introduction_obligation_ref(run)
@@ -187,10 +205,34 @@ def create_contact_command_group(
         if run.deliver is not None:
             run.deliver(projection)
 
+    @introduction.command("end")
+    def end_introduction(
+        run_id: str = typer.Option(...),
+        config: str | None = typer.Option(None, "--config"),
+    ) -> None:
+        """End the introduction: the storefront deletes both parties' contacts.
+
+        Ending it again converges. Copies either side already delivered are
+        untouched.
+        """
+
+        context = context_factory()
+        run = context.recover(run_id, config, deliver=False)
+        obligation_ref = introduction_obligation_ref(run)
+        outcome = run.end(negotiation_id=run.negotiation_id, obligation_ref=obligation_ref)
+        run.record(
+            "introduction_ended",
+            obligation_ref=obligation_ref,
+            payloads_deleted_at=outcome.get("payloads_deleted_at"),
+        )
+        _echo({"obligation_ref": obligation_ref, "revealed": False, **dict(outcome)})
+
+    group.add_typer(introduction, name="introduction")
     return group
 
 
 __all__ = [
+    "EndIntroduction",
     "IntroductionCommandContext",
     "ReadIntroduction",
     "RecoveredIntroductionRun",

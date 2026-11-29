@@ -200,7 +200,12 @@ def test_introduction_commands_are_registered() -> None:
         group for group in settlement_app.registered_groups if group.name == "contact"
     ]
     commands = {command.name for command in contact.typer_instance.registered_commands}
-    assert commands == {"introduce", "introduction"}
+    assert commands == {"introduce"}
+    (introduction,) = contact.typer_instance.registered_groups
+    assert introduction.name == "introduction"
+    assert {command.name for command in introduction.typer_instance.registered_commands} == {
+        "end"
+    }
 
 
 def test_settlement_commands_sit_under_the_bare_metal_command() -> None:
@@ -247,7 +252,11 @@ def test_the_context_builds_sinks_before_recovering_the_deal(monkeypatch) -> Non
 
     monkeypatch.setattr(cli, "load_buyer_delivery_sinks", sinks)
     monkeypatch.setattr(cli, "_recovered_deal", recovered)
-    monkeypatch.setattr(cli, "IntroductionTransport", lambda **kwargs: SimpleNamespace(start=None, read=None))
+    monkeypatch.setattr(
+        cli,
+        "IntroductionTransport",
+        lambda **kwargs: SimpleNamespace(start=None, read=None, end=None),
+    )
 
     run = cli._IntroductionContext().recover("run-1", None, deliver=True)
     assert order == ["sinks", "deal"]

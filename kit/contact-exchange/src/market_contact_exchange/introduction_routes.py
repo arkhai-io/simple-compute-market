@@ -5,6 +5,15 @@ negotiation and obligation ref, authorization delegated to the domain through
 callbacks — with inverted durability: the contact payloads persist and the
 read is idempotent. An introduction that could be lost to a missed poll would
 not be an introduction.
+
+Every exact retry of start, read and end runs the operation again under current
+authorization rather than answering an outcome recorded for the first attempt:
+each answer is re-derived from the introduction record, which only a one-way
+redaction changes, so running again cannot differ from a recorded answer except
+where it must — after a redaction it answers the deleted outcome instead of a
+contact, and a start whose completion failed completes. See
+openspec/specs/contact-exchange-settlement/spec.md, "Introduction routes record
+no contact for exact retry".
 """
 
 from __future__ import annotations
@@ -14,10 +23,11 @@ from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
 from market_identity import Identity
+from market_introduction_custody import validate_contact_payload
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .seller_client import INTRODUCTION_READ_OPERATION
-from .settlement_config import MECHANISM, validate_contact_payload
+from .seller_client import INTRODUCTION_END_OPERATION, INTRODUCTION_READ_OPERATION
+from .settlement_config import MECHANISM
 
 
 class IntroductionStart(BaseModel):
@@ -39,6 +49,20 @@ class IntroductionStart(BaseModel):
         return validate_contact_payload(value)
 
 
+class IntroductionEnd(BaseModel):
+    """The complete caller-controlled input admitted by the end route, beside its path.
+
+    The deal is named by its negotiation, as a start names it, because an
+    introduction never started has no settlement obligation to find it by: the
+    end must still find the deal to authorize its parties and refuse the end as
+    not revealed.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    negotiation_id: str = Field(min_length=1)
+
+
 @dataclass(frozen=True, slots=True)
 class IntroductionAgreement:
     """Server-authoritative accepted introduction loaded by a domain callback.
@@ -58,7 +82,11 @@ class IntroductionAgreement:
 
 @dataclass(frozen=True, slots=True)
 class AuthorizedIntroductionRequest:
-    """Authentication result returned by the owning storefront boundary."""
+    """Authentication result returned by the owning storefront boundary.
+
+    ``exact_retry`` and ``recorded_outcome`` report what the boundary found;
+    the route service reads neither, since it runs every exact retry again.
+    """
 
     principal: Identity
     exact_retry: bool = False
@@ -89,6 +117,11 @@ INTRODUCTION_PAYLOADS_DELETED = "introduction_payloads_deleted"
 #: no seller contact under the running configuration.
 SELLER_CONTACT_UNAVAILABLE = "seller_contact_unavailable"
 
+#: The stable code of an end refused because the introduction was never
+#: revealed: before a reveal there is no contact access to end, and writing a
+#: tombstone would let either party prevent the reveal.
+INTRODUCTION_NOT_REVEALED = "introduction_not_revealed"
+
 
 class IntroductionPayloadsDeletedError(ValueError):
     """The introduction's contact payloads have been deleted.
@@ -101,6 +134,14 @@ class IntroductionPayloadsDeletedError(ValueError):
     def __init__(self, payloads_deleted_at: str) -> None:
         super().__init__("introduction contact payloads have been deleted")
         self.payloads_deleted_at = payloads_deleted_at
+
+
+class IntroductionNotRevealedError(ValueError):
+    """The introduction was never revealed, so there is no contact access to end."""
+
+    def __init__(self, obligation_ref: str) -> None:
+        super().__init__("introduction has not been started")
+        self.obligation_ref = obligation_ref
 
 
 def introduction_payloads_deleted_detail(payloads_deleted_at: str) -> dict[str, str]:
@@ -141,7 +182,22 @@ class PersistIntroduction(Protocol):
 
 
 class LoadIntroduction(Protocol):
-    def __call__(self, obligation_ref: str) -> Awaitable[IntroductionRecord | None]: ...
+    """Load the agreement's introduction, or ``None`` if it was never revealed."""
+
+    def __call__(
+        self, agreement: IntroductionAgreement
+    ) -> Awaitable[IntroductionRecord | None]: ...
+
+
+class RedactIntroduction(Protocol):
+    """End the agreement's introduction by redacting it through the one deletion operation.
+
+    Returns when its payloads were deleted, by this call or an earlier one, and
+    raises :class:`IntroductionNotRevealedError`, writing nothing, for an
+    introduction never revealed.
+    """
+
+    def __call__(self, agreement: IntroductionAgreement) -> Awaitable[str]: ...
 
 
 class CompleteIntroduction(Protocol):
@@ -194,11 +250,12 @@ class IntroductionRouteCallbacks:
     load: LoadIntroduction
     complete: CompleteIntroduction
     claim_seller_dispatch: ClaimSellerDispatch
+    end: RedactIntroduction
 
 
 #: What a start answers, as HTTP 503, when completing its reveal or claiming
-#: its seller-side delivery fails. Both are retried by a new start, which
-#: completes idempotently and claims; an exact replay answers this again.
+#: its seller-side delivery fails. Both are retried by starting again, a new
+#: start or an exact retry of this one, which completes idempotently and claims.
 INTRODUCTION_COMPLETION_UNAVAILABLE = (
     "introduction completion is temporarily unavailable; "
     "starting the introduction again completes it"
@@ -246,8 +303,29 @@ def introduction_projection(
     return projection
 
 
+def strip_recorded_reveal(body: Any) -> Any:
+    """``body`` without the counterparty's contact when it is a recorded reveal.
+
+    A recorded reveal is the shape :func:`introduction_projection` writes: a JSON
+    object whose ``mechanism`` is this mechanism's and whose ``revealed`` is
+    true. Only its ``counterparty_contact`` is removed; every other body, the
+    deleted outcome and other mechanisms' answers among them, is returned
+    unchanged. A storefront's migration applies it to the outcomes its
+    authenticated requests recorded, so no recorded outcome keeps a contact.
+    """
+
+    if (
+        isinstance(body, dict)
+        and body.get("mechanism") == MECHANISM
+        and body.get("revealed") is True
+        and "counterparty_contact" in body
+    ):
+        return {key: value for key, value in body.items() if key != "counterparty_contact"}
+    return body
+
+
 class IntroductionRouteService:
-    """Run the signed start/read reveal family over an injected domain contract.
+    """Run the signed start, read and end family over an injected domain contract.
 
     The seller's contact payload binds from configuration at the first
     introduction operation, resolved from the agreement's origin; acceptance
@@ -281,19 +359,6 @@ class IntroductionRouteService:
             raise
         except ValueError as exc:
             raise IntroductionRouteError(404, str(exc)) from exc
-
-    @staticmethod
-    def _replay(auth: AuthorizedIntroductionRequest) -> Mapping[str, Any] | None:
-        if not auth.exact_retry:
-            return None
-        if auth.recorded_outcome is None:
-            raise IntroductionRouteError(409, "request retry is pending")
-        status_code, payload = auth.recorded_outcome
-        if status_code >= 400:
-            raise IntroductionRouteError(status_code, payload)
-        if not isinstance(payload, Mapping):
-            raise IntroductionRouteError(500, "recorded response is malformed")
-        return payload
 
     def _projection(
         self,
@@ -342,12 +407,9 @@ class IntroductionRouteService:
             (agreement.buyer_principal,),
             start.model_dump(mode="json"),
         )
-        replay = self._replay(auth)
-        if replay is not None:
-            return replay
         # A redacted record must stop the start before anything is persisted
         # or delivered.
-        existing = await self._callbacks.load(agreement.obligation_ref)
+        existing = await self._callbacks.load(agreement)
         if existing is not None and existing.payloads_deleted_at is not None:
             # Completion still runs: it is idempotent, and it is how a deal
             # whose earlier completion failed converges after deletion.
@@ -446,10 +508,7 @@ class IntroductionRouteService:
             (agreement.buyer_principal, agreement.seller_principal),
             None,
         )
-        replay = self._replay(auth)
-        if replay is not None:
-            return replay
-        record = await self._callbacks.load(agreement.obligation_ref)
+        record = await self._callbacks.load(agreement)
         if record is None:
             raise IntroductionRouteError(409, "introduction has not been started")
         if record.payloads_deleted_at is not None:
@@ -460,9 +519,41 @@ class IntroductionRouteService:
             buyer_principal=agreement.buyer_principal,
         )
 
+    async def end(
+        self,
+        request_context: Any,
+        obligation_ref: str,
+        end: IntroductionEnd,
+    ) -> Mapping[str, Any]:
+        """End an introduction's contact access for both parties.
+
+        Either party may end it. Answers the deleted outcome, by this end or an
+        earlier deletion, so a repeat converges. An introduction never revealed
+        is refused as not revealed and nothing is written, so a later start
+        still reveals it.
+        """
+
+        agreement = await self._prepare(end.negotiation_id, obligation_ref)
+        await self._callbacks.authorize(
+            request_context,
+            INTRODUCTION_END_OPERATION,
+            agreement.obligation_ref,
+            (agreement.buyer_principal, agreement.seller_principal),
+            end.model_dump(mode="json"),
+        )
+        try:
+            payloads_deleted_at = await self._callbacks.end(agreement)
+        except IntroductionNotRevealedError as exc:
+            raise IntroductionRouteError(
+                409,
+                {"code": INTRODUCTION_NOT_REVEALED, "message": str(exc)},
+            ) from exc
+        return introduction_payloads_deleted_detail(payloads_deleted_at)
+
 
 __all__ = [
     "INTRODUCTION_COMPLETION_UNAVAILABLE",
+    "INTRODUCTION_NOT_REVEALED",
     "INTRODUCTION_PAYLOADS_DELETED",
     "SELLER_CONTACT_UNAVAILABLE",
     "AuthorizedIntroductionRequest",
@@ -470,6 +561,8 @@ __all__ = [
     "DeliverIntroduction",
     "IntroductionAgreement",
     "IntroductionDisclosure",
+    "IntroductionEnd",
+    "IntroductionNotRevealedError",
     "IntroductionPayloadsDeletedError",
     "IntroductionRecord",
     "IntroductionRouteCallbacks",
@@ -477,7 +570,9 @@ __all__ = [
     "IntroductionRouteService",
     "IntroductionStart",
     "LoadIntroduction",
+    "RedactIntroduction",
     "ResolveSellerContact",
     "introduction_payloads_deleted_detail",
     "introduction_projection",
+    "strip_recorded_reveal",
 ]

@@ -85,4 +85,30 @@ class SQLiteIntroductionStore:
         )
 
 
-__all__ = ["SQLiteIntroductionStore"]
+class SQLiteSellerDispatchClaims:
+    """Asynchronous claims of seller-side delivery, in one SQLite database.
+
+    The claim table is this kit's, beside introductions however they are held,
+    so the claim is taken on the storefront's own SQLite connection: one
+    connection per claim, on a worker thread, committed before it answers.
+    """
+
+    def __init__(self, db_path: str | Path) -> None:
+        self._db_path = str(db_path)
+
+    def _claim(self, obligation_ref: str) -> bool:
+        conn = sqlite3.connect(self._db_path)
+        try:
+            claimed = claim_seller_dispatch(conn, obligation_ref)
+            conn.commit()
+            return claimed
+        finally:
+            conn.close()
+
+    async def claim(self, obligation_ref: str) -> bool:
+        """Claim one introduction's seller-side delivery; ``True`` for the one winner."""
+
+        return await asyncio.to_thread(self._claim, obligation_ref)
+
+
+__all__ = ["SQLiteIntroductionStore", "SQLiteSellerDispatchClaims"]

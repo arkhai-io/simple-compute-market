@@ -12,8 +12,11 @@ from market_contact_exchange import (
     IntroductionRetentionPolicy,
     IntroductionRetentionService,
     retention_disclosure,
+    retention_policy,
     run_introduction_retention_sweep,
 )
+from market_introduction_custody import RetentionPolicy
+from market_introduction_custody import retention_disclosure as custody_retention_disclosure
 
 _NOW = datetime(2026, 10, 1, 12, 0, 0, tzinfo=timezone.utc)
 _WINDOW = 3600
@@ -86,6 +89,22 @@ def test_the_policy_reads_the_configured_window() -> None:
     )
     assert indefinite.window_seconds is None
     assert indefinite.cutoff(_NOW) is None
+
+
+def test_the_retention_keys_are_custody_s_policy() -> None:
+    assert retention_policy(ContactSettlementConfig(retention_seconds=90)) == RetentionPolicy(
+        window_seconds=90
+    )
+    assert retention_policy(
+        ContactSettlementConfig(retention_seconds="indefinite")
+    ) == RetentionPolicy(window_seconds=None)
+
+
+@pytest.mark.parametrize("window", [2592000, None])
+def test_the_disclosure_is_custody_s_value(window: int | None) -> None:
+    assert retention_disclosure(
+        IntroductionRetentionPolicy(window_seconds=window, sweep_interval_seconds=60)
+    ) == custody_retention_disclosure(RetentionPolicy(window_seconds=window))
 
 
 def test_the_disclosure_states_current_policy_scoped_to_the_record() -> None:

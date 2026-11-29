@@ -68,6 +68,30 @@ def test_read_is_a_signed_idempotent_get(monkeypatch) -> None:
     assert calls[0]["url"].endswith("/api/v1/introductions/" + "a" * 64)
 
 
+def test_end_is_a_signed_post_naming_the_deal_and_answering_the_deleted_outcome(
+    monkeypatch,
+) -> None:
+    calls: list[dict[str, Any]] = []
+    outcome = {
+        "code": "introduction_payloads_deleted",
+        "payloads_deleted_at": "2026-10-01T12:00:00Z",
+    }
+    monkeypatch.setattr(
+        introductions,
+        "_signed_json",
+        lambda url, body, **kwargs: calls.append({"url": url, "body": body, **kwargs}) or outcome,
+    )
+
+    assert _transport().end(negotiation_id="negotiation-1", obligation_ref="a" * 64) == outcome
+
+    (call,) = calls
+    assert call["url"] == "https://seller.example/api/v1/introductions/" + "a" * 64 + "/end"
+    assert call["body"] == {"negotiation_id": "negotiation-1"}
+    assert call["method"] == "POST"
+    assert call["operation"] == "introduction_end"
+    assert call["resource"] == "a" * 64
+
+
 def test_refusals_surface_cleanly(monkeypatch) -> None:
     def refuse(url: str, body: Any, **kwargs: Any) -> Any:
         raise RuntimeError("introduction has not been started")

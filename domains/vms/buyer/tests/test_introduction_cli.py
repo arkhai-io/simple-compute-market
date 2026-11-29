@@ -22,7 +22,12 @@ def test_the_mechanism_commands_and_request_introduction_are_registered() -> Non
     contact = buyer_settlement_registry().registration("contact-exchange.v1")
     assert contact.command_group is not None
     commands = {command.name for command in contact.command_group.registered_commands}
-    assert commands == {"introduce", "introduction"}
+    assert commands == {"introduce"}
+    (introduction,) = contact.command_group.registered_groups
+    assert introduction.name == "introduction"
+    assert {command.name for command in introduction.typer_instance.registered_commands} == {
+        "end"
+    }
 
 
 def test_the_deleted_outcome_is_the_transports() -> None:

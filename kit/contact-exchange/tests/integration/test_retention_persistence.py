@@ -1,30 +1,32 @@
-"""Retention against a real SQLite database: the triggers, atomic redaction,
-the window applied as current policy, and convergence after a failed sweep."""
+"""Retention of introductions held in custody, under the ``[Settlement.contact]`` keys.
+
+Library integration: custody's sweep, as the composition builds it from the
+configured window, and the operator's deletion, over a real SQLite database
+built as a storefront chain builds it, with the process time source injected.
+The window is applied as current policy, the preview writes nothing, the
+operator's deletion and the sweep leave the same tombstone, and a read
+interleaved with a redaction sees the whole introduction or its tombstone.
+"""
 
 from __future__ import annotations
 
-import asyncio
-import sqlite3
-from collections.abc import Awaitable, Callable
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from collections.abc import Mapping
+from typing import Any
 
-import pytest
-from market_contact_exchange.migrations import BASELINE
+from injected_time import InjectedTime
 from market_contact_exchange import (
+    ContactExchangeComposition,
+    ContactSettlementConfig,
+    CustodyIntroductionStore,
     IntroductionRecord,
-    IntroductionRetentionPolicy,
-    IntroductionRetentionService,
-    delete_introduction_payloads,
-    format_introduction_timestamp,
-    insert_introduction,
-    load_introduction,
-    select_expired_introductions,
+    SQLiteSellerDispatchClaims,
 )
+from market_introduction_custody import IntroductionRetentionSweep, redact
+from sqlalchemy import Engine
 
-_NOW = datetime(2026, 10, 1, 12, 0, 0, tzinfo=timezone.utc)
+from .accepted_deal import Runtime, contact_config
 
-DeletePayloads = Callable[[str, datetime], Awaitable[bool]]
+_DAY = 86400
 
 
 def _record(ref: str) -> IntroductionRecord:
@@ -37,221 +39,134 @@ def _record(ref: str) -> IntroductionRecord:
     )
 
 
-@pytest.fixture
-def db_path(tmp_path: Path) -> str:
-    path = str(tmp_path / "storefront.db")
-    conn = sqlite3.connect(path)
-    try:
-        BASELINE.apply(conn)
-        conn.commit()
-    finally:
-        conn.close()
-    return path
+def _composition(
+    custody_store: CustodyIntroductionStore,
+    claims: SQLiteSellerDispatchClaims,
+    config: ContactSettlementConfig,
+) -> ContactExchangeComposition:
+    async def unused(*_: Any, **__: Any) -> Mapping[str, Any] | None:
+        return None
 
-
-def _connect(path: str) -> sqlite3.Connection:
-    return sqlite3.connect(path, timeout=5)
-
-
-def _backdate(path: str, ref: str, revealed_at: datetime) -> None:
-    """Give one unredacted row an older reveal time.
-
-    The triggers refuse any change to ``created_at``, as they should. A fixture
-    needing an older reveal therefore goes through the database owner's escape
-    hatch, dropping and restoring the triggers around the change, exactly as an
-    operator repairing data would; production code has no such path.
-    """
-
-    conn = _connect(path)
-    try:
-        triggers = conn.execute(
-            "SELECT sql FROM sqlite_master WHERE type='trigger' "
-            "AND tbl_name='contact_introductions'"
-        ).fetchall()
-        conn.execute("DROP TRIGGER contact_introductions_redaction_only")
-        conn.execute("DROP TRIGGER contact_introductions_keep_unredacted")
-        conn.execute(
-            "UPDATE contact_introductions SET created_at=? WHERE obligation_ref=?",
-            (format_introduction_timestamp(revealed_at), ref),
-        )
-        for (sql,) in triggers:
-            conn.execute(sql)
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def _service(
-    path: str,
-    window: int,
-    *,
-    wrap_delete: Callable[[DeletePayloads], DeletePayloads] | None = None,
-) -> IntroductionRetentionService:
-    async def select_expired(cutoff: datetime, limit: int) -> list[str]:
-        def run() -> list[str]:
-            conn = _connect(path)
-            try:
-                return select_expired_introductions(conn, cutoff=cutoff, limit=limit)
-            finally:
-                conn.close()
-
-        return await asyncio.to_thread(run)
-
-    async def delete_payloads(ref: str, deleted_at: datetime) -> bool:
-        def run() -> bool:
-            conn = _connect(path)
-            try:
-                redacted = delete_introduction_payloads(conn, ref, deleted_at=deleted_at)
-                conn.commit()
-                return redacted
-            finally:
-                conn.close()
-
-        return await asyncio.to_thread(run)
-
-    async def load(ref: str) -> IntroductionRecord | None:
-        def run() -> IntroductionRecord | None:
-            conn = _connect(path)
-            try:
-                return load_introduction(conn, ref)
-            finally:
-                conn.close()
-
-        return await asyncio.to_thread(run)
-
-    return IntroductionRetentionService(
-        policy=IntroductionRetentionPolicy(window_seconds=window, sweep_interval_seconds=60),
-        select_expired=select_expired,
-        delete_payloads=wrap_delete(delete_payloads) if wrap_delete else delete_payloads,
-        load=load,
-        clock=lambda: _NOW,
+    return ContactExchangeComposition(
+        config=lambda: config,
+        custody=custody_store,
+        claims=claims,
+        load_thread=unused,
+        load_obligation=unused,
+        load_origin=unused,  # type: ignore[arg-type]
+        settlement_runtime=Runtime(),
+        known_origins=("dc-west", "dc-east"),
     )
 
 
-def test_the_triggers_refuse_restoring_rewriting_or_removing(db_path: str) -> None:
-    conn = _connect(db_path)
-    try:
-        insert_introduction(conn, _record("aa" * 32))
-        conn.commit()
-        with pytest.raises(sqlite3.IntegrityError, match="cannot be removed"):
-            conn.execute(
-                "DELETE FROM contact_introductions WHERE obligation_ref=?",
-                ("aa" * 32,),
-            )
-        with pytest.raises(sqlite3.IntegrityError, match="one-way payload redaction"):
-            conn.execute(
-                "UPDATE contact_introductions SET buyer_contact='{}' "
-                "WHERE obligation_ref=?",
-                ("aa" * 32,),
-            )
-        with pytest.raises(sqlite3.IntegrityError, match="one-way payload redaction"):
-            # A redaction that also rewrites the agreed context is refused.
-            conn.execute(
-                "UPDATE contact_introductions SET payloads_deleted_at='x', "
-                "buyer_contact='{}', seller_contact='{}', introduction_package='{}' "
-                "WHERE obligation_ref=?",
-                ("aa" * 32,),
-            )
-        assert delete_introduction_payloads(conn, "aa" * 32, deleted_at=_NOW)
-        conn.commit()
-        with pytest.raises(sqlite3.IntegrityError, match="one-way payload redaction"):
-            conn.execute(
-                "UPDATE contact_introductions SET payloads_deleted_at=NULL, "
-                "buyer_contact='{\"email\": \"buyer@example.com\"}' "
-                "WHERE obligation_ref=?",
-                ("aa" * 32,),
-            )
-        # A tombstone may be removed; bounding their growth depends on it.
-        conn.execute(
-            "DELETE FROM contact_introductions WHERE obligation_ref=?", ("aa" * 32,)
-        )
-        conn.commit()
-        assert load_introduction(conn, "aa" * 32) is None
-    finally:
-        conn.close()
+def _sweep(
+    custody_store: CustodyIntroductionStore,
+    claims: SQLiteSellerDispatchClaims,
+    retention_seconds: int | str,
+) -> IntroductionRetentionSweep:
+    sweep = _composition(
+        custody_store, claims, contact_config(retention_seconds=retention_seconds)
+    ).retention_sweep()
+    assert sweep is not None
+    return sweep
 
 
-def test_a_reader_interleaved_with_redaction_sees_whole_or_tombstone(
-    db_path: str,
-) -> None:
-    writer = _connect(db_path)
-    reader = _connect(db_path)
-    try:
-        insert_introduction(writer, _record("bb" * 32))
-        writer.commit()
-        # The redaction is applied but not committed: the independent reader
-        # sees the complete introduction.
-        assert delete_introduction_payloads(writer, "bb" * 32, deleted_at=_NOW)
-        before = load_introduction(reader, "bb" * 32)
-        assert before == _record("bb" * 32)
-        writer.commit()
-        after = load_introduction(reader, "bb" * 32)
-        assert after is not None
-        assert after.payloads_deleted_at == "2026-10-01T12:00:00Z"
-        assert after.buyer_contact == {} and after.seller_contact == {}
-    finally:
-        writer.close()
-        reader.close()
+async def _deleted_at(custody_store: CustodyIntroductionStore, ref: str) -> str | None:
+    record = await custody_store.read(ref, agreement_ref="neg")
+    assert record is not None
+    return record.payloads_deleted_at
 
 
 async def test_a_shortened_window_applies_to_introductions_revealed_before_it(
-    db_path: str,
+    custody_store: CustodyIntroductionStore,
+    claims: SQLiteSellerDispatchClaims,
+    clock: InjectedTime,
 ) -> None:
-    conn = _connect(db_path)
-    try:
-        insert_introduction(conn, _record("cc" * 32))
-        conn.commit()
-    finally:
-        conn.close()
-    _backdate(db_path, "cc" * 32, _NOW - timedelta(days=2))
-    # Revealed under a 30-day window, which nothing recorded on the row.
-    assert await _service(db_path, 30 * 86400).sweep_once() == {
-        "loop": "introduction_retention",
-        "deleted": 0,
-    }
+    await custody_store.reveal(_record("cc" * 32))
+    clock.set(clock.now() + 2 * _DAY)
+    # Revealed under a 30-day window, which nothing recorded on the introduction.
+    assert await _sweep(custody_store, claims, 30 * _DAY).run_cycle() == {"redacted": 0}
     # The storefront restarts with a one-day window: the next sweep deletes it.
-    assert await _service(db_path, 86400).sweep_once() == {
-        "loop": "introduction_retention",
-        "deleted": 1,
-    }
+    assert await _sweep(custody_store, claims, _DAY).run_cycle() == {"redacted": 1}
+    assert await _deleted_at(custody_store, "cc" * 32) == "2026-11-18T12:30:00Z"
 
 
-async def test_a_sweep_failing_part_way_converges_on_retry(db_path: str) -> None:
+async def test_an_indefinite_window_deletes_nothing(
+    custody_store: CustodyIntroductionStore,
+    claims: SQLiteSellerDispatchClaims,
+    clock: InjectedTime,
+) -> None:
+    await custody_store.reveal(_record("c1" * 32))
+    clock.set(clock.now() + 365 * _DAY)
+    sweep = _sweep(custody_store, claims, "indefinite")
+    assert await sweep.preview() == {"dry_run": True, "eligible": [], "eligible_count": 0}
+    assert await sweep.run_cycle() == {"redacted": 0}
+    assert await _deleted_at(custody_store, "c1" * 32) is None
+
+
+async def test_the_preview_writes_nothing_and_the_next_cycle_deletes_it_and_what_fell_due(
+    custody_store: CustodyIntroductionStore,
+    claims: SQLiteSellerDispatchClaims,
+    clock: InjectedTime,
+) -> None:
     refs = ["d1" * 32, "d2" * 32, "d3" * 32]
-    conn = _connect(db_path)
+    for ref in refs:
+        await custody_store.reveal(_record(ref))
+        clock.set(clock.now() + 3600)
+    sweep = _sweep(custody_store, claims, _DAY)
+    # A day after the first reveal: only the first is eligible.
+    clock.set(clock.now() + _DAY - 3 * 3600)
+    assert await sweep.preview() == {"dry_run": True, "eligible": [refs[0]], "eligible_count": 1}
+    assert await _deleted_at(custody_store, refs[0]) is None
+    # The second falls due before the step, which deletes both.
+    clock.set(clock.now() + 3600)
+    assert await sweep.run_cycle() == {"redacted": 2}
+    assert [await _deleted_at(custody_store, ref) is not None for ref in refs] == [
+        True,
+        True,
+        False,
+    ]
+
+
+async def test_the_operator_and_the_sweep_leave_the_same_tombstone(
+    custody_store: CustodyIntroductionStore,
+    claims: SQLiteSellerDispatchClaims,
+    clock: InjectedTime,
+) -> None:
+    composition = _composition(custody_store, claims, contact_config(retention_seconds=_DAY))
+    for ref in ("e1" * 32, "e2" * 32):
+        await custody_store.reveal(_record(ref))
+    clock.set(clock.now() + _DAY)
+    deletion = await composition.delete_introduction("e1" * 32)
+    assert deletion is not None and deletion["redacted"] is True
+    sweep = composition.retention_sweep()
+    assert sweep is not None
+    assert await sweep.run_cycle() == {"redacted": 1}
+    first = await custody_store.read("e1" * 32, agreement_ref="neg")
+    second = await custody_store.read("e2" * 32, agreement_ref="neg")
+    assert first is not None and second is not None
+    assert first.model_dump(exclude={"obligation_ref"}) == second.model_dump(
+        exclude={"obligation_ref"}
+    )
+    assert first.payloads_deleted_at == deletion["payloads_deleted_at"]
+
+
+async def test_a_read_interleaved_with_a_redaction_sees_the_whole_or_the_tombstone(
+    custody_store: CustodyIntroductionStore, engine: Engine
+) -> None:
+    ref = "bb" * 32
+    revealed = await custody_store.reveal(_record(ref))
+    writer = engine.connect()
     try:
-        for ref in refs:
-            insert_introduction(conn, _record(ref))
-        conn.commit()
+        transaction = writer.begin()
+        # The redaction is applied but not committed: an independent read sees
+        # the complete introduction.
+        assert redact(writer, ref) is True
+        assert await custody_store.read(ref, agreement_ref=revealed.agreement_ref) == revealed
+        transaction.commit()
     finally:
-        conn.close()
-    for offset, ref in enumerate(refs):
-        _backdate(db_path, ref, _NOW - timedelta(days=10 - offset))
-    # The second redaction fails as a locked database would.
-    calls: list[str] = []
-
-    def fail_second(delete: DeletePayloads) -> DeletePayloads:
-        async def wrapped(ref: str, deleted_at: datetime) -> bool:
-            calls.append(ref)
-            if len(calls) == 2:
-                raise sqlite3.OperationalError("database is locked")
-            return await delete(ref, deleted_at)
-
-        return wrapped
-
-    service = _service(db_path, 86400, wrap_delete=fail_second)
-    with pytest.raises(sqlite3.OperationalError):
-        await service.sweep_once()
-    assert [ref for ref in refs if _is_redacted(db_path, ref)] == [refs[0]]
-    retry = _service(db_path, 86400)
-    assert await retry.sweep_once() == {"loop": "introduction_retention", "deleted": 2}
-    assert all(_is_redacted(db_path, ref) for ref in refs)
-
-
-def _is_redacted(path: str, ref: str) -> bool:
-    conn = _connect(path)
-    try:
-        record = load_introduction(conn, ref)
-        return record is not None and record.payloads_deleted_at is not None
-    finally:
-        conn.close()
+        writer.close()
+    after = await custody_store.read(ref, agreement_ref=revealed.agreement_ref)
+    assert after is not None
+    assert after.payloads_deleted_at == "2026-11-16T12:30:00Z"
+    assert after.buyer_contact == {} and after.seller_contact == {}
