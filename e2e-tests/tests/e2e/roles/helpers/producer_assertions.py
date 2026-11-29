@@ -366,8 +366,6 @@ def _protection_checks(record: list[Mapping[str, Any]], snapshot: Mapping[str, A
     once the case closed."""
     filed = _case_entries(record, case_ref, "filed")
     entry: Mapping[str, Any] = filed[0] if filed else {}
-    protection = next((item for item in entry.get("parts", []) if item.get("part") == part), {})
-    extension = protection.get("extension_ref", ABSENT)
     case = f"case {case_ref}"
     return [
         Check(f"{case}: filed entries", len(filed), 1),
@@ -376,6 +374,18 @@ def _protection_checks(record: list[Mapping[str, Any]], snapshot: Mapping[str, A
               "delivery_end"),
         Check(f"{case}: the filed claim's ended_at", field(entry, "filing.request.ended_at"),
               claimed_end),
+        *_held_part_checks(entry, snapshot, case_ref=case_ref, authority=authority, part=part),
+    ]
+
+
+def _held_part_checks(entry: Mapping[str, Any], snapshot: Mapping[str, Any], *, case_ref: str,
+                      authority: str, part: int) -> list[Check]:
+    """The filed ``entry``'s protection of ``part``: held by an extension the
+    authority opened at payments, which it lifted once the case closed."""
+    protection = next((item for item in entry.get("parts", []) if item.get("part") == part), {})
+    extension = protection.get("extension_ref", ABSENT)
+    case = f"case {case_ref}"
+    return [
         Check(f"{case}: the filing's protection of part {part}", protection.get("status", ABSENT),
               "held"),
         Check(f"the authority's extend events on part {part}",
@@ -506,51 +516,71 @@ def _reversal_checks(snapshot: Mapping[str, Any], effects: Mapping[str, Mapping[
 def assert_payee_filing_ruled(
     record: list[Mapping[str, Any]], snapshot: Mapping[str, Any], *, case_ref: str, payee: str,
     claimed_end: int, authority: str, penalty: int, period_price: int, period_seconds: int,
-    part: int = 0,
+    part: int = 0, setup_part: int | None = None,
 ) -> None:
     """A seller's ``delivery_end`` filing on a rate deal, ruled as the dispute
     authority documents a mechanical ruling.
 
     Exact: the case filed once by the payee, claiming ``delivery_end`` at
-    ``claimed_end``, the end the storefront filed, ``part`` held; the ruling's
-    basis ``payee_filed``, its delivery end the claimed one, as a mechanical
-    ruling of the claim states it, its effects a delivery end, a ``stop``
-    returning its period and a ``penalty``, in that order, every one applied;
-    the case closed as ruled; the part stopped by the authority's account with
-    ``returned``, nothing reserved; the case's extension lifted. By relation:
-    the extension the filing reports is the one the authority opened and lifted
-    at payments; the ruled entry's effects are the closed entry's; the stop
-    stated at the delivery end and effective then, or at its receipt once that
-    passed; the stop's reversals summing to the periods earned after the
-    delivery end up to the stop at ``period_price``, none when there were none;
-    the penalty's summing to the Agreement's ``penalty`` capped at what the part
-    held after the stop's; no other reversal; the refund the rest of what was
-    paid. Each reversal is the effect's whose id its payload names, however many
-    an effect has. The penalty effect's
-    recorded amount is ignored, since a producer may record the term or its cap:
-    what it moved is compared. Everything else is ignored (module docstring).
+    ``claimed_end``, the end the storefront filed, the rate ``part`` held, and
+    ``setup_part``, the setup's once part where the option prices one; the
+    ruling's basis ``payee_filed``, its delivery end the claimed one, as a
+    mechanical ruling of the claim states it, its effects a delivery end, a
+    ``stop`` returning its period and a ``penalty``, in that order, every one
+    applied — no ``penalty`` where the Agreement's ``penalty`` is zero, as a
+    spot option's is, and no reverse of the setup charge, which the producer's
+    ruling of a delivered deal's filing keeps, as its
+    ``payee-filed-delivered-keeps-setup`` trace rules both under a zero
+    penalty; the case closed as
+    ruled; the rate part stopped by the authority's account with ``returned``,
+    nothing reserved; each held part's extension lifted. By relation: the
+    extension the filing reports for each part is the one the authority opened
+    and lifted at payments; the ruled entry's effects are the closed entry's;
+    the stop stated at the delivery end and effective then, or at its receipt
+    once that passed; the stop's reversals summing to the periods earned after
+    the delivery end up to the stop at ``period_price``, none when there were
+    none; the penalty's, over every held part, summing to the Agreement's
+    ``penalty`` capped at what the parts held after the stop's reversal, a
+    penalty above every holding taking all of them; no other reversal of
+    either part; the refund the rest of what was paid. Each reversal is the
+    effect's whose id its payload names, however many an effect has. The
+    penalty effect's recorded amount is ignored, since a producer may record
+    the term or its cap: what it moved is compared. Everything else is ignored
+    (module docstring).
     """
-    ruling, effects = _ruling_checks(record, case_ref=case_ref, basis="payee_filed",
-                                     kinds=["end_delivery", "stop", "penalty"])
-    reversals = _reversals_by_effect(snapshot, authority=authority, part=part)
+    kinds = ["end_delivery", "stop", *(["penalty"] if penalty else [])]
+    ruling, effects = _ruling_checks(record, case_ref=case_ref, basis="payee_filed", kinds=kinds)
+    parts = [*([setup_part] if setup_part is not None else []), part]
+    by_part = {index: _reversals_by_effect(snapshot, authority=authority, part=index)
+               for index in parts}
     penalty_id = effects.get("penalty", {}).get("id", ABSENT)
-    taken = 0 if penalty_id is ABSENT else sum(reversals.get(penalty_id, []))
-    held = amount(field(snapshot, f"parts.{part}.held"))
-    capped = ABSENT if held is ABSENT else min(penalty, taken + held)
+    taken = (0 if penalty_id is ABSENT
+             else sum(sum(reversals.pop(penalty_id, [])) for reversals in by_part.values()))
+    held = [amount(field(snapshot, f"parts.{index}.held")) for index in parts]
+    capped = ABSENT if ABSENT in held else min(penalty, taken + sum(held))
     case = f"case {case_ref}"
-    require(f"the ruling of {case} on the payee's filing", [
+    filed = _case_entries(record, case_ref, "filed")
+    checks = [
         *_protection_checks(record, snapshot, case_ref=case_ref, filer=payee,
                             claimed_end=claimed_end, authority=authority, part=part),
         *ruling,
         _ruled_end_check(effects, case_ref=case_ref, ruled_end=claimed_end),
         *_authority_stop_checks(snapshot, effects, case_ref=case_ref, authority=authority,
                                 part=part),
-        *_reversal_checks(snapshot, effects, reversals, case_ref=case_ref, part=part,
-                          period_price=period_price, period_seconds=period_seconds,
-                          own={"penalty": (capped, f"the Agreement's penalty of {penalty}, "
-                                                    f"capped at what the part held after the "
-                                                    f"stop's reversal")}),
-    ])
+        *_reversal_checks(snapshot, effects, by_part[part], case_ref=case_ref, part=part,
+                          period_price=period_price, period_seconds=period_seconds, own={}),
+        Check("the authority's penalty reversals over every held part", taken, capped,
+              f"the Agreement's penalty of {penalty}, capped at what the parts held after the "
+              f"stop's reversal"),
+    ]
+    if setup_part is not None:
+        checks += [
+            *_held_part_checks(filed[0] if filed else {}, snapshot, case_ref=case_ref,
+                               authority=authority, part=setup_part),
+            Check(f"the authority's reversals of the setup part {setup_part} for no effect "
+                  f"but the penalty", by_part[setup_part], {}),
+        ]
+    require(f"the ruling of {case} on the payee's filing", checks)
 
 
 def assert_contested_case_ruled(
@@ -817,3 +847,59 @@ def assert_non_delivery_ruled(
               by_part[rate_part], {}),
     ]
     require(f"the ruling of {case} on the payee's non-delivery filing", checks)
+
+
+def assert_paid_out_case_dismissed(
+    record: list[Mapping[str, Any]], before: Mapping[str, Any], snapshot: Mapping[str, Any], *,
+    case_ref: str, payer: str, claimed_end: int, authority: str, part: int = 0,
+) -> None:
+    """A buyer's ``delivery_end`` filing on a rate deal whose part has already
+    paid out, accepted and dismissed with nothing held, moving no money.
+
+    ``before`` is the snapshot read before the filing; ``snapshot`` the one
+    read after it.
+
+    Exact: the case filed once by the payer, claiming ``delivery_end`` at
+    ``claimed_end``, the end the buyer filed; the filing's protection of
+    ``part`` ``not_held`` for the reason ``paid_out``; no ruled entry; the case
+    closed once, ``dismissed`` because ``nothing_held``, with no effect; no
+    payment event from the authority's account on the transaction — no
+    extension, stop, reversal or lift; the part holding nothing. By relation:
+    the part released what its stop settled; its held, released, reversed and
+    refunded amounts, and its stop, as the snapshot before the filing read
+    them. Everything else is ignored (module docstring).
+    """
+    filed = _case_entries(record, case_ref, "filed")
+    closed = _case_entries(record, case_ref, "closed")
+    entry: Mapping[str, Any] = filed[0] if filed else {}
+    closing: Mapping[str, Any] = closed[0] if closed else {}
+    protection = next((item for item in entry.get("parts", []) if item.get("part") == part), {})
+    prefix = f"parts.{part}"
+    case = f"case {case_ref}"
+    require(f"the dismissal of {case} over a paid-out part", [
+        Check(f"{case}: filed entries", len(filed), 1),
+        Check(f"{case}: the filing's actor", entry.get("actor", ABSENT), payer),
+        Check(f"{case}: the filed claim's kind", field(entry, "filing.request.kind"),
+              "delivery_end"),
+        Check(f"{case}: the filed claim's ended_at", field(entry, "filing.request.ended_at"),
+              claimed_end),
+        Check(f"{case}: the filing's protection of part {part}",
+              (protection.get("status", ABSENT), protection.get("reason", ABSENT)),
+              ("not_held", "paid_out")),
+        Check(f"{case}: ruled entries", len(_case_entries(record, case_ref, "ruled")), 0),
+        Check(f"{case}: closed entries", len(closed), 1),
+        Check(f"{case}: the closed entry's reason",
+              (closing.get("reason", ABSENT), closing.get("dismissal_reason", ABSENT)),
+              ("dismissed", "nothing_held")),
+        Check(f"{case}: the closed entry's effects", closing.get("outcome", ABSENT), []),
+        Check("the authority's payment events on the transaction",
+              [field(item, "event.kind") for item in snapshot.get("events", [])
+               if item.get("account") == authority], []),
+        Check(f"{prefix}.held", amount(field(snapshot, f"{prefix}.held")), 0),
+        Check(f"{prefix}.released", amount(field(snapshot, f"{prefix}.released")),
+              amount(field(snapshot, f"{prefix}.stop.settled.gross")),
+              f"{prefix}.stop.settled.gross"),
+        *[Check(f"{prefix}.{name}", field(snapshot, f"{prefix}.{name}"),
+                field(before, f"{prefix}.{name}"), "the snapshot read before the filing")
+          for name in ("held", "released", "reversed", "refunded", "stop")],
+    ])

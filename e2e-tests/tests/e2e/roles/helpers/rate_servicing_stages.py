@@ -292,7 +292,8 @@ def _require_lane_double(lane_time: LaneTime | None, what: str) -> None:
 
 class Reservation06_ThroughTheAgreementsEnd:
     def test_r06_the_payments_double_reserves_the_part_through_the_agreements_end(
-        self, payments_config, lane_time, deal_state: RateServicingState,
+        self, payments_config, lane_time, deal_driver: RecurringPurchaseDriver,
+        deal_state: RateServicingState,
     ):
         """The payments double reserves the running rate part through the
         Agreement's end, as far as the payer's balance allows.
@@ -300,26 +301,29 @@ class Reservation06_ThroughTheAgreementsEnd:
         The payments service's scheduler would have kept the part reserved
         ahead as lane time moved; the double reserves only when this control
         asks, so the row programs it before setting lane time past the first
-        reservation. The control answers the one rate part and the instant it
-        is then reserved through, which the transaction's snapshot reports as
-        its funded boundary; any refusal fails the stage where it runs. The
+        reservation. The control answers the one rate part, after the setup's
+        once part where the option prices one, and the instant it is then
+        reserved through, which the transaction's snapshot reports as its
+        funded boundary; any refusal fails the stage where it runs. The
         Agreement's end is its start plus its duration, rounded up to the whole
         second the payments mandate ends the part at.
         """
         require_state(deal_state, "_accepted_money_shown", "payer_account", "settlement_id",
                       "agreement_end")
         _require_lane_double(lane_time, "the further reservation")
-        first = int(_the_part(payments_config, deal_state)["rate"]["reservedThrough"])
+        rate_part = deal_driver.rate_terms.rate_part
+        snapshot = _snapshot_of(payments_config, deal_state)
+        assert len(snapshot["parts"]) == rate_part + 1, snapshot["parts"]
+        first = int(snapshot["parts"][rate_part]["rate"]["reservedThrough"])
         end = math.ceil(deal_state.agreement_end.timestamp())
         with payments_controls() as controls:
             answer = controls.reserve(deal_state.settlement_id, end)
         assert answer.transaction == deal_state.settlement_id, answer
         (reserved,) = answer.parts
-        assert reserved.part == 0, answer
+        assert reserved.part == rate_part, answer
         assert reserved.reserved_through <= end, answer
-        snapshot = transaction_snapshot(payments_config, deal_state.payer_account,
-                                        deal_state.settlement_id)
-        (part,) = snapshot["parts"]
+        snapshot = _snapshot_of(payments_config, deal_state)
+        part = snapshot["parts"][rate_part]
         assert (int(part["rate"]["reservedThrough"]), snapshot.get("fundedThrough")) == (
             reserved.reserved_through, reserved.reserved_through), (answer, snapshot)
         deal_state.first_reserved_through = first
@@ -772,10 +776,12 @@ class SetupBaseline11_SetupChargeKept:
 
 def premature_stop_penalty(agreement: Any) -> int:
     """The Agreement's premature-stop penalty, which a mechanical ruling of a
-    payee's ``delivery_end`` takes from what the parts hold, capped."""
+    payee's ``delivery_end`` takes from what the parts hold, capped: zero where
+    the Agreement states none, as a spot option's, whose seller may stop with
+    notice."""
     terms = decode_terms(agreement["settlement"]["lifecycle"])
     assert terms is not None and terms.early_termination is not None, terms
-    return int(terms.early_termination.premature_stop_penalty)
+    return terms.early_termination.penalty
 
 
 def _delivery_allowance(agreement: Any) -> int:

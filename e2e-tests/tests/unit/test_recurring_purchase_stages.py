@@ -255,12 +255,21 @@ WATCHDOG_ORDER = [
     *TEARDOWN,
 ]
 #: A rate-dispute row: the deal delivered, the teardown gate armed, its domain's
-#: dispute stages, then the teardown. The seller's filing and the held ruling's
-#: resend reserve the part before their rulings fall past the first
-#: reservation; the buyer's contested case, the lost filing answer and the
-#: buyer's end with payments unreachable are ruled inside it.
+#: dispute stages, then the teardown. The seller's filing, the spot seller's,
+#: the penalty above every holding and the held ruling's resend reserve the
+#: part before their rulings fall past the first reservation; the buyer's
+#: contested case, the lost filing answer, the buyer's end with payments
+#: unreachable and the setup charge alone held are ruled inside it.
 SELLER_FILING_ORDER = [*READINESS, *PURCHASE, *DELIVERY, RESERVATION, *TEARDOWN]
 CONTESTED_CASE_ORDER = [*READINESS, *PURCHASE, *DELIVERY, *TEARDOWN]
+#: The case over a paid-out part: the recurring purchase's buyer's end, the
+#: teardown and the payer's balance, then its domain's stages, which set lane
+#: time past the stopped part's release and file. A stopped part is reserved
+#: no further, so it declares no reservation.
+PAID_OUT_ORDER = [
+    *READINESS, *PURCHASE, *DELIVERY, "Recurring08_BuyerEnds", *TEARDOWN,
+    "Recurring09_PayerChargedOnePeriod",
+]
 #: A live verification module: its lane twin's shared stages up to the
 #: ending's input or the filing, which its own stages give the live payments or
 #: dispute authority and whose output they assert on; no shared stage after it,
@@ -306,6 +315,10 @@ ORDERS = {
     SCENARIOS / "vms" / "rate_dispute" / "test_lost_filing_answer.py": CONTESTED_CASE_ORDER,
     SCENARIOS / "vms" / "rate_dispute" / "test_held_ruling_resend.py": SELLER_FILING_ORDER,
     SCENARIOS / "vms" / "rate_dispute" / "test_buyer_end_unreachable.py": CONTESTED_CASE_ORDER,
+    SCENARIOS / "vms" / "rate_dispute" / "test_spot_seller_filing.py": SELLER_FILING_ORDER,
+    SCENARIOS / "vms" / "rate_dispute" / "test_penalty_above_holdings.py": SELLER_FILING_ORDER,
+    SCENARIOS / "vms" / "rate_dispute" / "test_setup_alone_held.py": CONTESTED_CASE_ORDER,
+    SCENARIOS / "vms" / "rate_dispute" / "test_paid_out_case.py": PAID_OUT_ORDER,
     **{
         SCENARIOS / "vms" / "live" / module: LIVE_ORDER
         for module in ("test_buyer_stop.py", "test_funds_exhausted.py", "test_preemption.py",

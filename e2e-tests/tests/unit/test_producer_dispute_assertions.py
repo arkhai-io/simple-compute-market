@@ -12,10 +12,15 @@ contract model; the doubles' own outputs are asserted by the lane's rows. The
 seller's filing is ruled with a penalty above and below what the part holds,
 applied a period after the end as the lane applies it and at once as a hosted
 authority does; the buyer's contested case with an operator's stop and reverse;
-the buyer's surrender, its own stop landing a period later, ruled as the
-authority rules a payee-signed claim;
-and the storefront's filing for a deal never delivered, with and without a setup
-charge and a started rate part, ruled as the authority rules such a filing.
+a spot seller's filing under no penalty, ruled with no penalty effect; the
+seller's filing on the setup-priced option, its penalty above every holding
+taking the setup charge and the rate part's earnings, or, filed before any
+period is earned, the setup charge alone; the buyer's surrender, its own stop
+landing a period later, ruled as the authority rules a payee-signed claim;
+the storefront's filing for a deal never delivered, with and without a setup
+charge and a started rate part, ruled as the authority rules such a filing;
+and the buyer's filing over a rate part already paid out, dismissed with
+nothing held.
 Each assertion passes on its row's output, fails naming the field and both values
 when an exact or a related field is altered — the filed claim and the ruled end
 included, even where the ruling's own times move together — and ignores record
@@ -35,6 +40,7 @@ from market_arkhai_mediation.models import RecordEntry
 from tests.e2e.roles.helpers.producer_assertions import (
     assert_contested_case_ruled,
     assert_non_delivery_ruled,
+    assert_paid_out_case_dismissed,
     assert_payee_filing_ruled,
     assert_payer_surrender_ruled,
 )
@@ -143,18 +149,21 @@ def seller_filing_output(penalty: int, ruled_at: int = RULED_AT, *, split: bool 
         _send(engine, transaction, "1:reverse",
               {"kind": "reverse", "part": 0, "amount": str(earned_since)}, effect=1)
     held = int(engine.snapshot(transaction)["parts"][0]["held"])
-    _send(engine, transaction, "2:part:0",
-          {"kind": "reverse", "part": 0, "amount": str(min(penalty, held))}, effect=2)
-    _lift(engine, transaction, extension)
     effects = [{"kind": "end_delivery", "at": DELIVERY_END},
-               {"kind": "stop", "part": 0, "at": DELIVERY_END, "partialPeriod": "returned"},
-               {"kind": "penalty", "amount": str(penalty)}]
+               {"kind": "stop", "part": 0, "at": DELIVERY_END, "partialPeriod": "returned"}]
+    if penalty:
+        # A zero penalty, a spot option's, is no effect of the producer's ruling.
+        _send(engine, transaction, "2:part:0",
+              {"kind": "reverse", "part": 0, "amount": str(min(penalty, held))}, effect=2)
+        effects.append({"kind": "penalty", "amount": str(penalty)})
+    _lift(engine, transaction, extension)
+    count = len(effects)
     record = [
         _filed(transaction, PAYEE, "payee", extension),
         _entry(transaction, "ruled", 2, AUTHORITY, DELIVERY_END, extension, basis="payee_filed",
-               outcome=_outcome(effects, ["prepared"] * 3)),
+               outcome=_outcome(effects, ["prepared"] * count)),
         _entry(transaction, "closed", 3, AUTHORITY, ruled_at, extension, reason="ruled",
-               basis="payee_filed", outcome=_outcome(effects, ["applied"] * 3)),
+               basis="payee_filed", outcome=_outcome(effects, ["applied"] * count)),
     ]
     return record, engine.snapshot(transaction)
 
@@ -397,9 +406,9 @@ def test_a_penalty_beyond_its_cap_fails_naming_the_relation():
     penalty = PENALTIES[1]
     record, snapshot = seller_filing_output(penalty)
     message = _message(lambda output: _seller(output, penalty // 2), (record, snapshot))
-    assert (f"the authority's penalty reversals of part 0: expected {penalty // 2!r} (the "
-            f"Agreement's penalty of {penalty // 2}, capped at what the part held after the "
-            f"stop's reversal), got {penalty!r}") in message, message
+    assert (f"the authority's penalty reversals over every held part: expected "
+            f"{penalty // 2!r} (the Agreement's penalty of {penalty // 2}, capped at what the "
+            f"parts held after the stop's reversal), got {penalty!r}") in message, message
 
 
 def test_a_stop_taking_effect_before_its_receipt_fails_naming_the_relation():
@@ -767,3 +776,219 @@ def test_the_non_delivery_assertion_ignores_references_payloads_signatures_and_o
     setup, started,
 ):
     _non_delivery(_renamed(non_delivery_output(setup=setup, started=started)), setup=setup)
+
+
+# ===========================================================================
+# The seller's filing under no penalty, and on the setup-priced option
+# ===========================================================================
+
+def test_a_spot_sellers_filing_under_no_penalty_holds_with_no_penalty_effect():
+    """A spot option states no penalty: the ruling's effects are the delivery
+    end and the stop alone, and the first period stays held for the seller."""
+    output = seller_filing_output(0)
+    _seller(output, 0)
+    part = output[1]["parts"][0]
+    assert (int(part["held"]), int(part["reversed"])) == (PRICE, PRICE), part
+
+
+def test_a_penalty_effect_under_no_penalty_fails_naming_the_effects():
+    record, snapshot = seller_filing_output(PENALTIES[0])
+    message = _message(lambda output: _seller(output, 0), (record, snapshot))
+    assert (f"case {CASE}: the closed entry's effects, by kind: expected ['end_delivery', "
+            "'stop'], got ['end_delivery', 'stop', 'penalty']") in message, message
+
+
+def setup_filing_output(ruled_at: int, delivery_end: int = DELIVERY_END) -> Output:
+    """The seller's filing at ``delivery_end`` on the setup-priced option, both
+    parts held, its mechanical ruling applied at ``ruled_at``: the rate part's
+    stop, a stop now once its time has passed, then the reversal of any period
+    earned since the end; the penalty, above every holding, reversing what each
+    part then holds in mandate order, the setup charge first; the lifts. A
+    filing of a delivered deal reverses no setup charge of its own."""
+    engine = Engine(funds=40 * PRICE + SETUP)
+    transaction = engine.approve_on_demand(setup_amount=SETUP, start=True)
+    engine.authority.reserve(transaction, TERM_END)
+    engine.now = delivery_end
+    extensions = {
+        part: int(engine.submit(transaction, AUTHORITY, f"mediation:{CASE}:extend:{part}",
+                                {"kind": "extend", "part": part,
+                                 "payload": {"case_ref": CASE}})["sequence"])
+        for part in (0, 1)
+    }
+    engine.now = ruled_at
+    stop: dict[str, Any] = {"kind": "stop", "part": 1, "partialPeriod": "returned"}
+    if delivery_end >= ruled_at:
+        stop["at"] = delivery_end
+    _send(engine, transaction, 1, stop)
+    rate = engine.snapshot(transaction)["parts"][1]
+    earned_since = int(rate["rate"]["grossEarned"]) - PRICE * (
+        (delivery_end - int(rate["started"])) // PERIOD_SECONDS)
+    if earned_since:
+        _send(engine, transaction, "1:reverse",
+              {"kind": "reverse", "part": 1, "amount": str(earned_since)}, effect=1)
+    left = NON_DELIVERY_PENALTY
+    for part, held in enumerate(int(item["held"])
+                                for item in engine.snapshot(transaction)["parts"]):
+        if min(left, held):
+            _send(engine, transaction, f"2:part:{part}",
+                  {"kind": "reverse", "part": part, "amount": str(min(left, held))}, effect=2)
+            left -= min(left, held)
+    for part in (0, 1):
+        engine.submit(transaction, AUTHORITY, f"mediation:{CASE}:lift:{part}",
+                      {"kind": "lift", "part": part, "ref": extensions[part],
+                       "payload": {"case_ref": CASE}})
+    protections = [{"part": part, "status": "held", "extension_ref": extensions[part]}
+                   for part in (0, 1)]
+    effects = [{"kind": "end_delivery", "at": delivery_end},
+               {"kind": "stop", "part": 1, "at": delivery_end, "partialPeriod": "returned"},
+               {"kind": "penalty", "amount": str(NON_DELIVERY_PENALTY)}]
+    record = [
+        _protected_entry(transaction, "filed", 1, PAYEE, protections, filing={
+            "transaction": transaction, "agreement": {"agreement": "fixture"},
+            "request": {"kind": "delivery_end", "ended_at": delivery_end, "delivered": True,
+                        "cause": "payee"},
+            "claim": "delivery ended", "items": [],
+        }),
+        _protected_entry(transaction, "ruled", 2, AUTHORITY, protections, basis="payee_filed",
+                         outcome=_outcome(effects, ["prepared"] * 3)),
+        _protected_entry(transaction, "closed", 3, AUTHORITY, protections, reason="ruled",
+                         basis="payee_filed", outcome=_outcome(effects, ["applied"] * 3)),
+    ]
+    return record, engine.snapshot(transaction)
+
+
+def _setup_seller(output: Output, delivery_end: int = DELIVERY_END) -> None:
+    record, snapshot = output
+    assert_payee_filing_ruled(record, snapshot, case_ref=CASE, payee=PAYEE,
+                              claimed_end=delivery_end, authority=AUTHORITY,
+                              penalty=NON_DELIVERY_PENALTY, period_price=PRICE,
+                              period_seconds=PERIOD_SECONDS, part=1, setup_part=0)
+
+
+#: A minute into the first period, before the rate part has earned a period.
+FIRST_PERIOD_END = T0 + 60
+
+
+def test_a_penalty_above_every_holding_takes_the_setup_charge_and_the_period_held():
+    output = setup_filing_output(RULED_AT)
+    _setup_seller(output)
+    setup, rate = output[1]["parts"]
+    assert (int(setup["held"]), int(setup["reversed"])) == (0, SETUP), setup
+    assert (int(rate["held"]), int(rate["reversed"])) == (0, 2 * PRICE), rate
+
+
+def test_the_setup_charge_alone_held_is_what_the_penalty_takes():
+    """Filed and ruled at once a minute into the first period: the rate part
+    earned nothing, so the penalty takes the setup charge alone."""
+    output = setup_filing_output(FIRST_PERIOD_END, delivery_end=FIRST_PERIOD_END)
+    _setup_seller(output, delivery_end=FIRST_PERIOD_END)
+    setup, rate = output[1]["parts"]
+    assert (int(setup["reversed"]), int(rate["reversed"]), int(rate["held"])) == (SETUP, 0, 0)
+
+
+def test_a_setup_charge_left_held_fails_naming_the_cap():
+    record, snapshot = setup_filing_output(RULED_AT)
+    message = _message(_setup_seller, (record, _altered(snapshot, "parts.0.held", str(SETUP))))
+    assert ("the authority's penalty reversals over every held part: expected "
+            f"{2 * SETUP + PRICE!r} (the Agreement's penalty of {NON_DELIVERY_PENALTY}, capped "
+            f"at what the parts held after the stop's reversal), got {SETUP + PRICE!r}"
+            ) in message, message
+
+
+def test_a_setup_reversal_for_another_effect_fails_naming_it():
+    record, snapshot = setup_filing_output(RULED_AT)
+    altered = copy.deepcopy(snapshot)
+    [reversal] = [item for item in altered["events"] if item["event"]["kind"] == "reverse"
+                  and item["event"]["part"] == 0]
+    reversal["event"]["payload"] = {**reversal["event"]["payload"], "effect_id": "elsewhere"}
+    message = _message(_setup_seller, (record, altered))
+    assert ("the authority's reversals of the setup part 0 for no effect but the penalty: "
+            f"expected {{}}, got {{'elsewhere': [{SETUP!r}]}}") in message, message
+
+
+def test_a_setup_part_the_filing_did_not_hold_fails_naming_it():
+    record, snapshot = setup_filing_output(RULED_AT)
+    message = _message(_setup_seller, (_altered(record, "0.parts.0.status", "not_held"), snapshot))
+    assert (f"case {CASE}: the filing's protection of part 0: expected 'held', "
+            "got 'not_held'") in message, message
+
+
+# ===========================================================================
+# A case over a rate part already paid out
+# ===========================================================================
+
+#: The payer's stop, a minute into the first period, which the buyer's filing claims.
+PAYER_STOPPED_AT = T0 + 60
+
+
+def paid_out_output() -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, Any]]:
+    """The buyer's stop, then its hold run out and the part paid out; the
+    buyer's filing, which payments will not extend, dismissed with nothing
+    held. The record, the snapshot before the filing, and the one after."""
+    engine = Engine(funds=10 * PRICE)
+    transaction = engine.approve_and_start(payee_notice_seconds=None)
+    engine.now = PAYER_STOPPED_AT
+    engine.stop(transaction, PAYER)
+    engine.now = PAYER_STOPPED_AT + 8 * 86_400
+    before = engine.snapshot(transaction)
+    with pytest.raises(Exception, match="hold_not_extendable"):
+        engine.submit(transaction, AUTHORITY, f"mediation:{CASE}:extend:0",
+                      {"kind": "extend", "part": 0, "payload": {"case_ref": CASE}})
+    protections = [{"part": 0, "status": "not_held", "reason": "paid_out"}]
+    filed_at = engine.now
+    record = [
+        {**_protected_entry(transaction, "filed", 1, PAYER, protections, filing={
+            "transaction": transaction, "agreement": {"agreement": "fixture"},
+            "request": {"kind": "delivery_end", "ended_at": PAYER_STOPPED_AT, "delivered": True,
+                        "cause": "payer"},
+            "claim": "delivery ended", "items": [],
+        }), "at": filed_at},
+        {**_protected_entry(transaction, "closed", 2, AUTHORITY, protections, reason="dismissed",
+                            dismissal_reason="nothing_held", outcome=[]), "at": filed_at},
+    ]
+    return record, before, engine.snapshot(transaction)
+
+
+def _paid_out(record, before, snapshot) -> None:
+    assert_paid_out_case_dismissed(record, before, snapshot, case_ref=CASE, payer=PAYER,
+                                   claimed_end=PAYER_STOPPED_AT, authority=AUTHORITY)
+
+
+def test_the_paid_out_assertion_holds_on_its_output():
+    record, before, snapshot = paid_out_output()
+    _paid_out(record, before, snapshot)
+    assert (int(snapshot["parts"][0]["held"]), int(snapshot["parts"][0]["released"])) == (
+        0, PRICE), snapshot["parts"][0]
+
+
+def test_a_part_the_filing_held_fails_naming_its_protection():
+    record, before, snapshot = paid_out_output()
+    altered = _altered(record, "0.parts", [{"part": 0, "status": "held", "extension_ref": 3}])
+    with pytest.raises(AssertionError) as failure:
+        _paid_out(altered, before, snapshot)
+    assert (f"case {CASE}: the filing's protection of part 0: expected ('not_held', 'paid_out'), "
+            "got ('held', <absent>)") in str(failure.value)
+
+
+def test_money_moved_by_the_filing_fails_naming_the_amounts():
+    record, before, snapshot = paid_out_output()
+    moved = _altered(_altered(snapshot, "parts.0.released", "0"), "parts.0.reversed", str(PRICE))
+    with pytest.raises(AssertionError) as failure:
+        _paid_out(record, before, moved)
+    message = str(failure.value)
+    assert (f"parts.0.reversed: expected '0' (the snapshot read before the filing), "
+            f"got '{PRICE}'") in message, message
+
+
+def test_a_ruling_of_the_dismissed_case_fails_naming_the_ruled_entries():
+    record, before, snapshot = paid_out_output()
+    ruled = {**record[1], "kind": "ruled", "sequence": 2, "basis": "operator"}
+    with pytest.raises(AssertionError) as failure:
+        _paid_out([record[0], ruled, {**record[1], "sequence": 3}], before, snapshot)
+    assert f"case {CASE}: ruled entries: expected 0, got 1" in str(failure.value)
+
+
+def test_the_paid_out_assertion_ignores_references_payloads_signatures_and_observed_at():
+    record, before, snapshot = paid_out_output()
+    renamed, after = _renamed((record, snapshot))
+    _paid_out(renamed, before, after)

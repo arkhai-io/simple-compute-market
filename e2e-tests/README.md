@@ -505,14 +505,15 @@ Off a Compose lane's injected lane time and doubles the modules are blocked.
 
 ### Rate-deal disputes
 
-`e2e_vm_rate_dispute` runs in the VM lane: five modules under
+`e2e_vm_rate_dispute` runs in the VM lane: nine modules under
 `tests/e2e/roles/scenarios/vms/rate_dispute/`, each on a rate deal of its own and
 lane-double evidence. Each shares the recurring purchase's stages through its
-accepted money — a default buyer's `market buy` of a recurring on-demand option
-under the lane's `[charged, returned]` declaration, delivered — then files a case
-the authority rules; all but the buyer's end with payments unreachable first set
-lane time a minute into the second period, so the first period's earnings are
-held (`tests/e2e/roles/scenarios/vms/rate_dispute/stages.py`):
+accepted money — a default buyer's `market buy` of a recurring on-demand option,
+a spot option for the spot seller's filing and the lane's setup-priced option for
+the penalty's cap rows, under the lane's `[charged, returned]` declaration,
+delivered — then files a case; most first set lane time a minute into the
+second period, so the rate part's first period's earnings are held
+(`tests/e2e/roles/scenarios/vms/rate_dispute/stages.py`):
 
 | Module | What it proves |
 |---|---|
@@ -521,23 +522,28 @@ held (`tests/e2e/roles/scenarios/vms/rate_dispute/stages.py`):
 | `test_lost_filing_answer.py` | a mediation-double rule drops the answer to the storefront's filing once the double has committed it, so the administrator's end leaves the filing's outcome unknown and the seller's list names `filing_unanswered`; with the rule removed, a servicing step dispatches the filing again and the dispute adapter, reading the authority's record, adopts the case the double committed for the same claim, sending no filing, which a refusal rule for any filing on the transaction confirms by matching none. An operator decision rules the case as the seller's filing is ruled, at the delivery end, and the storefront records the ruling's end with no filing beyond its own |
 | `test_held_ruling_resend.py` | the seller's filing and its gated mechanical ruling as in `test_seller_filing.py`, with a payments-double rule dropping the answer to the authority's stop once payments has committed it: the ruling stops after its stop, and a servicing step shows the part stopped and the case open. With the rule removed, the resumed ruling completes, applying the reversal and the penalty and closing the case, payments holding one stop from the authority; that the resend goes under the stop's own key is the double's application integration, since a stopped part answers any later stop with the stop it holds |
 | `test_buyer_end_unreachable.py` | a minute into the first period, with the payments double unavailable, the buyer's `market end --end-now-regardless` finds its stop unreachable, unknown, keeps the storefront's signed receipt of the surrender with its concurrence, and files `delivery_end(cause=payer)` from it, which waits while the mediation double cannot protect the part. With payments back the part earns into the second period. Run again while a payments rule drops the answer to the stop, the same command lands the stop, charging that period, and files the case once; run a third time, it holds the stop accepted, payments holding the one stop. A mediation-double rule, held at its gate, rules the claim, which carries the seller's concurrence, as the dispute authority documents a payee-signed claim's ruling — a delivery end and a `stop` at the surrender under the payer's own `charged` treatment — and the stop, answered with the payer's, brings the double's reversal of the period charged past the surrender, which no producer trace covers. The storefront keeps the surrender's end with no filing |
+| `test_spot_seller_filing.py` | the seller's emergency filing on a spot deal, through the stages of `test_seller_filing.py`: a spot option states no premature-stop penalty, so the rule rules the filing as the producer rules one under none, the delivery end and the `stop` alone, and the first period's earnings stay held for the seller |
+| `test_penalty_above_holdings.py` | the seller's filing on the setup-priced option, ruled as in `test_seller_filing.py` with no reverse of the setup charge, which the producer's ruling of a delivered deal's filing keeps: once the stop's reversal returned the period earned after the end, the Agreement's penalty exceeds what both parts hold, the setup charge and the first period, and takes both, so the payer gets back everything it paid. No published trace rules a setup part under a penalty, so what the penalty takes from the setup part is the double's penalty rule over the payments engine |
+| `test_setup_alone_held.py` | the seller's filing on the setup-priced option a minute into the first period, before the rate part has earned a period, its ruling applied at once: the stop returns the period it falls in, and the penalty, capped at what the parts hold, takes the setup charge alone |
+| `test_paid_out_case.py` | the buyer's own stop a minute into the first period and the teardown, then lane time set past the release instant the stopped part's snapshot states, so the part pays out the started period; the buyer's filing through the mediation kit's dispute adapter in the harness is accepted with the part `not_held`, `paid_out`, since payments will not extend a stopped part holding nothing, and the case is dismissed with nothing held and no money moved (`assert_paid_out_case_dismissed`). Lane time only moves forward, so the modules after it start where it left it |
 
-The seller's filing and the held ruling's resend need the part funded past its
-first reservation, so they call the payments double's reservation control first,
-as the rate rows do. Each module reads the dispute authority's signed record as
-the buyer, through the
-mediation kit's public client (`read_record`), and the payments snapshot, and
-asserts on both through its row's assertion in
+The seller's filings, but for the setup charge alone held, and the held ruling's
+resend need the part funded past its first reservation, so they call the
+payments double's reservation control first, as the rate rows do. Each module
+reads the dispute authority's signed record as the buyer, through the mediation
+kit's public client (`read_record`), and the payments snapshot, and asserts on
+both through its row's assertion in
 `tests/e2e/roles/helpers/producer_assertions.py`, which names the fields it
 compares exactly, by relation, or not at all; the payment rows' and the
 recurring purchase's endings assert through that module's payment assertions the
-same way. Each then completes the teardown through the shared teardown stages,
-checks the payer got back everything the part did not keep for the seller, and,
-once the case is closed, reads the seller's list showing the deal `ended` with no
-open case or extension. No stage steps the storefront's servicing while a ruling
-waits at its gate, and each module removes its rules through
-`lane_double_rules`. Off a Compose lane's injected lane time and doubles the
-modules are blocked.
+same way. Each but the case over a paid-out part then completes the teardown
+through the shared teardown stages and checks the payer got back everything the
+parts did not keep for the seller; that one tears its deal down and checks the
+payer's balance before it files. Each, once the case is closed, reads the
+seller's list showing the deal `ended` with no open case or extension. No stage
+steps the storefront's servicing while a ruling waits at its gate, and each
+module removes any rules it installed through `lane_double_rules`. Off a Compose
+lane's injected lane time and doubles the modules are blocked.
 
 ### Live verification
 

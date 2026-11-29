@@ -1,11 +1,14 @@
 """VM stages of a dispute on a running rate deal, which each rate-dispute row subclasses.
 
 Each row is one module on a deal of its own, bought through ``market buy`` by a
-default buyer under the shipped on-demand preset, against the lane's
-``[charged, returned]`` declaration, and delivered: the recurring purchase's
-stages through ``Recurring07``, with the teardown gate armed (``Stage09c2``).
-Most rows then set lane time a minute into the second period, so the first
-period's earnings are held (``RateDispute07``), and a case is filed and ruled:
+default buyer under a shipped preset — on-demand, but for the spot seller's
+filing — against the lane's ``[charged, returned]`` declaration, and delivered:
+the recurring purchase's stages through ``Recurring07``, with the teardown gate
+armed (``Stage09c2``). The penalty's cap rows list the lane's setup-priced
+option, whose mandate holds the setup's once part before the rate part, which
+the stages read by its index (``RateTerms.rate_part``). Most rows then set lane
+time a minute into the second period, so the rate part's first period's
+earnings are held (``RateDispute07``), and a case is filed and ruled:
 
 - **the seller's filing** — the lane's payments double first reserves the part
   through the Agreement's end (``Reservation06``), since the ruling falls past
@@ -20,7 +23,25 @@ period's earnings are held (``RateDispute07``), and a case is filed and ruled:
   ruling still at its gate, lane time moves past the second period's end, so the
   part earns that period after the delivery end; the ruling then resumes and
   applies every effect at that instant (``SellerFiling10``), and a servicing
-  step records the authority's stop with no further filing (``SellerFiling11``);
+  step records the authority's stop with no further filing (``SellerFiling11``).
+  The on-demand preset's penalty, 24 periods' price, exceeds the one period the
+  part then holds, which it takes whole: the cap binding on the rate part;
+- **a spot seller's emergency filing** — the seller's filing on a spot deal,
+  through the same stages. A spot option states no premature-stop penalty, its
+  seller being entitled to stop with notice, so the ruling carries none, as the
+  producer rules a filing under none: the stop and its reversal alone, the
+  first period's earnings left held for the seller (``SpotFiling10b``);
+- **the penalty above every holding** — the seller's filing on the
+  setup-priced option: once the stop's reversal returned the period earned
+  after the end, the penalty exceeds what both parts hold, the setup charge and
+  the first period, and takes both (``PenaltyCap10b``); the ruling programs no
+  reverse of the setup charge, which the producer's ruling of a delivered
+  deal's filing keeps;
+- **the setup charge alone held** — the seller's filing on the setup-priced
+  option a minute into the first period, before any period is earned
+  (``PenaltyCap07``), its ruling applied at once: the stop returns the period it
+  falls in, and the penalty takes the setup charge, all the parts then hold
+  (``PenaltyCap10``);
 - **the buyer's contested case** — the buyer files through the mediation kit's
   dispute adapter in the harness (``ContestedCase08``), a servicing step answers
   the case as respondent, which contests it (``ContestedCase09``), an operator
@@ -71,6 +92,18 @@ Each then runs the canonical teardown, ``Stage11a2`` and ``Stage11b``, reads the
 payer's returns (``RateDispute12``) and, the case closed, the seller's list
 reading the deal ``ended`` with no open extension (``RateDispute13``).
 
+A case over a rate part already paid out ends its deal by the buyer's own stop
+a minute into the first period, as the recurring purchase does
+(``Recurring08``, the teardown, ``Recurring09``). The part's hold runs from its
+stop for the Agreement's dispute window, so lane time is set past the release
+instant its snapshot states, and the part pays out the started period
+(``PaidOut10``). The buyer then files through the mediation kit's dispute
+adapter in the harness: payments will not extend a stopped part holding
+nothing, so the double accepts the filing with the part ``not_held``,
+``paid_out``, dismisses the case with nothing held, and no money moves
+(``PaidOut11``); the seller's list reads the deal ``ended`` (``RateDispute13``).
+Lane time only moves forward, so the modules after it start where it left it.
+
 What the authorities emit — the dispute authority's signed record of the case,
 read as the buyer through the mediation kit's public client, and the payments
 snapshot its effects moved — is asserted through the row's assertion in
@@ -97,6 +130,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
@@ -112,6 +146,7 @@ from tests.e2e.roles.helpers.mediation import MediationTarget, file_as_buyer, re
 from tests.e2e.roles.helpers.payments import payment_setting
 from tests.e2e.roles.helpers.producer_assertions import (
     assert_contested_case_ruled,
+    assert_paid_out_case_dismissed,
     assert_payee_filing_ruled,
     assert_payer_stop,
     assert_payer_surrender_ruled,
@@ -121,9 +156,11 @@ from tests.e2e.roles.helpers.rate_servicing_stages import (
     premature_stop_penalty,
 )
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
+    LANE_RATE_TERMS,
     PERIOD_GROSS,
     PERIOD_SECONDS,
     STOP_INTO_PERIOD_SECONDS,
+    RateTerms,
     RecurringPurchaseDriver,
     begin_teardown,
     lane_double_run,
@@ -171,6 +208,11 @@ class RateDisputeState(RateServicingState):
     _surrendered_unreachable: bool = False
     #: A servicing step ran while the case's ruling was stopped part-way.
     _ruling_held_seen: bool = False
+    #: Lane time passed the stopped rate part's release, and it paid out.
+    _part_paid_out: bool = False
+    #: The seller's filing's ruling is installed, its penalty, which is zero
+    #: under a spot option, recorded in ``penalty``.
+    _ruling_installed: bool = False
 
 
 def _require_lane_doubles(lane_time: LaneTime | None) -> None:
@@ -182,11 +224,14 @@ def _require_lane_doubles(lane_time: LaneTime | None) -> None:
                     "payments target reaches (PAYMENTS.LANE_OWNED)")
 
 
-def _the_part(payments_config: Any, deal_state: RateDisputeState) -> dict[str, Any]:
+def _the_part(payments_config: Any, deal_state: RateDisputeState,
+              terms: RateTerms = LANE_RATE_TERMS) -> dict[str, Any]:
+    """The deal's rate part, the snapshot holding no other part but the setup's
+    once part before it where ``terms`` prices one."""
     snapshot = transaction_snapshot(payments_config, deal_state.payer_account,
                                     deal_state.settlement_id)
-    assert len(snapshot["parts"]) == 1, snapshot["parts"]
-    part: dict[str, Any] = snapshot["parts"][0]
+    assert len(snapshot["parts"]) == terms.rate_part + 1, snapshot["parts"]
+    part: dict[str, Any] = snapshot["parts"][terms.rate_part]
     return part
 
 
@@ -284,8 +329,8 @@ def surrender_by_the_buyers_end(purchase_cli: Any, deal_driver: RecurringPurchas
 def _ruling_recorded(deal_driver: RecurringPurchaseDriver, deal_state: RateDisputeState, *,
                      filings: list[str]) -> Any:
     """The storefront's read once a servicing step read the ruling: the end
-    recorded as the ruling's at the case's delivery end, the part's final stop
-    the authority's, and no filing beyond ``filings``' outcomes."""
+    recorded as the ruling's at the case's delivery end, the rate part's final
+    stop the authority's, and no filing beyond ``filings``' outcomes."""
     read = deal_driver.lifecycle_read(deal_state.negotiation_id)
     end = read.delivery.recorded_end
     assert end is not None, f"the storefront recorded no end: {read.delivery}"
@@ -293,10 +338,26 @@ def _ruling_recorded(deal_driver: RecurringPurchaseDriver, deal_state: RateDispu
         f"the storefront recorded the end {end.cause!r} at {end.ended_at}, not the ruling's "
         f"at {deal_state.delivery_end_at}: {end}"
     )
-    (part,) = read.authority.parts
+    rate_part = str(deal_driver.rate_terms.rate_part)
+    (part,) = [part for part in read.authority.parts if part.part == rate_part]
     assert part.final_stop is not None and part.final_stop.cause == "authority", part
     assert [filing.outcome.status for filing in read.filings] == filings, read.filings
     return read
+
+
+def _assert_sellers_filing_ruled(record: list[dict[str, Any]], snapshot: dict[str, Any],
+                                 mediation_target: MediationTarget, terms: RateTerms,
+                                 deal_state: RateDisputeState) -> None:
+    """The seller's filing ruled as a mechanical ruling of a payee's
+    ``delivery_end``, on the rate part and any setup charge the option prices
+    (``assert_payee_filing_ruled``)."""
+    assert_payee_filing_ruled(
+        record, snapshot, case_ref=deal_state.case_ref,
+        payee=str(payment_setting("SELLER_ACCOUNT")), claimed_end=deal_state.delivery_end_at,
+        authority=mediation_target.account, penalty=deal_state.penalty,
+        period_price=PERIOD_GROSS, period_seconds=PERIOD_SECONDS, part=terms.rate_part,
+        setup_part=None if terms.setup_amount is None else 0,
+    )
 
 
 # ===========================================================================
@@ -305,10 +366,11 @@ def _ruling_recorded(deal_driver: RecurringPurchaseDriver, deal_state: RateDispu
 
 class RateDispute07_FirstPeriodHeld:
     def test_d07_the_first_periods_earnings_are_held(
-        self, payments_config, lane_time, deal_state: RateDisputeState,
+        self, payments_config, lane_time, deal_driver: RecurringPurchaseDriver,
+        deal_state: RateDisputeState,
     ):
         """Lane time a minute into the second period: the payments double has
-        earned the first period and holds it, and the part runs on.
+        earned the rate part's first period and holds it, and the part runs on.
 
         That instant is the case's delivery end, the seller's recorded end or
         the buyer's claimed one, since lane time holds it until a stage moves it.
@@ -316,10 +378,11 @@ class RateDispute07_FirstPeriodHeld:
         require_state(deal_state, "_accepted_money_shown", "_teardown_gate_armed",
                       "payer_account", "settlement_id")
         _require_lane_doubles(lane_time)
-        started = int(_the_part(payments_config, deal_state)["started"])
+        terms = deal_driver.rate_terms
+        started = int(_the_part(payments_config, deal_state, terms)["started"])
         instant = started + INTO_SECOND_PERIOD_SECONDS
         reach_lane_instant(lane_time, instant, fixed_by_agreement=False)
-        part = _the_part(payments_config, deal_state)
+        part = _the_part(payments_config, deal_state, terms)
         assert (part["rate"]["periodsEarned"], int(part["held"])) == ("1", PERIOD_GROSS), part
         assert part.get("stop") is None, part
         deal_state.delivery_end_at = instant
@@ -332,23 +395,26 @@ class RateDispute12_PayerReturned:
         self, payments_config, deal_state: RateDisputeState,
     ):
         """The payer's available balance is what ``Purchase01`` read less what
-        the part kept for the payee, its held and released amounts: the
-        unstarted remainder and every reversed amount came back, while nothing
-        else spends from the account."""
+        the parts kept for the payee, their held and released amounts — the
+        rate part's and any setup charge's — so the unstarted remainder and
+        every reversed amount came back, while nothing else spends from the
+        account."""
         require_state(deal_state, "_deal_ended", "payer_account", "payer_available_before",
                       "_teardown_job_completed")
-        part = _the_part(payments_config, deal_state)
-        kept = int(part["held"]) + int(part["released"])
+        parts = transaction_snapshot(payments_config, deal_state.payer_account,
+                                     deal_state.settlement_id)["parts"]
+        (asset,) = {part["asset"] for part in parts}
+        kept = sum(int(part["held"]) + int(part["released"]) for part in parts)
         before = deal_state.payer_available_before
         after = payer_available(payments_config, deal_state.payer_account)
-        asset = part["asset"]
         assert after == {**before, asset: before.get(asset, 0) - kept}, (
             f"payer {deal_state.payer_account}'s available balance is {after}; it was {before} "
-            f"before the purchase, and the part kept {kept} {asset}"
+            f"before the purchase, and the parts kept {kept} {asset}"
         )
         deal_state._payer_charged = True
-        log.info("[d12] Payer %s available %s; the part kept %s %s, reversed %s",
-                 deal_state.payer_account, after, kept, asset, part["reversed"])
+        log.info("[d12] Payer %s available %s; the parts kept %s %s, reversed %s",
+                 deal_state.payer_account, after, kept, asset,
+                 [part["reversed"] for part in parts])
 
 
 class RateDispute13_DealEnded:
@@ -384,33 +450,45 @@ class RateDispute13_DealEnded:
 
 class SellerFiling08_MechanicalRulingInstalled:
     def test_s08_a_gated_mechanical_ruling_on_the_sellers_filing_is_installed(
-        self, lane_double_rules: LaneDoubleRules, deal_state: RateDisputeState,
+        self, lane_double_rules: LaneDoubleRules, deal_driver: RecurringPurchaseDriver,
+        deal_state: RateDisputeState,
     ):
         """A rule on the deal's filing, held at its gate before any effect,
         ruling as the dispute authority documents a mechanical ruling of a
         payee's ``delivery_end``: basis ``payee_filed``, a delivery end, a stop
-        at that end returning its period, and the Agreement's premature-stop
-        penalty, closing the case. The ruling carries no reverse of its own: the
-        stop, applied once its time has passed, reverses what the part earned
-        since the end, the period ``SellerFiling10`` lets it earn before the
-        ruling applies.
+        of the rate part at that end returning its period, and the Agreement's
+        premature-stop penalty, closing the case. A spot option states no
+        penalty, and the producer's ruling of a filing under none carries no
+        penalty effect; nor does its ruling of a delivered deal's filing
+        reverse the setup's once part, which it keeps
+        (``payee-filed-delivered-keeps-setup``, under a zero penalty). No
+        published trace rules a setup part under a penalty: the penalty is the
+        effect the producer's ``payee-filed-undelivered-capped-penalty`` trace
+        states, which takes, there, what a once part still holds as well as the
+        rate part's, and the double applies it to what each part then holds.
+        The ruling carries no reverse of its own: the stop,
+        applied once its time has passed, reverses what the part earned since
+        the end, the period ``SellerFiling10`` lets it earn before the ruling
+        applies.
         """
-        require_state(deal_state, "delivery_end_at", "agreement", "settlement_id",
-                      "reserved_through")
+        require_state(deal_state, "delivery_end_at", "agreement", "settlement_id")
         penalty = premature_stop_penalty(deal_state.agreement)
+        effects: list[dict[str, Any]] = [
+            {"kind": "stop", "part": deal_driver.rate_terms.rate_part,
+             "at": deal_state.delivery_end_at, "partialPeriod": "returned"},
+        ]
+        if penalty:
+            effects.append({"kind": "penalty", "amount": str(penalty)})
         view = lane_double_rules.install("mediation", Rule(
             rule_id=SELLER_FILING_RULE,
             match={"operation": "file", "transaction": deal_state.settlement_id,
                    "filer": "payee"},
-            ruling=Ruling(basis="payee_filed", delivery_end=True, close=True, effects=[
-                {"kind": "stop", "part": 0, "at": deal_state.delivery_end_at,
-                 "partialPeriod": "returned"},
-                {"kind": "penalty", "amount": str(penalty)},
-            ]),
+            ruling=Ruling(basis="payee_filed", delivery_end=True, close=True, effects=effects),
             pause_before_effects=True,
         ))
         assert (view.matched, view.waiting) == (0, 0), view
         deal_state.penalty = penalty
+        deal_state._ruling_installed = True
         log.info("[s08] Gated mechanical ruling %s installed for transaction %s: penalty %s",
                  SELLER_FILING_RULE, deal_state.settlement_id, penalty)
 
@@ -418,15 +496,15 @@ class SellerFiling08_MechanicalRulingInstalled:
 class SellerFiling09_StorefrontFilesAsPayee:
     def test_s09_the_administrators_end_records_the_end_and_files_as_the_payee(
         self, storefront_admin_client, payments_config, lane_double_rules: LaneDoubleRules,
-        deal_state: RateDisputeState,
+        deal_driver: RecurringPurchaseDriver, deal_state: RateDisputeState,
     ):
         """The storefront's administrator ends the delivery as a failure: the
         storefront records the operator's end at the lane instant, files
         ``delivery_end`` as the payee and begins the teardown, held at its gate.
-        The mediation double accepts the filing, holding the part by an
-        extension, and its ruling waits at the gate; payments has stopped
-        nothing."""
-        require_state(deal_state, "penalty", "delivery_end_at", "negotiation_id",
+        The mediation double accepts the filing, holding each part, the rate
+        part and any setup charge, by an extension, and its ruling waits at the
+        gate; payments has stopped nothing."""
+        require_state(deal_state, "_ruling_installed", "delivery_end_at", "negotiation_id",
                       "settlement_id")
         deal_state._deal_ending = True
         ended_at, case_ref = filed_as_payee(
@@ -436,8 +514,10 @@ class SellerFiling09_StorefrontFilesAsPayee:
         assert (case.case_ref, case.state, case.filer) == (case_ref, "applying", "payee"), case
         view = lane_double_rules.view("mediation", SELLER_FILING_RULE)
         assert (view.matched, view.waiting) == (1, 1), view
-        part = _the_part(payments_config, deal_state)
-        assert part.get("stop") is None and len(part["extensions"]) == 1, part
+        assert _the_part(payments_config, deal_state, deal_driver.rate_terms).get("stop") is None
+        parts = transaction_snapshot(payments_config, deal_state.payer_account,
+                                     deal_state.settlement_id)["parts"]
+        assert [len(part["extensions"]) for part in parts] == [1] * len(parts), parts
         deal_state.case_ref = case.case_ref
         log.info("[s09] Operator end of Agreement %s at %s filed as case %s; its ruling waits",
                  deal_state.negotiation_id, deal_state.delivery_end_at, case.case_ref)
@@ -446,36 +526,33 @@ class SellerFiling09_StorefrontFilesAsPayee:
 class SellerFiling10_RulingApplied:
     def test_s10_the_mechanical_ruling_applies_after_the_part_earned_past_the_end(
         self, payments_config, mediation_target, lane_time, lane_double_rules: LaneDoubleRules,
-        deal_state: RateDisputeState,
+        deal_driver: RecurringPurchaseDriver, deal_state: RateDisputeState,
     ):
         """Lane time moves a period on, past the second period's end, which the
-        part earns after the delivery end; then the ruling resumes. The double
-        applies every effect at that instant — the stop, whose time has passed,
-        is a stop now followed by the reversal of that period, and the penalty
-        reverses what the part then holds — lifts the case's extension and
-        closes the case. The authority's record and the payments snapshot are
-        read and asserted through ``assert_payee_filing_ruled``. No servicing
-        step runs while the ruling waits."""
-        require_state(deal_state, "case_ref", "delivery_end_at", "reserved_through", "penalty",
-                      "agreement", "negotiation_id")
+        rate part earns after the delivery end; then the ruling resumes. The
+        double applies every effect at that instant — the stop, whose time has
+        passed, is a stop now followed by the reversal of that period, and any
+        penalty reverses what the parts then hold — lifts the case's extensions
+        and closes the case. The authority's record and the payments snapshot
+        are read and asserted through ``assert_payee_filing_ruled``. No
+        servicing step runs while the ruling waits."""
+        require_state(deal_state, "case_ref", "delivery_end_at", "reserved_through",
+                      "_ruling_installed", "agreement", "negotiation_id")
+        terms = deal_driver.rate_terms
         ruled_at = deal_state.delivery_end_at + PERIOD_SECONDS
         assert ruled_at < deal_state.reserved_through, (ruled_at, deal_state.reserved_through)
         reach_lane_instant(lane_time, ruled_at, fixed_by_agreement=False)
-        part = _the_part(payments_config, deal_state)
+        part = _the_part(payments_config, deal_state, terms)
         assert (part["rate"]["periodsEarned"], part.get("stop")) == ("2", None), part
         view = lane_double_rules.resume(SELLER_FILING_RULE)
         assert view.waiting == 0, view
         assert _the_case(lane_double_rules, deal_state.settlement_id).state == "closed"
         record, snapshot = _producer_output(payments_config, mediation_target, deal_state)
-        assert_payee_filing_ruled(
-            record, snapshot, case_ref=deal_state.case_ref,
-            payee=str(payment_setting("SELLER_ACCOUNT")), claimed_end=deal_state.delivery_end_at,
-            authority=mediation_target.account, penalty=deal_state.penalty,
-            period_price=PERIOD_GROSS, period_seconds=PERIOD_SECONDS,
-        )
+        _assert_sellers_filing_ruled(record, snapshot, mediation_target, terms, deal_state)
         deal_state._ruling_applied = True
         log.info("[s10] Case %s ruled at %s: stopped, reversed %s, case closed",
-                 deal_state.case_ref, ruled_at, snapshot["parts"][0]["reversed"])
+                 deal_state.case_ref, ruled_at,
+                 [item["reversed"] for item in snapshot["parts"]])
 
 
 class SellerFiling11_StorefrontRecordsTheRuling:
@@ -1061,3 +1138,185 @@ class Unreachable14_StorefrontRecordsTheEnd:
         log.info("[u14] Agreement %s's end recorded %s at %s; fulfillment %s tearing down",
                  deal_state.negotiation_id, end.cause, end.ended_at,
                  deal_state.teardown_fulfillment_id)
+
+
+# ===========================================================================
+# A spot seller's emergency filing
+# ===========================================================================
+
+class SpotFiling10b_FirstPeriodKept:
+    def test_sf10b_with_no_penalty_the_first_periods_earnings_stay_held(
+        self, payments_config, deal_state: RateDisputeState,
+    ):
+        """The spot option states no penalty, so the ruling took nothing beyond
+        the stop's reversal of the period earned after the end: the part still
+        holds the first period's earnings for the seller, and has reversed only
+        the second's."""
+        require_state(deal_state, "_ruling_applied")
+        assert deal_state.penalty == 0, deal_state.penalty
+        part = _the_part(payments_config, deal_state)
+        assert (int(part["held"]), int(part["reversed"])) == (PERIOD_GROSS, PERIOD_GROSS), part
+        log.info("[sf10b] Transaction %s holds the first period's %s for the seller",
+                 deal_state.settlement_id, part["held"])
+
+
+# ===========================================================================
+# The ends of the premature-stop penalty's cap, on the setup-priced option
+# ===========================================================================
+
+def _setup_and_rate_parts(payments_config: Any, deal_driver: RecurringPurchaseDriver,
+                          deal_state: RateDisputeState) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The setup's once part and the rate part, the setup-priced option's two."""
+    assert deal_driver.rate_terms.setup_amount is not None, (
+        "the row lists the lane's setup-priced option")
+    setup, rate = transaction_snapshot(payments_config, deal_state.payer_account,
+                                       deal_state.settlement_id)["parts"]
+    return setup, rate
+
+
+class PenaltyCap07_SetupAloneHeld:
+    def test_pc07_inside_the_first_period_only_the_setup_charge_is_held(
+        self, payments_config, lane_time, deal_driver: RecurringPurchaseDriver,
+        deal_state: RateDisputeState,
+    ):
+        """Lane time a minute into the first period, the case's delivery end:
+        the setup's once part holds the setup charge whole, and the rate part,
+        running, has earned no period and holds nothing."""
+        require_state(deal_state, "_accepted_money_shown", "_teardown_gate_armed",
+                      "payer_account", "settlement_id")
+        _require_lane_doubles(lane_time)
+        terms = deal_driver.rate_terms
+        started = int(_the_part(payments_config, deal_state, terms)["started"])
+        instant = reach_lane_instant(lane_time, started + STOP_INTO_PERIOD_SECONDS,
+                                     fixed_by_agreement=False)
+        setup, rate = _setup_and_rate_parts(payments_config, deal_driver, deal_state)
+        assert (int(setup["held"]), int(setup["released"])) == (terms.setup_amount, 0), setup
+        assert (rate["rate"]["periodsEarned"], int(rate["held"])) == ("0", 0), rate
+        assert rate.get("stop") is None, rate
+        deal_state.delivery_end_at = instant
+        log.info("[pc07] Transaction %s at %s: the setup charge of %s held alone",
+                 deal_state.settlement_id, instant, terms.setup_amount)
+
+
+class PenaltyCap10_SetupChargeAloneTaken:
+    def test_pc10_the_ruling_applied_at_once_takes_the_setup_charge_alone(
+        self, payments_config, mediation_target, lane_double_rules: LaneDoubleRules,
+        deal_driver: RecurringPurchaseDriver, deal_state: RateDisputeState,
+    ):
+        """With lane time still at the delivery end, the ruling resumes and the
+        double applies every effect at once: the stop, at the end, is a stop
+        now returning the period it falls in, so the rate part earned nothing
+        and refunds all it was paid; the Agreement's penalty, above every
+        holding, reads what the parts then hold — the setup charge alone — and
+        reverses it whole to the payer. The authority's record and the
+        payments snapshot are asserted through ``assert_payee_filing_ruled``.
+        No servicing step runs while the ruling waits."""
+        require_state(deal_state, "case_ref", "delivery_end_at", "_ruling_installed",
+                      "agreement", "negotiation_id")
+        terms = deal_driver.rate_terms
+        view = lane_double_rules.resume(SELLER_FILING_RULE)
+        assert view.waiting == 0, view
+        assert _the_case(lane_double_rules, deal_state.settlement_id).state == "closed"
+        record, snapshot = _producer_output(payments_config, mediation_target, deal_state)
+        _assert_sellers_filing_ruled(record, snapshot, mediation_target, terms, deal_state)
+        setup, rate = snapshot["parts"]
+        assert terms.setup_amount is not None and deal_state.penalty > terms.setup_amount, (
+            deal_state.penalty, terms.setup_amount)
+        assert (int(setup["held"]), int(setup["reversed"])) == (0, terms.setup_amount), setup
+        assert (int(rate["held"]), int(rate["released"]), int(rate["reversed"])) == (0, 0, 0), rate
+        deal_state._ruling_applied = True
+        log.info("[pc10] Case %s ruled at %s: the penalty of %s took the setup charge of %s alone",
+                 deal_state.case_ref, deal_state.delivery_end_at, deal_state.penalty,
+                 terms.setup_amount)
+
+
+class PenaltyCap10b_EveryHoldingTaken:
+    def test_pc10b_the_penalty_above_every_holding_took_them_all(
+        self, payments_config, deal_driver: RecurringPurchaseDriver,
+        deal_state: RateDisputeState,
+    ):
+        """The Agreement's penalty exceeds what the parts held once the stop's
+        reversal returned the period earned after the end — the setup charge
+        and the rate part's first period — so it took both: the setup charge
+        reversed whole, and the rate part holding nothing, both its periods
+        reversed. The amounts show what the penalty took, not the order the
+        double took it in, since it took everything."""
+        require_state(deal_state, "_ruling_applied", "penalty")
+        terms = deal_driver.rate_terms
+        setup, rate = _setup_and_rate_parts(payments_config, deal_driver, deal_state)
+        assert terms.setup_amount is not None
+        assert deal_state.penalty > terms.setup_amount + PERIOD_GROSS, deal_state.penalty
+        assert (int(setup["held"]), int(setup["released"]), int(setup["reversed"])) == (
+            0, 0, terms.setup_amount), setup
+        assert (int(rate["held"]), int(rate["released"]), int(rate["reversed"])) == (
+            0, 0, 2 * PERIOD_GROSS), rate
+        log.info("[pc10b] The penalty of %s took the setup charge of %s and the period held",
+                 deal_state.penalty, terms.setup_amount)
+
+
+# ===========================================================================
+# A case over a rate part already paid out
+# ===========================================================================
+
+class PaidOut10_PartPaidOut:
+    def test_po10_lane_time_passes_the_parts_release_and_it_pays_out(
+        self, payments_config, lane_time, deal_state: RateDisputeState,
+    ):
+        """The buyer's stop ended the part, whose hold runs from its stop for
+        the Agreement's dispute window: lane time is set past the release
+        instant the signed snapshot states, and the part has paid out what its
+        stop settled, the started period, holding nothing."""
+        require_state(deal_state, "buyer_end", "_teardown_job_completed", "_payer_charged",
+                      "payer_account", "settlement_id")
+        _require_lane_doubles(lane_time)
+        part = _the_part(payments_config, deal_state)
+        assert part.get("releaseAt") and int(part["released"]) == 0, part
+        release = int(datetime.fromisoformat(part["releaseAt"].replace("Z", "+00:00")).timestamp())
+        reach_lane_instant(lane_time, release + 1, fixed_by_agreement=False)
+        part = _the_part(payments_config, deal_state)
+        assert (int(part["held"]), int(part["released"])) == (0, PERIOD_GROSS), part
+        assert int(part["stop"]["settled"]["gross"]) == PERIOD_GROSS, part
+        deal_state.delivery_end_at = int(part["stop"]["effectiveAt"])
+        deal_state._part_paid_out = True
+        log.info("[po10] Lane time set past %s: transaction %s paid out %s",
+                 release, deal_state.settlement_id, part["released"])
+
+
+class PaidOut11_BuyerFilesOverThePaidOutPart:
+    def test_po11_the_buyers_filing_is_accepted_with_nothing_held_and_moves_no_money(
+        self, payments_config, mediation_target, lane_double_rules: LaneDoubleRules,
+        buyer_evidence: Path, deal_state: RateDisputeState,
+    ):
+        """The buyer files ``delivery_end`` at its stop's instant through the
+        mediation kit's dispute adapter, as its lifecycle would. Payments will
+        not extend a stopped part holding nothing, so the double accepts the
+        filing with the part ``not_held`` because it ``paid_out`` and dismisses
+        the case with nothing held. The authority's record and the payments
+        snapshot, beside the one read before the filing, are asserted through
+        ``assert_paid_out_case_dismissed``, and the payer's available balance
+        is what it was before the filing."""
+        require_state(deal_state, "_part_paid_out", "delivery_end_at", "negotiation_id",
+                      "settlement_id", "agreement", "payer_account")
+        before = transaction_snapshot(payments_config, deal_state.payer_account,
+                                      deal_state.settlement_id)
+        available = payer_available(payments_config, deal_state.payer_account)
+        outcome = file_as_buyer(mediation_target, negotiation_id=deal_state.negotiation_id,
+                                transaction=deal_state.settlement_id,
+                                agreement=deal_state.agreement, store=buyer_evidence,
+                                ended_at=deal_state.delivery_end_at)
+        assert outcome.status == "accepted" and outcome.filing is not None, outcome
+        assert [(part.part, part.status, part.reason) for part in outcome.filing.parts] == [
+            ("0", "not_held", "paid_out")], outcome
+        deal_state.case_ref = str(outcome.filing.case_ref)
+        case = _the_case(lane_double_rules, deal_state.settlement_id)
+        assert (case.case_ref, case.state, case.filer) == (
+            deal_state.case_ref, "closed", "payer"), case
+        record, snapshot = _producer_output(payments_config, mediation_target, deal_state)
+        assert_paid_out_case_dismissed(
+            record, before, snapshot, case_ref=deal_state.case_ref,
+            payer=str(deal_state.payer_account), claimed_end=deal_state.delivery_end_at,
+            authority=mediation_target.account,
+        )
+        assert payer_available(payments_config, deal_state.payer_account) == available
+        log.info("[po11] Case %s over paid-out transaction %s dismissed with nothing held",
+                 deal_state.case_ref, deal_state.settlement_id)

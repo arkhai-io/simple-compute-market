@@ -119,10 +119,13 @@ BUYER_MODULE ?= e2e_deal_buyer_cli or e2e_buy
 # setup-priced option alone, and the non-delivery rows each removing their
 # rules from the lane's doubles when they end; `e2e_vm_rate_watchdog` runs the
 # shipped `market buy` in the harness's process on a deal of its own; and
-# `e2e_vm_rate_dispute`'s five rows each file and rule a case on a rate deal of
-# their own, removing their rules from the lane's doubles when they end; the
-# buyer's end with the payment authority unreachable makes the payments double
-# unavailable only while its buyer first ends the deal.
+# `e2e_vm_rate_dispute`'s nine rows each file a case on a rate deal of their
+# own, removing any rules they install on the lane's doubles when they end;
+# the buyer's end with the payment authority unreachable makes the payments
+# double unavailable only while its buyer first ends the deal, the penalty's
+# cap rows list the lane's setup-priced option alone, and the case over a
+# paid-out part sets lane time past its stopped part's release, so a module
+# after it starts where it left it.
 # `e2e_pool_declared_modes` stops at the reservation boundary: its reserve is
 # refused before a reservation exists, so it leaves none for a later module.
 E2E_MODULE ?= e2e_vm_payment_deal or e2e_vm_payment_purchase or e2e_vm_recurring_purchase \

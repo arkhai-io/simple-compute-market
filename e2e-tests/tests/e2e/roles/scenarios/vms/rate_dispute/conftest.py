@@ -1,8 +1,9 @@
 """Fixtures every VM rate-dispute row takes; each module names its own row.
 
 A row module supplies ``rate_row``: the resource, executor, pool and GPU model
-its deal is sold on, which no other scenario on the stack lists. The purchase,
-its driver and its cleanup are the VM recurring purchase's
+its deal is sold on, which no other scenario on the stack lists, the seller's
+notice its option states, a spot option's, and the setup charge it prices, if
+any. The purchase, its driver and its cleanup are the VM recurring purchase's
 (``test_vm_recurring_purchase.py``) over that row, paid by the lane's buyer.
 """
 
@@ -19,7 +20,11 @@ from tests.e2e.roles.buyer_cli import BuyerCli
 from tests.e2e.roles.helpers.cleanup import run_cleanup
 from tests.e2e.roles.helpers.mediation import MediationTarget, configured_mediation
 from tests.e2e.roles.helpers.payments import configured_payments, payment_setting
-from tests.e2e.roles.helpers.recurring_purchase_stages import recurring_purchase_cleanup
+from tests.e2e.roles.helpers.recurring_purchase_stages import (
+    PERIOD_SECONDS,
+    RateTerms,
+    recurring_purchase_cleanup,
+)
 from tests.e2e.roles.scenarios.vms.conftest import capacity_site_id
 from tests.e2e.roles.scenarios.vms.purchase_driver import (
     VmRecurringPurchaseDriver,
@@ -102,6 +107,8 @@ def deal_driver(
         purchase_registry=registry_client,
         seller_account=str(payment_setting("SELLER_ACCOUNT")),
         dispute_window=str(payment_setting("DISPUTE_WINDOW", "P7D")),
+        payee_notice_seconds=rate_row.payee_notice_seconds,
+        rate_terms=RateTerms(PERIOD_SECONDS, setup_amount=rate_row.setup_amount),
     )
 
 

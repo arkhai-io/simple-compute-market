@@ -1045,16 +1045,159 @@ Delivers rows 10 and 13 on rate deals (D9, D10). Implements `test-compatibility`
 "The remaining rate rows are qualified on lane time", those rows. Touches
 `e2e-tests/tests/e2e/roles/scenarios/vms/rate_dispute/` and its `stages.py`.
 
-- [ ] 5c.1 Add under `e2e_vm_rate_dispute`, each on its own deal: a spot seller's
+- [x] 5c.1 Add under `e2e_vm_rate_dispute`, each on its own deal: a spot seller's
   emergency filing through the storefront's administrator end, ruled as the producer's
   trace rules a payee's filing; the ends of the premature-stop penalty's cap — the cap
   binding where the penalty exceeds what is held, and on the setup-priced option the
   setup charge alone held before any period is earned; and a case over a rate part
   already paid out, the filing accepted with the part `not_held` and no money moved
   (D9, D10). Verify each locally against the VM lane.
-- [ ] 5c.2 Verify the section: `e2e_vm_rate_dispute` passing locally on a fresh stack, the
+  Done: four modules under `e2e_vm_rate_dispute`, their stages in
+  `vms/rate_dispute/stages.py`, their hosts, pools, resources and GPU models (`A100`,
+  `L40`, `RTX 5090`, `RTX 6000 Ada`) in `host_registry.py`, their orders in
+  `tests/unit/test_recurring_purchase_stages.py`:
+  - `test_spot_seller_filing.py`: the seller-filing row's stages on a spot option. The
+    lane's spot option states no `premature_stop_penalty` (the preset sets one only
+    where no seller stop is entitled), so `premature_stop_penalty` now reads an absent
+    term as zero, and `SellerFiling08` programs no penalty effect under a zero penalty,
+    as the producer's `payee-filed-delivered-keeps-setup` trace (penalty `"0"`) rules
+    with none. `assert_payee_filing_ruled` expects the effects `end_delivery, stop`
+    when the penalty is zero. Ruled a period on: the stop's reversal of the second
+    period alone, the first period left held for the seller (`SpotFiling10b`; `[d12]`
+    kept 250000).
+  - The cap's ends. The on-demand preset's penalty is 24 periods' price (6,000,000),
+    so the existing `test_seller_filing.py` row already binds the cap on the rate part:
+    its penalty takes the one period held after the stop's reversal (`[d12]` kept 0,
+    reversed 500000 in both runs below). Rather than a second deal re-proving that, the
+    binding end runs on the setup-priced option, where a capped penalty takes from a
+    once part as well as the rate part, as the producer's
+    `payee-filed-undelivered-capped-penalty` trace's penalty takes a once part's
+    remaining hold: `test_penalty_above_holdings.py`, the seller-filing stages on the
+    setup-priced option a minute into the second period, the penalty exceeding the
+    setup charge and the first period and taking both (`PenaltyCap10b`: setup reversed
+    100000, rate part reversed 500000, nothing held or released; the amounts show what
+    it took, not the order). The ruling programs no reverse of the setup charge, as the
+    producer's `payee-filed-delivered-keeps-setup` ruling of a delivered filing keeps
+    it, under a zero penalty: no published trace rules a setup part under a penalty, so
+    what the penalty takes from the setup part is the double's penalty rule over the
+    payments engine, not a producer ruling. And
+    `test_setup_alone_held.py`: the setup-priced option a minute into the first period,
+    the rate part having earned nothing (`PenaltyCap07`), the ruling resumed at once
+    (`PenaltyCap10`): the stop at the end is a stop now returning its period, and the
+    penalty takes the setup charge alone (setup reversed 100000, rate part reversed 0).
+    `assert_payee_filing_ruled` gains `setup_part`: the setup part's protection and
+    lift, its reversals the penalty's alone, the penalty summed over both parts and
+    capped at what both held after the stop's reversal; its failure for the cap now
+    names "the authority's penalty reversals over every held part".
+  - `test_paid_out_case.py`: the recurring purchase's buyer's end (`Recurring08`, the
+    teardown, `Recurring09`), then `PaidOut10` sets lane time past the stopped part's
+    `releaseAt` (its hold runs `afterStop` the dispute window, 15 days), the part
+    paid out 250000 and holding nothing; `PaidOut11` files as the buyer through
+    `file_as_buyer` at the stop's instant: accepted, part 0 `not_held`, `paid_out`, the
+    case closed at the double, asserted through the new
+    `producer_assertions.assert_paid_out_case_dismissed` (filed once by the payer, the
+    part's protection, no ruled entry, closed `dismissed`/`nothing_held` with no
+    effect, no payment event from the authority's account, the part's amounts and stop
+    as the snapshot before the filing read them), and the payer's available balance
+    unchanged by the filing; then `RateDispute13` (listed `ended`, no open case). The
+    payments engine refuses an extend of a stopped part holding nothing
+    (`hold_not_extendable`), which the double reports `not_held`; a running rate part
+    holding nothing is still extended, so the row stops the part first.
+  Shared stages generalized for the setup-priced option and the spot option:
+  `rate_dispute/conftest.py`'s driver takes the row's notice and setup terms;
+  `_the_part` reads the rate part by `RateTerms.rate_part`; `RateDispute07`,
+  `SellerFiling08` to `10` and `_ruling_recorded` read it so; `SellerFiling09` holds
+  every part extended; `RateDispute12` sums what every part kept; `SellerFiling08` no
+  longer requires `reserved_through`, which only `SellerFiling10` reads, and records
+  `_ruling_installed`, which `SellerFiling09`/`10` and `PenaltyCap10` require in place
+  of `penalty`, since `require_state` reads a zero penalty as unset (the first lane run
+  skipped the spot row from `SellerFiling09` on for it). `Reservation06`
+  (`rate_servicing_stages.py`, shared with the rate servicing rows of both lanes) reads
+  the rate part by its index too.
+  Unit, `test_producer_dispute_assertions.py`: the seller's filing under no penalty
+  (holds with no penalty effect, the first period held; a penalty effect under none
+  fails naming the effects), on the setup-priced option ruled a period on (the penalty
+  taking both holdings) and at once in the first period (the setup charge alone),
+  failing naming a setup charge left held, a setup reversal for another effect, a
+  setup part not held; the paid-out dismissal holding on the engine's output (a payer
+  stop, eight days on the engine's seven-day hold, an extend refused
+  `hold_not_extendable`), failing naming a part held, money moved, a ruled entry, and
+  ignoring references, payloads, signatures and `observedAt`: passed.
+  System level, the VM lane locally under `E2E_VMS_PROJECT=coc-converge-vm`: the first
+  fresh-stack run of `e2e_vm_rate_dispute` passed the penalty's two rows and the
+  paid-out row whole and skipped the spot row from `SellerFiling09` (the zero-penalty
+  gate above); the second, fresh stack, `e2e_vm_rate_dispute` with
+  `e2e_vm_rate_servicing`, which shares `Reservation06`, passed in full (623); the
+  rows as they now stand are 5c.2's run.
+  Differs from the plan: the cap binding where the penalty exceeds what is held runs on
+  the setup-priced option, its setup-free form being the existing seller-filing row's
+  (above); no row shows a penalty smaller than what is held, which the plan does not
+  ask and the unit suite holds (`PENALTIES`' second, below the holding).
+- [x] 5c.2 Verify the section: `e2e_vm_rate_dispute` passing locally on a fresh stack, the
   e2e unit suite, and `change-workflow run pre-commit converge-ongoing-compute-leases`.
   End-to-end: `e2e_vm_rate_dispute`, which validation's pipeline run must show passing.
+  System level, locally under the change's own project names, each stack taken down
+  after: on a fresh VM stack, after the fresh-context check's fixes,
+  `e2e_vm_rate_dispute` with `e2e_vm_rate_servicing` passed in full (624), the nine
+  rate-dispute rows among them; on a fresh bare-metal stack
+  (`E2E_BARE_METAL_PROJECT=coc-converge-bm`), `e2e_bare_metal_rate_servicing`, whose
+  funds-exhausted and maximum-term rows share `Reservation06`, passed (91), run before
+  the check's fixes, which change `Reservation06` only to read the snapshot through
+  `_snapshot_of`. e2e unit suite (`make -C e2e-tests test-unit`): passed (1464, 1
+  skipped) before the check; the focused unit suites
+  (`test_recurring_purchase_stages.py`, `test_producer_dispute_assertions.py`,
+  `test_scenario_lane_holds.py`) passed (170) after it, and the whole suite runs again
+  in the pre-commit below. `change-workflow run pre-commit`, on the final tree:
+  after-functional-change passed; pre-commit-functional passed (check-packaging, and
+  `test`, every suite, in 471s); pre-commit's only failure is the expected citation of
+  section 7's attachment,
+  `docs/attachments/converge-ongoing-compute-leases/live-verification.md`, which that
+  section creates. End-to-end scenarios confirmed as planned: `e2e_vm_rate_dispute` runs every
+  row of this section. No `change-workflow run test-before`: the e2e modules run only
+  against a lane, and the new unit tests call an assertion or a parameter the base does
+  not have, so they fail there as they are collected.
+
+  Fresh-context check of the section's diff, and what came of it:
+  - "Part by part in mandate order" was claimed of the penalty above every holding,
+    which takes everything held, so no amount shows the order: dropped from the stages,
+    the module, the README and the marker.
+  - `payee-filed-delivered-keeps-setup` was cited as ruling the setup charge "left to
+    the penalty"; it rules under a zero penalty, keeping the setup. The stages, the
+    assertion's docstring and the README now say what each trace shows, and that the
+    penalty's taking the setup charge is the double's rule over the payments engine;
+    recorded as unowned work in `openspec/changes/README.md`.
+  - `Reservation06` changed without the bare-metal lane run: run (above).
+  - The spot row's first period kept for the seller was not asserted in the lane:
+    `SpotFiling10b` asserts it.
+  - The README's shared paragraph, the marker and the Makefile comment did not fit the
+    paid-out row (teardown before the filing, no rules installed): reworded. Long lines
+    and an unreflowed paragraph and docstring: fixed. `Reservation06` reads through
+    `_snapshot_of`.
+  - Declined: `rate_servicing_stages._the_part` still reads the one part, since no
+    setup row uses the stages calling it; the setup part's index stays `0` where
+    `_assert_sellers_filing_ruled` names it, as `RateTerms` defines it; the setup part's
+    refund is not compared, since a once part owed from approval refunds nothing. The
+    check observed that the penalty rows' distinctive arithmetic is the double's, which
+    the delta requires anyway; recorded as the unowned row above. No second check: the
+    fixes were wording, one stage asserting what the row already reaches, and a helper
+    call.
+
+  Handoff:
+  - `premature_stop_penalty` reads an absent penalty as zero; `require_state` reads a
+    zero as unset, so a stage gating on the penalty skips under a spot option. The
+    seller filing's stages gate on `_ruling_installed` instead.
+  - A stage on the setup-priced option reads the rate part by `RateTerms.rate_part`,
+    the setup's once part at 0; `rate_dispute/conftest.py`'s driver now takes
+    `RateRow.payee_notice_seconds` and `setup_amount`, so 5d and 5e can list either
+    option.
+  - The payments engine extends a running rate part holding nothing but refuses a
+    stopped one (`hold_not_extendable`), which the mediation double reports
+    `not_held` with the reason read from the part's amounts; a paid-out case needs the
+    part stopped first.
+  - The paid-out row moves lane time 15 days on; modules after it on a stack start
+    there, as after the hold-passed module.
+  - The GPU models no e2e module names yet, for 5d to 6b: `B100`, `B200`, `GB10`,
+    `RTX 4000 Ada`, `RTX 4500 Ada`, `RTX 5000 Ada`. 5b's list is superseded.
 
 ## 5d. The VM lane's absent-seller and contested-evidence rows
 
