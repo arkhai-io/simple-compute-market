@@ -115,7 +115,8 @@ transaction the attempt still holds, and
 - **Small domain fixes:** `idempotency_key` is required on credits consume, and an
   exact replay of an introduction start whose completion failed completes it (D6).
 - **The complete route table.** Every route of every authority is declared from one
-  table mapped against the code (D6, D39). A `RERUN` route recognising an applied
+  table mapped against the code (D6, D39, D42, D43); the API-credits version probe
+  stays unauthenticated beside health (D41). A `RERUN` route recognising an applied
   request by a record answers it as applied before any check governing a new request,
   and one recognising it only by state answers from current state (D30); the routes
   that checked first are reordered — principal and identity rotations, the heartbeat,
@@ -346,3 +347,11 @@ section on idempotent operations (D30).
   declarations, and the completeness tests hold them.
 - D40 relay create and the splitter interrupt keyed: `physical-provisioning` spec; the
   interrupt's declaration is the record.
+- D41 the API-credits version probe unauthenticated: `marketplace-identity`
+  `architecture.md`, beside the route inventory's unauthenticated marks; the service's
+  composition and its route-coverage test are the record.
+- D42: no permanent destination — the route's declaration in its contract is the
+  record, as for every row of D6's table.
+- D43 the unauthenticated marks named: `marketplace-identity` `architecture.md`, with
+  D41; the rest is the route contracts' declarations.
+- D44: no permanent destination — the cadence is the plan's, not current behaviour.

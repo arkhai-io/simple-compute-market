@@ -258,9 +258,12 @@ The component's interface, walked through every caller:
   without verification, at every authority (design review 85, F1);
 - a route inventory, checked when the core is constructed over the application: every
   route in the application's route table carries an exact-retry declaration through
-  its admission, in either form, an explicit unauthenticated mark (health and the
-  OpenAPI document everywhere; the injected time route only where its authority does
-  not sign it, as the registry's API-key `/admin/time`), or a public mark (the
+  its admission, in either form, an explicit unauthenticated mark (health — `/health`
+  everywhere, and the API-credits service's `/api/v1/system/health` — and the OpenAPI
+  pages — `/docs`, `/docs/oauth2-redirect`, `/openapi.json`, `/redoc` — everywhere; the
+  API-credits service's version probe, `/api/v1/system/version` (D41); the injected
+  time route only where its authority does not sign it, as the registry's API-key
+  `/admin/time`), or a public mark (the
   registry's descriptor read, D24), and the authority refuses to start naming any
   route that has none of them (D5). A signed time-setting route — a
   storefront's, the API-credits service's — carries a `RERUN` declaration, since a
@@ -456,8 +459,9 @@ chose the reviewer's first alternative over domain guards recognising an older r
 which would need durable domain changes for the same effect, and over refusing later
 rotations while an earlier request may still retry, which blocks normal operator work.
 
-The table at the end of this decision is complete: every route of every authority,
-mapped against the code when section 7 stopped on the first table's omissions (D39).
+The table at the end of this decision lists every route of every authority, mapped
+against the code when section 7 stopped on the first table's omissions and again when
+its route check found two more (D39, D42, D43).
 
 *Design review 16, F3:* D6 first made the absolute setters `RERUN` on the ground that
 an exact retry re-asserts what the same caller asked for, bounding the harm to a caller
@@ -483,8 +487,8 @@ start whose completion failed completes it, as a new start does; seller dispatch
 once-only through its claim.
 
 The complete table. Health, the OpenAPI pages and the public listing reads are
-unauthenticated on every authority and outside it, as is the registry's API-key
-`/admin/time`. "Several transactions" names a `RECORDED` route whose handler writes in
+unauthenticated on every authority and outside it, as are the registry's API-key
+`/admin/time` and the API-credits service's version probe (D3, D41). "Several transactions" names a `RECORDED` route whose handler writes in
 more than one transaction, D7's third residual case; no `RECORDED` handler holds a
 write transaction across a call to another service. "Read" names, for a `RECORDED`
 route whose write is not itself idempotent, the read that shows whether it applied; an
@@ -525,9 +529,9 @@ its mock-profile routes):
 | `RERUN` | `provisioning_fulfillment_begin`, `provisioning_fulfillment_teardown` | keyed by the fulfillment request and its state |
 | `RERUN` | `provisioning_identity_rotate` | keyed by the nonce, the audit answered first (D36) |
 | `RERUN` | `provisioning_system_time` | moves only forward; a repeat after a later set answers the current instant's 409 (D30) |
-| `RERUN` | `provisioning_pools_validate`, `provisioning_test_job_evaluate`, `provisioning_host_connectivity` | dry runs and a probe |
+| `RERUN` | `provisioning_pools_validate`, `provisioning_fulfillment_validate`, `provisioning_test_job_evaluate` and its `/test/bare-metal` copy, `provisioning_host_connectivity` | dry runs and a probe; the fulfillment validation reads in a read transaction, acquiring nothing (D42) |
 | `RERUN` | `provisioning_job_credentials_admin`, `provisioning_fulfillment_result` | reads answering credentials, no body recorded (D38) |
-| `RERUN` | `provisioning_system_health`, `_status`, `_version`, `provisioning_jobs_list`, `provisioning_job_status`, `provisioning_job_logs`, `provisioning_hosts_list`, `provisioning_host_get`, `provisioning_host_definitions_export`, `provisioning_relays_list`, `provisioning_relay_get`, `provisioning_relay_leases`, `provisioning_pools_list`, `provisioning_pools_export`, `provisioning_pool_get`, `provisioning_lease_list`, `provisioning_lease_get`, `provisioning_fulfillment_status`, `provisioning_test_jobs_summary`, `_drain`, `provisioning_test_job_wait`, `provisioning_test_rules_list` | reads |
+| `RERUN` | `provisioning_system_health`, `_status`, `_version`, `provisioning_jobs_list`, `provisioning_job_status`, `provisioning_job_logs`, `provisioning_hosts_list`, `provisioning_host_get`, `provisioning_host_definitions_export`, `provisioning_relays_list`, `provisioning_relay_get`, `provisioning_relay_leases`, `provisioning_pools_list`, `provisioning_pools_export`, `provisioning_pool_get`, `provisioning_lease_list`, `provisioning_lease_get`, `provisioning_fulfillment_status`, `provisioning_test_jobs_summary`, `_drain`, `provisioning_test_job_wait`, `provisioning_test_rules_list` and its `/test/bare-metal` copy | reads |
 
 **The hosted site** (`kit/site`'s contracts, served by the provisioning service and the
 API-credits service; the definitions import by provisioning alone):
@@ -1692,7 +1696,8 @@ the buyer's API key.
 ### D39 — D6's table is complete
 
 D6's table lists every route of every authority by its declaration and basis, the
-registry as section 6 built it, mapped against the code at section 7's return, with each
+registry as section 6 built it, mapped against the code at section 7's first return
+(2026-11-27) and checked again at its second (2026-11-29, D42, D43), with each
 `RECORDED` route's read where D31 asks for one, each `RECORDED` route writing in more
 than one transaction, and D36's reorders. Each section declares its routes from it and
 checks its declarations against it; a route the table does not list, found at
@@ -1717,6 +1722,63 @@ gap and drop the busiest recorded body, but pulls negotiation and listing persis
 into a change already large; it would be its own change, depending on this one. Keeping
 relay create and the splitter interrupt `RECORDED`, which leaves one recognisable only
 by the replay layer and the other with two behaviours under one operation name.
+
+### D41 — The API-credits version probe stays unauthenticated
+
+The API-credits service serves `GET /api/v1/system/version` unsigned beside
+`/api/v1/system/health` (`domains/apicredits/service/src/apicredits_service/main.py`,
+`_UNSIGNED_PATHS`), so that an orchestrator holding no marketplace credential can probe
+which version runs; `marketplace-v0.4.0` serves it so. It keeps an unauthenticated
+mark in the route inventory (D3), as a probe beside health, and its answer is
+unchanged:
+
+```text
+GET /api/v1/system/version
+→ 200  {"service": "arkhai-apicredits-service", "version": "0.5.0"}   (unsigned)
+```
+
+A probe carries no request identity, so its unsigned answer is what
+`marketplace-identity` already admits; no caller verifies a signature on it, and what it
+answers is not secret. Provisioning signs its own `/api/v1/system/version` as the read
+`provisioning_system_version`; the two authorities differ here, and neither is changed
+to match the other.
+
+Rejected: a signed `RERUN` read `credits_system_version`, consistent with provisioning
+and narrowing the unauthenticated surface, but adding a contract and refusing a probe
+0.4.0 serves for a guarantee no caller checks; removing the route, which drops a
+facility added on purpose with nothing to replace it; deferring, which the inventory
+does not allow, since the core refuses to start over an unclassified route.
+
+### D42 — The fulfillment validation dry run is `RERUN`
+
+`provisioning_fulfillment_validate` (`POST /api/v1/fulfillment/validate`) answers
+whether a fulfillment would be accepted:
+`FulfillmentOrchestrator.validate_fulfillment` (`kit/fulfillment`) prepares it in a
+read transaction with `acquire=False`, writes nothing, and answers its issues, which
+carry no secret or contact. By D6's criterion it is a dry run, `RERUN` beside
+`provisioning_pools_validate`; its operation's target is the reservation its body
+names. It is not a mutation, so D5's double-dispatch harness owes it no case. Rejected:
+`RECORDED`, keeping a body for an answer a re-run gives currently; an unauthenticated
+mark, which would show any caller a settlement's and pool's state.
+
+### D43 — The table names what it covers
+
+What the inventory and D6's table cover is written, not read loosely: D3's
+unauthenticated marks name `/health`, the API-credits service's
+`/api/v1/system/health` and version probe (D41), and the OpenAPI pages `/docs`,
+`/docs/oauth2-redirect`, `/openapi.json` and `/redoc`; the mock profile's `RERUN` rows
+name the `/test/bare-metal` copies (`provisioning_test_bare_metal_*`) of the job
+evaluation and the rule list, as the `RECORDED` row names the copies of the rule
+writes; D39 records the second check of the table against the code and keeps its rule
+that a route found at implementation and not listed stops its section. Rejected:
+leaving the readings implicit, which is what stopped section 7 a third time.
+
+### D44 — The implementation cadence is unchanged
+
+D20's cadence and D29's reviewed foundation round stand. The plan adds
+`provisioning_fulfillment_validate` to section 7's declarations and the version probe's
+unauthenticated mark to section 8's API-credits wiring, and section 7 resumes at its
+route check. No round or section is added.
 
 ## Open Questions
 
