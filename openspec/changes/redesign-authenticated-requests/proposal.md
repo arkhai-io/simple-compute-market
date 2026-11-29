@@ -366,8 +366,8 @@ section on idempotent operations (D30).
   D41; the rest is the route contracts' declarations.
 - D44: no permanent destination — the cadence is the plan's, not current behaviour.
 - D45 the stage-event read a page, its query admitted: `market-composition` spec,
-  "Storefront deal controls are kit-owned route services"; `docs/configuration.md`'s
-  failure-policy table drops "and its SSE stream".
+  "Storefront deal controls are kit-owned route services"; `docs/configuration.md`,
+  "Storefront: fulfillment failure policy", whose `emit_event` row drops "and its SSE stream".
 - D46 the stream refusal the kit route service's, signed after admission:
   `market-composition` spec, the same requirement.
 - D47: no permanent destination — the restated requirement is D45's and D46's

@@ -36,6 +36,13 @@ task declares from that table and stops only on a route it does not list. Sectio
 replanned again; 9–14 gain D36's reorders and D37's and D40's tasks, and 16 and 17
 follow.
 
+*Amended a fifth time 2026-11-29:* sections 9–13 and tasks 15.1 and 15.2 became one
+section, 9, since no smaller unit of the storefront cutover passes a functional
+commit's checks; the tasks of 10–13, 15.1 and 15.2 are marked moved. Section 9 then
+gained D45–D47's stage-event read (design settled again 2026-11-29, its review
+waived): the read a page, a stream request refused by the storefront kit's route
+service after admission, and `Last-Event-ID` no longer read.
+
 Every section that declares routes declares, for each operation, whether it acts on a
 target object. `Market-Resource` is sent only for one that does (D2, D21). Every
 classification task's note names the declaration. Each authority here runs SQLite, so
@@ -3007,14 +3014,21 @@ in this section, so the lifecycle routes need no wrapper scoped to them, and the
 lifecycle client keeps sending through the storefront client, which moves to version 3
 here. None had started.
 
+*Amended 2026-11-29* against D45–D47, the design settled again for the stage-event
+read: 9.2 rebuilds the kit's stage-event route service as a page read refusing a
+stream request, 9.3–9.5 declare each storefront's read, and 9.12, 9.15 and 9.17 move
+each storefront's read onto it, each proving the restated `market-composition`
+scenarios. None had started.
+
 Moves the core storefront's authentication, the deal-lifecycle routes, the VM,
 bare-metal and API-credits storefronts and every client calling them onto the core:
 the lifecycle routes in the dependency form, the storefronts' routes in the form each
 authenticates in today, under one wrapper per storefront. It gives the lifecycle routes
 the reservation they lack and removes their invented refusal identity, keeps every
 storefront's evidence as records, drops core's replay table and the lifecycle transport
-rows, signs the callback refusals and binds the kit route services (D3, D5, D6, D7, D9,
-D15, D21–D23, D25, D28, D30, D36–D40). The requirements:
+rows, signs the callback refusals and binds the kit route services, the stage-event
+read among them as a page that refuses a stream request (D3, D5, D6, D7, D9, D15,
+D21–D23, D25, D28, D30, D36–D40, D45–D47). The requirements:
 - deal-lifecycle "The end-delivery acknowledgement is signed by the Agreement's seller",
   "A storefront keeps the buyer's signed opening", "A buyer accepts", "The buyer's
   transport verifies an acceptance", "A dispute submit is retried after its credential
@@ -3025,6 +3039,9 @@ D15, D21–D23, D25, D28, D30, D36–D40). The requirements:
 - compute-provisioning-contract "The storefront's acknowledgement is lost";
 - deployment-state "A storefront upgrades from marketplace 0.4.0", "A storefront upgrades
   with lifecycle transport rows";
+- market-composition "Storefront deal controls are kit-owned route services": "An event
+  read carries a parameter the signature does not bind", "An event read asks for a
+  stream", "An event read carries a Last-Event-ID header";
 - marketplace-identity "Each route declares how an exact retry is resolved", "A
   storefront route raises after authentication", "A delayed retry of an absolute setter
   follows a later write", "An applied rotation is retried after its proofs expired", "A
@@ -3059,6 +3076,8 @@ Touches:
   `admin_auth.py`, `seller_auth.py`, `buyer_auth.py`, `response_auth.py`; `controllers/`)
   and its tests;
 - `docs/attachments/lifecycle-routes/end_first_use.py`;
+- `docs/configuration.md` ("Storefront: fulfillment failure policy", the `emit_event`
+  row);
 - the doubles 9.21 names.
 
 The section is large: it is one commit because no smaller one passes every suite. Its
@@ -3079,11 +3098,22 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
       pause and resume, the pool-override `PUT` and `DELETE`, force-accept, admin reserve
       and release, run-cycle and projection refresh `RECORDED`. Record them in this
       task's note; a route the table does not list stops the section (D39).
+      Rebuild the stage-event route service, `StageEventRouteService` in
+      `kit/storefront/src/market_storefront_kit/deal_control_routes.py`, as a page read
+      (D45, D46): remove `signed_resource`, `_EVENT_QUERY`, `resume_point` and `stream`;
+      add the one stream check every storefront calls after admission and before
+      `page`, refusing a `stream` value other than `false` with
+      `DealControlRouteError(400, …)` naming polling, and admitting it absent or
+      `false`. In `docs/configuration.md`, the `emit_event` row drops "and its SSE
+      stream" (D45).
       Verify by `kit/storefront` and `kit/pool-overrides` suites, and an application
       integration test through the storefront client: a delayed exact retry of a listing
       pause after a later resume answered with the recorded outcome, the listing left
       resumed (marketplace-identity "A delayed retry of an absolute setter follows a later
       write"; storefront-publication "Exact retry of an administrator setter").
+      `kit/storefront`'s unit suite proves the stream check: `stream=true`, `stream=0`
+      and `stream=TRUE` refused 400, an absent or `false` value admitted, and no page
+      read on a refusal.
 - [ ] 9.3 Declare every VM storefront route as D6's table gives it; credential-bearing
       and contact-bearing routes `RERUN` recording no body (D38); each operation names
       whether it has a target (the plan's preamble). The lifecycle-loop `pause` and
@@ -3092,21 +3122,25 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
       list names its listing alone. The stage-event read names none. Their filters,
       folded into the resource today (`admin_identity.py`'s
       `_negotiation_list_resource`, `StageEventRouteService.signed_resource`), travel
-      as the query (D25, D28). Record the declarations in this task's note; a route the
-      table does not list stops the section (D39).
+      as the query (D25, D28); the stage-event read keeps its `stream` parameter for
+      the kit's stream check and stops reading `Last-Event-ID` (D45). Record the
+      declarations in this task's note; a route the table does not list stops the
+      section (D39).
 - [ ] 9.4 Declare every bare-metal storefront route as D6's table gives it, naming
       whether each operation has a target (the plan's preamble), replacing `CREDENTIAL_CAPABLE_ROUTES` and `without_access_material` with
       `RERUN` declarations that record no body. The negotiation list names its listing
       alone and the stage-event read none, their filters (`api.py`'s
       `_negotiation_list_resource` and stage-event resource) travelling as the query
-      (D25, D28). The lifecycle-loop `pause` and `resume` paths precede the lifecycle
-      router's `/{negotiation_id}` route (D39). Record the declarations in this task's
+      (D25, D28); the stage-event read gains the `stream` parameter for the kit's
+      stream check and stops reading `Last-Event-ID` (D45). The lifecycle-loop `pause`
+      and `resume` paths precede the lifecycle router's `/{negotiation_id}` route (D39). Record the declarations in this task's
       note; a route the table does not list stops the section (D39).
 - [ ] 9.5 Declare every API-credits storefront route as D6's table gives it, naming
       whether each operation has a target (the plan's preamble); `publish-from-quota` and the shared `RECORDED` routes are `RECORDED`. The
       negotiation list names its listing alone, its buyer filter
       (`admin_auth.py`'s `negotiation_list_resource`) travelling as the query (D25,
-      D28). `settle` and `settle_status` are `RERUN` recording no body, their answers
+      D28); the stage-event read names none, its filters travelling as the query, and
+      reads no `Last-Event-ID` (D45). `settle` and `settle_status` are `RERUN` recording no body, their answers
       carrying the buyer's API key (D38). Record the declarations in this task's note; a
       route the table does not list stops the section (D39).
 - [ ] 9.6 Replace `core_storefront.auth`'s request authentication, `ReplayStore` and the
@@ -3201,6 +3235,18 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
       a heartbeat retried after its send time left the skew window answered as recorded
       (9.11); a double-dispatch case per `RERUN` mutation, with the moved-precondition
       variants, and the completeness test.
+      The stage-event read (D45, D46): `controllers/system_controller.py`'s handler
+      calls the kit's stream check and `page`, its `StreamingResponse` branch and
+      `resume_point` call removed, and `admin_identity.py`'s `Last-Event-ID` refusal
+      goes with the middleware. Its integration tests replace `test_admin_api.py`'s
+      `test_an_event_read_the_signature_does_not_bind_is_refused` (market-composition
+      "Storefront deal controls are kit-owned route services"):
+      - a signed read with `stream=true` refused with a 400 the typed client's verifier
+        accepts, the log not read;
+      - a signed read with `since_id=40` and `Last-Event-ID: 90` answered with the page
+        after event 40;
+      - a signed read whose query an intermediary changed refused 401;
+      - a signed read with an unknown parameter answered with its page.
 - [ ] 9.13 Sign the service-peer callback's refusals (D15), and prove the resent
       capacity-released notification: provisioning's sender, through the version 3
       storefront client, resends a notification hours later under the same request
@@ -3218,9 +3264,17 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
       headers kept (D23). Verify by application integration tests through the typed
       client: the fulfillment access route retried after an end refused with no body
       recorded; the `seller-response:` item's record verifying through the evidence
-      verifiers with the seller's principal; a stage-event read whose query an
-      intermediary changed refused as an invalid proof (D25); a double-dispatch case per
-      `RERUN` mutation and the completeness test.
+      verifiers with the seller's principal; a double-dispatch case per `RERUN`
+      mutation and the completeness test.
+      The stage-event read (D45, D46): `api.py`'s `read_events` takes the `stream`
+      parameter, calls the kit's stream check before `page`, and stops reading
+      `Last-Event-ID`. Its integration tests (market-composition "Storefront deal
+      controls are kit-owned route services"):
+      - a signed read with `stream=true` refused with a 400 the typed client's verifier
+        accepts, the log not read;
+      - a signed read with `since_id=40` and `Last-Event-ID: 90` answered with the page
+        after event 40;
+      - a signed read whose query an intermediary changed refused 401 (D25).
 - [ ] 9.16 Answer an applied settle first (D36): the settle answers its settlement's
       status before `physical_terms`, so a listing changed or removed since does not
       refuse it. Verify by an application integration test: a settle retried after its
@@ -3236,6 +3290,16 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
       (marketplace-identity "A settlement answer carrying credentials is lost"); a settle
       retried after its escrow expired answered with its progress; a double-dispatch case
       per `RERUN` mutation and the completeness test.
+      The stage-event read (D45, D46): `controllers/system_controller.py`'s handler
+      calls the kit's stream check and `page`, its `StreamingResponse` branch and
+      `resume_point` call removed. Its integration tests replace
+      `test_trading_pause_api.py`'s parametrised refusal of the three queries
+      (market-composition "Storefront deal controls are kit-owned route services"):
+      - a signed read with `stream=true` refused with a 400 the typed client's verifier
+        accepts, the log not read;
+      - a signed read with `since_id=40` and `Last-Event-ID: 90` answered with the page
+        after event 40;
+      - a signed read whose query an intermediary changed refused 401.
 - [ ] 9.18 Move the storefront and deal-lifecycle clients to version 3:
       - `core/storefront-client`, sending its expected-authority set as the audience; its
         captures pass records through the seam (5a.6); replace its "reuse `request_id`"
@@ -3414,6 +3478,14 @@ Notes (section 9):
     A `market-composition` delta restating the requirement, and its scenario, is the
     design's; until it lands, 9.3, 9.4, 9.6 and 9.12 cannot be implemented without
     choosing it.
+- **Planning (2026-11-29, after the design settled D45–D48): the stage-event read
+  planned.** The question above is settled: the read is a page whose query is admitted
+  as every route's, a stream request is refused by the kit's stream check after
+  admission, signed, and `Last-Event-ID` is not read (D45, D46); `market-composition`'s
+  requirement is restated (D47). 9.2 rebuilds the route service, and 9.3–9.5 and 9.12,
+  9.15 and 9.17 move each storefront's read and prove the restated scenarios. Since
+  every stream request is refused before the handler, 9.6's whole-application wrapper
+  never holds a stream. The design review of D45–D48 was waived (seq 181).
 
 ## 10. The core storefront and its client on the admission core
 
@@ -3742,7 +3814,7 @@ its fix and test land here.
       implementation.
 - [ ] 17.2 Import placement: check the imports the change added (`git diff dev...` over
       `*.py`); a local import that should move returns the change to implementation.
-- [ ] 17.3 Documentation compliance: re-check D1–D44 against
+- [ ] 17.3 Documentation compliance: re-check D1–D48 against
       `openspec/README.md`, "Documentation placement", and confirm every permanent
       document this closeout writes describes the current state with no wording relative
       to the change.
@@ -3862,9 +3934,14 @@ its fix and test land here.
         retries, D32's and D35's reserve and release in `site-capacity`, D33's, D34's
         and D40's provisioning operations and D36's reorders in `physical-provisioning`,
         `api-credits`, `introduction-delivery`, `deal-lifecycle` and
-        `settlement-servicing`, and D37's transport rows in `deployment-state`; D28,
-        D29, D39, D42 and D44 have no destination beyond them, the route contracts and
-        the plan, and D32's wire principle is this design's alone.
+        `settlement-servicing`, D37's transport rows in `deployment-state`, and D45's and
+        D46's stage-event read in `market-composition`'s "Storefront deal controls are
+        kit-owned route services" (D47); D28, D29, D39, D42, D44, D47 and D48 have no
+        destination beyond them, the route contracts and the plan, and D32's wire
+        principle is this design's alone;
+      - `docs/configuration.md`, "Storefront: fulfillment failure policy", the
+        `emit_event` row: "and its
+        SSE stream" removed by 9.2 (D45); confirm it in the record.
       Run `make check-spec-index CHANGE=redesign-authenticated-requests`.
 - [ ] 17.10 Guidance placement: read the new `messaging.md`, the `implementation.md`
       sections (the route contract's declaration and "Idempotent operations") and the
@@ -3880,5 +3957,6 @@ its fix and test land here.
       merging the deltas into `marketplace-identity`, `physical-provisioning`,
       `registry-discovery`, `storefront-publication`, `introduction-delivery`,
       `compute-provisioning-contract`, `api-credits`, `deployment-state`,
-      `deal-lifecycle`, `site-capacity` and `settlement-servicing`; no `--skip-specs`,
+      `deal-lifecycle`, `site-capacity`, `settlement-servicing` and
+      `market-composition`; no `--skip-specs`,
       since no `spec.md` was edited by hand.
