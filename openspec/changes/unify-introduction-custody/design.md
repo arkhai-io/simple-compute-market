@@ -227,6 +227,8 @@ custody_introductions
   redacted_at
   promoted_from    the held_id a promotion created it from (D16); NULL when revealed
                    directly; kept after redaction
+  promoted_slot    the slot, "a" or "b", the held contact filled (D16, 38 F2); set
+                   exactly when promoted_from is; kept after redaction
 ```
 
 A slot's associated data is the canonical JSON
@@ -346,12 +348,18 @@ the operation again, needs no special case:
   repeat is recognised by the held contact it names, not by fields every respondent to one
   request shares (29 F1). It is not bound into the associated data: it protects nothing
   secret, and the trigger keeps it fixed.
+- A promotion records its slot too, as `promoted_slot` beside `promoted_from`, fixed and
+  kept after redaction alike (38 F2). Once the held row is gone nothing else says which
+  slot the held contact filled, so without it a repeat naming the other slot, with the held
+  party supplied as the other party, would find that party opposite and be returned as the
+  original.
 - `promote` whose held contact is gone converges when the target introduction exists
-  unredacted, was promoted from the same `held_id`, and has the same other party's contact,
-  roles and context, returning it; answers the deleted outcome when that introduction is
+  unredacted, was promoted from the same `held_id` into the same slot, and has the same
+  other party's contact, roles and context, returning it; answers the deleted outcome when that introduction is
   redacted and was promoted from the same `held_id`; is refused as conflicting when the
-  target was revealed directly or promoted from another `held_id`, redacted or not; and is
-  refused as not held when no introduction exists either. Each refusal writes nothing.
+  target was revealed directly or promoted from another `held_id`, redacted or not, or,
+  unredacted, was promoted into the other slot or holds another party's contact, roles or
+  context; and is refused as not held when no introduction exists either. Each refusal writes nothing.
 - `promote` whose held contact remains but whose target introduction already exists is
   refused, and changes nothing.
 
@@ -369,6 +377,10 @@ Rejected:
 - A typed not-held refusal whenever the held contact is gone, the host recovering a
   completed selection from its own selection row (29 F1). It keeps the schema a column
   smaller, but is the narrower half of the alternative above, with the same costs.
+- Slot provenance kept by the host, or a slot custody fixes for every held contact, in
+  place of `promoted_slot` (38 F2). The first moves part of custody's repeat rule into
+  every host, as the rejected host-side recovery above would; the second narrows the
+  interface, every host mapping its roles to custody's slot.
 - A repeat recognised by the other party's contact, roles and context alone, as this
   design first had it (29 F1). Every respondent to one request shares them, so a promotion
   of a discarded held contact into a target another held contact filled would be reported

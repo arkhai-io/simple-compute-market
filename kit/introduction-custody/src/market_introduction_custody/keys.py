@@ -106,17 +106,22 @@ def _stale_prefixes(conn: Connection, keyset: Keyset, column: ColumnElement[byte
     return [bytes(value) for value in values if keyset.key_id_of(bytes(value)) != keyset.primary_key_id]
 
 
-def introductions_to_reencrypt(conn: Connection, keyset: Keyset, limit: int) -> list[str]:
-    """The oldest unredacted introductions holding a contact not under the primary key."""
+def introductions_to_reencrypt(conn: Connection, keyset: Keyset, limit: int) -> list[tuple[str, str]]:
+    """The oldest unredacted introductions holding a contact not under the primary key.
+
+    Each is its reveal time and identifier, oldest first, so a caller can merge
+    them with held contacts by age.
+    """
 
     unredacted = introductions.c.redacted_at.is_(None)
     stale_a = _stale_prefixes(conn, keyset, introductions.c.contact_a, unredacted)
     stale_b = _stale_prefixes(conn, keyset, introductions.c.contact_b, unredacted)
     if not (stale_a or stale_b) or limit <= 0:
         return []
-    return list(
-        conn.execute(
-            select(introductions.c.introduction_id)
+    return [
+        (revealed_at, introduction_id)
+        for revealed_at, introduction_id in conn.execute(
+            select(introductions.c.revealed_at, introductions.c.introduction_id)
             .where(
                 unredacted,
                 or_(
@@ -126,24 +131,25 @@ def introductions_to_reencrypt(conn: Connection, keyset: Keyset, limit: int) -> 
             )
             .order_by(introductions.c.revealed_at, introductions.c.introduction_id)
             .limit(limit)
-        ).scalars()
-    )
+        )
+    ]
 
 
-def held_contacts_to_reencrypt(conn: Connection, keyset: Keyset, limit: int) -> list[str]:
-    """The oldest held contacts not under the primary key."""
+def held_contacts_to_reencrypt(conn: Connection, keyset: Keyset, limit: int) -> list[tuple[str, str]]:
+    """The oldest held contacts not under the primary key, each its hold time and identifier."""
 
     stale = _stale_prefixes(conn, keyset, held_contacts.c.contact)
     if not stale or limit <= 0:
         return []
-    return list(
-        conn.execute(
-            select(held_contacts.c.held_id)
+    return [
+        (held_at, held_id)
+        for held_at, held_id in conn.execute(
+            select(held_contacts.c.held_at, held_contacts.c.held_id)
             .where(_prefix(held_contacts.c.contact).in_(stale))
             .order_by(held_contacts.c.held_at, held_contacts.c.held_id)
             .limit(limit)
-        ).scalars()
-    )
+        )
+    ]
 
 
 __all__ = [

@@ -71,6 +71,7 @@ class TestAnUnredactedIntroduction:
             "revealed_at = '2020-01-01T00:00:00Z'",
             # A code path tries to change an introduction's promotion source.
             "promoted_from = 'held-1'",
+            "promoted_slot = 'a'",
         ],
     )
     def test_a_change_to_what_never_changes_is_refused(
@@ -175,7 +176,12 @@ class TestARedactedIntroduction:
 
     @pytest.mark.parametrize(
         "assignment",
-        ["redacted_at = '2027-01-01T00:00:00Z'", "context = '{}'", "promoted_from = 'held-1'"],
+        [
+            "redacted_at = '2027-01-01T00:00:00Z'",
+            "context = '{}'",
+            "promoted_from = 'held-1'",
+            "promoted_slot = 'a'",
+        ],
     )
     def test_it_never_changes_again(
         self, engine: Engine, redacted: dict[str, Any], assignment: str
@@ -197,6 +203,23 @@ class TestInsertion:
                 " context, revealed_at) VALUES ('intro-2', 'buyer', :contact, 'seller', NULL, '{}',"
                 " '2026-11-29T10:00:00Z')",
                 contact=b"\x01",
+            )
+
+    @pytest.mark.parametrize(
+        ("promoted_from", "promoted_slot"),
+        [("held-1", None), (None, "a"), ("held-1", "c")],
+    )
+    def test_a_promotion_source_and_slot_are_written_together_and_the_slot_is_a_or_b(
+        self, engine: Engine, promoted_from: str | None, promoted_slot: str | None
+    ) -> None:
+        with pytest.raises(IntegrityError):
+            run(
+                engine,
+                "INSERT INTO custody_introductions (introduction_id, role_a, role_b, context, revealed_at,"
+                " redacted_at, promoted_from, promoted_slot) VALUES ('intro-2', 'buyer', 'seller', '{}',"
+                " '2026-11-29T10:00:00Z', '2026-11-29T10:00:00Z', :source, :slot)",
+                source=promoted_from,
+                slot=promoted_slot,
             )
 
     def test_a_tombstone_may_be_written_directly(self, engine: Engine) -> None:

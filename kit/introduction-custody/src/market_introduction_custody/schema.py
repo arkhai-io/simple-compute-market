@@ -47,6 +47,7 @@ introductions = Table(
     Column("revealed_at", Text, nullable=False),
     Column("redacted_at", Text),
     Column("promoted_from", Text),
+    Column("promoted_slot", Text),
 )
 """One revealed introduction: two slots, each a role label and a ciphertext."""
 
@@ -65,7 +66,11 @@ CUSTODY_TABLES: frozenset[str] = frozenset({introductions.name, held_contacts.na
 
 _SQLITE: tuple[str, ...] = (
     # A row is revealed when it is persisted, with both contacts, or written as
-    # a tombstone with neither: an unredacted row never lacks a contact.
+    # a tombstone with neither: an unredacted row never lacks a contact. A
+    # promoted row records both the held contact it came from and the slot that
+    # contact filled, since once the held contact is gone nothing else tells a
+    # repeated promotion from one naming the other slot; a row revealed
+    # directly records neither.
     """
     CREATE TABLE custody_introductions (
         introduction_id TEXT PRIMARY KEY NOT NULL,
@@ -77,19 +82,26 @@ _SQLITE: tuple[str, ...] = (
         revealed_at TEXT NOT NULL,
         redacted_at TEXT,
         promoted_from TEXT,
+        promoted_slot TEXT,
         CHECK (
             (redacted_at IS NULL AND contact_a IS NOT NULL AND contact_b IS NOT NULL)
             OR (redacted_at IS NOT NULL AND redacted_at <> ''
                 AND contact_a IS NULL AND contact_b IS NULL)
+        ),
+        CHECK (
+            (promoted_from IS NULL AND promoted_slot IS NULL)
+            OR (promoted_from IS NOT NULL AND promoted_slot IS NOT NULL
+                AND promoted_slot IN ('a', 'b'))
         )
     )
     """,
     # An introduction changes only by its one redaction — both contacts gone
     # and the time set in one statement — or, while unredacted, by a
     # re-encryption writing both contacts under another key. The identifier,
-    # roles, context, reveal time and promotion source never change, and a
-    # redacted row never changes at all, so no code path restores a contact or
-    # clears a tombstone and lets the introduction be revealed again.
+    # roles, context, reveal time, promotion source and promoted slot never
+    # change, and a redacted row never changes at all, so no code path restores
+    # a contact or clears a tombstone and lets the introduction be revealed
+    # again.
     """
     CREATE TRIGGER custody_introductions_one_way
     BEFORE UPDATE ON custody_introductions
@@ -101,6 +113,7 @@ _SQLITE: tuple[str, ...] = (
         AND NEW.context IS OLD.context
         AND NEW.revealed_at IS OLD.revealed_at
         AND NEW.promoted_from IS OLD.promoted_from
+        AND NEW.promoted_slot IS OLD.promoted_slot
         AND (
             (
                 NEW.redacted_at IS NOT NULL

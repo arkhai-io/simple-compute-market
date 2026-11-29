@@ -261,6 +261,7 @@ class IntroductionCustody:
         parties: tuple[Party, Party],
         context: dict[str, Any],
         promoted_from: str | None,
+        promoted_slot: Slot | None,
     ) -> RevealedIntroduction:
         revealed_at = _now()
         conn.execute(
@@ -274,6 +275,7 @@ class IntroductionCustody:
                 revealed_at=revealed_at,
                 redacted_at=None,
                 promoted_from=promoted_from,
+                promoted_slot=promoted_slot,
             )
         )
         return RevealedIntroduction(
@@ -341,7 +343,7 @@ class IntroductionCustody:
             self._encrypt(parties[0].contact, slot_associated_data(introduction_id, "a", parties[0].role)),
             self._encrypt(parties[1].contact, slot_associated_data(introduction_id, "b", parties[1].role)),
         )
-        return self._insert(conn, introduction_id, ciphertexts, parties, value, None)
+        return self._insert(conn, introduction_id, ciphertexts, parties, value, None, None)
 
     # ------------------------------------------------------------------
     # Held contacts
@@ -402,15 +404,17 @@ class IntroductionCustody:
         In the caller's transaction, the held contact is re-encrypted into
         ``held_slot`` under that slot's associated data, beside the other party's
         contact in the other slot; the introduction records ``held_id`` as the
-        held contact it was promoted from; and the held contact is deleted. The
-        promoted contact is written only once it decrypts to the held value.
+        held contact it was promoted from and ``held_slot`` as the slot it
+        filled; and the held contact is deleted. The promoted contact is
+        written only once it decrypts to the held value.
 
         Its repeats follow a reveal's. With the held contact gone, a promotion
         returns the introduction promoted from the same ``held_id`` when it is
-        unredacted and holds the same other party's contact, role and context;
-        answers the deleted outcome when that introduction is redacted; is
-        refused as conflicting when the introduction was revealed directly,
-        promoted from another held contact, or differs; and is refused as not
+        unredacted, the held contact filled the same ``held_slot``, and it
+        holds the same other party's contact, role and context; answers the
+        deleted outcome when that introduction is redacted; is refused as
+        conflicting when the introduction was revealed directly, promoted from
+        another held contact, or differs; and is refused as not
         held when no introduction exists either. With the held contact still
         held, an existing introduction is refused. A promotion is recognised by
         the held contact it names rather than by the other party's contact, which
@@ -432,6 +436,11 @@ class IntroductionCustody:
                 )
             if existing.redacted_at is not None:
                 raise IntroductionRedactedError(_tombstone(existing))
+            if existing.promoted_slot != held_slot:
+                raise IntroductionConflictError(
+                    f"introduction {introduction_id!r} was promoted with the held contact"
+                    f" in slot {existing.promoted_slot!r}"
+                )
             introduction = self._revealed(existing)
             stored_other = introduction.b if held_slot == "a" else introduction.a
             if (stored_other, introduction.context) != (other, value):
@@ -467,7 +476,9 @@ class IntroductionCustody:
             parties, ciphertexts = (held_party, other), (promoted, other_ciphertext)
         else:
             parties, ciphertexts = (other, held_party), (other_ciphertext, promoted)
-        introduction = self._insert(conn, introduction_id, ciphertexts, parties, value, held_id)
+        introduction = self._insert(
+            conn, introduction_id, ciphertexts, parties, value, held_id, held_slot
+        )
         discard(conn, held_id)
         return introduction
 

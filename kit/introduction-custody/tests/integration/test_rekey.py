@@ -93,6 +93,22 @@ async def test_a_cycle_reencrypts_oldest_first_in_one_bounded_batch(
     assert await worker.run_cycle() == {"reencrypted": 1, "held_reencrypted": 1}
 
 
+async def test_a_held_contact_older_than_the_introductions_is_reencrypted_first(
+    engine: Engine, custody: IntroductionCustody, keysets: TestKeysets, clock: InjectedTime
+) -> None:
+    with engine.begin() as conn:
+        custody.hold(conn, "held-early", "respondent", RESPONDENT)
+    for offset, introduction_id in enumerate(["first", "second"], start=1):
+        clock.set(START + offset)
+        with engine.begin() as conn:
+            custody.reveal(conn, introduction_id, BUYER, SELLER, CONTEXT)
+    keysets.rotate()
+    worker = IntroductionRekey(engine, IntroductionCustody(keysets.keyset()), batch_limit=1)
+    assert await worker.preview() == {"dry_run": True, "introductions": [], "held_contacts": ["held-early"]}
+    assert await worker.run_cycle() == {"reencrypted": 0, "held_reencrypted": 1}
+    assert await worker.preview() == {"dry_run": True, "introductions": ["first"], "held_contacts": []}
+
+
 async def test_a_preview_writes_nothing(
     engine: Engine, custody: IntroductionCustody, keysets: TestKeysets, clock: InjectedTime
 ) -> None:

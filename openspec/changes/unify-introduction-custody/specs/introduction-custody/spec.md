@@ -246,17 +246,20 @@ held contact MUST NOT be changed but by re-encryption. When a held contact is he
 discarded or promoted MUST be the host's decision.
 
 An introduction created by a promotion MUST record the identifier of the held contact it was
-promoted from, keep it after redaction, and never change it.
+promoted from and the slot that contact filled, keep both after redaction, and never change
+either.
 
 Holding and promoting MUST follow a reveal's idempotency. A hold repeated with the same role
 and contact MUST return the held contact and write nothing, and a hold with a different role
 or contact under the same identifier MUST be refused, leaving the held contact unchanged. A
 promotion whose held contact is gone MUST return the target introduction when it exists
-unredacted, was promoted from the same held identifier, and has the same other party's
-contact, roles and context; MUST answer the deleted outcome when that introduction was
-promoted from the same held identifier and is redacted; MUST be refused as conflicting when
-the target introduction was revealed directly or promoted from another held identifier,
-redacted or not; and MUST be refused as not held when no introduction exists either. A
+unredacted, was promoted from the same held identifier into the same slot, and has the same
+other party's contact, roles and context; MUST answer the deleted outcome when that
+introduction was promoted from the same held identifier and is redacted; MUST be refused as
+conflicting when the target introduction was revealed directly or promoted from another held
+identifier, redacted or not, or, unredacted, was promoted into the other slot or holds
+another party's contact, roles or context; and MUST be refused as not held when no
+introduction exists either. A
 promotion whose held contact remains but whose target introduction already exists MUST be
 refused. Each refusal MUST change nothing.
 
@@ -293,6 +296,13 @@ refused. Each refusal MUST change nothing.
   introduction it created was redacted
 - **THEN** custody answers the deleted outcome and writes nothing
 
+#### Scenario: A promotion is repeated naming the other slot
+
+- **WHEN** a host promotes a held contact again after its promotion committed, naming the
+  other slot for the held contact and supplying the held party's contact as the other
+  party's
+- **THEN** custody refuses the promotion as conflicting and writes nothing
+
 #### Scenario: A discarded contact is promoted into a target another held contact filled
 
 - **WHEN** a host promotes a discarded held contact into an introduction identifier that a
@@ -308,7 +318,8 @@ refused. Each refusal MUST change nothing.
 
 #### Scenario: A code path tries to change an introduction's promotion source
 
-- **WHEN** any update tries to change the held identifier an introduction was promoted from
+- **WHEN** any update tries to change the held identifier an introduction was promoted from,
+  or the slot the held contact filled
 - **THEN** the database refuses the change
 
 #### Scenario: A discarded contact is promoted

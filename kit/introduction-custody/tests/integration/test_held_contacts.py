@@ -152,14 +152,18 @@ class TestPromote:
             transaction.rollback()
         assert stored(engine) == before
 
+    @pytest.mark.parametrize(
+        "slots",
+        [{}, {"held_slot": "a", "other_role": "seller", "other_contact": SELLER.contact}],
+    )
     def test_a_repeated_promotion_returns_the_introduction_and_writes_nothing(
-        self, engine: Engine, custody: IntroductionCustody, clock: InjectedTime
+        self, engine: Engine, custody: IntroductionCustody, clock: InjectedTime, slots: dict[str, object]
     ) -> None:
         hold(engine, custody)
-        promoted = promote(engine, custody)
+        promoted = promote(engine, custody, **slots)
         before = stored(engine)
         clock.set(START + 60)
-        assert promote(engine, custody) == promoted
+        assert promote(engine, custody, **slots) == promoted
         assert stored(engine) == before
 
     def test_a_promotion_repeated_after_its_introduction_was_redacted_answers_the_deleted_outcome(
@@ -171,6 +175,13 @@ class TestPromote:
             redact(conn, "intro-1")
         before = stored(engine)
         refused(engine, IntroductionRedactedError, promotion(custody))
+        # Its contacts are gone, so a repeat naming the other slot answers the
+        # deleted outcome too: there is nothing left for it to conflict with.
+        refused(
+            engine,
+            IntroductionRedactedError,
+            promotion(custody, held_slot="a", other_role=RESPONDENT_PARTY.role, other_contact=RESPONDENT_PARTY.contact),
+        )
         assert stored(engine) == before
 
     @pytest.mark.parametrize(
@@ -188,6 +199,23 @@ class TestPromote:
         promote(engine, custody)
         before = stored(engine)
         refused(engine, IntroductionConflictError, promotion(custody, **changes)).match("promoted with another party's contact")
+        assert stored(engine) == before
+
+    def test_a_repeated_promotion_naming_the_other_slot_is_refused(
+        self, engine: Engine, custody: IntroductionCustody
+    ) -> None:
+        # The first promotion put the held respondent in slot b beside the buyer
+        # in slot a. A repeat naming slot a for the held contact, with the
+        # respondent as the other party, finds that party in slot b, so only the
+        # recorded slot tells it from the original.
+        hold(engine, custody)
+        promote(engine, custody)
+        before = stored(engine)
+        refused(
+            engine,
+            IntroductionConflictError,
+            promotion(custody, held_slot="a", other_role=RESPONDENT_PARTY.role, other_contact=RESPONDENT_PARTY.contact),
+        ).match("promoted with the held contact in slot 'b'")
         assert stored(engine) == before
 
     @pytest.mark.parametrize("target_redacted", [False, True])

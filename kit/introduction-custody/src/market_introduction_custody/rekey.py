@@ -41,32 +41,44 @@ class IntroductionRekey(LifecycleWorker):
         self._custody = custody
         self._batch_limit = batch_limit
 
-    def _batch(self, conn: Connection) -> tuple[list[str], list[str]]:
+    def _batch(self, conn: Connection) -> list[tuple[bool, str]]:
+        """The next batch, oldest first across both tables: each entry is whether
+        it is a held contact, and its identifier.
+
+        Each table yields its own oldest up to the limit and the batch keeps the
+        oldest of their union, so a held contact older than the stale
+        introductions is neither left behind them nor stopped by an unreadable
+        newer one. Stored times share one fixed-width form, so they order as
+        text; at one instant introductions come first.
+        """
+
         keyset = self._custody.keyset
-        introduction_ids = introductions_to_reencrypt(conn, keyset, self._batch_limit)
-        held_ids = held_contacts_to_reencrypt(conn, keyset, self._batch_limit - len(introduction_ids))
-        return introduction_ids, held_ids
+        candidates = sorted(
+            [(at, False, i) for at, i in introductions_to_reencrypt(conn, keyset, self._batch_limit)]
+            + [(at, True, i) for at, i in held_contacts_to_reencrypt(conn, keyset, self._batch_limit)]
+        )
+        return [(held, identifier) for _, held, identifier in candidates[: self._batch_limit]]
 
     def _cycle(self) -> dict[str, Any]:
         with self._engine.connect() as conn:
-            introduction_ids, held_ids = self._batch(conn)
+            batch = self._batch(conn)
         reencrypted = 0
-        for introduction_id in introduction_ids:
-            with self._engine.begin() as conn:
-                reencrypted += self._custody.reencrypt(conn, introduction_id)
         held_reencrypted = 0
-        for held_id in held_ids:
+        for held, identifier in batch:
             with self._engine.begin() as conn:
-                held_reencrypted += self._custody.reencrypt_held(conn, held_id)
+                if held:
+                    held_reencrypted += self._custody.reencrypt_held(conn, identifier)
+                else:
+                    reencrypted += self._custody.reencrypt(conn, identifier)
         return {"reencrypted": reencrypted, "held_reencrypted": held_reencrypted}
 
     def _preview(self) -> dict[str, Any]:
         with self._engine.connect() as conn:
-            introduction_ids, held_ids = self._batch(conn)
+            batch = self._batch(conn)
         return {
             "dry_run": True,
-            "introductions": introduction_ids,
-            "held_contacts": held_ids,
+            "introductions": [identifier for held, identifier in batch if not held],
+            "held_contacts": [identifier for held, identifier in batch if held],
         }
 
     async def preview(self) -> dict[str, Any]:
