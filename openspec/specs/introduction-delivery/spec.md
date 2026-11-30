@@ -141,9 +141,14 @@ dispatch lost before it ran, or failed at every sink, is recovered only by re-de
 Each side MUST offer an explicit operator action that re-delivers an already-revealed
 introduction, and no counterparty request MUST cause a side's sinks to send again.
 
-An exact replay of a start whose completion failed MUST answer its recorded outcome and
-MUST NOT complete the reveal; a new start, with a fresh request identity, completes it.
-The failed start's answer MUST say that starting the introduction again completes it.
+An introduction start MUST be declared `RERUN`, so its response body, which holds a
+counterparty's contact, is never recorded for replay. An exact replay of a start whose
+completion failed MUST complete the reveal as a new start does, dispatching the seller's
+side once through the same claim. The failed start's answer MUST say that starting the
+introduction again completes it. A start whose introduction already holds a record with
+the same buyer payload MUST be answered from that record before the seller's contact is
+resolved from configuration, so a later change to the configured contact does not turn
+an applied start's replay into a refusal.
 
 An introduction whose contact payloads have been deleted MUST NOT be delivered: an
 introduction start that finds the payloads already deleted MUST NOT deliver, and an
@@ -153,6 +158,11 @@ one, so once the payloads are gone there is nothing it may send. A start that co
 the reveal from payloads it read before the deletion committed preceded the deletion, and
 the one dispatch it claims belongs to it even if the deletion commits before that dispatch
 is scheduled.
+
+#### Scenario: An applied start is replayed after the seller's contact changed
+
+- **WHEN** an introduction start completes its reveal and loses its answer, the operator then changes the seller's configured contact, and the start's exact replay arrives
+- **THEN** the replay is answered from the stored reveal, dispatches nothing, and is not refused for the changed contact
 
 #### Scenario: The reveal request is retried
 
@@ -170,8 +180,9 @@ is scheduled.
 #### Scenario: A failed start is replayed exactly
 
 - **WHEN** a start whose completion failed and answered 503 is resent as an exact replay
-- **THEN** the replay answers the recorded 503
-- **AND** nothing is completed or delivered
+- **THEN** the replay completes the reveal and answers it
+- **AND** the seller's side is dispatched once, and no later start dispatches again
+- **AND** no copy of the revealed contact is held for replay
 
 #### Scenario: Two starts complete a reveal concurrently
 
@@ -369,7 +380,8 @@ agreement by shape, and the mechanism receives dispatch as an injected callable.
 A seller-side webhook instance MAY be configured to sign each request with the
 storefront's marketplace signer, so the receiving API can verify the sender against
 the storefront principal it already trusts rather than relying on the secrecy of its
-URL. Signing material MUST reach the sink from the storefront's composition, never
+URL. A signed delivery MUST cover the configured endpoint's target URI, so a delivery
+signed for one receiver fails verification at another. Signing material MUST reach the sink from the storefront's composition, never
 through sink settings, and a signing instance MUST be refused when constructed in a
 process that has no marketplace signer.
 
@@ -379,6 +391,11 @@ process that has no marketplace signer.
 - **THEN** the request carries a signature the receiver can verify against the
   storefront's public principal
 - **AND** the request body is the same delivery event an unsigned instance sends
+
+#### Scenario: A signed delivery is sent to another receiver
+
+- **WHEN** a signed delivery made for one endpoint is replayed to a different receiver
+- **THEN** that receiver's verification fails because the covered target URI is not its own
 
 #### Scenario: A buyer configures signing
 

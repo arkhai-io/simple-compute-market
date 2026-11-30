@@ -1,6 +1,6 @@
 ## Status
 
-Superseded by [`redesign-authenticated-requests`](../redesign-authenticated-requests/)
+Superseded by [`redesign-authenticated-requests`](../2026-11-30-redesign-authenticated-requests/)
 (its design's decision D18, settled 2026-11-26), and archived as superseded at that
 change's closeout. Every route declares how an exact retry is resolved — run again,
 recorded outcome, or refuse — replacing `exact_retry_safe`; a `RECORDED` route's outcome

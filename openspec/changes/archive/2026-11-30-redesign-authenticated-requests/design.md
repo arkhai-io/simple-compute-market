@@ -319,6 +319,24 @@ which lands every later fix seven times; waiting for
 `kit-owned-storefront-auth-and-persistence`, which puts the production fix behind a
 chain still in design.
 
+*Implementation:* every storefront route admits in the dependency form, since a
+middleware-form route table cannot sit beside the lifecycle router's `RouteAdmission`s;
+routes sharing one method and path and told apart by the query (the pool-override get
+and list) admit through `ContractAdmission`, a dependency-form admission whose contract
+binds each request's operation and resource. FastAPI 0.139, which provisioning's lock
+resolves, includes a router lazily as one pathless route, so the inventory and the
+wrapper walk routes through `fastapi.routing.iter_route_contexts` where FastAPI offers
+it and keep the one-level `app.routes` walk for the locks that include eagerly; a route
+that matches but no contract binds is answered the core's signed 404. The installed
+`AuthenticatedApplication` passes attribute reads through to the application it wraps,
+so a composition can hand out the wrapper as its application. The signed-outcome hook
+runs in a worker thread before the answer is sent, and a hook that raises stops the
+answer: a storefront's capture is a synchronous SQLite write, which on the event loop
+would stall every request while another writer holds the lock. Lifecycle trust is per
+Agreement while the core's is per role, so the buyer role's trust admits every verified
+principal and the route checks the Agreement's buyer: a wrong buyer is refused after
+admission with a signed 403, its request ID reserved.
+
 ### D4 — Where it lives: `kit/identity`, a standalone replay component, and a thin market kit
 
 ```text
@@ -793,6 +811,18 @@ urgency; a loop written in each authority; an in-memory production store; commit
 (35 F3); answering `exact_retry_outcome_unknown` from a read, and holding the guarantee
 only outside a logged lease loss (61 F1).
 
+*Implementation:* any exception a replay-store step raises, a defect of the store
+included, is a store failure answered with the 503. Rejected for the renewal: running
+its store step on a worker thread; every store step is one short transaction, as
+admission's own steps on the same loop are, and a lock held past the busy timeout fails
+the step, which renewal tries again at its next interval.
+
+*Implementation review 71, F1:* the concluding write first took only the key, so a retry
+whose row expired between its read and its concluding write, the key since claimed by
+another request, could be answered that request's outcome or told it was in progress.
+The concluding write is conditioned on the retry's own request, its hash and origin, and
+a row under the key holding another request answers the retry as expired.
+
 ### D8 — Recorded outcomes: a signed request origin, a configurable retention, a signed 410
 
 Every version 3 request carries `Market-Request-Origin`, its first signing time, kept
@@ -826,6 +856,12 @@ request ID carrying the origin, which makes the ID's format a security input eve
 client must honour; deleting the row at expiry and re-running a late retry, which
 double-applies; a retention fixed in code; a 409 for an expired outcome.
 
+*Implementation:* the request hash covers the profile, principal, role, method,
+operation, resource, origin, query (D25) and the body's SHA-256, and excludes `created`,
+the request ID (the reservation's key) and the audience or delivery target, so an exact
+retry re-signed after the caller's trust set rotated still resolves as an exact retry
+rather than as changed reuse.
+
 ### D9 — Version 3 replaces version 2 in one release; the 0.4.0 tables are dropped and the space reclaimed
 
 The release that introduces version 3 stops accepting version 2: every authority and
@@ -854,6 +890,13 @@ Rejected: accepting both versions for a release, with its compatibility path and
 retirement row, which no deployed party needs; carrying the reservation hashes forward;
 keeping the old tables until they age out; an operator `VACUUM` step; leaving the file
 at its peak size.
+
+*Implementation:* applying a space-freeing migration records, in its own transaction,
+that the database owes a compaction (on SQLite, the header's `user_version`); every
+migrate run performs an owed compaction after its last migration and then clears the
+record, so a compaction that fails (`CompactionFailed`, naming the command) is performed
+by the next run, even one applying nothing, rather than lost. The registry's revision
+sets the same record.
 
 ### D10 — The audience is the caller's expected-authority set
 
@@ -932,6 +975,9 @@ Rejected: routing by the stated operation, which replaces seven routers for a pr
 deployment has reported; one status for every refusal; keeping unroutable answers
 unsigned.
 
+*Implementation:* `stated_request_binding` accepts any stated value a signature base can
+hold, not only well-formed tokens, since the request identity is the fields as carried.
+
 ### D12 — Version 2 remains a readable evidence format
 
 Version 2 signed requests and responses are retained as evidence for each deal's own
@@ -948,6 +994,10 @@ tell the two apart by the record's `protocol` (D21, D22). No release can be name
 after which no version 2 evidence remains, so this is current behaviour rather than a
 compatibility path with a retirement
 (`docs/guidance/engineering/retiring-compatibility.md`).
+
+*Implementation:* no production code produces version 2, so a test needing a version 2
+message or buyer-store item takes it from contract fixtures pinned to committed vectors
+(`market_identity.fixtures.messages`, `market_deal_lifecycle_buyer.fixtures.evidence`).
 
 ### D13 — `kit/identity` owns the wire names
 
@@ -1138,6 +1188,15 @@ folding the amendments into the cutover's first session, which would leave a fla
 the profile to surface across five authorities before anyone reviewed it, and over
 placing each piece in the section that first needs it, which splits the foundation
 across its consumers.
+
+*Section 9's return (2026-11-29):* no part of the storefront cutover passed a functional
+commit's checks alone, so sections 9–13, 15.1 and 15.2 became one section, with the
+core's wrapper over each whole storefront. Rejected: the seller lifecycle client signing
+version 3 itself from its route contract; section 9 after section 10, which could not
+commit alone either; and a wrapper scoped to the core's routes passing other requests
+through. At section 7's first stop, reaching the hosted site through a test-side version
+3 signer in place of the typed client was rejected as a workaround the plan did not
+give; sections 7 and 8 were joined instead.
 
 ### D21 — A signed message retained as evidence is a record of its signed values
 
@@ -1368,6 +1427,14 @@ the field, and RFC 9421 refuses to cover an absent one); an unauthenticated rout
 serving a self-signed descriptor document, which changes the descriptor's wire, gives
 up the binding to the client's request, and needs an issue time and expiry against a
 replayed stale descriptor.
+
+*Implementation review 92, F1:* one check served the public route and the unmatched
+fallback and tested only for `Signature` and `Signature-Input`, so a descriptor request
+carrying `Market-Audience`, `Market-Request-Origin` or `Content-Digest` without a
+signature was served. A public route accepts only the public shape — both identity
+fields and none of the five a signed request carries — and refuses anything else stating
+an identity with a signed 400; the unmatched fallback keeps D11's broader test, an
+identity stated and no signature field.
 
 ### D25 — Every request covers `@query`
 
@@ -1629,6 +1696,10 @@ Rejected: `RECORDED` for activation with the wire unchanged, which leaves it act
 whatever key is staged; `RECORDED` for host and pool create, which keeps bodies for
 repeats the domain already refuses.
 
+*Implementation:* an activation naming any key other than the one staged, the already-
+active key included, is refused 409, the refusal naming that key's state and the staged
+key; that refusal is the "current state" answer above.
+
 ### D34 — The VM job routes and the host job reads are keyed by request
 
 All nine VM job routes, not only `reset-password`, derive their job's operation ID from
@@ -1681,6 +1752,16 @@ its trusted principals, an operator does.
 Rejected: recording the settle and dispute reorders as a gap, each with a read that
 tells its caller meanwhile, which leaves callers that did everything right told they
 failed.
+
+*Implementation:* to answer a repeated rotation, provisioning's rotation audit keeps
+`generation` and `current_valid_until` (backfilled by `20261129_003_rotation_answers`),
+and a nonce reused for a different intent is refused. The introduction start, given a
+record with the same buyer payload, takes the seller's contact from that record but
+still goes through `persist`, so a payload deletion committing between the read and the
+persist is answered 410; answering straight from the record was rejected, since it would
+answer a start a concurrent redaction had removed. A repeat of a recorded dispute submit
+whose Agreement-authority credential has since been removed is answered `Pending`: its
+submission is recorded, and its outcome is read once the credential is restored.
 
 ### D37 — The deal-lifecycle transport rows go
 
@@ -1881,3 +1962,57 @@ review round for a few lines.
 - `kit-owned-storefront-auth-and-persistence` composes the admission core (D3, D19).
 - `sign-multi-language-credits-middleware` waits on this change (D19).
 - `contract-driven-authenticated-routing` is proposed, depending on this change (D19).
+
+## Design-promotion record
+
+Each accepted decision and where it is permanent. Paths are from the repository root;
+`MI` is `openspec/specs/marketplace-identity/`.
+
+| Decision | Permanent location |
+|---|---|
+| D1 Scope and split | Change index: `complete-service-identity-lifecycle`'s row and the "Service-to-service trust and event delivery" campaign graph; this design |
+| D2 The RFC 9421 profile | `MI/architecture.md#the-version-3-request-profile`; `docs/development/ARCHITECTURE.md#marketplace-identity`; `MI/spec.md` "Body-bound authenticated request and response version" (archive); `docs/guidance/engineering/messaging.md#a-standard-signature-format-over-a-bespoke-frame` |
+| D3 One admission core | `MI/architecture.md#the-admission-core`; `docs/development/ARCHITECTURE.md#marketplace-identity`; `openspec/specs/physical-provisioning/architecture.md#canonical-requests-durable-replay-and-signed-responses`; `openspec/specs/registry-discovery/architecture.md#body-bound-exchanges-and-durable-replay`; `MI/spec.md` and `physical-provisioning/spec.md` "A failure after authentication is answered signed" (archive) |
+| D4 Placement | `tools/README.md#standalone-infrastructure-components` (`request-replay/`); `docs/development/ARCHITECTURE.md#kit-areas` with `docs/development/diagrams/kit-areas.drawio` and its SVG; `docs/guidance/repository/package-layers.md#kind`; `MI/architecture.md#identity-capability-layering` |
+| D5 Per-route declaration and its proof | `MI/architecture.md#exact-retry-resolution`; `MI/testing.md#marketplace-identity-verification`; `docs/guidance/engineering/implementation.md#route-contracts-and-their-http-binding`; `MI/spec.md` "Each route declares how an exact retry is resolved" (archive) |
+| D6 Which routes record | `MI/architecture.md#exact-retry-resolution`; the route contracts in code; the full table stays in this design |
+| D7 Bounds, pruning, stores | `MI/architecture.md#the-bounds-of-replay-state`; `MI/configuration.md#signed-request-admission-settings`; `docs/development/DEPLOYMENT_AND_CONFIG.md#stateful-service-persistence`; `MI/spec.md` "Replay state is bounded by the request" (archive) |
+| D8 Origin, retention, 410 | `MI/architecture.md#the-version-3-request-profile` and `#the-bounds-of-replay-state`; `MI/configuration.md#signed-request-admission-settings` |
+| D9 One-release cutover, tables dropped, compaction | `docs/development/DEPLOYMENT_AND_CONFIG.md#migrations-at-startup`; `openspec/specs/deployment-state/architecture.md#one-engine-one-contract`; `deployment-state/spec.md` "A migration that frees space is followed by compaction" (archive); `docs/release-handbook.md#compatibility-to-retire` holds no row, since no compatibility path is built |
+| D10, D10a Audience; signed deliveries bind their endpoint | `MI/architecture.md#the-version-3-request-profile`; `docs/guidance/engineering/messaging.md#the-audience-is-signed`; `openspec/specs/introduction-delivery/configuration.md` (the webhook's `sign = true` sentence, confirmed); `introduction-delivery/spec.md` (archive) |
+| D11 Signed answers and refusals | `MI/architecture.md#the-admission-core`; `docs/guidance/engineering/messaging.md#every-refusal-of-an-identified-request-is-signed` |
+| D12 Version 2 an evidence format | `MI/architecture.md#the-version-3-request-profile` and `#signed-messages-retained-as-evidence` |
+| D13 Wire names | `MI/architecture.md#the-version-3-request-profile` |
+| D14 Restated requirements | Written by the archive into the `spec.md` of `marketplace-identity`, `physical-provisioning`, `registry-discovery`, `storefront-publication`, `introduction-delivery`, `compute-provisioning-contract`, `api-credits`, `deployment-state`, `deal-lifecycle`, `site-capacity`, `settlement-servicing` and `market-composition`: D26's filter-spec parameter and D27's rotation retries in `registry-discovery`; D32's and D35's reserve and release in `site-capacity`; D33's, D34's and D40's operations and the capacity-released callback's in-progress retry in `physical-provisioning`; D36's reorders across `physical-provisioning`, `api-credits`, `introduction-delivery`, `deal-lifecycle` and `settlement-servicing`; D37's transport rows in `deployment-state`; D45–D47 in `market-composition` |
+| D15 VM callback refusals signed | `MI/architecture.md#the-admission-core` (every authority's refusals) |
+| D16 Protocol capability is the `unsupported_protocol` refusal | `MI/architecture.md#the-admission-core` |
+| D17 Identity pins | `docs/guidance/repository/published-packages.md`'s package table (dependency bounds); no further destination |
+| D18 `retain-authenticated-request-outcomes` superseded | Archived as superseded at this closeout (`openspec/changes/archive/2026-11-30-retain-authenticated-request-outcomes/`); the change index's "Archived and superseded" paragraph and campaign graph |
+| D19 Split-off change and neighbouring rows | The change index's rows for `complete-service-identity-lifecycle`, `contract-driven-authenticated-routing`, `kit-owned-storefront-auth-and-persistence`, `sign-multi-language-credits-middleware` and `replace-polling-with-authenticated-push` |
+| D20 Cadence | The plan; no permanent destination |
+| D21 Retained messages as records | `MI/architecture.md#signed-messages-retained-as-evidence`; `openspec/specs/registry-discovery/architecture.md#seller-publication-evidence`; `docs/guidance/engineering/messaging.md#a-messages-kind-fixes-which-fields-it-carries` and `#a-message-kept-as-evidence-is-a-record-of-its-signed-values`; `MI/spec.md`, `registry-discovery/spec.md`, `deal-lifecycle/spec.md` (archive) |
+| D22 Evidence verifiers | `MI/architecture.md#signed-messages-retained-as-evidence`; `openspec/specs/deal-lifecycle/architecture.md#buyer-surrender-and-cases` |
+| D23 Capture carries records | `MI/architecture.md#the-admission-core` and `#signed-messages-retained-as-evidence`; `openspec/specs/deal-lifecycle/architecture.md#buyer-surrender-and-cases` |
+| D24 The public descriptor read | `MI/architecture.md#the-admission-core`; `docs/development/ARCHITECTURE.md#registry-self-description`; `openspec/specs/registry-discovery/architecture.md#self-description-boundary`; `MI/spec.md` "A public operation is answered signed without request authentication" (archive) |
+| D25 `@query` covered | `MI/architecture.md#the-version-3-request-profile`; `docs/guidance/engineering/messaging.md#the-signature-covers-every-input-that-changes-behaviour` |
+| D26, D27 | `registry-discovery/spec.md` (archive); the plan |
+| D28 Singleton and collection reads carry no resource | `MI/architecture.md#the-version-3-request-profile`; the route contracts; the plan |
+| D29 Reviewed foundation round | The plan; no permanent destination |
+| D30 Recognise an applied request first | `docs/guidance/engineering/implementation.md#idempotent-operations`; `MI/architecture.md#exact-retry-resolution` |
+| D31 Reads and reading first | `MI/architecture.md#exact-retry-resolution` |
+| D32, D35 Reserve and release keyed | `site-capacity/spec.md` (archive); D32's wire principle is this design's alone |
+| D33, D34, D40 Provisioning operations recognisable | `physical-provisioning/spec.md` "Provisioning operations are recognisable when repeated" (archive) |
+| D36 Answered first | The `spec.md` deltas named under D14 (archive) |
+| D37 Transport rows deleted | `docs/development/DEPLOYMENT_AND_CONFIG.md#migrations-at-startup`; `openspec/specs/deployment-state/architecture.md#one-engine-one-contract`; `deployment-state/spec.md` (archive) |
+| D38 Secret-bearing routes | `MI/architecture.md#exact-retry-resolution`; `docs/guidance/engineering/messaging.md#a-secret-is-stripped-before-the-message-is-kept`; `MI/spec.md` "A secret is never recorded for replay" (archive) |
+| D39, D42, D43 The table complete; the dry run; what the table covers | `MI/architecture.md#the-admission-core` (the unauthenticated mark's routes); the route contracts; this design's table |
+| D41 Version probe unauthenticated | `MI/architecture.md#the-admission-core` |
+| D44, D48 Cadence unchanged | The plan; no permanent destination |
+| D45, D46, D47 The stage-event read a page | `market-composition/spec.md` "Storefront deal controls are kit-owned route services" (archive); `docs/configuration.md#storefront-fulfillment-failure-policy`, the `emit_event` row's "and its SSE stream" removed (confirmed) |
+| Capacity-released callback's in-progress retry (pre-closeout review 144, F1) | `docs/development/ARCHITECTURE.md#release`; `openspec/specs/physical-provisioning/architecture.md#lease-end-report-delivery`; `docs/operator-handbook.md#a-callback-the-storefront-refused` and its lease-status `released` row; `physical-provisioning/spec.md` and `compute-provisioning-contract/spec.md` (archive) |
+| Messaging principles stated with D2, D6, D10, D11, D21, D25 | `docs/guidance/engineering/messaging.md`, tagged `[engineering, messaging]`, with the `messaging` row in `docs/guidance/engineering/README.md#tags` |
+| Roadmap currency | `docs/development/ROADMAP.md`, Goal 6's gap table: the row on recorded exact-retry responses never bounded removed; the retention disclosure's scope in `contact-exchange-settlement` unchanged |
+| Campaign index currency | `openspec/changes/README.md`: this change's row `in closeout`, then pointed at its archive; `retain-authenticated-request-outcomes` archived and its row moved to "Archived and superseded"; the "Service-to-service trust and event delivery" graph; four unowned items this change found added to that campaign's "No change owns this yet" table |
+
+The open question above, request tracing carrying the origin, has no destination: it
+is a revisit trigger for the change that introduces request tracing.

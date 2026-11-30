@@ -829,8 +829,11 @@ and callback before it returns.
 The capacity-released callback goes to the storefront for each release the lease
 lifecycle makes, retried until the storefront acknowledges it. A storefront refusing
 one outright — 400, 404 or 409, for a reservation it does not hold — has that callback
-abandoned at once, and the callbacks after it follow. The abandoned callback is in
-the provisioning service's log, a warning on the `eventing.finally` logger:
+abandoned at once, and the callbacks after it follow. A signed 409 whose body code is
+`request_in_progress` is no refusal: the storefront's first attempt at the callback
+still holds its lease, so the callback stays pending, is retried at its next backoff,
+and never reaches the log. The abandoned callback is in the provisioning service's
+log, a warning on the `eventing.finally` logger:
 
 ```text
 delivery abandoned: consumer=capacity-released destination=storefront event=<id> last_error=refused: HTTP 404: … envelope={…}
@@ -1054,7 +1057,7 @@ Then act on the lease's `status`:
 | `active` | The recorded end is still ahead, or the storefront's termination has not reached the site | Once the end has passed, run a servicing cycle at the storefront, `POST /api/v1/admin/lifecycle/deal-servicing/run-cycle`, or terminate the lease at the site as under "End a lease its storefront cannot service" above |
 | `releasing` | The teardown is running, or is being run again | Wait: a lease still `releasing` past `lease_watchdog_grace_period_seconds` becomes `release_failed` |
 | `release_failed` | The teardown failed or timed out; `failure_reason` and `failure_message` say which | If the teardown has since finished, `POST /api/v1/contract/leases/<reservation>/retry-release` re-observes it and releases the lease. Otherwise verify the host holds nothing of the deal, removing what the teardown would have removed, then `POST /api/v1/contract/leases/<reservation>/force-release` with a `reason` and `evidence` saying what you checked ([What the upgrade from v0.3.0 changes](#what-the-upgrade-from-v030-changes) gives the steps for a teardown that never started) |
-| `released` or `force_released` | The site has released the lease and the storefront has not acknowledged the event | Read `GET /api/v1/events/deliveries`: the `capacity-released` consumer's `storefront` destination shows the callback it owes and its last error. Restore the route to the storefront, or configure its URL if none is; the event delivery worker sends it at its next retry, which `POST /api/v1/system/event-delivery/run-cycle` runs once its backoff has passed. A callback the storefront refused (400, 404 or 409) is not retried: it is in the service's log ([A callback the storefront refused](#a-callback-the-storefront-refused)) |
+| `released` or `force_released` | The site has released the lease and the storefront has not acknowledged the event | Read `GET /api/v1/events/deliveries`: the `capacity-released` consumer's `storefront` destination shows the callback it owes and its last error. Restore the route to the storefront, or configure its URL if none is; the event delivery worker sends it at its next retry, which `POST /api/v1/system/event-delivery/run-cycle` runs once its backoff has passed. A callback the storefront refused (400, 404 or 409) is not retried: it is in the service's log ([A callback the storefront refused](#a-callback-the-storefront-refused)); one answered a signed 409 with body code `request_in_progress` is no refusal, stays pending and is retried |
 
 A force-release returns the capacity on your word, without a teardown's proof, so make
 it only after checking the host. Once the storefront acknowledges the event, its next

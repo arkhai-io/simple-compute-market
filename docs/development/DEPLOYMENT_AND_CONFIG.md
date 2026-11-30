@@ -525,6 +525,31 @@ their non-root `appuser`. Fresh Compose named volumes inherit that ownership,
 so SQLite can create its database without a root startup process. Bind mounts
 and existing volumes must already provide write access to the runtime user.
 
+Each authority keeps its authenticated-request replay table,
+`authenticated_request_replay`, in its own database: each storefront its
+storefront database, the registry its registry database, the API-credits
+service its credits database, and the provisioning-hosted site provisioning's.
+No authority keeps replay state in memory, so a restart neither forgets a
+reservation nor loses a recorded outcome. Two settings bound the table, each a
+positive integer number of seconds, 86400 when absent:
+`authenticated_requests.recorded_outcome_retention_seconds`, how long from a
+request's first signing an exact retry of a recorded route is answered its
+outcome, and `authenticated_requests.replay_prune_interval_seconds`, the time
+between sweeps of expired rows after the one at startup. Each authority reads
+them from its layered settings: a storefront's `[authenticated_requests]`
+table, compute provisioning's and the API-credits service's
+`authenticated_requests` keys (`PROVISIONING_AUTHENTICATED_REQUESTS__…` and
+`APICREDITS_AUTHENTICATED_REQUESTS__…` as environment variables), and the
+registry's `AUTHENTICATED_REQUESTS__RECORDED_OUTCOME_RETENTION_SECONDS` and
+`AUTHENTICATED_REQUESTS__REPLAY_PRUNE_INTERVAL_SECONDS`. In Helm values they
+are a storefront agent's `config.authenticated_requests` and the bare-metal
+storefront's `config.authenticated_requests`, the provisioning chart's
+`config.authenticated_requests`, and a registry's
+`config.authenticatedRequests.recordedOutcomeRetentionSeconds` and
+`config.authenticatedRequests.replayPruneIntervalSeconds`. The values schemas
+refuse a value that is not a positive integer, and a value left unset renders
+nothing, leaving the default.
+
 The Helm charts annotate each service's PVC `helm.sh/resource-policy: keep`, so
 `helm uninstall` leaves the volume and a reinstall rebinds it and recovers its
 state. A chart's `persistence.retainOnUninstall`, `true` by default, controls the
@@ -800,11 +825,42 @@ The migrations after the v0.3.0 baseline, which an adopted database applies:
   `auth_replay_reservations` records no route, so each storefront clears its
   access shape from every recorded body: VM removes the `tenant_credentials`
   member, and bare metal removes `host`, `port` and `username` from a body whose
-  `method` is `ssh`; no other route's body has those fields. A stripped body is
-  still a recorded body, so the record stays completed and an exact retry still
-  resolves to its operation. VM also clears `tenant_credentials` from its
-  delivery records and escrows and deletes core `credentials` rows for listings
-  no other offering mode binds (`20261106_002_vm_credentials_cleared`).
+  `method` is `ssh`; no other route's body has those fields. The table itself is
+  dropped by a later migration (below). VM also clears `tenant_credentials` from
+  its delivery records and escrows and deletes core `credentials` rows for
+  listings no other offering mode binds (`20261106_002_vm_credentials_cleared`).
+- Every authority creates the authenticated-request replay table,
+  `authenticated_request_replay`, by the migration `kit/authenticated-requests`
+  exports (`authenticated_requests_0001_replay_table`): each storefront chain
+  after its own later migrations, compute provisioning's after its event store's
+  migrations, and the API-credit service's last; the registry creates it in the
+  Alembic revision `20261127_001_registry_replay_table`, from the same
+  statements.
+- The migration chains drop the 0.4.0 replay tables with their rows:
+  `auth_replay_reservations` in every storefront chain, right after the replay
+  table (`20261129_001_drop_auth_replay_reservations`, which core exports),
+  `provisioning_replay_reservations` in compute provisioning's
+  (`20261129_001_drop_provisioning_replay_reservations`), and
+  `publisher_replay_reservations` in the registry's revision
+  `20261127_001_registry_replay_table`, which also renames the listing evidence
+  columns `publisher_publication` and `publisher_updates` to `publication` and
+  `updates`, keeping every row, and refuses to downgrade. The reservations they
+  held answer only version 2 requests, which every authority refuses, so they
+  protect nothing, and replay rows are not evidence.
+- Each compute storefront then deletes the deal-lifecycle routes'
+  `_lifecycle_transport` rows from deal servicing's `servicing_operations`,
+  leaving every other operation row and every evidence item
+  (`20261129_002_vm_lifecycle_transport_rows_deleted`,
+  `bare-metal-storefront-0022-lifecycle-transport-rows-deleted`, each applying
+  the deletion `kit/deal-servicing` exports).
+- Each migration dropping a 0.4.0 replay table or deleting the transport rows
+  frees space, so on SQLite the migrate command compacts the database with
+  `VACUUM` once its chain has applied, outside any transaction, in the
+  deployment phase; the registry's command does the same after its Alembic
+  upgrade. A compaction that fails is reported naming the command, stays owed
+  in the database header, and runs at the command's next run, which needs free
+  disk of about the database's size; `--check` never compacts. On PostgreSQL the
+  registry's `DROP TABLE` returns the space itself.
 
 How these migrations fail is
 [`migrations-at-startup.md`, "Migrations fail forward"](../guidance/repository/migrations-at-startup.md#migrations-fail-forward).
@@ -817,7 +873,7 @@ Versioned buyer run logs have their own explicit migration before recovery.
 For an identity-contract cutover, authenticated mutations remain quiesced
 until every participating registry, storefront, service peer, and exact client reports the pinned version and capabilities.
 Rollback is limited to the boundary before the identity schema cutover and
-before provider or settlement mutations resume. After version 2 effects run
+before provider or settlement mutations resume. After authenticated effects run
 against migrated state, operators recover by rolling forward from current
 identity history and operation journals rather than restoring stale state.
 
