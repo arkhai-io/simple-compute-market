@@ -55,7 +55,7 @@ from storefront_client.client import StorefrontClient
 
 from market_alkahest.dev_chain import anvil_address_book_path
 import market_storefront.container as container
-from market_storefront.middleware import admin_identity
+import market_storefront.admission as admission
 
 # The server module completes the controllers' import cycle, as the admin API
 # tests rely on; importing a controller first leaves it partially initialized.
@@ -77,10 +77,6 @@ from market_storefront.controllers.listings_controller import (
 from market_storefront.controllers.listings_controller import router as listings_router
 from market_storefront.controllers.negotiate_controller import router as negotiate_router
 from market_storefront.controllers.system_controller import router as system_router
-from market_storefront.middleware.seller_auth import listing_lifecycle_middleware
-from market_storefront.middleware.service_peer_auth import (
-    service_peer_callback_middleware,
-)
 from market_storefront.services.listing_service import ListingService
 from market_storefront.services.publication_loop import wake_publication_loop
 from market_storefront.services.system_service import SystemService
@@ -690,8 +686,8 @@ async def publication_app(
 
         stack.enter_context(
             patch.object(
-                admin_identity,
-                "get_administrator_configs",
+                admission,
+                "administrator_configs",
                 lambda: {"operator": _ADMINISTRATORS},
             )
         )
@@ -832,7 +828,7 @@ async def publication_app(
             container.resolved_contact_exchange = contact_exchange
             routers = (*routers, introductions_router)
         try:
-            admin_identity.initialize_administrator_identities(db.db_path)
+            admission.initialize_administrator_identities(db.db_path)
             # The provisioning service's capacity-released callback authenticates
             # as a service peer trusted for the home site, seeded as the lifespan
             # seeds it.
@@ -858,9 +854,7 @@ async def publication_app(
                 *routers,
             ):
                 app.include_router(router)
-            app.middleware("http")(listing_lifecycle_middleware)
-            app.middleware("http")(service_peer_callback_middleware)
-            app.middleware("http")(admin_identity.administrator_identity_middleware)
+            app = admission.install_admission(app)
             transport = httpx.ASGITransport(app=app)
             async with StorefrontClient(
                 "http://test",

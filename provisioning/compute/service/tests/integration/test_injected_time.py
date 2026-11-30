@@ -14,18 +14,14 @@ from datetime import datetime, timezone
 import injected_time
 import pytest
 from injected_time import InjectedTime
-from market_identity import Ed25519Signer, ReplayIdentity, ReplayReservation
+from market_identity import Ed25519Signer
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from market_site.events import lease_ended_draft
 
 from compute_provisioning_service.db.database import migrate_database
-from compute_provisioning_service.db.models import (
-    LeaseEndReport,
-    ProvisioningReplayReservation,
-)
-from compute_provisioning_service.middleware.auth import SqlAlchemyProvisioningReplayStore
+from compute_provisioning_service.db.models import LeaseEndReport
 from compute_provisioning_service.services.operator_events import (
     event_catalogue,
     event_recorder,
@@ -33,8 +29,6 @@ from compute_provisioning_service.services.operator_events import (
 
 #: The instant the injected source starts at.
 START = 1794821400
-
-_CALLER = Ed25519Signer(b"\x31" * 32).identity
 
 
 @pytest.fixture
@@ -81,30 +75,3 @@ def test_a_lease_end_s_signed_report_is_kept_at_the_source_s_instant(
     with sessions() as db:
         assert _stored(db.get(LeaseEndReport, "end-1").created_at) == _utc(START + 10)
 
-
-def test_a_dispatch_lease_is_claimed_again_only_once_the_source_reaches_its_expiry(
-    sessions: sessionmaker[Session], source: InjectedTime
-):
-    store = SqlAlchemyProvisioningReplayStore(sessions, dispatch_lease_seconds=30)
-    reservation = ReplayReservation(
-        identity=ReplayIdentity(principal=_CALLER, request_id="request-1"),
-        request_hash="0" * 64,
-    )
-    assert store.reserve(reservation) is None
-    with sessions() as db:
-        row = db.query(ProvisioningReplayReservation).one()
-        assert _stored(row.dispatch_lease_expires_at) == _utc(START + 30)
-
-    source.set(START + 29)
-    assert store.claim_stale(reservation) is False
-    source.set(START + 30)
-    assert store.claim_stale(reservation) is True
-
-    source.set(START + 40)
-    store.record_outcome(
-        reservation, response_status=200, response_body={}, response_media_type=None
-    )
-    with sessions() as db:
-        row = db.query(ProvisioningReplayReservation).one()
-        assert _stored(row.dispatch_lease_expires_at) == _utc(START + 60)
-        assert _stored(row.completed_at) == _utc(START + 40)

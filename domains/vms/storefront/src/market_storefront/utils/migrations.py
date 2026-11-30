@@ -23,8 +23,9 @@ from pathlib import Path
 
 from core_storefront import migrations as core_migrations
 from market_contact_exchange_storefront import migrations as contact_exchange_migrations
-from market_contact_exchange_storefront import strip_recorded_reveal
-from market_deal_servicing import create_page_position, create_payment_observations
+from market_deal_servicing import (
+    create_page_position, create_payment_observations, delete_lifecycle_transport_rows,
+)
 from market_deal_servicing import create_schema as create_servicing_schema
 from market_pool_overrides import migrations as pool_override_migrations
 from market_schema_migrations import (
@@ -244,13 +245,6 @@ FLOOR_IDS: tuple[str, ...] = (
 )
 """Every ID the v0.3.0 release's VM storefront chain recorded."""
 
-RECORDED_REVEALS_STRIPPED: Migration[sqlite3.Connection] = Migration(
-    "20261129_001_vm_recorded_reveals_stripped",
-    core_migrations.rewrite_recorded_outcomes(strip_recorded_reveal),
-)
-"""Every recorded introduction reveal without its counterparty's contact: the
-introduction routes record none for exact retry, and run every retry again."""
-
 CHAIN: Chain[sqlite3.Connection] = Chain(
     service="the VM storefront",
     command=MIGRATION_COMMAND,
@@ -272,18 +266,15 @@ CHAIN: Chain[sqlite3.Connection] = Chain(
         # Each deal servicing loop's page position, kept across restarts.
         Migration("20261116_001_vm_servicing_page_position", create_page_position),
         Migration("20261126_001_vm_derived_listings_dropped", _drop_derived_listings),
-        # Every introduction into custody as a tombstone, and no recorded
-        # introduction outcome keeping a counterparty's contact.
+        *core_migrations.ADMISSION_MIGRATIONS,
+        # The lifecycle routes' transport rows: replay state no request reads and
+        # no evidence, deleted and the space returned.
+        Migration("20261129_002_vm_lifecycle_transport_rows_deleted", delete_lifecycle_transport_rows, frees_space=True),
+        # Every introduction into custody as a tombstone; the plaintext table it
+        # drops frees space, so the run compacts the database after the chain.
         contact_exchange_migrations.INTRODUCTIONS_INTO_CUSTODY,
-        RECORDED_REVEALS_STRIPPED,
     ),
     floor=Floor("marketplace 0.3.0", FLOOR_IDS),
-)
-
-#: The migrations after which the command vacuums the database (see
-#: :func:`migrate_storefront_database`).
-_VACUUMED_AFTER = frozenset(
-    {contact_exchange_migrations.INTRODUCTIONS_INTO_CUSTODY.id, RECORDED_REVEALS_STRIPPED.id}
 )
 
 
@@ -293,21 +284,12 @@ def migrate_storefront_database(db_path: str | Path) -> MigrateReport:
     Refuses an ahead or unsupported database applying nothing
     (``MigrationRefused``); a failing migration leaves the ones before it
     recorded (``MigrationFailed``).
-
-    A run that moved introductions into custody or stripped recorded reveals
-    vacuums the database once the chain has committed: a page an earlier
-    release freed with a contact on it may since have been reused by any
-    table, where no statement in a transaction reaches it, and only a vacuum,
-    which rewrites every page from the live rows, removes it.
     """
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path)
     try:
-        report = migrate(CHAIN, SqliteMigrationConnection(connection))
-        if _VACUUMED_AFTER.intersection(report.applied):
-            connection.execute("VACUUM")
-        return report
+        return migrate(CHAIN, SqliteMigrationConnection(connection))
     finally:
         connection.close()
 

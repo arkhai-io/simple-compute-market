@@ -2,7 +2,7 @@
 
 from market_deal_lifecycle_buyer.ending import BuyerEndJournal, EndDeliveryProgress
 from market_deal_lifecycle_buyer.lifecycle import FUNDING_STOP, BuyerDeal, BuyerLifecycle, PaymentStopClassifier
-from market_deal_lifecycle_buyer.store import FileEvidenceStore
+from market_deal_lifecycle_buyer.store import FileEvidenceStore, retained_message
 from market_deal_lifecycle_buyer.export import export_case
 
 from market_deal_lifecycle_buyer.retention import PruneReport, RetentionObservation, prune_command
@@ -18,7 +18,7 @@ from market_deal_lifecycle_buyer.watchdog import (
 
 __all__ = [
     "BuyerEndJournal", "EndDeliveryProgress", "BuyerDeal", "BuyerLifecycle", "FUNDING_STOP",
-    "PaymentStopClassifier", "export_case", "FileEvidenceStore",
+    "PaymentStopClassifier", "export_case", "FileEvidenceStore", "retained_message",
     "PruneReport", "RetentionObservation", "prune_command", "create_evidence_command_group",
     "EndTarget", "end_deal", "end_exit_code", "register_end_command",
     "RUN_SPELLINGS", "WATCHDOG_REJECTED_EXIT_CODE", "read_deal", "register_read_command", "run_monitor", "wait_until_available",

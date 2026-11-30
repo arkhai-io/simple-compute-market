@@ -41,10 +41,13 @@ async def test_hosted_acceptance_stores_original_request_and_signed_acceptance(c
     lifecycle = container.resolved_settlement_composition.lifecycle
     kept = await lifecycle.evidence.read(accepted["negotiation_id"])
     assert len(kept.items) == 2
-    assert any(json.loads(item.body) == accepted and any(
-        key.lower() == "x-market-signature" for key in item.headers
-    ) for item in kept.items)
-    opening = next(item for item in kept.items if item.context["role"] == "buyer")
+    # Each signed message is kept as the record of its signed values and its
+    # exact body, with no headers.
+    assert any(
+        json.loads(item.body) == accepted and "response" in item.context and not item.headers
+        for item in kept.items
+    )
+    opening = next(item for item in kept.items if "request" in item.context)
+    assert opening.context["request"]["role"] == "buyer" and not opening.headers
     assert json.loads(opening.body)["settlement_selection"]["option_id"] == option.option_id
-    assert any(key.lower() == "x-market-signature" for key in opening.headers)
     assert kept.acceptance_expires_at is not None

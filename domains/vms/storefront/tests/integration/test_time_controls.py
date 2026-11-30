@@ -6,13 +6,18 @@ and every request goes through the canonical storefront client. The process's
 source is installed before the application is built, as the composition root
 installs it: an injected source mounts the time-setting route, a wall source
 mounts none. The client and the storefront share this process's source, so a
-setting moves both, and a response signed at the instant set verifies.
+setting moves both, and a response signed at the instant set verifies; the test of
+a harness ahead of the storefront gives each its own clock.
 
 Every key, address, and principal here is a deterministic development value,
 never used on a public network.
 """
 
 from __future__ import annotations
+
+import re
+
+from request_replay.harness import DoubleDispatchCase, run_double_dispatch
 
 import base64
 import logging
@@ -53,7 +58,8 @@ T = 1794822300
 
 
 class _Recording(httpx.AsyncBaseTransport):
-    """The app's transport, keeping each response's signed timestamp."""
+    """The app's transport, keeping each response's signing time, its
+    signature's ``created``."""
 
     def __init__(self, app) -> None:
         self._inner = httpx.ASGITransport(app=app, raise_app_exceptions=False)
@@ -61,9 +67,9 @@ class _Recording(httpx.AsyncBaseTransport):
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         response = await self._inner.handle_async_request(request)
-        stamp = response.headers.get("X-Market-Timestamp")
-        if stamp is not None:
-            self.timestamps.append(int(stamp))
+        created = re.search(r";created=(\d+)", response.headers.get("signature-input", ""))
+        if created is not None:
+            self.timestamps.append(int(created.group(1)))
         return response
 
 
@@ -138,6 +144,76 @@ async def test_an_injected_storefront_is_set_through_its_route_and_reports_it(
     assert held.time == {"source": "injected", "now": T + 900}
 
 
+class _TwoClocks(httpx.AsyncBaseTransport):
+    """The client and the storefront as two processes, each reading its own clock.
+
+    A harness moves its own time before it sets an authority's, so it signs the
+    time-set at an instant the authority has not reached. In one process both read
+    the installed source, so this transport installs the storefront's source while
+    the storefront handles a request and the caller's again before the client reads
+    the answer. It keeps each answer's status and whether it was signed."""
+
+    def __init__(self, inner: httpx.AsyncBaseTransport, *, caller, storefront) -> None:
+        self._inner = inner
+        self.caller = caller
+        self.storefront = storefront
+        self.answers: list[tuple[int, bool]] = []
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        injected_time.install(self.storefront)
+        try:
+            response = await self._inner.handle_async_request(request)
+            await response.aread()
+        finally:
+            injected_time.install(self.caller)
+        self.answers.append((response.status_code, "signature-input" in response.headers))
+        return response
+
+
+async def test_a_time_set_signed_beyond_the_skew_moves_the_storefront_and_nothing_else_is_admitted(
+    tmp_path, monkeypatch, lifecycle_registry, installed_source
+):
+    """The harness has moved its own clock 900 s ahead, three times the signing
+    skew, and sets the storefront to its instant: the time-set, signed with
+    ``created`` and origin at that instant, is admitted, moves the storefront, and
+    is answered signed at the new instant; another operation signed 900 s ahead of
+    the storefront is refused (marketplace-identity "The harness advances past the
+    skew", "Another operation arrives skewed")."""
+    storefront = InjectedTime(start=T)
+    async with _started(tmp_path, monkeypatch, source=storefront) as (admin, recording):
+        caller = InjectedTime(start=T + 900)
+        clocks = _TwoClocks(recording, caller=caller, storefront=storefront)
+        injected_time.install(caller)
+        try:
+            async with StorefrontClient(
+                "http://seller",
+                signer=ADMIN,
+                caller_role="admin",
+                expected_publishers=TrustedIdentitySet(identities=(SIGNER.identity,)),
+                transport=clocks,
+            ) as harness:
+                answer = await harness.set_time(T + 900)
+                signed_at = recording.timestamps[-1]
+                # The same read is admitted signed within the skew and refused
+                # signed 900 s ahead, so the refusal is the skew's.
+                admitted = await harness.get_system_status()
+                caller.set(T + 1800)
+                with pytest.raises(StorefrontClientError):
+                    await harness.get_system_status()
+        finally:
+            injected_time.install(storefront)
+
+    assert (answer.source, answer.now) == ("injected", T + 900)
+    assert signed_at == T + 900
+    assert clocks.answers[0] == (200, True)
+    assert clocks.answers[1] == (200, True)
+    assert admitted.time == {"source": "injected", "now": T + 900}
+    # The skewed read is refused with a signed 401, and the storefront's clock stays
+    # where the time-set left it.
+    assert clocks.answers[2] == (401, True)
+    assert storefront.now() == T + 900
+
+
 async def test_a_wall_time_storefront_serves_no_time_route_and_reports_wall(
     tmp_path, monkeypatch, lifecycle_registry, installed_source
 ):
@@ -191,3 +267,32 @@ def test_a_storefront_started_with_a_misspelled_source_refuses_naming_it():
     assert started.returncode != 0
     assert "InvalidTimeSource" in started.stderr
     assert "[Time] source" in started.stderr and "injectd" in started.stderr
+
+
+async def test_a_time_setting_retried_after_a_later_one_changes_nothing(
+    tmp_path, monkeypatch, lifecycle_registry, installed_source
+):
+    """The time-setting's double-dispatch case: a time-set only moves forward,
+    so its exact retry after a later set leaves the storefront at the later
+    instant, and is refused as a first request to that instant is now."""
+    async with _started(tmp_path, monkeypatch, source=InjectedTime(start=T)) as (admin, _):
+
+        async def status_of(call) -> int:
+            try:
+                await call
+            except StorefrontClientError as exc:
+                return exc.status_code
+            return 200
+
+        await run_double_dispatch(
+            DoubleDispatchCase(
+                operation="admin_time",
+                request=lambda: status_of(admin.set_time(T + 900, request_id="set-once")),
+                later_write=lambda: status_of(admin.set_time(T + 1800)),
+                exact_retry=lambda: status_of(admin.set_time(T + 900, request_id="set-once")),
+                current_answer=lambda: status_of(admin.set_time(T + 900)),
+            ),
+            # The storefront's state a time-set writes is its injected instant.
+            snapshot=lambda: injected_time.installed().now(),
+        )
+        assert injected_time.installed().now() == T + 1800

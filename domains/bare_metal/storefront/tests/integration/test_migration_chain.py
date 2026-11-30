@@ -23,6 +23,7 @@ from market_contact_exchange_storefront import (
     IntroductionPayloadsDeletedError,
     IntroductionRecord,
 )
+from market_deal_servicing import create_schema as create_servicing_schema
 from market_schema_migrations import (
     CheckState,
     Migration,
@@ -377,11 +378,8 @@ def test_delivery_activation_marks_a_requested_delivery_dispatched_and_strips_ac
             ).fetchall()
         )
         assert states == {"requested": "dispatch", "unrequested": "capacity_reserved"}
-        (status, body), = connection.execute(
-            "SELECT response_status, response_body FROM auth_replay_reservations"
-        ).fetchall()
-        assert status == 200
-        assert json.loads(body) == {"method": "ssh"}
+        # The version 2 replay table, whose bodies held access, is gone.
+        assert "auth_replay_reservations" not in schema_snapshot(connection)["tables"]
         columns = {
             row[1]
             for row in connection.execute("PRAGMA table_info(bare_metal_fulfillment_lifecycle)")
@@ -405,7 +403,6 @@ _V0_4_0_LATER = (
     "bare-metal-storefront-0020-servicing-page-position",
 )
 _INTRODUCTIONS_INTO_CUSTODY = "contact_exchange_introductions_into_custody"
-_RECORDED_REVEALS_STRIPPED = "bare-metal-storefront-0022-recorded-reveals-stripped"
 _MECHANISM = "contact-exchange.v1"
 #: Introductions a release revealed: one still revealed, one whose payloads the
 #: release deleted, and one whose seller-side delivery was claimed.
@@ -453,6 +450,8 @@ def _release_reveal(obligation_ref: str, counterparty: dict) -> dict:
 
 #: The outcomes a release recorded for exact retry, keyed by request ID: the
 #: principal, the status and the body (``None`` for a request still running).
+#: Three hold a counterparty's contact, which the dropped replay table takes
+#: with it.
 _RECORDED: dict[str, tuple[tuple[str, str], int | None, object]] = {
     "start-revealed": (_BUYER_PRINCIPAL, 200, _release_reveal(_REVEALED, _RELEASE_SELLER)),
     "read-claimed": (_SELLER_PRINCIPAL, 200, _release_reveal(_CLAIMED, _RELEASE_BUYER)),
@@ -470,7 +469,6 @@ _RECORDED: dict[str, tuple[tuple[str, str], int | None, object]] = {
     "negotiate": (_BUYER_PRINCIPAL, 200, {"action": "accept", "negotiation_id": "neg-1"}),
     "running": (_BUYER_PRINCIPAL, None, None),
 }
-_RECORDED_REVEALS = ("start-revealed", "read-claimed", "start-claimed")
 
 
 def _release_database(path: Path, release: str) -> Path:
@@ -605,7 +603,6 @@ def test_every_release_introduction_becomes_a_tombstone_and_its_claim_is_kept(
     report = migrate_storefront_database(path)
 
     assert _INTRODUCTIONS_INTO_CUSTODY in report.applied
-    assert _RECORDED_REVEALS_STRIPPED in report.applied
     migrated_at = _migration_time(injected_source)
     assert _rows(
         path,
@@ -630,35 +627,13 @@ def test_every_release_introduction_becomes_a_tombstone_and_its_claim_is_kept(
 
 
 @_RELEASES
-def test_recorded_reveals_lose_only_the_counterpartys_contact(
-    tmp_path, release, injected_source
-) -> None:
-    path = _release_database(tmp_path / "release.db", release)
-    _plant_introductions(path)
-    recorded = "SELECT * FROM auth_replay_reservations ORDER BY request_id"
-    before = {row[2]: row for row in _rows(path, recorded)}
-
-    migrate_storefront_database(path)
-
-    after = {row[2]: row for row in _rows(path, recorded)}
-    assert after.keys() == before.keys() == _RECORDED.keys()
-    for request_id in _RECORDED_REVEALS:
-        body = _RECORDED[request_id][2]
-        stripped = {key: value for key, value in body.items() if key != "counterparty_contact"}
-        assert after[request_id][5] == _recorded_form(stripped)
-        assert after[request_id][:5] == before[request_id][:5]
-        assert after[request_id][6:] == before[request_id][6:]
-    # Every other outcome, a running request's included, is byte for byte as recorded.
-    for request_id in _RECORDED.keys() - set(_RECORDED_REVEALS):
-        assert after[request_id] == before[request_id]
-
-
-@_RELEASES
 def test_no_release_contact_remains_in_the_database_file(
     tmp_path, release, injected_source
 ) -> None:
     """Pages a release's redaction freed may still hold contacts, wherever any
-    table has since reused them; the command vacuums once the chain commits."""
+    table has since reused them, and the release's recorded reveals held them
+    too; the version 2 replay table is dropped, and the run compacts the
+    database after the chain."""
     path = _release_database(tmp_path / "release.db", release)
     _plant_introductions(path)
     _plant_overflowing_introductions(path)
@@ -711,3 +686,68 @@ async def test_a_start_read_or_end_of_a_release_introduction_answers_the_deleted
             assert await store.end(obligation_ref) == deleted_at
     finally:
         store.dispose()
+
+
+def test_a_database_from_marketplace_0_4_0_loses_its_replay_table_and_is_compacted(
+    tmp_path,
+) -> None:
+    """deployment-state, "A storefront upgrades from marketplace 0.4.0": the
+    version 2 replay table is dropped with its rows, the admission core's table
+    added, and the file compacted."""
+    path = create_floor_database(tmp_path / "floor.db")
+    connection = sqlite3.connect(path)
+    with connection:
+        connection.executemany(
+            "INSERT INTO auth_replay_reservations (principal_scheme, principal_identifier, "
+            "request_id, request_hash, response_status, response_body, created_at) "
+            "VALUES ('eip191', 'buyer', ?, 'hash', 200, ?, 't')",
+            [(f"req-{n}", json.dumps({"page": "x" * 2_000})) for n in range(2_000)],
+        )
+    connection.close()
+    before = path.stat().st_size
+
+    report = migrate_storefront_database(path)
+
+    assert report.compacted is True
+    assert path.stat().st_size < before / 4
+    tables = _snapshot(path)["tables"]
+    assert "auth_replay_reservations" not in tables
+    assert "authenticated_request_replay" in tables
+    assert check_sqlite_file(CHAIN, path).state is CheckState.COMPATIBLE
+
+
+def test_a_database_with_lifecycle_transport_rows_loses_them_alone_and_is_compacted(tmp_path) -> None:
+    """deployment-state, "A storefront upgrades with lifecycle transport rows":
+    the lifecycle routes' replay rows are deleted, every other operation row and
+    evidence item is kept, and the file is compacted."""
+    path = create_floor_database(tmp_path / "floor.db")
+    connection = sqlite3.connect(path)
+    with connection:
+        create_servicing_schema(connection)
+        connection.executemany(
+            "INSERT INTO servicing_operations VALUES ('_lifecycle_transport', ?, ?)",
+            [(f"{n:064x}", f"{n:064x}") for n in range(20_000)],
+        )
+        connection.execute("INSERT INTO servicing_operations VALUES ('deal-1', 'notice-1', 'digest')")
+        connection.execute(
+            "INSERT INTO servicing_evidence_items (negotiation_id, evidence_id, item) "
+            "VALUES ('deal-1', 'lifecycle-request:a', '{}')"
+        )
+    connection.close()
+    before = path.stat().st_size
+
+    report = migrate_storefront_database(path)
+
+    assert report.compacted is True
+    assert path.stat().st_size < before / 2
+    connection = sqlite3.connect(path)
+    try:
+        assert connection.execute("SELECT * FROM servicing_operations").fetchall() == [
+            ("deal-1", "notice-1", "digest")
+        ]
+        assert connection.execute(
+            "SELECT negotiation_id, evidence_id FROM servicing_evidence_items"
+        ).fetchall() == [("deal-1", "lifecycle-request:a")]
+    finally:
+        connection.close()
+    assert check_sqlite_file(CHAIN, path).state is CheckState.COMPATIBLE

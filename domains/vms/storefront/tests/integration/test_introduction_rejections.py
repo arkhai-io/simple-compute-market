@@ -79,15 +79,6 @@ def _custody_rows(db_path: str) -> int:
         return conn.execute("SELECT COUNT(*) FROM custody_introductions").fetchone()[0]
 
 
-def _reservations(db_path: str, request_id: str) -> int:
-    """The replay reservations an authenticated request under ``request_id`` left."""
-    with sqlite3.connect(db_path) as conn:
-        return conn.execute(
-            "SELECT COUNT(*) FROM auth_replay_reservations WHERE request_id=?",
-            (request_id,),
-        ).fetchone()[0]
-
-
 @pytest.mark.parametrize("reference", _MALFORMED)
 async def test_a_malformed_reference_is_refused_before_any_lookup(world, reference) -> None:
     # Rejection-path test: the typed clients refuse this reference before
@@ -144,9 +135,10 @@ async def test_an_over_bound_start_is_refused_with_nothing_persisted(world) -> N
     over_bound = {**BUYER_CONTACT, **{f"channel_{index}": "x" for index in range(16)}}
     # Rejection-path test: the buyer's typed client refuses a contact over the
     # payload bounds before signing, so the body is built by hand to prove the
-    # storefront's own validation. Status codes only. A start for this accepted
-    # deal that reached the route service would be authorized, leaving a replay
-    # reservation, before custody refused it.
+    # storefront's own validation. Status codes only. A start that reached
+    # the route service would be refused by custody, not answered 422, and the
+    # admission core reserves every request it admits, so the 422 and the empty
+    # custody show the storefront refused it first.
     async with _buyer(world) as buyer:
         with pytest.raises(StorefrontClientError) as start:
             await buyer.authenticated_request(
@@ -162,12 +154,9 @@ async def test_an_over_bound_start_is_refused_with_nothing_persisted(world) -> N
                 },
                 request_id="over-bound-start",
             )
-        refused = (
-            _reservations(world.db.db_path, "over-bound-start"),
-            _custody_rows(world.db.db_path),
-        )
+        refused = _custody_rows(world.db.db_path)
         # The control: the same deal's start within the bounds, through the
-        # buyer's typed client, leaves both.
+        # buyer's typed client, reveals it.
         await IntroductionBuyerClient(buyer).start_introduction(
             obligation_ref,
             negotiation_id=negotiation_id,
@@ -177,5 +166,5 @@ async def test_an_over_bound_start_is_refused_with_nothing_persisted(world) -> N
 
     assert len(over_bound) == 17
     assert start.value.status_code == 422
-    assert refused == (0, 0)
-    assert (_reservations(world.db.db_path, "start"), _custody_rows(world.db.db_path)) == (1, 1)
+    assert refused == 0
+    assert _custody_rows(world.db.db_path) == 1

@@ -424,55 +424,48 @@ class VmDealLifecycle:
         end.admit(negotiation_id, record.phase, record.revision, now=self.clock())
         return site_classification(end, negotiation_id, event)[0]
 
-    def routes(self, administrators):
+    def routes(self):
         return LifecycleRouteServices(
-            seller=self.seller, binding=self.binding, signer=self.signer,
-            administrators=administrators, peer=self.peer, ingress=self.ingress, end=self.end,
+            seller=self.seller, binding=self.binding, peer=self.peer, ingress=self.ingress, end=self.end,
         )
 
     async def close(self):
         for client in self.clients.values():
             await client.__aexit__(None, None, None)
 
-    async def capture_negotiation(
-        self, request, response_body, response_headers, *, operation, resource, status,
-    ):
-        authenticated = getattr(request.state, "marketplace_authenticated", None)
-        if authenticated is None:
+    def capture_negotiation(self, outcome) -> None:
+        """Keep a negotiation round's signed exchange as the deal's evidence.
+
+        The buyer's request and the storefront's signed answer are kept as the
+        records of their signed values with their exact bodies, so either verifies
+        offline through the evidence verifiers. A refused round leaves nothing;
+        an accepting round also records the acceptance against the buyer's
+        message.
+        """
+        if outcome.response.status >= 400:
             return
-        payload = json.loads(response_body)
+        payload = json.loads(outcome.response_body)
         negotiation_id = payload.get("negotiation_id")
         if not negotiation_id:
             return
-        raw = await request.body()
-
-        def capture(conn):
-            acceptance = (
-                self.accepted(negotiation_id)
-                if payload.get("action") == "accept" and payload.get("agreement_bytes") else None
-            )
+        request = outcome.request.model_dump(mode="json")
+        response = outcome.response.model_dump(mode="json")
+        acceptance = (
+            self.accepted(negotiation_id)
+            if payload.get("action") == "accept" and payload.get("agreement_bytes") else None
+        )
+        with transaction(self.path) as conn:
             session = EvidenceSession(conn)
-            message_id = "buyer-envelope:" + hashlib.sha256(canonical_json(dict(request.headers)) + raw).hexdigest()
+            message_id = "buyer-envelope:" + hashlib.sha256(canonical_json(request)).hexdigest()
             session.capture(
-                negotiation_id, evidence_id=message_id, body=raw,
-                headers=dict(request.headers),
-                context={
-                    "operation": operation, "resource": resource, "method": request.method,
-                    "role": "buyer", "principal": authenticated.principal.model_dump(mode="json"),
-                },
-                recorded_at=authenticated.timestamp,
+                negotiation_id, evidence_id=message_id, body=outcome.request_body, headers={},
+                context={"request": request}, recorded_at=outcome.request.timestamp,
             )
             session.capture(
                 negotiation_id,
-                evidence_id="seller-envelope:" + hashlib.sha256(
-                    canonical_json([response_headers, response_body.decode()])
-                ).hexdigest(),
-                body=response_body, headers=response_headers, context={
-                    "operation": operation, "resource": resource, "method": request.method,
-                    "role": "seller", "principal": self.signer.identity.model_dump(mode="json"),
-                    "status": status,
-                },
-                recorded_at=self.clock(),
+                evidence_id="seller-envelope:" + hashlib.sha256(canonical_json(response)).hexdigest(),
+                body=outcome.response_body, headers={}, context={"response": response},
+                recorded_at=outcome.response.timestamp,
             )
             if acceptance is not None:
                 agreement, data = acceptance
@@ -485,5 +478,3 @@ class VmDealLifecycle:
                     negotiation_id, message_id=message_id, accepted_by=self.signer.identity,
                     expires_at=expiry, terms=decode_terms(agreement["settlement"].get("lifecycle")),
                 )
-
-        await in_transaction(self.path, capture)

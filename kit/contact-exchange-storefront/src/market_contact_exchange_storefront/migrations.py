@@ -122,8 +122,8 @@ def _move_introductions_into_custody(conn: sqlite3.Connection) -> None:
     frees is overwritten, the dropped table's among them. A page SQLite freed
     earlier, when a redaction shrank a row that had overflowed it, can still
     hold a contact wherever it has since been reused, which no statement in a
-    transaction reaches: the chain's command vacuums the database once this
-    migration has committed, rewriting every page from the live rows alone.
+    transaction reaches: the migration frees space, so the run compacts the
+    database after the chain, rewriting every page from the live rows alone.
     """
 
     secure_delete = conn.execute("PRAGMA secure_delete").fetchone()[0]
@@ -148,12 +148,17 @@ def _move_introductions_into_custody(conn: sqlite3.Connection) -> None:
 
 
 INTRODUCTIONS_INTO_CUSTODY: Migration[sqlite3.Connection] = Migration(
-    "contact_exchange_introductions_into_custody", _move_introductions_into_custody
+    "contact_exchange_introductions_into_custody",
+    _move_introductions_into_custody,
+    frees_space=True,
 )
 """Introduction custody's tables, every earlier introduction kept there as a
 tombstone and ``contact_introductions`` dropped, for a storefront chain to
-compose after :data:`BASELINE`; the chain's command vacuums the database once
-it has committed. See
+compose after :data:`BASELINE`. It frees space, so the run applying it compacts
+the database after the chain: a page an earlier release freed with a contact on
+it may since have been reused by any table, where no statement in a transaction
+reaches it, and only the compaction, which rewrites every page from the live
+rows, removes it. See
 openspec/specs/contact-exchange-settlement/spec.md, "An upgraded storefront
 holds no plaintext contact"."""
 

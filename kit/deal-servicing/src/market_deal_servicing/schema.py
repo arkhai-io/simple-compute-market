@@ -141,3 +141,27 @@ def create_page_position(conn: sqlite3.Connection) -> None:
 
     for statement in PAGE_POSITION_SCHEMA:
         conn.execute(statement)
+
+
+#: The pseudo-negotiation under which a release of the lifecycle routes kept a
+#: replay row per principal and request ID in ``servicing_operations``.
+LIFECYCLE_TRANSPORT_NEGOTIATION = "_lifecycle_transport"
+
+#: Deletes those rows. They are replay state, not evidence: the storefront's
+#: admission core reserves every lifecycle request now, and nothing reads them.
+#: Every other operation row, and every evidence item, is left as it is.
+LIFECYCLE_TRANSPORT_ROWS_DELETION: tuple[str, ...] = (
+    f"DELETE FROM servicing_operations WHERE negotiation_id = '{LIFECYCLE_TRANSPORT_NEGOTIATION}'",
+)
+
+
+def delete_lifecycle_transport_rows(conn: sqlite3.Connection) -> None:
+    """Apply :data:`LIFECYCLE_TRANSPORT_ROWS_DELETION` inside the caller's transaction.
+
+    The body of a storefront migration after the one applying
+    :data:`SERVICING_SCHEMA`, which the storefront declares as freeing space so
+    its migrate command compacts the database once the chain has applied.
+    """
+
+    for statement in LIFECYCLE_TRANSPORT_ROWS_DELETION:
+        conn.execute(statement)

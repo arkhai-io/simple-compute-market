@@ -8,26 +8,53 @@ the baseline are the only difference from the release; and every table and
 column the service's models map must be one the chain creates, since nothing
 else creates schema.
 
+A database as the marketplace 0.4.0 release leaves it -- the floor adopted and
+brought forward by every migration that release's chain held -- loses the
+replay table its version 2 requests were reserved in, the file compacted once;
+keeps every pending capacity-released notification, each given the instant it
+was queued as its request origin; and keeps every applied principal rotation,
+each given its answer from the trusted principals the rotation wrote.
+
 External boundary: file-backed SQLite in a temp directory, migrated through the
 engine as ``compute-provisioning-migrate`` runs it; no application.
 """
 
 from __future__ import annotations
 
+import json
+import os
 import sqlite3
+from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+from market_authenticated_requests import REPLAY_TABLE
+from market_identity import Ed25519Signer, RotationIntent, sign_rotation
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.orm import sessionmaker
 
-from market_schema_migrations import CheckState, schema_snapshot
+from market_schema_migrations import CheckState, migrate, schema_snapshot
 from market_schema_migrations.sqlalchemy_adapter import SqlAlchemyMigrationConnection
 
 from compute_provisioning.hosts.db import Base as HostsBase
 from compute_provisioning.jobs.db import Base as JobsBase
 from compute_provisioning.relays.db import Base as RelaysBase
+from compute_provisioning.jobs.migrations import FAILURE as JOB_FAILURE
+from compute_provisioning_service import config as config_module
+from compute_provisioning_service.config import settings
+from compute_provisioning_service.db import migrate as migrate_command
 from compute_provisioning_service.db.database import check_database, migrate_database
-from compute_provisioning_service.db.migrations import CHAIN, FLOOR_IDS
+from compute_provisioning_service.db.migrations import (
+    CHAIN,
+    FLOOR_IDS,
+    SSH_CONNECTIONS_VERSION_3,
+)
 from compute_provisioning_service.db.models import Base as ServiceBase
+from compute_provisioning_service.identity import ProvisioningIdentityContext
+from compute_provisioning_service.services.principal_authority import (
+    SqlAlchemyProvisioningPrincipalAuthority,
+)
 from eventing import metadata as EventingMetadata
 from market_fulfillment.db import Base as FulfillmentBase
 from market_resource_pools.db import Base as PoolsBase
@@ -98,6 +125,9 @@ def test_a_fresh_chain_is_the_v0_3_0_schema_with_the_later_migrations(tmp_path):
     assert _recorded(adopted_path) == _recorded(fresh_path) == set(CHAIN.ids)
     # The later migrations are what the chain adds to the release's schema.
     assert _snapshot(fresh_path) != floor_snapshot()
+    tables = _snapshot(fresh_path)["tables"]
+    assert REPLAY_TABLE in tables
+    assert "provisioning_replay_reservations" not in tables
 
 
 def test_a_floor_database_carrying_an_earlier_releases_record_and_table_is_adopted(tmp_path):
@@ -251,3 +281,242 @@ def test_every_mapped_table_and_column_is_one_the_chain_creates(tmp_path):
                 if column.name not in stored[table.name]
             )
     assert missing == []
+
+
+# The migrations the marketplace 0.4.0 release's chain held: every one through
+# the SSH connections' version 3, but the job failure migration merged after
+# that release among the job authority's.
+_THROUGH_0_4_0 = tuple(
+    m
+    for m in CHAIN.migrations[: CHAIN.migrations.index(SSH_CONNECTIONS_VERSION_3) + 1]
+    if m is not JOB_FAILURE
+)
+_AFTER_0_4_0 = tuple(m.id for m in CHAIN.migrations if m not in _THROUGH_0_4_0)
+_DROP = "20261129_001_drop_provisioning_replay_reservations"
+
+# SQLAlchemy's stored form of a datetime on SQLite.
+_STORED = "%Y-%m-%d %H:%M:%S.%f"
+
+
+def _utc(text_value: str) -> datetime:
+    return datetime.strptime(text_value, _STORED).replace(tzinfo=timezone.utc)
+
+
+def _0_4_0_database(path: Path, *, replay_rows: int = 0) -> Path:
+    """A database as the 0.4.0 release leaves it, built from the floor
+    fixture's DDL, the real upgrade path: adopted at the baseline and brought
+    forward by that release's migrations, holding ``replay_rows`` completed
+    version 2 reservations, each with its recorded response body."""
+
+    create_floor_database(path)
+    engine = create_engine(f"sqlite:///{path}")
+    try:
+        with engine.connect() as connection:
+            migrate(replace(CHAIN, migrations=_THROUGH_0_4_0), SqlAlchemyMigrationConnection(connection))
+    finally:
+        engine.dispose()
+    connection = sqlite3.connect(path)
+    try:
+        connection.executemany(
+            "INSERT INTO provisioning_replay_reservations (principal_scheme, principal_identifier, "
+            "request_id, request_hash, dispatch_lease_expires_at, response_status, response_body, "
+            "created_at, completed_at) VALUES ('ed25519', ?, ?, ?, '2026-11-01 00:00:30.000000', "
+            "200, ?, '2026-11-01 00:00:00.000000', '2026-11-01 00:00:01.000000')",
+            [
+                ("a" * 43, f"request-{index}", "d" * 64, json.dumps({"jobs": ["x" * 2_000]}))
+                for index in range(replay_rows)
+            ],
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    return path
+
+
+def _tables(path: Path) -> set[str]:
+    connection = sqlite3.connect(path)
+    try:
+        return {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    finally:
+        connection.close()
+
+
+def _rows(path: Path, query: str) -> list[tuple]:
+    connection = sqlite3.connect(path)
+    try:
+        return connection.execute(query).fetchall()
+    finally:
+        connection.close()
+
+
+def test_the_0_4_0_replay_table_is_dropped_and_the_file_compacted(tmp_path):
+    database = _0_4_0_database(tmp_path / "provisioning.db", replay_rows=2_000)
+    before = database.stat().st_size
+
+    report = migrate_database(create_engine(f"sqlite:///{database}"))
+
+    assert report.applied == _AFTER_0_4_0 and report.compacted
+    assert database.stat().st_size < before / 4
+    assert "provisioning_replay_reservations" not in _tables(database)
+    assert REPLAY_TABLE in _tables(database)
+    fresh = tmp_path / "fresh.db"
+    migrate_database(create_engine(f"sqlite:///{fresh}"))
+    assert _snapshot(database) == _snapshot(fresh)
+
+
+def test_a_rerun_after_the_drop_changes_nothing(tmp_path):
+    database = _0_4_0_database(tmp_path / "provisioning.db", replay_rows=10)
+    engine = create_engine(f"sqlite:///{database}")
+    assert migrate_database(engine).compacted
+    engine.dispose()
+    before = database.read_bytes()
+
+    rerun = migrate_database(create_engine(f"sqlite:///{database}"))
+
+    assert rerun.applied == () and not rerun.compacted
+    assert database.read_bytes() == before
+
+
+def test_the_check_previews_the_drop_and_changes_nothing(tmp_path, monkeypatch, capsys):
+    """The command's check names the migration that drops the table, and drops
+    nothing and compacts nothing."""
+    database = _0_4_0_database(tmp_path / "provisioning.db", replay_rows=10)
+    before = database.read_bytes()
+    monkeypatch.setenv("PROVISIONING_DATABASE_URL", f"sqlite:///{database}")
+    monkeypatch.setattr(settings, "_source", config_module._load_bootstrap(os.environ).settings)
+
+    with pytest.raises(SystemExit) as exited:
+        migrate_command.main(["--check"])
+
+    assert exited.value.code == 1
+    assert _DROP in capsys.readouterr().out
+    assert database.read_bytes() == before
+    assert "provisioning_replay_reservations" in _tables(database)
+
+
+_SERVICE = Ed25519Signer(b"\x41" * 32)
+_ADMIN = Ed25519Signer(b"\x42" * 32)
+_FIRST = Ed25519Signer(b"\x43" * 32)
+_SECOND = Ed25519Signer(b"\x44" * 32)
+_THIRD = Ed25519Signer(b"\x45" * 32)
+_EXPIRES_AT = 1_794_000_000
+
+
+def _intent(current, replacement, nonce, overlap_seconds):
+    return RotationIntent(
+        current=current.identity,
+        replacement=replacement.identity,
+        subject="provisioning:storefront",
+        authority="provisioning",
+        nonce=nonce,
+        overlap_seconds=overlap_seconds,
+        expires_at=_EXPIRES_AT,
+    )
+
+
+def test_an_applied_rotation_takes_its_answer_from_the_trusted_principals(tmp_path):
+    """Two seller rotations as the release's authority wrote them: the first
+    principal rotated to the second, then the second to the third. Each audit
+    row takes the generation its replacement holds and its current principal's
+    end of overlap as the trusted principals record it now, so a repeat of the
+    later rotation is answered as it was applied."""
+    database = _0_4_0_database(tmp_path / "provisioning.db")
+    first_applied, later_applied = "2026-11-01 00:00:00.000000", "2026-11-01 01:00:00.000000"
+    # The later rotation ended the first principal's validity at its own
+    # instant, and the second's sixty seconds after it.
+    first_until, second_until = later_applied, "2026-11-01 01:01:00.000000"
+    principals = [
+        ("seller", _FIRST, 1, first_until),
+        ("seller", _SECOND, 2, second_until),
+        ("seller", _THIRD, 3, None),
+        ("admin", _ADMIN, 1, None),
+    ]
+    rotations = [
+        ("rotation-1", _FIRST, _SECOND, 300, first_applied),
+        ("rotation-2", _SECOND, _THIRD, 60, later_applied),
+    ]
+    connection = sqlite3.connect(database)
+    try:
+        connection.executemany(
+            "INSERT INTO provisioning_trusted_principals (role, principal_scheme, "
+            "principal_identifier, generation, valid_until) VALUES (?, ?, ?, ?, ?)",
+            [
+                (role, signer.identity.scheme.value, signer.identity.identifier, generation, until)
+                for role, signer, generation, until in principals
+            ],
+        )
+        connection.executemany(
+            "INSERT INTO provisioning_identity_rotation_audit (nonce, role, current_scheme, "
+            "current_identifier, replacement_scheme, replacement_identifier, overlap_seconds, "
+            "intent_expires_at, applied_at) VALUES (?, 'seller', ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    nonce,
+                    current.identity.scheme.value,
+                    current.identity.identifier,
+                    replacement.identity.scheme.value,
+                    replacement.identity.identifier,
+                    overlap,
+                    _EXPIRES_AT,
+                    applied,
+                )
+                for nonce, current, replacement, overlap, applied in rotations
+            ],
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    engine = create_engine(f"sqlite:///{database}")
+    migrate_database(engine)
+
+    assert _rows(
+        database,
+        "SELECT nonce, generation, current_valid_until FROM provisioning_identity_rotation_audit "
+        "ORDER BY nonce",
+    ) == [("rotation-1", 2, first_until), ("rotation-2", 3, second_until)]
+    authority = SqlAlchemyProvisioningPrincipalAuthority(
+        sessionmaker(bind=engine),
+        ProvisioningIdentityContext(
+            signer=_SERVICE,
+            storefront_principal=_FIRST.identity,
+            admin_principal=_ADMIN.identity,
+            storefront_site_id="default",
+        ),
+    )
+    repeated = sign_rotation(
+        current_signer=_SECOND,
+        replacement_signer=_THIRD,
+        intent=_intent(_SECOND, _THIRD, "rotation-2", 60),
+    )
+    assert authority.rotate("seller", repeated, actor=_ADMIN.identity) == {
+        "role": "seller",
+        "generation": 3,
+        "current_valid_until": _utc(second_until).isoformat(),
+        "replacement": _THIRD.identity.model_dump(mode="json"),
+    }
+
+
+def test_a_rotation_whose_principals_are_gone_takes_its_applied_instant(tmp_path):
+    """An audit row whose principals are absent keeps a generation of
+    zero and the instant it was applied as its current principal's end."""
+    database = _0_4_0_database(tmp_path / "provisioning.db")
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute(
+            "INSERT INTO provisioning_identity_rotation_audit (nonce, role, current_scheme, "
+            "current_identifier, replacement_scheme, replacement_identifier, overlap_seconds, "
+            "intent_expires_at, applied_at) VALUES ('orphaned', 'seller', 'ed25519', 'gone-1', "
+            "'ed25519', 'gone-2', 60, ?, '2026-11-01 00:00:00')",
+            (_EXPIRES_AT,),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    migrate_database(create_engine(f"sqlite:///{database}"))
+
+    assert _rows(
+        database,
+        "SELECT generation, current_valid_until FROM provisioning_identity_rotation_audit",
+    ) == [(0, "2026-11-01 00:00:00")]

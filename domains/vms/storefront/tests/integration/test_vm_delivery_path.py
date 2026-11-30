@@ -50,6 +50,9 @@ from storefront_client import StorefrontClientError
 from storefront_client.client import StorefrontClient
 
 import market_storefront.container as _container
+from market_authenticated_requests import REPLAY_TABLE
+
+import market_storefront.admission as admission
 from market_storefront.controllers.settle_controller import (
     admin_settle_router,
     router,
@@ -58,11 +61,6 @@ from market_storefront.controllers.settle_controller import (
 from market_storefront.deal_lifecycle import VmDealLifecycle
 from market_storefront.delivery_ports import VmDeliveryDomain
 from market_storefront.domain_runtime import build_vm_storefront_domain, build_vm_storefront_registry
-from market_storefront.middleware.admin_identity import (
-    administrator_identity_middleware,
-    initialize_administrator_identities,
-)
-from market_storefront.middleware.seller_auth import listing_lifecycle_middleware
 from market_storefront.payment_settlement import VmPaymentsCoordinator
 from market_storefront.services.fulfillment_resume_runtime import resume_incomplete_fulfillments_once
 from market_storefront.utils.migrations import migrate_storefront_database
@@ -142,10 +140,8 @@ async def payment_rig(tmp_path):
         app = FastAPI()
         app.include_router(router)
         app.include_router(settlements_router)
-        app.include_router(create_lifecycle_router(lambda _: lifecycle.routes(
-            TrustedIdentitySet(identities=(SELLER.identity,))
-        )))
-        app.middleware("http")(listing_lifecycle_middleware)
+        app.include_router(create_lifecycle_router(lifecycle.routes, core=admission.core))
+        app = admission.install_admission(app)
         transport = httpx.ASGITransport(app=app)
         payments.serve(build_signed_receipt(signer=SERVICE, mandate=data.mandate))
         rig = PaymentRig(
@@ -184,9 +180,10 @@ async def test_a_payment_deal_is_activated_before_billing_and_available_without_
     assert list(rig.site.rows) == [reservation]
     # The reservation is held under the deal's negotiation and its settlement
     # placement, and names no settlement reference.
+    assert rig.site.rows[reservation]["placement_key"] == f"{NEGOTIATION}:settlement"
     deal_ref = rig.site.rows[reservation]["deal_ref"]
     assert deal_ref["negotiation_id"] == NEGOTIATION
-    assert deal_ref["placement_key"] == f"{NEGOTIATION}:settlement"
+    assert "placement_key" not in deal_ref
     assert "escrow_uid" not in deal_ref
     # The reservation, the accepted fulfillment and the delivery are each
     # reported once.
@@ -209,10 +206,12 @@ async def test_a_payment_deal_is_activated_before_billing_and_available_without_
 
 
 def _recorded_bodies(db: SQLiteClient) -> list[dict]:
+    """Every response body the replay store holds: a credential read and a
+    settle re-run on an exact retry, so they record none."""
     with sqlite3.connect(db.db_path) as conn:
         return [
             json.loads(row[0]) for row in conn.execute(
-                "SELECT response_body FROM auth_replay_reservations WHERE response_body IS NOT NULL"
+                f"SELECT outcome_body FROM {REPLAY_TABLE} WHERE outcome_body IS NOT NULL"
             )
         ]
 
@@ -248,14 +247,14 @@ async def _administrator(rig, monkeypatch):
     """The storefront's administrator, through the admin settle routes and
     their identity authentication, over the rig's database."""
     monkeypatch.setattr(
-        "market_storefront.middleware.admin_identity.get_administrator_configs",
+        "market_storefront.admission.administrator_configs",
         lambda: {"integration-admin": ADMINISTRATORS},
     )
     monkeypatch.setattr(_container, "resolved_alkahest_clients", {})
-    initialize_administrator_identities(rig.db.db_path)
+    admission.initialize_administrator_identities(rig.db.db_path)
     app = FastAPI()
     app.include_router(admin_settle_router)
-    app.middleware("http")(administrator_identity_middleware)
+    app = admission.install_admission(app)
     async with StorefrontClient(
         "http://test", signer=ADMIN_SIGNER, caller_role="admin",
         expected_publishers=TrustedIdentitySet(identities=(SELLER.identity,)),
@@ -299,11 +298,11 @@ async def test_an_exact_settle_status_retry_after_an_end_is_refused(payment_rig)
 
     assert refused.value.status_code == 410
     assert "tenant-pw" not in str(refused.value)
-    # The request's reservation stays in force: its recorded outcome is kept.
+    # The request stays reserved, and no outcome of it was recorded.
     with sqlite3.connect(rig.db.db_path) as conn:
         assert conn.execute(
-            "SELECT response_status FROM auth_replay_reservations WHERE request_id='status-1'"
-        ).fetchone() == (200,)
+            f"SELECT outcome_status, outcome_body FROM {REPLAY_TABLE} WHERE request_id='status-1'"
+        ).fetchone() == (None, None)
     # A first request after the end answers without credentials.
     later = await rig.buyer.get_settle_status(NEGOTIATION)
     assert later.tenant_credentials is None
@@ -328,40 +327,6 @@ async def test_an_exact_settle_retry_resumes_and_rebuilds_only_its_access_part(p
     ended = await rig.buyer.settle_agreement(NEGOTIATION, request_id="settle-1")
     assert "tenant_credentials" not in ended.extra
     assert len(rig.provisioning.begins) == 1
-
-
-@pytest.mark.asyncio
-async def test_a_storefront_upgrading_with_recorded_credentials_clears_every_copy(payment_rig):
-    rig = await payment_rig()
-    await rig.settle()
-    await rig.delivered()
-    await rig.buyer.get_settle_status(NEGOTIATION, request_id="recorded-1")
-    recorded = {"status": "ready", "tenant_credentials": {"password": "kept-at-rest"}}
-    with sqlite3.connect(rig.db.db_path) as conn:
-        conn.execute(
-            "UPDATE auth_replay_reservations SET response_body=? WHERE request_id='recorded-1'",
-            (json.dumps(recorded),),
-        )
-        conn.execute(
-            "UPDATE vm_delivery_records SET tenant_credentials=? WHERE negotiation_id=?",
-            (json.dumps({"password": "kept-at-rest"}), NEGOTIATION),
-        )
-        conn.execute(
-            "INSERT INTO credentials (id, listing_id, role, granted_to, password, created_at) "
-            "VALUES ('c-1', 'vm-payment-listing', 'tenant', 'self', 'kept-at-rest', '2026-01-01')"
-        )
-        conn.execute("DELETE FROM schema_migrations WHERE id='20261106_002_vm_credentials_cleared'")
-
-    migrate_storefront_database(rig.db.db_path)
-
-    with sqlite3.connect(rig.db.db_path) as conn:
-        status, body = conn.execute(
-            "SELECT response_status, response_body FROM auth_replay_reservations WHERE request_id='recorded-1'"
-        ).fetchone()
-        assert conn.execute("SELECT COUNT(*) FROM credentials").fetchone()[0] == 0
-    assert status == 200
-    assert json.loads(body) == {"status": "ready"}
-    assert _row(rig.db, NEGOTIATION)["tenant_credentials"] is None
 
 
 @pytest.mark.asyncio

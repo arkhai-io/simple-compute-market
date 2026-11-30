@@ -1950,6 +1950,29 @@
               ]
             }
           }
+        },
+        "^[aA][uU][tT][hH][eE][nN][tT][iI][cC][aA][tT][eE][dD]_[rR][eE][qQ][uU][eE][sS][tT][sS]$": {
+          "additionalProperties": false,
+          "type": [
+            "object",
+            "null"
+          ],
+          "patternProperties": {
+            "^[rR][eE][cC][oO][rR][dD][eE][dD]_[oO][uU][tT][cC][oO][mM][eE]_[rR][eE][tT][eE][nN][tT][iI][oO][nN]_[sS][eE][cC][oO][nN][dD][sS]$": {
+              "exclusiveMinimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "^[rR][eE][pP][lL][aA][yY]_[pP][rR][uU][nN][eE]_[iI][nN][tT][eE][rR][vV][aA][lL]_[sS][eE][cC][oO][nN][dD][sS]$": {
+              "exclusiveMinimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
         }
       }
     }

@@ -99,15 +99,15 @@ async def test_an_alkahest_deal_is_activated_before_it_is_available(tmp_path) ->
     repeated = await _deliver(runtime, negotiation_id)
 
     # One whole unit of the listing's Physical Resource, under the deal's
-    # placement key beside its escrow.
+    # placement key, its escrow recorded beside it.
     (reserve,) = capacity.reserve_calls
     assert reserve["claim"]["resource_id"] == "resource-1"
     assert reserve["claim"]["dimensions"] == {"units": 1}
     assert reserve["claim"]["offering_mode"] == "bare_metal"
+    assert reserve["placement_key"] == f"{negotiation_id}:settlement"
     assert reserve["deal_ref"] == {
         "escrow_uid": ESCROW_UID,
         "negotiation_id": negotiation_id,
-        "placement_key": f"{negotiation_id}:settlement",
     }
     record = _record(runtime, negotiation_id)
     # The commit holds the Agreement window, and the lease is activated once.
@@ -301,7 +301,7 @@ async def test_a_lost_reserve_acknowledgement_is_replayed_by_its_placement_key(
 
     first, replay = runtime.capacity_client.reserve_calls
     assert first["deal_ref"] == replay["deal_ref"]
-    assert replay["deal_ref"]["placement_key"] == f"{negotiation_id}:settlement"
+    assert first["placement_key"] == replay["placement_key"] == f"{negotiation_id}:settlement"
     row = await runtime.db.load_bare_metal_fulfillment_lifecycle(negotiation_id=negotiation_id)
     assert row["capacity_reservation_id"] == "reservation-a"
     assert len(runtime.fulfillment_client.begin_calls) == 1
@@ -392,7 +392,7 @@ def _end_recorded(runtime, negotiation_id) -> None:
 async def test_an_exact_access_retry_after_an_end_reads_again_and_is_refused(tmp_path) -> None:
     """The buyer's transport repeats one request identity: the exact retry
     reads access again, and once an end is journaled it is refused rather
-    than replayed, its recorded outcome keeping no host, port or username."""
+    than replayed. The route re-runs, so its reservation records no body."""
     runtime, negotiation_id = await _verified(tmp_path)
     await _deliver(runtime, negotiation_id)
     request_id = "access-retry-1"
@@ -408,11 +408,9 @@ async def test_an_exact_access_retry_after_an_end_reads_again_and_is_refused(tmp
     assert (first["method"], first["username"]) == ("ssh", "tenant-a")
     assert refused.value.status_code == 410
     with sqlite3.connect(runtime.db.db_path) as conn:
-        status, body = conn.execute(
-            "SELECT response_status, response_body FROM auth_replay_reservations "
+        resolution, status, body = conn.execute(
+            "SELECT resolution, outcome_status, outcome_body FROM authenticated_request_replay "
             "WHERE request_id=?",
             (request_id,),
         ).fetchone()
-    assert status == 200
-    assert '"host"' not in body and '"port"' not in body and '"username"' not in body
-    assert '"method":"ssh"' in body
+    assert (resolution, status, body) == ("rerun", None, None)

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import injected_time
 import pytest
 import typer
 from arkhai_bare_metal_buyer import cli
@@ -175,6 +176,34 @@ def test_physical_transport_uses_signed_buyer_routes(monkeypatch) -> None:
         ),
     ]
     assert all(body is None for _url, body, _kwargs in calls)
+
+
+def test_an_exact_retry_of_a_physical_read_repeats_its_origin(monkeypatch) -> None:
+    origins = []
+    monkeypatch.setattr(
+        "arkhai_bare_metal_buyer.fulfillment.signed_storefront_json",
+        lambda url, body, **kwargs: origins.append((kwargs["request_id"], kwargs["origin"])) or {},
+    )
+    signer = create_signer(IdentityScheme.ED25519, bytes(range(32)))
+    transport = BareMetalFulfillmentTransport(
+        seller_url="https://seller.example",
+        principal=signer.identity,
+        signer=signer,
+        resolve_seller_principals=lambda: TrustedIdentitySet(identities=(signer.identity,)),
+    )
+    previous = injected_time.installed()
+    source = injected_time.install(injected_time.InjectedTime(1_800_000_000))
+    try:
+        transport.access("neg-1", request_id="read-1")
+        source.set(1_800_000_600)
+        transport.access("neg-1", request_id="read-1")
+        transport.status("neg-1")
+    finally:
+        injected_time.install(previous)
+
+    # A request ID sent again carries the origin it was first sent with; a read
+    # with no request ID is a new request, whose origin is its signing time.
+    assert origins == [("read-1", 1_800_000_000), ("read-1", 1_800_000_000), (None, None)]
 
 
 def test_json_output_serializes_nested_wire_models(capsys) -> None:

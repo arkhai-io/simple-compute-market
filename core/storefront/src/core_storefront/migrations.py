@@ -1,7 +1,9 @@
 """Core storefront's migrations, for every storefront composition's chain.
 
 A storefront composition's chain begins with :data:`BASELINE`, then the
-baselines of the kits it composes that own tables, then its domain's. The
+baselines of the kits it composes that own tables, then its domain's; it
+composes :data:`MIGRATIONS` after them, and :data:`ADMISSION_MIGRATIONS` after
+its own later migrations. The
 baseline is fixed DDL reproducing the market-state tables, indexes, and triggers
 the marketplace v0.3.0 release's storefront database client built; a later
 change to them is a migration after it, never an edit to it, since an adopted
@@ -11,11 +13,9 @@ See openspec/specs/deployment-state/spec.md.
 
 from __future__ import annotations
 
-import json
 import sqlite3
-from collections.abc import Callable
-from typing import Any
 
+from market_authenticated_requests import SQLITE_REPLAY_TABLE_MIGRATION
 from market_schema_migrations import Migration
 
 _BASELINE_DDL: tuple[str, ...] = (
@@ -668,57 +668,26 @@ MIGRATIONS: tuple[Migration[sqlite3.Connection], ...] = (
 """Core's migrations after the baseline, composed by every storefront chain."""
 
 
-def rewrite_recorded_outcomes(
-    rewrite: Callable[[Any], Any],
-) -> Callable[[sqlite3.Connection], None]:
-    """A migration body rewriting every outcome recorded for exact retry.
+def _drop_auth_replay_reservations(connection: sqlite3.Connection) -> None:
+    """Drop the version 2 requests' replay table.
 
-    ``auth_replay_reservations`` keeps each recorded response body as JSON and
-    no operation name, so a route family that stops recording part of its
-    outcomes finds them by their body: ``rewrite`` is given each decoded body
-    and returns it unchanged, or rewritten. A body ``rewrite`` returns unchanged,
-    and one that is not JSON, is left exactly as stored; a rewritten one is
-    stored in the form outcomes are recorded in. The rewrite runs with
-    ``secure_delete`` on, so the space a shortened body frees is overwritten;
-    the connection's setting is restored after.
+    Its rows reserve version 2 requests, which a storefront refuses, so they
+    protect nothing, and they are replay state rather than evidence. Dropping
+    the table frees its pages, which the run then returns to the file system.
     """
+    connection.execute("DROP TABLE IF EXISTS auth_replay_reservations")
 
-    def apply(connection: sqlite3.Connection) -> None:
-        secure_delete = connection.execute("PRAGMA secure_delete").fetchone()[0]
-        connection.execute("PRAGMA secure_delete = ON")
-        try:
-            rows = connection.execute(
-                "SELECT principal_scheme, principal_identifier, request_id, response_body "
-                "FROM auth_replay_reservations WHERE response_body IS NOT NULL"
-            ).fetchall()
-            for scheme, identifier, request_id, stored in rows:
-                try:
-                    body = json.loads(stored)
-                except ValueError:
-                    continue
-                rewritten = rewrite(body)
-                if rewritten == body:
-                    continue
-                connection.execute(
-                    "UPDATE auth_replay_reservations SET response_body = ? "
-                    "WHERE principal_scheme = ? AND principal_identifier = ? "
-                    "AND request_id = ?",
-                    (
-                        json.dumps(
-                            rewritten,
-                            ensure_ascii=False,
-                            separators=(",", ":"),
-                            sort_keys=True,
-                        ),
-                        scheme,
-                        identifier,
-                        request_id,
-                    ),
-                )
-        finally:
-            # The pragma reads back 2 for FAST, which it is not set by.
-            connection.execute(
-                f"PRAGMA secure_delete = {'FAST' if secure_delete == 2 else int(secure_delete)}"
-            )
 
-    return apply
+ADMISSION_MIGRATIONS: tuple[Migration[sqlite3.Connection], ...] = (
+    # The admission core's replay table, which the storefront's admission core
+    # reserves every request in.
+    SQLITE_REPLAY_TABLE_MIGRATION,
+    Migration(
+        "20261129_001_drop_auth_replay_reservations",
+        _drop_auth_replay_reservations,
+        frees_space=True,
+    ),
+)
+"""The admission core's replay table, and the version 2 replay table dropped;
+every storefront chain appends them after its own later migrations, in this
+order."""

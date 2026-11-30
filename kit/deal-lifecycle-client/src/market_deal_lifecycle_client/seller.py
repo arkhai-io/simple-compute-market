@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from typing import Any, Protocol
-from urllib.parse import urlencode
 
 from market_deal_lifecycle_contracts.models import (
     DealPage, LifecycleCommand, LifecycleRead, ListDealsRequest, SubmitResponse,
@@ -20,7 +19,7 @@ def _request(operation: str, negotiation_id: str = "") -> tuple[tuple[str, str],
         raise ValueError("negotiation_id must be one unescaped path segment")
     route = lifecycle_route(operation)
     return (route["method"], route["path"].replace(r"(?P<negotiation_id>[^/]+)", negotiation_id)), {
-        "role": "admin", "operation": operation, "resource": negotiation_id,
+        "role": "admin", "operation": operation, "resource": negotiation_id or None,
     }
 
 
@@ -48,8 +47,9 @@ class SellerLifecycleClient:
 
     async def list(self, request: ListDealsRequest = ListDealsRequest()) -> DealPage:
         args, kwargs = _request("lifecycle_list")
+        # The page selector travels as the query, which the request's signature
+        # covers; the collection read names no resource.
         query = {key: str(value) for key, value in request.model_dump(exclude_none=True).items()}
-        kwargs["resource"] = "?" + urlencode(sorted(query.items()))
         return DealPage.model_validate(await self._client.authenticated_request(*args, **kwargs, params=query))
 
 
@@ -77,6 +77,7 @@ class SyncSellerLifecycleClient:
 
     def list(self, request: ListDealsRequest = ListDealsRequest()) -> DealPage:
         args, kwargs = _request("lifecycle_list")
+        # The page selector travels as the query, which the request's signature
+        # covers; the collection read names no resource.
         query = {key: str(value) for key, value in request.model_dump(exclude_none=True).items()}
-        kwargs["resource"] = "?" + urlencode(sorted(query.items()))
         return DealPage.model_validate(self._client.authenticated_request(*args, **kwargs, params=query))

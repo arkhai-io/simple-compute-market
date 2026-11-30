@@ -1,7 +1,8 @@
 """The introduction routes' exact retry and early end on the bare-metal storefront.
 
 Every exact retry of an introduction start, read or end runs the route again
-under current authorization, and the outcome recorded for it holds no contact;
+under current authorization, and none of their answers is recorded, so no
+contact is kept for replay;
 either party may end a revealed introduction for both. Every request goes
 through the contact-exchange kit's clients: the buyer's through its buyer
 client over the sync storefront client the buyer's commands sign with, an exact
@@ -11,10 +12,10 @@ seller client; the operator's deletion through its admin client.
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from typing import Any
 
+import httpx
 import pytest
 from market_contact_exchange import (
     INTRODUCTION_PAYLOADS_DELETED,
@@ -26,12 +27,13 @@ from market_contact_exchange import (
 )
 from market_contact_exchange_storefront import INTRODUCTION_NOT_REVEALED
 from market_identity import TrustedIdentitySet
-from storefront_client import StorefrontClient, StorefrontClientError
+from storefront_client import StorefrontClient, StorefrontClientError, SyncStorefrontClient
 
 from loopback import serving
 from test_http_introductions import (
     _BUYER_CONTACT,
     _SELLER_CONTACT,
+    BUYER_SIGNER,
     OUTSIDER_SIGNER,
     SELLER_SIGNER,
     _accept_and_start,
@@ -52,6 +54,27 @@ def _start(
     )
 
 
+class _FollowingTransport(httpx.BaseTransport):
+    """Sends each request to the storefront serving now, so one client -- with
+    the request identities and origins it remembers -- outlives a storefront's
+    restart, as a buyer's process does. A storefront request's signature covers
+    no host, so the request is the one the client signed."""
+
+    def __init__(self) -> None:
+        self.base_url = ""
+        self._http = httpx.HTTPTransport()
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        target = httpx.URL(self.base_url)
+        request.url = request.url.copy_with(
+            scheme=target.scheme, host=target.host, port=target.port
+        )
+        return self._http.handle_request(request)
+
+    def close(self) -> None:
+        self._http.close()
+
+
 def _seller(base_url: str) -> StorefrontClient:
     return StorefrontClient(
         base_url,
@@ -61,14 +84,14 @@ def _seller(base_url: str) -> StorefrontClient:
     )
 
 
-def _recorded_outcomes(db_path: str) -> dict[str, tuple[int, Any]]:
-    """Every outcome the storefront recorded for exact retry, by request identity."""
+def _reservations(db_path: str) -> dict[str, tuple[str, bytes | None]]:
+    """Every reservation the storefront's admission core holds, by request
+    identity: how its exact retry is resolved and the response body it recorded."""
     with sqlite3.connect(db_path) as conn:
         rows = conn.execute(
-            "SELECT request_id, response_status, response_body "
-            "FROM auth_replay_reservations WHERE response_status IS NOT NULL"
+            "SELECT request_id, resolution, outcome_body FROM authenticated_request_replay"
         ).fetchall()
-    return {request_id: (status, json.loads(body)) for request_id, status, body in rows}
+    return {request_id: (resolution, body) for request_id, resolution, body in rows}
 
 
 def _custody_rows(db_path: str, obligation_ref: str) -> int:
@@ -163,22 +186,30 @@ async def test_a_completed_start_repeated_after_the_seller_contact_changes_answe
     def deliver(projection: dict[str, Any], agreement: Any) -> None:
         dispatches.append(projection["obligation_ref"])
 
+    following = _FollowingTransport()
+    buyer = SyncIntroductionBuyerClient(
+        SyncStorefrontClient(
+            "http://storefront",
+            signer=BUYER_SIGNER,
+            caller_role="buyer",
+            expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+            transport=following,
+        )
+    )
     runtime = _runtime(path, deliver=deliver)
     option = await _insert_contact_listing(runtime)
     with serving(_app(runtime)) as base_url:
+        following.base_url = base_url
         negotiation_id, obligation_ref = await _accept_typed(base_url, option)
-        started = _start(
-            _introductions(base_url), negotiation_id, obligation_ref, request_id="start-1"
-        )
+        started = _start(buyer, negotiation_id, obligation_ref, request_id="start-1")
 
     restarted = _runtime(
         path, contact={"contact_payload": {"telegram": "@rotated"}}, deliver=deliver
     )
     with serving(_app(restarted)) as base_url:
-        # The restarted storefront listens elsewhere, so the retry is sent by a
-        # new client: the storefront recognises an exact retry by its request
-        # identity and content, not by the client that signed it.
-        buyer = _introductions(base_url)
+        # The restarted storefront listens elsewhere; the buyer's client follows
+        # it and repeats the request under its identity and first origin.
+        following.base_url = base_url
         retried = _start(buyer, negotiation_id, obligation_ref, request_id="start-1")
         repeated = _start(buyer, negotiation_id, obligation_ref)
 
@@ -188,9 +219,10 @@ async def test_a_completed_start_repeated_after_the_seller_contact_changes_answe
     assert dispatches == [obligation_ref]
 
 
-async def test_a_recorded_reveal_holds_no_contact(tmp_path) -> None:
-    """The start's, the buyer's read's and the seller's read's recorded
-    outcomes keep the reveal's other members and no contact of either party."""
+async def test_a_reveal_is_reserved_with_no_answer_recorded(tmp_path) -> None:
+    """The start's, the buyer's read's and the seller's read's reservations
+    re-run on an exact retry and record no answer, so the replay table holds no
+    contact of either party."""
     db_path = str(tmp_path / "storefront.db")
     runtime = _runtime(db_path)
     option = await _insert_contact_listing(runtime)
@@ -206,22 +238,13 @@ async def test_a_recorded_reveal_holds_no_contact(tmp_path) -> None:
 
     assert started.counterparty_contact == read.counterparty_contact == _SELLER_CONTACT
     assert seller_read.counterparty_contact == _BUYER_CONTACT
-    recorded = _recorded_outcomes(db_path)
-    for request_id, answered in (
-        ("start-1", started),
-        ("read-1", read),
-        ("seller-read-1", seller_read),
-    ):
-        status, body = recorded[request_id]
-        assert status == 200
-        # Each answer as the storefront sent it, with only the fields it set.
-        assert body == answered.model_dump(
-            mode="json", exclude_unset=True, exclude={"counterparty_contact"}
-        )
-    every_body = json.dumps([body for _, body in recorded.values()])
+    reservations = _reservations(db_path)
+    for request_id in ("start-1", "read-1", "seller-read-1"):
+        assert reservations[request_id] == ("rerun", None)
+    every_row = repr(sorted(reservations.items()))
     for contact in (_BUYER_CONTACT, _SELLER_CONTACT):
         for value in contact.values():
-            assert value not in every_body
+            assert value not in every_row
 
 
 async def test_the_buyers_end_redacts_for_both_parties_and_repeats_converge(

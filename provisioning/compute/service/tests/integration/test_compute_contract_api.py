@@ -1,3 +1,4 @@
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -50,6 +51,7 @@ def _leased_vm_reservation() -> dict:
         pool_id="default",
     )
     reserved = ledger.reserve(
+        placement_key=f"placement-{uuid.uuid4()}",
         claim={"offering_mode": "vm"},
         deal_ref={"escrow_uid": "escrow-contract", "listing_id": "listing-1"},
         lease_duration_seconds=3600,
@@ -73,6 +75,7 @@ def _leased_bare_metal_reservation() -> dict:
         pool_id="default",
     )
     reserved = ledger.reserve(
+        placement_key=f"placement-{uuid.uuid4()}",
         claim={
             "offering_mode": "bare_metal",
             "physical_host_id": "physical-contract-1",

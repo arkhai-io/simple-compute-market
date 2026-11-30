@@ -13,6 +13,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
+from core_storefront import migrations as core_migrations
 from market_schema_migrations import (
     CheckState,
     Migration,
@@ -233,3 +234,39 @@ def test_a_failing_later_migration_is_named_and_left_pending(tmp_path) -> None:
         assert "half_done" not in schema_snapshot(connection)["tables"]
     finally:
         connection.close()
+
+
+def test_a_database_from_marketplace_0_4_0_loses_its_replay_table_and_is_compacted(
+    tmp_path,
+) -> None:
+    """deployment-state, "A storefront upgrades from marketplace 0.4.0": the
+    version 2 replay table is dropped with its rows, the admission core's table
+    added, and the file compacted."""
+    admission_ids = tuple(migration.id for migration in core_migrations.ADMISSION_MIGRATIONS)
+    released = dataclasses.replace(
+        CHAIN,
+        migrations=tuple(m for m in CHAIN.migrations if m.id not in admission_ids),
+    )
+    path = tmp_path / "storefront.db"
+    connection = sqlite3.connect(path)
+    try:
+        migrate(released, SqliteMigrationConnection(connection))
+        with connection:
+            connection.executemany(
+                "INSERT INTO auth_replay_reservations (principal_scheme, "
+                "principal_identifier, request_id, request_hash, response_status, "
+                "response_body, created_at) VALUES ('eip191', 'buyer', ?, 'hash', 200, ?, 't')",
+                [(f"req-{n}", json.dumps({"page": "x" * 2_000})) for n in range(2_000)],
+            )
+    finally:
+        connection.close()
+    before = path.stat().st_size
+
+    report = migrate_storefront_database(path)
+
+    assert report.applied == admission_ids
+    assert report.compacted is True
+    assert path.stat().st_size < before / 4
+    tables = _snapshot(path)["tables"]
+    assert "auth_replay_reservations" not in tables
+    assert "authenticated_request_replay" in tables

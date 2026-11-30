@@ -6,10 +6,11 @@ description = "Core storefront role shell and protocol helpers"
 requires-python = ">=3.12"
 dependencies = [
     "arkhai-core>=0.4.0",
-    "arkhai-core-registry-client>=0.13.0",
+    "arkhai-core-registry-client>=0.14.0",
     "arkhai-injected-time>=0.1.0",
+    "arkhai-kit-authenticated-requests>=0.1.0",
     "arkhai-kit-config",
-    "arkhai-kit-identity==0.5.0",
+    "arkhai-kit-identity==0.6.0",
     "arkhai-kit-resource-pools-contracts>=0.2.0",
     "arkhai-kit-schema-migrations>=0.1.0",
     "fastapi>=0.115.0",
@@ -32,6 +33,7 @@ asyncio_mode = "auto"
 
 [dependency-groups]
 dev = [
+    "arkhai-core-storefront-client>=0.31.0",
     "pytest>=8.3.4,<9.0.0",
     "pytest-asyncio>=0.25,<2.0",
 ]

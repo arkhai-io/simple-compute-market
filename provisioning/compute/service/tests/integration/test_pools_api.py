@@ -971,10 +971,12 @@ class TestRouteFailureAfterAuthentication:
     A stored pool naming a provider no handler serves, written directly as
     service-internal state since no write path admits one, makes the pool
     list raise. Startup refuses such a pool; this exercises the answer a
-    running service gives when a route fails anyway.
+    running service gives when a route fails anyway. The pool list is a
+    ``rerun`` read, so its exact retry runs again rather than replaying the
+    failure.
     """
 
-    async def test_the_failure_is_signed_and_an_exact_retry_replays_it(
+    async def test_the_failure_is_signed_and_an_exact_retry_runs_the_read_again(
         self, client_and_queue, session_factory
     ):
         client, _ = client_and_queue
@@ -993,9 +995,6 @@ class TestRouteFailureAfterAuthentication:
 
         with session_factory() as db, db.begin():
             db.delete(db.get(ResourcePool, "orphaned"))
-        with pytest.raises(ComputeProvisioningError) as replayed:
-            await client.pools.list_pools(request_id="pool-list-failure")
-        # The recorded answer, though the route would now succeed.
-        assert replayed.value.status_code == 500
-        assert str(replayed.value) == str(failed.value)
-        assert any(pool.id == "default" for pool in (await client.pools.list_pools()).pools)
+        retried = await client.pools.list_pools(request_id="pool-list-failure")
+
+        assert [pool.id for pool in retried.pools] == ["default"]

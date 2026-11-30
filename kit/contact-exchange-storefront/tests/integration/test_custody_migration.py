@@ -6,7 +6,8 @@ introductions revealed, redacted and claimed for seller-side delivery, applied
 in an explicit transaction as the migration engine applies it, with the process
 time source injected. Every introduction becomes a tombstone answering the
 deleted outcome, no contact stays readable in the file once the database is
-vacuumed as the chain's command vacuums it, and the claims are untouched.
+compacted as the engine compacts after a migration that frees space, and the
+claims are untouched.
 """
 
 from __future__ import annotations
@@ -141,15 +142,19 @@ def _release_database(path: Path, build: Callable[[sqlite3.Connection], None]) -
     return path
 
 
-def _migrate(path: Path, *, vacuum: bool = False) -> None:
-    """Apply the migration in the engine's own transaction, then vacuum if asked."""
+def _migrate(path: Path, *, compact: bool = False) -> None:
+    """Apply the migration in the engine's own transaction, recording the
+    compaction it owes as the engine does, then compact if asked, as the engine
+    does after the chain."""
     conn = sqlite3.connect(path)
     try:
         engine = SqliteMigrationConnection(conn)
         with engine.transaction():
             INTRODUCTIONS_INTO_CUSTODY.apply(engine.native)
-        if vacuum:
-            engine.native.execute("VACUUM")
+            if INTRODUCTIONS_INTO_CUSTODY.frees_space:
+                engine.owe_compaction()
+        if compact and engine.compaction_owed():
+            engine.compact()
     finally:
         conn.close()
 
@@ -254,13 +259,13 @@ def test_the_dropped_table_s_contacts_are_overwritten(
 
 
 @_RELEASES
-def test_no_contact_stays_readable_once_the_migrated_database_is_vacuumed(
+def test_no_contact_stays_readable_once_the_migrated_database_is_compacted(
     build: Callable[[sqlite3.Connection], None], tmp_path: Path, clock: InjectedTime
 ) -> None:
     """Rows as long as the validator and the package bounds admit overflow their
     page; redacting one under the release freed its overflow pages with the
     contacts still on them, where no statement in a transaction reaches them,
-    so the chain's command vacuums once the migration commits."""
+    so the migration frees space and the run compacts once it commits."""
     path = tmp_path / "storefront.db"
     buyer = json.dumps(
         {f"key{index}": f"buyer-contact-{index}-" + "x" * 480 for index in range(16)},
@@ -289,7 +294,7 @@ def test_no_contact_stays_readable_once_the_migrated_database_is_vacuumed(
     finally:
         conn.close()
 
-    _migrate(path, vacuum=True)
+    _migrate(path, compact=True)
 
     raw = path.read_bytes()
     assert b"buyer-contact-" not in raw

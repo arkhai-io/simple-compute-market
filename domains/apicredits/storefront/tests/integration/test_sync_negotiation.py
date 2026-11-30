@@ -316,8 +316,11 @@ async def test_payment_selection_places_quota_hold(db, monkeypatch):
     """A payment deal holds its quota between acceptance and the buyer's approval."""
     from apicredits_storefront import settlement_stages
 
+    placement_keys: list[str] = []
+
     class CapacityRuntime:
-        async def reserve(self, _binding, *, claim, deal_ref, ttl_seconds):
+        async def reserve(self, _binding, *, placement_key, claim, deal_ref, ttl_seconds):
+            placement_keys.append(placement_key)
             return {
                 "capacity_reservation_id": "alloc-payment",
                 "resource_id": "svc-quota",
@@ -356,6 +359,7 @@ async def test_payment_selection_places_quota_hold(db, monkeypatch):
     hold = await db.load_capacity_hold(negotiation_id="neg-payment")
     assert hold["capacity_reservation_id"] == "alloc-payment"
     assert hold["payload"]["allocated_units"] == 3
+    assert placement_keys == ["neg-payment:hold"]
 
 
 def _payment_runtime(*, round_hook=None):

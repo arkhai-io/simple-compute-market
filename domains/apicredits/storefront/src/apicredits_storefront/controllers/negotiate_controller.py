@@ -6,13 +6,15 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi_utils.cbv import cbv
+from market_authenticated_requests import Admitted
+from market_identity import Identity
 from market_storefront_kit import opening_proposal
 from pydantic import ValidationError
 
 import apicredits_storefront.container as _container
-from apicredits_storefront.middleware import buyer_auth
+from apicredits_storefront.admission import admission
 from apicredits_storefront.utils.config import BASE_URL_OVERRIDE
 from core_storefront.models.negotiation_models import (
     NegotiateContinueRequest,
@@ -39,6 +41,14 @@ def _seller_principal():
     return signer.identity
 
 
+def _require_buyer(admitted: Admitted, buyer_principal: Identity) -> None:
+    """A negotiation is the buyer's it names: another signer is refused."""
+    if admitted.request.principal != buyer_principal:
+        raise HTTPException(
+            status_code=403, detail="Request principal is not the negotiation's buyer"
+        )
+
+
 @cbv(router)
 class NegotiateController:
     def __init__(
@@ -59,32 +69,16 @@ class NegotiateController:
         "/new",
         response_model=NegotiateNewResponse,
         summary="Start a new negotiation",
-        description=(
-            "Requires shared body-bound marketplace signature version 2 headers."
-        ),
+        description="Requires the buyer's marketplace request signature, version 3.",
     )
     async def negotiate_new(
         self,
         body: NegotiateNewRequest,
-        request: Request,
+        admitted: Admitted = admission("negotiate_new"),
     ) -> NegotiateNewResponse:
 
+        _require_buyer(admitted, body.buyer_principal)
         seller_principal = _seller_principal()
-        auth = await buyer_auth._verify(
-            request,
-            "negotiate_new",
-            body.listing_id,
-            expected_principal=body.buyer_principal,
-            body=body,
-            allow_exact_retry=True,
-        )
-        if auth.exact_retry:
-            if auth.recorded_outcome is None:
-                raise HTTPException(status_code=409, detail="request retry is pending")
-            status_code, payload = auth.recorded_outcome
-            if status_code >= 400:
-                raise HTTPException(status_code=status_code, detail=payload)
-            return NegotiateNewResponse.model_validate(payload)
 
         try:
             result = await self._runtime.start(
@@ -92,7 +86,7 @@ class NegotiateController:
                 listing_id=body.listing_id,
                 buyer_principal=body.buyer_principal,
                 seller_principal=seller_principal,
-                actor_principal=auth.principal,
+                actor_principal=admitted.request.principal,
                 terms=body.provision_terms,
                 proposal=opening_proposal(
                     body.proposal,
@@ -151,12 +145,11 @@ class NegotiateController:
             raise HTTPException(status_code=500, detail=str(exc))
 
         # Building the response has its own handler, deliberately not the
-        # one above. It was previously outside every `except`, so a
-        # `ValidationError` here escaped to FastAPI, which answered 500
-        # through `uvicorn.error` -- a logger the storefront does not route
-        # to stdout. A wire-shape mismatch between the runtime and this
-        # model therefore produced a 500 with no traceback anywhere in the
-        # container logs.
+        # one above. Outside every `except`, a `ValidationError` here would
+        # escape to FastAPI, which answers 500 through `uvicorn.error` -- a
+        # logger the storefront does not route to stdout -- so a wire-shape
+        # mismatch between the runtime and this model would leave no
+        # traceback anywhere in the container logs.
         #
         # Not folded into the block above, because that one maps
         # `ValidationError` to a 400 `incompatible_provision_terms`: that
@@ -178,33 +171,17 @@ class NegotiateController:
         "/{neg_id}",
         response_model=NegotiateContinueResponse,
         summary="Advance an existing negotiation",
-        description=(
-            "Requires shared body-bound marketplace signature version 2 headers."
-        ),
+        description="Requires the buyer's marketplace request signature, version 3.",
     )
     async def negotiate_continue(
         self,
         neg_id: str,
         body: NegotiateContinueRequest,
-        request: Request,
+        admitted: Admitted = admission("negotiate_continue"),
     ) -> NegotiateContinueResponse:
 
+        _require_buyer(admitted, body.buyer_principal)
         seller_principal = _seller_principal()
-        auth = await buyer_auth._verify(
-            request,
-            "negotiate_continue",
-            neg_id,
-            expected_principal=body.buyer_principal,
-            body=body,
-            allow_exact_retry=True,
-        )
-        if auth.exact_retry:
-            if auth.recorded_outcome is None:
-                raise HTTPException(status_code=409, detail="request retry is pending")
-            status_code, payload = auth.recorded_outcome
-            if status_code >= 400:
-                raise HTTPException(status_code=status_code, detail=payload)
-            return NegotiateContinueResponse.model_validate(payload)
 
         if (
             body.action == "counter"
@@ -254,7 +231,7 @@ class NegotiateController:
                 buyer_proposal=proposal_payload,
                 buyer_reason=body.reason,
                 buyer_principal=body.buyer_principal,
-                actor_principal=auth.principal,
+                actor_principal=admitted.request.principal,
                 actor_role="buyer",
                 seller_principal=seller_principal,
             )

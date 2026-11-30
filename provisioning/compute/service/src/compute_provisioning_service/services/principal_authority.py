@@ -119,6 +119,13 @@ class SqlAlchemyProvisioningPrincipalAuthority:
         intent = request.intent
         if intent.subject != self._SUBJECTS[role] or intent.authority != self._AUTHORITY:
             raise PrincipalRotationError("rotation subject or authority does not match")
+        # A repeat of an applied rotation is recognised by its nonce's audit and
+        # answered as applied before the checks that govern only a new
+        # rotation: its current principal has since left the active set, and
+        # its intent may have expired.
+        applied = self._applied(role, request)
+        if applied is not None:
+            return applied
         if not self.is_authorized(role, intent.current):
             raise PrincipalRotationError("rotation current principal is not active")
         verification = verify_rotation(request, now=injected_time.now())
@@ -191,15 +198,58 @@ class SqlAlchemyProvisioningPrincipalAuthority:
                         replacement_identifier=intent.replacement.identifier,
                         overlap_seconds=intent.overlap_seconds,
                         intent_expires_at=intent.expires_at,
+                        generation=generation,
+                        current_valid_until=valid_until,
                     )
                 )
                 session.commit()
         except IntegrityError as exc:
             raise PrincipalRotationError("rotation nonce or replacement conflicts") from exc
 
-        return {
-            "role": role,
-            "generation": generation,
-            "current_valid_until": valid_until.isoformat(),
-            "replacement": intent.replacement.model_dump(mode="json"),
-        }
+        return _rotation_answer(role, generation, valid_until, intent.replacement)
+
+    def _applied(self, role: str, request: RotationRequest) -> dict[str, object] | None:
+        """The answer of the rotation already applied under this intent's nonce,
+        or ``None`` when none is; raises when the nonce was used for another
+        intent."""
+
+        intent = request.intent
+        with self._session_factory() as session:
+            audit = session.get(ProvisioningIdentityRotationAudit, intent.nonce)
+            if audit is None:
+                return None
+            recorded = (
+                audit.role,
+                audit.current_scheme,
+                audit.current_identifier,
+                audit.replacement_scheme,
+                audit.replacement_identifier,
+                audit.overlap_seconds,
+                audit.intent_expires_at,
+            )
+            stated = (
+                role,
+                intent.current.scheme.value,
+                intent.current.identifier,
+                intent.replacement.scheme.value,
+                intent.replacement.identifier,
+                intent.overlap_seconds,
+                intent.expires_at,
+            )
+            if recorded != stated:
+                raise PrincipalRotationError("rotation nonce was already used")
+            valid_until = audit.current_valid_until
+            if valid_until.tzinfo is None:
+                valid_until = valid_until.replace(tzinfo=timezone.utc)
+            return _rotation_answer(role, int(audit.generation), valid_until, intent.replacement)
+
+
+def _rotation_answer(
+    role: str, generation: int, current_valid_until: datetime, replacement: Identity
+) -> dict[str, object]:
+    return {
+        "role": role,
+        "generation": generation,
+        "current_valid_until": current_valid_until.isoformat(),
+        "replacement": replacement.model_dump(mode="json"),
+    }

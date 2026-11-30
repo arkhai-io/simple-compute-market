@@ -398,17 +398,14 @@ async def _release_capacity(
     # The storefront deal lifecycle's capacity runtime when it was given one.
     lifecycle = getattr(_container.resolved_settlement_composition, "lifecycle", None)
     composed = getattr(lifecycle, "capacity", None) if getattr(lifecycle, "db", None) is db else None
+    if not ctx.capacity_reservation_id:
+        # The site releases only a reservation it is named; with none recorded
+        # there is nothing this storefront holds to release.
+        return result
     runtime = capacity or composed or build_capacity_runtime(lambda: db)
     reservation = await runtime.release(
         binding,
-        capacity_reservation_id=str(ctx.capacity_reservation_id or ""),
-        deal_ref=(
-            {"negotiation_id": ctx.negotiation_id}
-            if ctx.negotiation_id
-            else {"escrow_uid": ctx.escrow_uid}
-            if ctx.escrow_uid
-            else None
-        ),
+        capacity_reservation_id=str(ctx.capacity_reservation_id),
         failure_reason=ctx.reason,
         failure_message=ctx.message,
     )

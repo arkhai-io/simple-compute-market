@@ -14,10 +14,15 @@ failed at every sink, is recovered only by re-delivery. Each side MUST offer an 
 operator action that re-delivers an already-revealed introduction, and no counterparty
 request MUST cause a side's sinks to send again.
 
-Completing a reveal whose completion failed MUST remain the buyer's, by a start of its
-own: an exact retry of the failed start runs the start again under current authorization
-and completes the reveal, as a new start with a fresh request identity does. The failed
-start's answer MUST say that starting the introduction again completes it.
+An introduction start MUST be declared `RERUN`, so its response body, which holds a
+counterparty's contact, is never recorded for replay. Completing a reveal whose completion
+failed MUST remain the buyer's, by a start of its own: an exact retry of the failed start
+runs the start again under current authorization and completes the reveal, as a new start
+with a fresh request identity does, dispatching the seller's side once through the same
+claim. The failed start's answer MUST say that starting the introduction again completes
+it. A start whose introduction already holds a record MUST take the seller's contact from
+that record before any contact is resolved from configuration, so a later change to the
+configured contact does not turn an applied start's replay into a refusal.
 
 An introduction whose contact payloads have been deleted MUST NOT be delivered: an
 introduction start that finds the payloads already deleted MUST NOT deliver, and an
@@ -27,6 +32,13 @@ one, so once the payloads are gone there is nothing it may send. A start that co
 the reveal from payloads it read before the deletion committed preceded the deletion, and
 the one dispatch it claims belongs to it even if the deletion commits before that dispatch
 is scheduled.
+
+#### Scenario: An applied start is replayed after the seller's contact changed
+
+- **WHEN** an introduction start completes its reveal and loses its answer, the operator
+  then changes the seller's configured contact, and the start's exact replay arrives
+- **THEN** the replay is answered from the stored reveal, dispatches nothing, and is not
+  refused for the changed contact
 
 #### Scenario: The reveal request is retried
 
@@ -46,6 +58,7 @@ is scheduled.
 - **THEN** the retry runs the start again, completes the reveal and answers it
 - **AND** the seller's side is dispatched once, by that retry, and no later start
   dispatches again
+- **AND** no copy of the revealed contact is held for replay
 
 #### Scenario: Two starts complete a reveal concurrently
 

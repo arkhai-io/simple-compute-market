@@ -50,6 +50,7 @@ from .custody_store import (
 from .introduction_routes import (
     INTRODUCTION_COMPLETION_UNAVAILABLE,
     INTRODUCTION_NOT_REVEALED,
+    INTRODUCTION_ROUTES,
     SELLER_CONTACT_UNAVAILABLE,
     AuthorizedIntroductionRequest,
     ClaimSellerDispatch,
@@ -59,6 +60,7 @@ from .introduction_routes import (
     IntroductionNotRevealedError,
     IntroductionPayloadsDeletedError,
     IntroductionRecord,
+    IntroductionRoute,
     IntroductionRouteCallbacks,
     IntroductionRouteError,
     IntroductionRouteService,
@@ -67,7 +69,6 @@ from .introduction_routes import (
     ResolveSellerContact,
     introduction_payloads_deleted_detail,
     introduction_projection,
-    strip_recorded_reveal,
 )
 from .migrations import claim_seller_dispatch
 from .retention import (
@@ -87,6 +88,7 @@ __all__ = [
     "INTRODUCTION_REKEY_ROUTE",
     "INTRODUCTION_RETENTION_LOOP",
     "INTRODUCTION_RETENTION_ROUTE",
+    "INTRODUCTION_ROUTES",
     "KEYSET_SETTING",
     "SELLER_CONTACT_UNAVAILABLE",
     "SELLER_ROLE",
@@ -102,6 +104,7 @@ __all__ = [
     "IntroductionRecord",
     "IntroductionRekey",
     "IntroductionRetentionSweep",
+    "IntroductionRoute",
     "IntroductionRouteCallbacks",
     "IntroductionRouteError",
     "IntroductionRouteService",
@@ -130,5 +133,4 @@ __all__ = [
     "retention_drain",
     "retention_policy",
     "retention_preview",
-    "strip_recorded_reveal",
 ]

@@ -39,6 +39,7 @@ foundation = [
     "kit/capability-pricing", "kit/capability-admissibility",
     "kit/negotiation-runtime", "kit/settlement-runtime", "kit/deal-lifecycle",
     "kit/schema-migrations", "kit/introduction-custody",
+    "kit/authenticated-requests",
 ]
 buyer = ["kit/deal-lifecycle-buyer"]
 

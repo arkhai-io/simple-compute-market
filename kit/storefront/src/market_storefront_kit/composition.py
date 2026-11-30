@@ -1,9 +1,10 @@
 """Domain-neutral storefront application and lifecycle composition.
 
 A domain composition root supplies one validated market contract, an immutable
-set of service lifecycle callbacks, and its ordered route contribution.  This
-module owns the shared FastAPI shell and carries the exact contract into the
-lifespan-built container; it never resolves a domain from module state.
+set of service lifecycle callbacks, and its ordered route contribution with the
+admission core its routes admit through.  This module owns the shared FastAPI
+shell, wraps the whole application in that core, and carries the exact contract
+into the lifespan-built container; it never resolves a domain from module state.
 """
 
 from __future__ import annotations
@@ -14,10 +15,12 @@ from dataclasses import dataclass
 from typing import Any, Generic, Protocol, TypeVar, cast
 
 from core_storefront.app_composition import StorefrontAppConfig, build_storefront_app
+from core_storefront.admission import STOREFRONT_UNAUTHENTICATED_PATHS
 from core_storefront.domain_registry import (
     StorefrontDomainBinding,
     StorefrontDomainRegistry,
 )
+from market_authenticated_requests import AdmissionCore, Unauthenticated, install
 from market_core import MarketDomainContract
 
 from .lifecycle import LoopStep, StorefrontLoopController
@@ -45,10 +48,16 @@ class StorefrontServiceHooks(Generic[ContainerT]):
 
 @dataclass(frozen=True, slots=True)
 class StorefrontRouteHooks:
-    """Ordered routers and HTTP middleware contributed by a storefront domain."""
+    """Ordered routers contributed by a storefront domain, and the admission core
+    every one of their routes admits through.
+
+    ``unauthenticated`` names any path the storefront serves without
+    authentication beyond health and the OpenAPI pages.
+    """
 
     routers: tuple[Any, ...]
-    middleware: tuple[Callable[..., Any], ...] = ()
+    admission: AdmissionCore
+    unauthenticated: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,8 +107,14 @@ def build_storefront_lifespan(
     binding: StorefrontDomainBinding,
     domain: MarketDomainContract,
     services: StorefrontServiceHooks[ContainerT],
+    admission: AdmissionCore | None = None,
 ) -> Callable[[Any], Any]:
-    """Build a lifespan bound to one exact frozen registry registration."""
+    """Build a lifespan bound to one exact frozen registry registration.
+
+    ``admission``, the core the storefront's routes admit through, sweeps its
+    expired replay rows at startup and then every interval while the services
+    run.
+    """
 
     registration = registry.resolve_registration(binding)
     if registration.contract is not domain:
@@ -134,7 +149,11 @@ def build_storefront_lifespan(
         try:
             await _call_lifecycle(services.start, container)
             started = True
-            yield
+            if admission is None:
+                yield
+            else:
+                async with admission.sweeping():
+                    yield
         finally:
             # A rejected start never acquired lifecycle ownership. Calling its
             # stop hook could clear a different app's registry-owned container.
@@ -148,8 +167,16 @@ def build_storefront_lifespan(
 def build_composed_storefront_app(
     composition: StorefrontComposition[ContainerT],
 ) -> Any:
-    """Build one storefront app from explicit registry and domain hooks."""
+    """Build one storefront app from explicit registry and domain hooks.
 
+    The application is wrapped whole in the composition's admission core, which
+    signs every answer naming a request -- a path no route serves included --
+    and refuses to build over a route that neither admits through it nor is
+    served unauthenticated. The wrapper reads every other attribute through to
+    the application it wraps.
+    """
+
+    admission = composition.routes.admission
     application = build_storefront_app(
         config=composition.app,
         registry=composition.registry,
@@ -159,13 +186,18 @@ def build_composed_storefront_app(
             binding=composition.binding,
             domain=composition.domain,
             services=composition.services,
+            admission=admission,
         ),
         routers=composition.routes.routers,
     )
     application.state.storefront_binding = composition.binding
-    for middleware in composition.routes.middleware:
-        application.middleware("http")(middleware)
-    return application
+    return install(
+        application,
+        admission,
+        unauthenticated=Unauthenticated.of(
+            *STOREFRONT_UNAUTHENTICATED_PATHS, *composition.routes.unauthenticated
+        ),
+    )
 
 
 def register_deal_watch(

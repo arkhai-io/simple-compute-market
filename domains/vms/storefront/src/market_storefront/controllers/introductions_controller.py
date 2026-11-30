@@ -1,11 +1,12 @@
 """Introduction routes: the contact-exchange kit's service, bound here.
 
 The buyer of an accepted introduction deal starts the reveal, and either party
-may read it or end it; authorization admits the buyer and seller roles against
-the principals the kit names for each request, which for a start is the buyer
-alone. The response is signed and its outcome recorded by the listing
-lifecycle middleware, which recognizes each route and records no contact: an
-exact retry runs the route again rather than replaying a recorded answer.
+may read it or end it. Each request is admitted through the storefront's
+admission core under the kit's declaration of its operation: all three re-run
+on an exact retry and record no body, so no counterparty's contact is kept for
+replay and a retry after a redaction answers the deleted outcome. The kit names
+the principals each request may come from -- for a start the buyer alone -- and
+the binding refuses any other admitted principal with 403.
 
 The path's obligation reference and each body are bound by the mechanism's
 route contract, so a request malformed by itself is refused as 422 before
@@ -17,56 +18,45 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from core_storefront.auth import AuthError, authenticate_request
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException
+from market_authenticated_requests import Admitted
 from market_contact_exchange import (
+    INTRODUCTION_END_OPERATION,
+    INTRODUCTION_READ_OPERATION,
+    INTRODUCTION_START_OPERATION,
     IntroductionEnd,
     IntroductionStart,
     ObligationRef,
 )
 from market_contact_exchange_storefront import (
+    INTRODUCTION_ROUTES,
     AuthorizedIntroductionRequest,
     IntroductionRouteError,
 )
-from market_identity import EMPTY_BODY, Identity
+from market_identity import Identity
 
 import market_storefront.container as _container
+from market_storefront.admission import admission, body_resource, path_resource
 
 router = APIRouter(prefix="/api/v1", tags=["introductions"])
 
-_PARTY_ROLES = frozenset({"buyer", "seller"})
+_START = INTRODUCTION_ROUTES[INTRODUCTION_START_OPERATION]
+_READ = INTRODUCTION_ROUTES[INTRODUCTION_READ_OPERATION]
+_END = INTRODUCTION_ROUTES[INTRODUCTION_END_OPERATION]
 
 
 async def authorize_introduction_request(
-    request: Request,
+    admitted: Admitted,
     operation: str,
     resource: str,
     allowed_principals: tuple[Identity, ...],
     body: Mapping[str, Any] | None,
 ) -> AuthorizedIntroductionRequest:
-    """Authenticate one introduction party against the deal's own principals."""
+    """Admit only a principal the kit names for this introduction request."""
 
-    role = request.headers.get("X-Market-Role", "buyer")
-    if role not in _PARTY_ROLES:
+    if admitted.request.principal not in allowed_principals:
         raise IntroductionRouteError(403, "caller is not an introduction party")
-    replay_store = _container.resolved_sqlite_client
-    if replay_store is None:
-        raise IntroductionRouteError(503, "authentication store is unavailable")
-    try:
-        authenticated = await authenticate_request(
-            headers=request.headers,
-            method=request.method,
-            operation=operation,
-            resource=resource,
-            body=dict(body) if body is not None else EMPTY_BODY,
-            expected_role=role,
-            replay_store=replay_store,
-            allowed_principals=allowed_principals,
-        )
-    except AuthError as exc:
-        raise IntroductionRouteError(exc.status_code, exc.detail) from exc
-    request.state.marketplace_authenticated = authenticated
-    return AuthorizedIntroductionRequest(principal=authenticated.principal)
+    return AuthorizedIntroductionRequest(principal=admitted.request.principal)
 
 
 def _service() -> Any:
@@ -82,9 +72,17 @@ def _service() -> Any:
 
 
 @router.post("/introductions", summary="Start one accepted introduction")
-async def start_introduction(body: IntroductionStart, request: Request) -> Mapping[str, Any]:
+async def start_introduction(
+    body: IntroductionStart,
+    admitted: Admitted = admission(
+        _START.operation,
+        roles=_START.roles,
+        exact_retry=_START.exact_retry,
+        resource=body_resource(_START.resource_field),
+    ),
+) -> Mapping[str, Any]:
     try:
-        return await _service().start(request, body)
+        return await _service().start(admitted, body)
     except IntroductionRouteError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
@@ -93,10 +91,16 @@ async def start_introduction(body: IntroductionStart, request: Request) -> Mappi
     "/introductions/{obligation_ref}", summary="Re-read one revealed introduction"
 )
 async def read_introduction(
-    obligation_ref: ObligationRef, request: Request
+    obligation_ref: ObligationRef,
+    admitted: Admitted = admission(
+        _READ.operation,
+        roles=_READ.roles,
+        exact_retry=_READ.exact_retry,
+        resource=path_resource(_READ.resource_field),
+    ),
 ) -> Mapping[str, Any]:
     try:
-        return await _service().read(request, obligation_ref)
+        return await _service().read(admitted, obligation_ref)
     except IntroductionRouteError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
@@ -106,9 +110,16 @@ async def read_introduction(
     summary="End one introduction's contact access for both parties",
 )
 async def end_introduction(
-    obligation_ref: ObligationRef, body: IntroductionEnd, request: Request
+    obligation_ref: ObligationRef,
+    body: IntroductionEnd,
+    admitted: Admitted = admission(
+        _END.operation,
+        roles=_END.roles,
+        exact_retry=_END.exact_retry,
+        resource=path_resource(_END.resource_field),
+    ),
 ) -> Mapping[str, Any]:
     try:
-        return await _service().end(request, obligation_ref, body)
+        return await _service().end(admitted, obligation_ref, body)
     except IntroductionRouteError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc

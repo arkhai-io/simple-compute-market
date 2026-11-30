@@ -8,10 +8,10 @@ dependencies = [
   "arkhai-core>=0.6.0",
   "arkhai-injected-time>=0.1.0",
   "arkhai-kit-contact-exchange>=0.6.0",
-  "arkhai-kit-identity>=0.5.0",
+  "arkhai-kit-identity>=0.6.0",
   "arkhai-kit-introduction-custody>=0.1.0",
   "arkhai-kit-introduction-custody-contracts>=0.1.0",
-  "arkhai-kit-schema-migrations>=0.1.0",
+  "arkhai-kit-schema-migrations>=0.2.0",
   "arkhai-kit-settlement-runtime>=0.8.1",
   "pydantic>=2.7",
   "sqlalchemy>=2.0",
@@ -31,6 +31,11 @@ asyncio_mode = "auto"
 
 [dependency-groups]
 dev = [
+  # The introduction routes' library integration binds them under the admission
+  # core, as a storefront does.
+  "arkhai-kit-authenticated-requests>=0.1.0",
+  "fastapi>=0.115",
+  "httpx>=0.27",
   "pytest>=8.3.4,<9.0.0",
   "pytest-asyncio>=0.23",
   # Tests build custody keysets with Tink's own keyset builder, as an operator

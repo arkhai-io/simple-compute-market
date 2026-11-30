@@ -14,6 +14,7 @@ from market_contact_exchange import (
 )
 from market_contact_exchange_storefront import (
     INTRODUCTION_COMPLETION_UNAVAILABLE,
+    INTRODUCTION_ROUTES,
     AuthorizedIntroductionRequest,
     IntroductionAgreement,
     IntroductionNotRevealedError,
@@ -24,7 +25,7 @@ from market_contact_exchange_storefront import (
     IntroductionRouteService,
     introduction_projection,
 )
-from market_identity import Identity, IdentityScheme
+from market_identity import ExactRetry, Identity, IdentityScheme
 
 BUYER = Identity(scheme=IdentityScheme.EIP191, identifier="0x" + "11" * 20)
 SELLER = Identity(scheme=IdentityScheme.EIP191, identifier="0x" + "22" * 20)
@@ -773,3 +774,32 @@ def test_the_end_admits_only_its_negotiation() -> None:
         IntroductionEnd.model_validate({"negotiation_id": ""})
     with pytest.raises(ValueError):
         IntroductionEnd.model_validate({"negotiation_id": "neg-1", "obligation_ref": "ab" * 32})
+
+
+def test_every_introduction_operation_declares_its_exact_retry_resolution_and_target() -> None:
+    declared = {
+        operation: (
+            route.method, route.path, route.roles, route.exact_retry,
+            route.resource_field, route.resource_in_body,
+        )
+        for operation, route in INTRODUCTION_ROUTES.items()
+    }
+
+    assert declared == {
+        "introduction_start": (
+            "POST", "/api/v1/introductions", frozenset({"buyer"}), ExactRetry.RERUN,
+            "obligation_ref", True,
+        ),
+        "introduction_read": (
+            "GET", "/api/v1/introductions/{obligation_ref}", frozenset({"buyer", "seller"}),
+            ExactRetry.RERUN, "obligation_ref", False,
+        ),
+        "introduction_end": (
+            "POST", "/api/v1/introductions/{obligation_ref}/end", frozenset({"buyer", "seller"}),
+            ExactRetry.RERUN, "obligation_ref", False,
+        ),
+        "admin_delete_introduction_payloads": (
+            "DELETE", "/api/v1/admin/introductions/{obligation_ref}/payloads",
+            frozenset({"admin"}), ExactRetry.RECORDED, "obligation_ref", False,
+        ),
+    }

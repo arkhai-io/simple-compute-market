@@ -222,15 +222,18 @@ class CapacityEffects:
         self,
         binding: PublicationBinding,
         *,
+        placement_key: str,
         claim: Mapping[str, Any],
         deal_ref: Mapping[str, Any] | None = None,
         ttl_seconds: float | None = None,
         lease_start_utc: str | None = None,
         lease_duration_seconds: int | None = None,
     ) -> dict[str, Any] | None:
-        """Reserve only at the candidate's recorded authority."""
+        """Reserve only at the candidate's recorded authority, for the one
+        placement ``placement_key`` names."""
         self.require_binding(binding, "reserve")
         reserved = await self._client.reserve(
+            placement_key=placement_key,
             claim=claim,
             deal_ref=deal_ref,
             ttl_seconds=ttl_seconds,
@@ -276,7 +279,6 @@ class CapacityEffects:
         binding: PublicationBinding,
         *,
         capacity_reservation_id: str,
-        deal_ref: Mapping[str, Any] | None = None,
         failure_reason: str | None = None,
         failure_message: str | None = None,
     ) -> dict[str, Any] | None:
@@ -284,7 +286,6 @@ class CapacityEffects:
         self.require_binding(binding, "release")
         released = await self._client.release(
             capacity_reservation_id=capacity_reservation_id,
-            deal_ref=deal_ref,
             failure_reason=failure_reason,
             failure_message=failure_message,
             site_id=binding.site_id,
@@ -421,9 +422,11 @@ class CapacityRuntime:
         return view
 
     async def reserve(
-        self, binding: PublicationBinding, **kwargs: Any
+        self, binding: PublicationBinding, *, placement_key: str, **kwargs: Any
     ) -> dict[str, Any] | None:
-        return await self.effects().reserve(binding, **kwargs)
+        return await self.effects().reserve(
+            binding, placement_key=placement_key, **kwargs
+        )
 
     async def commit(
         self, binding: PublicationBinding, **kwargs: Any

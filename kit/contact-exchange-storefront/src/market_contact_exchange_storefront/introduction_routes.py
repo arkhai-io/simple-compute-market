@@ -7,11 +7,16 @@ read is idempotent. An introduction that could be lost to a missed poll would
 not be an introduction.
 
 Every exact retry of start, read and end runs the operation again under current
-authorization rather than answering an outcome recorded for the first attempt:
-each answer is re-derived from the introduction record, which only a one-way
-redaction changes, so running again cannot differ from a recorded answer except
-where it must — after a redaction it answers the deleted outcome instead of a
-contact, and a start whose completion failed completes. See
+authorization rather than answering an outcome recorded for the first attempt,
+and none of their answers is recorded, so no counterparty's contact is kept for
+replay: each answer is re-derived from the introduction record, which only a
+one-way redaction changes, so running again cannot differ from a recorded
+answer except where it must -- after a redaction it answers the deleted outcome
+instead of a contact, and a start whose completion failed completes. The
+operator's payload deletion records its outcome, since a deletion that found no
+reveal would otherwise let a delayed retry redact a later one.
+:data:`INTRODUCTION_ROUTES` declares each operation for the storefront binding
+that admits it under its admission core. See
 openspec/specs/contact-exchange-settlement/spec.md, "Introduction routes record
 no contact for exact retry".
 """
@@ -20,22 +25,76 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any, Literal, Protocol
 
 from market_contact_exchange import MECHANISM
 from market_contact_exchange.routes import (
+    DELETE_INTRODUCTION_PAYLOADS_OPERATION,
     INTRODUCTION_END_OPERATION,
+    INTRODUCTION_END_ROUTE,
+    INTRODUCTION_PAYLOADS_ROUTE,
     INTRODUCTION_READ_OPERATION,
+    INTRODUCTION_ROUTE,
     INTRODUCTION_START_OPERATION,
+    INTRODUCTION_START_ROUTE,
     IntroductionEnd,
     IntroductionStart,
 )
-from market_identity import Identity
+from market_identity import ExactRetry, Identity
 from market_introduction_custody_contracts import (
     INTRODUCTION_PAYLOADS_DELETED,
     validate_contact_payload,
 )
 from pydantic import BaseModel, Field
+
+
+@dataclass(frozen=True)
+class IntroductionRoute:
+    """One introduction operation's declaration, which a storefront's binding
+    admits its requests under.
+
+    Every operation acts on one introduction, named by its obligation ref:
+    ``resource_field`` names where its request carries it, a path parameter of
+    ``path`` or, where ``resource_in_body``, a member of the JSON body. The
+    paths and operations are the mechanism's route contract's
+    (``market_contact_exchange.routes``); the roles and exact-retry rule are
+    what a storefront admits them under.
+    """
+
+    operation: str
+    method: str
+    path: str
+    roles: frozenset[str]
+    exact_retry: ExactRetry
+    resource_field: str = "obligation_ref"
+    resource_in_body: bool = False
+
+
+#: Every introduction operation's declaration, by operation. The start, read
+#: and end re-run: each is recognised by the introduction's own record, and an
+#: end repeated answers the deleted outcome its first attempt wrote.
+INTRODUCTION_ROUTES: Mapping[str, IntroductionRoute] = MappingProxyType({
+    route.operation: route
+    for route in (
+        IntroductionRoute(
+            INTRODUCTION_START_OPERATION, "POST", INTRODUCTION_START_ROUTE,
+            frozenset({"buyer"}), ExactRetry.RERUN, resource_in_body=True,
+        ),
+        IntroductionRoute(
+            INTRODUCTION_READ_OPERATION, "GET", INTRODUCTION_ROUTE,
+            frozenset({"buyer", "seller"}), ExactRetry.RERUN,
+        ),
+        IntroductionRoute(
+            INTRODUCTION_END_OPERATION, "POST", INTRODUCTION_END_ROUTE,
+            frozenset({"buyer", "seller"}), ExactRetry.RERUN,
+        ),
+        IntroductionRoute(
+            DELETE_INTRODUCTION_PAYLOADS_OPERATION, "DELETE", INTRODUCTION_PAYLOADS_ROUTE,
+            frozenset({"admin"}), ExactRetry.RECORDED,
+        ),
+    )
+})
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,11 +116,11 @@ class IntroductionAgreement:
 
 @dataclass(frozen=True, slots=True)
 class AuthorizedIntroductionRequest:
-    """Authentication result returned by the owning storefront boundary.
+    """Authorization result returned by the owning storefront boundary: the
+    admitted principal, one the route service named for the request.
 
-    The introduction routes are credential-capable: the boundary records no
-    contact for exact retry and runs every exact retry again, so it reports
-    only who is calling.
+    The introduction routes re-run on an exact retry and record no answer, so
+    the boundary reports only who is calling.
     """
 
     principal: Identity
@@ -273,27 +332,6 @@ def introduction_projection(
     return projection
 
 
-def strip_recorded_reveal(body: Any) -> Any:
-    """``body`` without the counterparty's contact when it is a recorded reveal.
-
-    A recorded reveal is the shape :func:`introduction_projection` writes: a JSON
-    object whose ``mechanism`` is this mechanism's and whose ``revealed`` is
-    true. Only its ``counterparty_contact`` is removed; every other body, the
-    deleted outcome and other mechanisms' answers among them, is returned
-    unchanged. A storefront's migration applies it to the outcomes its
-    authenticated requests recorded, so no recorded outcome keeps a contact.
-    """
-
-    if (
-        isinstance(body, dict)
-        and body.get("mechanism") == MECHANISM
-        and body.get("revealed") is True
-        and "counterparty_contact" in body
-    ):
-        return {key: value for key, value in body.items() if key != "counterparty_contact"}
-    return body
-
-
 class IntroductionRouteService:
     """Run the signed start, read and end family over an injected domain contract.
 
@@ -367,7 +405,16 @@ class IntroductionRouteService:
         request_context: Any,
         start: IntroductionStart,
     ) -> Mapping[str, Any]:
-        """Persist both contact payloads and complete the introduction claim."""
+        """Persist both contact payloads and complete the introduction claim.
+
+        A start whose introduction already holds a record -- an exact replay, or
+        a repeat under a new request -- takes the seller's contact from that
+        record before any contact is resolved from configuration, so a contact
+        reconfigured since does not refuse a start already applied; it still
+        persists, which refuses a different buyer contact and a deletion that
+        committed since the read, and it still completes and claims, which is
+        how a start whose first completion failed converges.
+        """
 
         agreement = await self._prepare(start.negotiation_id, start.obligation_ref)
         auth = await self._callbacks.authorize(
@@ -409,11 +456,11 @@ class IntroductionRouteService:
         await self._complete(agreement)
         # Whether a record existed before this start cannot decide delivery:
         # a start that persisted and then failed completion leaves one behind,
-        # and the new start that completes the reveal must still tell the
-        # seller. Only the start that wins the durable claim dispatches, so a
-        # repeat, concurrent, or later start sends nothing. The record this
-        # start holds is delivered even if a deletion has since committed: the
-        # reveal it completed preceded the deletion.
+        # and the start that completes the reveal must still tell the seller.
+        # Only the start that wins the durable claim dispatches, so a repeat,
+        # concurrent, or later start sends nothing. The record this start holds
+        # is delivered even if a deletion has since committed: the reveal it
+        # completed preceded the deletion.
         if await self._claim_seller_dispatch(agreement):
             self._deliver_to_seller(record, agreement)
         return self._projection(
@@ -532,6 +579,7 @@ class IntroductionRouteService:
 __all__ = [
     "INTRODUCTION_COMPLETION_UNAVAILABLE",
     "INTRODUCTION_NOT_REVEALED",
+    "INTRODUCTION_ROUTES",
     "SELLER_CONTACT_UNAVAILABLE",
     "AuthorizedIntroductionRequest",
     "ClaimSellerDispatch",
@@ -542,6 +590,7 @@ __all__ = [
     "IntroductionPayloadsDeletedError",
     "IntroductionRecord",
     "IntroductionRouteCallbacks",
+    "IntroductionRoute",
     "IntroductionRouteError",
     "IntroductionRouteService",
     "LoadIntroduction",
@@ -549,5 +598,4 @@ __all__ = [
     "ResolveSellerContact",
     "introduction_payloads_deleted_detail",
     "introduction_projection",
-    "strip_recorded_reveal",
 ]

@@ -292,13 +292,13 @@ deletion.
 
 ### Requirement: Introduction routes record no contact for exact retry
 
-The introduction start, read and end operations MUST be declared credential-capable on
-every storefront composing the mechanism: the outcome recorded for an exact retry MUST
-hold no contact payload, and every exact retry MUST run the operation again under current
-authorization, whatever outcome was recorded: a retried start resumes the start, so an
-exact retry of a start whose completion failed completes the reveal, as
-`introduction-delivery` requires. Outcomes of those operations recorded before this declaration MUST have
-their contact payloads removed when the storefront's database is upgraded.
+The introduction start, read and end operations MUST be declared `RERUN` on every
+storefront composing the mechanism: no response of theirs is recorded for exact retry, so
+no contact payload is kept for replay, and every exact retry MUST run the operation again
+under current authorization: a retried start resumes the start, so an exact retry of a
+start whose completion failed completes the reveal, as `introduction-delivery` requires.
+The outcomes earlier releases recorded with contact payloads go with the version 2 replay
+table the storefront's database upgrade drops.
 
 #### Scenario: A read is retried exactly after deletion
 
@@ -310,12 +310,12 @@ their contact payloads removed when the storefront's database is upgraded.
 
 - **WHEN** a buyer repeats an exact introduction start whose reveal completed
 - **THEN** it receives the reveal with the counterparty's contact read from custody, not a
-  recorded outcome stripped of it, and the seller's side is not dispatched again
+  recorded outcome, and the seller's side is not dispatched again
 
 #### Scenario: A reveal's recorded outcome is inspected
 
-- **WHEN** an introduction start or read has been answered
-- **THEN** the storefront's recorded outcome for it holds no contact payload
+- **WHEN** an introduction start, read or end has been answered
+- **THEN** the storefront's replay reservation for it records no response body
 
 ### Requirement: An upgraded storefront holds no plaintext contact
 
