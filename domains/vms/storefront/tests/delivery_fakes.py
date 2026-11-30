@@ -53,17 +53,17 @@ class DeliverySite:
         """A hold placed at acceptance, as the site recorded it."""
         self.rows[reservation_id] = {
             "capacity_reservation_id": reservation_id, "state": "reserved", "deal_ref": {},
-            "lease_start_utc": None, "lease_end_utc": None, "activated_at_utc": None,
+            "placement_key": placement_key, "lease_start_utc": None, "lease_end_utc": None, "activated_at_utc": None,
         }
         self.keys[placement_key] = (reservation_id, request)
 
-    async def reserve(self, *, claim, deal_ref, ttl_seconds=None, lease_start_utc=None,
+    async def reserve(self, *, placement_key, claim, deal_ref, ttl_seconds=None, lease_start_utc=None,
                       lease_duration_seconds=None, site=None):
         if self.unreachable:
             raise SiteCapacityClientError("site unreachable")
-        key = (deal_ref or {}).get("placement_key")
+        key = placement_key
         request = {"claim": dict(claim), "start": lease_start_utc, "duration": lease_duration_seconds}
-        if key is not None and key in self.keys:
+        if key in self.keys:
             reservation_id, recorded = self.keys[key]
             if recorded != request:
                 raise SiteCapacityClientError("placement replay changes the request", status_code=409)
@@ -71,10 +71,10 @@ class DeliverySite:
         reservation_id = f"res-{len(self.rows) + 1}"
         self.rows[reservation_id] = {
             "capacity_reservation_id": reservation_id, "state": "reserved", "deal_ref": dict(deal_ref or {}),
+            "placement_key": key,
             "lease_start_utc": None, "lease_end_utc": None, "activated_at_utc": None,
         }
-        if key is not None:
-            self.keys[key] = (reservation_id, request)
+        self.keys[key] = (reservation_id, request)
         return self._answer("reserve", self.rows[reservation_id])
 
     async def commit(self, *, resource_id, capacity_reservation_id, lease_start_utc=None,
@@ -89,7 +89,7 @@ class DeliverySite:
             row.update(state="leased", lease_start_utc=lease_start_utc, lease_end_utc=lease_end_utc)
         return self._answer("commit", row)
 
-    async def release(self, *, capacity_reservation_id, deal_ref=None, failure_reason=None,
+    async def release(self, *, capacity_reservation_id, failure_reason=None,
                       failure_message=None, site_id=None):
         row = self.rows[capacity_reservation_id]
         row["state"] = "released"

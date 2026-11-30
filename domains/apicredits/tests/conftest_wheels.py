@@ -124,6 +124,16 @@ def wheels(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
             REPO / "tools" / "injected-time",
             "arkhai_injected_time-*.whl",
         ),
+        # The admission core the service authenticates through, and the replay
+        # component its store is built on.
+        "authenticated_requests": (
+            REPO / "kit" / "authenticated-requests",
+            "arkhai_kit_authenticated_requests-*.whl",
+        ),
+        "request_replay": (
+            REPO / "tools" / "request-replay",
+            "arkhai_request_replay-*.whl",
+        ),
         # The event store the site kit records its transitions' events in.
         "eventing": (
             REPO / "tools" / "eventing",

@@ -17,6 +17,14 @@
     "config": {
       "type": "object",
       "properties": {
+        "authenticated_requests": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "recorded_outcome_retention_seconds": {"type": "integer", "minimum": 1},
+            "replay_prune_interval_seconds": {"type": "integer", "minimum": 1}
+          }
+        },
         "golden_root_ssh_password": false,
         "relay_token": false,
         "ssh_decryption_key": false,

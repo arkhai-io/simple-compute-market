@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 import typer
 from market_arkhai_payments import check_configured_payments_access
+from market_contact_exchange_storefront import IntroductionPayloadsDeletedError
 
 from .admin_cli import reporting_failures
 from .config import load_storefront_settings
@@ -172,8 +173,6 @@ def redeliver_introduction_cmd(
     """Send an already-revealed introduction to this operator's sinks again."""
 
     import asyncio
-
-    from market_contact_exchange import IntroductionPayloadsDeletedError
 
     # Imported here so only this command composes the storefront's runtime and
     # database; ``publish`` and the other administrator commands load neither.

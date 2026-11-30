@@ -306,6 +306,20 @@ without a financial adapter. Once-only/Alkahest surrender invents no refund or s
 outside-settlement introductions refuse it. Reads return delivery evidence even
 when the authority view is explicitly unsupported or unavailable.
 
+The storefront signs its `end_delivery` answer with the version 3 response
+signature under the Agreement's `seller` principal, so the end-delivery receipt
+verifies against the Agreement alone. The receipt holds the buyer's request
+record with its exact body and the seller's response record with its exact body.
+`verify_end_acknowledgement`, from the buyer's ending and deal-servicing's
+self-check, verifies both offline through `kit/identity`'s evidence verifiers:
+the request against the Agreement's buyer, under the `buyer` role, and the
+response with the Agreement's seller as its one trusted principal, which alone
+binds its signer, each naming the lifecycle peer operation and the negotiation;
+the response must answer the request's ID with a success status. No freshness
+applies, since a kept receipt is not a live request. A receipt a buyer's end
+journal stored under version 2 holds the version 2 envelopes, still read and
+verified by their `protocol`.
+
 When surrender is the selected end, its receipt embeds the dispute adapter's
 SignedDeliveryEndClaim(cause=payer, delivered=true) for that receipt instant.
 The buyer verifies/keeps it and can file it as concurrence. A payee-signed claim is

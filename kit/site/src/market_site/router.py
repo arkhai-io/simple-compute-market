@@ -5,10 +5,10 @@ and mirror the ``core_storefront.capacity.SiteCapacityAuthority`` contract verb
 for verb, plus the resource registry and the versioned event feed (pull
 model with snapshot resync).
 
-Authentication is the mounting service's concern: capacity is the same
-trust domain as job submission — a caller that may create workloads may
-also reserve the capacity they run on — so the host service's existing
-admin middleware covers this router when mounted on the same app.
+Authentication is the mounting service's concern: it installs the admission
+core over its application with a route table holding these routes' contracts
+(``market_site.auth.CAPACITY_ROUTE_CONTRACTS`` through ``SiteRouteTable``), so
+every request reaching this router was admitted and every answer is signed.
 
 Router registration::
 
@@ -215,6 +215,7 @@ def make_capacity_router(
         """
         try:
             reservation = ledger.reserve(
+                placement_key=body.placement_key,
                 claim=body.claim,
                 deal_ref=body.deal_ref,
                 ttl_seconds=body.ttl_seconds,
@@ -222,8 +223,9 @@ def make_capacity_router(
                 lease_duration_seconds=body.lease_duration_seconds,
             )
         except CapacityConflictError as exc:
-            # An undeclared offering mode, or a replay under a recorded
-            # placement key or escrow that does not match what it reserved.
+            # An undeclared offering mode, a replay under a recorded
+            # placement key that does not match what it reserved, or an
+            # escrow another placement holds.
             raise HTTPException(status_code=409, detail=str(exc))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
@@ -271,14 +273,14 @@ def make_capacity_router(
         body: ReleaseRequest,
         ledger: CapacityLedgerService = Depends(get_ledger),
     ) -> ReservationResponse:
-        """Release by capacity_reservation_id or by deal ref (escrow_uid).
+        """Release the reservation ``capacity_reservation_id`` names.
 
-        Idempotent: releasing an already-released or unknown reservation
-        returns ``reservation: null``.
+        Idempotent: releasing an already-released reservation answers it as
+        released. An unknown reservation, one not held, and one the release
+        guard refuses answer ``reservation: null``.
         """
         return ReservationResponse(reservation=ledger.release(
             capacity_reservation_id=body.capacity_reservation_id,
-            deal_ref=body.deal_ref,
             failure_reason=body.failure_reason,
             failure_message=body.failure_message,
         ))

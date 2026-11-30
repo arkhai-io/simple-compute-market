@@ -55,7 +55,7 @@ from storefront_client.client import StorefrontClient
 
 from market_alkahest.dev_chain import anvil_address_book_path
 import market_storefront.container as container
-from market_storefront.middleware import admin_identity
+import market_storefront.admission as admission
 
 # The server module completes the controllers' import cycle, as the admin API
 # tests rely on; importing a controller first leaves it partially initialized.
@@ -77,10 +77,6 @@ from market_storefront.controllers.listings_controller import (
 from market_storefront.controllers.listings_controller import router as listings_router
 from market_storefront.controllers.negotiate_controller import router as negotiate_router
 from market_storefront.controllers.system_controller import router as system_router
-from market_storefront.middleware.seller_auth import listing_lifecycle_middleware
-from market_storefront.middleware.service_peer_auth import (
-    service_peer_callback_middleware,
-)
 from market_storefront.services.listing_service import ListingService
 from market_storefront.services.publication_loop import wake_publication_loop
 from market_storefront.services.system_service import SystemService
@@ -91,6 +87,7 @@ from market_storefront.utils import config as storefront_config
 from market_storefront.utils.migrations import migrate_storefront_database
 from market_storefront.utils.sqlite_client import SQLiteClient
 from tests._settings_overrides import replaced_setting, settings_overrides
+from tests.custody_keysets import keyset_text
 from tests.fake_site import (
     TEST_MARKETPLACE_SIGNER,
     FakeProjectionSite,
@@ -596,6 +593,11 @@ class PublicationApp:
         )
 
 
+#: The harness's introduction custody keyset, one per test process, so an app
+#: restarted over another's database holds the key its contacts were stored under.
+HARNESS_KEYSET = keyset_text()
+
+
 @contextlib.asynccontextmanager
 async def publication_app(
     tmp_path: Path,
@@ -609,6 +611,7 @@ async def publication_app(
     unreachable_sites: Collection[str] = (),
     settlement_configuration: Mapping[str, Any] | None = None,
     settlement_composition_factory: Callable[[Mapping[str, bool]], Any] = SettlementCompositionDouble,
+    custody_keyset: str | None = None,
 ) -> AsyncIterator[PublicationApp]:
     """Run the VM storefront app for publication tests.
 
@@ -623,7 +626,10 @@ async def publication_app(
     ``contacts`` composes contact exchange, keyed by site, as the lifespan composes
     it: the real registry builds its options and acceptance, a real settlement
     runtime over the app's database drives its obligation, and the introduction
-    routes are mounted. Implies ``negotiation``.
+    routes are mounted. Implies ``negotiation``. Its introductions are held in
+    custody under ``custody_keyset``, ``[introduction_custody] keyset``, or the
+    harness's own keyset, which every app in the process shares so a restart
+    reads what the first app stored.
     ``admissibility_default`` is configured as ``[admissibility.defaults.vm]``
     and parsed as the lifespan parses it, so publication, reconciliation, and the
     override write check all judge against it.
@@ -663,6 +669,12 @@ async def publication_app(
         stack.enter_context(
             replaced_setting("pricing.settlements", [settlement_clause()])
         )
+        stack.enter_context(
+            replaced_setting(
+                "introduction_custody",
+                {"keyset": custody_keyset if custody_keyset is not None else HARNESS_KEYSET},
+            )
+        )
         if admissibility_default is not None:
             # Replaced at its root: unsetting a dotted key leaves the table behind.
             stack.enter_context(
@@ -674,8 +686,8 @@ async def publication_app(
 
         stack.enter_context(
             patch.object(
-                admin_identity,
-                "get_administrator_configs",
+                admission,
+                "administrator_configs",
                 lambda: {"operator": _ADMINISTRATORS},
             )
         )
@@ -816,7 +828,7 @@ async def publication_app(
             container.resolved_contact_exchange = contact_exchange
             routers = (*routers, introductions_router)
         try:
-            admin_identity.initialize_administrator_identities(db.db_path)
+            admission.initialize_administrator_identities(db.db_path)
             # The provisioning service's capacity-released callback authenticates
             # as a service peer trusted for the home site, seeded as the lifespan
             # seeds it.
@@ -842,9 +854,7 @@ async def publication_app(
                 *routers,
             ):
                 app.include_router(router)
-            app.middleware("http")(listing_lifecycle_middleware)
-            app.middleware("http")(service_peer_callback_middleware)
-            app.middleware("http")(admin_identity.administrator_identity_middleware)
+            app = admission.install_admission(app)
             transport = httpx.ASGITransport(app=app)
             async with StorefrontClient(
                 "http://test",

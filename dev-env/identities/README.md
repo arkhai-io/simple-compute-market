@@ -1,7 +1,8 @@
 # Development identities for the local compose stack
 
-Every file in this directory is a **well-known deterministic development
-value**. None of it is secret, none of it was ever secret, and none of it may
+Every file in this directory is a **well-known development value**: derived
+deterministically, or, for the introduction custody keysets, generated once and
+committed. None of it is secret, none of it was ever secret, and none of it may
 ever be used on a public network or against a real chain, registry, or
 settlement authority.
 
@@ -55,9 +56,10 @@ in four places — that profile, `bob.storefront.secrets.toml`,
 `e2e-tests/config/config-docker.yml`. A mismatch shows up as a `401` during
 discovery or publication, well away from its cause.
 
-A storefront's secrets — its wallet key, and where it settles payments, its
-payments key and dispute credentials — are settings in its secret overlay,
-`storefront.secrets.toml`, never variables in its environment. The one secret
+A storefront's secrets — its wallet key, its introduction custody keyset, and
+where it settles payments, its payments key and dispute credentials — are
+settings in its secret overlay, `storefront.secrets.toml`, never variables in
+its environment. The one secret
 in the environment is the signing credential, `ARKHAI_IDENTITY_CREDENTIAL`,
 which each `*.identity.env` here carries and which the loader never reads.
 
@@ -125,6 +127,32 @@ Its public identifier `_NUDENxVX6u4cMd0xzoYyQAt10QDI47bfnYnu2lTVho` is pinned in
 and the buyers' pins (`api-credits-buyer.config.toml` and the e2e settings). The
 registry fails startup unless its credential derives the identifier its profile
 pins, and the storefront and buyers refuse a registry that answers as another.
+
+## The introduction custody keysets
+
+Each compute storefront's overlay holds `[introduction_custody] keyset`, the
+cleartext Tink keyset introduction custody encrypts the contacts it holds
+under: one AES256_GCM key with Tink's TINK output prefix, as Tink's JSON keyset
+format. A storefront composing contact exchange — Bob's VM storefront, whose
+configuration names `contact-exchange.v1`, and the bare-metal storefront, whose
+configuration has a `[Settlement.contact]` section — refuses to start without a
+usable keyset. Unlike the credentials above, a keyset is not derived from a
+published value: each was generated once with Tink's Python API
+(`tink.new_keyset_handle(tink.aead.aead_key_templates.AES256_GCM)`, serialized
+with `tink.json_proto_keyset_format`) and committed, which makes it as public
+as every other value here. Anyone can decrypt what it encrypts, so a stack
+holding a real contact never runs with one.
+
+| Overlay | Primary key id | Read by |
+|---|---|---|
+| `bob.storefront.secrets.toml` | `1524756969` | Bob's storefront in the VM lane and the full local stack, and, copied by `make -C helm topology-secrets` into `arkhai-bob-runtime`, release 1's storefront in the local cluster |
+| `bare-metal.storefront.secrets.toml` | `351657348` | the bare-metal storefront in the bare-metal lane, and, copied by the same target into `arkhai-bare-metal-storefront-runtime`, release 2's storefront in the local cluster |
+| `alice.storefront.secrets.toml` | `1368773507` | Alice's storefront in the VM lane and the full local stack, once her configuration composes contact exchange; it does not today |
+
+The credits storefront composes no contact exchange, so
+`api-credits.storefront.secrets.toml` holds no keyset. Rotating a keyset —
+adding a key, promoting it, retiring the old one once the rekey loop reports no
+contact under it — is an edit with Tinkey or Tink's API, committed here.
 
 ## The API-credits site authority and its gated application
 

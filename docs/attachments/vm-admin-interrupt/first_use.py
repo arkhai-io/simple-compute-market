@@ -27,9 +27,7 @@ from market_deal_servicing import EndSession
 from market_deal_servicing.evidence import transaction
 from market_identity import TrustedIdentitySet, canonical_json
 from market_storefront.controllers.admin_controller import router
-from market_storefront.middleware.admin_identity import (
-    administrator_identity_middleware, initialize_administrator_identities,
-)
+from market_storefront.admission import initialize_administrator_identities, install_admission
 from storefront_client import StorefrontClientError
 from tests.integration.test_payment_settlement import (
     _client, _harness, NEGOTIATION, PAYEE, SELLER,
@@ -122,10 +120,10 @@ async def run(path, *, entitled):
         ])
     app = FastAPI()
     app.include_router(router)
-    app.middleware("http")(administrator_identity_middleware)
+    app = install_admission(app)
     try:
         with patch(
-            "market_storefront.middleware.admin_identity.get_administrator_configs",
+            "market_storefront.admission.administrator_configs",
             return_value={"operator": TrustedIdentitySet(identities=(SELLER.identity,))},
         ):
             initialize_administrator_identities(h.db.db_path)

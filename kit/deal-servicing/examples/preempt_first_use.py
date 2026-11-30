@@ -27,6 +27,9 @@ from typing import Any
 import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from market_authenticated_requests import (
+    SQLITE_REPLAY_TABLE_MIGRATION, AdmissionCore, Unauthenticated, install, sqlite_replay_store,
+)
 from market_arkhai_mediation.adapter import MediationAdapter
 from market_arkhai_mediation.client import MediationClient, MediationCredential
 from market_arkhai_mediation.contract import INTERFACE
@@ -57,6 +60,7 @@ from storefront_client import StorefrontClientError, SyncStorefrontClient
 from market_deal_servicing import (
     DealWatch, DeliveryRecord, EndSession, LifecycleRouteBinding, LifecycleRouteServices,
     SellerDeal, SellerServicing, SellerSession, SQLiteOperationStore, create_lifecycle_router, create_schema,
+    lifecycle_outcome_capture,
     create_payment_observations,
 )
 from market_deal_servicing.evidence import transaction
@@ -173,6 +177,7 @@ def main(output: Path | None, profile_path: Path) -> None:
         with sqlite3.connect(path) as conn:
             create_schema(conn)
             create_payment_observations(conn)
+            SQLITE_REPLAY_TABLE_MIGRATION.apply(conn)
         agreements, adapters, doubles = {}, {}, {}
         for product_config in profile["products"]:
             product = product_config["name"]
@@ -234,12 +239,21 @@ def main(output: Path | None, profile_path: Path) -> None:
             ),
         )
         services = LifecycleRouteServices(
-            seller=service, signer=seller, administrators=TrustedIdentitySet(identities=(administrator.identity,)),
+            seller=service,
             binding=lambda nid: LifecycleRouteBinding(buyer=buyer.identity, seller=seller.identity, settlement=True),
             peer=peer,
         )
-        application = FastAPI()
-        application.include_router(create_lifecycle_router(lambda _: services))
+        # The storefront's admission core: the seller signs, and its
+        # administrator alone is trusted for the seller's commands.
+        administrators = TrustedIdentitySet(identities=(administrator.identity,))
+        core = AdmissionCore(
+            signer=lambda: seller, trust=lambda _role: administrators,
+            store=sqlite_replay_store(lambda: sqlite3.connect(path)),
+            on_signed_outcome=lifecycle_outcome_capture(lambda: services),
+        )
+        router_app = FastAPI()
+        router_app.include_router(create_lifecycle_router(lambda: services, core=core))
+        application = install(router_app, core, unauthenticated=Unauthenticated.of())
         trust = TrustedIdentitySet(identities=(seller.identity,))
         with TestClient(application) as server:
             def handle(request):

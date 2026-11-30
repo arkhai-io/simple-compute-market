@@ -13,6 +13,7 @@ from compute_provisioning.relays import RelayRouteService
 from compute_provisioning.route_errors import require_composed
 from compute_provisioning_contracts import (
     RelayCreate,
+    RelayGrantKeyActivate,
     RelayGrantKeyStage,
     RelayLeaseListResponse,
     RelayListResponse,
@@ -118,6 +119,8 @@ def stage_relay_grant_key(
     summary="Activate a relay's staged grant-signing key",
 )
 def activate_relay_grant_key(
-    relay_id: str, service: RelayRouteService = Depends(_service)
+    relay_id: str,
+    body: RelayGrantKeyActivate,
+    service: RelayRouteService = Depends(_service),
 ) -> RelayResponse:
-    return routed(lambda: service.activate_grant_key(relay_id))
+    return routed(lambda: service.activate_grant_key(relay_id, body))

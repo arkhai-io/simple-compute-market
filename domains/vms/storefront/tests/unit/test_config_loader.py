@@ -665,3 +665,25 @@ chain_id = 999999
     s = agent_config._build_settings()
     chains = agent_config._build_chains(s)
     assert chains["anvil"].chain_id == 999999
+
+
+def test_authenticated_requests_take_their_defaults_and_stated_values():
+    defaults = agent_config.authenticated_requests(Dynaconf(environments=False))
+    assert defaults.recorded_outcome_retention_seconds == 86_400
+    assert defaults.replay_prune_interval_seconds == 86_400
+
+    source = Dynaconf(environments=False)
+    source.set("authenticated_requests", {"recorded_outcome_retention_seconds": 600})
+    stated = agent_config.authenticated_requests(source)
+    assert stated.recorded_outcome_retention_seconds == 600
+    assert stated.replay_prune_interval_seconds == 86_400
+
+
+@pytest.mark.parametrize("value", [0, -1, "a-day"])
+def test_an_unusable_authenticated_requests_setting_is_refused_by_its_key(value):
+    source = Dynaconf(environments=False)
+    source.set("authenticated_requests", {"replay_prune_interval_seconds": value})
+    with pytest.raises(
+        ValueError, match=r"\[authenticated_requests\]\.replay_prune_interval_seconds"
+    ):
+        agent_config.authenticated_requests(source)

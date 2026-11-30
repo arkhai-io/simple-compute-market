@@ -14,11 +14,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
+import injected_time
 import tests.conftest  # noqa: F401 - explicit public storefront domain selection
 import market_storefront.server  # noqa: F401 - controller composition order
 from compute_provisioning_client import ComputeProvisioningClient
 from compute_provisioning_contracts import LeaseEndedEvent, sign_lease_end
-from core_storefront.auth import signed_response_headers
 from core_storefront.service_peers import ServicePeerTrust
 from fastapi import FastAPI
 from core_buyer.buyer_config import ResolvedBuyerIdentity
@@ -33,10 +33,10 @@ from market_deal_lifecycle_contracts.models import Accepted, CommitMessage
 from arkhai_vms_buyer.lifecycle import buyer_lifecycle
 from market_deal_servicing import EndSession
 from market_deal_servicing.evidence import transaction
-from market_identity import Ed25519Signer, TrustedIdentitySet, canonical_json
+from market_identity import sign_market_response, stated_request_binding, Ed25519Signer, TrustedIdentitySet, canonical_json
 from market_storefront import container
 from market_storefront.controllers.lease_reports import router
-from market_storefront.middleware.service_peer_auth import service_peer_callback_middleware
+from market_storefront.admission import install_admission
 from market_storefront.services.capacity_client import AggregateFulfillmentClient
 from storefront_client import StorefrontClientError
 from tests.integration.test_payment_settlement import (
@@ -84,7 +84,7 @@ async def main():
         container.resolved_service_peer_trust = trust
         app = FastAPI()
         app.include_router(router)
-        app.middleware("http")(service_peer_callback_middleware)
+        app = install_admission(app)
         now = h.lifecycle.clock()
         event = LeaseEndedEvent(
             event_id="fixture-site-end", capacity_reservation_id=RESERVATION, site_id=SITE_ID,
@@ -129,12 +129,15 @@ async def main():
                 }
 
                 def read(request):
-                    headers = signed_response_headers(
-                        signer=SITE, role="service", method="GET", operation="provisioning_lease_get",
-                        resource=RESERVATION, request_id=request.headers["X-Market-Request-ID"],
-                        status=200, body=lease,
+                    content = json.dumps(lease).encode()
+                    signed = sign_market_response(
+                        signer=SITE, status=200, body=content,
+                        request=stated_request_binding(method=request.method, headers=request.headers),
+                        created=injected_time.now(),
                     )
-                    return httpx.Response(200, json=lease, headers=headers)
+                    return httpx.Response(
+                        200, content=content, headers={**signed.headers, "Content-Type": "application/json"},
+                    )
 
                 async with ComputeProvisioningClient(
                     "http://site", signer=SELLER, caller_role="seller",

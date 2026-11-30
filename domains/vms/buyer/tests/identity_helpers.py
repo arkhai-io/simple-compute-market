@@ -4,14 +4,14 @@ import base64
 import json
 import time
 from typing import Any
+from urllib.parse import urlsplit
 
 from market_core.schemas import Agreement, SettlementOption, derive_settlement_option_id
 from market_identity import (
     Ed25519Signer,
-    ResponseEnvelope,
     TrustedIdentitySet,
-    canonical_body_hash,
-    sign_response,
+    sign_market_response,
+    verify_market_request,
 )
 
 BUYER_SIGNER = Ed25519Signer(b"\x31" * 32)
@@ -111,48 +111,43 @@ def signed_response_headers(
     *,
     status: int = 200,
 ) -> dict[str, str]:
-    request_headers = {key.lower(): value for key, value in request.header_items()}
-    url = request.full_url.rstrip("/")
-    if url.endswith("/negotiate/new"):
-        operation = "negotiate_new"
-        resource = str(body.get("listing_id") or "")
-        if request.data:
-            import json
+    """The seller's signature over ``json.dumps(body)`` answering ``request``.
 
-            resource = str(json.loads(request.data.decode("utf-8"))["listing_id"])
-    elif url.endswith("/status") and "/settle/" in url:
+    The seller first verifies the request as the storefront does: a version 3
+    request addressed to it, for the operation and resource the route binds.
+    """
+
+    url = request.full_url.rstrip("/")
+    path = urlsplit(url).path
+    if path.endswith("/negotiate/new"):
+        operation = "negotiate_new"
+        resource = str(json.loads(request.data.decode("utf-8"))["listing_id"])
+    elif path.endswith("/status") and "/settle/" in path:
         operation = "settle_status"
-        resource = url.rsplit("/", 2)[-2]
-    elif url.endswith("/lifecycle"):
+        resource = path.rsplit("/", 2)[-2]
+    elif path.endswith("/lifecycle"):
         operation = "lifecycle_peer" if request.get_method() == "POST" else "lifecycle_buyer_read"
-        resource = url.rsplit("/", 2)[-2]
-    elif "/settle/" in url:
+        resource = path.rsplit("/", 2)[-2]
+    elif "/settle/" in path:
         operation = "settle_escrow"
-        resource = url.rsplit("/", 1)[-1]
+        resource = path.rsplit("/", 1)[-1]
     else:
         operation = "negotiate_continue"
-        resource = url.rsplit("/", 1)[-1]
-    timestamp = int(time.time())
-    signed = sign_response(
-        signer=SELLER_SIGNER,
-        envelope=ResponseEnvelope(
-            role="seller",
-            principal=SELLER_SIGNER.identity,
-            method=request.get_method(),
-            operation=operation,
-            resource=resource,
-            request_id=request_headers["x-market-request-id"],
-            timestamp=timestamp,
-            status=status,
-            body_hash=canonical_body_hash(body),
-        ),
+        resource = path.rsplit("/", 1)[-1]
+    query = urlsplit(url).query
+    verified = verify_market_request(
+        method=request.get_method(),
+        headers=dict(request.header_items()),
+        body=request.data or b"",
+        query="?" + query if query else "",
     )
-    return {
-        "X-Market-Signature-Version": signed.protocol,
-        "X-Market-Identity-Scheme": signed.principal.scheme.value,
-        "X-Market-Identity-Identifier": signed.principal.identifier,
-        "X-Market-Role": signed.role,
-        "X-Market-Request-ID": signed.request_id,
-        "X-Market-Timestamp": str(signed.timestamp),
-        "X-Market-Signature": signed.proof.value,
-    }
+    assert verified.verified and verified.request is not None, verified.code
+    assert (verified.request.operation, verified.request.resource) == (operation, resource)
+    assert verified.request.addressed_to(SELLER_SIGNER.identity)
+    return sign_market_response(
+        signer=SELLER_SIGNER,
+        status=status,
+        body=json.dumps(body).encode("utf-8"),
+        request=verified.request.binding,
+        created=int(time.time()),
+    ).headers

@@ -17,6 +17,7 @@ refusals, and the wire shape.
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -78,6 +79,7 @@ def _committed(escrow_uid: str, *, offering_mode: str = "vm", end: datetime = _E
     """A storefront's committed reservation: commit begins its lease."""
     ledger = _seeded()
     reserved = ledger.reserve(
+        placement_key=f"placement-{uuid.uuid4()}",
         claim={"offering_mode": offering_mode, "gpu_count": 1, "host_id": "kvm1"},
         deal_ref={"escrow_uid": escrow_uid},
     )
@@ -180,6 +182,7 @@ class TestWrites:
         clients, _ = client_and_queue
         ledger = _seeded()
         hold = ledger.reserve(
+            placement_key=f"placement-{uuid.uuid4()}",
             claim={"offering_mode": "vm", "gpu_count": 1, "host_id": "kvm1"},
             deal_ref={"listing_id": "listing-hold"},
         )
@@ -209,6 +212,7 @@ class TestReads:
         reservation_id = _committed("0xget")
         ledger = _container_module.resolved_capacity_ledger_service
         hold = ledger.reserve(
+            placement_key=f"placement-{uuid.uuid4()}",
             claim={"offering_mode": "vm", "gpu_count": 1, "host_id": "kvm1"},
             deal_ref={"escrow_uid": "0xhold"},
         )
@@ -247,6 +251,7 @@ class TestReads:
 
         async def committed(escrow_uid: str) -> str:
             reserved = await clients.site.reserve(
+                placement_key=f"placement-{uuid.uuid4()}",
                 claim={"offering_mode": offering_mode, "gpu_count": 1, "host_id": "kvm1"},
                 deal_ref={"escrow_uid": escrow_uid},
             )

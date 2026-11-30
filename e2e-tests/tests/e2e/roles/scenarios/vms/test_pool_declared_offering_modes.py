@@ -39,6 +39,7 @@ def test_undeclared_mode_is_refused_before_a_reservation_exists(site_capacity) -
 
     with pytest.raises(SiteCapacityClientError) as exc_info:
         site_capacity.reserve(
+            placement_key=f"{escrow_uid}:settlement",
             claim={
                 "offering_mode": "e2e_unsupported_mode",
                 "resource_id": resource_id,

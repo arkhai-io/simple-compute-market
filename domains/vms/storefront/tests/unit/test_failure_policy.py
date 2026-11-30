@@ -75,6 +75,7 @@ async def test_failure_policy_releases_capacity_and_runs_webhook(
 
     reserved = await capacity.reserve(
         binding,
+        placement_key="neg-1:hold",
         claim={
             "offering_mode": "vm",
             "resource_id": "gpu-host-1",
@@ -143,7 +144,7 @@ async def test_the_release_uses_the_deal_lifecycles_capacity_runtime(tmp_path, m
         SimpleNamespace(lifecycle=SimpleNamespace(db=db, capacity=capacity)),
     )
     reserved = await capacity.reserve(
-        binding, claim={"offering_mode": "vm", "resource_id": "gpu-host-1", "gpu_count": 1},
+        binding, placement_key="neg-2:hold", claim={"offering_mode": "vm", "resource_id": "gpu-host-1", "gpu_count": 1},
         deal_ref={"listing_id": "listing-1x", "escrow_uid": "escrow-1"},
     )
 
@@ -190,6 +191,7 @@ async def test_a_compensating_deals_release_is_refused_until_the_site_permits_it
     )
     reserved = await capacity.reserve(
         binding,
+        placement_key="neg-3:hold",
         claim={"offering_mode": "vm", "resource_id": "gpu-host-1", "gpu_count": 1},
         deal_ref={"listing_id": "listing-1", "negotiation_id": "neg-1"},
     )

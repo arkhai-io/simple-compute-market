@@ -2,18 +2,19 @@
 client's transport.
 
 It answers the signed lease-end report and capacity-released callbacks as the
-storefront does: a 200 signed by the storefront's publisher identity, as the
-service's client verifies it. A test scripts each route's next answers — an
-HTTP error status, an explicit ``unsupported``, or an acknowledgement lost
-after the storefront took the request — and reads back every request it took.
-The signing identity is a public deterministic development fixture, never for a
-public network.
+storefront does: a 200 signed by the storefront's publisher identity under the
+version 3 response profile, bound to the request it answers, as the service's
+client verifies it. A test scripts each route's next answers — an HTTP error
+status, an explicit ``unsupported``, or an acknowledgement lost after the
+storefront took the request — and reads back every request it took. The signing
+identity is a public deterministic development fixture, never for a public
+network.
 
 It differs from the storefront in two ways, neither of which the service reads:
-it records the service's request signature headers without verifying them, and
-an acknowledgement's body is ``{"status": "accepted"}`` rather than the
-storefront's full delivery or fulfillment view — the service reads only an
-answer's ``status``.
+it verifies each request's version 3 signature but judges neither its signer's
+trust, its freshness nor its audience, and an acknowledgement's body is
+``{"status": "accepted"}`` rather than the storefront's full delivery or
+fulfillment view — the service reads only an answer's ``status``.
 """
 
 from __future__ import annotations
@@ -24,25 +25,24 @@ from dataclasses import dataclass, field
 
 import httpx
 import injected_time
-from market_identity import ResponseEnvelope, Signer, canonical_body_hash, sign_response
-from storefront_client.auth import (
-    IDENTITY_IDENTIFIER_HEADER,
-    IDENTITY_SCHEME_HEADER,
-    REQUEST_ID_HEADER,
-    ROLE_HEADER,
-    SIGNATURE_HEADER,
-    SIGNATURE_VERSION_HEADER,
-    TIMESTAMP_HEADER,
+from market_identity import (
+    Signer,
+    VerifiedRequest,
+    sign_market_response,
+    verify_market_request,
 )
 
 LEASE_ENDED = "lease_ended"
 CAPACITY_RELEASED = "capacity_released"
 
-#: An answer: an HTTP status to fail with, ``"unsupported"``, or ``"lost"`` —
-#: the storefront took the request and its acknowledgement never arrived.
+#: An answer: an HTTP status to fail with, ``"unsupported"``, ``"lost"`` —
+#: the storefront took the request and its acknowledgement never arrived — or
+#: ``"in_progress"``, the admission core's signed 409 for an exact retry its
+#: first attempt still holds.
 ACKNOWLEDGE = 200
 UNSUPPORTED = "unsupported"
 LOST = "lost"
+IN_PROGRESS = "in_progress"
 
 _CAPACITY_RELEASED_PATH = "/api/v1/admin/fulfillment/events/capacity-released"
 
@@ -52,6 +52,8 @@ class TakenRequest:
     route: str
     resource: str
     request_id: str
+    #: The request's signed origin, its first signing instant.
+    origin: int
     content: bytes
     role: str
     signer: str
@@ -82,16 +84,30 @@ class StorefrontPeerDouble:
     def _handle(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if path == _CAPACITY_RELEASED_PATH:
-            route, operation = CAPACITY_RELEASED, "fulfillment_capacity_released"
+            route = CAPACITY_RELEASED
             resource = json.loads(request.content)["capacity_reservation_id"]
         elif path.endswith("/lease-ended"):
-            route, operation = LEASE_ENDED, "lease_ended"
+            route = LEASE_ENDED
             resource = path.rstrip("/").split("/")[-2]
         else:
             return httpx.Response(404, json={"detail": "not found"})
+        query = request.url.query.decode("ascii")
+        verified = verify_market_request(
+            method=request.method,
+            headers=request.headers,
+            body=request.content,
+            query=f"?{query}" if query else "",
+        ).request
+        if verified is None:
+            return httpx.Response(401, json={"detail": "the request did not verify"})
         taken = TakenRequest(
-            route, resource, request.headers[REQUEST_ID_HEADER], request.content,
-            request.headers[ROLE_HEADER], request.headers[IDENTITY_IDENTIFIER_HEADER],
+            route,
+            resource,
+            verified.request_id,
+            verified.origin,
+            request.content,
+            verified.role,
+            verified.principal.identifier,
         )
         script = self._scripts.get(route)
         answer = script.popleft() if script else ACKNOWLEDGE
@@ -101,35 +117,26 @@ class StorefrontPeerDouble:
         self.requests.append(taken)
         if isinstance(answer, int) and answer != ACKNOWLEDGE:
             return httpx.Response(answer, json={"detail": "refused by the storefront double"})
+        if answer == IN_PROGRESS:
+            return self._signed(
+                verified,
+                {"code": "request_in_progress", "detail": "The authenticated request is still in progress"},
+                status=409,
+            )
         body = {"status": "unsupported"} if answer == UNSUPPORTED else {"status": "accepted"}
-        return self._signed(request, operation, resource, body)
+        return self._signed(verified, body)
 
-    def _signed(self, request: httpx.Request, operation: str, resource: str, body: dict) -> httpx.Response:
-        signed = sign_response(
+    def _signed(self, verified: VerifiedRequest, body: dict, *, status: int = 200) -> httpx.Response:
+        content = json.dumps(body).encode()
+        signed = sign_market_response(
             signer=self.signer,
-            envelope=ResponseEnvelope(
-                role="seller",
-                principal=self.signer.identity,
-                method=request.method,
-                operation=operation,
-                resource=resource,
-                request_id=request.headers[REQUEST_ID_HEADER],
-                timestamp=injected_time.now(),
-                status=200,
-                body_hash=canonical_body_hash(body),
-            ),
+            status=status,
+            body=content,
+            request=verified,
+            created=injected_time.now(),
         )
         return httpx.Response(
-            200,
-            content=json.dumps(body).encode(),
-            headers={
-                "content-type": "application/json",
-                SIGNATURE_VERSION_HEADER: signed.protocol,
-                IDENTITY_SCHEME_HEADER: signed.principal.scheme.value,
-                IDENTITY_IDENTIFIER_HEADER: signed.principal.identifier,
-                ROLE_HEADER: signed.role,
-                REQUEST_ID_HEADER: signed.request_id,
-                TIMESTAMP_HEADER: str(signed.timestamp),
-                SIGNATURE_HEADER: signed.proof.value,
-            },
+            status,
+            content=content,
+            headers={"content-type": "application/json", **signed.headers},
         )

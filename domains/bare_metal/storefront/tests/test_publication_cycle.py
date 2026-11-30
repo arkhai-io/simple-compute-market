@@ -58,6 +58,7 @@ from market_site_client.fixtures.resource_pools import (
 )
 from registry_client.models import ListingSummary
 
+from custody_keysets import custody_store
 from arkhai_bare_metal_storefront.domain_runtime import get_market_domain_contract
 from arkhai_bare_metal_storefront.listing_source_check import build_listing_source_check
 from arkhai_bare_metal_storefront.migrations import migrate_storefront_database
@@ -1903,6 +1904,7 @@ def _settling_runtime(db, signer, composition, clauses=CONFIGURED_CLAUSES, *, si
             for site_id in sites
         ),
         db=db,
+        introduction_custody=custody_store(db.db_path),
         domain=get_market_domain_contract(),
         seller_principal=signer.identity,
         admin_principals=TrustedIdentitySet(identities=(signer.identity,)),

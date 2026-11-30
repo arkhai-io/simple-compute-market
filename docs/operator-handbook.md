@@ -829,8 +829,11 @@ and callback before it returns.
 The capacity-released callback goes to the storefront for each release the lease
 lifecycle makes, retried until the storefront acknowledges it. A storefront refusing
 one outright — 400, 404 or 409, for a reservation it does not hold — has that callback
-abandoned at once, and the callbacks after it follow. The abandoned callback is in
-the provisioning service's log, a warning on the `eventing.finally` logger:
+abandoned at once, and the callbacks after it follow. A signed 409 whose body code is
+`request_in_progress` is no refusal: the storefront's first attempt at the callback
+still holds its lease, so the callback stays pending, is retried at its next backoff,
+and never reaches the log. The abandoned callback is in the provisioning service's
+log, a warning on the `eventing.finally` logger:
 
 ```text
 delivery abandoned: consumer=capacity-released destination=storefront event=<id> last_error=refused: HTTP 404: … envelope={…}
@@ -1054,7 +1057,7 @@ Then act on the lease's `status`:
 | `active` | The recorded end is still ahead, or the storefront's termination has not reached the site | Once the end has passed, run a servicing cycle at the storefront, `POST /api/v1/admin/lifecycle/deal-servicing/run-cycle`, or terminate the lease at the site as under "End a lease its storefront cannot service" above |
 | `releasing` | The teardown is running, or is being run again | Wait: a lease still `releasing` past `lease_watchdog_grace_period_seconds` becomes `release_failed` |
 | `release_failed` | The teardown failed or timed out; `failure_reason` and `failure_message` say which | If the teardown has since finished, `POST /api/v1/contract/leases/<reservation>/retry-release` re-observes it and releases the lease. Otherwise verify the host holds nothing of the deal, removing what the teardown would have removed, then `POST /api/v1/contract/leases/<reservation>/force-release` with a `reason` and `evidence` saying what you checked ([What the upgrade from v0.3.0 changes](#what-the-upgrade-from-v030-changes) gives the steps for a teardown that never started) |
-| `released` or `force_released` | The site has released the lease and the storefront has not acknowledged the event | Read `GET /api/v1/events/deliveries`: the `capacity-released` consumer's `storefront` destination shows the callback it owes and its last error. Restore the route to the storefront, or configure its URL if none is; the event delivery worker sends it at its next retry, which `POST /api/v1/system/event-delivery/run-cycle` runs once its backoff has passed. A callback the storefront refused (400, 404 or 409) is not retried: it is in the service's log ([A callback the storefront refused](#a-callback-the-storefront-refused)) |
+| `released` or `force_released` | The site has released the lease and the storefront has not acknowledged the event | Read `GET /api/v1/events/deliveries`: the `capacity-released` consumer's `storefront` destination shows the callback it owes and its last error. Restore the route to the storefront, or configure its URL if none is; the event delivery worker sends it at its next retry, which `POST /api/v1/system/event-delivery/run-cycle` runs once its backoff has passed. A callback the storefront refused (400, 404 or 409) is not retried: it is in the service's log ([A callback the storefront refused](#a-callback-the-storefront-refused)); one answered a signed 409 with body code `request_in_progress` is no refusal, stays pending and is retried |
 
 A force-release returns the capacity on your word, without a teardown's proof, so make
 it only after checking the host. Once the storefront acknowledges the event, its next
@@ -1126,6 +1129,168 @@ publishes, and its continuity are its own published policy and procedures; read 
 where the authority publishes them. An `arkhai.mediation.v1` authority's description
 names the `contact` where its people are reached. This handbook restates none of
 them.
+
+## Introduction custody on a storefront
+
+A VM or bare-metal storefront composing `contact-exchange.v1` holds each revealed
+introduction's two contacts in introduction custody, encrypted under the keyset in
+its Secret overlay, `[introduction_custody] keyset`. It deletes them through one
+deletion operation, whether the retention sweep, an operator's deletion, a party's
+end or restore redaction deletes them, and each leaves the introduction as a
+tombstone: the deal and its settled obligation remain, and every later start or read
+of the introduction answers the deleted outcome, `410` with code
+`introduction_payloads_deleted` and `payloads_deleted_at`. The settings are
+[introduction custody's configuration](../openspec/specs/introduction-custody/configuration.md)
+and [contact exchange's](../openspec/specs/contact-exchange-settlement/configuration.md).
+Every route below is signed by a principal of the storefront's
+`Identity.administrators`.
+
+### Reading custody's status
+
+The storefront's signed `GET /api/v1/system/status`, read as its administrator,
+carries `introduction_custody`, read when asked, and `null` where the storefront
+composes no contact exchange:
+
+```json
+"introduction_custody": {
+  "retention": {"window_seconds": 2592000, "oldest_overdue_seconds": null},
+  "rekey": {
+    "primary_key_id": 1524756969,
+    "keys": [{"key_id": 1524756969, "introduction_contacts": 24, "held_contacts": 0}]
+  }
+}
+```
+
+- `oldest_overdue_seconds` is how far past the window the oldest introduction still
+  holding its contacts is: `null` when none has reached the window, or the window is
+  `indefinite`. A number that stays above the sweep's interval means the sweep is
+  held, failing or behind; the same status's `lifecycle` reports the
+  `introduction_retention` loop's state and its last cycle's outcome.
+- `keys` lists every key some stored contact names, with how many contacts of
+  unredacted introductions (two to an introduction) and held contacts it holds. A key
+  absent from it holds no contact.
+
+### The retention sweep
+
+The sweep is the lifecycle loop `introduction_retention`, run every
+`[Settlement.contact] retention_sweep_interval_seconds` while contact exchange is
+enabled, its first cycle one interval after the storefront starts. Each cycle deletes
+up to 1000 introductions past `retention_seconds`, the longest revealed first. Its
+controls use its route name, `introduction-retention`:
+
+- `POST /api/v1/admin/lifecycle/pause` holds every loop at a cycle boundary, the
+  sweep among them, while trading goes on; `POST /api/v1/admin/lifecycle/resume`
+  releases them.
+- `POST /api/v1/admin/lifecycle/introduction-retention/dry-run` previews the next
+  cycle, deleting nothing: `eligible`, the obligation references it would delete,
+  `eligible_count`, the window and `oldest_overdue_seconds`. The next cycle deletes
+  every previewed introduction not deleted meanwhile, and may delete others that
+  reached the window since.
+- `POST /api/v1/admin/lifecycle/introduction-retention/run-cycle` runs one cycle now,
+  held or not, answering `deleted` and the overdue figure after it.
+
+A storefront also sweeps as it starts: after custody's keyset checks and before it
+accepts requests, it runs cycles until no introduction past the window remains, so a
+storefront down past the window deletes what fell due before any of it can be read,
+and a storefront restarted with a shorter `retention_seconds` deletes what is past
+the new window. A startup sweep that fails stops the start. It logs how far past the
+window the oldest introduction was before it ran, `None` when none was:
+
+```text
+[STARTUP] Introduction retention drained: deleted payloads of 3 introduction(s); oldest_overdue_seconds=86400
+```
+
+### Ending one introduction
+
+`DELETE /api/v1/admin/introductions/{obligation_ref}/payloads` deletes one
+introduction's contacts now, whatever the window says, and answers
+`{"obligation_ref", "redacted", "payloads_deleted_at"}`: whether this request
+deleted them, and when they were deleted, by it or earlier, or `null` for an
+introduction never revealed. A repeat converges. A reference that is not 64
+lowercase hexadecimal characters is refused `422`, and a storefront with contact
+exchange disabled answers `404`. This is the seller's way to end an introduction; a
+buyer ends one with the `introduction end` command of the contact-exchange buyer
+commands, and after either both parties read the deleted outcome.
+
+### Rotating the keyset
+
+A storefront loads its keyset as it starts, so each step that changes the keyset
+ends with updating the Secret and restarting the storefront. Keys are edited with
+Tinkey, whose `AES256_GCM` template makes keys custody admits
+([`tools/keyset-aead`, "Editing a keyset with Tinkey"](../tools/keyset-aead/README.md#editing-a-keyset-with-tinkey)):
+
+1. **Add a key and make it primary.** Copy the keyset's JSON from the Secret
+   overlay into `keyset.json`, then:
+
+   ```text
+   tinkey add-key --key-template AES256_GCM --in keyset.json --in-format json --out-format json --out added.json
+   tinkey list-keyset --in added.json --in-format json
+   tinkey promote-key --key-id <new key id> --in added.json --in-format json --out-format json --out promoted.json
+   ```
+
+   `list-keyset` names the new key's id.
+2. **Deploy it.** State `promoted.json`'s text as the overlay's
+   `[introduction_custody] keyset`, a TOML multi-line literal string holding it as it
+   is (`keyset = '''<the JSON>'''`), update the Secret, and restart the storefront.
+   The former primary is still in the keyset, so every stored contact still
+   decrypts; new reveals are written under the new key.
+3. **Let the contacts move.** The lifecycle loop `introduction_rekey` re-encrypts,
+   every `[introduction_custody] rekey_interval_seconds` (3600 by default), up to
+   100 introductions and held contacts holding a contact not under the primary key,
+   oldest first, writing each only once it decrypts to the value it replaces. To
+   move them sooner, `POST /api/v1/admin/lifecycle/introduction-rekey/dry-run`
+   lists the next cycle's `introductions` and `held_contacts`, and
+   `POST /api/v1/admin/lifecycle/introduction-rekey/run-cycle` runs one now,
+   answering `reencrypted`, `held_reencrypted`, `primary_key_id` and `keys`. A cycle
+   that meets a contact it cannot decrypt fails naming where the contact is stored,
+   keeping what it re-encrypted before it.
+4. **Watch the former key empty.** Read `introduction_custody.rekey.keys` in status
+   until the former key's id is absent from it: it holds no contact.
+5. **Remove the former key.**
+
+   ```text
+   tinkey delete-key --key-id <former key id> --in promoted.json --in-format json --out-format json --out rotated.json
+   ```
+
+   State `rotated.json`'s text as the keyset, update the Secret, and restart.
+
+A storefront whose keyset lacks a key some stored contact names refuses to start,
+naming the key ids:
+
+```text
+stored introduction contacts are encrypted under keys the keyset lacks: <key ids>
+```
+
+Deploy the keyset that still holds the key, finish step 4, and remove it again. A
+disabled key that some stored contact names counts as missing, since only enabled
+keys decrypt. A key that
+leaked is answered by the same rotation; a copy of the database taken while it held
+contacts stays readable to whoever holds both the copy and the key.
+
+### Redacting a restored backup
+
+A restored database holds every contact its backup held, among them contacts the
+sweep, an operator's deletion or a party's end deleted after the backup was taken,
+and the evidence of those deletions was in the database that was lost. So redact
+every contact a restored database holds before the storefront serves it. With the
+storefront stopped, run its image's migration command, `market-storefront-migrate`
+on VM or `bare-metal-storefront-migrate` on bare metal, with the storefront's
+configuration:
+
+1. **Restore** the database from the backup.
+2. **Check it** with the command's `--check`. If it reports the database behind, run
+   the command with no option, which migrates it: the redaction runs only on a
+   database at the image's migrations, refusing any other and changing nothing.
+3. **Redact.** `--redact-restored-introductions --preview` prints how many
+   introductions it would redact and held contacts it would discard, changing
+   nothing; `--redact-restored-introductions` redacts and discards them in one
+   transaction and prints the counts, for example
+   `the VM storefront: restore redaction redacted 12 introduction(s) and discarded 0 held contact(s).`
+   It decrypts nothing, so it needs no keyset.
+4. **Start** the storefront. Every introduction it holds answers the deleted outcome,
+   and its startup sweep has nothing left to delete. A restored database whose
+   contacts were under a key since removed from the keyset starts too, since no
+   stored contact names that key any longer.
 
 ## Registry secret profile
 
@@ -1535,6 +1700,31 @@ sequence:
   - the VM storefront's `derived_compute_listings`, its listing-to-site mappings.
     A database never put through v0.3.0's conversion to the common binding loses
     its only copy of those mappings, which no release since v0.3.0 has read.
+- **Introduction contacts are deleted.** The VM and bare-metal storefronts'
+  migration redacts every contact a 0.3.0 or 0.4.0 storefront held, which those
+  releases stored unencrypted: each introduction is kept as a tombstone under its
+  obligation reference, with its reveal time and agreed context, and the plaintext
+  table is dropped
+  ([`DEPLOYMENT_AND_CONFIG.md`, "Migrations at startup"](development/DEPLOYMENT_AND_CONFIG.md#migrations-at-startup)).
+  A start or read of a pre-upgrade introduction answers the deleted outcome, and
+  nothing is revealed or delivered again; its obligation stays settled. Both parties
+  keep the reveal they received and any copy their sinks delivered. The migration
+  compacts the database after its chain, which needs free disk of about the
+  database's size.
+- **A storefront holding introductions needs a keyset.** A VM storefront with
+  contact exchange enabled, or a bare-metal storefront with a `[Settlement.contact]`
+  section, enabled or not, refuses to start without `[introduction_custody] keyset`
+  in its Secret overlay, naming the setting:
+  `the introduction custody keyset [introduction_custody] keyset is not set`. Before
+  deploying, make a keyset with Tinkey,
+  `tinkey create-keyset --key-template AES256_GCM --out-format json --out keyset.json`,
+  state its text in the overlay as `keyset = '''<the JSON>'''` under
+  `[introduction_custody]`, and keep a copy where you keep the storefront's other
+  secrets: a contact encrypted under a lost keyset cannot be read again. The
+  migration needs no keyset, so a release deployed without one has migrated the
+  database and does not start; add the keyset to the Secret and restart. Rotating it
+  later is
+  ["Rotating the keyset"](#rotating-the-keyset).
 - **API-credit databases are adopted as a pair.** The API-credit storefront's and
   service's v0.3.0 databases are adopted in place, keeping their keys, grants,
   balances and issued credentials. Back up and preview both before deploying either.

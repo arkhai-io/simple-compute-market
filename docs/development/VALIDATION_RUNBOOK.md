@@ -1549,7 +1549,9 @@ entry's `grant_key_secret_key` at that retained value. Send it as `private_key`
 to signed `POST /api/v1/relays/{relay_id}/grant-keys/stage`. Read the staged
 public key, add it alongside the active key in the issuer's TOML, check/reload
 and verify admission, then call signed
-`POST /api/v1/relays/{relay_id}/grant-keys/activate`. If staging omits the
+`POST /api/v1/relays/{relay_id}/grant-keys/activate` naming, as `kid`, the
+`kid` the staging answered; an activation naming any key but the one staged is
+refused and activates nothing. If staging omits the
 private key the service generates one, which survives only with its database;
 do not imply that the profile now contains it.
 When an empty-database reinstall must retain the plugin's trust, keep the

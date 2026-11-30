@@ -58,7 +58,7 @@ def test_dispute_kit_cannot_name_a_payment_mechanism(tmp_path):
 
 def test_a_kit_cannot_hold_both_scopes(tmp_path):
     tree = tree_with_dispute(tmp_path)
-    tree.write_rules('[[mechanisms]]\nname = "other"\nkit = "kit-mediation"\ntokens = ["other.v1"]\n')
+    tree.write_rules('[[mechanisms]]\nname = "other"\nkits = ["kit-mediation"]\ntokens = ["other.v1"]\n')
 
     assert ("layer_scope", "kit-mediation", "kit") in tree.keys()
 

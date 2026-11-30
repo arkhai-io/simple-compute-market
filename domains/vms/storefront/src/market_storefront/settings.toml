@@ -187,10 +187,10 @@ poll_interval          = 15
 
 [fulfillment.failure_policy]
 # Actions applied when provisioning/fulfillment fails. `release_capacity`
-# repairs local inventory/listings; `emit_event` writes to stage_events/SSE;
-# `webhook` POSTs the failure payload to webhook_url; `refund` attempts the
-# explicit seller refund path through the selected token escrow codec when a
-# stored proposal is available.
+# repairs local inventory/listings; `emit_event` writes a stage_events row,
+# which the stage-event page read serves; `webhook` POSTs the failure payload
+# to webhook_url; `refund` attempts the explicit seller refund path through
+# the selected token escrow codec when a stored proposal is available.
 actions         = ["release_capacity", "emit_event"]
 webhook_url     = ""
 webhook_timeout = 5.0
@@ -271,3 +271,12 @@ default_sla                  = 0.0
 [integrations]
 # Sensitive — populated by Secret overlay.
 gemini_api_key = ""
+
+# Signed request admission, in [authenticated_requests]. Each key is a positive
+# whole number of seconds, 86400 (24 hours) when unstated; anything else refuses
+# startup naming the key.
+#   recorded_outcome_retention_seconds
+#     How long, from a request's first signing, an exact retry of a recorded
+#     route is answered with its outcome; after it, a signed 410.
+#   replay_prune_interval_seconds
+#     The time between sweeps of expired replay rows, after the one at startup.

@@ -374,12 +374,15 @@ refuses it when that has changed.
 
 ### A retry is the same request
 
-A request carries a stable identity its sender chooses. The authority answers an exact
-repeat with the outcome it recorded for the first, and refuses a repeat that changes the
-request, with nothing written. A sender whose acknowledgement was lost therefore repeats
-the request under the same identity and finds what the first attempt did, rather than
-doing it twice. Deliveries of events follow the same rule ([Eventing, "Delivery is at
-least once per destination, under a stable
+A request carries a stable identity its sender chooses. The authority recognises an
+exact repeat as the request it already received and never applies it a second time: it
+answers from the outcome it recorded for the first, or runs again an operation that is
+safe to repeat ([Implementation, "Idempotent
+operations"](implementation.md#idempotent-operations)). It refuses a repeat that changes
+the request, with nothing written. A sender whose acknowledgement was lost therefore
+repeats the request under the same identity, rather than doing it twice. Deliveries of
+events follow the same rule ([Eventing, "Delivery is at least once per destination,
+under a stable
 identity"](eventing.md#delivery-is-at-least-once-per-destination-under-a-stable-identity)).
 
 ### An unknown outcome is neither success nor failure

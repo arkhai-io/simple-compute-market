@@ -212,3 +212,19 @@ def test_the_definition_carries_no_defaults_references_or_markers() -> None:
     for node in _walk(values_schema.storefront_config_definition()):
         if isinstance(node, dict):
             assert not {"default", "$ref", "$defs", "secret", "required"} & set(node), node
+
+
+def test_authenticated_requests_take_two_positive_whole_seconds() -> None:
+    section = _field(values_schema.storefront_config_definition(), "authenticated_requests")
+
+    assert section["additionalProperties"] is False
+    assert _allowed(section, "recorded_outcome_retention_seconds", "replay_prune_interval_seconds")
+    validator = Draft7Validator(section)
+    assert validator.is_valid({"recorded_outcome_retention_seconds": 600})
+    for refused in (
+        {"recorded_outcome_retention_seconds": 0},
+        {"replay_prune_interval_seconds": -1},
+        {"replay_prune_interval_seconds": "a-day"},
+        {"retention": 60},
+    ):
+        assert not validator.is_valid(refused), refused

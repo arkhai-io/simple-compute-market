@@ -344,7 +344,6 @@ class VmAlkahestSellerStage:
         reference: str,
         body: Any,
         thread: dict,
-        auth: Any,
         composition: Any,
         db: Any,
         configured_chains: Any,
@@ -355,11 +354,6 @@ class VmAlkahestSellerStage:
             raise HTTPException(
                 status_code=400, detail="Alkahest settlement requires EVM inputs"
             )
-        if auth.exact_retry:
-            if auth.recorded_outcome is None:
-                raise HTTPException(status_code=409, detail="request retry is pending")
-            status_code, payload = auth.recorded_outcome
-            return JSONResponse(content=payload, status_code=status_code)
 
         persisted_negotiation_id = str(
             thread.get("negotiation_id") or body.negotiation_id
@@ -381,6 +375,14 @@ class VmAlkahestSellerStage:
                 status_code=409,
                 detail="accepted negotiation terms are invalid",
             ) from exc
+        # A settle the coordinator already started for this escrow and
+        # negotiation is recognised by its job, and answered from it before the
+        # chain and mechanism checks, which govern only starting one: a repeat
+        # after the escrow's chain or the configuration moved is told how its
+        # settlement stands rather than refused.
+        started = await db.load_vm_settlement_job(reference=escrow_uid)
+        if started is not None and started.get("negotiation_id") == persisted_negotiation_id:
+            return started, persisted_buyer
         if not provision.ssh_public_key.strip():
             raise HTTPException(
                 status_code=409,
@@ -585,7 +587,6 @@ class VmPaymentsSellerStage:
         reference: str,
         body: Any,
         thread: dict,
-        auth: Any,
         composition: Any,
         db: Any,
         configured_chains: Any,
@@ -602,8 +603,6 @@ class VmPaymentsSellerStage:
             raise HTTPException(
                 status_code=503, detail="Arkhai settlement is unavailable"
             )
-        if auth.exact_retry and auth.recorded_outcome is None:
-            raise HTTPException(status_code=409, detail="request retry is pending")
         result = await self._call(coordinator.start(body.negotiation_id, thread))
         # The settlement composition imports these entries to build its table,
         # so its job projection is loaded here rather than at module scope.

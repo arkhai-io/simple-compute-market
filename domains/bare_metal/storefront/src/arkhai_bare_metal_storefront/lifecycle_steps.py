@@ -35,9 +35,15 @@ from market_capacity_publication import (
     CapacityConfigurationError,
     SiteProjectionState,
 )
-from market_contact_exchange import (
+from market_contact_exchange_storefront import (
+    INTRODUCTION_REKEY_LOOP,
+    INTRODUCTION_REKEY_ROUTE,
     INTRODUCTION_RETENTION_LOOP,
     INTRODUCTION_RETENTION_ROUTE,
+    rekey_cycle,
+    rekey_preview,
+    retention_cycle,
+    retention_preview,
 )
 from market_storefront_kit import (
     LifecycleRouteError,
@@ -66,6 +72,7 @@ SETTLEMENT_SERVICING = "settlement_servicing"
 SITE_PROJECTION_POLLER = "site_projection_poller"
 PUBLICATION = "publication"
 INTRODUCTION_RETENTION = INTRODUCTION_RETENTION_LOOP
+INTRODUCTION_REKEY = INTRODUCTION_REKEY_LOOP
 
 #: The errors whose messages a recorded cycle outcome may carry: the
 #: storefront's own configuration and publication errors, and the capacity and
@@ -147,8 +154,8 @@ def _loops(runtime: BareMetalStorefrontRuntime) -> tuple[_Loop, ...]:
     Publication and the site-projection poller run their first cycle as soon as
     their timers start, after startup's first projection load. The sweeps --
     the watchdog, deal servicing, delivery recovery, payment reconciliation,
-    settlement servicing, and introduction retention -- change durable deals
-    and introductions, so their first cycle
+    settlement servicing, introduction retention and re-encryption -- change
+    durable deals and introductions, so their first cycle
     is due one interval later, giving an operator who holds the loops as the
     storefront starts a whole interval to do so.
     """
@@ -315,20 +322,28 @@ def _loops(runtime: BareMetalStorefrontRuntime) -> tuple[_Loop, ...]:
         )
     )
 
-    retention = runtime.introduction_retention()
-    if retention is not None:
+    # Custody's loops run while contact exchange is enabled, as its sweep does.
+    section = runtime.contact_settlement_config()
+    if section is not None:
+        sweep_interval = float(section.retention_sweep_interval_seconds)
 
+        # Each cycle builds custody's sweep under the window configured then;
+        # the controller gates, locks and records the loop itself.
         async def introduction_retention_step() -> Mapping[str, Any]:
-            report = await retention.sweep_once()
-            if report.get("deleted"):
-                logger.info(
-                    "[RETENTION] deleted payloads of %d introduction(s)", report["deleted"]
-                )
-            return report
+            return await retention_cycle(runtime.introduction_retention_sweep())
 
-        sweep_interval = float(retention.policy.sweep_interval_seconds)
-        # Registered with its preview, so an operator holding the loops can
-        # see which introductions the next sweep would delete before running it.
+        async def introduction_retention_preview() -> Mapping[str, Any]:
+            return await retention_preview(runtime.introduction_retention_sweep())
+
+        async def introduction_rekey_step() -> Mapping[str, Any]:
+            return await rekey_cycle(runtime.introduction_rekey())
+
+        async def introduction_rekey_preview() -> Mapping[str, Any]:
+            return await rekey_preview(runtime.introduction_rekey())
+
+        # Registered with their previews, so an operator holding the loops can
+        # see which introductions the next sweep would delete, and which
+        # contacts the next re-encryption would rewrite, before running either.
         composed.append(
             _Loop(
                 INTRODUCTION_RETENTION,
@@ -336,7 +351,17 @@ def _loops(runtime: BareMetalStorefrontRuntime) -> tuple[_Loop, ...]:
                 introduction_retention_step,
                 interval_seconds=sweep_interval,
                 initial_delay_seconds=sweep_interval,
-                preview=retention.preview,
+                preview=introduction_retention_preview,
+            )
+        )
+        composed.append(
+            _Loop(
+                INTRODUCTION_REKEY,
+                INTRODUCTION_REKEY_ROUTE,
+                introduction_rekey_step,
+                interval_seconds=runtime.introduction_rekey_interval_seconds,
+                initial_delay_seconds=runtime.introduction_rekey_interval_seconds,
+                preview=introduction_rekey_preview,
             )
         )
     return tuple(composed)
@@ -376,6 +401,7 @@ __all__ = [
     "DEAL_SERVICING",
     "DELIVERY_RECOVERY",
     "DISCLOSED_CYCLE_ERRORS",
+    "INTRODUCTION_REKEY",
     "INTRODUCTION_RETENTION",
     "NEGOTIATION_WATCHDOG",
     "PAYMENT_RECONCILIATION",

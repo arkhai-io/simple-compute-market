@@ -4,7 +4,8 @@
 in the VM market's own terms and records the accepted run. Starting and
 re-reading the introduction are the contact-exchange mechanism's commands
 (``market settlement contact …``); this module supplies the VM buyer's run
-recovery, transport, run log, and sinks to them.
+recovery, the storefront client the mechanism's buyer client signs with, the
+run log, and sinks to them.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ import injected_time
 import typer
 from arkhai_vms import make_vm_provision_terms
 from core_buyer import (
-    IntroductionTransport,
+    DEFAULT_HTTP_TIMEOUT,
     deliver_introduction,
     load_buyer_delivery_sinks,
     report_delivery,
@@ -28,13 +29,13 @@ from core_buyer.deal_helpers import (
     accepted_seller_principal,
     settlement_acceptance_fields,
 )
-from core_buyer.introductions import IntroductionPayloadsDeleted
 from market_contact_exchange import MECHANISM as CONTACT_MECHANISM
-from market_contact_exchange import RecoveredIntroductionRun
+from market_contact_exchange import RecoveredIntroductionRun, SyncIntroductionBuyerClient
 from market_core.schemas import SettlementOption, SettlementSelection
-from market_identity import TrustedIdentitySet
+from market_identity import Signer, TrustedIdentitySet
 from market_settlement_runtime import derive_obligation_ref
 from pydantic_core import to_jsonable_python
+from storefront_client import SyncStorefrontClient
 
 from .buy_orchestrator import fetch_listing_dict
 from .common import (
@@ -57,24 +58,42 @@ def _echo(value: Any) -> None:
     typer.echo(json.dumps(to_jsonable_python(value), ensure_ascii=True, sort_keys=True))
 
 
+def _recovered_deal(run_id: str) -> tuple[Any, Any]:
+    """The accepted run's deal and the buyer identity that recorded it."""
+
+    identity = resolve_recovery_buyer_identity(run_id)
+    return load_deal_context(run_id, signer=identity.signer), identity
+
+
+def storefront_client(
+    seller_url: str, signer: Signer, publishers: TrustedIdentitySet
+) -> SyncStorefrontClient:
+    """The storefront client one introduction command signs and verifies with."""
+
+    return SyncStorefrontClient(
+        seller_url,
+        signer=signer,
+        caller_role="buyer",
+        expected_publishers=publishers,
+        timeout=DEFAULT_HTTP_TIMEOUT,
+    )
+
+
 class IntroductionContext:
     """The VM buyer's run recovery and delivery for the introduction commands."""
-
-    deleted_error = IntroductionPayloadsDeleted
 
     def recover(
         self, run_id: str, config: str | None, *, deliver: bool
     ) -> RecoveredIntroductionRun:
         sinks = load_buyer_delivery_sinks(config) if deliver else None
-        identity = resolve_recovery_buyer_identity(run_id)
-        deal = load_deal_context(run_id, signer=identity.signer)
-        transport = IntroductionTransport(
-            seller_url=deal.seller_url,
-            principal=deal.buyer_principal,
-            signer=identity.signer,
-            resolve_seller_principals=make_deal_publisher_trust_resolver(
-                run_id, deal, identity.signer
-            ),
+        deal, identity = _recovered_deal(run_id)
+        # Each command makes one request, so resolving the seller's publishers
+        # once here is resolving them per request: a rotation the registry
+        # publishes is the set this command's answer is verified against, and
+        # the resolver records it in the run log.
+        publishers = make_deal_publisher_trust_resolver(run_id, deal, identity.signer)()
+        client = SyncIntroductionBuyerClient(
+            storefront_client(deal.seller_url, identity.signer, publishers)
         )
 
         def record(name: str, **fields: Any) -> None:
@@ -105,8 +124,7 @@ class IntroductionContext:
         return RecoveredIntroductionRun(
             negotiation_id=deal.negotiation_id,
             settlement_plan=deal.settlement_plan,
-            start=transport.start,
-            read=transport.read,
+            client=client,
             record=record,
             deliver=deliver_copy if sinks is not None else None,
         )

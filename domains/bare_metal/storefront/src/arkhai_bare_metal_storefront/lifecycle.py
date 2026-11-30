@@ -426,8 +426,7 @@ class BareMetalLifecycle:
 
     def routes(self):
         return LifecycleRouteServices(
-            seller=self.seller, binding=self.binding, signer=self.runtime.marketplace_signer,
-            administrators=self.runtime.admin_principals, peer=self.peer, ingress=self.ingress, end=self.end,
+            seller=self.seller, binding=self.binding, peer=self.peer, ingress=self.ingress, end=self.end,
         )
 
     def servicing(self):
