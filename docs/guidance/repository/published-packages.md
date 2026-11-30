@@ -103,8 +103,9 @@ uninstallable. Each package's version is the one its `pyproject.toml` declares.
 | `arkhai-kit-capability-pricing` | `kit/capability-pricing/` | `arkhai-kit-capability-shape` |
 | `arkhai-kit-schema-migrations` | `kit/schema-migrations/` | none |
 | `arkhai-kit-capacity-publication` | `kit/capacity-publication/` | `arkhai-core-storefront`, `arkhai-kit-resource-pools-contracts`, `arkhai-kit-site-client` |
-| `arkhai-kit-introduction-custody` | `kit/introduction-custody/` | `arkhai-injected-time`, `arkhai-keyset-aead` |
-| `arkhai-kit-contact-exchange` | `kit/contact-exchange/` | `arkhai-core`, `arkhai-injected-time`, `arkhai-kit-identity`, `arkhai-kit-introduction-custody`, `arkhai-kit-schema-migrations`, `arkhai-kit-settlement-runtime` |
+| `arkhai-kit-introduction-custody-contracts` | `kit/introduction-custody-contracts/` | none |
+| `arkhai-kit-introduction-custody` | `kit/introduction-custody/` | `arkhai-injected-time`, `arkhai-keyset-aead`, `arkhai-kit-introduction-custody-contracts` |
+| `arkhai-kit-contact-exchange` | `kit/contact-exchange/` | `arkhai-core`, `arkhai-injected-time`, `arkhai-kit-identity`, `arkhai-kit-introduction-custody`, `arkhai-kit-introduction-custody-contracts`, `arkhai-kit-schema-migrations`, `arkhai-kit-settlement-runtime` |
 | `arkhai-kit-delivery` | `kit/delivery/` | `arkhai-injected-time`, `arkhai-kit-identity` (`events` extra: `arkhai-eventing`) |
 | `arkhai-kit-delivery-apprise` | `kit/delivery-apprise/` | `arkhai-kit-delivery` |
 | `arkhai-kit-fulfillment` | `kit/fulfillment/` | `arkhai-core`, `arkhai-injected-time`, `arkhai-kit-resource-pools`, `arkhai-kit-resource-pools-contracts`, `arkhai-kit-schema-migrations`, `arkhai-kit-site` |

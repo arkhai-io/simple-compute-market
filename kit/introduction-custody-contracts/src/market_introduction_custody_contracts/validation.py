@@ -1,9 +1,10 @@
 """The bounds on everything a host hands custody, and the canonical JSON custody writes.
 
 One validator bounds every contact at every ingress: custody applies it on
-reveal, hold and promotion, and a host checking a contact before it reaches
-custody, such as one read from configuration, calls the same function. Every
-bound is checked before anything is written.
+reveal, hold and promotion, before anything is written; a host checking a
+contact before it reaches custody, such as one read from configuration, and a
+party checking a contact before sending it call the same function, so no copy
+of a bound can drift from custody's.
 """
 
 from __future__ import annotations

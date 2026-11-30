@@ -26,6 +26,12 @@ from typing import Any
 
 import injected_time
 from keyset_aead import DecryptionError, Keyset, ReencryptionError
+from market_introduction_custody_contracts import (
+    canonical_json,
+    validate_contact_payload,
+    validate_context,
+    validate_role,
+)
 from sqlalchemy import Connection, Row, delete, func, insert, select, update
 
 from .records import (
@@ -44,12 +50,6 @@ from .records import (
     Slot,
 )
 from .schema import TIMESTAMP_FORMAT, held_contacts, introductions
-from .validation import (
-    canonical_json,
-    validate_contact_payload,
-    validate_context,
-    validate_role,
-)
 
 #: Names the layout of every associated datum custody binds, so a ciphertext
 #: written under another layout never decrypts under this one.

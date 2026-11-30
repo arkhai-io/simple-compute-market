@@ -3,7 +3,8 @@
 A read has three results: ``None`` for an identifier never revealed, a
 :class:`RevealedIntroduction` with both contacts, and a
 :class:`RedactedIntroduction` — the deleted outcome — stating when its contacts
-were deleted and never why.
+were deleted and never why. A host answers the deleted outcome under one code,
+``INTRODUCTION_PAYLOADS_DELETED`` in ``market_introduction_custody_contracts``.
 """
 
 from __future__ import annotations

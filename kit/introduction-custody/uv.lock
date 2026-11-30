@@ -37,6 +37,7 @@ source = { editable = "." }
 dependencies = [
     { name = "arkhai-injected-time" },
     { name = "arkhai-keyset-aead" },
+    { name = "arkhai-kit-introduction-custody-contracts" },
     { name = "sqlalchemy" },
 ]
 
@@ -51,6 +52,7 @@ dev = [
 requires-dist = [
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "arkhai-keyset-aead", specifier = ">=0.1.0" },
+    { name = "arkhai-kit-introduction-custody-contracts", specifier = ">=0.1.0" },
     { name = "sqlalchemy", specifier = ">=2.0" },
 ]
 
@@ -59,6 +61,14 @@ dev = [
     { name = "pytest", specifier = ">=8.3.4,<9.0.0" },
     { name = "pytest-asyncio", specifier = ">=0.23" },
     { name = "tink", specifier = ">=1.16.1" },
+]
+
+[[package]]
+name = "arkhai-kit-introduction-custody-contracts"
+version = "0.1.0"
+source = { registry = "../../.dist" }
+wheels = [
+    { path = "arkhai_kit_introduction_custody_contracts-0.1.0-py3-none-any.whl" },
 ]
 
 [[package]]

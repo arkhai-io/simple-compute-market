@@ -8,6 +8,12 @@ rotates; and holds a single party's contact before its introduction exists. It
 knows nothing of any host's domain: the host supplies each introduction's
 identifier, its parties' role labels and an opaque context, and authorizes
 every caller itself. See openspec/specs/introduction-custody/spec.md.
+
+The bounds custody holds every contact, role label and context to, the canonical
+JSON it writes, the retention disclosure's literals and the deleted outcome's
+code are its contracts package's, ``market_introduction_custody_contracts``,
+which a party sending contacts installs without custody's store or keyed
+encryption; each is imported from there, and this package re-exports none.
 """
 
 from .keys import KeyHoldings, check_stored_keys, key_holdings, load_keyset
@@ -31,9 +37,6 @@ from .records import (
 )
 from .rekey import REKEY_BATCH_LIMIT, IntroductionRekey
 from .retention import (
-    DISCLOSURE_BASIS,
-    DISCLOSURE_SCOPE,
-    INDEFINITE_RETENTION,
     SWEEP_BATCH_LIMIT,
     IntroductionRetentionSweep,
     RetentionPolicy,
@@ -49,18 +52,9 @@ from .store import (
     redact,
     redact_restored,
 )
-from .validation import (
-    canonical_json,
-    validate_contact_payload,
-    validate_context,
-    validate_role,
-)
 
 __all__ = [
     "CUSTODY_TABLES",
-    "DISCLOSURE_BASIS",
-    "DISCLOSURE_SCOPE",
-    "INDEFINITE_RETENTION",
     "REKEY_BATCH_LIMIT",
     "SCHEMA_STATEMENTS",
     "SWEEP_BATCH_LIMIT",
@@ -85,7 +79,6 @@ __all__ = [
     "RetentionPolicy",
     "RevealedIntroduction",
     "Slot",
-    "canonical_json",
     "check_stored_keys",
     "discard",
     "end",
@@ -97,7 +90,4 @@ __all__ = [
     "redact_restored",
     "retention_disclosure",
     "schema_statements",
-    "validate_contact_payload",
-    "validate_context",
-    "validate_role",
 ]

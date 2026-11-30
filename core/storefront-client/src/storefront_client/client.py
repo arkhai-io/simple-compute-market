@@ -101,11 +101,21 @@ ADMIN_TIME_RESOURCE = "time"
 
 
 class StorefrontClientError(Exception):
-    """HTTP or protocol error from the storefront API."""
+    """HTTP or protocol error from the storefront API.
 
-    def __init__(self, message: str, status_code: int | None = None) -> None:
+    ``body`` is the JSON of a signed response the client refused for its
+    status, set only once the publisher's signature over it verified, so a
+    caller may read a refusal's detail as the storefront's own answer. It is
+    ``None`` for every other error: an unsigned, unverifiable or non-JSON
+    response, a response to an unauthenticated request, or a broken contract.
+    """
+
+    def __init__(
+        self, message: str, status_code: int | None = None, *, body: Any = None
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
+        self.body = body
 
 
 def _strict(model: Any, payload: Any) -> Any:
@@ -427,17 +437,25 @@ class _StorefrontClientBase:
                 f"{method} {url} returned non-JSON response authentication body", status_code=resp.status_code,
             ) from exc
         self._verify_response(resp, signed, payload)
-        self._raise_for_status(method, url, resp.status_code, resp.text)
+        self._raise_for_status(method, url, resp.status_code, resp.text, verified_body=payload)
         if not isinstance(payload, dict):
             raise StorefrontClientError(f"{method} {url} returned non-object JSON")
         return payload
 
     @staticmethod
-    def _raise_for_status(method: str, url: str, status: int, text: str) -> None:
+    def _raise_for_status(
+        method: str, url: str, status: int, text: str, *, verified_body: Any = None
+    ) -> None:
+        """Raise for a refused status, carrying ``verified_body`` as the error's body.
+
+        Only a caller that has verified the response's signature over its
+        parsed JSON passes ``verified_body``.
+        """
         if status >= 400:
             raise StorefrontClientError(
                 f"{method} {url} returned {status}: {text[:200]}",
                 status_code=status,
+                body=verified_body,
             )
 
 
@@ -533,7 +551,7 @@ class StorefrontClient(_StorefrontClientBase):
                 f"POST {url} returned non-JSON response authentication body"
             ) from exc
         self._verify_response(resp, signed, payload)
-        self._raise_for_status("POST", url, resp.status_code, resp.text)
+        self._raise_for_status("POST", url, resp.status_code, resp.text, verified_body=payload)
         if not isinstance(payload, dict):
             raise StorefrontClientError(f"POST {url} returned non-object JSON")
         return payload
@@ -572,7 +590,7 @@ class StorefrontClient(_StorefrontClientBase):
             ) from exc
         self._verify_response(resp, signed, payload)
         if resp.status_code not in allowed_statuses:
-            self._raise_for_status("GET", url, resp.status_code, resp.text)
+            self._raise_for_status("GET", url, resp.status_code, resp.text, verified_body=payload)
         if not isinstance(payload, dict):
             raise StorefrontClientError(f"GET {url} returned non-object JSON")
         return payload
@@ -595,7 +613,9 @@ class StorefrontClient(_StorefrontClientBase):
         the caller names the semantic ``operation`` and the exact ``resource`` the
         storefront binds, and ``body`` is signed exactly as sent. The response
         must carry a valid publisher signature; a non-2xx status then raises
-        ``StorefrontClientError`` carrying it.
+        ``StorefrontClientError`` carrying the status and, as ``body``, the
+        verified JSON, so a typed method over this transport reads the
+        refusal's detail.
         """
         signed = self._signed_request(
             role=role,
@@ -1823,7 +1843,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
                 f"POST {url} returned non-JSON response authentication body"
             ) from exc
         self._verify_response(resp, signed, payload)
-        self._raise_for_status("POST", url, resp.status_code, resp.text)
+        self._raise_for_status("POST", url, resp.status_code, resp.text, verified_body=payload)
         if not isinstance(payload, dict):
             raise StorefrontClientError(f"POST {url} returned non-object JSON")
         return payload
@@ -1862,7 +1882,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
             ) from exc
         self._verify_response(resp, signed, payload)
         if resp.status_code not in allowed_statuses:
-            self._raise_for_status("GET", url, resp.status_code, resp.text)
+            self._raise_for_status("GET", url, resp.status_code, resp.text, verified_body=payload)
         if not isinstance(payload, dict):
             raise StorefrontClientError(f"GET {url} returned non-object JSON")
         return payload
@@ -1885,7 +1905,9 @@ class SyncStorefrontClient(_StorefrontClientBase):
         the caller names the semantic ``operation`` and the exact ``resource`` the
         storefront binds, and ``body`` is signed exactly as sent. The response
         must carry a valid publisher signature; a non-2xx status then raises
-        ``StorefrontClientError`` carrying it.
+        ``StorefrontClientError`` carrying the status and, as ``body``, the
+        verified JSON, so a typed method over this transport reads the
+        refusal's detail.
         """
         signed = self._signed_request(
             role=role,

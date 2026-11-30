@@ -1,4 +1,4 @@
-"""Every bound custody holds what a host hands it to.
+"""Every bound custody holds what a host hands it to, and a sender checks before sending.
 
 Unit: the validator functions alone.
 """
@@ -8,13 +8,13 @@ from __future__ import annotations
 import json
 
 import pytest
-from market_introduction_custody import (
+from market_introduction_custody_contracts import (
+    MAX_CONTEXT_BYTES,
     canonical_json,
     validate_contact_payload,
     validate_context,
     validate_role,
 )
-from market_introduction_custody.validation import MAX_CONTEXT_BYTES
 
 
 class TestContactPayload:

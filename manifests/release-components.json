@@ -156,6 +156,11 @@
       "dist": "arkhai-kit-capacity-publication"
     },
     {
+      "key": "kit-introduction-custody-contracts",
+      "path": "kit/introduction-custody-contracts",
+      "dist": "arkhai-kit-introduction-custody-contracts"
+    },
+    {
       "key": "kit-introduction-custody",
       "path": "kit/introduction-custody",
       "dist": "arkhai-kit-introduction-custody"

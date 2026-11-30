@@ -293,6 +293,7 @@ dependencies = [
     { name = "arkhai-injected-time" },
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-introduction-custody" },
+    { name = "arkhai-kit-introduction-custody-contracts" },
     { name = "arkhai-kit-schema-migrations" },
     { name = "arkhai-kit-settlement-runtime" },
     { name = "pydantic" },
@@ -393,10 +394,19 @@ source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
     { name = "arkhai-keyset-aead" },
+    { name = "arkhai-kit-introduction-custody-contracts" },
     { name = "sqlalchemy" },
 ]
 wheels = [
     { path = "arkhai_kit_introduction_custody-0.1.0-py3-none-any.whl" },
+]
+
+[[package]]
+name = "arkhai-kit-introduction-custody-contracts"
+version = "0.1.0"
+source = { registry = "../../../.dist" }
+wheels = [
+    { path = "arkhai_kit_introduction_custody_contracts-0.1.0-py3-none-any.whl" },
 ]
 
 [[package]]

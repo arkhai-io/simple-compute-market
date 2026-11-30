@@ -19,8 +19,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from market_introduction_custody import DISCLOSURE_BASIS, DISCLOSURE_SCOPE, RetentionPolicy
+from market_introduction_custody import RetentionPolicy
 from market_introduction_custody import retention_disclosure as custody_retention_disclosure
+from market_introduction_custody_contracts import DISCLOSURE_BASIS, DISCLOSURE_SCOPE
 
 from .settlement_config import ContactSettlementConfig
 

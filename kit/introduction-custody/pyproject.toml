@@ -7,6 +7,7 @@ license = "MIT"
 dependencies = [
   "arkhai-injected-time>=0.1.0",
   "arkhai-keyset-aead>=0.1.0",
+  "arkhai-kit-introduction-custody-contracts>=0.1.0",
   "sqlalchemy>=2.0",
 ]
 
@@ -36,7 +37,7 @@ dev = [
 # beyond the standard library, because its lightness is part of its contract.
 # make check-architecture holds it; see docs/guidance/repository/package-layers.md, "Kind".
 [tool.arkhai.architecture]
-allowed-dependencies = ["arkhai-injected-time", "arkhai-keyset-aead", "sqlalchemy"]
+allowed-dependencies = ["arkhai-injected-time", "arkhai-keyset-aead", "arkhai-kit-introduction-custody-contracts", "sqlalchemy"]
 
 # The time and keyed-encryption components' import names differ from their
 # distributions'.

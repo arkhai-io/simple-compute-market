@@ -23,7 +23,10 @@ from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
 from market_identity import Identity
-from market_introduction_custody import validate_contact_payload
+from market_introduction_custody_contracts import (
+    INTRODUCTION_PAYLOADS_DELETED,
+    validate_contact_payload,
+)
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .seller_client import (
@@ -111,10 +114,6 @@ class IntroductionRecord(BaseModel):
     introduction_package: dict[str, Any] = Field(default_factory=dict)
     payloads_deleted_at: str | None = None
 
-
-#: The stable code of the outcome every introduction surface answers once the
-#: payloads have been deleted.
-INTRODUCTION_PAYLOADS_DELETED = "introduction_payloads_deleted"
 
 #: The stable code of a start refused because the agreement's origin resolves
 #: no seller contact under the running configuration.

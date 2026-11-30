@@ -16,7 +16,7 @@ from market_core.schemas import (
     settlement_option_rates,
     settlement_option_schema,
 )
-from market_introduction_custody import INDEFINITE_RETENTION, validate_contact_payload
+from market_introduction_custody_contracts import INDEFINITE_RETENTION, validate_contact_payload
 from market_settlement_runtime import (
     AcceptedObligationArtifacts,
     ComparisonOperator,

@@ -17,22 +17,16 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import injected_time
+from market_introduction_custody_contracts import (
+    DISCLOSURE_BASIS,
+    DISCLOSURE_SCOPE,
+    INDEFINITE_RETENTION,
+)
 from sqlalchemy import Connection, Engine, func, select
 
 from .schema import introductions
 from .store import format_timestamp, parse_timestamp, redact
 from .workers import LifecycleWorker
-
-#: The window's literal for "never delete". A sentinel rather than a null,
-#: since TOML, which hosts are configured in, has no null.
-INDEFINITE_RETENTION = "indefinite"
-
-#: The disclosure states the window as current policy, which the operator may
-#: change or act ahead of at any time, rather than a commitment.
-DISCLOSURE_BASIS = "current_policy"
-#: The disclosure governs the custody record only: not copies either party's
-#: tooling or delivery sinks already hold.
-DISCLOSURE_SCOPE = "introduction_record"
 
 #: How many introductions one sweep cycle redacts at most. A backlog larger
 #: than this drains over successive cycles; the bound keeps one cycle, and the
@@ -208,9 +202,6 @@ class IntroductionRetentionSweep(LifecycleWorker):
 
 
 __all__ = [
-    "DISCLOSURE_BASIS",
-    "DISCLOSURE_SCOPE",
-    "INDEFINITE_RETENTION",
     "SWEEP_BATCH_LIMIT",
     "IntroductionRetentionSweep",
     "RetentionPolicy",
