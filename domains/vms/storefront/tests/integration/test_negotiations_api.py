@@ -25,7 +25,7 @@ from market_resource_pools_contracts.backing import BACKED
 from market_identity import Ed25519Signer, TrustedIdentitySet
 
 import market_storefront.container as _container
-import market_storefront.middleware.admin_identity as _admin_identity
+import market_storefront.admission as _admission
 from market_storefront.controllers.negotiations_controller import router as negotiations_router
 from core_storefront.aggregation import fill_first
 from core_storefront.domain_registry import (
@@ -272,15 +272,15 @@ async def api(db, monkeypatch) -> AsyncIterator[tuple[FastAPI, SQLiteClient]]:
     _container.resolved_negotiation_service = _make_negotiation_service(db, runtime)
     _container.resolved_marketplace_signer = _SELLER_SIGNER
     monkeypatch.setattr(
-        _admin_identity,
-        "get_administrator_configs",
+        _admission,
+        "administrator_configs",
         lambda: {"operator": _ADMIN_TRUST},
     )
-    _admin_identity.initialize_administrator_identities(db.db_path)
+    _admission.initialize_administrator_identities(db.db_path)
 
     app = FastAPI()
-    app.middleware("http")(_admin_identity.administrator_identity_middleware)
     app.include_router(negotiations_router)
+    app = _admission.install_admission(app)
     yield app, db
 
     _nt_module._thread_store = None
@@ -319,7 +319,37 @@ async def unsigned_client(api) -> AsyncIterator[httpx.AsyncClient]:
 # GET /api/v1/listings/{order_id}/negotiations
 # ---------------------------------------------------------------------------
 
+class _AlteringIntermediary(httpx.AsyncBaseTransport):
+    """An intermediary between the typed client and the storefront that changes
+    one query value of every request after the client signed it."""
+
+    def __init__(self, app, name: str, value: str) -> None:
+        self._inner = httpx.ASGITransport(app=app)
+        self._name, self._value = name, value
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        request.url = request.url.copy_set_param(self._name, self._value)
+        return await self._inner.handle_async_request(request)
+
+
 class TestListNegotiations:
+    async def test_a_buyer_filter_an_intermediary_changed_is_refused(self, api):
+        """Every query is covered by the signature: a buyer filter changed after
+        signing is refused as an invalid proof, signed, and nothing is read."""
+        app, db = api
+        await _seed_order(db, "ord-filtered")
+        async with StorefrontClient(
+            "http://test",
+            signer=_ADMIN_SIGNER,
+            caller_role="admin",
+            expected_publishers=_SELLER_TRUST,
+            transport=_AlteringIntermediary(app, "buyer_identifier", "someone-else"),
+        ) as altered:
+            with pytest.raises(StorefrontClientError) as refused:
+                await altered.list_negotiations("ord-filtered", buyer_principal=_BUYER_SIGNER.identity)
+
+        assert refused.value.status_code == 401
+
     async def test_404_unknown_order(self, client):
         c, _ = client
         with pytest.raises(StorefrontClientError) as exc_info:
@@ -465,7 +495,9 @@ class TestForceAccept:
             "/api/v1/listings/ord-fa/negotiations/neg-fa/force-accept",
             json={"amount": 8500},
         )
-        assert response.status_code == 401
+        # An unsigned request states no request identity, so the core refuses
+        # it as an unsupported protocol, unsigned.
+        assert response.status_code == 400
 
     async def test_force_accept_missing_price_raises(self, client):
         c, db = client
@@ -507,7 +539,9 @@ class TestAdvanceNegotiation:
             "/api/v1/listings/ord-adv/negotiations/neg-adv/advance",
             json={"action": "exit"},
         )
-        assert response.status_code == 401
+        # An unsigned request states no request identity, so the core refuses
+        # it as an unsupported protocol, unsigned.
+        assert response.status_code == 400
 
     async def test_invalid_action_raises(self, client):
         c, db = client

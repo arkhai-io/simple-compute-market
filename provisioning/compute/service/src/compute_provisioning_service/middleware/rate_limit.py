@@ -1,7 +1,8 @@
 """
 Per-agent rate limiting middleware.
 
-Uses a sliding window counter per agent_id. Disabled by default.
+Uses a sliding window counter per caller principal, the one whose signed
+request the admission core admitted. Disabled by default.
 Enable via PROVISIONING_ENABLE_RATE_LIMITING=true and configure
 PROVISIONING_RATE_LIMIT_REQUESTS_PER_MINUTE.
 """
@@ -12,6 +13,9 @@ from collections import defaultdict
 from collections.abc import MutableMapping
 
 from fastapi import HTTPException, Request, status
+from market_authenticated_requests import Admitted
+from market_authenticated_requests.application import ADMITTED_KEY
+from market_identity import principal_text
 from starlette.middleware.base import BaseHTTPMiddleware
 
 
@@ -43,7 +47,7 @@ class SlidingWindowCounter:
 
 
 class AgentRateLimitMiddleware(BaseHTTPMiddleware):
-    """Rate limits POST requests per agent_id using a sliding window."""
+    """Rate limits POST requests per admitted caller principal using a sliding window."""
 
     def __init__(self, app, enabled: bool = False, max_requests: int = 30):
         super().__init__(app)
@@ -54,9 +58,10 @@ class AgentRateLimitMiddleware(BaseHTTPMiddleware):
         if not self.enabled or request.method != "POST":
             return await call_next(request)
 
-        agent_id = getattr(request.state, "agent_id", None)
-        if not agent_id:
+        admitted = request.scope.get("state", {}).get(ADMITTED_KEY)
+        if not isinstance(admitted, Admitted):
             return await call_next(request)
+        agent_id = principal_text(admitted.request.principal)
 
         if not self.limiter.is_allowed(agent_id):
             remaining = self.limiter.remaining(agent_id)

@@ -21,7 +21,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from core_storefront.admission import AUTHENTICATED_REQUESTS_SECTION
 from market_arkhai_payments import ARKHAI_PAYMENTS_CONFIG_KEY
+from market_authenticated_requests import AuthenticatedRequestsSettings
 from market_config.values_schema import (
     accepting_null,
     any_case,
@@ -98,6 +100,7 @@ def storefront_config_definition(role: str = ROLE) -> dict[str, Any]:
     """
     sinks, _warnings = discover_sink_settings_models()
     sections: dict[str, Any] = {
+        AUTHENTICATED_REQUESTS_SECTION: model_fragment(AuthenticatedRequestsSettings, role=role),
         "delivery": sink_typed_section(
             sinks, sink_key=SINK_KEY, section_fields=_DELIVERY_SETTINGS, role=role
         ),

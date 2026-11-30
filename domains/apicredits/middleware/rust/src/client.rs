@@ -7,7 +7,10 @@
 //! so the conformance harness can drive the real [`TokensClient`]
 //! against an in-process server (mirroring Python's `httpx.MockTransport`).
 
+use std::collections::hash_map::RandomState;
 use std::future::Future;
+use std::hash::{BuildHasher, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -141,10 +144,13 @@ impl TokensApi for TokensClient {
         amount: i64,
         idempotency_key: Option<&str>,
     ) -> ConsumeResult {
-        let mut body = json!({ "amount": amount });
-        if let Some(idem) = idempotency_key {
-            body["idempotency_key"] = json!(idem);
-        }
+        // The service requires an idempotency key on every consumption, by
+        // which it recognises a repeat; one is minted where the caller gives
+        // none.
+        let idem = idempotency_key
+            .map(str::to_owned)
+            .unwrap_or_else(fresh_idempotency_key);
+        let body = json!({ "amount": amount, "idempotency_key": idem });
         let (status, data) = self
             .post(&format!("/api/v1/keys/{key_id}/consume"), body)
             .await
@@ -238,4 +244,18 @@ impl TokensApi for TokensClient {
                 .collect(),
         }
     }
+}
+
+/// A fresh idempotency key, unique per call: a per-process random seed, the
+/// time of the call and a counter.
+fn fresh_idempotency_key() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let mut hasher = RandomState::new().build_hasher();
+    hasher.write_u128(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or_default(),
+    );
+    format!("{:016x}{:x}", hasher.finish(), COUNTER.fetch_add(1, Ordering::Relaxed))
 }

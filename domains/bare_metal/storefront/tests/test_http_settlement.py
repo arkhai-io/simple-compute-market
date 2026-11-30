@@ -6,7 +6,6 @@ import json
 import logging
 import sqlite3
 import time
-import uuid
 import copy
 
 from market_core.schemas import RateValue, SettlementOption, derive_settlement_option_id
@@ -34,14 +33,7 @@ from compute_provisioning_contracts import (
 from arkhai_bare_metal_storefront.settlement_stages import SettlementRequestError, legacy_alkahest_option
 from datetime import datetime, timezone
 from market_settlement_runtime import derive_obligation_ref
-from market_identity import (
-    EMPTY_BODY,
-    Eip191Signer,
-    RequestEnvelope,
-    TrustedIdentitySet,
-    canonical_body_hash,
-    sign_request,
-)
+from market_identity import Eip191Signer, TrustedIdentitySet
 
 from arkhai_bare_metal import BareMetalMessage, BareMetalTerms
 from arkhai_bare_metal_storefront.domain_runtime import get_market_domain_contract
@@ -61,6 +53,7 @@ from market_alkahest.alkahest import get_recipient_arbiter
 from market_alkahest.dev_chain import anvil_address_book_path
 from seeded_threads import seed_thread
 from settlement_compositions import ChainClient, EscrowOnChain, alkahest_composition
+from signed_requests import signed_request
 from site_trust import seeded_sites
 from source_sites import SourceSites, loaded_source_projections
 
@@ -113,38 +106,6 @@ def _settle_body(negotiation_id: str) -> dict:
         "negotiation_id": negotiation_id,
         "buyer_principal": BUYER_SIGNER.identity.model_dump(mode="json"),
         "buyer_evm_address": BUYER,
-    }
-
-
-def _headers(
-    operation: str,
-    resource_id: str,
-    body: dict | None = None,
-    *,
-    method: str = "POST",
-) -> dict[str, str]:
-    timestamp = int(time.time())
-    signed = sign_request(
-        signer=BUYER_SIGNER,
-        envelope=RequestEnvelope(
-            role="buyer",
-            principal=BUYER_SIGNER.identity,
-            method=method,
-            operation=operation,
-            resource=resource_id,
-            request_id=f"test-{uuid.uuid4().hex}",
-            timestamp=timestamp,
-            body_hash=canonical_body_hash(EMPTY_BODY if body is None else body),
-        ),
-    )
-    return {
-        "X-Market-Signature-Version": signed.protocol,
-        "X-Market-Identity-Scheme": signed.principal.scheme.value,
-        "X-Market-Identity-Identifier": signed.principal.identifier,
-        "X-Market-Role": signed.role,
-        "X-Market-Request-ID": signed.request_id,
-        "X-Market-Timestamp": str(signed.timestamp),
-        "X-Market-Signature": signed.proof.value,
     }
 
 
@@ -469,11 +430,11 @@ async def test_settlement_rejects_replacement_access_input_and_failed_verificati
             **_settle_body(negotiation_id),
             "ssh_public_key": "attacker-key",
         }
-        replacement = client.post(
-            f"/api/v1/settle/{ESCROW_UID}",
-            json=replacement_body,
-            headers=_headers("settle_escrow", ESCROW_UID, replacement_body),
+        headers, content, _, _ = signed_request(
+            BUYER_SIGNER, role="buyer", method="POST", operation="settle_escrow",
+            resource=ESCROW_UID, body=replacement_body, audience=SELLER_SIGNER,
         )
+        replacement = client.post(f"/api/v1/settle/{ESCROW_UID}", content=content, headers=headers)
     async with app.router.lifespan_context(app):
         async with _buyer(app) as buyer:
             with pytest.raises(StorefrontClientError) as failed:
@@ -534,10 +495,11 @@ async def test_status_fails_closed_without_canonical_verified_adoption(
     assert inserted
 
     with TestClient(_app(runtime)) as client:
-        response = client.get(
-            f"/api/v1/settle/{ESCROW_UID}/status",
-            headers=_headers("settle_status", ESCROW_UID, method="GET"),
+        headers, _, _, _ = signed_request(
+            BUYER_SIGNER, role="buyer", method="GET", operation="settle_status",
+            resource=ESCROW_UID, audience=SELLER_SIGNER,
         )
+        response = client.get(f"/api/v1/settle/{ESCROW_UID}/status", headers=headers)
 
     assert response.status_code == 404
     assert response.json()["detail"] == "settlement not found"

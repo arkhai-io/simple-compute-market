@@ -237,7 +237,11 @@ storefront to another URL, and its request identity is derived from the
 reservation and its release instant. It retries with backoff and no limit. A
 storefront refusing one callback outright — 400, 404 or 409, for a reservation
 it does not hold — has that callback abandoned to the finally sink at once, and
-the next follows, so one refusal holds back nothing. The destination is
+the next follows, so one refusal holds back nothing. A signed 409 whose body
+code is `request_in_progress` refuses nothing: it answers an exact retry while
+the storefront's first attempt at the callback still holds its lease, so the
+callback stays pending and is retried, and never reaches the finally sink. The
+destination is
 registered whether or not a storefront URL is configured: while none is, its
 delivery fails and stays pending, and a callback recorded or migrated meanwhile
 is delivered once one is.
@@ -323,66 +327,70 @@ private credential can choose the identity against which it is checked.
 
 ### Canonical requests, durable replay, and signed responses
 
-`arkhai.market-request-signature.v2` binds the caller role and complete
-principal, HTTP method, semantic operation and resource, request identity,
-timestamp, and canonical body hash. Route metadata supplies the operation and
-resource independently of proxy path spelling. This makes body mutation,
-cross-role replay, principal substitution, and retry with changed content fail
-before a handler or infrastructure effect runs.
+The service admits every signed request through the market's admission core
+(`kit/authenticated-requests`) in its middleware form, over the one route table
+it assembles from every owner's contracts. The shared
+`arkhai.market-request-signature.v3` profile binds the caller role and complete
+principal, HTTP method, query, semantic operation and resource where the
+operation has one, audience, request identity, origin, signing time, and the
+body bytes' digest. Route metadata supplies the operation and resource
+independently of proxy path spelling, and the core checks them against those
+the request states. This makes body mutation, cross-role replay, principal
+substitution, a request meant for another authority, and retry with changed
+content fail before a handler or infrastructure effect runs.
 
-The authority durably reserves `(principal, request_id)` with the canonical
-request digest before dispatch. A completed exact retry recovers the recorded
-status and body and returns them under a fresh signed response. A concurrent
-exact retry is rejected while the dispatch lease is active; after expiry, one
-caller can atomically claim the unfinished reservation and resume it. Reuse
-with any different signed content remains a replay conflict. Durable outcome
-classification is therefore the recovery authority rather than process memory.
+The authority durably reserves `(principal, request_id)` with the request's
+hash before dispatch, in the core's replay table on its own database. Each
+route declares how an exact retry is resolved. A `RECORDED` route is dispatched
+once, and its exact retry within the retention recovers the recorded status and
+body under a fresh signed response; relay token rotation and grant-key staging
+are among them, each replacing the relay's value with the request's. A `RERUN`
+route runs its exact retry again, its own state recognising the request as
+applied, and after its dispatch lease expires one caller can claim the
+unfinished reservation and resume it. A concurrent exact retry is refused as
+`request_in_progress` while the dispatch lease is held. Reuse with any
+different signed content remains a replay conflict. Every row expires and the
+core's periodic sweep deletes it, so durable outcome classification, not
+process memory, is the recovery authority, and the table stays bounded.
 
-Mutation responses use the distinct shared response domain to bind the status,
-originating request identity, provisioning authority principal, timestamp, and
-canonical response body. Clients verify every field against the expected
-authority before accepting an acknowledgement. This distinguishes an
-authenticated authority outcome from an unsigned status code or a correctly
-signed response produced by the wrong service.
+Responses use the distinct shared version 3 response profile to bind the
+status, originating request, provisioning authority principal, signing time,
+and response body. Clients verify every field against the expected authority
+before accepting an acknowledgement. This distinguishes an authenticated
+authority outcome from an unsigned status code or a correctly signed response
+produced by the wrong service.
 
 A route that fails after the caller was authenticated still answers signed: a
 500 with a fixed, non-revealing detail, the error itself going to the service's
 log. An unsigned 500 would reach the caller's typed client as missing response
-authentication rather than as the authority's failure. The provisioning
-service's middleware records that answer as the request's outcome, as it
-records any, so an exact retry replays the same signed 500 instead of finding
-the reservation in progress until its dispatch lease expires. `kit/site`'s
-middleware, which the API-credits service composes, keeps reservations but no
-outcomes, so it answers the signed 500 and records nothing; an exact retry is
-handled as its route's retry contract says. Neither middleware catches a failure
-after a route has started its response: the body stream ends and the error is
-re-raised only once the status is sent, so the middleware would sign, and the
-provisioning service record, a truncated body under the original status. No
-route streams its response, so the limit is latent; a streaming route needs the
-middleware to detect that failure or to refuse streamed responses.
+authentication rather than as the authority's failure. On a `RECORDED` route
+the core records that answer as the request's outcome, so an exact retry
+receives the same signed 500 rather than meeting the reservation in progress; on
+a `RERUN` route it records nothing and an exact retry runs the route again. The
+API-credits service, composing `kit/site`'s routes, admits through the same
+core and answers alike. The core holds a handler's whole response until it is
+recorded and signed, so nothing reaches the caller before the answer is signed.
 
-A request that resolves to no route contract is answered before authentication,
-by what failed to match, and unsigned: 404 for a path no contract names, 405
-with `Allow` for a path named only under other methods, 400 for a route whose
-body resource cannot be bound. Route resolution reports the case through a
-typed error (`ProvisioningRouteNotFound`, `ProvisioningRouteMethodNotAllowed`,
-`ProvisioningRouteResourceUnbound` in `compute_provisioning_contracts.routes`;
-`SiteRouteNotFound`, `SiteRouteMethodNotAllowed`, `SiteRouteResourceUnbound`
-in `market_site.auth` for `kit/site`'s middleware). Such an answer cannot be
-signed meaningfully: a response proof binds the method, operation, resource,
-request identity, status, and body, and a client verifies it against its own
-operation and resource, while the server knows no operation for an unknown path
-or a wrong method and no resource for an unbindable body, and a request carries
-a signature over its operation rather than the operation itself. Signing "not
-served" over the caller's claimed operation needs a request envelope that states
-its operation, which the current version does not; until then the answers stay
-unsigned. The family client and the site client refuse an unsigned answer as
+Every answer that names a request is signed, refusals included. A request that
+resolves to no route contract is refused signed over the request identity it
+states, verified first where it carries a signature: 404 for a path no contract
+names and 405 with `Allow` for a path named only under other methods, each with
+body code `operation_not_served`, and 400 for a route whose body resource
+cannot be bound. Route resolution reports the case through a typed error
+(`ProvisioningRouteNotFound`, `ProvisioningRouteMethodNotAllowed`,
+`ProvisioningRouteResourceUnbound` in `compute_provisioning_contracts.routes`),
+which the service's table hands the core as its own. Every version 3 request
+states its operation, so such a refusal binds the operation the caller meant.
+A request stating its identity under a signature protocol the service does not
+accept is refused signed as `unsupported_protocol`, over the fields it states.
+Only a request stating no request identity, a version 2 request among them, is
+answered unsigned, since none may be invented to sign it. The family client and the site client refuse an unsigned answer as
 they refuse any unverifiable one, but report it distinctly
 (`ComputeProvisioningUnauthenticatedResponseError`,
 `SiteCapacityUnauthenticatedResponseError`), by its status alone: an unsigned
 answer is also what anything between client and authority may give, so nothing
 it says is repeated. The family client resolves its own table before sending,
-so it meets these answers only when its table and the service's differ.
+so it meets a not-served refusal only when its table and the service's differ.
 
 The route table can answer by cause, and can refuse ambiguity, because a route
 contract's pattern is restricted: literal segments, `[^/]+` named captures,
@@ -399,7 +407,7 @@ exactly the overlapping requests. The grammar is hand-written only while it
 stays this small: a route needing more, such as a tail capture or a typed
 segment, is a reason to adopt an established path-template grammar and its
 matcher, and rebuild the overlap comparison on it, not to widen this one.
-`kit/site`'s middleware has no ambiguous case: it resolves first-match over the
+`kit/site`'s route table has no ambiguous case: it resolves first-match over the
 one ordered table its composition root gives it, which the API-credits service
 extends with its own routes, and it takes no contributions.
 
@@ -430,10 +438,13 @@ authority inputs are independent, and optional chain-wallet credentials do not
 implicitly supply any of them.
 
 The shared identity package owns principal normalization, signer and verifier
-contracts, canonical request and response models, proof-scheme dispatch, replay
-classification, and rotation proof validation. Compute provisioning packages
-own only their route semantics, durable replay and principal-authority adapters,
-and service/client composition. Keeping that dependency direction prevents a
+contracts, the version 3 request and response profiles, proof-scheme dispatch,
+the exact-retry declaration vocabulary, and rotation proof validation. The
+admission core, `kit/authenticated-requests`, over the standalone
+`request-replay` component, owns admission, durable replay and every signed
+answer. Compute provisioning packages own only their route semantics and
+exact-retry declarations, principal-authority adapters, and service/client
+composition. Keeping that dependency direction prevents a
 second signature protocol and keeps raw private keys and signature encodings
 out of generic provisioning orchestration.
 

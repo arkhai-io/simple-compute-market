@@ -390,8 +390,10 @@ class SiteCapacity:
     def get_reservation(self, capacity_reservation_id: str) -> dict:
         return asyncio.run(self._client().get_reservation(capacity_reservation_id)) or {}
 
-    def reserve(self, *, claim: dict, deal_ref: dict) -> dict | None:
-        return asyncio.run(self._client().reserve(claim=claim, deal_ref=deal_ref))
+    def reserve(self, *, placement_key: str, claim: dict, deal_ref: dict) -> dict | None:
+        return asyncio.run(
+            self._client().reserve(placement_key=placement_key, claim=claim, deal_ref=deal_ref)
+        )
 
     def release(self, capacity_reservation_id: str) -> dict | None:
         """Release one reservation at the site, as its own lifecycle would."""

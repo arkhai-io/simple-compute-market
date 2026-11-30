@@ -609,15 +609,72 @@ def test_stored_vm_credentials_are_cleared(tmp_path) -> None:
         ]
         # Only a listing another offering mode binds keeps its rows.
         assert connection.execute("SELECT id FROM credentials").fetchall() == [("cred-bm",)]
-        recorded = {
-            request_id: (status, json.loads(body))
-            for request_id, status, body in connection.execute(
-                "SELECT request_id, response_status, response_body FROM auth_replay_reservations"
-            )
-        }
-        assert recorded == {
-            "req-1": (200, {"status": "ready"}),
-            "req-2": (200, {"action": "accept"}),
-        }
+        # The version 2 replay table, whose bodies held them too, is gone.
+        assert "auth_replay_reservations" not in schema_snapshot(connection)["tables"]
     finally:
         connection.close()
+
+
+def test_a_database_from_marketplace_0_4_0_loses_its_replay_table_and_is_compacted(
+    tmp_path,
+) -> None:
+    """deployment-state, "A storefront upgrades from marketplace 0.4.0": the
+    version 2 replay table is dropped with its rows, the admission core's table
+    added, and the file compacted."""
+    path = create_floor_database(tmp_path / "floor.db")
+    connection = sqlite3.connect(path)
+    with connection:
+        connection.executemany(
+            "INSERT INTO auth_replay_reservations (principal_scheme, principal_identifier, "
+            "request_id, request_hash, response_status, response_body, created_at) "
+            "VALUES ('eip191', 'buyer', ?, 'hash', 200, ?, 't')",
+            [(f"req-{n}", json.dumps({"page": "x" * 2_000})) for n in range(2_000)],
+        )
+    connection.close()
+    before = path.stat().st_size
+
+    report = migrate_storefront_database(path)
+
+    assert report.compacted is True
+    assert path.stat().st_size < before / 4
+    tables = _snapshot(path)["tables"]
+    assert "auth_replay_reservations" not in tables
+    assert "authenticated_request_replay" in tables
+    assert check_sqlite_file(CHAIN, path).state is CheckState.COMPATIBLE
+
+
+def test_a_database_with_lifecycle_transport_rows_loses_them_alone_and_is_compacted(tmp_path) -> None:
+    """deployment-state, "A storefront upgrades with lifecycle transport rows":
+    the lifecycle routes' replay rows are deleted, every other operation row and
+    evidence item is kept, and the file is compacted."""
+    path = create_floor_database(tmp_path / "floor.db")
+    connection = sqlite3.connect(path)
+    with connection:
+        create_servicing_schema(connection)
+        connection.executemany(
+            "INSERT INTO servicing_operations VALUES ('_lifecycle_transport', ?, ?)",
+            [(f"{n:064x}", f"{n:064x}") for n in range(20_000)],
+        )
+        connection.execute("INSERT INTO servicing_operations VALUES ('deal-1', 'notice-1', 'digest')")
+        connection.execute(
+            "INSERT INTO servicing_evidence_items (negotiation_id, evidence_id, item) "
+            "VALUES ('deal-1', 'lifecycle-request:a', '{}')"
+        )
+    connection.close()
+    before = path.stat().st_size
+
+    report = migrate_storefront_database(path)
+
+    assert report.compacted is True
+    assert path.stat().st_size < before / 2
+    connection = sqlite3.connect(path)
+    try:
+        assert connection.execute("SELECT * FROM servicing_operations").fetchall() == [
+            ("deal-1", "notice-1", "digest")
+        ]
+        assert connection.execute(
+            "SELECT negotiation_id, evidence_id FROM servicing_evidence_items"
+        ).fetchall() == [("deal-1", "lifecycle-request:a")]
+    finally:
+        connection.close()
+    assert check_sqlite_file(CHAIN, path).state is CheckState.COMPATIBLE

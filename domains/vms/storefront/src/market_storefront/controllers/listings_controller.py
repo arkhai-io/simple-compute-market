@@ -9,20 +9,25 @@ Public read (no auth):
   GET  /api/v1/listings
   GET  /api/v1/listings/{listing_id}
 
-Admin pause/resume (X-Admin-Key):
+Administrator pause/resume (administrator-signed):
   POST /api/v1/listings/{listing_id}/pause
   POST /api/v1/listings/{listing_id}/resume
 
-Seller lifecycle (EIP-191 seller-signed):
+Seller lifecycle (signed by the storefront's own seller principal):
   POST /api/v1/listings/create
   POST /api/v1/listings/{listing_id}/close
   POST /api/v1/listings/{listing_id}/refund
   POST /api/v1/listings/{listing_id}/claim
-  POST /api/v1/listings/{listing_id}/reclaim
   POST /api/v1/listings/{listing_id}/arbitrate
 
-Admin evaluation (X-Admin-Key, no side effects):
+Buyer reclaim (signed by the listing's durable buyer):
+  POST /api/v1/listings/{listing_id}/reclaim
+
+Administrator evaluation (administrator-signed, no side effects):
   POST /api/v1/admin/listings/{listing_id}/evaluate-negotiate
+
+Every signed route admits through the storefront's admission core; each write
+is recorded, so an exact retry is answered with its recorded outcome.
 """
 
 from __future__ import annotations
@@ -35,13 +40,21 @@ from market_storefront.services.listing_service import (
 )
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi_utils.cbv import cbv
+from market_authenticated_requests import Admitted
+from market_identity import ExactRetry, Identity
 from market_storefront_kit import NegotiationControlRouteService
 from pydantic import ValidationError
 
 import market_storefront.container as _container
-from market_storefront.middleware.admin_auth import require_admin_key
+from market_storefront.admission import (
+    ADMIN_ROLE,
+    BUYER_ROLE,
+    SELLER_ROLE,
+    admission,
+    path_resource,
+)
 from core_storefront.models.listing_models import (
     ArbitrateRequest,
     ArbitrateResponse,
@@ -65,6 +78,34 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1", tags=["listings"])
 admin_router = APIRouter(prefix="/api/v1/admin/listings", tags=["admin-listings"])
+
+_LISTING = path_resource("listing_id")
+
+
+def _seller_write(operation: str):  # type: ignore[no-untyped-def]
+    return admission(operation, roles=(SELLER_ROLE,), exact_retry=ExactRetry.RECORDED, resource=_LISTING)
+
+
+def _admin_write(operation: str):  # type: ignore[no-untyped-def]
+    return admission(operation, roles=(ADMIN_ROLE,), exact_retry=ExactRetry.RECORDED, resource=_LISTING)
+
+
+async def _durable_buyer(db, *, listing_id: str, escrow_uid: str | None = None) -> Identity:  # type: ignore[no-untyped-def]
+    """The buyer that durably owns the listing's escrow, by its negotiation."""
+    escrow = (
+        await db.load_escrow(escrow_uid=escrow_uid)
+        if escrow_uid
+        else await db.load_primary_escrow_for_listing(listing_id=listing_id)
+    )
+    if not escrow:
+        raise HTTPException(status_code=409, detail="Listing has no durable buyer ownership record")
+    thread = await db.load_negotiation_thread_row(negotiation_id=str(escrow["negotiation_id"]))
+    if not thread or str(thread.get("our_listing_id") or "") != listing_id:
+        raise HTTPException(status_code=403, detail="Escrow does not belong to this listing")
+    try:
+        return Identity.model_validate(thread["buyer_principal"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail="Durable buyer principal is malformed") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -131,9 +172,10 @@ class ListingsController:
         "/listings/{listing_id}/pause",
         response_model=PauseListingResponse,
         summary="Pause a listing (admin)",
-        dependencies=[Depends(require_admin_key)],
     )
-    async def pause_listing(self, listing_id: str) -> PauseListingResponse:
+    async def pause_listing(
+        self, listing_id: str, _admitted: Admitted = _admin_write("admin_pause_listing")
+    ) -> PauseListingResponse:
         row = await self._db.load_listing(listing_id=listing_id)
         if not row:
             raise HTTPException(
@@ -150,9 +192,10 @@ class ListingsController:
         "/listings/{listing_id}/resume",
         response_model=PauseListingResponse,
         summary="Resume a listing and publish to registry (admin)",
-        dependencies=[Depends(require_admin_key)],
     )
-    async def resume_listing(self, listing_id: str) -> PauseListingResponse:
+    async def resume_listing(
+        self, listing_id: str, _admitted: Admitted = _admin_write("admin_resume_listing")
+    ) -> PauseListingResponse:
         row = await self._db.load_listing(listing_id=listing_id)
         if not row:
             raise HTTPException(
@@ -221,7 +264,13 @@ class ListingsController:
         response_model=CreateListingResponse,
         summary="Create a new listing (seller auth)",
     )
-    async def create_listing(self, body: VmCreateListingRequest) -> CreateListingResponse:
+    async def create_listing(
+        self,
+        body: VmCreateListingRequest,
+        _admitted: Admitted = admission(
+            "create_listing", roles=(SELLER_ROLE,), exact_retry=ExactRetry.RECORDED
+        ),
+    ) -> CreateListingResponse:
         try:
             result = await self._listing_svc.create_listing(body)
         except ValueError as exc:
@@ -241,7 +290,9 @@ class ListingsController:
         response_model=CloseListingResponse,
         summary="Close a listing (seller auth)",
     )
-    async def close_listing(self, listing_id: str) -> CloseListingResponse:
+    async def close_listing(
+        self, listing_id: str, _admitted: Admitted = _seller_write("close_listing")
+    ) -> CloseListingResponse:
         try:
             result = await self._listing_svc.close_listing(listing_id)
         except ValueError as exc:
@@ -267,7 +318,16 @@ class ListingsController:
         response_model=RefundResponse,
         summary="Direct token refund to buyer (seller auth)",
     )
-    async def refund(self, listing_id: str, body: RefundRequest) -> RefundResponse:
+    async def refund(
+        self,
+        listing_id: str,
+        body: RefundRequest,
+        _admitted: Admitted = _seller_write("refund_listing"),
+    ) -> RefundResponse:
+        if body.buyer_principal != await _durable_buyer(self._db, listing_id=listing_id):
+            raise HTTPException(
+                status_code=403, detail="Refund buyer principal does not match durable ownership"
+            )
         status_code, result = await self._listing_svc.refund(
             listing_id=listing_id, payload=body
         )
@@ -282,7 +342,16 @@ class ListingsController:
         response_model=ClaimResponse,
         summary="Seller claims on-chain escrow (seller auth)",
     )
-    async def claim(self, listing_id: str, body: ClaimRequest) -> ClaimResponse:
+    async def claim(
+        self,
+        listing_id: str,
+        body: ClaimRequest,
+        _admitted: Admitted = _seller_write("claim_listing"),
+    ) -> ClaimResponse:
+        if body.claimant_principal != _container.resolved_marketplace_signer.identity:
+            raise HTTPException(
+                status_code=403, detail="Claimant principal is not the storefront principal"
+            )
         status_code, result = await self._listing_svc.claim(
             listing_id=listing_id, payload=body
         )
@@ -297,7 +366,21 @@ class ListingsController:
         response_model=ReclaimResponse,
         summary="Buyer reclaims expired escrow (buyer auth)",
     )
-    async def reclaim(self, listing_id: str, body: ReclaimRequest) -> ReclaimResponse:
+    async def reclaim(
+        self,
+        listing_id: str,
+        body: ReclaimRequest,
+        admitted: Admitted = admission(
+            "reclaim_listing", roles=(BUYER_ROLE,), exact_retry=ExactRetry.RECORDED, resource=_LISTING
+        ),
+    ) -> ReclaimResponse:
+        durable = await _durable_buyer(
+            self._db, listing_id=listing_id, escrow_uid=body.escrow_uid or None
+        )
+        if body.payer_principal != durable or admitted.request.principal != durable:
+            raise HTTPException(
+                status_code=403, detail="Reclaim payer principal does not match durable ownership"
+            )
         status_code, result = await self._listing_svc.reclaim(
             listing_id=listing_id, payload=body
         )
@@ -313,7 +396,10 @@ class ListingsController:
         summary="Oracle arbitration (seller auth)",
     )
     async def arbitrate(
-        self, listing_id: str, body: ArbitrateRequest
+        self,
+        listing_id: str,
+        body: ArbitrateRequest,
+        _admitted: Admitted = _seller_write("arbitrate_listing"),
     ) -> ArbitrateResponse:
         status_code, result = await self._listing_svc.arbitrate(
             listing_id=listing_id, payload=body
@@ -335,7 +421,6 @@ class AdminListingsController:
     def __init__(
         self,
         listing_svc=Depends(lambda: _container.resolved_listing_service),
-        _key=Depends(require_admin_key),
     ) -> None:
         self._listing_svc = listing_svc
 
@@ -345,7 +430,15 @@ class AdminListingsController:
         summary="What would the negotiation strategy decide for this buyer listing_resource? (no side effects)",
     )
     async def evaluate_negotiate(
-        self, listing_id: str, body: EvaluateNegotiateRequest
+        self,
+        listing_id: str,
+        body: EvaluateNegotiateRequest,
+        _admitted: Admitted = admission(
+            "admin_evaluate_negotiation",
+            roles=(ADMIN_ROLE,),
+            exact_retry=ExactRetry.RERUN,
+            resource=_LISTING,
+        ),
     ) -> EvaluateNegotiateResponse:
         """Preview the opening ``negotiate/new`` would receive, writing nothing.
 

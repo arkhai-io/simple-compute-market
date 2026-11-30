@@ -20,15 +20,14 @@ from core_storefront.models.settle_models import (
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi_utils.cbv import cbv
+from market_authenticated_requests import Admitted
 from market_alkahest.escrow_verification import EscrowVerificationError
 from market_identity import Identity
 from market_settlement_runtime import SettlementAdminRouteService, SettlementLookup
 from storefront_client.settlement_routes import REFUND, SETTLE, SETTLE_STATUS
 
 import apicredits_storefront.container as container
-from apicredits_storefront.middleware import buyer_auth
-from apicredits_storefront.middleware.admin_auth import authenticate_admin
-from apicredits_storefront.middleware.seller_auth import make_seller_auth_dep
+from apicredits_storefront.admission import admission
 from apicredits_storefront.settlement_composition import SELLER_STAGES
 from apicredits_storefront.settlement_models import ApiCreditsSettleRequest
 from apicredits_storefront.settlement_stages import SettlementRefusal, accepted_agreement
@@ -48,6 +47,12 @@ def _accepted_stage(thread: Any) -> tuple[Any, Any]:
     if stage is None:
         raise HTTPException(400, "unsupported accepted settlement mechanism")
     return agreement, stage
+
+
+def _require_buyer(admitted: Admitted, buyer: Identity) -> None:
+    """A settlement is its buyer's to settle and read: another signer is refused."""
+    if admitted.request.principal != buyer:
+        raise HTTPException(403, "Request principal is not the settlement's buyer")
 
 
 @cbv(router)
@@ -79,12 +84,17 @@ class SettleController:
         "/{escrow_uid}",
         response_model=SettleResponse,
         summary="Submit settlement / kick off credit issuance",
-        description="Buyer-facing. Requires marketplace request-signature version 2 headers.",
+        description=(
+            "Buyer-facing. Requires the buyer's marketplace request signature, "
+            "version 3. Its answer carries the buyer's API key, so an exact retry "
+            "re-runs and is answered from the settlement, never a recorded body."
+        ),
     )
-    async def settle_escrow(self, escrow_uid: str, body: ApiCreditsSettleRequest, request: Request) -> Any:
-        await buyer_auth._verify(
-            request, SETTLE.operation, escrow_uid, expected_principal=body.buyer_principal, body=body,
-        )
+    async def settle_escrow(
+        self, escrow_uid: str, body: ApiCreditsSettleRequest,
+        admitted: Admitted = admission(SETTLE.operation),
+    ) -> Any:
+        _require_buyer(admitted, body.buyer_principal)
         stage, context = await self._context(body.negotiation_id, escrow_uid, body)
         lock = _settlement_locks.setdefault(body.negotiation_id, asyncio.Lock())
         try:
@@ -103,9 +113,11 @@ class SettleController:
         "/{escrow_uid}/status",
         response_model=SettleStatusResponse,
         summary="Poll settlement status",
-        description="Buyer-facing. Requires marketplace request-signature version 2 headers.",
+        description="Buyer-facing. Requires the buyer's marketplace request signature, version 3.",
     )
-    async def settle_status(self, escrow_uid: str, request: Request) -> SettleStatusResponse:
+    async def settle_status(
+        self, escrow_uid: str, admitted: Admitted = admission(SETTLE_STATUS.operation),
+    ) -> SettleStatusResponse:
         # Payment settlement is keyed by negotiation ID and may have no issuance
         # progress yet; other references resolve through their progress row.
         row = await self._db.load_issuance_progress(reference=escrow_uid)
@@ -114,7 +126,7 @@ class SettleController:
         if thread is None:
             raise HTTPException(404, "settlement progress is unavailable")
         buyer = Identity.model_validate(thread["buyer_principal"])
-        await buyer_auth._verify(request, SETTLE_STATUS.operation, escrow_uid, expected_principal=buyer)
+        _require_buyer(admitted, buyer)
         body = ApiCreditsSettleRequest(negotiation_id=negotiation_id, buyer_principal=buyer)
         stage, context = await self._context(negotiation_id, escrow_uid, body)
         lock = _settlement_locks.setdefault(negotiation_id, asyncio.Lock())
@@ -145,6 +157,7 @@ class AdminSettleController:
         self,
         escrow_uid: str,
         request: Request,
+        admitted: Admitted = admission("admin_settle_wait"),
         timeout: float = Query(
             default=60.0,
             gt=0,
@@ -152,18 +165,12 @@ class AdminSettleController:
             description="Maximum seconds to wait (server-enforced, max 120)",
         ),
     ) -> SettleWaitResponse:
-        # The canonical client signs the timeout exactly as it sends it, so the
-        # wait it authorizes cannot be lengthened by rewriting the query.
-        raw_timeout = request.query_params.get("timeout")
-        if raw_timeout is None:
+        # The timeout is stated, never defaulted, and the signature covers the
+        # query, so the wait the administrator authorized cannot be lengthened.
+        if request.query_params.get("timeout") is None:
             raise HTTPException(
                 status_code=400, detail="admin settlement wait requires explicit timeout"
             )
-        await authenticate_admin(
-            request,
-            operation="admin_settle_wait",
-            resource=f"{escrow_uid}?timeout={raw_timeout}",
-        )
 
         async def by_reference(settlement_ref: str):
             return await self._db.load_settlement_evidence_by_ref(settlement_ref=settlement_ref)
@@ -196,16 +203,15 @@ class AdminSettleController:
     response_model=RefundSettlementResponse,
     summary="Refund an accepted deal through its settlement mechanism",
     description=(
-        "Seller-facing. Requires the storefront's own seller v2 signature. A "
+        "Seller-facing. Requires the storefront's own seller signature. A "
         "mechanism with seller refunds reverses the deal's still-held payment and "
         "records it refunded so issuance cannot start; credits already issued are "
         "left in place. Other mechanisms refund through their own path (409)."
     ),
-    dependencies=[
-        Depends(make_seller_auth_dep(REFUND.operation, resource_param="negotiation_id"))
-    ],
 )
-async def refund_settlement(negotiation_id: str) -> Any:
+async def refund_settlement(
+    negotiation_id: str, admitted: Admitted = admission(REFUND.operation)
+) -> Any:
     composition = container.resolved_settlement_composition
     db = container.resolved_sqlite_client
     if composition is None or db is None:

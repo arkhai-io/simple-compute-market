@@ -150,6 +150,20 @@
         "config": {
           "type": "object",
           "properties": {
+            "authenticated_requests": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "recorded_outcome_retention_seconds": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "replay_prune_interval_seconds": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
             "golden_root_ssh_password": false,
             "relay_token": false,
             "ssh_decryption_key": false,
@@ -245,6 +259,20 @@
             },
             "rootPath": {
               "type": "string"
+            },
+            "authenticatedRequests": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "recordedOutcomeRetentionSeconds": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "replayPruneIntervalSeconds": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
             }
           }
         },
@@ -795,6 +823,29 @@
     "storefrontServiceConfig": {
       "type": "object",
       "patternProperties": {
+        "^[aA][uU][tT][hH][eE][nN][tT][iI][cC][aA][tT][eE][dD]_[rR][eE][qQ][uU][eE][sS][tT][sS]$": {
+          "additionalProperties": false,
+          "type": [
+            "object",
+            "null"
+          ],
+          "patternProperties": {
+            "^[rR][eE][cC][oO][rR][dD][eE][dD]_[oO][uU][tT][cC][oO][mM][eE]_[rR][eE][tT][eE][nN][tT][iI][oO][nN]_[sS][eE][cC][oO][nN][dD][sS]$": {
+              "exclusiveMinimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "^[rR][eE][pP][lL][aA][yY]_[pP][rR][uU][nN][eE]_[iI][nN][tT][eE][rR][vV][aA][lL]_[sS][eE][cC][oO][nN][dD][sS]$": {
+              "exclusiveMinimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        },
         "^[dD][eE][lL][iI][vV][eE][rR][yY]$": {
           "type": [
             "object",

@@ -12,10 +12,10 @@ from core_storefront.app_composition import StorefrontAppConfig
 from core_storefront.domain_registry import StorefrontDomainRegistry
 from core_storefront.escrow_identity import backfill_escrow_obligation_records
 from core_storefront.stage_log import set_stage_event_db_path
+from market_authenticated_requests import AdmissionCore, AuthenticatedRequestsSettings
 from market_core import MarketDomainContract
 from market_deal_servicing import create_lifecycle_router
 import injected_time
-from market_storefront_kit import get_storefront_container
 from market_storefront_kit import (
     StorefrontComposition,
     StorefrontRouteHooks,
@@ -26,12 +26,15 @@ from market_storefront_kit import (
     install_time_source,
 )
 
-from .api import router as http_router
-from .api import time_router
-from .config import configured_time_source, load_storefront_settings
+from .admission import RuntimeSlot, bare_metal_admission_core
+from .api import UNAUTHENTICATED_PATHS, build_storefront_routers, storefront_operations
+from .config import (
+    configured_authenticated_requests,
+    configured_time_source,
+    load_storefront_settings,
+)
 from .domain_runtime import get_market_domain_contract
 from .lifecycle_steps import register_bare_metal_loops
-from .response_auth import authenticate_response
 from .runtime import (
     BareMetalStorefrontRuntime,
     build_runtime_from_configuration,
@@ -42,7 +45,7 @@ from .storefront_registry import build_bare_metal_storefront_registry
 DESCRIPTION = (
     "Seller-side storefront for the Arkhai bare-metal marketplace.\n\n"
     "Admin and buyer-facing endpoints use the shared scheme-tagged marketplace "
-    "request and response signature version 2 contracts."
+    "request and response signature version 3 profile."
 )
 
 
@@ -106,18 +109,23 @@ def build_bare_metal_storefront_app(
     registry: StorefrontDomainRegistry,
     runtime: BareMetalStorefrontRuntime | None = None,
     runtime_factory: Callable[[], BareMetalStorefrontRuntime] | None = None,
-    routers: Iterable[Any] = (),
+    routers: Callable[[AdmissionCore], Iterable[Any]] = lambda core: (),
     root_path: str = "",
+    authenticated_requests: AuthenticatedRequestsSettings | None = None,
 ) -> Any:
     """Build the shared storefront shell around one bare-metal registration.
 
     The time-setting route is mounted only when the process's installed source
-    is injected time.
+    is injected time. Every route admits its requests through one admission
+    core, which reads the runtime once the lifespan has built it;
+    ``authenticated_requests`` is its retention and sweep interval, their
+    defaults when absent. ``routers`` builds any further routers over that
+    core, each of their routes admitting through it.
     """
 
     registration = registry.resolve_mode("bare_metal")
-    time_routers = (time_router,) if StorefrontTimeRouteService().mounted else ()
     selected_domain = registration.contract
+    slot = RuntimeSlot()
 
     def build_services(domain: MarketDomainContract) -> BareMetalStorefrontRuntime:
         if domain is not selected_domain:
@@ -134,7 +142,18 @@ def build_bare_metal_storefront_app(
             raise RuntimeError(
                 "bare-metal runtime must carry the exact registered domain contract"
             )
+        slot.fill(selected_runtime)
         return selected_runtime
+
+    def lifecycle_services() -> Any:
+        return slot.runtime.lifecycle.routes()
+
+    core = bare_metal_admission_core(
+        slot,
+        operations=storefront_operations(),
+        lifecycle=lifecycle_services,
+        settings=authenticated_requests or AuthenticatedRequestsSettings(),
+    )
 
     service_hooks = StorefrontServiceHooks(
         build=build_services,
@@ -154,8 +173,13 @@ def build_bare_metal_storefront_app(
             ),
             services=service_hooks,
             routes=StorefrontRouteHooks(
-                routers=(http_router, *time_routers, create_lifecycle_router(lambda request: get_storefront_container(request).lifecycle.routes()), *tuple(routers)),
-                middleware=(authenticate_response,),
+                routers=(
+                    *build_storefront_routers(core, time_route=StorefrontTimeRouteService().mounted),
+                    create_lifecycle_router(lifecycle_services, core=core),
+                    *tuple(routers(core)),
+                ),
+                admission=core,
+                unauthenticated=UNAUTHENTICATED_PATHS,
             ),
         )
     )
@@ -171,6 +195,7 @@ BARE_METAL_STOREFRONT_REGISTRY = build_bare_metal_storefront_registry(
 install_time_source(configured_time_source())
 app = build_bare_metal_storefront_app(
     registry=BARE_METAL_STOREFRONT_REGISTRY,
+    authenticated_requests=configured_authenticated_requests(),
 )
 
 

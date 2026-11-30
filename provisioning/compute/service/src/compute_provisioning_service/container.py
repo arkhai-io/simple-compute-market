@@ -48,6 +48,7 @@ from compute_provisioning.release import (
     FulfillmentReleaseStatusPort,
     FulfillmentServiceTeardownPort,
 )
+from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
 from market_resource_pools import ResourcePoolFacts, ResourcePoolService
 from market_site.authority import LedgerSiteAuthority
 from market_site.ledger import CapacityLedgerService
@@ -65,9 +66,6 @@ from vm_provisioning_adapter.runtime import (
 from compute_provisioning_service.config import settings
 from compute_provisioning_service.db.database import create_db_engine, create_session_factory
 from compute_provisioning_service.identity import resolve_identity_context
-from compute_provisioning_service.middleware.auth import (
-    SqlAlchemyProvisioningReplayStore,
-)
 from compute_provisioning.jobs.queue import AsyncJobQueue
 from compute_provisioning import ReleaseEffects, TeardownRerunPolicy, compose_adapter_bundles
 from compute_provisioning_service.services.deal_event_sink import (
@@ -484,9 +482,12 @@ class Container(containers.DeclarativeContainer):
         settings=config,
     )
 
-    provisioning_replay_store = providers.Singleton(
-        SqlAlchemyProvisioningReplayStore,
-        session_factory=session_factory,
+    # The admission core's replay store, over the service's own database. A
+    # file-backed SQLite engine opens a connection per checkout, so a replay
+    # step's transaction never interleaves with a request's session.
+    authenticated_request_replay_store = providers.Singleton(
+        sqlalchemy_replay_store,
+        engine=db_engine,
     )
 
     # ------------------------------------------------------------------

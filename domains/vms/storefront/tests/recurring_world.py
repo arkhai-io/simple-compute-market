@@ -39,6 +39,7 @@ from market_settlement_runtime.rate_servicing import (
 )
 from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
 
+import market_storefront.admission as admission
 import market_storefront.container as container
 from market_storefront.controllers.settle_controller import router as settle_router
 from market_storefront.controllers.settle_controller import settlements_router
@@ -54,7 +55,6 @@ from tests._settings_overrides import replaced_setting
 from tests.delivery_fakes import DeliveryProvisioning, DeliverySite
 from tests.fake_site import TEST_MARKETPLACE_SIGNER, TEST_SITE_AUTHORITIES
 from tests.publication_app import (
-    ADMIN_SIGNER,
     BUYER_SIGNER,
     SELLER_WALLET,
     SETTLEMENT,
@@ -296,9 +296,7 @@ async def settlement(
     )
     world.app.app.include_router(settle_router)
     world.app.app.include_router(settlements_router)
-    world.app.app.include_router(create_lifecycle_router(
-        lambda _: lifecycle.routes(TrustedIdentitySet(identities=(ADMIN_SIGNER.identity,))),
-    ))
+    world.app.app.include_router(create_lifecycle_router(lifecycle.routes, core=admission.core))
     try:
         async with LifecycleClient(
             "http://test", BUYER_SIGNER, TrustedIdentitySet(identities=(TEST_MARKETPLACE_SIGNER.identity,)),

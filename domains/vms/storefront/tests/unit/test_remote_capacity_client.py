@@ -124,6 +124,7 @@ async def test_exact_site_availability_reflects_consumption(
     client: cc.SiteCapacityClient,
 ):
     await client.reserve(
+        placement_key="neg-1:hold",
         claim={"offering_mode": "vm", "gpu_count": 3},
         deal_ref={},
     )

@@ -3,10 +3,10 @@ from __future__ import annotations
 import copy
 import sqlite3
 import time
-import uuid
 from dataclasses import replace
 from datetime import datetime, timedelta
 
+from arkhai_bare_metal_storefront.admission import SELLER_RESPONSE_EVIDENCE
 from arkhai_bare_metal_storefront.domain_runtime import get_market_domain_contract
 from arkhai_bare_metal_storefront.migrations import migrate_storefront_database
 from arkhai_bare_metal_storefront.runtime import BareMetalStorefrontRuntime
@@ -40,15 +40,14 @@ from market_core.schemas import (
 from market_deal_lifecycle.terms import (
     Adjudication, DisputeAuthority, EarlyTermination, Entitlement, LifecycleTerms, encode_terms,
 )
+from market_deal_servicing.evidence import EvidenceSession, transaction
 from market_identity import (
-    AuthenticatedResponse,
     Ed25519Signer,
     Eip191Signer,
-    RequestEnvelope,
     TrustedIdentitySet,
-    canonical_body_hash,
-    sign_request,
-    verify_response,
+    VerificationCode,
+    verify_request_evidence,
+    verify_response_evidence,
 )
 from market_resource_pools_contracts.backing import UNBACKED
 from market_settlement_runtime.rate_servicing import RateServicing, RateServicingDeclaration
@@ -56,6 +55,7 @@ from market_settlement_runtime.rate_servicing import RateServicing, RateServicin
 from arkhai_bare_metal.fixtures.listing import LISTING_HARDWARE
 from settlement_compositions import ALKAHEST_SECTION, alkahest_composition
 from held_loops import held_loop_controller
+from signed_requests import signed_request, verifies
 from recurring_world import (
     APPROVAL_WINDOW_SECONDS,
     DELIVERY_DEADLINE_SECONDS,
@@ -87,39 +87,6 @@ SELLER_SIGNER = Eip191Signer(bytes.fromhex("11" * 32))
 ADMIN_SIGNER = Eip191Signer(bytes.fromhex("33" * 32))
 ESCROW = "0x1111111111111111111111111111111111111111"
 TOKEN = "0x2222222222222222222222222222222222222222"
-
-
-def _headers(
-    operation: str,
-    resource_id: str,
-    body: dict,
-    *,
-    method: str = "POST",
-) -> dict[str, str]:
-    timestamp = int(time.time())
-    request_id = f"test-{uuid.uuid4().hex}"
-    signed = sign_request(
-        signer=BUYER_SIGNER,
-        envelope=RequestEnvelope(
-            role="buyer",
-            principal=BUYER_SIGNER.identity,
-            method=method,
-            operation=operation,
-            resource=resource_id,
-            request_id=request_id,
-            timestamp=timestamp,
-            body_hash=canonical_body_hash(body),
-        ),
-    )
-    return {
-        "X-Market-Signature-Version": signed.protocol,
-        "X-Market-Identity-Scheme": signed.principal.scheme.value,
-        "X-Market-Identity-Identifier": signed.principal.identifier,
-        "X-Market-Role": signed.role,
-        "X-Market-Request-ID": signed.request_id,
-        "X-Market-Timestamp": str(signed.timestamp),
-        "X-Market-Signature": signed.proof.value,
-    }
 
 
 def _sourced(site: SourceSite) -> dict:
@@ -331,6 +298,45 @@ async def test_signed_opening_accepts_and_persists_domain_artifacts(tmp_path) ->
     assert str(binding.binding.domain_identity) == "bare_metal.v1"
 
 
+async def test_an_acceptance_keeps_both_signed_messages_as_records(tmp_path) -> None:
+    """The buyer's accepted opening and the storefront's signed answer are kept
+    as records of their signed values with their exact bodies, no headers, each
+    verifying offline against its signer."""
+
+    runtime = _runtime(str(tmp_path / "storefront.db"))
+    await _insert_listing(runtime)
+    app = _app(runtime)
+
+    async with app.router.lifespan_context(app):
+        async with _typed(app, BUYER_SIGNER, "buyer") as buyer:
+            payload = await _negotiate(buyer)
+    negotiation_id = payload["negotiation_id"]
+    with transaction(runtime.db.db_path) as conn:
+        items = EvidenceSession(conn).read(negotiation_id).items
+
+    (answer,) = [item for item in items if item.evidence_id.startswith(SELLER_RESPONSE_EVIDENCE)]
+    (opening,) = [item for item in items if item.kind == "verified_market_envelope" and item is not answer]
+    assert answer.headers == {} and opening.headers == {}
+    seller = verify_response_evidence(
+        answer.context["response"],
+        body=answer.body,
+        trusted=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+        expected_operation="negotiate_new",
+        expected_resource="listing-1",
+    )
+    buyer_request = verify_request_evidence(
+        opening.context,
+        body=opening.body,
+        trusted=TrustedIdentitySet(identities=(BUYER_SIGNER.identity,)),
+        expected_role="buyer",
+        expected_operation="negotiate_new",
+        expected_resource="listing-1",
+    )
+    assert seller.code == VerificationCode.VERIFIED, seller.code
+    assert buyer_request.code == VerificationCode.VERIFIED, buyer_request.code
+    assert seller.evidence.request_id == buyer_request.evidence.request_id == opening.evidence_id
+
+
 async def test_auth_and_domain_failures_write_no_thread(tmp_path) -> None:
     runtime = _runtime(str(tmp_path / "storefront.db"))
     await _insert_listing(runtime)
@@ -339,7 +345,7 @@ async def test_auth_and_domain_failures_write_no_thread(tmp_path) -> None:
     # Rejection path: an unsigned request is one the typed client never sends.
     with TestClient(app) as client:
         unsigned = client.post("/api/v1/negotiate/new", json=_opening())
-    assert unsigned.status_code == 401
+    assert unsigned.status_code == 400
 
     async with app.router.lifespan_context(app):
         async with _typed(app, BUYER_SIGNER, "buyer") as buyer:
@@ -375,60 +381,27 @@ async def test_a_trading_pause_blocks_new_negotiation(tmp_path) -> None:
 
 
 async def test_a_refused_caller_can_verify_the_refusal(tmp_path) -> None:
-    """An unsigned refusal is discarded by a caller that pins the storefront.
+    """A refusal is signed, bound over the route the request reached.
 
-    The caller then knows only that the answer was unreadable, which is the one
-    thing that does not help it. Binding the route's own operation and resource
-    plus the caller's request identity costs nothing that depends on trust.
+    An unsigned refusal is discarded by a caller that pins the storefront, which
+    then knows only that the answer was unreadable.
     """
 
     runtime = _runtime(str(tmp_path / "storefront.db"))
     await _insert_listing(runtime)
     opening = _opening()
-    # A resource the route did not derive: authentication refuses this before
-    # any handler runs, which is exactly where the signing state was missing.
-    headers = _headers("negotiate_new", "listing-not-this-one", opening)
+    # Rejection path: a resource the route does not derive, which the typed
+    # client never signs; the core refuses it before any handler runs.
+    headers, content, _, binding = signed_request(
+        BUYER_SIGNER, role="buyer", method="POST", operation="negotiate_new",
+        resource="listing-not-this-one", body=opening, audience=SELLER_SIGNER,
+    )
 
     with TestClient(_app(runtime)) as client:
-        refused = client.post("/api/v1/negotiate/new", json=opening, headers=headers)
+        refused = client.post("/api/v1/negotiate/new", content=content, headers=headers)
 
-    assert refused.status_code == 403
-    payload = refused.json()
-    signed = AuthenticatedResponse.model_validate(
-        {
-            "protocol": refused.headers["X-Market-Signature-Version"],
-            "role": refused.headers["X-Market-Role"],
-            "principal": {
-                "scheme": refused.headers["X-Market-Identity-Scheme"],
-                "identifier": refused.headers["X-Market-Identity-Identifier"],
-            },
-            "method": "POST",
-            "operation": "negotiate_new",
-            "resource": "listing-1",
-            "request_id": refused.headers["X-Market-Request-ID"],
-            "timestamp": int(refused.headers["X-Market-Timestamp"]),
-            "status": refused.status_code,
-            "body_hash": canonical_body_hash(payload),
-            "proof": {
-                "scheme": refused.headers["X-Market-Identity-Scheme"],
-                "value": refused.headers["X-Market-Signature"],
-            },
-        }
-    )
-    verification = verify_response(
-        signed,
-        body=payload,
-        now=int(time.time()),
-        max_skew=300,
-        expected_role="seller",
-        expected_principals=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
-        expected_method="POST",
-        expected_operation="negotiate_new",
-        expected_resource="listing-1",
-        expected_request_id=headers["X-Market-Request-ID"],
-    )
-    assert verification.verified, verification.code
-    assert refused.headers["X-Market-Request-ID"] == headers["X-Market-Request-ID"]
+    assert refused.status_code == 400
+    assert verifies(refused, binding, SELLER_SIGNER, operation="negotiate_new", resource="listing-1")
 
 
 async def test_a_caller_with_no_request_identity_is_refused_unsigned(tmp_path) -> None:
@@ -440,8 +413,8 @@ async def test_a_caller_with_no_request_identity_is_refused_unsigned(tmp_path) -
     with TestClient(_app(runtime)) as client:
         refused = client.post("/api/v1/negotiate/new", json=_opening())
 
-    assert refused.status_code == 401
-    assert "X-Market-Signature" not in refused.headers
+    assert refused.status_code == 400
+    assert "Signature" not in refused.headers
 
 
 async def _open_against(tmp_path, site: SourceSite):

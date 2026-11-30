@@ -81,17 +81,24 @@ a publisher-chosen ID alone does not establish cross-authority equivalence.
 - **THEN** discovery fails rather than silently selecting a subset of registries
 
 ### Requirement: Filter-spec consistency
-The registry MUST identify a filter-spec version with an ETag and MUST reject a listing query carrying a stale `If-Match` value rather than evaluate it under different filter semantics.
+
+The registry MUST identify a filter-spec version with an ETag and MUST reject a listing query whose `filter_spec_etag` query parameter is stale with HTTP 412 rather than evaluate it under different filter semantics. The ETag MUST travel as that query parameter, which the request's signature covers, and the registry MUST refuse a listing query carrying an `If-Match` header as malformed, naming the header.
 
 #### Scenario: Cached filter spec is stale
-- **WHEN** a client queries listings with an ETag that does not match the active filter-spec
+
+- **WHEN** a client queries listings with a `filter_spec_etag` that does not match the active filter-spec
 - **THEN** the registry returns HTTP 412
 
-### Requirement: Body-bound version 2 registry authentication
+#### Scenario: A listing query sends the ETag as `If-Match`
 
-The registry client MUST receive an injected scheme-neutral signer and MUST NOT accept or derive publisher authority from a private-key string or address-only credential. Publication, update, close, publisher-identity rotation, and authenticated discovery MUST use the shared `arkhai.market-request-signature.v2` contract. The proof MUST bind the complete canonical body or empty-body marker together with the caller role, exact principal, method, semantic operation, resource, request ID, and timestamp before validation, dispatch, or persistence. Behavior-affecting query values MUST be included in the signed semantic body.
+- **WHEN** a client queries listings with the filter-spec ETag in an `If-Match` header
+- **THEN** the registry refuses the query as malformed, naming `If-Match`, rather than evaluating it unchecked
 
-Every completed authenticated registry response MUST use the shared version 2 response contract to bind the registry authority, status, originating request, timestamp, and canonical response body. A client MUST verify that proof and the exact configured registry authority before accepting the result.
+### Requirement: Body-bound registry authentication
+
+The registry client MUST receive an injected scheme-neutral signer and MUST NOT accept or derive publisher authority from a private-key string or address-only credential. Publication, update, close, publisher-identity rotation, and authenticated discovery MUST use the shared `arkhai.market-request-signature.v3` profile, whose signature binds the body bytes' digest together with the caller role, exact principal, method, query, semantic operation, resource where the operation has one, audience, request ID, origin and signing time before validation, dispatch, or persistence. Behavior-affecting query values MUST travel in the query, which the signature covers.
+
+Every completed authenticated registry response MUST use the shared version 3 response profile to bind the registry authority, status, originating request, signing time, and response body. A client MUST verify that proof and the exact configured registry authority before accepting the result.
 
 #### Scenario: Listing body changes after signing
 
@@ -105,12 +112,17 @@ Every completed authenticated registry response MUST use the shared version 2 re
 
 ### Requirement: Durable replay reservation
 
-The registry MUST durably reserve `(principal, request_id)` before dispatch. Reuse with different canonical request content MUST be rejected, an exact retry of a completed request MUST return the recorded status and body under a fresh signed response without repeating the operation, and a concurrent retry while the first attempt holds its lease MUST NOT dispatch a second operation. An expired unfinished lease MAY be reclaimed by one attempt.
+The registry MUST durably reserve `(principal, request_id)` before dispatch. Reuse with different canonical request content MUST be rejected, an exact retry MUST be resolved as its route's declared exact-retry resolution says, and a concurrent retry while the first attempt holds its lease MUST NOT dispatch a second operation. On a `RERUN` route an expired unfinished lease MAY be reclaimed by one attempt. Listing publication, update and deletion MUST be declared `RECORDED`: each is an absolute setter or a delete that a later write may supersede, so an exact retry MUST be answered with the recorded outcome and MUST NOT run again.
 
 #### Scenario: Completed publication is retried
 
-- **WHEN** a publisher repeats the exact authenticated publication after losing its acknowledgement
-- **THEN** the registry returns the recorded outcome without creating or mutating the listing again
+- **WHEN** a publisher repeats the exact authenticated publication after losing its acknowledgement, within the retention
+- **THEN** the registry answers the publication's recorded outcome under a fresh signed response without running the publication again
+
+#### Scenario: A deletion is retried after the listing was republished
+
+- **WHEN** a publisher deletes a listing and loses the acknowledgement, the listing is published again, and the deletion's exact retry arrives within the retention
+- **THEN** the registry answers the deletion's recorded outcome under a fresh signed response, and the republished listing remains
 
 #### Scenario: Request ID is reused with a changed body
 
@@ -119,7 +131,7 @@ The registry MUST durably reserve `(principal, request_id)` before dispatch. Reu
 
 ### Requirement: Publisher principal rotation
 
-The registry MUST rotate a stable publisher only from a canonical intent that names the current and replacement principals, `publisher:<publisher_id>` subject, registry authority, nonce, bounded overlap, and expiry and is proven by both principals. The authenticated caller MUST be the active current primary. Applying the same nonce and intent MUST be idempotent; reusing the nonce for another intent, binding an already-owned replacement, or starting a second active overlap MUST fail. The replacement becomes primary, the current principal remains active only for the requested bounded overlap, and only the active replacement primary MAY retire it early. Rotation MUST preserve the publisher and all owned listing identifiers and history.
+The registry MUST rotate a stable publisher only from a canonical intent that names the current and replacement principals, `publisher:<publisher_id>` subject, registry authority, nonce, bounded overlap, and expiry and is proven by both principals. The authenticated caller MUST be the active current primary. Applying the same nonce and intent MUST be idempotent: an exact repetition of an applied intent, from the principal it names as current, MUST be answered with the rotation's state before the intent's expiry, the caller's primary status and any active overlap are checked, since those checks govern only applying an intent. Reusing the nonce for another intent, binding an already-owned replacement, or starting a second active overlap MUST fail. The replacement becomes primary, the current principal remains active only for the requested bounded overlap, and only the active replacement primary MAY retire it early; a repeated retirement of an already retired rotation, from that replacement, MUST be answered with the retired rotation whether or not the replacement is still primary. Rotation MUST preserve the publisher and all owned listing identifiers and history.
 
 #### Scenario: Replacement principal lacks its proof
 
@@ -131,9 +143,19 @@ The registry MUST rotate a stable publisher only from a canonical intent that na
 - **WHEN** the same valid rotation intent is submitted again with its publisher nonce
 - **THEN** the registry returns the recorded rotation state without creating another binding
 
+#### Scenario: A rotation is retried after its intent expired
+
+- **WHEN** a publisher's rotation applied, its acknowledgement was lost, and its exact retry arrives after the intent's expiry and after the replacement became primary
+- **THEN** the registry answers the applied rotation's state rather than refusing the retry for expiry or primary status, and binds nothing new
+
+#### Scenario: A retirement is retried after a later rotation
+
+- **WHEN** a replacement retired its predecessor, lost the acknowledgement, and rotated again, and the retirement's exact retry arrives
+- **THEN** the registry answers the retired rotation rather than refusing the retry because the replacement is no longer primary
+
 ### Requirement: Resource query compilation preserves filter-spec authority
 
-A buyer resource-query compiler MUST resolve every field, operator, type, alias, and missing-value rule from the active registry filter specification and MUST compile only declared filters into the registry's canonical query input. The compiled request MUST carry the matching filter-spec ETag and all behavior-affecting values in the authenticated semantic body. The compiler MUST NOT add domain fields, reinterpret missing values, or weaken strict filtering.
+A buyer resource-query compiler MUST resolve every field, operator, type, alias, and missing-value rule from the active registry filter specification and MUST compile only declared filters into the registry's query. The compiled request MUST carry the matching filter-spec ETag as its `filter_spec_etag` query parameter and all behavior-affecting values in its query, which the request's signature covers. The compiler MUST NOT add domain fields, reinterpret missing values, or weaken strict filtering.
 
 #### Scenario: Filter specification changes during query construction
 
@@ -159,20 +181,26 @@ Resource-query explanation MUST identify which canonical predicates are evaluate
 A registry MUST publish one strict descriptor containing its public base URL,
 display name, operator identity, stable authority name and active principal set,
 listing schema identity and version, and access posture. It MUST return the
-descriptor at `/.well-known/arkhai/registry-descriptor.json` through the shared
-version 2 authenticated request and signed-response contract.
+descriptor at `/.well-known/arkhai/registry-descriptor.json` as a public operation:
+the request carries only its request identity, and the registry answers it with the
+shared version 3 signed response bound over that identity.
 
 The authority principal MUST come from the active registry signer, the schema
 identity MUST come from the active filter specification, and the access posture
 MUST come from the active read gate. Operator-authored public fields MUST remain
 ordinary configuration. Signer credentials and read keys MUST NOT enter the
-descriptor. A bootstrap client MUST verify the signed response against the
-principal set carried in the validated descriptor before returning it.
+descriptor. A bootstrap client, which needs no key of its own, MUST verify the signed
+response, bound to its fresh request ID, against the principal set carried in the
+validated descriptor before returning it; a client configured with the registry's
+principals MUST verify it against them. A bootstrap client MUST refuse a URL whose
+scheme is not `https`, with certificate verification, unless its caller explicitly
+opts into plain HTTP for local or test use, and MUST refuse a descriptor whose base
+URL is not the URL it bootstrapped from.
 
 #### Scenario: Client inspects a public registry
 
-- **WHEN** an authenticated buyer, seller, or service requests the well-known descriptor
-- **THEN** the registry returns the complete descriptor under a response proof from the principal named in that descriptor
+- **WHEN** any client requests the well-known descriptor with a fresh request identity
+- **THEN** the registry returns the complete descriptor under a response proof from the principal named in that descriptor, bound to that request identity
 
 #### Scenario: Registry reads require a key
 
@@ -188,6 +216,21 @@ principal set carried in the validated descriptor before returning it.
 
 - **WHEN** a client verifies the signed response against the principal carried in the descriptor
 - **THEN** the proof establishes credential possession but does not by itself establish third-party endorsement of the operator or URL
+
+#### Scenario: A replayed descriptor is offered to a bootstrap
+
+- **WHEN** a bootstrap client receives a descriptor whose signed response binds a request ID other than the one it sent
+- **THEN** the client rejects the descriptor
+
+#### Scenario: A bootstrap is given a plain-HTTP URL
+
+- **WHEN** a client bootstraps a registry from an `http` URL without opting into plain HTTP
+- **THEN** the client refuses before sending any request, naming the scheme
+
+#### Scenario: A descriptor claims another base URL
+
+- **WHEN** a bootstrap client reads a correctly signed descriptor whose base URL differs from the URL it bootstrapped from
+- **THEN** the client rejects the descriptor rather than pinning its principal under the claimed URL
 
 ### Requirement: The compute schema names its family, not one domain
 
@@ -644,25 +687,28 @@ fields and signatures MUST NOT be fabricated or attributed to the seller.
 
 ### Requirement: Seller publication evidence is independently verifiable
 
-The registry MUST retain and return the exact publication HTTP body bytes as base64
-and the authenticated v2 request envelope including its seller proof. Its ordinary
-response signature MUST cover that evidence. Mutable lifecycle/oracle updates MUST
-retain distinct seller evidence and MUST NOT rewrite the publication proof. The
-evidence MUST let a consumer verify the seller's body, context and identity rather
-than treating the registry's signature as the seller's commitment: the registry
-attests what it served and which keys belong to the publisher; the seller's proof
-attests the terms.
+The registry MUST retain and return, as a listing's `publication`, the exact publication HTTP body bytes as base64 and the record of the seller's signed request, carrying every value its signature covers, its seller proof included. Its ordinary response signature MUST cover that evidence. Mutable lifecycle/oracle updates MUST retain distinct seller evidence, returned as `updates`, mapping each changed field to its update's body and request record, and MUST NOT rewrite the publication proof. The evidence MUST let a consumer verify the seller's body, context and identity rather than treating the registry's signature as the seller's commitment: the registry attests what it served and which keys belong to the publisher; the seller's proof attests the terms. Evidence the registry retained under version 2 MUST be returned as it was retained, its record the version 2 request envelope, and MUST remain verifiable. Because the read lays this evidence over the seller's published document, the registry MUST refuse by name, as reserved registry metadata, a publication carrying `publication`, `updates`, `publisher_publication` or `publisher_updates`.
 
 #### Scenario: A consumer verifies a listing's commercial term
 
-- **WHEN** a consumer decodes publisher_publication.body_base64 and verifies its request envelope
-- **THEN** the canonical body hash and seller signature bind the listing's published terms
+- **WHEN** a consumer decodes `publication.body_base64` and verifies its request record with the listing's publisher principals
+- **THEN** the body digest and seller signature bind the listing's published terms
 - **AND** historical verification is distinct from live request freshness and publisher trust
+
+#### Scenario: A seller publishes a term named like the evidence
+
+- **WHEN** a seller's publication carries a field named `updates` or `publication`
+- **THEN** the registry refuses it as reserved registry metadata, naming the field, rather than accepting it and overwriting it with evidence on read
+
+#### Scenario: A listing published before the cutover is read
+
+- **WHEN** a consumer reads a listing whose publication the registry retained under version 2
+- **THEN** its `publication` record is the version 2 request envelope, which the consumer verifies by its protocol
 
 #### Scenario: A seller changes status or oracle after publication
 
 - **WHEN** an authorized seller updates a supported lifecycle/oracle field
-- **THEN** reads retain the original publication proof and the latest signed update for each changed field
+- **THEN** reads retain the original publication proof and, under `updates`, the latest signed update for each changed field
 - **AND** unsupported update keys are refused by name rather than discarded
 
 ### Requirement: Registry time is configured and set on its administrator surface

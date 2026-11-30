@@ -3,7 +3,6 @@
 import asyncio
 import json
 import runpy
-import time
 from pathlib import Path
 
 from unittest.mock import AsyncMock, MagicMock, call
@@ -12,7 +11,12 @@ import httpx
 from market_deal_lifecycle_client import LifecycleClient, SellerLifecycleClient, SyncSellerLifecycleClient
 from market_deal_lifecycle_contracts.models import ENDING_TEXT, ListDealsRequest
 from market_deal_lifecycle_contracts.routes import lifecycle_route
-from market_identity import Ed25519Signer, ResponseEnvelope, TrustedIdentitySet, canonical_body_hash, canonical_json, sign_response
+import injected_time
+from market_identity import (
+    Ed25519Signer, TrustedIdentitySet, verify_market_request, verify_request_evidence, verify_response_evidence,
+)
+
+from storefront_answer import signed_answer
 
 # A storefront's decoded answer to the seller list: one deal still ending.
 ENDING_PAGE = {"deals": [{
@@ -31,7 +35,7 @@ def test_a_listed_ending_deal_yields_its_codes_and_their_text():
     route = lifecycle_route("lifecycle_list")
     request = ListDealsRequest(limit=10, continuation="after")
     expected = call(route["method"], route["path"], role="admin", operation="lifecycle_list",
-                    resource="?continuation=after&limit=10", params={"continuation": "after", "limit": "10"})
+                    resource=None, params={"continuation": "after", "limit": "10"})
     sync = MagicMock(authenticated_request=MagicMock(return_value=ENDING_PAGE))
     asynchronous = MagicMock(authenticated_request=AsyncMock(return_value=ENDING_PAGE))
     pages = [SyncSellerLifecycleClient(sync).list(request),
@@ -57,17 +61,7 @@ def test_retry_can_withdraw_concurrence_for_a_newly_selected_earlier_end():
             payload = {"negotiation_id": "deal", "operation_key": body["operation_key"], "receipt_at": 100,
                        "selected_end": end, "delivery": {"recorded_end": end, "progress": "end_recorded"},
                        "signed_delivery_end_claim": None if earlier else {"claim": "payer"}}
-            signed = sign_response(signer=seller, envelope=ResponseEnvelope(
-                role="seller", principal=seller.identity, method="POST", operation="lifecycle_peer",
-                resource="deal", request_id=request.headers["X-Market-Request-ID"], timestamp=int(time.time()),
-                status=200, body_hash=canonical_body_hash(payload)))
-            return httpx.Response(200, content=canonical_json(payload), headers={
-                "X-Market-Signature-Version": signed.protocol,
-                "X-Market-Identity-Scheme": signed.principal.scheme.value,
-                "X-Market-Identity-Identifier": signed.principal.identifier,
-                "X-Market-Role": signed.role, "X-Market-Request-ID": signed.request_id,
-                "X-Market-Timestamp": str(signed.timestamp), "X-Market-Signature": signed.proof.value,
-            })
+            return signed_answer(request, seller, payload, created=injected_time.now())
         async with LifecycleClient("http://storefront.example", buyer,
             TrustedIdentitySet(identities=(seller.identity,)), transport=httpx.MockTransport(respond)) as client:
             first = await client.end_delivery("deal", operation_key="end")
@@ -77,4 +71,40 @@ def test_retry_can_withdraw_concurrence_for_a_newly_selected_earlier_end():
             assert revised.receipt_at == first.receipt_at
             assert revised.selected_end.ended_at < first.selected_end.ended_at
             assert revised.signed_delivery_end_claim is None
+    asyncio.run(drive())
+
+
+def test_an_end_receipt_is_the_records_of_what_was_sent_and_verified():
+    async def drive():
+        # Public deterministic development seeds; never use on a public network.
+        buyer, seller = Ed25519Signer(bytes([1]) * 32), Ed25519Signer(bytes([2]) * 32)
+        sent = []
+
+        def respond(request):
+            verified = verify_market_request(
+                method=request.method, headers=request.headers, body=request.content, query="",
+            )
+            assert verified.verified and verified.request.addressed_to(seller.identity)
+            sent.append(verified.request)
+            body = json.loads(request.content)
+            end = {"ended_at": 100, "actor": buyer.identity.model_dump(mode="json"),
+                   "cause": "buyer_surrender", "source": "end_delivery"}
+            payload = {"negotiation_id": "deal", "operation_key": body["operation_key"], "receipt_at": 100,
+                       "selected_end": end, "delivery": {"recorded_end": end, "progress": "end_recorded"}}
+            return signed_answer(request, seller, payload, created=injected_time.now())
+
+        async with LifecycleClient("http://storefront.example", buyer,
+            TrustedIdentitySet(identities=(seller.identity,)), transport=httpx.MockTransport(respond)) as client:
+            await client.end_delivery("deal", operation_key="end")
+            receipt = client.end_receipt("deal", "end")
+        assert receipt.request == sent[0].record
+        assert receipt.response.request_id == sent[0].request_id
+        assert verify_request_evidence(
+            receipt.request, body=receipt.request_body, trusted=TrustedIdentitySet(identities=(buyer.identity,)),
+            expected_role="buyer", expected_operation="lifecycle_peer", expected_resource="deal",
+        ).verified
+        assert verify_response_evidence(
+            receipt.response, body=receipt.response_body, trusted=TrustedIdentitySet(identities=(seller.identity,)),
+            expected_operation="lifecycle_peer", expected_resource="deal",
+        ).verified
     asyncio.run(drive())

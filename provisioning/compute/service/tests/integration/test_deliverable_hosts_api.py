@@ -11,6 +11,8 @@ documentation-range placeholders nothing connects to.
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 from httpx import ASGITransport
 
@@ -121,7 +123,7 @@ async def test_a_disabled_hosts_declaration_is_neither_admitted_placed_nor_offer
     await service.admin.register_resource(
         "on-host", pool_id=VM_POOL, host_id="kvm-deliverable", total_units=4,
     )
-    reserved = await service.site.reserve(claim=VM_CLAIM, deal_ref={})
+    reserved = await service.site.reserve(placement_key=f"placement-{uuid.uuid4()}", claim=VM_CLAIM, deal_ref={})
     assert reserved is not None
     hold = reserved["capacity_reservation_id"]
     assert await service.bucketed(VM_POOL) == 1
@@ -131,7 +133,7 @@ async def test_a_disabled_hosts_declaration_is_neither_admitted_placed_nor_offer
 
     # Admission answers no capacity, the ordinary way.
     assert await service.site.probe(claim=VM_CLAIM) is None
-    assert await service.site.reserve(claim=VM_CLAIM, deal_ref={}) is None
+    assert await service.site.reserve(placement_key=f"placement-{uuid.uuid4()}", claim=VM_CLAIM, deal_ref={}) is None
     # Placement refuses the declaration before any executor is reached, even
     # for the hold admission placed on it before the disable.
     with pytest.raises(ComputeProvisioningError) as refused:
@@ -205,7 +207,7 @@ async def test_a_declaration_naming_an_unregistered_host_is_refused_and_not_offe
     )
 
     assert await service.site.probe(claim=VM_CLAIM) is None
-    assert await service.site.reserve(claim=VM_CLAIM, deal_ref={}) is None
+    assert await service.site.reserve(placement_key=f"placement-{uuid.uuid4()}", claim=VM_CLAIM, deal_ref={}) is None
     assert (await service.projected(VM_POOL))["unregistered"]["enabled"] is False
     assert await service.bucketed(VM_POOL) == 0
     assert "unregistered" not in await service.snapshot_ids()
@@ -216,7 +218,7 @@ async def test_a_declaration_naming_an_unregistered_host_is_refused_and_not_offe
     await service.admin.register_resource(
         "usable", pool_id=VM_POOL, host_id="kvm-usable", total_units=4,
     )
-    hold = (await service.site.reserve(claim=VM_CLAIM, deal_ref={}))[
+    hold = (await service.site.reserve(placement_key=f"placement-{uuid.uuid4()}", claim=VM_CLAIM, deal_ref={}))[
         "capacity_reservation_id"
     ]
     with pytest.raises(ComputeProvisioningError) as refused:
@@ -260,7 +262,7 @@ async def test_an_existing_assignment_keeps_its_disabled_host_and_waits_at_dispa
     await service.admin.register_resource(
         "assigned", pool_id=VM_POOL, host_id="kvm-assigned", total_units=4,
     )
-    reserved = await service.site.reserve(claim=VM_CLAIM, deal_ref={})
+    reserved = await service.site.reserve(placement_key=f"placement-{uuid.uuid4()}", claim=VM_CLAIM, deal_ref={})
     capacity_reservation_id = reserved["capacity_reservation_id"]
     first = await service.schedule(capacity_reservation_id)
 

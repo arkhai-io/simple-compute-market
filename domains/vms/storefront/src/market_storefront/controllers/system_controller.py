@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import logging
-from typing import Annotated, Any
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi_utils.cbv import cbv
-from market_storefront_kit import StageEventRouteService, StorefrontTimeRouteService
+from market_authenticated_requests import Admitted
+from market_identity import ExactRetry
+from market_storefront_kit import (
+    DealControlRouteError,
+    StageEventRouteService,
+    StorefrontTimeRouteService,
+)
 
 import market_storefront.container as _container
-from market_storefront.middleware.admin_auth import require_admin_key
+from market_storefront.admission import ADMIN_ROLE, SERVICE_ROLE, admission
 from core_storefront.models.system_models import (
     STAGE_EVENT_PAGE_CAP,
     HealthResponse,
@@ -53,37 +58,39 @@ class SystemController:
         response_model=VmSystemStatusResponse,
         summary="Full diagnostic status (includes registry + pause state)",
     )
-    async def system_status(self) -> VmSystemStatusResponse:
+    async def system_status(
+        self,
+        _admitted: Admitted = admission(
+            "admin_system_status", roles=(ADMIN_ROLE, SERVICE_ROLE), exact_retry=ExactRetry.RERUN
+        ),
+    ) -> VmSystemStatusResponse:
         body = await self._svc.get_health(include_registry=True)
         body["paused"] = trading_pause().paused
         body["time"] = StorefrontTimeRouteService().status()
         return VmSystemStatusResponse(**body)
 
-    @router.get(
-        "/api/v1/system/events",
-        summary="Stage event log",
-        dependencies=[Depends(require_admin_key)],
-    )
-    async def stream_events(
+    @router.get("/api/v1/system/events", summary="Stage event log, one page")
+    async def stage_events(
         self,
-        request: Request,
         since_id: Annotated[int, Query(ge=0)] = 0,
         limit: Annotated[int, Query(ge=1, le=STAGE_EVENT_PAGE_CAP)] = 100,
-        stream: Annotated[bool, Query()] = False,
+        stream: Annotated[str | None, Query()] = None,
         stage: Annotated[str | None, Query()] = None,
         listing_id: Annotated[str | None, Query()] = None,
         negotiation_id: Annotated[str | None, Query()] = None,
+        _admitted: Admitted = admission(
+            "admin_system_events", roles=(ADMIN_ROLE,), exact_retry=ExactRetry.RERUN
+        ),
     ):
-        events = StageEventRouteService(self._db)
-        since_id = events.resume_point(since_id, request.headers.get("last-event-id"))
-        filters = {
-            "stage": stage,
-            "listing_id": listing_id,
-            "negotiation_id": negotiation_id,
-        }
-        if not stream:
-            return await events.page(since_id=since_id, limit=limit, **filters)
-        return StreamingResponse(
-            events.stream(since_id=since_id, **filters),
-            media_type="text/event-stream",
+        """One page of the log after ``since_id``, chosen by the signed query alone."""
+        try:
+            StageEventRouteService.check_stream(stream)
+        except DealControlRouteError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        return await StageEventRouteService(self._db).page(
+            since_id=since_id,
+            limit=limit,
+            stage=stage,
+            listing_id=listing_id,
+            negotiation_id=negotiation_id,
         )

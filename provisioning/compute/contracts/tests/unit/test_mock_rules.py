@@ -1,7 +1,8 @@
 """The mock mechanism's route template and wire models.
 
-The expected declarations below are the paths, signed operations, roles, and
-bound resources VM's and bare metal's mock routes are served and signed with.
+The expected declarations below are the paths, signed operations, roles,
+exact-retry declarations, and bound resources VM's and bare metal's mock routes
+are served and signed with.
 A mount must reproduce them exactly, since every caller of those routes signs
 against them.
 """
@@ -24,18 +25,21 @@ _VM_TEST_ROUTES = (
         "path": r"/test/mock-rules",
         "operation": "provisioning_test_rule_add",
         "roles": ("admin",),
+        "exact_retry": "recorded",
     },
     {
         "method": "GET",
         "path": r"/test/mock-rules",
         "operation": "provisioning_test_rules_list",
         "roles": ("admin",),
+        "exact_retry": "rerun",
     },
     {
         "method": "DELETE",
         "path": r"/test/mock-rules/(?P<rule_id>[^/]+)",
         "operation": "provisioning_test_rule_delete",
         "roles": ("admin",),
+        "exact_retry": "recorded",
         "path_resource": "rule_id",
     },
     {
@@ -43,6 +47,7 @@ _VM_TEST_ROUTES = (
         "path": r"/test/mock-rules/(?P<rule_id>[^/]+)/resume",
         "operation": "provisioning_test_rule_resume",
         "roles": ("admin",),
+        "exact_retry": "recorded",
         "path_resource": "rule_id",
     },
     {
@@ -50,6 +55,7 @@ _VM_TEST_ROUTES = (
         "path": r"/test/evaluate-job",
         "operation": "provisioning_test_job_evaluate",
         "roles": ("admin",),
+        "exact_retry": "rerun",
     },
 )
 
@@ -59,18 +65,21 @@ _BARE_METAL_TEST_ROUTES = (
         "path": r"/test/bare-metal/mock-rules",
         "operation": "provisioning_test_bare_metal_rule_add",
         "roles": ("admin",),
+        "exact_retry": "recorded",
     },
     {
         "method": "GET",
         "path": r"/test/bare-metal/mock-rules",
         "operation": "provisioning_test_bare_metal_rules_list",
         "roles": ("admin",),
+        "exact_retry": "rerun",
     },
     {
         "method": "DELETE",
         "path": r"/test/bare-metal/mock-rules/(?P<rule_id>[^/]+)",
         "operation": "provisioning_test_bare_metal_rule_delete",
         "roles": ("admin",),
+        "exact_retry": "recorded",
         "path_resource": "rule_id",
     },
     {
@@ -78,6 +87,7 @@ _BARE_METAL_TEST_ROUTES = (
         "path": r"/test/bare-metal/mock-rules/(?P<rule_id>[^/]+)/resume",
         "operation": "provisioning_test_bare_metal_rule_resume",
         "roles": ("admin",),
+        "exact_retry": "recorded",
         "path_resource": "rule_id",
     },
     {
@@ -85,6 +95,7 @@ _BARE_METAL_TEST_ROUTES = (
         "path": r"/test/bare-metal/evaluate-job",
         "operation": "provisioning_test_bare_metal_job_evaluate",
         "roles": ("admin",),
+        "exact_retry": "rerun",
     },
 )
 
@@ -122,11 +133,11 @@ def test_two_mounts_compose_into_one_table() -> None:
 def test_the_paths_a_mount_builds_resolve_to_its_routes(mount) -> None:
     table = assemble_provisioning_route_table(mount.route_declarations())
     requests = (
-        ("POST", mount.rules_path(), "rule_add", ""),
-        ("GET", mount.rules_path(), "rules_list", ""),
+        ("POST", mount.rules_path(), "rule_add", None),
+        ("GET", mount.rules_path(), "rules_list", None),
         ("DELETE", mount.rule_path("r1"), "rule_delete", "r1"),
         ("POST", mount.rule_resume_path("r1"), "rule_resume", "r1"),
-        ("POST", mount.evaluate_path(), "job_evaluate", ""),
+        ("POST", mount.evaluate_path(), "job_evaluate", None),
     )
 
     for method, path, action, resource in requests:

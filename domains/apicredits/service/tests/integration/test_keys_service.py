@@ -12,7 +12,7 @@ from sqlalchemy.pool import StaticPool
 from market_identity import Identity, IdentityScheme
 from market_resource_pools import DEFAULT_POOL_ID, ResourcePool, ResourcePoolFacts
 from market_resource_pools.db import Base as PoolsBase
-from market_site.db import Base as SiteBase
+from market_site.db import Base as SiteBase, CapacityReservation
 from market_site.ledger import CapacityLedgerService
 from apicredits_service.db.models import Base
 from apicredits_service.models.keys_model import (
@@ -164,7 +164,7 @@ def test_issue_is_idempotent_on_negotiation_id(service, ledger):
 
     # Once the key has consumed, the buyer evidently holds the secret:
     # no rotation, nothing returned.
-    service.consume(key_id=key_id, amount=1)
+    service.consume(key_id=key_id, amount=1, idempotency_key="first-use")
     third = _issue(service, negotiation_id="0xe2", quantity=50, key_mode="new", **BUYER)
     assert third["secret"] is None
     assert service.verify(key_id=key_id, secret=again["secret"])["valid"] is True
@@ -289,6 +289,7 @@ def test_issue_requires_a_complete_canonical_owner(service):
 
 def test_issue_commits_negotiation_hold_instead_of_reserving(service, ledger):
     hold = ledger.reserve(
+        placement_key="0xheld:hold",
         claim={"offering_mode": "api_credits", "units": 200},
         deal_ref={"negotiation_id": "0xheld"},
         ttl_seconds=900,
@@ -309,6 +310,7 @@ def test_issue_commits_negotiation_hold_instead_of_reserving(service, ledger):
 
 def test_quota_hold_is_bound_to_purchase(service, ledger):
     hold = ledger.reserve(
+        placement_key="neg-other:hold",
         claim={"offering_mode": "api_credits", "units": 1},
         deal_ref={"negotiation_id": "neg-other"},
         ttl_seconds=900,
@@ -331,6 +333,7 @@ def test_quota_hold_is_bound_to_purchase(service, ledger):
 
 def test_expired_hold_replaced_and_replay_does_not_commit_twice(service, ledger):
     hold = ledger.reserve(
+        placement_key="neg-expired:hold",
         claim={"offering_mode": "api_credits", "units": 200},
         deal_ref={"negotiation_id": "neg-expired"},
         ttl_seconds=-1,
@@ -358,6 +361,18 @@ def test_expired_hold_replaced_and_replay_does_not_commit_twice(service, ledger)
     assert ledger.snapshot()[0]["available_units"] == 800
 
 
+def test_a_fresh_issuance_is_placed_under_its_fulfillment(service, ledger):
+    """With no hold to commit, issuance reserves under the fulfillment's own
+    placement, so a retry of it is recognised by that key."""
+    result = _issue(service, negotiation_id="0xplaced", quantity=50, key_mode="new", **BUYER)
+
+    fulfillment_id = derive_credit_fulfillment_id("0xplaced")
+    with ledger._session_factory() as db:
+        row = db.get(CapacityReservation, result["capacity_reservation_id"])
+        assert row.placement_key == f"{fulfillment_id}:issuance"
+        assert row.escrow_uid == fulfillment_id
+
+
 def test_issue_quota_exhausted_persists_nothing(service, ledger):
     with pytest.raises(IssuanceError) as exc:
         _issue(service, negotiation_id="0xbig", quantity=2000, key_mode="new", **BUYER)
@@ -372,12 +387,12 @@ def test_consume_decrements_with_402_and_idempotency(service):
     new = _issue(service, negotiation_id="0xc1", quantity=3, key_mode="new", **BUYER)
     key_id = new["key_id"]
 
-    assert service.consume(key_id=key_id, amount=2) == {
+    assert service.consume(key_id=key_id, amount=2, idempotency_key="req-0") == {
         "ok": True,
         "consumed": 2,
         "balance": 1,
     }
-    short = service.consume(key_id=key_id, amount=2)
+    short = service.consume(key_id=key_id, amount=2, idempotency_key="req-short")
     assert short == {"ok": False, "reason": "insufficient_credits", "balance": 1}
 
     # Idempotent flushes: the same key applies once.
@@ -386,12 +401,29 @@ def test_consume_decrements_with_402_and_idempotency(service):
     dup = service.consume(key_id=key_id, amount=1, idempotency_key="req-1")
     assert dup == {"ok": True, "consumed": 0, "duplicate": True, "balance": 0}
 
-    assert service.consume(key_id="ak_missing", amount=1)["reason"] == "key_not_found"
+    assert service.consume(key_id="ak_missing", amount=1, idempotency_key="req-2")["reason"] == "key_not_found"
     service.revoke(key_id)
-    assert service.consume(key_id=key_id, amount=1)["reason"] == "key_revoked"
+    assert service.consume(key_id=key_id, amount=1, idempotency_key="req-3")["reason"] == "key_revoked"
 
     with pytest.raises(ValueError):
-        service.consume(key_id=key_id, amount=0)
+        service.consume(key_id=key_id, amount=0, idempotency_key="req-4")
+
+
+def test_a_recorded_consumption_is_a_duplicate_before_the_keys_status(service):
+    """api-credits "A consume is retried after its key was revoked": the repeat
+    applied before the revocation, so it is answered as applied and charges
+    nothing, while a new consumption is refused as revoked."""
+    new = _issue(service, negotiation_id="0xc2", quantity=3, key_mode="new", **BUYER)
+    key_id = new["key_id"]
+    service.consume(key_id=key_id, amount=1, idempotency_key="before-revoke")
+    service.revoke(key_id)
+
+    repeated = service.consume(key_id=key_id, amount=1, idempotency_key="before-revoke")
+    refused = service.consume(key_id=key_id, amount=1, idempotency_key="after-revoke")
+
+    assert repeated == {"ok": True, "consumed": 0, "duplicate": True, "balance": 2}
+    assert refused == {"ok": False, "reason": "key_revoked", "balance": 2}
+    assert [event["idempotency_key"] for event in service.list_usage(key_id)] == ["before-revoke"]
 
 
 def test_consume_batch_keeps_order_and_isolates_failures(service):
@@ -399,9 +431,9 @@ def test_consume_batch_keeps_order_and_isolates_failures(service):
     results = service.consume_batch(
         [
             {"key_id": a["key_id"], "amount": 3, "idempotency_key": "r1"},
-            {"key_id": "ak_missing", "amount": 1},
-            {"key_id": a["key_id"], "amount": 3},  # only 2 left
-            {"key_id": a["key_id"], "amount": 2},
+            {"key_id": "ak_missing", "amount": 1, "idempotency_key": "r2"},
+            {"key_id": a["key_id"], "amount": 3, "idempotency_key": "r3"},  # only 2 left
+            {"key_id": a["key_id"], "amount": 2, "idempotency_key": "r4"},
         ]
     )
     assert [r["ok"] for r in results] == [True, False, False, True]

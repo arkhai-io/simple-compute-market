@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from arkhai_bare_metal_storefront import deals_cli as bare_metal_deals
 from arkhai_bare_metal_storefront.cli import app as bare_metal_cli
 from arkhai_vms_buyer.lifecycle import buyer_lifecycle
+import market_storefront.admission as admission
 from market_storefront.cli import app as vm_cli
 from market_storefront.groups import deals as vm_deals
 from market_arkhai_payments import PaymentApproval
@@ -57,7 +58,8 @@ async def test_preempt_cli_recovers_pending_stop_and_an_earlier_payer_end(make, 
     cli, commands = OPERATOR_CLIS[domain]
     trust = TrustedIdentitySet(identities=(SELLER.identity,))
     app = FastAPI()
-    app.include_router(create_lifecycle_router(lambda _: h.lifecycle.routes(trust)))
+    app.include_router(create_lifecycle_router(h.lifecycle.routes, core=admission.core))
+    app = admission.install_admission(app)
     with TestClient(app) as server:
         def handle(request):
             answer = server.request(request.method, str(request.url), content=request.content, headers=request.headers)

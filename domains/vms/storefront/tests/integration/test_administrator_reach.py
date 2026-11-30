@@ -29,12 +29,8 @@ from market_identity import EMPTY_BODY, Ed25519Signer, TrustedIdentitySet
 from storefront_client import StorefrontClient, StorefrontClientError
 
 import market_storefront.container as _container
-import market_storefront.middleware.admin_identity as _admin_identity
+import market_storefront.admission as _admission
 import market_storefront.server as server
-from market_storefront.middleware.service_peer_auth import (
-    service_peer_callback_middleware,
-)
-from market_storefront.middleware.seller_auth import listing_lifecycle_middleware
 from tests.integration.test_negotiations_api import (  # noqa: F401 - fixtures
     _seed_order,
     _seed_thread,
@@ -120,7 +116,7 @@ def _lease_ended_report() -> dict:
 
 
 PARTY_ROUTES = (
-    PartyRoute("POST", "/api/v1/listings/create", "seller", "create_listing", "", {}),
+    PartyRoute("POST", "/api/v1/listings/create", "seller", "create_listing", None, {}),
     PartyRoute(
         "POST", "/api/v1/listings/{listing_id}/close", "seller", "close_listing", LISTING
     ),
@@ -281,18 +277,18 @@ def test_every_mounted_route_is_classified_once():
 
 @pytest.fixture
 async def storefront(payment_rig, monkeypatch):  # noqa: F811 - the imported fixture
-    """The storefront's party routers and its three authentication middlewares,
-    in production's order, over a settled payments deal; ``ADMIN`` is its one
+    """The storefront's party routers behind its admission core, over a settled
+    payments deal; ``ADMIN`` is its one
     active administrator, and the site's service peer is trusted."""
     rig = await payment_rig()
     await rig.settle()
     await rig.delivered()
     monkeypatch.setattr(
-        _admin_identity,
-        "get_administrator_configs",
+        _admission,
+        "administrator_configs",
         lambda: {"integration-admin": ADMINISTRATORS},
     )
-    _admin_identity.initialize_administrator_identities(rig.db.db_path)
+    _admission.initialize_administrator_identities(rig.db.db_path)
     trust = ServicePeerTrust(rig.db.db_path, {
         "fixture-provisioner": ("service", _SITE_ID, TrustedIdentitySet(identities=(SITE.identity,))),
     })
@@ -309,12 +305,7 @@ async def storefront(payment_rig, monkeypatch):  # noqa: F811 - the imported fix
         server.lease_reports_router,
     ):
         app.include_router(router)
-    for middleware in (
-        listing_lifecycle_middleware,
-        service_peer_callback_middleware,
-        _admin_identity.administrator_identity_middleware,
-    ):
-        app.middleware("http")(middleware)
+    app = _admission.install_admission(app)
     yield app, rig
 
 
@@ -366,8 +357,8 @@ async def test_the_introduction_routes_refuse_the_administrator(tmp_path, monkey
     through the typed client's generic signed request; only their status is
     asserted."""
     monkeypatch.setattr(
-        _admin_identity,
-        "get_administrator_configs",
+        _admission,
+        "administrator_configs",
         lambda: {"integration-admin": ADMINISTRATORS},
     )
     async with publication_app(
@@ -375,7 +366,7 @@ async def test_the_introduction_routes_refuse_the_administrator(tmp_path, monkey
         mechanism_fulfillment=CONTACT_PUBLISHABLE,
         contacts={SITE_A: SITE_CONTACTS[SITE_A]},
     ) as world:
-        _admin_identity.initialize_administrator_identities(world.db.db_path)
+        _admission.initialize_administrator_identities(world.db.db_path)
         world.pools.append(pool("broker-a", backing="unbacked"))
         await offer_introduction(world, SITE_A, "broker-a")
         listing = (await publish(world))["broker-a"]

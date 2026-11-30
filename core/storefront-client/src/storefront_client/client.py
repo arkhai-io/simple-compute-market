@@ -40,16 +40,17 @@ Usage (async)::
 
 from __future__ import annotations
 
-from market_identity import EnvelopeCapture, capture_envelope
-
+import json
 import logging
 import urllib.parse
+from collections import OrderedDict
 from typing import Any
 
 import httpx
 import injected_time
 from market_identity import (
     EMPTY_BODY,
+    EnvelopeCapture,
     Identity,
     RotationIntent,
     RotationRequest,
@@ -60,9 +61,11 @@ from market_identity import (
 )
 
 from storefront_client.auth import (
+    Query,
     SignedRequest,
     StorefrontAuthenticationError,
     build_authenticated_request,
+    query_suffix,
     verify_authenticated_response,
 )
 from storefront_client.settlement_routes import REFUND, SETTLE, SETTLE_STATUS
@@ -95,17 +98,39 @@ from storefront_client.models import (
 
 logger = logging.getLogger(__name__)
 
-#: The signed operation and resource of every storefront's time-setting route.
+#: The signed operation of every storefront's time-setting route, which acts on
+#: no target.
 ADMIN_TIME_OPERATION = "admin_time"
-ADMIN_TIME_RESOURCE = "time"
+
+#: How many recent request IDs a client remembers, so an exact retry under one
+#: repeats its origin and a changed reuse is refused before it is sent.
+_REMEMBERED_REQUESTS = 1024
 
 
 class StorefrontClientError(Exception):
-    """HTTP or protocol error from the storefront API."""
+    """HTTP or protocol error from the storefront API.
 
-    def __init__(self, message: str, status_code: int | None = None) -> None:
+    ``code`` is the refusal's body code where the storefront's answer states
+    one -- ``request_in_progress`` for an exact retry its first attempt still
+    holds, say -- and ``None`` otherwise.
+    """
+
+    def __init__(
+        self, message: str, status_code: int | None = None, code: str | None = None
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
+        self.code = code
+
+
+def _body_code(text: str) -> str | None:
+    """The ``code`` a refusal's JSON body states, or ``None``."""
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return None
+    code = payload.get("code") if isinstance(payload, dict) else None
+    return code if isinstance(code, str) else None
 
 
 def _strict(model: Any, payload: Any) -> Any:
@@ -148,7 +173,7 @@ def _validate_provision_terms_envelope(
 
 
 # ---------------------------------------------------------------------------
-# Marketplace identity v2 helpers — shared by both clients
+# Request helpers shared by both clients
 # ---------------------------------------------------------------------------
 
 
@@ -239,16 +264,6 @@ def _negotiate_new_proposal(
     return proposal
 
 
-def _query_resource(prefix: str, params: dict[str, Any]) -> str:
-    pairs = sorted((key, str(value)) for key, value in params.items())
-    query = urllib.parse.urlencode(
-        pairs,
-        quote_via=urllib.parse.quote,
-        safe="",
-    )
-    return f"{prefix}?{query}"
-
-
 _ROTATION_AUTHORITIES = frozenset(
     {"storefront.administrator", "storefront.service-peer"}
 )
@@ -314,7 +329,9 @@ class _StorefrontClientBase:
         self._expected_publishers = expected_publishers
         self._timeout = timeout
         self._capture = capture
-        self._signed_requests: dict[str, SignedRequest] = {}
+        # Each recent request ID's signed content and origin, so an exact retry
+        # under it repeats its origin and a changed reuse is refused here.
+        self._signed_requests: OrderedDict[str, SignedRequest] = OrderedDict()
 
     def _url(self, path: str) -> str:
         return f"{self._base}{path}"
@@ -325,10 +342,19 @@ class _StorefrontClientBase:
         role: str,
         method: str,
         operation: str,
-        resource: str,
+        resource: str | None,
         body: Any = EMPTY_BODY,
+        query: Query = None,
         request_id: str | None = None,
+        origin: int | None = None,
     ) -> SignedRequest:
+        """Sign one request, repeating a remembered request's origin.
+
+        A ``request_id`` this client signed recently is an exact retry: it must
+        carry the same content, and is sent with that request's origin, re-signed
+        now. ``origin`` gives the origin of a request first signed elsewhere, such
+        as one a durable outbox recorded before a restart.
+        """
         if self._signer is None:
             raise ValueError("this operation requires a configured signer")
         if self._caller_role != role:
@@ -336,26 +362,26 @@ class _StorefrontClientBase:
                 f"this operation requires caller_role={role!r}, "
                 f"not {self._caller_role!r}"
             )
-        if request_id is not None and request_id in self._signed_requests:
-            existing = self._signed_requests[request_id]
+        assert self._expected_publishers is not None
+        existing = self._signed_requests.get(request_id) if request_id is not None else None
+        if existing is not None:
             content = None if body is EMPTY_BODY else canonical_json(body)
-            context = (role, method.upper(), operation, resource, content)
+            context = (role, method.upper(), operation, resource, query_suffix(query), content)
             existing_context = (
                 existing.role,
                 existing.method,
                 existing.operation,
                 existing.resource,
+                existing.query,
                 existing.content,
             )
             if context != existing_context:
                 raise ValueError("request_id was reused with changed request content")
-            if (
-                existing.headers["X-Market-Identity-Scheme"]
-                != self._signer.identity.scheme.value
-                or existing.headers["X-Market-Identity-Identifier"]
-                != self._signer.identity.identifier
-            ):
+            if existing.record.identity != self._signer.identity:
                 raise ValueError("configured signer identity changed")
+            if origin is not None and origin != existing.origin:
+                raise ValueError("request_id was reused with a changed origin")
+            origin = existing.origin
         signed = build_authenticated_request(
             signer=self._signer,
             role=role,
@@ -363,10 +389,16 @@ class _StorefrontClientBase:
             operation=operation,
             resource=resource,
             body=body,
+            query=query,
+            audience=self._expected_publishers,
             request_id=request_id,
+            origin=origin,
         )
         if request_id is not None:
             self._signed_requests[request_id] = signed
+            self._signed_requests.move_to_end(request_id)
+            while len(self._signed_requests) > _REMEMBERED_REQUESTS:
+                self._signed_requests.popitem(last=False)
         return signed
 
     def _principal_body(self) -> dict[str, str]:
@@ -393,7 +425,6 @@ class _StorefrontClientBase:
         self,
         response: httpx.Response,
         request: SignedRequest,
-        body: Any,
     ) -> None:
         if self._expected_publishers is None:
             raise StorefrontClientError(
@@ -405,8 +436,7 @@ class _StorefrontClientBase:
                 expected_publishers=self._expected_publishers,
                 request=request,
                 status=response.status_code,
-                body=body,
-                raw_body=response.content,
+                body=response.content,
                 capture=self._capture,
             )
         except StorefrontAuthenticationError as exc:
@@ -418,16 +448,23 @@ class _StorefrontClientBase:
         url: str,
         resp: httpx.Response,
         signed: SignedRequest,
+        *,
+        allowed_statuses: frozenset[int] = frozenset(),
     ) -> dict[str, Any]:
-        """Verify a signed JSON object response and raise for its status."""
+        """Verify a signed JSON object response and raise for its status.
+
+        The signature is verified before the status is judged, so a refusal is
+        raised only once it is known to be the storefront's.
+        """
+        self._verify_response(resp, signed)
         try:
             payload = resp.json()
         except ValueError as exc:
             raise StorefrontClientError(
-                f"{method} {url} returned non-JSON response authentication body", status_code=resp.status_code,
+                f"{method} {url} returned a non-JSON body", status_code=resp.status_code,
             ) from exc
-        self._verify_response(resp, signed, payload)
-        self._raise_for_status(method, url, resp.status_code, resp.text)
+        if resp.status_code not in allowed_statuses:
+            self._raise_for_status(method, url, resp.status_code, resp.text)
         if not isinstance(payload, dict):
             raise StorefrontClientError(f"{method} {url} returned non-object JSON")
         return payload
@@ -438,6 +475,7 @@ class _StorefrontClientBase:
             raise StorefrontClientError(
                 f"{method} {url} returned {status}: {text[:200]}",
                 status_code=status,
+                code=_body_code(text),
             )
 
 
@@ -459,7 +497,7 @@ class StorefrontClient(_StorefrontClientBase):
         Explicit role bound into every authenticated request. It must match the
         route's required role.
     expected_publishers:
-        Required with ``signer``. Authenticated responses must carry a valid v2
+        Required with ``signer``. Authenticated responses must carry a valid version 3
         signature from this exact one-or-two-principal trusted set.
     timeout:
         HTTP timeout in seconds.
@@ -508,35 +546,20 @@ class StorefrontClient(_StorefrontClientBase):
         *,
         role: str,
         operation: str,
-        resource: str,
+        resource: str | None,
         request_id: str | None = None,
+        origin: int | None = None,
     ) -> dict[str, Any]:
-        signed = self._signed_request(
+        return await self.authenticated_request(
+            "POST",
+            path,
             role=role,
-            method="POST",
             operation=operation,
             resource=resource,
             body=body,
             request_id=request_id,
+            origin=origin,
         )
-        url = self._url(path)
-        resp = await self._client.post(
-            path,
-            content=signed.content,
-            headers=signed.headers,
-            timeout=self._timeout,
-        )
-        try:
-            payload = resp.json()
-        except ValueError as exc:
-            raise StorefrontClientError(
-                f"POST {url} returned non-JSON response authentication body"
-            ) from exc
-        self._verify_response(resp, signed, payload)
-        self._raise_for_status("POST", url, resp.status_code, resp.text)
-        if not isinstance(payload, dict):
-            raise StorefrontClientError(f"POST {url} returned non-object JSON")
-        return payload
 
     async def _authenticated_get(
         self,
@@ -544,38 +567,23 @@ class StorefrontClient(_StorefrontClientBase):
         *,
         role: str,
         operation: str,
-        resource: str,
-        params: dict[str, Any] | None = None,
+        resource: str | None,
+        params: Query = None,
         request_id: str | None = None,
         allowed_statuses: frozenset[int] = frozenset(),
         timeout: float | None = None,
     ) -> dict[str, Any]:
-        signed = self._signed_request(
+        return await self._send(
+            "GET",
+            path,
             role=role,
-            method="GET",
             operation=operation,
             resource=resource,
-            request_id=request_id,
-        )
-        url = self._url(path)
-        resp = await self._client.get(
-            path,
             params=params,
-            headers=signed.headers,
-            timeout=self._timeout if timeout is None else timeout,
+            request_id=request_id,
+            allowed_statuses=allowed_statuses,
+            timeout=timeout,
         )
-        try:
-            payload = resp.json()
-        except ValueError as exc:
-            raise StorefrontClientError(
-                f"GET {url} returned non-JSON response authentication body"
-            ) from exc
-        self._verify_response(resp, signed, payload)
-        if resp.status_code not in allowed_statuses:
-            self._raise_for_status("GET", url, resp.status_code, resp.text)
-        if not isinstance(payload, dict):
-            raise StorefrontClientError(f"GET {url} returned non-object JSON")
-        return payload
 
     async def authenticated_request(
         self,
@@ -584,37 +592,82 @@ class StorefrontClient(_StorefrontClientBase):
         *,
         role: str,
         operation: str,
-        resource: str,
+        resource: str | None = None,
         body: Any = EMPTY_BODY,
-        params: dict[str, Any] | None = None,
+        params: Query = None,
         request_id: str | None = None,
+        origin: int | None = None,
     ) -> dict[str, Any]:
         """Send one signed request and return its verified JSON object.
 
         Market-neutral transport for routes this client has no typed method for:
-        the caller names the semantic ``operation`` and the exact ``resource`` the
-        storefront binds, and ``body`` is signed exactly as sent. The response
-        must carry a valid publisher signature; a non-2xx status then raises
-        ``StorefrontClientError`` carrying it.
+        the caller names the semantic ``operation`` and the ``resource`` the
+        storefront binds, the identifier of the one object the operation acts
+        on, or ``None`` for an operation with no target. ``params`` travel as the
+        query, which the signature covers, and ``body`` is signed exactly as
+        sent. The response must carry a valid publisher signature; a non-2xx
+        status then raises ``StorefrontClientError`` carrying it.
+
+        Sending again under the same ``request_id`` is an exact retry, signed
+        afresh with the first attempt's origin, and the storefront resolves it as
+        the route declares: a route that re-runs answers it from current state;
+        a route that records its outcome answers it with the recorded answer
+        while the outcome is retained (24 hours by default), and with a 410
+        ``exact_retry_expired`` after, when the caller reads current state before
+        sending a new request. A 503 ``admission_unavailable`` means nothing about
+        the request was concluded: retry the same request. ``origin`` gives the
+        first signing instant of a request this client did not sign itself.
         """
+        return await self._send(
+            method,
+            path,
+            role=role,
+            operation=operation,
+            resource=resource,
+            body=body,
+            params=params,
+            request_id=request_id,
+            origin=origin,
+        )
+
+    async def _send(
+        self,
+        method: str,
+        path: str,
+        *,
+        role: str,
+        operation: str,
+        resource: str | None,
+        body: Any = EMPTY_BODY,
+        params: Query = None,
+        request_id: str | None = None,
+        origin: int | None = None,
+        allowed_statuses: frozenset[int] = frozenset(),
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
         signed = self._signed_request(
             role=role,
             method=method,
             operation=operation,
             resource=resource,
             body=body,
+            query=params,
             request_id=request_id,
+            origin=origin,
         )
         url = self._url(path)
+        # The query suffix is sent exactly as it was signed, never re-encoded
+        # by the HTTP library.
         resp = await self._client.request(
-            method.upper(),
-            path,
-            params=params,
+            signed.method,
+            path + signed.query,
             content=signed.content,
             headers=signed.headers,
-            timeout=self._timeout,
+            timeout=self._timeout if timeout is None else timeout,
         )
-        return self._authenticated_payload(method.upper(), url, resp, signed)
+        return self._authenticated_payload(
+            signed.method, url, resp, signed, allowed_statuses=allowed_statuses
+        )
 
     async def _get(self, path: str, *, params: dict | None = None) -> dict:
         url = self._url(path)
@@ -633,11 +686,10 @@ class StorefrontClient(_StorefrontClientBase):
     def _system_status_role(self) -> str:
         """Role to assert for system status, which two callers may read.
 
-        The storefront dispatches this route on the asserted role: the
-        administrator middleware handles it and passes a request asserting
-        `service` to the service-peer middleware. A client therefore asserts
-        whichever of the two roles it holds. Anything else falls through to
-        `admin` so the refusal names the role an operator would need.
+        The route admits an administrator and a service peer, each against its
+        own trusted principals, so a client asserts whichever of the two roles
+        it holds. Anything else falls through to `admin` so the refusal names
+        the role an operator would need.
         """
         if self._caller_role in ("admin", "service"):
             return self._caller_role
@@ -654,7 +706,7 @@ class StorefrontClient(_StorefrontClientBase):
                 "/api/v1/system/status",
                 role=self._system_status_role(),
                 operation="admin_system_status",
-                resource="system/status",
+                resource=None,
                 request_id=request_id,
                 allowed_statuses=frozenset({503}),
             )
@@ -670,7 +722,7 @@ class StorefrontClient(_StorefrontClientBase):
         negotiation_id: str | None = None,
         request_id: str | None = None,
     ) -> StageEventListResponse:
-        """GET /api/v1/system/events through admin v2 authentication."""
+        """GET /api/v1/system/events through admin authentication."""
         params: dict[str, Any] = {
             "since_id": since_id,
             "limit": limit,
@@ -688,7 +740,7 @@ class StorefrontClient(_StorefrontClientBase):
                 params=params,
                 role="admin",
                 operation="admin_system_events",
-                resource=_query_resource("system-events", params),
+                resource=None,
                 request_id=request_id,
             )
         )
@@ -739,7 +791,7 @@ class StorefrontClient(_StorefrontClientBase):
         )
 
     # ------------------------------------------------------------------
-    # Listings API (GET endpoints unauthenticated; admin writes use v2 auth)
+    # Listings API (GET endpoints unauthenticated; admin writes use authentication)
     # ------------------------------------------------------------------
 
     async def list_listings(
@@ -822,7 +874,7 @@ class StorefrontClient(_StorefrontClientBase):
         offset: int = 0,
         request_id: str | None = None,
     ) -> NegotiationListResponse:
-        """GET /api/v1/listings/{listing_id}/negotiations through admin v2 auth."""
+        """GET /api/v1/listings/{listing_id}/negotiations through admin authentication."""
         params: dict[str, Any] = {"limit": limit, "offset": offset}
         if terminal_state is not None:
             params["terminal_state"] = terminal_state
@@ -831,14 +883,13 @@ class StorefrontClient(_StorefrontClientBase):
                 raise TypeError("buyer_principal must be a market_identity.Identity")
             params["buyer_scheme"] = buyer_principal.scheme.value
             params["buyer_identifier"] = buyer_principal.identifier
-        prefix = f"{listing_id}/negotiations"
         return NegotiationListResponse.from_dict(
             await self._authenticated_get(
                 f"/api/v1/listings/{listing_id}/negotiations",
                 params=params,
                 role="admin",
                 operation="admin_list_negotiations",
-                resource=_query_resource(prefix, params),
+                resource=listing_id,
                 request_id=request_id,
             )
         )
@@ -850,7 +901,7 @@ class StorefrontClient(_StorefrontClientBase):
         *,
         request_id: str | None = None,
     ) -> NegotiationDetail:
-        """GET one negotiation through admin v2 authentication."""
+        """GET one negotiation through admin authentication."""
         resource = f"{listing_id}/negotiations/{neg_id}"
         return NegotiationDetail.from_dict(
             await self._authenticated_get(
@@ -928,7 +979,7 @@ class StorefrontClient(_StorefrontClientBase):
                 {},
                 role="admin",
                 operation="admin_pause",
-                resource="",
+                resource=None,
                 request_id=request_id,
             )
         )
@@ -954,7 +1005,7 @@ class StorefrontClient(_StorefrontClientBase):
                 {"now": now},
                 role="admin",
                 operation=ADMIN_TIME_OPERATION,
-                resource=ADMIN_TIME_RESOURCE,
+                resource=None,
                 request_id=request_id,
             )
         )
@@ -974,7 +1025,7 @@ class StorefrontClient(_StorefrontClientBase):
             {},
             role="admin",
             operation="admin_pause_lifecycle_loops",
-            resource="lifecycle",
+            resource=None,
             request_id=request_id,
         )
 
@@ -993,7 +1044,7 @@ class StorefrontClient(_StorefrontClientBase):
             {},
             role="admin",
             operation="admin_resume_lifecycle_loops",
-            resource="lifecycle",
+            resource=None,
             request_id=request_id,
         )
 
@@ -1066,7 +1117,7 @@ class StorefrontClient(_StorefrontClientBase):
             {},
             role="admin",
             operation="admin_refresh_site_projections",
-            resource="capacity/projections",
+            resource=None,
             request_id=request_id,
         )
 
@@ -1082,7 +1133,7 @@ class StorefrontClient(_StorefrontClientBase):
                 {},
                 role="admin",
                 operation="admin_resume",
-                resource="",
+                resource=None,
                 request_id=request_id,
             )
         )
@@ -1179,7 +1230,7 @@ class StorefrontClient(_StorefrontClientBase):
                 params=params,
                 role="admin",
                 operation="admin_identity_status",
-                resource=_query_resource("identity-status", params),
+                resource=None,
                 request_id=request_id,
             )
         )
@@ -1232,7 +1283,7 @@ class StorefrontClient(_StorefrontClientBase):
                 body,
                 role="admin",
                 operation="admin_reserve_capacity",
-                resource=listing_id or escrow_uid or "",
+                resource=None,
                 request_id=request_id,
             )
         )
@@ -1249,7 +1300,7 @@ class StorefrontClient(_StorefrontClientBase):
                 {},
                 role="admin",
                 operation="admin_release_reservations",
-                resource="",
+                resource=None,
                 request_id=request_id,
             )
         )
@@ -1263,16 +1314,22 @@ class StorefrontClient(_StorefrontClientBase):
         provider_lease_id: str | None = None,
         released_at: str | None = None,
         request_id: str | None = None,
+        origin: int | None = None,
     ) -> dict:
         """Post a service-authenticated capacity release callback.
 
-        Reuse ``request_id`` with an identical body after an uncertain
-        acknowledgement; changed reuse is rejected locally.
+        After an uncertain acknowledgement, send the same notification again
+        under the same ``request_id`` and ``origin``, the instant it was first
+        signed: the route re-runs on an exact retry, so a resend hours later,
+        re-signed, is dispatched again and converges on the released
+        reservation. A changed reuse of a remembered ``request_id`` is refused
+        locally.
 
         Deal-scoped event from the capacity side: the reservation's lease
         ended and its capacity returned to the pool. The provisioning
         service delivers it point-to-point to the deal's owning storefront,
-        retrying from its durable outbox until the storefront acknowledges it.
+        retrying from its durable event store until the storefront
+        acknowledges it.
         """
         body: dict = {
             "capacity_reservation_id": capacity_reservation_id,
@@ -1291,6 +1348,7 @@ class StorefrontClient(_StorefrontClientBase):
             operation="fulfillment_capacity_released",
             resource=capacity_reservation_id,
             request_id=request_id,
+            origin=origin,
         )
 
     async def evaluate_negotiate(
@@ -1345,7 +1403,7 @@ class StorefrontClient(_StorefrontClientBase):
         paused: bool = False,
         request_id: str | None = None,
     ) -> StorefrontListingCreateResponse:
-        """Create a listing through the seller-authenticated v2 contract."""
+        """Create a listing through the seller-authenticated contract."""
         body = {
             "listing_resource": listing_resource,
             "capacity_source": capacity_source,
@@ -1363,7 +1421,7 @@ class StorefrontClient(_StorefrontClientBase):
                 body,
                 role="seller",
                 operation="create_listing",
-                resource="",
+                resource=None,
                 request_id=request_id,
             )
         )
@@ -1443,7 +1501,7 @@ class StorefrontClient(_StorefrontClientBase):
 
     # ------------------------------------------------------------------
     # Buyer protocol — negotiate / settle
-    # Marketplace identity v2 binds the exact canonical body and request context.
+    # The request's signature binds the exact body sent and its request context.
     # ------------------------------------------------------------------
 
     async def negotiate_new(
@@ -1465,7 +1523,7 @@ class StorefrontClient(_StorefrontClientBase):
         selection_only: bool = False,
         request_id: str | None = None,
     ) -> dict:
-        """POST /api/v1/negotiate/new through the buyer v2 contract.
+        """POST /api/v1/negotiate/new through the buyer contract.
 
         ``provision_terms`` is the required versioned domain envelope. The
         shared client validates only its generic shape and never constructs or
@@ -1627,7 +1685,7 @@ class StorefrontClient(_StorefrontClientBase):
         *,
         request_id: str | None = None,
     ) -> SettleStatusResponse:
-        """GET /api/v1/settle/{escrow_uid}/status through buyer v2 auth."""
+        """GET /api/v1/settle/{escrow_uid}/status through buyer authentication."""
         return SettleStatusResponse.from_dict(
             await self._authenticated_get(
                 SETTLE_STATUS.path(escrow_uid),
@@ -1665,7 +1723,7 @@ class StorefrontClient(_StorefrontClientBase):
                 params={"timeout": timeout_value},
                 role="admin",
                 operation="admin_settle_wait",
-                resource=f"{escrow_uid}?timeout={timeout_value}",
+                resource=escrow_uid,
                 request_id=request_id,
                 timeout=timeout + 10.0,
             )
@@ -1750,7 +1808,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
     caller_role:
         Explicit role bound into every authenticated request.
     expected_publishers:
-        Required with ``signer``; pins v2 responses to one or two publishers.
+        Required with ``signer``; pins version 3 responses to one or two publishers, and is the audience of every request.
     timeout:
         HTTP timeout in seconds.
     transport:
@@ -1798,35 +1856,20 @@ class SyncStorefrontClient(_StorefrontClientBase):
         *,
         role: str,
         operation: str,
-        resource: str,
+        resource: str | None,
         request_id: str | None = None,
+        origin: int | None = None,
     ) -> dict[str, Any]:
-        signed = self._signed_request(
+        return self.authenticated_request(
+            "POST",
+            path,
             role=role,
-            method="POST",
             operation=operation,
             resource=resource,
             body=body,
             request_id=request_id,
+            origin=origin,
         )
-        url = self._url(path)
-        resp = self._client.post(
-            path,
-            content=signed.content,
-            headers=signed.headers,
-            timeout=self._timeout,
-        )
-        try:
-            payload = resp.json()
-        except ValueError as exc:
-            raise StorefrontClientError(
-                f"POST {url} returned non-JSON response authentication body"
-            ) from exc
-        self._verify_response(resp, signed, payload)
-        self._raise_for_status("POST", url, resp.status_code, resp.text)
-        if not isinstance(payload, dict):
-            raise StorefrontClientError(f"POST {url} returned non-object JSON")
-        return payload
 
     def _authenticated_get(
         self,
@@ -1834,38 +1877,23 @@ class SyncStorefrontClient(_StorefrontClientBase):
         *,
         role: str,
         operation: str,
-        resource: str,
-        params: dict[str, Any] | None = None,
+        resource: str | None,
+        params: Query = None,
         request_id: str | None = None,
         allowed_statuses: frozenset[int] = frozenset(),
         timeout: float | None = None,
     ) -> dict[str, Any]:
-        signed = self._signed_request(
+        return self._send(
+            "GET",
+            path,
             role=role,
-            method="GET",
             operation=operation,
             resource=resource,
-            request_id=request_id,
-        )
-        url = self._url(path)
-        resp = self._client.get(
-            path,
             params=params,
-            headers=signed.headers,
-            timeout=self._timeout if timeout is None else timeout,
+            request_id=request_id,
+            allowed_statuses=allowed_statuses,
+            timeout=timeout,
         )
-        try:
-            payload = resp.json()
-        except ValueError as exc:
-            raise StorefrontClientError(
-                f"GET {url} returned non-JSON response authentication body"
-            ) from exc
-        self._verify_response(resp, signed, payload)
-        if resp.status_code not in allowed_statuses:
-            self._raise_for_status("GET", url, resp.status_code, resp.text)
-        if not isinstance(payload, dict):
-            raise StorefrontClientError(f"GET {url} returned non-object JSON")
-        return payload
 
     def authenticated_request(
         self,
@@ -1874,37 +1902,82 @@ class SyncStorefrontClient(_StorefrontClientBase):
         *,
         role: str,
         operation: str,
-        resource: str,
+        resource: str | None = None,
         body: Any = EMPTY_BODY,
-        params: dict[str, Any] | None = None,
+        params: Query = None,
         request_id: str | None = None,
+        origin: int | None = None,
     ) -> dict[str, Any]:
         """Send one signed request and return its verified JSON object.
 
         Market-neutral transport for routes this client has no typed method for:
-        the caller names the semantic ``operation`` and the exact ``resource`` the
-        storefront binds, and ``body`` is signed exactly as sent. The response
-        must carry a valid publisher signature; a non-2xx status then raises
-        ``StorefrontClientError`` carrying it.
+        the caller names the semantic ``operation`` and the ``resource`` the
+        storefront binds, the identifier of the one object the operation acts
+        on, or ``None`` for an operation with no target. ``params`` travel as the
+        query, which the signature covers, and ``body`` is signed exactly as
+        sent. The response must carry a valid publisher signature; a non-2xx
+        status then raises ``StorefrontClientError`` carrying it.
+
+        Sending again under the same ``request_id`` is an exact retry, signed
+        afresh with the first attempt's origin, and the storefront resolves it as
+        the route declares: a route that re-runs answers it from current state;
+        a route that records its outcome answers it with the recorded answer
+        while the outcome is retained (24 hours by default), and with a 410
+        ``exact_retry_expired`` after, when the caller reads current state before
+        sending a new request. A 503 ``admission_unavailable`` means nothing about
+        the request was concluded: retry the same request. ``origin`` gives the
+        first signing instant of a request this client did not sign itself.
         """
+        return self._send(
+            method,
+            path,
+            role=role,
+            operation=operation,
+            resource=resource,
+            body=body,
+            params=params,
+            request_id=request_id,
+            origin=origin,
+        )
+
+    def _send(
+        self,
+        method: str,
+        path: str,
+        *,
+        role: str,
+        operation: str,
+        resource: str | None,
+        body: Any = EMPTY_BODY,
+        params: Query = None,
+        request_id: str | None = None,
+        origin: int | None = None,
+        allowed_statuses: frozenset[int] = frozenset(),
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
         signed = self._signed_request(
             role=role,
             method=method,
             operation=operation,
             resource=resource,
             body=body,
+            query=params,
             request_id=request_id,
+            origin=origin,
         )
         url = self._url(path)
+        # The query suffix is sent exactly as it was signed, never re-encoded
+        # by the HTTP library.
         resp = self._client.request(
-            method.upper(),
-            path,
-            params=params,
+            signed.method,
+            path + signed.query,
             content=signed.content,
             headers=signed.headers,
-            timeout=self._timeout,
+            timeout=self._timeout if timeout is None else timeout,
         )
-        return self._authenticated_payload(method.upper(), url, resp, signed)
+        return self._authenticated_payload(
+            signed.method, url, resp, signed, allowed_statuses=allowed_statuses
+        )
 
     def _get(self, path: str, *, params: dict | None = None) -> dict:
         url = self._url(path)
@@ -1923,11 +1996,10 @@ class SyncStorefrontClient(_StorefrontClientBase):
     def _system_status_role(self) -> str:
         """Role to assert for system status, which two callers may read.
 
-        The storefront dispatches this route on the asserted role: the
-        administrator middleware handles it and passes a request asserting
-        `service` to the service-peer middleware. A client therefore asserts
-        whichever of the two roles it holds. Anything else falls through to
-        `admin` so the refusal names the role an operator would need.
+        The route admits an administrator and a service peer, each against its
+        own trusted principals, so a client asserts whichever of the two roles
+        it holds. Anything else falls through to `admin` so the refusal names
+        the role an operator would need.
         """
         if self._caller_role in ("admin", "service"):
             return self._caller_role
@@ -1944,7 +2016,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
                 "/api/v1/system/status",
                 role=self._system_status_role(),
                 operation="admin_system_status",
-                resource="system/status",
+                resource=None,
                 request_id=request_id,
                 allowed_statuses=frozenset({503}),
             )
@@ -1960,7 +2032,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
         negotiation_id: str | None = None,
         request_id: str | None = None,
     ) -> StageEventListResponse:
-        """GET /api/v1/system/events through admin v2 authentication."""
+        """GET /api/v1/system/events through admin authentication."""
         params: dict[str, Any] = {
             "since_id": since_id,
             "limit": limit,
@@ -1978,7 +2050,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
                 params=params,
                 role="admin",
                 operation="admin_system_events",
-                resource=_query_resource("system-events", params),
+                resource=None,
                 request_id=request_id,
             )
         )
@@ -2103,7 +2175,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
         offset: int = 0,
         request_id: str | None = None,
     ) -> NegotiationListResponse:
-        """GET /api/v1/listings/{listing_id}/negotiations through admin v2 auth."""
+        """GET /api/v1/listings/{listing_id}/negotiations through admin authentication."""
         params: dict[str, Any] = {"limit": limit, "offset": offset}
         if terminal_state is not None:
             params["terminal_state"] = terminal_state
@@ -2112,14 +2184,13 @@ class SyncStorefrontClient(_StorefrontClientBase):
                 raise TypeError("buyer_principal must be a market_identity.Identity")
             params["buyer_scheme"] = buyer_principal.scheme.value
             params["buyer_identifier"] = buyer_principal.identifier
-        prefix = f"{listing_id}/negotiations"
         return NegotiationListResponse.from_dict(
             self._authenticated_get(
                 f"/api/v1/listings/{listing_id}/negotiations",
                 params=params,
                 role="admin",
                 operation="admin_list_negotiations",
-                resource=_query_resource(prefix, params),
+                resource=listing_id,
                 request_id=request_id,
             )
         )
@@ -2131,7 +2202,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
         *,
         request_id: str | None = None,
     ) -> NegotiationDetail:
-        """GET one negotiation through admin v2 authentication."""
+        """GET one negotiation through admin authentication."""
         resource = f"{listing_id}/negotiations/{neg_id}"
         return NegotiationDetail.from_dict(
             self._authenticated_get(
@@ -2209,7 +2280,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
                 {},
                 role="admin",
                 operation="admin_pause",
-                resource="",
+                resource=None,
                 request_id=request_id,
             )
         )
@@ -2230,7 +2301,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
                 {"now": now},
                 role="admin",
                 operation=ADMIN_TIME_OPERATION,
-                resource=ADMIN_TIME_RESOURCE,
+                resource=None,
                 request_id=request_id,
             )
         )
@@ -2250,7 +2321,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
             {},
             role="admin",
             operation="admin_pause_lifecycle_loops",
-            resource="lifecycle",
+            resource=None,
             request_id=request_id,
         )
 
@@ -2269,7 +2340,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
             {},
             role="admin",
             operation="admin_resume_lifecycle_loops",
-            resource="lifecycle",
+            resource=None,
             request_id=request_id,
         )
 
@@ -2342,7 +2413,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
             {},
             role="admin",
             operation="admin_refresh_site_projections",
-            resource="capacity/projections",
+            resource=None,
             request_id=request_id,
         )
 
@@ -2358,7 +2429,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
                 {},
                 role="admin",
                 operation="admin_resume",
-                resource="",
+                resource=None,
                 request_id=request_id,
             )
         )
@@ -2455,7 +2526,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
                 params=params,
                 role="admin",
                 operation="admin_identity_status",
-                resource=_query_resource("identity-status", params),
+                resource=None,
                 request_id=request_id,
             )
         )
@@ -2508,7 +2579,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
                 body,
                 role="admin",
                 operation="admin_reserve_capacity",
-                resource=listing_id or escrow_uid or "",
+                resource=None,
                 request_id=request_id,
             )
         )
@@ -2525,7 +2596,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
                 {},
                 role="admin",
                 operation="admin_release_reservations",
-                resource="",
+                resource=None,
                 request_id=request_id,
             )
         )
@@ -2539,11 +2610,16 @@ class SyncStorefrontClient(_StorefrontClientBase):
         provider_lease_id: str | None = None,
         released_at: str | None = None,
         request_id: str | None = None,
+        origin: int | None = None,
     ) -> dict:
         """Post a service-authenticated capacity release callback.
 
-        Reuse ``request_id`` with an identical body after an uncertain
-        acknowledgement; changed reuse is rejected locally.
+        After an uncertain acknowledgement, send the same notification again
+        under the same ``request_id`` and ``origin``, the instant it was first
+        signed: the route re-runs on an exact retry, so a resend hours later,
+        re-signed, is dispatched again and converges on the released
+        reservation. A changed reuse of a remembered ``request_id`` is refused
+        locally.
         """
         body: dict[str, Any] = {
             "capacity_reservation_id": capacity_reservation_id,
@@ -2562,6 +2638,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
             operation="fulfillment_capacity_released",
             resource=capacity_reservation_id,
             request_id=request_id,
+            origin=origin,
         )
 
     def evaluate_negotiate(
@@ -2616,7 +2693,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
         paused: bool = False,
         request_id: str | None = None,
     ) -> StorefrontListingCreateResponse:
-        """Create a listing through the seller-authenticated v2 contract."""
+        """Create a listing through the seller-authenticated contract."""
         body = {
             "listing_resource": listing_resource,
             "capacity_source": capacity_source,
@@ -2634,7 +2711,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
                 body,
                 role="seller",
                 operation="create_listing",
-                resource="",
+                resource=None,
                 request_id=request_id,
             )
         )
@@ -2714,7 +2791,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
 
     # ------------------------------------------------------------------
     # Buyer protocol — negotiate / settle
-    # Marketplace identity v2 binds the exact canonical body and request context.
+    # The request's signature binds the exact body sent and its request context.
     # ------------------------------------------------------------------
 
     def negotiate_new(
@@ -2736,7 +2813,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
         selection_only: bool = False,
         request_id: str | None = None,
     ) -> dict:
-        """POST /api/v1/negotiate/new through the buyer v2 contract.
+        """POST /api/v1/negotiate/new through the buyer contract.
 
         ``provision_terms`` is the required versioned domain envelope. The
         shared client validates its generic shape without interpreting payload.
@@ -2895,7 +2972,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
         *,
         request_id: str | None = None,
     ) -> SettleStatusResponse:
-        """GET /api/v1/settle/{escrow_uid}/status through buyer v2 auth."""
+        """GET /api/v1/settle/{escrow_uid}/status through buyer authentication."""
         return SettleStatusResponse.from_dict(
             self._authenticated_get(
                 SETTLE_STATUS.path(escrow_uid),
@@ -2933,7 +3010,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
                 params={"timeout": timeout_value},
                 role="admin",
                 operation="admin_settle_wait",
-                resource=f"{escrow_uid}?timeout={timeout_value}",
+                resource=escrow_uid,
                 request_id=request_id,
                 timeout=timeout + 10.0,
             )

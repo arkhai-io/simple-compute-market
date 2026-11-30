@@ -151,7 +151,7 @@ def test_a_declaration_naming_no_host_is_not_admitted_where_the_pool_needs_one()
     _declare(ledger, "no-host")
 
     assert ledger.probe(claim=VM_CLAIM) is None
-    assert ledger.reserve(claim=VM_CLAIM, deal_ref={}) is None
+    assert ledger.reserve(placement_key="placement-1", claim=VM_CLAIM, deal_ref={}) is None
     assert _no_hold_exists(ledger)
 
 
@@ -161,7 +161,7 @@ def test_the_claim_falls_through_to_a_declaration_naming_a_host():
     _declare(ledger, "no-host")
     _declare(ledger, "hosted", host_id="kvm1")
 
-    reserved = ledger.reserve(claim=VM_CLAIM, deal_ref={})
+    reserved = ledger.reserve(placement_key="placement-2", claim=VM_CLAIM, deal_ref={})
 
     assert reserved is not None
     assert reserved["resource_id"] == "hosted"
@@ -171,7 +171,7 @@ def test_a_declaration_naming_no_host_is_admitted_where_no_host_is_needed():
     ledger = _make_ledger(needs_host=False)
     _declare(ledger, "no-host")
 
-    reserved = ledger.reserve(claim=VM_CLAIM, deal_ref={})
+    reserved = ledger.reserve(placement_key="placement-3", claim=VM_CLAIM, deal_ref={})
 
     assert reserved is not None
     assert reserved["resource_id"] == "no-host"
@@ -183,7 +183,7 @@ def test_where_no_host_is_needed_a_report_refuses_nothing():
     )
     _declare(ledger, "named", host_id="disabled-host")
 
-    reserved = ledger.reserve(claim=VM_CLAIM, deal_ref={})
+    reserved = ledger.reserve(placement_key="placement-4", claim=VM_CLAIM, deal_ref={})
 
     assert reserved["resource_id"] == "named"
 
@@ -193,7 +193,7 @@ def test_without_a_report_any_named_host_is_admitted():
     ledger = _make_ledger(needs_host=True)
     _declare(ledger, "named", host_id="not-registered-anywhere")
 
-    assert ledger.reserve(claim=VM_CLAIM, deal_ref={}) is not None
+    assert ledger.reserve(placement_key="placement-5", claim=VM_CLAIM, deal_ref={}) is not None
 
 
 @pytest.mark.parametrize(
@@ -207,7 +207,7 @@ def test_probe_and_reserve_refuse_a_host_not_taking_delivery_and_fall_through(ho
     _declare(ledger, "hosted", host_id="kvm1")
 
     assert ledger.probe(claim=VM_CLAIM)["resource_id"] == "hosted"
-    reserved = ledger.reserve(claim=VM_CLAIM, deal_ref={})
+    reserved = ledger.reserve(placement_key="placement-6", claim=VM_CLAIM, deal_ref={})
 
     assert reserved["resource_id"] == "hosted"
 
@@ -219,7 +219,7 @@ def test_each_admission_reads_the_report_once_in_its_own_session():
     _declare(ledger, "second", host_id="kvm1-other")
 
     ledger.probe(claim=VM_CLAIM)
-    ledger.reserve(claim=VM_CLAIM, deal_ref={})
+    ledger.reserve(placement_key="placement-7", claim=VM_CLAIM, deal_ref={})
 
     # One read per call, however many candidates it walks, each in a session
     # of the call's own.
@@ -239,7 +239,7 @@ def test_each_admission_reads_each_pool_once_in_the_session_that_reserves():
     pools = ledger._pool_facts
     pools.reads.clear()
 
-    reserved = ledger.reserve(claim=VM_CLAIM, deal_ref={})
+    reserved = ledger.reserve(placement_key="placement-pools-read-once", claim=VM_CLAIM, deal_ref={})
 
     assert reserved["resource_id"] == "hosted"
     assert [pool_id for _, pool_id in pools.reads] == [DEFAULT_POOL_ID]
@@ -257,7 +257,7 @@ def test_a_claim_only_a_host_not_taking_delivery_could_serve_gets_no_capacity(ho
     _declare(ledger, "undeliverable", host_id=host_id)
 
     assert ledger.probe(claim=VM_CLAIM) is None
-    assert ledger.reserve(claim=VM_CLAIM, deal_ref={}) is None
+    assert ledger.reserve(placement_key="placement-8", claim=VM_CLAIM, deal_ref={}) is None
     assert _no_hold_exists(ledger)
 
 
@@ -269,7 +269,7 @@ def test_a_host_returned_to_the_report_is_matched_again():
 
     hosts.host_ids.add("kvm1")
 
-    assert ledger.reserve(claim=VM_CLAIM, deal_ref={})["resource_id"] == "named"
+    assert ledger.reserve(placement_key="placement-9", claim=VM_CLAIM, deal_ref={})["resource_id"] == "named"
 
 
 def test_a_disabled_declaration_stays_unmatched_and_unoffered_when_its_host_returns():
@@ -291,7 +291,7 @@ def test_resize_applies_the_same_rule():
     ledger = _make_ledger(needs_host=True)
     _declare(ledger, "hosted", host_id="kvm1", units=2)
     _declare(ledger, "no-host", units=8)
-    reserved = ledger.reserve(claim=VM_CLAIM, deal_ref={})
+    reserved = ledger.reserve(placement_key="placement-10", claim=VM_CLAIM, deal_ref={})
 
     resized = ledger.resize_reservation(
         old_capacity_reservation_id=reserved["capacity_reservation_id"],
@@ -310,7 +310,7 @@ def test_resize_refuses_a_declaration_whose_host_is_disabled():
     ledger = _make_ledger(needs_host=True, deliverable_hosts=hosts)
     _declare(ledger, "hosted", host_id="kvm1", units=2)
     _declare(ledger, "big", host_id="kvm2", units=8)
-    reserved = ledger.reserve(claim=VM_CLAIM, deal_ref={})
+    reserved = ledger.reserve(placement_key="placement-11", claim=VM_CLAIM, deal_ref={})
 
     resized = ledger.resize_reservation(
         old_capacity_reservation_id=reserved["capacity_reservation_id"],
@@ -334,7 +334,7 @@ def test_resize_falls_through_to_a_declaration_with_a_usable_host(host_id):
     # Registered before the usable one, so it would be the first candidate.
     _declare(ledger, "undeliverable", host_id=host_id, units=8)
     _declare(ledger, "usable", host_id="kvm3", units=8)
-    reserved = ledger.reserve(claim=VM_CLAIM, deal_ref={})
+    reserved = ledger.reserve(placement_key="placement-12", claim=VM_CLAIM, deal_ref={})
 
     resized = ledger.resize_reservation(
         old_capacity_reservation_id=reserved["capacity_reservation_id"],
@@ -351,7 +351,7 @@ def test_assignment_refuses_a_destination_naming_no_host():
     ledger = _make_ledger(needs_host=True)
     _declare(ledger, "hosted", host_id="kvm1")
     _declare(ledger, "no-host")
-    reserved = ledger.reserve(claim=VM_CLAIM, deal_ref={})
+    reserved = ledger.reserve(placement_key="placement-13", claim=VM_CLAIM, deal_ref={})
 
     with pytest.raises(CapacityConflictError, match="names no host"):
         ledger.assign_settlement_resource(
@@ -365,7 +365,7 @@ def test_assignment_refuses_a_destination_whose_host_is_disabled_and_keeps_the_d
     ledger = _make_ledger(needs_host=True, deliverable_hosts=hosts)
     _declare(ledger, "hosted", host_id="kvm1")
     _declare(ledger, "other", host_id="kvm2")
-    reserved = ledger.reserve(claim=VM_CLAIM, deal_ref={})
+    reserved = ledger.reserve(placement_key="placement-14", claim=VM_CLAIM, deal_ref={})
     assert reserved["resource_id"] == "hosted"
     version = _capacity_version(ledger)
 
@@ -599,12 +599,12 @@ def test_no_write_commits_between_a_decisions_host_read_and_its_end(tmp_path):
     ledger, hosts = _file_backed_ledger(tmp_path)
 
     ledger.probe(claim=VM_CLAIM)
-    reserved = ledger.reserve(claim=VM_CLAIM, deal_ref={})
+    reserved = ledger.reserve(placement_key="placement-15", claim=VM_CLAIM, deal_ref={})
     ledger.resize_reservation(
         old_capacity_reservation_id=reserved["capacity_reservation_id"],
         new_claim={"offering_mode": "vm", "gpu_count": 4},
     )
-    second = ledger.reserve(claim=VM_CLAIM, deal_ref={})
+    second = ledger.reserve(placement_key="placement-16", claim=VM_CLAIM, deal_ref={})
     ledger.assign_settlement_resource(
         capacity_reservation_id=second["capacity_reservation_id"],
         settlement_resource_id="other",
@@ -617,10 +617,10 @@ def test_no_write_commits_between_a_decisions_host_read_and_its_end(tmp_path):
 def test_a_decision_holds_writes_off_after_lapsing_an_expired_hold(tmp_path):
     """Lapsing commits, so the decision's transaction begins after it."""
     ledger, hosts = _file_backed_ledger(tmp_path)
-    lapsing = ledger.reserve(claim=VM_CLAIM, deal_ref={}, ttl_seconds=-1)
+    lapsing = ledger.reserve(placement_key="placement-17", claim=VM_CLAIM, deal_ref={}, ttl_seconds=-1)
     hosts.writes_held_off.clear()
 
-    reserved = ledger.reserve(claim=VM_CLAIM, deal_ref={})
+    reserved = ledger.reserve(placement_key="placement-18", claim=VM_CLAIM, deal_ref={})
 
     assert ledger.get_reservation(lapsing["capacity_reservation_id"])["state"] == (
         "released"

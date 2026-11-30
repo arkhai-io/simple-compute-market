@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from market_contact_exchange import (
     INTRODUCTION_COMPLETION_UNAVAILABLE,
+    INTRODUCTION_ROUTES,
     AuthorizedIntroductionRequest,
     IntroductionAgreement,
     IntroductionPayloadsDeletedError,
@@ -19,7 +20,7 @@ from market_contact_exchange import (
     IntroductionStart,
     introduction_projection,
 )
-from market_identity import Identity, IdentityScheme
+from market_identity import ExactRetry, Identity, IdentityScheme
 
 BUYER = Identity(scheme=IdentityScheme.EIP191, identifier="0x" + "11" * 20)
 SELLER = Identity(scheme=IdentityScheme.EIP191, identifier="0x" + "22" * 20)
@@ -38,8 +39,6 @@ class Harness:
         self.records: dict[str, IntroductionRecord] = {}
         self.completions: list[str] = []
         self.claims: set[str] = set()
-        #: What every authorization answers, once set, instead of a fresh request.
-        self.replay: AuthorizedIntroductionRequest | None = None
         self.agreement = IntroductionAgreement(
             agreement_ref="neg-1",
             obligation_ref=_OBLIGATION_REF,
@@ -66,8 +65,6 @@ class Harness:
         caller = request_context["principal"]
         if caller not in allowed_principals:
             raise IntroductionRouteError(403, "caller is not an introduction party")
-        if self.replay is not None:
-            return self.replay
         return AuthorizedIntroductionRequest(principal=caller)
 
     async def persist(
@@ -479,20 +476,21 @@ def _failing_once(harness: Harness) -> None:
     harness.complete = complete  # type: ignore[method-assign]
 
 
-async def test_an_exact_replay_of_a_completed_start_delivers_nothing_more() -> None:
+async def test_a_completed_start_repeated_after_the_contact_changed_is_answered_from_its_record() -> None:
     harness = Harness()
     delivered: list[str] = []
-    service = harness.service(deliver=_recording(delivered))
-    first = await service.start({"principal": BUYER}, _start())
-    harness.completions.clear()
-
-    harness.replay = AuthorizedIntroductionRequest(
-        principal=BUYER, exact_retry=True, recorded_outcome=(200, first)
+    first = await harness.service(deliver=_recording(delivered)).start(
+        {"principal": BUYER}, _start()
     )
-    assert await service.start({"principal": BUYER}, _start()) == first
 
+    reconfigured = harness.service(
+        deliver=_recording(delivered), seller_contact={"telegram": "@someone_else"}
+    )
+    again = await reconfigured.start({"principal": BUYER}, _start())
+
+    assert again == first
+    assert harness.resolved == []
     assert delivered == [_OBLIGATION_REF]
-    assert harness.completions == []
 
 
 async def test_a_new_start_completes_a_reveal_whose_first_completion_failed() -> None:
@@ -517,30 +515,6 @@ async def test_a_new_start_completes_a_reveal_whose_first_completion_failed() ->
 
     await service.start({"principal": BUYER}, _start())
     assert delivered == [_OBLIGATION_REF]
-
-
-async def test_an_exact_replay_of_a_failed_start_answers_its_503_and_completes_nothing() -> None:
-    harness = Harness()
-    delivered: list[str] = []
-    _failing_once(harness)
-    service = harness.service(deliver=_recording(delivered))
-    with pytest.raises(IntroductionRouteError) as failed:
-        await service.start({"principal": BUYER}, _start())
-    harness.completions.clear()
-
-    harness.replay = AuthorizedIntroductionRequest(
-        principal=BUYER,
-        exact_retry=True,
-        recorded_outcome=(failed.value.status_code, failed.value.detail),
-    )
-    with pytest.raises(IntroductionRouteError) as replayed:
-        await service.start({"principal": BUYER}, _start())
-
-    assert replayed.value.status_code == 503
-    assert replayed.value.detail == INTRODUCTION_COMPLETION_UNAVAILABLE
-    assert harness.completions == []
-    assert harness.claims == set()
-    assert delivered == []
 
 
 async def test_of_two_concurrent_completing_starts_exactly_one_dispatches() -> None:
@@ -639,3 +613,28 @@ async def test_a_deletion_committing_before_the_claim_leaves_the_start_its_dispa
         )
     assert caught.value.status_code == 410
     assert len(delivered) == 1
+
+
+def test_every_introduction_operation_declares_its_exact_retry_resolution_and_target() -> None:
+    declared = {
+        operation: (
+            route.method, route.path, route.roles, route.exact_retry,
+            route.resource_field, route.resource_in_body,
+        )
+        for operation, route in INTRODUCTION_ROUTES.items()
+    }
+
+    assert declared == {
+        "introduction_start": (
+            "POST", "/api/v1/introductions", frozenset({"buyer"}), ExactRetry.RERUN,
+            "obligation_ref", True,
+        ),
+        "introduction_read": (
+            "GET", "/api/v1/introductions/{obligation_ref}", frozenset({"buyer", "seller"}),
+            ExactRetry.RERUN, "obligation_ref", False,
+        ),
+        "admin_delete_introduction_payloads": (
+            "DELETE", "/api/v1/admin/introductions/{obligation_ref}/payloads",
+            frozenset({"admin"}), ExactRetry.RECORDED, "obligation_ref", False,
+        ),
+    }

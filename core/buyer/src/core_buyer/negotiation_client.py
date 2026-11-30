@@ -57,18 +57,16 @@ from market_core.schemas import (
     SettlementSelection,
 )
 from market_identity import (
-    EMPTY_BODY,
-    AuthenticatedResponse,
     EnvelopeCapture,
     Identity,
-    capture_envelope,
-    RequestEnvelope,
+    MarketRequest,
     Signer,
     TrustedIdentitySet,
-    canonical_body_hash,
-    sign_request,
-    verify_response,
+    capture_envelope,
+    sign_market_request,
+    verify_market_response,
 )
+from market_identity.wire import CONTENT_DIGEST, SIGNATURE, SIGNATURE_INPUT
 
 
 DEFAULT_MAX_ROUNDS = 10
@@ -631,13 +629,6 @@ def _validate_settlement_acceptance(
         )
 
 
-_SIGNATURE_VERSION_HEADER = "X-Market-Signature-Version"
-_IDENTITY_SCHEME_HEADER = "X-Market-Identity-Scheme"
-_IDENTITY_IDENTIFIER_HEADER = "X-Market-Identity-Identifier"
-_ROLE_HEADER = "X-Market-Role"
-_REQUEST_ID_HEADER = "X-Market-Request-ID"
-_TIMESTAMP_HEADER = "X-Market-Timestamp"
-_SIGNATURE_HEADER = "X-Market-Signature"
 _MAX_RESPONSE_SKEW = 300
 
 
@@ -669,20 +660,13 @@ def _header(headers: Mapping[str, str] | Any, name: str) -> str | None:
     return None
 
 
-#: Every header the shared version 2 response authentication is built from.
-_RESPONSE_AUTHENTICATION_HEADERS = (
-    _SIGNATURE_VERSION_HEADER,
-    _ROLE_HEADER,
-    _IDENTITY_SCHEME_HEADER,
-    _IDENTITY_IDENTIFIER_HEADER,
-    _REQUEST_ID_HEADER,
-    _TIMESTAMP_HEADER,
-    _SIGNATURE_HEADER,
-)
+#: Every header the version 3 response signature is carried in.
+_RESPONSE_AUTHENTICATION_HEADERS = (SIGNATURE, SIGNATURE_INPUT, CONTENT_DIGEST)
 
 
-def _authentication_description(response_headers: Any) -> str:
-    """Say whether the answer was authenticated, never with what."""
+def _authentication_description(response_headers: Any) -> str | None:
+    """Say whether the answer carried its authentication, never with what; ``None``
+    when every field is present, so the signature itself decides."""
 
     missing = [
         name
@@ -696,7 +680,7 @@ def _authentication_description(response_headers: Any) -> str:
             "carried incomplete response authentication, missing "
             + ", ".join(sorted(missing))
         )
-    return "returned unreadable response authentication"
+    return None
 
 
 def _authenticated_json(
@@ -707,69 +691,108 @@ def _authenticated_json(
     principal: Identity,
     method: str,
     operation: str,
-    resource: str,
+    resource: str | None,
     expected_response_principals: TrustedIdentitySet,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     request_id: str | None = None,
-    timestamp: int | None = None,
-    expected_response_role: str = "seller",
+    origin: int | None = None,
     capture: EnvelopeCapture | None = None,
 ) -> dict[str, Any]:
-    """Send one v2-authenticated JSON request and verify a pinned response."""
+    """Send one version 3 signed JSON request and verify its pinned response.
+
+    The request is addressed to ``expected_response_principals``, the storefront
+    principals the buyer accepts the answer from. ``resource`` names the one
+    object the operation acts on, or ``None`` for an operation with none. An
+    exact retry passes the ``request_id`` and ``origin`` of the request it
+    repeats; it is re-signed with a fresh ``created``. Both signed messages are
+    captured as records, the response's first.
+    """
 
     if signer.identity != principal:
         raise ValueError("buyer signer identity does not match request principal")
     if not isinstance(expected_response_principals, TrustedIdentitySet):
         raise ValueError("a pinned response principal set is required")
-    request_id = request_id or uuid.uuid4().hex
-    timestamp = injected_time.now() if timestamp is None else timestamp
-    body_value: Any = EMPTY_BODY if body is None else body
-    authenticated = sign_request(
-        signer=signer,
-        envelope=RequestEnvelope(
-            role="buyer",
-            principal=principal,
-            method=method,
-            operation=operation,
-            resource=resource,
-            request_id=request_id,
-            timestamp=timestamp,
-            body_hash=canonical_body_hash(body_value),
-        ),
+    now = injected_time.now()
+    request = MarketRequest(
+        method=method.upper(),
+        role="buyer",
+        operation=operation,
+        resource=resource,
+        request_id=request_id or uuid.uuid4().hex,
+        origin=now if origin is None else origin,
     )
-    headers = {
-        "Accept": "application/json",
-        _SIGNATURE_VERSION_HEADER: authenticated.protocol,
-        _IDENTITY_SCHEME_HEADER: authenticated.principal.scheme.value,
-        _IDENTITY_IDENTIFIER_HEADER: authenticated.principal.identifier,
-        _ROLE_HEADER: authenticated.role,
-        _REQUEST_ID_HEADER: authenticated.request_id,
-        _TIMESTAMP_HEADER: str(authenticated.timestamp),
-        _SIGNATURE_HEADER: authenticated.proof.value,
-    }
-    data = None
+    data = b""
     if body is not None:
-        headers["Content-Type"] = "application/json"
         data = json.dumps(
             body,
             separators=(",", ":"),
             sort_keys=True,
             ensure_ascii=False,
         ).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    signed = sign_market_request(
+        signer=signer,
+        request=request,
+        body=data,
+        created=now,
+        audience=expected_response_principals,
+    )
+    headers = {"Accept": "application/json", **signed.headers}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(
+        url, data=data if body is not None else None, headers=headers, method=request.method
+    )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw_response = resp.read()
-            text = raw_response.decode("utf-8")
             response_headers = getattr(resp, "headers", None)
             response_status = int(getattr(resp, "status", 200))
     except urllib.error.HTTPError as exc:
         raw_response = exc.read()
-        text = raw_response.decode("utf-8", errors="replace")
         response_headers = getattr(exc, "headers", None)
         response_status = int(exc.code)
     except Exception as exc:
         raise RuntimeError(f"{method} {url} failed: {exc}") from exc
+    text = raw_response.decode("utf-8", errors="replace")
+
+    # A response with no authentication is indistinguishable by shape from one
+    # signed badly, and the two want different repairs: the first is usually a
+    # route, identity, or authorization problem several layers away, the second
+    # a protocol fault. The status and whether the answer was authenticated at
+    # all separate them. The body stays out -- that is what the redaction here
+    # is for -- and so do header values, which fingerprint the exchange.
+    missing = _authentication_description(response_headers)
+    if missing is not None:
+        raise RuntimeError(f"{method} {url} -> HTTP {response_status} {missing}")
+    verification = verify_market_response(
+        status=response_status,
+        headers=dict(response_headers or {}),
+        body=raw_response,
+        request=request.binding,
+        expected_principals=expected_response_principals,
+        now=injected_time.now(),
+        max_skew=_MAX_RESPONSE_SKEW,
+    )
+    if not verification.verified or verification.record is None:
+        raise RuntimeError(
+            f"{method} {url} response authentication failed: {verification.code.value}"
+        )
+    verified_at = injected_time.now()
+    capture_envelope(
+        capture,
+        envelope=verification.record,
+        raw_body=raw_response,
+        verified_at=verified_at,
+        expected_principals=expected_response_principals,
+    )
+    assert signed.record is not None
+    capture_envelope(
+        capture,
+        envelope=signed.record,
+        raw_body=data,
+        verified_at=verified_at,
+        expected_principals=TrustedIdentitySet(identities=(principal,)),
+    )
 
     if text:
         try:
@@ -780,66 +803,6 @@ def _authenticated_json(
             ) from exc
     else:
         payload = {}
-
-    try:
-        signed_response = AuthenticatedResponse.model_validate(
-            {
-                "protocol": _header(response_headers, _SIGNATURE_VERSION_HEADER),
-                "role": _header(response_headers, _ROLE_HEADER),
-                "principal": {
-                    "scheme": _header(response_headers, _IDENTITY_SCHEME_HEADER),
-                    "identifier": _header(
-                        response_headers, _IDENTITY_IDENTIFIER_HEADER
-                    ),
-                },
-                "method": method,
-                "operation": operation,
-                "resource": resource,
-                "request_id": _header(response_headers, _REQUEST_ID_HEADER),
-                "timestamp": int(_header(response_headers, _TIMESTAMP_HEADER) or ""),
-                "status": response_status,
-                "body_hash": canonical_body_hash(payload if text else EMPTY_BODY),
-                "proof": {
-                    "scheme": _header(response_headers, _IDENTITY_SCHEME_HEADER),
-                    "value": _header(response_headers, _SIGNATURE_HEADER),
-                },
-            }
-        )
-    except (TypeError, ValueError) as exc:
-        # A response with no authentication headers is indistinguishable by
-        # shape from one signed badly, and the two want different repairs: the
-        # first is usually a route, identity, or authorization problem several
-        # layers away, the second a protocol fault. The status and whether the
-        # answer was authenticated at all separate them. The body stays out --
-        # that is what the redaction here is for -- and so do header values,
-        # which fingerprint the exchange.
-        raise RuntimeError(
-            f"{method} {url} -> HTTP {response_status} "
-            f"{_authentication_description(response_headers)}"
-        ) from exc
-    reference = injected_time.now()
-    verification = verify_response(
-        signed_response,
-        body=payload if text else EMPTY_BODY,
-        now=reference,
-        max_skew=_MAX_RESPONSE_SKEW,
-        expected_role=expected_response_role,
-        expected_principals=expected_response_principals,
-        expected_method=method,
-        expected_operation=operation,
-        expected_resource=resource,
-        expected_request_id=request_id,
-        capture=capture,
-        raw_body=raw_response,
-        headers=dict(response_headers or {}),
-    )
-    if not verification.verified:
-        raise RuntimeError(
-            f"{method} {url} response authentication failed: {verification.code.value}"
-        )
-    capture_envelope(capture, envelope=authenticated, raw_body=data or b"", headers=headers,
-                     verified_at=reference,
-                     expected_principals=TrustedIdentitySet(identities=(principal,)))
     if not 200 <= response_status < 300:
         raise AuthenticatedHTTPError(
             f"{method} {url} -> authenticated HTTP {response_status}: {text[:500]}",

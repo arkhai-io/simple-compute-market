@@ -1,12 +1,16 @@
-"""The signed-resource contract binds every request unambiguously."""
+"""The route contract binds every request unambiguously and declares each operation."""
 
 from __future__ import annotations
 
 import pytest
-from market_identity import EMPTY_BODY
+from market_identity import EMPTY_BODY, ExactRetry
 
-from market_pool_overrides import PoolOverrideContractError, pool_override_contract
-from market_pool_overrides.contract import address_resource, read_resource
+from market_pool_overrides import (
+    POOL_OVERRIDE_ROUTES,
+    PoolOverrideContractError,
+    pool_override_contract,
+)
+from market_pool_overrides.contract import address_resource
 
 BODY = {"site_id": "site/a", "pool_id": "gpu?x=1&y=%", "offering_mode": "vm", "terms": {}}
 
@@ -40,23 +44,48 @@ def test_a_delete_binds_its_query_and_signs_no_body():
     assert contract.body is EMPTY_BODY
 
 
+def test_a_single_read_binds_the_address_its_query_names():
+    contract = pool_override_contract(
+        "GET", [("offering_mode", "vm"), ("pool_id", "gpu"), ("site_id", "a/b")], EMPTY_BODY
+    )
+
+    assert (contract.operation, contract.resource) == ("admin_get_pool_override", "a%2Fb/gpu/vm")
+
+
 @pytest.mark.parametrize(
-    ("query", "operation", "resource"),
-    [
-        ([("offering_mode", "vm"), ("pool_id", "gpu"), ("site_id", "a")],
-         "admin_get_pool_override", "pool-overrides?offering_mode=vm&pool_id=gpu&site_id=a"),
-        ([("site_id", "a/b")], "admin_list_pool_overrides", "pool-overrides?site_id=a%2Fb"),
-        ([("site_id", "a"), ("pool_id", "gpu")], "admin_list_pool_overrides",
-         "pool-overrides?pool_id=gpu&site_id=a"),
-        # An empty query signs no trailing "?".
-        ([], "admin_list_pool_overrides", "pool-overrides"),
-    ],
+    "query",
+    [[], [("site_id", "a/b")], [("site_id", "a"), ("pool_id", "gpu")]],
 )
-def test_a_read_binds_its_sorted_query(query, operation, resource):
+def test_the_list_read_has_no_target_and_its_filters_stay_in_the_query(query):
     contract = pool_override_contract("GET", query, EMPTY_BODY)
 
-    assert (contract.operation, contract.resource) == (operation, resource)
-    assert read_resource(dict(query)) == resource
+    assert (contract.operation, contract.resource) == ("admin_list_pool_overrides", None)
+
+
+def test_every_operation_declares_its_exact_retry_resolution_and_target():
+    declared = {
+        operation: (route.method, route.roles, route.exact_retry, route.has_target)
+        for operation, route in POOL_OVERRIDE_ROUTES.items()
+    }
+
+    assert declared == {
+        "admin_put_pool_override": ("PUT", frozenset({"admin"}), ExactRetry.RECORDED, True),
+        "admin_delete_pool_override": ("DELETE", frozenset({"admin"}), ExactRetry.RECORDED, True),
+        "admin_get_pool_override": ("GET", frozenset({"admin"}), ExactRetry.RERUN, True),
+        "admin_list_pool_overrides": ("GET", frozenset({"admin"}), ExactRetry.RERUN, False),
+    }
+
+
+def test_a_bound_request_names_its_declaration_and_states_a_resource_exactly_when_it_has_a_target():
+    for method, query, body in [
+        ("PUT", [], BODY),
+        ("DELETE", [("site_id", "a"), ("pool_id", "gpu"), ("offering_mode", "vm")], EMPTY_BODY),
+        ("GET", [("site_id", "a"), ("pool_id", "gpu"), ("offering_mode", "vm")], EMPTY_BODY),
+        ("GET", [], EMPTY_BODY),
+    ]:
+        contract = pool_override_contract(method, query, body)
+        assert contract.route.method == method
+        assert (contract.resource is not None) == contract.route.has_target
 
 
 @pytest.mark.parametrize(

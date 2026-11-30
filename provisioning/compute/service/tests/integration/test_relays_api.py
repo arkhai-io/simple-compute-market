@@ -27,6 +27,7 @@ from compute_provisioning_client import (
 )
 from compute_provisioning_contracts import (
     RelayCreate,
+    RelayGrantKeyActivate,
     RelayGrantKeyStage,
     RelayTokenRotate,
     RelayUpdate,
@@ -167,8 +168,10 @@ class TestTheDrainReportOverTheApi:
                 "site-a", RelayTokenRotate(token="rotated")
             ),
         }
-        await relays.stage_relay_grant_key("site-a")
-        reported["activate"] = await relays.activate_relay_grant_key("site-a")
+        staged = await relays.stage_relay_grant_key("site-a")
+        reported["activate"] = await relays.activate_relay_grant_key(
+            "site-a", RelayGrantKeyActivate(kid=staged.kid)
+        )
         reported["disable"] = await relays.set_relay_enabled("site-a", False)
         reported["read"] = await relays.get_relay("site-a")
         (reported["list"],) = (await relays.list_relays()).relays
@@ -235,7 +238,9 @@ class TestGrantKeysOverTheApi:
 
         assert (await relays.get_relay("site-a")).grant_keys.active == created.grant_keys.active
 
-        activated = await relays.activate_relay_grant_key("site-a")
+        activated = await relays.activate_relay_grant_key(
+            "site-a", RelayGrantKeyActivate(kid=staged.kid)
+        )
         assert activated.grant_keys.active.kid == staged.kid
         assert activated.grant_keys.staged is None
         assert [key.kid for key in activated.grant_keys.retired] == [
@@ -288,9 +293,11 @@ class TestGrantKeysOverTheApi:
         assert (await relays.get_relay("site-a")).grant_keys.staged is None
 
     async def test_activating_with_nothing_staged_is_a_conflict(self, relays):
-        await relays.create_relay(_relay())
+        created = await relays.create_relay(_relay())
         with pytest.raises(ComputeProvisioningError) as refused:
-            await relays.activate_relay_grant_key("site-a")
+            await relays.activate_relay_grant_key(
+                "site-a", RelayGrantKeyActivate(kid=created.grant_keys.active.kid)
+            )
         assert refused.value.status_code == 409
 
 

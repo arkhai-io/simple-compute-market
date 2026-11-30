@@ -157,42 +157,6 @@ async def test_force_accept_maps_listing_source_refusals(error, status, detail) 
     assert (refused.value.status_code, refused.value.detail) == (status, detail)
 
 
-def test_the_event_resource_is_the_one_the_canonical_client_signs() -> None:
-    resource = StageEventRouteService.signed_resource(
-        [
-            ("since_id", "4"),
-            ("limit", "100"),
-            ("stream", "false"),
-            ("stage", "negotiation"),
-            ("negotiation_id", "neg 1"),
-        ]
-    )
-    assert resource == (
-        "system-events?limit=100&negotiation_id=neg%201&since_id=4"
-        "&stage=negotiation&stream=false"
-    )
-
-
-def test_the_event_resource_makes_its_defaults_explicit() -> None:
-    assert StageEventRouteService.signed_resource([]) == (
-        "system-events?limit=100&since_id=0&stream=false"
-    )
-
-
-@pytest.mark.parametrize(
-    "query",
-    [
-        [("after", "1")],
-        [("stage", "a"), ("stage", "b")],
-        [("stream", "true")],
-    ],
-)
-def test_the_event_resource_refuses_what_its_signature_does_not_bind(query) -> None:
-    with pytest.raises(DealControlRouteError) as refused:
-        StageEventRouteService.signed_resource(query)
-    assert refused.value.status_code == 400
-
-
 def test_opening_proposal_carries_an_exact_selection() -> None:
     selection = SimpleNamespace(model_dump=lambda mode: {"option": "a"})
 
@@ -205,15 +169,16 @@ def test_opening_proposal_carries_an_exact_selection() -> None:
 
 
 class EventLog:
+    """A stage-event log counting the page reads it answers."""
+
     def __init__(self, rows):
         self.rows = rows
+        self.reads = 0
 
     async def list_stage_events_page(self, *, after_id, limit, **_filters):
+        self.reads += 1
         page = [row for row in self.rows if row["id"] > after_id][:limit]
         return page, len([row for row in self.rows if row["id"] > after_id]) > limit
-
-    async def list_stage_events(self, *, after_id, limit, **_filters):
-        return [row for row in self.rows if row["id"] > after_id][:limit]
 
 
 async def test_stage_event_page_reports_truncation() -> None:
@@ -225,13 +190,27 @@ async def test_stage_event_page_reports_truncation() -> None:
     assert page.truncated is True
 
 
-async def test_stage_event_stream_yields_events_from_the_resume_point() -> None:
-    service = StageEventRouteService(EventLog([{"id": 1}, {"id": 2}]), poll_seconds=0)
+@pytest.mark.parametrize("stream", ["true", "0", "TRUE"])
+async def test_an_event_read_asking_for_a_stream_is_refused_before_the_log_is_read(
+    stream,
+) -> None:
+    log = EventLog([{"id": 1}])
 
-    since = service.resume_point(0, "1")
-    stream = service.stream(since_id=since)
-    first = await stream.__anext__()
-    await stream.aclose()
+    with pytest.raises(DealControlRouteError) as refused:
+        StageEventRouteService.check_stream(stream)
+        await StageEventRouteService(log).page(since_id=0, limit=10)
 
-    assert first.startswith("id: 2\n")
-    assert service.resume_point(5, "not-a-number") == 5
+    assert refused.value.status_code == 400
+    assert "poll" in str(refused.value.detail)
+    assert log.reads == 0
+
+
+@pytest.mark.parametrize("stream", [None, "false"])
+async def test_an_event_read_without_a_stream_is_answered_with_its_page(stream) -> None:
+    log = EventLog([{"id": 1}, {"id": 2}])
+
+    StageEventRouteService.check_stream(stream)
+    page = await StageEventRouteService(log).page(since_id=1, limit=10)
+
+    assert [row["id"] for row in page.events] == [2]
+    assert log.reads == 1

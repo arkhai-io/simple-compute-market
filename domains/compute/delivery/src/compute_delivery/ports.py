@@ -128,7 +128,8 @@ class ReserveClaim:
     """The capacity claim a reservation for the deal is placed with.
 
     ``deal_ref`` carries the domain's own correlation, such as an escrow
-    reference; the path adds the negotiation and the placement key.
+    reference; the path adds the negotiation, and names the placement key
+    beside it.
     """
 
     claim: Mapping[str, Any]

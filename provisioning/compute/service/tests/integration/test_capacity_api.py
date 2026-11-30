@@ -7,6 +7,7 @@ SiteCapacityClient will speak — payload shapes here are the wire contract.
 from __future__ import annotations
 from compute_provisioning_ansible import ssh_connection
 
+import itertools
 from typing import Any
 
 import pytest
@@ -59,6 +60,10 @@ def _site_capacity_client(base_url: str, *, transport):
     )
 
 
+#: Every reserve names its own placement unless a test names one.
+_PLACEMENTS = itertools.count(1)
+
+
 class CapacityApi:
     """The capacity surface as the canonical typed clients present it.
 
@@ -104,10 +109,21 @@ class CapacityApi:
         return await self.site.probe(claim=claim)
 
     async def reserve(
-        self, claim: dict, deal_ref: dict, ttl_seconds: float | None = None
+        self,
+        claim: dict,
+        deal_ref: dict,
+        ttl_seconds: float | None = None,
+        *,
+        placement_key: Any = None,
     ) -> dict | None:
+        """Reserve under ``placement_key``, or a placement of its own."""
         return await self.site.reserve(
-            claim=claim, deal_ref=deal_ref, ttl_seconds=ttl_seconds
+            placement_key=(
+                f"placement-{next(_PLACEMENTS)}" if placement_key is None else placement_key
+            ),
+            claim=claim,
+            deal_ref=deal_ref,
+            ttl_seconds=ttl_seconds,
         )
 
     async def commit(
@@ -267,7 +283,9 @@ async def test_reserve_commit_release_lifecycle(capacity: CapacityApi):
     truncated = await capacity.truncate(reserved["capacity_reservation_id"], "2026-06-01 00:00")
     assert truncated["lease_end_utc"] == "2026-06-01 00:00"
 
-    released = await capacity.release(deal_ref={"escrow_uid": "0xesc"})
+    released = await capacity.release(
+        capacity_reservation_id=reserved["capacity_reservation_id"]
+    )
     assert released["state"] == "released"
     assert (await capacity.snapshot())[0]["available_units"] == 8
 
@@ -296,8 +314,9 @@ async def test_a_placement_key_replays_through_the_canonical_client(
         attributes={},
     )
     request = {
+        "placement_key": "neg-4c1e:settlement",
         "claim": {"offering_mode": "vm", "gpu_count": 1, "host_id": "kvm1"},
-        "deal_ref": {"placement_key": "neg-4c1e:settlement"},
+        "deal_ref": {"negotiation_id": "neg-4c1e"},
         "lease_start_utc": "2099-01-01T00:00:00Z",
         "lease_duration_seconds": 3600,
     }
@@ -323,11 +342,11 @@ async def test_a_placement_key_replays_through_the_canonical_client(
 
 
 @pytest.mark.asyncio
-async def test_a_reserve_naming_another_offering_mode_for_its_escrow_is_a_conflict(
+async def test_a_reserve_for_an_escrow_another_placement_holds_is_a_conflict(
     capacity: CapacityApi,
 ):
-    """A repeat reserve for an escrow whose held reservation was admitted for
-    another offering mode is refused as a conflict, not a server error."""
+    """A reserve for an escrow whose held reservation another placement made
+    is refused as a conflict, not a server error, and writes nothing."""
     await capacity.register_hosts("kvm1")
     await capacity.register(
         "site-escrow-mode-1", pool_id="default", total_units=4, host_id="kvm1",
@@ -359,7 +378,7 @@ async def test_a_placement_key_that_is_not_a_string_is_refused_as_invalid(
 
     with pytest.raises(SiteCapacityClientError) as refused:
         await capacity.reserve(
-            {"offering_mode": "vm", "gpu_count": 1}, {"placement_key": 7}
+            {"offering_mode": "vm", "gpu_count": 1}, {}, placement_key=7
         )
 
     assert refused.value.status_code == 422

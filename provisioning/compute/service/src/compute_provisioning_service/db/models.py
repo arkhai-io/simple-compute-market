@@ -1,5 +1,5 @@
 import injected_time
-from sqlalchemy import JSON, Boolean, Column, DateTime, Integer, String, Text
+from sqlalchemy import Column, DateTime, Integer, String, Text
 from sqlalchemy.orm import declarative_base
 from sqlalchemy.sql import func
 
@@ -18,38 +18,6 @@ from compute_provisioning.jobs.db import (  # noqa: E402,F401
     JobStatus,
 )
 
-
-class ProvisioningReplayReservation(Base):
-    """Durable principal-scoped request reservation and recorded outcome."""
-
-    __tablename__ = "provisioning_replay_reservations"
-
-    principal_scheme = Column(String, primary_key=True)
-    principal_identifier = Column(String, primary_key=True)
-    request_id = Column(String, primary_key=True)
-    request_hash = Column(String, nullable=False)
-    dispatch_lease_expires_at = Column(DateTime(timezone=True), nullable=False)
-    dispatch_attempt_count = Column(
-        Integer,
-        nullable=False,
-        default=1,
-        server_default="1",
-    )
-    response_status = Column(Integer, nullable=True)
-    response_body = Column(JSON, nullable=True)
-    response_body_empty = Column(
-        Boolean,
-        nullable=False,
-        default=False,
-        server_default="0",
-    )
-    response_media_type = Column(String, nullable=True)
-    created_at = Column(
-        DateTime(timezone=True),
-        server_default=func.now(),
-        nullable=False,
-    )
-    completed_at = Column(DateTime(timezone=True), nullable=True)
 
 class LeaseEndReport(Base):
     """One lease end's signed statement, as the site signed it when the end was
@@ -92,7 +60,8 @@ class ProvisioningTrustedPrincipal(Base):
 
 
 class ProvisioningIdentityRotationAudit(Base):
-    """Immutable accepted rotation intent for audit and nonce replay rejection."""
+    """Immutable accepted rotation intent and its answer, for audit, for refusing
+    a nonce's reuse under another intent, and for answering a repeat of it."""
 
     __tablename__ = "provisioning_identity_rotation_audit"
 
@@ -104,6 +73,10 @@ class ProvisioningIdentityRotationAudit(Base):
     replacement_identifier = Column(String, nullable=False)
     overlap_seconds = Column(Integer, nullable=False)
     intent_expires_at = Column(Integer, nullable=False)
+    # The applied rotation's answer, kept so a repeat of the same intent is
+    # answered as it was applied, whatever has rotated since.
+    generation = Column(Integer, nullable=False)
+    current_valid_until = Column(DateTime(timezone=True), nullable=False)
     applied_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),

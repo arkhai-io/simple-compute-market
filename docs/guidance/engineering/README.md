@@ -39,11 +39,12 @@ the code imports carries its language's tag.
 | `diagrams` | topic | Diagrams, their sources, and what holds them to what they draw |
 | `dependencies` | topic | Imports and declared dependencies, and where a package belongs |
 | `testing` | topic | Test levels, the coverage between them, seams, doubles, and determinism |
-| `implementation` | topic | How production code is written: guards, libraries, composition and class hierarchies, service layering, authority between parties, the time a process reads, operator controls |
+| `implementation` | topic | How production code is written: guards, libraries, composition and class hierarchies, service layering, operations safe to repeat, authority between parties, the time a process reads, operator controls |
 | `repository-content` | topic | What may enter a repository, private or public |
 | `terms` | topic | Vocabulary: one name per concept, one home per term |
 | `persistence` | topic | Stored representations, schema changes, migrations, and cutovers |
 | `eventing` | topic | A service's events: one eventing system, recording with the state change, delivery guarantees, and the envelope and its evolution |
+| `messaging` | topic | Messages between services: signing in both directions, trust in configured keys, the signature format and what it covers, the fields a message carries, and storing a message holding a secret or kept as evidence |
 | `configuration` | topic | How a service resolves its configuration and secrets, and the documents it is given |
 | `packaging` | topic | Builds, artifacts, locks, environments, and images |
 | `deployment` | topic | How a service is deployed and started: dependencies, startup refusals, rehearsal |

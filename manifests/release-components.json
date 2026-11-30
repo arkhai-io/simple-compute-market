@@ -6,6 +6,11 @@
       "dist": "arkhai-injected-time"
     },
     {
+      "key": "request-replay",
+      "path": "tools/request-replay",
+      "dist": "arkhai-request-replay"
+    },
+    {
       "key": "eventing",
       "path": "tools/eventing",
       "dist": "arkhai-eventing"
@@ -19,6 +24,11 @@
       "key": "kit-identity",
       "path": "kit/identity",
       "dist": "arkhai-kit-identity"
+    },
+    {
+      "key": "kit-authenticated-requests",
+      "path": "kit/authenticated-requests",
+      "dist": "arkhai-kit-authenticated-requests"
     },
     {
       "key": "kit-deal-lifecycle-contracts",

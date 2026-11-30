@@ -1,4 +1,4 @@
-"""Authenticated v2 contracts for both site-capacity clients.
+"""Authenticated version 3 contracts for both site-capacity clients.
 
 Every signer seed here (a repeated byte) is a deterministic development key that
 must never be used on a public network.
@@ -13,7 +13,6 @@ import injected_time
 import pytest
 from injected_time import InjectedTime
 from market_identity import (
-    EMPTY_BODY,
     Ed25519Signer,
     Eip191Signer,
     Signer,
@@ -30,12 +29,13 @@ from market_site_client import (
     SiteCapacityClientError,
     SiteCapacityUnauthenticatedResponseError,
 )
+from market_site_client.client import resolve_capacity_route
 
 
 @pytest.fixture
 def source() -> Iterator[InjectedTime]:
-    """The process time source the client signs by, injected at the wall instant
-    it is installed, so the fake site, on the wall clock, finds it fresh."""
+    """The process time source the client signs by and the fake site judges
+    freshness and signs its answers by."""
     before = injected_time.installed()
     installed = InjectedTime()
     injected_time.install(installed)
@@ -125,6 +125,7 @@ async def test_every_public_async_method_uses_the_exact_route_contract(
     )["host_id"] == "kvm1"
 
     reserved = await capacity_client.reserve(
+        placement_key="neg-esc:settlement",
         claim={"offering_mode": "vm", "gpu_count": 3},
         deal_ref={"escrow_uid": "0xesc"},
         request_id="reserve",
@@ -159,7 +160,7 @@ async def test_every_public_async_method_uses_the_exact_route_contract(
     assert activated["capacity_reservation_id"] == reservation_id
     assert activated["activated_at_utc"] is not None
     released = await capacity_client.release(
-        deal_ref={"escrow_uid": "0xesc"},
+        capacity_reservation_id=reservation_id,
         failure_reason="provisioning_failed",
         request_id="release",
     )
@@ -194,6 +195,19 @@ async def test_every_public_async_method_uses_the_exact_route_contract(
     assert next(
         seen for seen in site.seen_requests if seen["operation"] == "capacity_commit"
     )["body"] == {"lease_end_utc": "2026-07-01 00:00", "idempotency_ref": "0xesc"}
+    assert next(
+        seen for seen in site.seen_requests if seen["operation"] == "capacity_reserve"
+    )["body"] == {
+        "placement_key": "neg-esc:settlement",
+        "claim": {"offering_mode": "vm", "gpu_count": 3},
+        "deal_ref": {"escrow_uid": "0xesc"},
+    }
+    assert next(
+        seen for seen in site.seen_requests if seen["operation"] == "capacity_release"
+    )["body"] == {
+        "capacity_reservation_id": reservation_id,
+        "failure_reason": "provisioning_failed",
+    }
     activation = next(
         seen
         for seen in site.seen_requests
@@ -203,14 +217,13 @@ async def test_every_public_async_method_uses_the_exact_route_contract(
         f"/api/v1/capacity/reservations/{reservation_id}/activate-lease"
     )
     assert activation["resource"] == reservation_id
-    # The fake records a deep copy, so the empty-body sentinel is compared by type.
-    assert type(activation["body"]) is type(EMPTY_BODY)
+    assert activation["content"] == b""
     assert next(
         seen
         for seen in site.seen_requests
         if seen["operation"] == "capacity_reservations_list"
-    )["body"] == {"escrow_uid": "0xesc"}
-    assert site.seen_requests[-1]["body"] == {"after": 0, "limit": 500}
+    )["query"] == "?escrow_uid=0xesc"
+    assert site.seen_requests[-1]["query"] == "?after=0&limit=500"
 
 
 @pytest.mark.asyncio
@@ -232,29 +245,34 @@ async def test_resource_registration_body_uses_json_defaults_and_omits_none(
 
 
 @pytest.mark.asyncio
-async def test_later_exact_retry_refreshes_signature_without_redispatch(
+async def test_an_exact_retry_repeats_its_origin_under_a_fresh_signature(
     capacity_client: SiteCapacityClient,
     site: FakeSite,
     source: InjectedTime,
 ) -> None:
+    """The reserve is re-run on its exact retry, and the site recognises its
+    placement key, answering the reservation it already holds."""
     first = await capacity_client.reserve(
+        placement_key="neg-exact:hold",
         claim={"offering_mode": "vm", "gpu_count": 1},
         deal_ref={"escrow_uid": "exact"},
         request_id="stable-request",
     )
-    dispatches = site.dispatch_count
-    source.set(source.now() + 1)
+    source.set(source.now() + 10)
     second = await capacity_client.reserve(
+        placement_key="neg-exact:hold",
         claim={"offering_mode": "vm", "gpu_count": 1},
         deal_ref={"escrow_uid": "exact"},
         request_id="stable-request",
     )
 
-    assert second == first
-    assert site.dispatch_count == dispatches
-    assert site.seen_requests[-1]["verification"] == VerificationCode.EXACT_RETRY
-    assert site.seen_requests[-1]["timestamp"] > site.seen_requests[-2]["timestamp"]
-    assert site.seen_requests[-1]["signature"] != site.seen_requests[-2]["signature"]
+    original, retry = site.seen_requests[-2:]
+    assert second["capacity_reservation_id"] == first["capacity_reservation_id"]
+    assert len(site.reservations) == 1
+    assert retry["verification"] == VerificationCode.EXACT_RETRY
+    assert retry["origin"] == original["origin"] == original["created"]
+    assert retry["created"] == original["created"] + 10
+    assert retry["signature"] != original["signature"]
 
 
 @pytest.mark.asyncio
@@ -315,20 +333,73 @@ async def test_request_body_mutation_is_rejected_but_signed_error_is_accepted(
     site.mutate_next_request_body = True
     with pytest.raises(SiteCapacityClientError) as excinfo:
         await capacity_client.reserve(
+            placement_key="neg-mutated:hold",
             claim={"offering_mode": "vm", "gpu_count": 1},
             request_id="mutated-request",
         )
 
-    assert excinfo.value.status_code == 403
+    assert excinfo.value.status_code == 401
     assert "body_hash_mismatch" in str(excinfo.value)
     assert site.seen_requests[-1]["verification"] == VerificationCode.BODY_HASH_MISMATCH
+    assert site.dispatch_count == 0
+
+
+@pytest.mark.asyncio
+async def test_a_query_changed_after_signing_fails_verification_at_the_site(
+    capacity_client: SiteCapacityClient, site: FakeSite
+) -> None:
+    """An intermediary rewriting a read's query cannot redirect it: the
+    signature covers the exact query sent, so the site refuses the read."""
+    site.rewrite_next_query = "escrow_uid=0xother"
+    with pytest.raises(SiteCapacityClientError) as excinfo:
+        await capacity_client.list_reservations(
+            escrow_uid="0xesc", request_id="rewritten-query"
+        )
+
+    assert excinfo.value.status_code == 401
+    assert site.seen_requests[-1]["query"] == "?escrow_uid=0xother"
+    assert site.seen_requests[-1]["verification"] != VerificationCode.VERIFIED
+    assert site.dispatch_count == 0
+
+
+@pytest.mark.asyncio
+async def test_a_no_target_operation_states_no_resource(
+    capacity_client: SiteCapacityClient, site: FakeSite
+) -> None:
+    """A request to an operation with no target carries no ``Market-Resource``;
+    one acting on an object states it."""
+    await capacity_client.snapshot(request_id="no-target")
+    await capacity_client.probe(
+        claim={"offering_mode": "vm", "gpu_count": 1}, request_id="no-target-post"
+    )
+    with pytest.raises(SiteCapacityClientError):
+        await capacity_client.get_reservation("alloc-missing", request_id="targeted")
+
+    snapshot, probe, targeted = site.seen_requests
+    for untargeted in (snapshot, probe):
+        assert "market-resource" not in untargeted["headers"]
+        assert untargeted["resource"] is None
+        assert untargeted["verification"] == VerificationCode.VERIFIED
+    assert targeted["headers"]["market-resource"] == "alloc-missing"
+
+
+def test_a_no_target_route_resolves_to_no_resource() -> None:
+    assert resolve_capacity_route("GET", "/api/v1/capacity/snapshot") == (
+        "capacity_snapshot",
+        None,
+    )
+    assert resolve_capacity_route(
+        "POST", "/api/v1/capacity/releases", {"capacity_reservation_id": "alloc-1"}
+    ) == ("capacity_release", "alloc-1")
+    with pytest.raises(ValueError, match="capacity_reservation_id"):
+        resolve_capacity_route("POST", "/api/v1/capacity/releases", {})
 
 @pytest.mark.asyncio
 async def test_response_body_mutation_is_rejected(
     capacity_client: SiteCapacityClient, site: FakeSite
 ) -> None:
     site.mutate_next_response_body = True
-    with pytest.raises(SiteCapacityAuthenticationError, match="invalid_proof"):
+    with pytest.raises(SiteCapacityAuthenticationError, match="body_hash_mismatch"):
         await capacity_client.snapshot(request_id="mutated-response")
 
 
@@ -336,10 +407,9 @@ async def test_response_body_mutation_is_rejected(
 @pytest.mark.parametrize(
     ("failure", "expected"),
     (
-        ("wrong_role", "context_mismatch"),
-        ("wrong_request_id", "context_mismatch"),
+        ("wrong_request_id", "invalid_proof"),
         ("wrong_operation", "invalid_proof"),
-        ("wrong_resource", "invalid_proof"),
+        ("wrong_resource", "malformed_envelope"),
     ),
 )
 async def test_mismatched_response_acknowledgements_are_rejected(
@@ -348,9 +418,10 @@ async def test_mismatched_response_acknowledgements_are_rejected(
     failure: str,
     expected: str,
 ) -> None:
-    if failure == "wrong_role":
-        site.response_role = "seller"
-    elif failure == "wrong_request_id":
+    """An answer bound to another request than the one sent does not verify; one
+    stating a resource the no-target request never stated covers components the
+    request's answer does not."""
+    if failure == "wrong_request_id":
         site.response_request_id = "different"
     elif failure == "wrong_operation":
         site.response_operation = "capacity_probe"
@@ -415,7 +486,7 @@ async def test_authority_rotation_overlap_then_retired_identity_removal(
 
 @pytest.mark.parametrize("client_type", (SiteCapacityClient, SiteCapacityAdminClient))
 @pytest.mark.asyncio
-async def test_a_trust_provider_is_read_per_response_so_a_rotation_reaches_a_live_client(
+async def test_a_trust_provider_is_read_per_request_so_a_rotation_reaches_a_live_client(
     site: FakeSite,
     signer_pair: tuple[Signer, Signer],
     client_type: type[SiteCapacityClient] | type[SiteCapacityAdminClient],
@@ -461,7 +532,7 @@ async def test_a_trust_provider_is_read_per_response_so_a_rotation_reaches_a_liv
 
 
 @pytest.mark.asyncio
-async def test_a_failing_trust_provider_fails_the_response_closed(
+async def test_a_failing_trust_provider_fails_the_request_closed_before_it_is_sent(
     site: FakeSite, signer_pair: tuple[Signer, Signer]
 ) -> None:
     caller, _ = signer_pair
@@ -484,7 +555,8 @@ async def test_a_failing_trust_provider_fails_the_response_closed(
         )
         with pytest.raises(SiteCapacityAuthenticationError, match=expected) as excinfo:
             await client.snapshot(request_id=f"provider-{name}")
-        assert excinfo.value.status_code == 200
+        assert excinfo.value.status_code is None
+    assert site.seen_requests == []
 
 
 def test_expected_authorities_must_be_a_trusted_set_or_a_provider(
@@ -500,12 +572,12 @@ def test_expected_authorities_must_be_a_trusted_set_or_a_provider(
 
 
 @pytest.mark.asyncio
-async def test_an_unknown_response_protocol_is_rejected_as_malformed(
+async def test_an_answer_signed_under_another_profile_is_rejected(
     capacity_client: SiteCapacityClient, site: FakeSite
 ) -> None:
-    site.response_protocol = "arkhai.market-response.v1"
+    site.response_tag = "arkhai.market-response-signature.v1"
 
-    with pytest.raises(SiteCapacityAuthenticationError, match="missing or malformed") as excinfo:
+    with pytest.raises(SiteCapacityAuthenticationError, match="unsupported_version") as excinfo:
         await capacity_client.snapshot(request_id="protocol-unknown")
     assert not isinstance(excinfo.value, SiteCapacityUnauthenticatedResponseError)
 
@@ -544,7 +616,7 @@ async def test_an_answer_with_no_response_authentication_is_reported_unauthentic
     assert excinfo.value.status_code == status_code
     assert f"HTTP {status_code}" in report
     assert "without response authentication" in report
-    request_signature = sent[0].headers["X-Market-Signature"]
+    request_signature = sent[0].headers["Signature"]
     for leaked in ("body-canary", "header-canary", request_signature):
         assert leaked not in report
 
@@ -605,6 +677,7 @@ async def test_an_unknown_or_refused_activation_surfaces_its_status(
     assert unknown.value.status_code == 404
 
     held = (await capacity_client.reserve(
+        placement_key="neg-held:hold",
         claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={},
     ))["capacity_reservation_id"]
     with pytest.raises(SiteCapacityClientError) as refused:
@@ -629,7 +702,7 @@ async def test_caller_role_is_signed_and_only_seller_or_admin_is_accepted(
     seen: list[str] = []
 
     async def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request.headers["X-Market-Role"])
+        seen.append(request.headers["Market-Role"])
         return httpx.Response(503)
 
     for role in ("seller", "admin"):

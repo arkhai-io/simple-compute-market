@@ -1,4 +1,9 @@
-"""Canonical JSON hashing, length-delimited envelopes, and signing helpers."""
+"""Canonical JSON hashing, length-delimited frames, and rotation signing.
+
+The request and response frames are version 2's signed bytes, rebuilt to verify
+a version 2 message retained as evidence; version 2 is never signed or accepted
+on the wire.
+"""
 
 from __future__ import annotations
 
@@ -10,8 +15,6 @@ import rfc8785
 from pydantic import BaseModel
 
 from market_identity.models import (
-    AuthenticatedRequest,
-    AuthenticatedResponse,
     RequestEnvelope,
     ResponseEnvelope,
     RotationIntent,
@@ -58,7 +61,8 @@ def canonical_body_hash(value: Any = EMPTY_BODY) -> str:
 
 
 def canonical_request_bytes(envelope: RequestEnvelope) -> bytes:
-    """Encode all semantic request fields as one collision-free byte sequence."""
+    """A version 2 request's signed bytes: every semantic field as one
+    collision-free byte sequence."""
 
     return frame_fields(
         (
@@ -77,7 +81,8 @@ def canonical_request_bytes(envelope: RequestEnvelope) -> bytes:
 
 
 def canonical_response_bytes(envelope: ResponseEnvelope) -> bytes:
-    """Encode all semantic response fields as one collision-free byte sequence."""
+    """A version 2 response's signed bytes: every semantic field as one
+    collision-free byte sequence."""
 
     return frame_fields(
         (
@@ -113,48 +118,6 @@ def canonical_rotation_bytes(intent: RotationIntent) -> bytes:
             str(intent.expires_at),
         )
     )
-
-
-def request_hash(envelope: RequestEnvelope) -> str:
-    """Fingerprint replay semantics, excluding freshness and the lookup key."""
-
-    semantic_bytes = frame_fields(
-        (
-            envelope.protocol,
-            envelope.principal.scheme.value,
-            envelope.principal.identifier,
-            envelope.role,
-            envelope.method,
-            envelope.operation,
-            envelope.resource,
-            envelope.body_hash,
-        )
-    )
-    return hashlib.sha256(semantic_bytes).hexdigest()
-
-
-def sign_request(*, signer: Signer, envelope: RequestEnvelope) -> AuthenticatedRequest:
-    """Sign a prepared request envelope with its declared identity."""
-
-    if signer.identity != envelope.principal:
-        raise ValueError("signer identity must match request principal")
-    proof = SignatureProof.from_bytes(
-        signer.identity.scheme,
-        signer.sign(canonical_request_bytes(envelope)),
-    )
-    return AuthenticatedRequest(**envelope.model_dump(mode="python"), proof=proof)
-
-
-def sign_response(*, signer: Signer, envelope: ResponseEnvelope) -> AuthenticatedResponse:
-    """Sign a prepared response envelope with its declared identity."""
-
-    if signer.identity != envelope.principal:
-        raise ValueError("signer identity must match response principal")
-    proof = SignatureProof.from_bytes(
-        signer.identity.scheme,
-        signer.sign(canonical_response_bytes(envelope)),
-    )
-    return AuthenticatedResponse(**envelope.model_dump(mode="python"), proof=proof)
 
 
 def sign_rotation(

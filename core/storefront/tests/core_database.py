@@ -13,13 +13,13 @@ from pathlib import Path
 
 from market_schema_migrations import Chain, Floor, SqliteMigrationConnection, migrate
 
-from core_storefront.migrations import BASELINE, MIGRATIONS
+from core_storefront.migrations import ADMISSION_MIGRATIONS, BASELINE, MIGRATIONS
 
 CORE_CHAIN: Chain[sqlite3.Connection] = Chain(
     service="core storefront",
     command="(core storefront's tests)",
     baselines=(BASELINE,),
-    migrations=MIGRATIONS,
+    migrations=(*MIGRATIONS, *ADMISSION_MIGRATIONS),
     # Core's tests build only fresh databases, so the chain adopts none.
     floor=Floor("0.0.0"),
 )

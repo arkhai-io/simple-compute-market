@@ -5,19 +5,74 @@ negotiation and obligation ref, authorization delegated to the domain through
 callbacks — with inverted durability: the contact payloads persist and the
 read is idempotent. An introduction that could be lost to a missed poll would
 not be an introduction.
+
+The start and the read re-run on an exact retry, so no answer holding a
+counterparty's contact is ever recorded for replay: the start is recognised by
+the introduction's own record, which answers a repeat, and the read re-reads the
+durable reveal. The operator's payload deletion records its outcome, since a
+deletion that found no reveal would otherwise let a delayed retry redact a later
+one. :data:`INTRODUCTION_ROUTES` declares each operation for the storefront
+binding that admits it.
 """
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any, Literal, Protocol
 
-from market_identity import Identity
+from market_identity import ExactRetry, Identity
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .seller_client import INTRODUCTION_READ_OPERATION
+from .admin_client import DELETE_INTRODUCTION_PAYLOADS_OPERATION, INTRODUCTION_PAYLOADS_ROUTE
+from .seller_client import INTRODUCTION_READ_OPERATION, INTRODUCTION_ROUTE
 from .settlement_config import MECHANISM, validate_contact_payload
+
+#: The route a storefront composing contact exchange serves for starting a reveal.
+INTRODUCTIONS_ROUTE = "/api/v1/introductions"
+#: The semantic operation the start authenticates; its resource is the
+#: obligation ref its body names.
+INTRODUCTION_START_OPERATION = "introduction_start"
+
+
+@dataclass(frozen=True)
+class IntroductionRoute:
+    """One introduction operation's declaration, which a storefront's binding
+    admits its requests under.
+
+    Every operation acts on one introduction, named by its obligation ref:
+    ``resource_field`` names where its request carries it, a path parameter of
+    ``path`` or, where ``resource_in_body``, a member of the JSON body.
+    """
+
+    operation: str
+    method: str
+    path: str
+    roles: frozenset[str]
+    exact_retry: ExactRetry
+    resource_field: str = "obligation_ref"
+    resource_in_body: bool = False
+
+
+#: Every introduction operation's declaration, by operation.
+INTRODUCTION_ROUTES: Mapping[str, IntroductionRoute] = MappingProxyType({
+    route.operation: route
+    for route in (
+        IntroductionRoute(
+            INTRODUCTION_START_OPERATION, "POST", INTRODUCTIONS_ROUTE,
+            frozenset({"buyer"}), ExactRetry.RERUN, resource_in_body=True,
+        ),
+        IntroductionRoute(
+            INTRODUCTION_READ_OPERATION, "GET", INTRODUCTION_ROUTE,
+            frozenset({"buyer", "seller"}), ExactRetry.RERUN,
+        ),
+        IntroductionRoute(
+            DELETE_INTRODUCTION_PAYLOADS_OPERATION, "DELETE", INTRODUCTION_PAYLOADS_ROUTE,
+            frozenset({"admin"}), ExactRetry.RECORDED,
+        ),
+    )
+})
 
 
 class IntroductionStart(BaseModel):
@@ -58,11 +113,10 @@ class IntroductionAgreement:
 
 @dataclass(frozen=True, slots=True)
 class AuthorizedIntroductionRequest:
-    """Authentication result returned by the owning storefront boundary."""
+    """Authorization result returned by the owning storefront boundary: the
+    admitted principal, one the route service named for the request."""
 
     principal: Identity
-    exact_retry: bool = False
-    recorded_outcome: tuple[int, Any] | None = None
 
 
 class IntroductionRecord(BaseModel):
@@ -197,8 +251,9 @@ class IntroductionRouteCallbacks:
 
 
 #: What a start answers, as HTTP 503, when completing its reveal or claiming
-#: its seller-side delivery fails. Both are retried by a new start, which
-#: completes idempotently and claims; an exact replay answers this again.
+#: its seller-side delivery fails. Both are retried by starting again, a new
+#: start or the failed one's exact replay, which completes idempotently and
+#: claims.
 INTRODUCTION_COMPLETION_UNAVAILABLE = (
     "introduction completion is temporarily unavailable; "
     "starting the introduction again completes it"
@@ -282,19 +337,6 @@ class IntroductionRouteService:
         except ValueError as exc:
             raise IntroductionRouteError(404, str(exc)) from exc
 
-    @staticmethod
-    def _replay(auth: AuthorizedIntroductionRequest) -> Mapping[str, Any] | None:
-        if not auth.exact_retry:
-            return None
-        if auth.recorded_outcome is None:
-            raise IntroductionRouteError(409, "request retry is pending")
-        status_code, payload = auth.recorded_outcome
-        if status_code >= 400:
-            raise IntroductionRouteError(status_code, payload)
-        if not isinstance(payload, Mapping):
-            raise IntroductionRouteError(500, "recorded response is malformed")
-        return payload
-
     def _projection(
         self,
         record: IntroductionRecord,
@@ -332,19 +374,24 @@ class IntroductionRouteService:
         request_context: Any,
         start: IntroductionStart,
     ) -> Mapping[str, Any]:
-        """Persist both contact payloads and complete the introduction claim."""
+        """Persist both contact payloads and complete the introduction claim.
+
+        A start whose introduction already holds a record with the same buyer
+        payload -- an exact replay, or a repeat under a new request -- is answered
+        from that record before the seller's contact is resolved, so a contact
+        reconfigured since does not refuse a start already applied; it still
+        completes and claims, which is how a start whose first completion failed
+        converges.
+        """
 
         agreement = await self._prepare(start.negotiation_id, start.obligation_ref)
         auth = await self._callbacks.authorize(
             request_context,
-            "introduction_start",
+            INTRODUCTION_START_OPERATION,
             agreement.obligation_ref,
             (agreement.buyer_principal,),
             start.model_dump(mode="json"),
         )
-        replay = self._replay(auth)
-        if replay is not None:
-            return replay
         # A redacted record must stop the start before anything is persisted
         # or delivered.
         existing = await self._callbacks.load(agreement.obligation_ref)
@@ -353,7 +400,14 @@ class IntroductionRouteService:
             # whose earlier completion failed converges after deletion.
             await self._complete(agreement)
             raise self._deleted(existing.payloads_deleted_at)
-        seller_contact = self._seller_contact_for(agreement)
+        # The seller contact a repeat is answered with is the one its record
+        # holds, never one resolved again from configuration; persisting it again
+        # changes nothing, and refuses a deletion that committed since the read.
+        seller_contact = (
+            existing.seller_contact
+            if existing is not None and existing.buyer_contact == start.contact_payload
+            else self._seller_contact_for(agreement)
+        )
         try:
             record = await self._callbacks.persist(
                 agreement,
@@ -369,11 +423,11 @@ class IntroductionRouteService:
         await self._complete(agreement)
         # Whether a record existed before this start cannot decide delivery:
         # a start that persisted and then failed completion leaves one behind,
-        # and the new start that completes the reveal must still tell the
-        # seller. Only the start that wins the durable claim dispatches, so a
-        # repeat, concurrent, or later start sends nothing. The record this
-        # start holds is delivered even if a deletion has since committed: the
-        # reveal it completed preceded the deletion.
+        # and the start that completes the reveal must still tell the seller.
+        # Only the start that wins the durable claim dispatches, so a repeat,
+        # concurrent, or later start sends nothing. The record this start holds
+        # is delivered even if a deletion has since committed: the reveal it
+        # completed preceded the deletion.
         if await self._claim_seller_dispatch(agreement):
             self._deliver_to_seller(record, agreement)
         return self._projection(
@@ -446,9 +500,6 @@ class IntroductionRouteService:
             (agreement.buyer_principal, agreement.seller_principal),
             None,
         )
-        replay = self._replay(auth)
-        if replay is not None:
-            return replay
         record = await self._callbacks.load(agreement.obligation_ref)
         if record is None:
             raise IntroductionRouteError(409, "introduction has not been started")
@@ -462,8 +513,11 @@ class IntroductionRouteService:
 
 
 __all__ = [
+    "INTRODUCTIONS_ROUTE",
     "INTRODUCTION_COMPLETION_UNAVAILABLE",
     "INTRODUCTION_PAYLOADS_DELETED",
+    "INTRODUCTION_ROUTES",
+    "INTRODUCTION_START_OPERATION",
     "SELLER_CONTACT_UNAVAILABLE",
     "AuthorizedIntroductionRequest",
     "ClaimSellerDispatch",
@@ -473,6 +527,7 @@ __all__ = [
     "IntroductionPayloadsDeletedError",
     "IntroductionRecord",
     "IntroductionRouteCallbacks",
+    "IntroductionRoute",
     "IntroductionRouteError",
     "IntroductionRouteService",
     "IntroductionStart",

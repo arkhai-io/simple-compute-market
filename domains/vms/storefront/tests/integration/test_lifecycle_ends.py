@@ -5,19 +5,21 @@ a public network. State is invocation-owned SQLite and HTTP is in process.
 """
 
 import json
+import sqlite3
 import threading
 import time
 from datetime import datetime, timezone
 
 import httpx
+import injected_time
 import pytest
 from arkhai_vms import make_vm_provision_terms
 from arkhai_vms_buyer.lifecycle import buyer_lifecycle
 from compute_provisioning_client import ComputeProvisioningClient
 from compute_provisioning_contracts import LeaseEndedEvent, sign_lease_end
-from core_storefront.auth import signed_response_headers
 from core_storefront.service_peers import ServicePeerTrust
 from fastapi import FastAPI
+from market_authenticated_requests import REPLAY_TABLE
 from market_arkhai_mediation.client import MediationClient, MediationCredential
 from market_arkhai_mediation.fixtures.authority import MediationContractFake
 from market_arkhai_payments import PaymentApproval, PaymentSettlementData
@@ -28,16 +30,21 @@ from market_deal_lifecycle_client import LifecycleClient, LifecycleClientError
 from market_deal_lifecycle_contracts.models import Accepted, CommitMessage
 from market_deal_servicing import EndSession
 from market_deal_servicing.evidence import transaction
-from market_identity import Ed25519Signer, TrustedIdentitySet, canonical_json
+from market_identity import (
+    Ed25519Signer,
+    TrustedIdentitySet,
+    canonical_json,
+    sign_market_response,
+    verify_market_request,
+)
 from pydantic import SecretStr
+from request_replay.harness import DoubleDispatchCase, run_double_dispatch, sqlite_snapshot
 from storefront_client import StorefrontClientError
 
 import market_storefront.server  # noqa: F401 - controller composition order
+from market_storefront.admission import install_admission
 from market_storefront import container
 from market_storefront.controllers.lease_reports import router
-from market_storefront.middleware.service_peer_auth import (
-    service_peer_callback_middleware,
-)
 from market_storefront.failure_actions import FulfillmentFailureContext, apply_fulfillment_failure_policy
 from market_storefront.services.capacity_client import AggregateFulfillmentClient
 from tests._settings_overrides import settings_overrides
@@ -121,7 +128,7 @@ async def test_hosted_buyer_commit_and_end_capture_signed_push_retry_and_pull(ma
     container.resolved_service_peer_trust = trust
     app = FastAPI()
     app.include_router(router)
-    app.middleware("http")(service_peer_callback_middleware)
+    app = install_admission(app)
     now = h.lifecycle.clock()
     event = LeaseEndedEvent(
         event_id="fixture-site-end", capacity_reservation_id=RESERVATION, site_id=SITE_ID,
@@ -178,12 +185,23 @@ async def test_hosted_buyer_commit_and_end_capture_signed_push_retry_and_pull(ma
             }
 
             def read(request):
-                headers = signed_response_headers(
-                    signer=SITE, role="service", method="GET", operation="provisioning_lease_get",
-                    resource=RESERVATION, request_id=request.headers["X-Market-Request-ID"],
-                    status=200, body=lease,
+                # The site's lease read admits only a version 3 request addressed
+                # to it for this lease, and signs its answer over that request.
+                query = request.url.query.decode("ascii")
+                verified = verify_market_request(
+                    method=request.method, headers=request.headers, body=request.content,
+                    query="?" + query if query else "",
+                ).request
+                assert verified is not None and verified.addressed_to(SITE.identity)
+                assert (verified.operation, verified.resource) == ("provisioning_lease_get", RESERVATION)
+                content = json.dumps(lease).encode()
+                signature = sign_market_response(
+                    signer=SITE, status=200, body=content, request=verified.binding,
+                    created=injected_time.now(),
                 )
-                return httpx.Response(200, json=lease, headers=headers)
+                return httpx.Response(
+                    200, content=content, headers={"content-type": "application/json", **signature.headers},
+                )
 
             async with ComputeProvisioningClient(
                 "http://site", signer=SELLER, caller_role="seller",
@@ -360,3 +378,67 @@ async def test_a_once_only_deal_term_end_is_recorded_classified_and_torn_down(tm
     assert termination.payload["at"] == stop.ended_at
     assert termination.result is not None
     assert progress == "released"
+
+
+@pytest.mark.asyncio
+async def test_a_lease_end_report_retried_after_a_later_report_changes_nothing(make):
+    """The lease-ended callback's double-dispatch case: a report is recognised by
+    its event, so its exact retry after the site reported an earlier end leaves
+    the deal's end as the later report left it, and is answered as the route
+    answers that report now."""
+    h = await make()
+    h.serve()
+    await h.settle()
+    await h.delivered()
+    await h.db.save_capacity_hold(
+        negotiation_id=NEGOTIATION, listing_id=LISTING, capacity_reservation_id=RESERVATION,
+    )
+    await h.db.update_vm_delivery(negotiation_id=NEGOTIATION, capacity_reservation_id=RESERVATION)
+    trust = ServicePeerTrust(h.db.db_path, {
+        "fixture-provisioner": ("service", SITE_ID, TrustedIdentitySet(identities=(SITE.identity,))),
+    })
+    trust.seed()
+    container.resolved_service_peer_trust = trust
+    app = FastAPI()
+    app.include_router(router)
+    app = install_admission(app)
+    now = h.lifecycle.clock()
+
+    def report(event_id: str, effective_at: int) -> dict:
+        return sign_lease_end(LeaseEndedEvent(
+            event_id=event_id, capacity_reservation_id=RESERVATION, site_id=SITE_ID,
+            effective_at=effective_at, cause="force_release", source_state="leased",
+            reason="development failure", caller=SITE.identity,
+        ), SITE).model_dump(mode="json")
+
+    path = "/api/v1/capacity/reservations/" + RESERVATION + "/lease-ended"
+
+    def snapshot() -> dict:
+        # Every report re-drives the deal's physical end, which advances its
+        # teardown toward the end already recorded, as the recovery loop does;
+        # the delivery's progress is therefore not part of what a retry must
+        # leave alone, while its recorded ends and evidence are.
+        with sqlite3.connect(h.db.db_path) as conn:
+            return sqlite_snapshot(conn, exclude={REPLAY_TABLE, "stage_events", "servicing_delivery"})
+
+    try:
+        async with _client(SITE, "service", httpx.ASGITransport(app=app)) as site:
+            async def send(body: dict, request_id: str | None = None) -> dict:
+                return await site.authenticated_request(
+                    "POST", path, role="service", operation="lease_ended",
+                    resource=RESERVATION, body=body, request_id=request_id,
+                )
+
+            first = report("fixture-site-end", now)
+            await run_double_dispatch(
+                DoubleDispatchCase(
+                    operation="lease_ended",
+                    request=lambda: send(first, "lease-end-once"),
+                    later_write=lambda: send(report("fixture-earlier-end", now - 1)),
+                    exact_retry=lambda: send(first, "lease-end-once"),
+                    current_answer=lambda: send(first),
+                ),
+                snapshot=snapshot,
+            )
+    finally:
+        container.resolved_service_peer_trust = None

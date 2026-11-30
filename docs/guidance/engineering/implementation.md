@@ -6,8 +6,8 @@ tags: [engineering, implementation]
 
 How production code is written: what it guards against, what it builds rather than
 reuses, how shared behaviour is composed and classes are related, how a service's
-layers divide the work, which party decides, where a process reads the time, and how
-a long-running worker is driven by hand.
+layers divide the work, which operations are safe to repeat, which party decides,
+where a process reads the time, and how a long-running worker is driven by hand.
 
 ## No speculative guard code
 
@@ -68,8 +68,9 @@ owns the capability owns the wire models, the route contract, and the route serv
    thin client package of its own that depends only on the models and the contract,
    so a caller does not install the capability's service code to call it.
 2. **Route contract**: each route's method, path, signed operation name, the
-   resource a request binds, and the caller roles it admits. Request authentication
-   and the typed client both bind requests from it, so the two cannot disagree.
+   resource a request binds, the caller roles it admits, and how an exact retry of an
+   authenticated request is resolved. Request authentication and the typed client
+   both bind requests from it, so the two cannot disagree.
 3. **Wire models**: the request and response schemas, with the validation that
    refuses a malformed request before dispatch.
 4. **HTTP binding**: the thin controller that maps each route to its route service,
@@ -100,6 +101,62 @@ error. A comparison of stored and proposed state is one pure function shared by
 every write path that needs it, individual and bulk alike, rather than repeated per
 adapter. The order is a default, not a ranking of messages: a path is not
 reordered, nor a lookup added, only to report a different error first.
+
+An exact retry is an authenticated request sent again under the request identity of
+one already received, as a caller does when it has lost the acknowledgement. Each
+route contract declares how an exact retry is resolved: the route runs again, or the
+retry is answered from the recorded outcome of its first attempt. The declaration is
+a required field with no default, so a route that omits it fails when the service
+starts: a default of running again applies twice a mutation that is not safe to
+repeat, and a default of recording keeps outcomes no retry needs. A mutation declared
+to run again is one that is safe to repeat
+([Idempotent operations](#idempotent-operations)), proven by a test that dispatches
+the same request twice with a later write to the same resource between them and
+asserts that the second dispatch leaves the later write intact and answers as the
+route's recognition of the repeat prescribes
+([Idempotent operations](#idempotent-operations)): from the record the first request
+left, as applied, or, where only the state it produced recognises it, as a first
+request would be answered now. A second dispatch straight after the first proves only that the operation is
+idempotent against itself.
+
+## Idempotent operations
+
+An operation can be idempotent and safe to repeat when one of the following holds:
+there is no side effect, the side effect itself is idempotent, or the service can
+recognise a repeat and handle the repeat safely.
+
+A repeat is recognised before it is judged again: before any check that governs only
+whether a new request may apply, such as an expiry, the freshness of a timestamp the
+request carries, the service's configuration, or another system's state. Any of
+those can change after the first request applied, and a repeat refused by one tells
+a caller whose request succeeded that it failed. How the repeat is answered follows
+from what recognises it:
+
+- **A record the first request left** — a stored key, an audit entry, a job it
+  created — recognises it whatever has happened since, and the repeat is answered
+  from that record, as applied.
+- **Only the state the first request produced** recognises it where no record does,
+  and a later write may since have replaced that state, so the repeat is answered as
+  a first request would be answered now: the caller learns the current state, which
+  is what it must act on.
+
+An operation that neither a record nor its state recognises is not safe to repeat on
+its own: what it applied is remembered outside it, or it is not repeated.
+
+Idempotence against itself is not enough when a later write intervenes. An absolute
+setter applied twice in a row leaves what one application leaves, but applied again
+after a later write it re-asserts the older value over the newer one. A repeat is
+safe only when it changes nothing, whatever was written after its first application.
+
+An orders service, for example, cancels an order named by its identifier. The
+cancelled order is the state the cancellation produced, so a repeated cancellation
+changes nothing and answers the order as it stands, even after a refund has been
+issued against it. A payment captured under the caller's idempotency key is
+recognised by the stored key, so a repeat is answered from the stored capture before
+the card's authorisation is checked again, although that authorisation may have
+expired since. A request setting the order's delivery address is idempotent against
+itself, but repeated after the customer has changed the address again it restores
+the old one, so it is not safe to repeat on its own.
 
 ## Deciding which party is authoritative
 

@@ -153,7 +153,8 @@ class SignatureProof(ContractModel):
 
 
 class RequestEnvelope(ContractModel):
-    """Unsigned canonical marketplace request fields."""
+    """A version 2 request's signed fields, as a message retained as evidence
+    keeps them; version 2 is never accepted on the wire."""
 
     protocol: Literal[REQUEST_PROTOCOL] = REQUEST_PROTOCOL
     role: str = Field(min_length=1, max_length=64)
@@ -202,7 +203,7 @@ class RequestEnvelope(ContractModel):
 
 
 class AuthenticatedRequest(RequestEnvelope):
-    """A request envelope carrying a proof by its declared principal."""
+    """A retained version 2 request: its signed fields and its principal's proof."""
 
     proof: SignatureProof
 
@@ -214,7 +215,8 @@ class AuthenticatedRequest(RequestEnvelope):
 
 
 class ResponseEnvelope(ContractModel):
-    """Unsigned canonical marketplace response fields."""
+    """A version 2 response's signed fields, as a message retained as evidence
+    keeps them."""
 
     protocol: Literal[RESPONSE_PROTOCOL] = RESPONSE_PROTOCOL
     role: str = Field(min_length=1, max_length=64)
@@ -264,7 +266,7 @@ class ResponseEnvelope(ContractModel):
 
 
 class AuthenticatedResponse(ResponseEnvelope):
-    """A response envelope carrying a proof by its declared principal."""
+    """A retained version 2 response: its signed fields and its principal's proof."""
 
     proof: SignatureProof
 
@@ -273,34 +275,6 @@ class AuthenticatedResponse(ResponseEnvelope):
         if self.proof.scheme != self.principal.scheme:
             raise ValueError("proof scheme must match principal scheme")
         return self
-
-
-class ReplayIdentity(ContractModel):
-    """The complete namespace used by an authority's replay store."""
-
-    principal: Identity
-    request_id: str = Field(min_length=1, max_length=128)
-
-    @field_validator("request_id")
-    @classmethod
-    def validate_request_id(cls, value: str) -> str:
-        if not _REQUEST_ID.fullmatch(value):
-            raise ValueError("request_id must be a bounded ASCII token")
-        return value
-
-
-class ReplayReservation(ContractModel):
-    """Persistence-neutral replay value for one authenticated request."""
-
-    identity: ReplayIdentity
-    request_hash: str
-
-    @field_validator("request_hash")
-    @classmethod
-    def validate_request_hash(cls, value: str) -> str:
-        if not _SHA256.fullmatch(value):
-            raise ValueError("request_hash must be a lowercase SHA-256 digest")
-        return value
 
 
 class RotationIntent(ContractModel):

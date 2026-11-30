@@ -14,6 +14,7 @@ installed with the ``sqlalchemy`` extra, adapts a SQLAlchemy one.
 from market_schema_migrations.engine import (
     LEDGER_TABLE,
     Chain,
+    CompactionFailed,
     Floor,
     MigrateReport,
     Migration,
@@ -43,6 +44,7 @@ __all__ = [
     "Chain",
     "CheckResult",
     "CheckState",
+    "CompactionFailed",
     "Floor",
     "MigrateReport",
     "Migration",
