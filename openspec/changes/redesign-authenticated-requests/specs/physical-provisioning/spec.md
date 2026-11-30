@@ -127,6 +127,35 @@ recorded and an exact retry runs the route again.
 - **THEN** the caller receives a signed 500 its typed client verifies, and the error is
   logged by the service
 
+### Requirement: The capacity-released callback is a consumer of the release event
+
+The capacity-released callback MUST be delivered to the owning storefront, for each release the lease lifecycle makes, by a consumer of `site.capacity_released`, retrying with backoff until acknowledged. A release a caller of the site's own release route asks for MUST draw no callback. A callback the storefront refuses outright — answering 400, 404 or 409 — MUST be abandoned to the finally sink and MUST NOT hold back the callbacks after it. A 409 whose body code is `request_in_progress`, the storefront's first attempt at the callback still holding its lease, refuses nothing: the callback MUST stay pending and be retried. A callback recorded while no storefront is configured MUST stay pending until one is. A callback pending when the service is upgraded MUST be delivered after it.
+
+#### Scenario: A callback is pending at upgrade
+
+- **WHEN** a deployment holding an undelivered capacity-released callback is upgraded
+- **THEN** the callback is delivered after the upgrade under the same reservation, even when the upgraded service first starts with no storefront configured
+
+#### Scenario: The storefront refuses a callback
+
+- **WHEN** the storefront answers 404 to a capacity-released callback, for a reservation it does not hold, and later releases follow
+- **THEN** that callback is abandoned to the finally sink and the later callbacks are delivered
+
+#### Scenario: The storefront still holds the callback's first attempt
+
+- **WHEN** the storefront answers a capacity-released callback with a signed 409 whose body code is `request_in_progress`
+- **THEN** the callback stays pending and is delivered on a later cycle
+
+#### Scenario: A release is asked of the site directly
+
+- **WHEN** a caller of the site's release route releases a reservation
+- **THEN** the release is recorded and no capacity-released callback is sent
+
+#### Scenario: No storefront is configured
+
+- **WHEN** the lease lifecycle releases a reservation while no storefront URL is configured, and one is configured later
+- **THEN** the callback stays pending meanwhile and is delivered once the storefront is configured
+
 ## ADDED Requirements
 
 ### Requirement: Provisioning operations are recognisable when repeated

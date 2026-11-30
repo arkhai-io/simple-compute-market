@@ -4156,6 +4156,35 @@ Notes (section 9):
   among them, passed. The note's evidence lines were added after that run, so the
   fix commit's tree differs from the local attempt's in this file alone.
   End-to-end: none — comments change no behaviour.
+- Fixes from pre-closeout review 144 (its triage, after the merge of `dev`):
+  - F2: `send_capacity_released`'s docstring
+    (`core/storefront-client/src/storefront_client/client.py`) said provisioning retries
+    the callback "from its durable outbox", a sentence `dev` carried after moving delivery
+    to the event store; it now says "from its durable event store". The file's other
+    "durable outbox", in `_sign`'s docstring, is a generic example of where a caller's
+    origin may come from, and stays. A docstring only: no test applies, and no test level.
+    The fresh-context check of the triage's diff found no defect; its one nit, the
+    rewritten docstring line left unwrapped, was fixed. It also observed that the
+    storefront client raises an unverifiable 400, 404 or 409 — a proxy's, say — with its
+    status and no code, so the callback consumer abandons it as a refusal; that is
+    `dev`'s behaviour, untouched here, and is left as it stands.
+  - Evidence: `change-workflow run pre-commit` passed. `after-functional-change` passed,
+    exit 0. `pre-commit-functional` passed, exit 0: `make validate-local` on tree
+    `b4880351279e` (attempt `20261130T113839.026871Z`) ran `check-packaging` and
+    `make test`, every suite, and both passed. `pre-commit` passed, exit 0: every check
+    of `make check-repository` passed, the change's strict OpenSpec validation among
+    them. These evidence lines were added after that run, so the fix commit's tree
+    differs from the local attempt's in this file alone.
+    End-to-end: none — a docstring and the change's documents change no behaviour; the
+    merged `HEAD`'s validation covers the commit.
+  - F1: the physical-provisioning delta now modifies "The capacity-released callback is
+    a consumer of the release event", stating that a signed 409 coded
+    `request_in_progress` refuses nothing and the callback stays pending, with a scenario,
+    so the archive does not merge a requirement abandoning every 409 beside
+    compute-provisioning-contract's retry; 17.9 names the four permanent descriptions of
+    the callback's refusals that closeout rewrites to match. No code: 9.13's callback
+    consumer already retries it (`deal_event_sink.py`, proven by
+    `test_capacity_released_callbacks.py`).
 
 ## 10. The core storefront and its client on the admission core
 
@@ -4788,7 +4817,15 @@ Notes (section 16):
         `docs/development/diagrams/kit-areas.drawio` and its SVG export (D4);
         "Authenticated service boundaries" reduced to this repository's instance — the
         300 s skew, lane time, the time-setting exemption — citing the engineering
-        messaging file (D11);
+        messaging file (D11); the paragraph on the lease-end report and capacity-released
+        consumers: a callback answered a signed 409 coded `request_in_progress` stays
+        pending and is retried, every other 400, 404 or 409 abandoned (pre-closeout
+        review 144 F1);
+      - `openspec/specs/physical-provisioning/architecture.md`, the capacity-released
+        consumer's refusals, and `docs/operator-handbook.md`, "A callback the storefront
+        refused" and the `released` row of the lease-status table: the same distinction,
+        a coded in-progress 409 pending and retried, never in the finally sink's log
+        (144 F1);
       - `docs/development/DEPLOYMENT_AND_CONFIG.md`: "Stateful service persistence" for
         the replay table in each authority's own database and its two settings (D7);
         "Migrations at startup" for the 0.4.0 replay tables dropped and SQLite compacted
@@ -4827,7 +4864,8 @@ Notes (section 16):
       - the delta specifications' `spec.md` files are written by the archive and named
         in the record (D14), carrying D26's filter-spec parameter and D27's rotation
         retries, D32's and D35's reserve and release in `site-capacity`, D33's, D34's
-        and D40's provisioning operations and D36's reorders in `physical-provisioning`,
+        and D40's provisioning operations, D36's reorders and the capacity-released
+        callback's in-progress retry (144 F1) in `physical-provisioning`,
         `api-credits`, `introduction-delivery`, `deal-lifecycle` and
         `settlement-servicing`, D37's transport rows in `deployment-state`, and D45's and
         D46's stage-event read in `market-composition`'s "Storefront deal controls are

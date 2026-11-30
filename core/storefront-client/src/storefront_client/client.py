@@ -1328,7 +1328,8 @@ class StorefrontClient(_StorefrontClientBase):
         Deal-scoped event from the capacity side: the reservation's lease
         ended and its capacity returned to the pool. The provisioning
         service delivers it point-to-point to the deal's owning storefront,
-        retrying from its durable outbox until the storefront acknowledges it.
+        retrying from its durable event store until the storefront
+        acknowledges it.
         """
         body: dict = {
             "capacity_reservation_id": capacity_reservation_id,
