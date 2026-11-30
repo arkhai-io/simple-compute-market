@@ -3980,7 +3980,8 @@ class SQLiteClient:
         Parameters
         ----------
         after_id:
-            Return only rows with id > after_id (for SSE cursor-based tailing).
+            Return only rows with id > after_id: the cursor a reader polling
+            the page read passes to fetch the next page.
         limit:
             Maximum rows to return (capped at ``STAGE_EVENT_PAGE_CAP``).
         stage:

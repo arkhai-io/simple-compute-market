@@ -4133,6 +4133,24 @@ Notes (section 9):
   - `docs/attachments/lifecycle-routes/end_first_use.py`, `docs/attachments/vm-site-report`
     and `vm-admin-interrupt` and `domains/vms/storefront/examples/payment_smoke.py` are run
     by no suite; they were moved onto the core but not run end to end.
+- Fix from implementation review 132 F1 (triage of round 4): two comments still described
+  the stage-event stream this section removed. The VM storefront's failure-policy comment
+  (`domains/vms/storefront/src/market_storefront/settings.toml`) said `emit_event` writes
+  to "stage_events/SSE"; it now says the action writes a `stage_events` row, which the
+  stage-event page read serves. The `after_id` parameter of `list_stage_events`
+  (`core/storefront/src/core_storefront/sqlite_client.py`) was documented as "SSE
+  cursor-based tailing"; it is now the cursor a reader polling the page read passes to
+  fetch the next page. Comments only: no test applies, and no test level. A tracked-file
+  search finds no other reference to SSE, server-sent events or an event stream outside
+  changes' records. The fresh-context check found no defect; its one nit, the rewritten
+  `settings.toml` comment left unwrapped, was fixed.
+  Evidence: `change-workflow run pre-commit` passed. `after-functional-change` passed,
+  exit 0. `pre-commit-functional` passed, exit 0: `make validate-local` on tree
+  `8573db304` ran `check-packaging` and `make test`, every suite, and both passed.
+  `pre-commit` passed, exit 0: every check of `make check-repository`, comment hygiene
+  among them, passed. The note's evidence lines were added after that run, so the
+  fix commit's tree differs from the local attempt's in this file alone.
+  End-to-end: none — comments change no behaviour.
 
 ## 10. The core storefront and its client on the admission core
 
