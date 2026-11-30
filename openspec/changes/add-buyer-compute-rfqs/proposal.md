@@ -2,78 +2,84 @@
 
 ## Why
 
-A buyer who needs a block of compute for a term can search advertised supply, but cannot
-publish the requirement so that sellers can respond. For example, a buyer may need 100
-eight-GPU nodes for six months and welcome introductions to more than one provider.
-
-An implementation of an earlier design of this change exists on its branch,
-`feat/buyer-compute-rfqs` (pull request #401). Its review on 2026-11-27 replaced that
-design: buyers sign RFQ operations with their own marketplace principal rather than
-through a delegated account authority, contact custody is shared with the
-contact-exchange mechanism rather than duplicated, and the request is structured
-throughout. This proposal and its design state the design the branch must implement
-before it merges. The branch's code predates it.
+A buyer who needs a block of compute for a term can search advertised supply.
+They also need to publish demand so providers can offer available capacity. A buyer
+may need 100 eight-GPU nodes for six months and welcome independent introductions
+to providers who can supply different parts of it.
 
 ## What Changes
 
-- **A buyer publishes structured compute demand in the registry.** An RFQ states what a
-  seller's listing states — the same shape and terms vocabulary, validated by the
-  listing schema and filter specification the registry already loads — plus the
-  demand's own fields: node count, region codes, start window, term and a response
-  deadline (design D4, D5).
-- **Callers sign RFQ operations with their own marketplace principal**, verified as
-  every other signed registry route verifies its caller. The principal owns its RFQs
-  and responses (D1).
-- **RFQ writes are admitted as the registry's other writes are**: open, by an
-  operator-issued key, or by a buyer account service's admission certificate, through
-  `add-buyer-account-login` (D2).
-- **Any admitted caller other than the buyer may respond**, optionally with a partial
-  node count, without a seller role or listing. A respondent consents to share a chosen
-  contact with the buyer if selected; the buyer consents when selecting. Only then may
-  that pair read each other's contact (D6).
-- **Contacts are held by the shared introduction custody layer**, which
-  `unify-introduction-custody` builds for both this change and contact-exchange
-  settlement. This change adds only the stage before selection: respond, withdraw,
-  dismiss and close (D7).
-- **Only the deadline is editable.** Any other change is close and repost, and closing
-  may name the replacement RFQ (D8).
-- **Records are bounded**: a maximum deadline horizon, bounded field sizes, a request
-  body limit, and configurable caps on open RFQs and pending responses per principal
-  (D9).
-- **An operator can take an RFQ down** (D10).
-- **Open RFQs are browsable without signing in** where the registry's supply discovery
-  is public, without party references, responses or contacts (D3).
-- **No free text is published** on an RFQ (D5).
-- **The marketplace flow ends at the introduction.** The parties arrange any contract
-  themselves.
-
-The engineering detail is open in the design's "Open Questions".
+- A buyer can publish a compute RFQ in the registry and omit every input field.
+  The registry assigns an identifier and defaults the response deadline to 30 days.
+  A buyer can provide specific shared hardware fields, quantity, start window,
+  rental tenor, target price or a free-form note. A price identifies its currency
+  or asset and quote unit. Published details describe negotiable terms (D4, D5, D9).
+- Optional location alternatives support countries, geographic regions, cities and
+  bare cloud-region codes. Exact code search and verified geographic matching
+  reuse published reference data. Specific filters require a matching value and
+  general browsing includes requests with omitted fields. The registry publishes
+  the RFQ filter declaration with its own query version (D4, D5).
+- Open RFQ search and lookup follow the registry's supply-read posture. The
+  ordinary buyer signs through the selected marketplace profile. The registry
+  applies its configured write admission. A buyer account certificate admits the
+  signed RFQ operation under its scope. Any admitted principal other
+  than the owner to respond. The complete flow works in the CLI through the APIs
+  used by a browser integration. An authorized agent can run it with the buyer's
+  existing profile in their workspace (D1–D3).
+- A respondent can offer partial capacity or express interest. Each introduction
+  requires both parties' explicit consent to share their chosen contact with the
+  checked counterparty. The buyer can select multiple respondents independently.
+  The parties arrange any deal separately (D6, D11).
+- Pending contacts use shared introduction custody in the registry transaction.
+  Selection promotes the contact. Ending a pending response discards it. A live
+  introduction follows the current configurable 30-day-default window, and either
+  party can end that access early. Exact retries preserve the original operation's
+  identity and contact reads check current authorization (D7, D12).
+- While the RFQ is open, buyers can move its response deadline. They close and
+  repost for other edits and can link a replacement. Operator takedown removes
+  the RFQ from public discovery and ends pending responses. Completed introductions
+  retain their ordinary contact policy. Bounds apply to request sizes, deadlines
+  and records per principal. A fixed cap from creation bounds repeated deadline
+  extensions without requiring respondents to confirm again (D8–D10).
 
 ## Capabilities
 
 ### New Capabilities
 
-- `buyer-compute-rfqs`: compute requests, responses, consent, and access to
-  introductions.
+- `buyer-compute-rfqs`: demand records, discovery, responses, consent and
+  contact access.
 
 ### Modified Capabilities
 
-- `registry-discovery`: an RFQ route family beside listing discovery, sharing its
-  admission and its listing schema.
-- `contact-exchange-settlement`: the introduction custody layer gains a pre-selection
-  stage used by RFQs (with `unify-introduction-custody`).
+- `registry-discovery`: RFQ discovery shares the existing registry's schema
+  vocabulary, access posture and signed replay boundary.
 
 ## Dependencies and Related Changes
 
-- Depends on `add-buyer-account-login` (admission certificates) and
-  `unify-introduction-custody` (contact custody) for implementation.
-- `search-rfqs-in-the-database` follows it: this change filters RFQs as the registry
-  filters listings today.
-- `rotate-registry-account-principals` follows it: until then a principal owns its RFQs,
-  and a changed key cannot carry them.
-- `deny-banned-buyer-accounts` follows `add-buyer-account-login`.
-- `redesign-authenticated-requests` is redesigning the shared request envelope and
-  replay retention; this change's retry rules follow whatever it settles.
+- `add-buyer-account-login` provides login and key-bound RFQ admission. The hosted
+  account integration provides a user-authorized browser signer for the same
+  buyer-principal operations.
+- `unify-introduction-custody` provides held and revealed contact operations. This
+  change composes their schema, workers, admin controls and restore path in the
+  registry. Both dependencies gate implementation.
+- `search-rfqs-in-the-database` follows this change and owns seller location alignment
+  and indexed search. `rotate-registry-account-principals` owns key-change continuity.
+- `redesign-authenticated-requests` owns revisions to the shared envelope and
+  replay framework. RFQs use the shared contract available at implementation.
+
+## Impact
+
+Reuse the listing schema vocabulary, declarative search, registry signing and
+admission, buyer profiles, and the custody kit. Keep draft-branch code and tests
+where they fit those interfaces. The RFQ service owns demand records and transitions.
+The buyer CLI and browser integration share an API, and applications own their
+presentation.
+
+Verify the registry on SQLite and PostgreSQL and exercise the shipped CLI in a
+deployed lane. Qualify the real non-production account integration with synthetic
+records for browser, interactive CLI and authorized workspace agent use. Record the
+qualification result in the repository and retain its detailed version-linked
+evidence and reference in operator custody.
 
 ## Permanent documentation impact
 
@@ -84,19 +90,21 @@ The engineering detail is open in the design's "Open Questions".
 
 ### Knowledge to promote
 
-- D1: principal ownership to the new `buyer-compute-rfqs` capability and
-  `docs/development/ARCHITECTURE.md`.
-- D2: write admission to `buyer-compute-rfqs` and `registry-discovery`.
-- D3: public browsing to `buyer-compute-rfqs` and `registry-discovery`.
-- D4: requests mirroring listings to `buyer-compute-rfqs` and `docs/development/ARCHITECTURE.md`.
-- D5: no free text, typed terms and region codes to `buyer-compute-rfqs`.
-- D6: consents and introductions to `buyer-compute-rfqs`.
-- D7: custody through the shared layer to `buyer-compute-rfqs`.
-- D8: deadline-only edits to `buyer-compute-rfqs`.
-- D9: bounds and caps to `buyer-compute-rfqs`, `registry-discovery`'s configuration and
-  `docs/development/DEPLOYMENT_AND_CONFIG.md`.
-- D10: takedown to `buyer-compute-rfqs` and `docs/operator-handbook.md`.
-- D11: the flow ending at the introduction to `buyer-compute-rfqs`.
-- The capability is indexed in `openspec/specs/README.md`, and its terms (RFQ, respondent,
-  party reference) go to `docs/development/ARCHITECTURE.md`, "Shared vocabulary and
-  identities".
+- D1: principal ownership and the browser, CLI and workspace-agent contract to the RFQ
+  capability, `docs/development/ARCHITECTURE.md` and `docs/buyer-quickstart.md`.
+- D2: configured admission to the RFQ and registry discovery specifications.
+- D3: open discovery and projection rules to the RFQ and registry discovery specifications.
+- D4: optional fields, typed prices and shared validation to the RFQ specification and companion.
+- D5: published notes and location matching to the RFQ specification. Record source data
+  and loading in the registry capability's configuration.
+- D6: pairwise consent and responses to the RFQ specification and buyer quickstart.
+- D7: shared custody and retention to the RFQ specification, registry configuration,
+  `docs/development/DEPLOYMENT_AND_CONFIG.md` and `docs/operator-handbook.md`.
+- D8: deadline-only editing and replacement to the RFQ specification and buyer quickstart.
+- D9: bounds and defaults to the RFQ specification and registry configuration.
+- D10: operator takedown to the RFQ specification and operator handbook.
+- D11: the marketplace outcome to the RFQ specification.
+- D12: contact-free retries to the RFQ specification and the registry-discovery companion.
+- D13: no permanent destination — the delivery cadence and reuse map apply to this change.
+  Index the delivered capability in `openspec/specs/README.md` and update Goal 9 and
+  the change index at closeout.
