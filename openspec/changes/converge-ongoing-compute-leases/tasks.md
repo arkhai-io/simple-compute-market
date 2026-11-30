@@ -1400,6 +1400,17 @@ scenario "The site's report arrives after the buyer's case". Touches
 contract checks, `e2e-tests/tests/e2e/roles/scenarios/vms/rate_dispute/` and its
 `stages.py`. Waits for the dispute authority's publication carrying R4.
 
+Waiting, 2026-11-30: its session stopped at 5e.1 with nothing written. The publication
+carrying R4 does not exist yet. The vendored copy advertises only
+`payee_endorsed_delivery_end_once_per_agreement`, which is the only value the vendored
+schema accepts. The producer's newest publication the session could read is the same:
+its vectors digest matches the vendored one (`c18fa908…`) and it carries no revision
+trace. Both rows in 5e.2 program their rulings from that trace. Section 5f's shared
+assertion depends on 5e, and so does 6b's revision row. The owner chose to go on with the
+round's sessions 6 and 6a, which do not use the trace, and to leave 5e, 5f and 6b until
+the publication arrives. Whoever resumes 5e starts at 5e.1 with the publication's schema
+and vectors files and their content hashes.
+
 - [ ] 5e.1 Vendor the dispute authority's mediation publication that carries R4 — its
   `automatic_rulings` value for mechanical revisions and its trace of a payee revision
   ruled against an earlier mechanical ruling — as
