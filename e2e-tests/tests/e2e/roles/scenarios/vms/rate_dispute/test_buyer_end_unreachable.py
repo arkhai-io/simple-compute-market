@@ -18,8 +18,11 @@ a servicing step keeps the surrender's end with no filing and carries it out, th
 deal is torn down, the payer pays one period, and the seller's list shows the
 deal ended. The stages
 are the recurring purchase's through its accepted money, then
-``rate_dispute_stages.py``'s. Lane-double evidence; mock delivery is never
-evidence of a real guest.
+``rate_dispute_stages.py``'s. No published trace rules a stop on a part the
+payer stopped first, so the stop's answer and its reversal are the mediation
+double's execution over the payments engine, unqualified against the dispute
+authority. Lane-double evidence; mock delivery is never evidence of a real
+guest.
 """
 
 from __future__ import annotations

@@ -943,9 +943,10 @@ rows' VM half. Touches `e2e-tests/tests/e2e/roles/scenarios/vms/rate_dispute/` a
     the double, which holds one case either way. The journaled command resent
     unchanged is the buyer kit's library integration
     (`kit/deal-lifecycle-buyer/tests/integration/test_end_recovery.py`) on the normal
-    stop's path only; the surrender's path submits the same journaled `:stop` command
-    (`ending.py`), so it is inferred there, not tested. A changed retry's refusal, and
-    an identical retry's one request id, are the payments kit's
+    stop's path, and, since round 2's triage (44 F2), on the surrender's path too:
+    `test_rate_surrender_resends_its_one_journaled_stop_until_payments_answers`. A
+    changed retry's refusal, and an identical retry's one request id, are the payments
+    kit's
     (`test_payment_adapter.py`). The lane shows the stop landing only once the buyer
     retried, after billing ran, and its lost answer recovered with no second stop.
   - `test_lost_filing_answer.py`: `LostAnswer08` drops the mediation double's answer to
@@ -1720,6 +1721,70 @@ stages it shares.
     at once, held loops notwithstanding, so a stage reading the site between the hint
     and a servicing step would find the end carried out in bare metal and not yet in
     VM; no shared stage reads it there.
+
+  Round 2 triage fixes (review 44, the owner's notes 46, and the open items sections 1,
+  5a, 5d and 6 left for the triage, at `32a12b725`):
+  - 44 F1, the owner choosing to narrow the claim: no published trace rules the
+    ruling's stop on a part the payer stopped first (`test_buyer_end_unreachable.py`,
+    both lanes) or a penalty on a delivered deal's setup charge
+    (`test_penalty_above_holdings.py`, `test_setup_alone_held.py`), so their netted
+    amounts are the mediation double's execution over the payments engine. The delta's
+    "The remaining rate rows are qualified on lane time" now says so and requires the
+    rows to name those amounts unqualified against the dispute authority, which their
+    docstrings, README rows and marker descriptions now do (below); D12's "Rulings are
+    programmed, effects executed" no longer says the double "computes nothing". The
+    two unowned-work rows stay the gaps' owner; the surrender's row now names its
+    bare-metal twin too. The fresh-context check found the rows did not yet say
+    "unqualified": the four modules' docstrings (VM `test_buyer_end_unreachable.py`,
+    `test_penalty_above_holdings.py`, `test_setup_alone_held.py`, and the bare-metal
+    `test_buyer_end_unreachable.py`), their README rows and the two markers'
+    descriptions now do, and the delta names those three places.
+  - 44 F2: library integration,
+    `kit/deal-lifecycle-buyer/tests/integration/test_end_recovery.py::test_rate_surrender_resends_its_one_journaled_stop_until_payments_answers`:
+    the immediate surrender with the payment authority unreachable, then its answer
+    lost, then accepted, submits one identical journaled stop each run, keeps the
+    receipt and the case from the first run, and sends nothing more once accepted.
+    5b.1's note no longer calls the surrender's identity inferred. It passes on
+    `32a12b725` too, pinning unchanged behaviour, so no `test-before`.
+  - Section 1's open item (1-note), the owner choosing to state the behaviour in the
+    delta rather than add a store read: the adapter cannot tell a claim the authority refused
+    outright from one of unknown outcome, so a later claim waits behind it, the deal
+    repair required. The delta's "Filing identities and revised requests are safe
+    across callers" now states it, with the scenario "A changed claim follows an
+    original the authority refused", proven by library integration
+    `kit/arkhai-mediation/tests/integration/test_semantic_filing.py::test_a_changed_claim_behind_an_original_the_authority_refused_stays_pending`
+    (passing on `32a12b725` too). The `OperationStore` read that would release the slot
+    is an unowned-work row in `openspec/changes/README.md`.
+  - Sections 5a and 6's open item (5a-note), the owner choosing to reword the claim and
+    prove the command at application integration rather than run it in the lanes: the lanes' refused-notice rows send the notice through
+    the typed client `deals preempt` calls, since the harness holds no storefront
+    signer. The delta, D9 and the scenario table now say the storefront refuses the
+    notice `deals preempt` sends; application integration
+    `domains/vms/storefront/tests/integration/test_spot_notice.py::test_preempt_cli_on_demand_refusal_exits_naming_delivery_end`,
+    for both domains' CLIs, shows the command exiting 1 with the rejection naming
+    `delivery_end` and nothing sent to payments (passing on `32a12b725` too).
+  - Section 5d's open item (5d-note): the delta's scenario "The seller never files" now says neither double
+    records an event from the storefront after its billing start, as the row asserts,
+    and its GIVEN holds the loops until the remedy is shown, not for the whole row.
+  - 46 O1 (unify the lanes' rate-dispute markers): kept per lane, the owner agreeing;
+    each lane selects its scenarios by marker over the whole tree, and every family
+    in both lanes pairs a marker per lane. Nothing changed.
+  - Suites: library integration `kit/arkhai-mediation` 132 and `kit/deal-lifecycle-buyer`
+    61; application integration VM storefront `test_spot_notice.py` 6; unit `e2e-tests`
+    1542 (1 skipped); all passing. No lane run: the e2e edits are docstrings, README
+    rows and marker descriptions. `change-workflow run pre-commit`: after-functional-change
+    passed; pre-commit-functional passed (check-packaging, and `test` in 487s); pre-commit's
+    only failure is the expected citation of section 7's attachment,
+    `docs/attachments/converge-ongoing-compute-leases/live-verification.md`, which that
+    section creates.
+  - Fresh-context check: it found the rows not yet naming the double-derived amounts
+    unqualified, the refused-claim scenario implying a repair releases the held claim,
+    and D9's rejected alternative still saying the lanes exercise `deals preempt`; and
+    nits (the new unowned-work row's wording and the surrender row's bare-metal twin,
+    the design's citation form, wrapping, this note citing the owner's options by
+    letter, the never-files GIVEN). All fixed. Declined: a shared helper for the CLI
+    tests' duplicated setup in `test_spot_notice.py`, optional and in the existing test's
+    form; rewording the checked texts of 5.2 and 6.1, which this note supersedes.
 
 ## 6b. The bare-metal lane's revision row
 

@@ -127,6 +127,28 @@ def test_a_changed_claim_behind_an_earlier_filing_of_unknown_outcome_stays_pendi
     asyncio.run(drive())
 
 
+def test_a_changed_claim_behind_an_original_the_authority_refused_stays_pending():
+    """The authority refused the seller's original filing outright, which leaves
+    the deal repair required; the caller's operation store cannot tell that
+    refusal from an unknown outcome, so a changed claim answers pending and is
+    never filed, for as long as the refused claim holds its place before it."""
+    async def drive():
+        s = Scenario()
+        intent = DeliveryEndIntent(ended_at=1800000000, delivered=False, cause="payee")
+        revised = intent.model_copy(update={"ended_at": 1799999000})
+        s.peer.next_filing_answer = {"status": "rejected", "reason": "agreement_hash_mismatch",
+                                     "message": "Wrong deal."}
+        try:
+            refused = await s.submit("delivery_end", "online", intent.model_dump(mode="json"))
+            assert refused.status == "rejected"
+            waiting = await s.submit("delivery_end", "revision", revised.model_dump(mode="json"))
+            assert waiting.status == "pending" and "earlier delivery-end filing" in waiting.reason
+            assert s.peer.cases == {} and filed_claims(s.peer) == []
+        finally:
+            await s.client.close()
+    asyncio.run(drive())
+
+
 def test_an_original_reserved_by_the_released_adapter_holds_a_changed_claim_back():
     """A store written by marketplace 0.4.0's adapter holds one writer per
     Agreement and no order slots; while its original is not on the record, a

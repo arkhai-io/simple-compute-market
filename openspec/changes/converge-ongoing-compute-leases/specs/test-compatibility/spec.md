@@ -180,9 +180,9 @@ and labelled lane-double evidence:
   site's end of a lease the storefront has not heard of, the site's report held by
   event delivery while the buyer's `market end` files its case, then delivered, the
   storefront's payee revision ruled mechanically and netted, and the release proven
-  apart; the buyer's earlier stop during a spot notice; the on-demand notice refused at
-  `deals preempt`, naming `delivery_end`; a seller that never files, its storefront's
-  loops held throughout, the buyer's stop and its case filed through the harness's
+  apart; the buyer's earlier stop during a spot notice; the storefront's refusal of the
+  on-demand notice `deals preempt` sends, naming `delivery_end`; a seller that never
+  files, its storefront's loops held throughout, the buyer's stop and its case filed through the harness's
   dispute adapter being the whole remedy; and a contested case in which the storefront's
   `available` record and the buyer's watchdog observation both reach the case record;
 - in the VM lane: a lost filing answer and a held ruling's resend on a rate deal, and
@@ -198,6 +198,13 @@ amount, its lane storefront declaring `setup = true` in its lane configuration o
 baseline's setup variant, the setup returned when a deal is never delivered or never
 available, and the cap's end where the setup charge alone is held.
 
+Where no published trace rules an effect in the state a row reaches it — the ruling's
+stop on a part the payer stopped first, and a penalty on a delivered deal's setup charge
+— the row's netted amounts are the mediation double's execution of the programmed effects
+over the payments engine, and the row's module docstring, its README row and its
+marker's description MUST describe them as unqualified against the dispute authority
+rather than as taken from a trace.
+
 #### Scenario: The site's report arrives after the buyer's case
 
 - **GIVEN** a delivered rate deal, its storefront's loops and event delivery held
@@ -210,11 +217,11 @@ available, and the cap's end where the setup charge alone is held.
 
 #### Scenario: The seller never files
 
-- **GIVEN** a delivered rate deal whose storefront's loops stay held for the whole row
+- **GIVEN** a delivered rate deal whose storefront's loops stay held until the remedy is shown
 - **WHEN** the buyer stops at the payments double and files its case through the
   harness's dispute adapter, and an operator ruling is programmed
 - **THEN** the payer is returned what the ruling reverses, and neither double records any
-  event from the storefront
+  event from the storefront after its billing start
 
 #### Scenario: A setup charge is returned for a deal never delivered
 

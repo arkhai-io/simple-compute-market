@@ -336,11 +336,13 @@ domains to behave alike; `docs/guidance/engineering/test-levels.md` asks for the
 system tests covering a cross-service contract. One lane proves the shared code — the
 kit servicing cycle, end service, the seller's list, the mediation adapter, the compute
 delivery path — and both lanes prove what differs: site-report recovery, the physical
-end, the buyer CLIs and each storefront's `deals preempt`. The scenario table gives each
+end, the buyer CLIs and each storefront's refusal of the seller's notice `deals
+preempt` sends, the command's own handling of that refusal proven at application
+integration. The scenario table gives each
 row's lanes. The bare-metal lane gains the twins of the VM lane's two rate dispute rows.
 
 Rejected: every row in both lanes, which mostly re-proves shared code; the VM lane plus
-only the two twins, which leaves bare metal's buyer CLI, `deals preempt` and site-report
+only the two twins, which leaves bare metal's buyer CLI, the bare-metal storefront's refusal of a notice and site-report
 recovery unexercised by the new rows; and leaving bare-metal rows to
 `qualify-per-period-bare-metal-and-setup-charges`, whose design is live twins and
 documentation.
@@ -392,9 +394,15 @@ does not exist; and persisted completion state, tables no reader needs.
   `test-compatibility`'s module holds (D8), the remaining rows (D9, D10) and the live
   verification (D14).
 - **Rulings are programmed, effects executed.** A row's ruling is a rule the scenario
-  installs, its netted amounts taken from the producer's published trace; the double
-  executes `stop`, `reverse` and `penalty` and computes nothing
-  (`docs/guidance/engineering/test-doubles.md`, "A double mirrors its producer"). A row
+  installs, its basis, delivery end and effects those the producer's published trace
+  gives; the double executes `stop`, `reverse` and `penalty` over the payments engine
+  (`docs/guidance/engineering/test-doubles.md`, "A double mirrors its producer"). Where no
+  trace rules an effect in the state a row reaches it — the ruling's stop on a part the
+  payer stopped first, a penalty on a delivered deal's setup charge — the netted amount is
+  the double's execution (a stop's reversal of what was charged past it, a penalty's
+  reversals of what each part holds in mandate order), and the row names it unqualified
+  against the dispute authority; both gaps are unowned work in `openspec/changes/README.md`
+  (44 F1). A row
   that steps servicing while a ruling waits gates it with `pause_before_effects`.
 - **Row 4 is proven at integration**, in `domains/compute/delivery/tests/integration`.
 - **Compatibility** is owed to `marketplace-v0.4.0`. Persistence: none. Wire: D11's code;
@@ -476,7 +484,7 @@ evidence; D14's scenario is live evidence the coordinator supplies.
 | 7 | Spot preemption with notice | Both lanes | The buyer's earlier stop during the notice | Both |
 | 8 | Activated, never available | — | Both orders of "Non-delivery is established at the delivery deadline": no start sent, refused; a start accepted before the deadline standing as history, the ruling returning what the rate earned; the setup variant (D10) | VM |
 | 9 | Maximum term | Both lanes | A late start; an end inside a period | VM |
-| 10 | Seller emergency | An on-demand seller's filing ruled with a stop and the penalty, in the VM lane | The on-demand notice refused at `deals preempt`, naming `delivery_end` (both lanes); a spot seller's filing and the cap's other ends, the setup charge alone held among them (VM) | Both / VM |
+| 10 | Seller emergency | An on-demand seller's filing ruled with a stop and the penalty, in the VM lane | The storefront's refusal of the on-demand notice `deals preempt` sends, naming `delivery_end` (both lanes); a spot seller's filing and the cap's other ends, the setup charge alone held among them (VM) | Both / VM |
 | 12 | The seller never files | — | Storefront loops held throughout; the buyer's stop and its case from the accepted Agreement and kept evidence are the whole remedy (D8) | Both |
 | 12b | Availability asserted | — | The storefront contests with its `available`; the buyer's case carries its watchdog's observation; both evidence classes in the record | Both |
 | 13 | A case over paid-out money | A once part, in the VM lane | A rate part: the filing accepted, the part `not_held`, no money moved | VM |

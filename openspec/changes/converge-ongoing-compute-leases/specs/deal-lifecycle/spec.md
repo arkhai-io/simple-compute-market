@@ -110,7 +110,7 @@ A deal with a recorded end MUST be listed `ended` only when its resource is prov
 
 ### Requirement: Filing identities and revised requests are safe across callers
 
-The dispute adapter MUST bind the semantic filing identity to commitment, Agreement authority, cause/end revision and fixed request, and MUST resolve or adopt the equivalent case without a concurrent-writer duplicate. An unresolved original writer MUST remain retryable rather than become a terminal rejection. A `delivery_end` whose claim differs from every `delivery_end` already filed on the Agreement, by either party, MUST be filed at once as a new case under a writer reservation of its own fixed request, and MUST stay pending, not rejected, while the caller's own earlier `delivery_end` filing is of unknown outcome. The storefront MUST send a deal's `delivery_end` filings in the order it journaled them, and a later one only once every earlier one is accepted or rejected, reporting it pending until then; for an earlier filing whose writer reservation marketplace 0.4.0's adapter recorded, which names no claim, this order is what keeps a changed claim behind it. An identity or revision mapping the adapter cannot prove safe MUST report repair required, not allocate another key or use append as amendment.
+The dispute adapter MUST bind the semantic filing identity to commitment, Agreement authority, cause/end revision and fixed request, and MUST resolve or adopt the equivalent case without a concurrent-writer duplicate. An unresolved original writer MUST remain retryable rather than become a terminal rejection. A `delivery_end` whose claim differs from every `delivery_end` already filed on the Agreement, by either party, MUST be filed at once as a new case under a writer reservation of its own fixed request, and MUST stay pending, not rejected, while the caller's own earlier `delivery_end` filing is of unknown outcome, or once the authority has refused it outright, the deal then repair required. The storefront MUST send a deal's `delivery_end` filings in the order it journaled them, and a later one only once every earlier one is accepted or rejected, reporting it pending until then; for an earlier filing whose writer reservation marketplace 0.4.0's adapter recorded, which names no claim, this order is what keeps a changed claim behind it. An identity or revision mapping the adapter cannot prove safe MUST report repair required, not allocate another key or use append as amendment.
 
 #### Scenario: An original filing's result is unknown
 
@@ -133,6 +133,12 @@ The dispute adapter MUST bind the semantic filing identity to commitment, Agreem
 - **GIVEN** a deal whose writer reservation marketplace 0.4.0's adapter recorded for the seller's original `delivery_end`, whose outcome is unknown, and the buyer's accepted `delivery_end(cause=payer)` case
 - **WHEN** the storefront's filing step runs with the original and a changed claim both journaled, and the original's attempt ends of unknown outcome
 - **THEN** the changed claim is not sent and stays pending until the original is answered, and the authority files it after the original
+
+#### Scenario: A changed claim follows an original the authority refused
+
+- **GIVEN** a deal whose seller's original `delivery_end` filing the dispute authority refused outright, the deal listed repair required
+- **WHEN** the storefront's filing step sends a changed `delivery_end` claim for the deal
+- **THEN** the adapter answers it pending, not rejected and not filed, for as long as the refused claim holds its place before it
 
 ### Requirement: Revised cases carry their prior rulings
 

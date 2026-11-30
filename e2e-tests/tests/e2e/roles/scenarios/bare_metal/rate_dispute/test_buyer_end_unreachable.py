@@ -19,8 +19,11 @@ filing, the host's access is reclaimed, the payer pays one period, and the
 seller's list shows the deal ended. The VM lane's twin is
 ``vms/rate_dispute/test_buyer_end_unreachable.py``, on the same stages: the
 recurring purchase's through its accepted money, then
-``rate_dispute_stages.py``'s. This row's driver seeds a pool and machine of its own.
-Lane-double evidence; mock access is never evidence of real SSH.
+``rate_dispute_stages.py``'s. This row's driver seeds a pool and machine of its
+own. No published trace rules a stop on a part the payer stopped first, so the
+stop's answer and its reversal are the mediation double's execution over the
+payments engine, unqualified against the dispute authority. Lane-double
+evidence; mock access is never evidence of real SSH.
 """
 
 from __future__ import annotations

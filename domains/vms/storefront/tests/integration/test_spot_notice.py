@@ -133,6 +133,38 @@ async def test_on_demand_refuses_notice_before_payment_effect(make):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("domain", ["vms", "bare_metal"])
+async def test_preempt_cli_on_demand_refusal_exits_naming_delivery_end(make, monkeypatch, domain):
+    """Each domain's `deals preempt` on a deal whose Agreement entitles no
+    seller notice prints the storefront's refusal, naming delivery_end, and
+    exits 1, with nothing sent to payments; the lanes' refused-notice rows
+    prove each storefront's refusal of the notice this command sends."""
+    h = await make()
+    approve_rate(h, entitled=False)
+    cli, commands = OPERATOR_CLIS[domain]
+    trust = TrustedIdentitySet(identities=(SELLER.identity,))
+    app = FastAPI()
+    app.include_router(create_lifecycle_router(lambda _: h.lifecycle.routes(trust)))
+    with TestClient(app) as server:
+        def handle(request):
+            answer = server.request(request.method, str(request.url), content=request.content, headers=request.headers)
+            return httpx.Response(answer.status_code, content=answer.content, headers=answer.headers)
+
+        @contextmanager
+        def factory(_, signer=SELLER):
+            with SyncStorefrontClient("http://testserver", signer=signer, caller_role="admin",
+                                     expected_publishers=trust, transport=httpx.MockTransport(handle)) as core:
+                yield SyncSellerLifecycleClient(core)
+
+        monkeypatch.setattr(commands, "lifecycle_client", factory)
+        refused = CliRunner().invoke(cli, ["deals", "preempt", NEGOTIATION, "--operation-key", "not-entitled"])
+        assert refused.exit_code == 1, refused.output
+        outcome = json.loads(refused.output)["outcome"]
+        assert outcome["status"] == "rejected" and "delivery_end" in outcome["reason"]
+    assert h.payments.count("submit_event") == 0
+
+
+@pytest.mark.asyncio
 async def test_vm_buyer_composition_stops_then_hints_and_retains_priced_notice(make, tmp_path):
     h = await make()
     approve_rate(h, entitled=True)
