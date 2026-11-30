@@ -475,6 +475,7 @@ No change owns this yet.
 | `docs/attachments/lifecycle-routes/end_first_use.py`, which no suite runs, stops after the end-delivery acknowledgement on `EndDeliveryProgress.contested`, which the buyer kit does not have | `redesign-authenticated-requests` section 9, which found it broken |
 | A bare-metal payment settle retried after its listing changed is refused by the fulfillment drive's evidence-matches-listing check (`fulfillment_service._verified_evidence`), a delivery-integrity check, where an Alkahest settle's retry is answered with its settlement | `redesign-authenticated-requests` section 9 |
 | `core_buyer.run_log` records `signature_protocol`, a run-log format marker that 0.4.0 run logs carry and that names the version 2 request protocol; changing it needs a run-log migration | `redesign-authenticated-requests` section 15 |
+| The provisioning service abandons a capacity-released callback answered 400, 404 or 409 to the finally sink, keeping only a signed 409 coded `request_in_progress` pending. An answer the storefront client cannot verify, such as a proxy's, is raised with its status and no code, so an unverifiable 400, 404 or 409 is abandoned as though the storefront had refused it (`deal_event_sink.py`, `core/storefront-client`'s errors) | `redesign-authenticated-requests`' pre-closeout review 144, its fresh-context check; the behaviour came from `report-provisioning-failures-to-operators` |
 
 ## Lesser goal — Settlement and deal servicing depth
 
