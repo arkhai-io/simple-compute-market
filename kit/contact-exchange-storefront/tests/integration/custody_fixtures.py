@@ -15,8 +15,11 @@ from pathlib import Path
 import injected_time
 import pytest
 from injected_time import InjectedTime
-from market_contact_exchange import CustodyIntroductionStore, SQLiteSellerDispatchClaims
-from market_contact_exchange.migrations import BASELINE, INTRODUCTIONS_INTO_CUSTODY
+from market_contact_exchange_storefront import (
+    CustodyIntroductionStore,
+    SQLiteSellerDispatchClaims,
+)
+from market_contact_exchange_storefront.migrations import BASELINE, INTRODUCTIONS_INTO_CUSTODY
 from market_introduction_custody import IntroductionCustody, load_keyset
 from sqlalchemy import Engine, create_engine
 from tink import aead, json_proto_keyset_format, secret_key_access

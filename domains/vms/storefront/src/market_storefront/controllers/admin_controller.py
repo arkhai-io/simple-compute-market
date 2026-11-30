@@ -39,6 +39,7 @@ from core_storefront.stage_log import stage_event
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi_utils.cbv import cbv
+from market_contact_exchange import ObligationRef
 from market_identity import RotationRequest
 
 import market_storefront.container as _container
@@ -438,7 +439,7 @@ class AdminController:
         "/introductions/{obligation_ref}/payloads",
         summary="Delete one introduction's contact payloads now (admin)",
     )
-    async def delete_introduction_payloads(self, obligation_ref: str) -> dict:
+    async def delete_introduction_payloads(self, obligation_ref: ObligationRef) -> dict:
         """Delete one introduction's contact payloads, whatever the window says.
 
         The same deletion the retention sweep runs. The deal and its obligation

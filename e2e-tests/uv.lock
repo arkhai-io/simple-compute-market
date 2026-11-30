@@ -239,6 +239,7 @@ dependencies = [
     { name = "arkhai-kit-capacity-publication" },
     { name = "arkhai-kit-config" },
     { name = "arkhai-kit-contact-exchange" },
+    { name = "arkhai-kit-contact-exchange-storefront" },
     { name = "arkhai-kit-deal-lifecycle" },
     { name = "arkhai-kit-deal-lifecycle-client" },
     { name = "arkhai-kit-deal-lifecycle-contracts" },
@@ -672,7 +673,23 @@ source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core" },
     { name = "arkhai-core-storefront-client" },
+    { name = "arkhai-kit-introduction-custody-contracts" },
+    { name = "arkhai-kit-settlement-runtime" },
+    { name = "pydantic" },
+    { name = "typer" },
+]
+wheels = [
+    { path = "arkhai_kit_contact_exchange-0.6.0-py3-none-any.whl" },
+]
+
+[[package]]
+name = "arkhai-kit-contact-exchange-storefront"
+version = "0.1.0"
+source = { registry = "../.dist" }
+dependencies = [
+    { name = "arkhai-core" },
     { name = "arkhai-injected-time" },
+    { name = "arkhai-kit-contact-exchange" },
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-introduction-custody" },
     { name = "arkhai-kit-introduction-custody-contracts" },
@@ -680,10 +697,9 @@ dependencies = [
     { name = "arkhai-kit-settlement-runtime" },
     { name = "pydantic" },
     { name = "sqlalchemy" },
-    { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_kit_contact_exchange-0.6.0-py3-none-any.whl" },
+    { path = "arkhai_kit_contact_exchange_storefront-0.1.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -1134,6 +1150,7 @@ dependencies = [
     { name = "arkhai-kit-capacity-publication" },
     { name = "arkhai-kit-config" },
     { name = "arkhai-kit-contact-exchange" },
+    { name = "arkhai-kit-contact-exchange-storefront" },
     { name = "arkhai-kit-deal-lifecycle" },
     { name = "arkhai-kit-deal-lifecycle-client" },
     { name = "arkhai-kit-deal-lifecycle-contracts" },

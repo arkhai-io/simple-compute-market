@@ -12,11 +12,13 @@ from typing import Any
 
 import pytest
 from market_contact_exchange import (
-    ContactExchangeComposition,
     ContactSettlementConfig,
+    IntroductionEnd,
+)
+from market_contact_exchange_storefront import (
+    ContactExchangeComposition,
     CustodyIntroductionStore,
     IntroductionAgreement,
-    IntroductionEnd,
     IntroductionPayloadsDeletedError,
     IntroductionRouteError,
     SQLiteSellerDispatchClaims,

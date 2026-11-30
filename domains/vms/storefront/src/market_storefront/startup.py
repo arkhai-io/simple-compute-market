@@ -13,7 +13,7 @@ from market_storefront.services.publication_terms import (
     configured_family_rate_problems,
     retired_pricing_configuration_keys,
 )
-from market_contact_exchange import retention_drain
+from market_contact_exchange_storefront import retention_drain
 from market_storefront.lifecycle import start_loops
 from market_storefront.lifecycle_steps import register_vm_loops
 from typing import Any

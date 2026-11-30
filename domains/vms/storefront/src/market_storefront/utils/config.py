@@ -34,7 +34,7 @@ from market_config.config_loader import (  # type: ignore[import-not-found]
     chains_from_config,
 )
 from market_config.registry_url import normalize_registry_url
-from market_contact_exchange import INTRODUCTION_REKEY_INTERVAL_SECONDS
+from market_contact_exchange_storefront import INTRODUCTION_REKEY_INTERVAL_SECONDS
 from market_config.setting_types import PositiveSeconds, SiteAuthorityUrl
 from market_identity import Identity, IdentityScheme, Signer, TrustedIdentitySet
 from market_settlement_runtime import (

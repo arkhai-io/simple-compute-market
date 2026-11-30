@@ -12,7 +12,7 @@ from core_storefront.app_composition import StorefrontAppConfig
 from core_storefront.domain_registry import StorefrontDomainRegistry
 from core_storefront.escrow_identity import backfill_escrow_obligation_records
 from core_storefront.stage_log import set_stage_event_db_path
-from market_contact_exchange import retention_drain
+from market_contact_exchange_storefront import retention_drain
 from market_core import MarketDomainContract
 from market_deal_servicing import create_lifecycle_router
 import injected_time

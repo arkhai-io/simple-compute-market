@@ -38,7 +38,10 @@ from market_capacity_publication import (
     SiteEventCycle,
 )
 from market_alkahest import ALKAHEST_CHAIN_PROBE_LOOP
-from market_contact_exchange import INTRODUCTION_REKEY_LOOP, INTRODUCTION_RETENTION_LOOP
+from market_contact_exchange_storefront import (
+    INTRODUCTION_REKEY_LOOP,
+    INTRODUCTION_RETENTION_LOOP,
+)
 from market_storefront_kit import (
     LoopSnapshot,
     LoopStep,

@@ -26,7 +26,10 @@ from pathlib import Path
 
 import pytest
 from injected_time import InjectedTime
-from market_contact_exchange import IntroductionRecord, open_custody_store
+from market_contact_exchange_storefront import (
+    IntroductionRecord,
+    open_custody_store,
+)
 from market_schema_migrations import Chain, SqliteMigrationConnection, migrate, schema_snapshot
 
 from market_storefront import migrate as migrate_command

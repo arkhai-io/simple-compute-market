@@ -7,7 +7,7 @@ fixture, which only that storefront holds.
 
 import sqlite3
 
-from market_contact_exchange.migrations import BASELINE, BASELINE_TABLES
+from market_contact_exchange_storefront.migrations import BASELINE, BASELINE_TABLES
 
 
 def test_the_baseline_creates_exactly_the_introduction_tables() -> None:

@@ -26,7 +26,7 @@ from typing import Any
 from core_storefront.stage_log import stage_event
 from market_alkahest import ALKAHEST_CHAIN_PROBE_LOOP, ALKAHEST_CHAIN_PROBE_ROUTE
 from market_capacity_publication import SiteProjectionState
-from market_contact_exchange import (
+from market_contact_exchange_storefront import (
     INTRODUCTION_REKEY_ROUTE,
     INTRODUCTION_RETENTION_ROUTE,
     rekey_cycle,

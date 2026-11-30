@@ -21,12 +21,12 @@ from core_buyer.introductions import IntroductionPayloadsDeleted
 from core_buyer.negotiation_client import AuthenticatedHTTPError
 import market_contact_exchange
 from market_contact_exchange import (
-    INTRODUCTION_NOT_REVEALED,
     INTRODUCTION_PAYLOADS_DELETED,
     INTRODUCTION_READ_OPERATION,
     IntroductionAdminClient,
     IntroductionSellerClient,
 )
+from market_contact_exchange_storefront import INTRODUCTION_NOT_REVEALED
 from market_identity import TrustedIdentitySet
 from storefront_client import StorefrontClient, StorefrontClientError
 

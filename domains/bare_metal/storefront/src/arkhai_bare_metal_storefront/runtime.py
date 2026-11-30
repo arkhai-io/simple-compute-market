@@ -35,10 +35,10 @@ from market_capacity_publication import (
 from market_contact_exchange import (
     MECHANISM as CONTACT_MECHANISM,
 )
-from market_contact_exchange import (
-    ContactExchangeComposition,
-    ContactSettlementConfig,
+from market_contact_exchange import ContactSettlementConfig
+from market_contact_exchange_storefront import (
     INTRODUCTION_REKEY_INTERVAL_SECONDS,
+    ContactExchangeComposition,
     CustodyIntroductionStore,
     IntroductionRekey,
     IntroductionRetentionSweep,

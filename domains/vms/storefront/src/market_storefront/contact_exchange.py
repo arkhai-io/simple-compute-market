@@ -20,8 +20,10 @@ from market_contact_exchange import (
 )
 from market_contact_exchange import (
     CONTACT_CONFIG_KEY,
-    ContactExchangeComposition,
     ContactSettlementConfig,
+)
+from market_contact_exchange_storefront import (
+    ContactExchangeComposition,
     SQLiteSellerDispatchClaims,
     open_custody_store,
 )

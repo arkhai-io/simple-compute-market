@@ -22,21 +22,20 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-from market_identity import Identity
-from market_introduction_custody_contracts import (
-    INTRODUCTION_PAYLOADS_DELETED,
-    validate_contact_payload,
-)
-from pydantic import BaseModel, Field
-
-from .routes import (
+from market_contact_exchange import MECHANISM
+from market_contact_exchange.routes import (
     INTRODUCTION_END_OPERATION,
     INTRODUCTION_READ_OPERATION,
     INTRODUCTION_START_OPERATION,
     IntroductionEnd,
     IntroductionStart,
 )
-from .settlement_config import MECHANISM
+from market_identity import Identity
+from market_introduction_custody_contracts import (
+    INTRODUCTION_PAYLOADS_DELETED,
+    validate_contact_payload,
+)
+from pydantic import BaseModel, Field
 
 
 @dataclass(frozen=True, slots=True)

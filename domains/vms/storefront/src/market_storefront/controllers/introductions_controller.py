@@ -6,6 +6,10 @@ the principals the kit names for each request, which for a start is the buyer
 alone. The response is signed and its outcome recorded by the listing
 lifecycle middleware, which recognizes each route and records no contact: an
 exact retry runs the route again rather than replaying a recorded answer.
+
+The path's obligation reference and each body are bound by the mechanism's
+route contract, so a request malformed by itself is refused as 422 before
+the route service looks anything up, whatever client sent it.
 """
 
 from __future__ import annotations
@@ -16,10 +20,13 @@ from typing import Any
 from core_storefront.auth import AuthError, authenticate_request
 from fastapi import APIRouter, HTTPException, Request
 from market_contact_exchange import (
-    AuthorizedIntroductionRequest,
     IntroductionEnd,
-    IntroductionRouteError,
     IntroductionStart,
+    ObligationRef,
+)
+from market_contact_exchange_storefront import (
+    AuthorizedIntroductionRequest,
+    IntroductionRouteError,
 )
 from market_identity import EMPTY_BODY, Identity
 
@@ -85,7 +92,9 @@ async def start_introduction(body: IntroductionStart, request: Request) -> Mappi
 @router.get(
     "/introductions/{obligation_ref}", summary="Re-read one revealed introduction"
 )
-async def read_introduction(obligation_ref: str, request: Request) -> Mapping[str, Any]:
+async def read_introduction(
+    obligation_ref: ObligationRef, request: Request
+) -> Mapping[str, Any]:
     try:
         return await _service().read(request, obligation_ref)
     except IntroductionRouteError as exc:
@@ -97,7 +106,7 @@ async def read_introduction(obligation_ref: str, request: Request) -> Mapping[st
     summary="End one introduction's contact access for both parties",
 )
 async def end_introduction(
-    obligation_ref: str, body: IntroductionEnd, request: Request
+    obligation_ref: ObligationRef, body: IntroductionEnd, request: Request
 ) -> Mapping[str, Any]:
     try:
         return await _service().end(request, obligation_ref, body)

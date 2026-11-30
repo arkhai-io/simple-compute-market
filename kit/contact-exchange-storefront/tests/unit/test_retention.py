@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import pytest
-from market_contact_exchange import (
-    ContactSettlementConfig,
+from market_contact_exchange import ContactSettlementConfig
+from market_contact_exchange_storefront import (
     retention_disclosure,
     retention_policy,
 )

@@ -1,15 +1,13 @@
-"""Introduction-only settlement mechanism: contact exchange."""
+"""Introduction-only settlement mechanism: contact exchange.
 
-# Custody's types this package's API returns or raises: the workers the
-# composition builds, which a storefront registers as its loops, what a restore
-# redaction reports, and the keyset refusals `open_custody_store` raises.
-from market_introduction_custody import (
-    IntroductionRekey,
-    IntroductionRetentionSweep,
-    KeysetConfigurationError,
-    MissingKeysError,
-    RestoreRedaction,
-)
+The mechanism's half every party installs: its registration, the route
+contract and wire models of its introduction routes, the buyer's, seller's and
+operator's clients of those routes, and the buyer's introduction commands. The
+storefront's runtime of the mechanism is ``market_contact_exchange_storefront``,
+which depends on this package; this package never imports it, introduction
+custody's store, SQLAlchemy or Tink, so a buyer installs none of them. See
+docs/guidance/repository/package-layers.md, "Scope".
+"""
 
 from .admin_client import IntroductionAdminClient, SyncIntroductionAdminClient
 from .buyer_client import (
@@ -26,64 +24,6 @@ from .buyer_commands import (
     parse_contact,
 )
 from .client import ContactExchangeClient
-from .composition import (
-    ContactExchangeComposition,
-    IntroductionSettlementRuntime,
-    LoadAgreementOrigin,
-    LoadNegotiationThread,
-    LoadSettlementObligation,
-    accepted_introduction,
-)
-from .custody_loops import (
-    INTRODUCTION_REKEY_INTERVAL_SECONDS,
-    INTRODUCTION_REKEY_LOOP,
-    INTRODUCTION_REKEY_ROUTE,
-    rekey_cycle,
-    rekey_preview,
-    retention_cycle,
-    retention_drain,
-    retention_preview,
-)
-from .custody_store import (
-    BUYER_ROLE,
-    KEYSET_SETTING,
-    SELLER_ROLE,
-    CustodyIntroductionStore,
-    introduction_record,
-    open_custody_store,
-    redact_restored_introductions,
-)
-from .introduction_routes import (
-    INTRODUCTION_COMPLETION_UNAVAILABLE,
-    INTRODUCTION_NOT_REVEALED,
-    SELLER_CONTACT_UNAVAILABLE,
-    AuthorizedIntroductionRequest,
-    ClaimSellerDispatch,
-    DeliverIntroduction,
-    IntroductionAgreement,
-    IntroductionDisclosure,
-    IntroductionNotRevealedError,
-    IntroductionPayloadsDeletedError,
-    IntroductionRecord,
-    IntroductionRouteCallbacks,
-    IntroductionRouteError,
-    IntroductionRouteService,
-    LoadIntroduction,
-    RedactIntroduction,
-    ResolveSellerContact,
-    introduction_payloads_deleted_detail,
-    introduction_projection,
-    strip_recorded_reveal,
-)
-from .migrations import claim_seller_dispatch
-from .retention import (
-    DISCLOSURE_BASIS,
-    DISCLOSURE_SCOPE,
-    INTRODUCTION_RETENTION_LOOP,
-    INTRODUCTION_RETENTION_ROUTE,
-    retention_disclosure,
-    retention_policy,
-)
 from .routes import (
     DELETE_INTRODUCTION_PAYLOADS_OPERATION,
     INTRODUCTION_END_OPERATION,
@@ -107,7 +47,6 @@ from .settlement_config import (
     CONTACT_CONFIG_KEY,
     DEFAULT_RETENTION_SECONDS,
     DEFAULT_RETENTION_SWEEP_INTERVAL_SECONDS,
-    INDEFINITE_RETENTION,
     INTRODUCTION_ASSET,
     MECHANISM,
     ContactOrigin,
@@ -124,89 +63,45 @@ from .settlement_config import (
     create_contact_exchange_registration,
     resolve_seller_contact,
     validate_contact_origins,
-    validate_contact_payload,
     validate_contact_publication_input,
 )
-from .store import SQLiteSellerDispatchClaims
 
 __all__ = [
-    "BUYER_ROLE",
     "CONTACT_CONFIG_KEY",
     "DEFAULT_RETENTION_SECONDS",
     "DEFAULT_RETENTION_SWEEP_INTERVAL_SECONDS",
     "DELETE_INTRODUCTION_PAYLOADS_OPERATION",
-    "DISCLOSURE_BASIS",
-    "DISCLOSURE_SCOPE",
-    "INDEFINITE_RETENTION",
     "INTRODUCTION_ASSET",
-    "INTRODUCTION_COMPLETION_UNAVAILABLE",
     "INTRODUCTION_END_OPERATION",
     "INTRODUCTION_END_ROUTE",
-    "INTRODUCTION_NOT_REVEALED",
     "INTRODUCTION_PAYLOADS_DELETED",
     "INTRODUCTION_PAYLOADS_ROUTE",
     "INTRODUCTION_READ_OPERATION",
-    "INTRODUCTION_REKEY_INTERVAL_SECONDS",
-    "INTRODUCTION_REKEY_LOOP",
-    "INTRODUCTION_REKEY_ROUTE",
     "INTRODUCTION_ROUTE",
     "INTRODUCTION_START_OPERATION",
     "INTRODUCTION_START_ROUTE",
-    "INTRODUCTION_RETENTION_LOOP",
-    "INTRODUCTION_RETENTION_ROUTE",
-    "KEYSET_SETTING",
-    "KeysetConfigurationError",
     "MECHANISM",
-    "SELLER_CONTACT_UNAVAILABLE",
-    "SELLER_ROLE",
-    "AuthorizedIntroductionRequest",
-    "ClaimSellerDispatch",
     "ContactExchangeClient",
-    "ContactExchangeComposition",
     "ContactOrigin",
     "ContactProfile",
     "ContactPublicationInput",
     "ContactSettlementConfig",
-    "CustodyIntroductionStore",
-    "DeliverIntroduction",
     "EndIntroduction",
     "IntroductionAdminClient",
-    "IntroductionAgreement",
     "IntroductionBuyerClient",
     "IntroductionCommandContext",
     "IntroductionDeletedOutcome",
-    "IntroductionDisclosure",
     "IntroductionEnd",
-    "IntroductionNotRevealedError",
     "IntroductionPayloadsDeleted",
-    "IntroductionPayloadsDeletedError",
     "IntroductionPayloadsDeletion",
     "IntroductionReveal",
     "IntroductionSellerClient",
-    "IntroductionRecord",
-    "IntroductionRekey",
-    "IntroductionRetentionSweep",
-    "IntroductionRouteCallbacks",
-    "IntroductionRouteError",
-    "IntroductionRouteService",
-    "IntroductionSettlementRuntime",
     "IntroductionStart",
-    "LoadAgreementOrigin",
-    "LoadIntroduction",
-    "LoadNegotiationThread",
-    "LoadSettlementObligation",
-    "MissingKeysError",
     "ObligationRef",
     "RecoveredIntroductionRun",
-    "RedactIntroduction",
-    "ResolveSellerContact",
-    "RestoreRedaction",
-    "SQLiteSellerDispatchClaims",
     "SyncIntroductionAdminClient",
     "SyncIntroductionBuyerClient",
     "SyncIntroductionSellerClient",
-    "accepted_introduction",
-    "claim_seller_dispatch",
     "contact_accepted_obligation_builder",
     "contact_buyer_compatibility",
     "contact_channel_projection",
@@ -217,23 +112,9 @@ __all__ = [
     "create_contact_command_group",
     "create_contact_exchange_registration",
     "introduction_obligation_ref",
-    "introduction_payloads_deleted_detail",
-    "introduction_projection",
-    "introduction_record",
-    "open_custody_store",
     "parse_contact",
-    "redact_restored_introductions",
-    "rekey_cycle",
-    "rekey_preview",
     "resolve_seller_contact",
-    "retention_cycle",
-    "retention_disclosure",
-    "retention_drain",
-    "retention_policy",
-    "retention_preview",
-    "strip_recorded_reveal",
     "validate_contact_origins",
-    "validate_contact_payload",
     "validate_contact_publication_input",
     "validate_obligation_ref",
 ]

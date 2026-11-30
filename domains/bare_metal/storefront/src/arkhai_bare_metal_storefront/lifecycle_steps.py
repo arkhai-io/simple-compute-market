@@ -35,7 +35,7 @@ from market_capacity_publication import (
     CapacityConfigurationError,
     SiteProjectionState,
 )
-from market_contact_exchange import (
+from market_contact_exchange_storefront import (
     INTRODUCTION_REKEY_LOOP,
     INTRODUCTION_REKEY_ROUTE,
     INTRODUCTION_RETENTION_LOOP,

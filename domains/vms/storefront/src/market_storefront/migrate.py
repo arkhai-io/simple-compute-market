@@ -39,7 +39,7 @@ import logging
 import sys
 from collections.abc import Sequence
 
-from market_contact_exchange import redact_restored_introductions
+from market_contact_exchange_storefront import redact_restored_introductions
 from market_schema_migrations import (
     MigrationFailed,
     MigrationRefused,

@@ -1,0 +1,52 @@
+[project]
+name = "arkhai-kit-contact-exchange-storefront"
+version = "0.1.0"
+description = "The storefront's runtime of contact exchange: the introduction routes' service, custody, migrations and loops"
+requires-python = ">=3.12,<3.14"
+license = "MIT"
+dependencies = [
+  "arkhai-core>=0.6.0",
+  "arkhai-injected-time>=0.1.0",
+  "arkhai-kit-contact-exchange>=0.6.0",
+  "arkhai-kit-identity>=0.5.0",
+  "arkhai-kit-introduction-custody>=0.1.0",
+  "arkhai-kit-introduction-custody-contracts>=0.1.0",
+  "arkhai-kit-schema-migrations>=0.1.0",
+  "arkhai-kit-settlement-runtime>=0.8.1",
+  "pydantic>=2.7",
+  "sqlalchemy>=2.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/market_contact_exchange_storefront"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests/unit", "tests/integration"]
+asyncio_mode = "auto"
+
+[dependency-groups]
+dev = [
+  "pytest>=8.3.4,<9.0.0",
+  "pytest-asyncio>=0.23",
+  # Tests build custody keysets with Tink's own keyset builder, as an operator
+  # does with Tinkey; the package reaches Tink only through introduction custody.
+  "tink>=1.16.1",
+]
+
+# The package allowlist: every distribution this package may declare or import
+# beyond the standard library. The runtime is the mechanism's heavy half, so the
+# list is not about lightness: it keeps the runtime composing only the light
+# kit, introduction custody and the foundation beneath them, and no storefront
+# or other mechanism. make check-architecture holds it; see
+# docs/guidance/repository/package-layers.md, "Kind".
+[tool.arkhai.architecture]
+allowed-dependencies = ["arkhai-core", "arkhai-injected-time", "arkhai-kit-contact-exchange", "arkhai-kit-identity", "arkhai-kit-introduction-custody", "arkhai-kit-introduction-custody-contracts", "arkhai-kit-schema-migrations", "arkhai-kit-settlement-runtime", "pydantic", "sqlalchemy"]
+
+# The time component's import name differs from its distribution's.
+[tool.arkhai.architecture.import-roots]
+injected_time = "arkhai-injected-time"

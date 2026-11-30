@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 from core_buyer import signed_storefront_json
 from core_buyer.negotiation_client import AuthenticatedHTTPError
-from market_contact_exchange import INTRODUCTION_COMPLETION_UNAVAILABLE
+from market_contact_exchange_storefront import INTRODUCTION_COMPLETION_UNAVAILABLE
 from market_delivery import ConfiguredSink, DeliveryEvent, SellerIntroductionDelivery
 from market_identity import TrustedIdentitySet
 

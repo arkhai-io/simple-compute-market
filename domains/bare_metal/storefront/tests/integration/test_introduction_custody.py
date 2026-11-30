@@ -37,7 +37,10 @@ import pytest
 from core_buyer.introductions import IntroductionPayloadsDeleted, IntroductionTransport
 from market_alkahest.dev_chain import anvil_address_book_path
 from market_contact_exchange import MECHANISM as CONTACT_MECHANISM
-from market_contact_exchange import KeysetConfigurationError, MissingKeysError
+from market_contact_exchange_storefront import (
+    KeysetConfigurationError,
+    MissingKeysError,
+)
 from market_core.schemas import derive_settlement_option_id
 from market_identity import Eip191Signer, TrustedIdentitySet
 from market_settlement_runtime import derive_obligation_ref
@@ -75,7 +78,7 @@ BUYER = Eip191Signer(bytes.fromhex("22" * 32))
 _BUYER_CONTACT = {"email": "buyer@example.invalid"}
 _WINDOW_SECONDS = 30 * 86_400
 _SETTING = "[introduction_custody] keyset"
-_RETENTION_LOGGER = "market_contact_exchange.custody_loops"
+_RETENTION_LOGGER = "market_contact_exchange_storefront.custody_loops"
 #: Text that is not a keyset; a refusal must never repeat it.
 _MALFORMED = '{"primaryKeyId": 7, "key": "not-key-material-0f3c"}'
 # Anvil's first published development account: a key and the address it signs

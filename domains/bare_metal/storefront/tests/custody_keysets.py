@@ -9,7 +9,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from market_contact_exchange import CustodyIntroductionStore, open_custody_store
+from market_contact_exchange_storefront import (
+    CustodyIntroductionStore,
+    open_custody_store,
+)
 from tink import aead, json_proto_keyset_format, secret_key_access
 from tink.testing import keyset_builder
 

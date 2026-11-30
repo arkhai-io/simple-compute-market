@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 from custody_keysets import custody_store
 from injected_time import InjectedTime
-from market_contact_exchange import IntroductionRecord
+from market_contact_exchange_storefront import IntroductionRecord
 from market_schema_migrations import Chain, SqliteMigrationConnection, migrate, schema_snapshot
 
 from arkhai_bare_metal_storefront import migrate as migrate_command

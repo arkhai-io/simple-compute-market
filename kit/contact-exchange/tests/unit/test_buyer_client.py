@@ -11,9 +11,11 @@ from storefront_client import StorefrontClientError
 
 from market_contact_exchange import (
     INTRODUCTION_END_OPERATION,
+    INTRODUCTION_PAYLOADS_DELETED,
     INTRODUCTION_READ_OPERATION,
     INTRODUCTION_START_OPERATION,
     INTRODUCTION_START_ROUTE,
+    MECHANISM,
     IntroductionBuyerClient,
     IntroductionDeletedOutcome,
     IntroductionEnd,
@@ -22,16 +24,12 @@ from market_contact_exchange import (
     IntroductionStart,
     SyncIntroductionBuyerClient,
 )
-from market_contact_exchange.introduction_routes import (
-    IntroductionRecord,
-    introduction_payloads_deleted_detail,
-    introduction_projection,
-)
 
 _REF = "ab" * 32
 _CONTACT = {"email": "buyer@example.test"}
 _DELETED_AT = "2026-10-01T12:00:00Z"
-_DELETED = introduction_payloads_deleted_detail(_DELETED_AT)
+#: The deleted outcome's body as the storefront serves it.
+_DELETED = {"code": INTRODUCTION_PAYLOADS_DELETED, "payloads_deleted_at": _DELETED_AT}
 #: What each reveal method takes beside the obligation reference.
 _REVEAL_ARGUMENTS = {
     "start_introduction": {"negotiation_id": "neg-1", "contact_payload": _CONTACT},
@@ -40,16 +38,15 @@ _REVEAL_ARGUMENTS = {
 
 
 def _projection() -> dict:
-    return introduction_projection(
-        IntroductionRecord(
-            obligation_ref=_REF,
-            agreement_ref="agreement-1",
-            buyer_contact=_CONTACT,
-            seller_contact={"email": "seller@example.test"},
-            introduction_package={"listing_id": "listing-1"},
-        ),
-        for_role="buyer",
-    )
+    """The reveal as the storefront serves it to the buyer: the seller's contact."""
+
+    return {
+        "obligation_ref": _REF,
+        "mechanism": MECHANISM,
+        "revealed": True,
+        "introduction": {"listing_id": "listing-1"},
+        "counterparty_contact": {"email": "seller@example.test"},
+    }
 
 
 class _Recording:

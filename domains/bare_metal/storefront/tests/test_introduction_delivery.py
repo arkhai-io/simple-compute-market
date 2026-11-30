@@ -8,7 +8,7 @@ import threading
 import time
 
 import pytest
-from market_contact_exchange import IntroductionPayloadsDeletedError
+from market_contact_exchange_storefront import IntroductionPayloadsDeletedError
 from market_delivery import (
     ConfiguredSink,
     DeliveryConfigurationError,

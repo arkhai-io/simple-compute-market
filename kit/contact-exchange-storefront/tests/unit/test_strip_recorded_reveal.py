@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from market_contact_exchange import (
+from market_contact_exchange_storefront import (
     IntroductionRecord,
     introduction_payloads_deleted_detail,
     introduction_projection,

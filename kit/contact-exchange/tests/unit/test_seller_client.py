@@ -12,8 +12,10 @@ from storefront_client import StorefrontClientError
 from market_contact_exchange import (
     INTRODUCTION_END_OPERATION,
     INTRODUCTION_END_ROUTE,
+    INTRODUCTION_PAYLOADS_DELETED,
     INTRODUCTION_READ_OPERATION,
     INTRODUCTION_ROUTE,
+    MECHANISM,
     IntroductionDeletedOutcome,
     IntroductionEnd,
     IntroductionPayloadsDeleted,
@@ -21,23 +23,21 @@ from market_contact_exchange import (
     IntroductionSellerClient,
     SyncIntroductionSellerClient,
 )
-from market_contact_exchange.introduction_routes import (
-    IntroductionRecord,
-    introduction_payloads_deleted_detail,
-    introduction_projection,
-)
 
 _REF = "ab" * 32
 
 
-def _record() -> IntroductionRecord:
-    return IntroductionRecord(
-        obligation_ref=_REF,
-        agreement_ref="agreement-1",
-        buyer_contact={"email": "buyer@example.test"},
-        seller_contact={"email": "seller@example.test"},
-        introduction_package={"listing_id": "listing-1"},
-    )
+def _reveal(**extra: object) -> dict:
+    """The reveal as the storefront serves it to the seller: the buyer's contact."""
+
+    return {
+        "obligation_ref": _REF,
+        "mechanism": MECHANISM,
+        "revealed": True,
+        "introduction": {"listing_id": "listing-1"},
+        "counterparty_contact": {"email": "buyer@example.test"},
+        **extra,
+    }
 
 
 class _Recording:
@@ -47,11 +47,7 @@ class _Recording:
         self, answer: dict | None = None, refusal: StorefrontClientError | None = None
     ) -> None:
         self.calls: list[tuple] = []
-        self._answer = (
-            introduction_projection(_record(), for_role="seller")
-            if answer is None
-            else answer
-        )
+        self._answer = _reveal() if answer is None else answer
         self._refusal = refusal
 
     def authenticated_request(self, method, path, **kwargs):
@@ -88,10 +84,8 @@ def test_the_request_is_the_one_the_storefront_binds() -> None:
     assert INTRODUCTION_READ_OPERATION == recording.calls[0][2]["operation"]
 
 
-def test_the_seller_view_is_the_route_projection() -> None:
-    projection = introduction_projection(
-        _record(), for_role="seller", retention={"seconds": 2592000}
-    )
+def test_the_seller_view_is_the_reveal_served() -> None:
+    projection = _reveal(retention={"seconds": 2592000})
     reveal = SyncIntroductionSellerClient(_Recording(projection)).read_introduction(_REF)
     assert reveal == IntroductionReveal.model_validate(projection)
     assert reveal.retention == {"seconds": 2592000}
@@ -111,7 +105,11 @@ def test_the_variants_share_one_signature(method: str) -> None:
     )
 
 
-_DELETED = introduction_payloads_deleted_detail("2026-10-01T12:00:00Z")
+#: The deleted outcome's body as the storefront serves it.
+_DELETED = {
+    "code": INTRODUCTION_PAYLOADS_DELETED,
+    "payloads_deleted_at": "2026-10-01T12:00:00Z",
+}
 
 
 def test_the_end_is_the_request_the_storefront_binds() -> None:
@@ -151,12 +149,12 @@ def test_both_variants_send_the_same_end() -> None:
 def test_an_end_answering_anything_but_the_deleted_outcome_is_refused() -> None:
     with pytest.raises(ValidationError):
         SyncIntroductionSellerClient(
-            _Recording(introduction_projection(_record(), for_role="seller"))
+            _Recording(_reveal())
         ).end_introduction(_REF, negotiation_id="neg-1")
 
 
 def test_an_unexpected_answer_is_refused() -> None:
-    projection = introduction_projection(_record(), for_role="seller")
+    projection = _reveal()
     with pytest.raises(ValidationError):
         SyncIntroductionSellerClient(
             _Recording({**projection, "buyer_contact": {}})

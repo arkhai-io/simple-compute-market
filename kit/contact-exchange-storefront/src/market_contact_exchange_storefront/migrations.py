@@ -57,7 +57,7 @@ _BASELINE_DDL: tuple[str, ...] = (
     """,
     # Removing an unredacted row would erase both its payloads and the fact
     # that it was revealed. A tombstone may be removed: that is how its growth
-    # is eventually bounded, once its deal can no longer be revealed again.
+    # is eventually bounded, once its deal cannot be revealed again.
     """
     CREATE TRIGGER contact_introductions_keep_unredacted
     BEFORE DELETE ON contact_introductions

@@ -70,10 +70,14 @@ from market_contact_exchange import (
     INTRODUCTION_END_ROUTE,
     INTRODUCTION_PAYLOADS_ROUTE,
     INTRODUCTION_ROUTE,
-    AuthorizedIntroductionRequest,
+    INTRODUCTION_START_ROUTE,
     IntroductionEnd,
-    IntroductionRouteError,
     IntroductionStart,
+    ObligationRef,
+)
+from market_contact_exchange_storefront import (
+    AuthorizedIntroductionRequest,
+    IntroductionRouteError,
 )
 from market_arkhai_payments import ARKHAI_PAYMENTS_MECHANISM
 from market_identity import EMPTY_BODY, Identity, RotationRequest
@@ -426,7 +430,7 @@ def _introduction_service(request: Request) -> Any:
     return service
 
 
-@router.post("/api/v1/introductions")
+@router.post(INTRODUCTION_START_ROUTE)
 async def start_introduction(
     body: IntroductionStart,
     request: Request,
@@ -439,7 +443,7 @@ async def start_introduction(
 
 @router.get(INTRODUCTION_ROUTE)
 async def read_introduction(
-    obligation_ref: str,
+    obligation_ref: ObligationRef,
     request: Request,
 ) -> Mapping[str, Any]:
     try:
@@ -450,7 +454,7 @@ async def read_introduction(
 
 @router.post(INTRODUCTION_END_ROUTE)
 async def end_introduction(
-    obligation_ref: str,
+    obligation_ref: ObligationRef,
     body: IntroductionEnd,
     request: Request,
 ) -> Mapping[str, Any]:
@@ -463,7 +467,7 @@ async def end_introduction(
 
 @router.delete(INTRODUCTION_PAYLOADS_ROUTE)
 async def delete_introduction_payloads(
-    obligation_ref: str,
+    obligation_ref: ObligationRef,
     request: Request,
 ) -> Mapping[str, Any]:
     """Delete one introduction's contact payloads now, whatever the window says.

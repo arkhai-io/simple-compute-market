@@ -16,6 +16,12 @@ import uuid
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from typing import Any, Protocol
 
+from market_contact_exchange import (
+    MECHANISM,
+    ContactSettlementConfig,
+    resolve_seller_contact,
+    validate_contact_origins,
+)
 from market_core.schemas import SettlementObligation, SettlementPlan
 from market_identity import Identity
 from market_introduction_custody import IntroductionRekey, IntroductionRetentionSweep
@@ -34,12 +40,6 @@ from .introduction_routes import (
     IntroductionRouteService,
 )
 from .retention import retention_disclosure, retention_policy
-from .settlement_config import (
-    MECHANISM,
-    ContactSettlementConfig,
-    resolve_seller_contact,
-    validate_contact_origins,
-)
 from .store import SQLiteSellerDispatchClaims
 
 

@@ -19,12 +19,12 @@ from pathlib import Path
 
 import pytest
 from injected_time import InjectedTime
-from market_contact_exchange import (
+from market_contact_exchange_storefront import (
     CustodyIntroductionStore,
     IntroductionPayloadsDeletedError,
     IntroductionRecord,
 )
-from market_contact_exchange.migrations import BASELINE, INTRODUCTIONS_INTO_CUSTODY
+from market_contact_exchange_storefront.migrations import BASELINE, INTRODUCTIONS_INTO_CUSTODY
 from market_introduction_custody import (
     IntroductionCustody,
     RedactedIntroduction,

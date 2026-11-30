@@ -8,18 +8,20 @@ from typing import Any
 
 import pytest
 from market_contact_exchange import (
-    INTRODUCTION_COMPLETION_UNAVAILABLE,
     INTRODUCTION_END_OPERATION,
+    IntroductionEnd,
+    IntroductionStart,
+)
+from market_contact_exchange_storefront import (
+    INTRODUCTION_COMPLETION_UNAVAILABLE,
     AuthorizedIntroductionRequest,
     IntroductionAgreement,
-    IntroductionEnd,
     IntroductionNotRevealedError,
     IntroductionPayloadsDeletedError,
     IntroductionRecord,
     IntroductionRouteCallbacks,
     IntroductionRouteError,
     IntroductionRouteService,
-    IntroductionStart,
     introduction_projection,
 )
 from market_identity import Identity, IdentityScheme

@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 from injected_time import InjectedTime
-from market_contact_exchange import (
+from market_contact_exchange_storefront import (
     IntroductionPayloadsDeletedError,
     IntroductionRecord,
     open_custody_store,

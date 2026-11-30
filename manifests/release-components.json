@@ -171,6 +171,11 @@
       "dist": "arkhai-kit-contact-exchange"
     },
     {
+      "key": "kit-contact-exchange-storefront",
+      "path": "kit/contact-exchange-storefront",
+      "dist": "arkhai-kit-contact-exchange-storefront"
+    },
+    {
       "key": "kit-fulfillment",
       "path": "kit/fulfillment",
       "dist": "arkhai-kit-fulfillment"

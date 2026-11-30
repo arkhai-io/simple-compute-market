@@ -38,7 +38,10 @@ import httpx
 import pytest
 from core_buyer.introductions import IntroductionPayloadsDeleted
 from market_config.config_loader import ChainConfig
-from market_contact_exchange import KeysetConfigurationError, MissingKeysError
+from market_contact_exchange_storefront import (
+    KeysetConfigurationError,
+    MissingKeysError,
+)
 from market_identity import Ed25519Signer, TrustedIdentitySet
 from storefront_client import StorefrontClient
 
@@ -87,7 +90,7 @@ _CHAINS = {"anvil": ChainConfig(name="anvil", rpc_url=_REFUSED, chain_id=31337)}
 #: Contact exchange's default retention window, which the configuration keeps.
 _WINDOW_DAYS = 30
 _SETTING = "[introduction_custody] keyset"
-_RETENTION_LOGGER = "market_contact_exchange.custody_loops"
+_RETENTION_LOGGER = "market_contact_exchange_storefront.custody_loops"
 #: Text that is not a keyset; a refusal must never repeat it.
 _MALFORMED = '{"primaryKeyId": 7, "key": "not-key-material-0f3c"}'
 

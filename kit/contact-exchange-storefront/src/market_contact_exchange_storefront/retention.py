@@ -12,18 +12,16 @@ The window is introduction custody's policy and its disclosure custody's
 value, built here from the ``[Settlement.contact]`` retention keys, so every
 host of introductions discloses one shape. Custody's sweep applies it; a
 storefront runs the sweep as one of its lifecycle loops
-(:mod:`market_contact_exchange.custody_loops`).
+(:mod:`market_contact_exchange_storefront.custody_loops`).
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+from market_contact_exchange import ContactSettlementConfig
 from market_introduction_custody import RetentionPolicy
 from market_introduction_custody import retention_disclosure as custody_retention_disclosure
-from market_introduction_custody_contracts import DISCLOSURE_BASIS, DISCLOSURE_SCOPE
-
-from .settlement_config import ContactSettlementConfig
 
 #: The loop name a storefront registers the sweep under, and the route name its
 #: lifecycle controls step and preview it by.
@@ -53,8 +51,6 @@ def retention_disclosure(config: ContactSettlementConfig) -> dict[str, Any]:
 
 
 __all__ = [
-    "DISCLOSURE_BASIS",
-    "DISCLOSURE_SCOPE",
     "INTRODUCTION_RETENTION_LOOP",
     "INTRODUCTION_RETENTION_ROUTE",
     "retention_disclosure",

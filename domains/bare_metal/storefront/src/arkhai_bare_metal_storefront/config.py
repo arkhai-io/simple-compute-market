@@ -46,7 +46,7 @@ from market_alkahest import retired_address_book_keys, retired_address_book_refu
 from market_config.config_loader import storefront_config_files
 from market_config.registry_url import normalize_registry_url
 from market_config.setting_types import PositiveSeconds, positive_seconds
-from market_contact_exchange import INTRODUCTION_REKEY_INTERVAL_SECONDS
+from market_contact_exchange_storefront import INTRODUCTION_REKEY_INTERVAL_SECONDS
 from market_identity import Identity, Signer, TrustedIdentitySet
 from market_resource_pools_contracts import UtcAvailability
 from market_settlement_runtime.rate_publication import (

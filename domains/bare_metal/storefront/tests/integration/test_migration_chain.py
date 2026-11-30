@@ -19,7 +19,10 @@ import pytest
 from custody_keysets import custody_store
 from floor_database import create_floor_database, floor_ids, floor_snapshot
 from injected_time import InjectedTime
-from market_contact_exchange import IntroductionPayloadsDeletedError, IntroductionRecord
+from market_contact_exchange_storefront import (
+    IntroductionPayloadsDeletedError,
+    IntroductionRecord,
+)
 from market_schema_migrations import (
     CheckState,
     Migration,

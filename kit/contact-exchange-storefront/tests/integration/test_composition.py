@@ -13,9 +13,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from market_contact_exchange import (
+from market_contact_exchange import ContactSettlementConfig
+from market_contact_exchange_storefront import (
     ContactExchangeComposition,
-    ContactSettlementConfig,
     CustodyIntroductionStore,
     IntroductionAgreement,
     IntroductionPayloadsDeletedError,

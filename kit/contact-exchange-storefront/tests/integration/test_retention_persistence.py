@@ -14,9 +14,9 @@ from collections.abc import Mapping
 from typing import Any
 
 from injected_time import InjectedTime
-from market_contact_exchange import (
+from market_contact_exchange import ContactSettlementConfig
+from market_contact_exchange_storefront import (
     ContactExchangeComposition,
-    ContactSettlementConfig,
     CustodyIntroductionStore,
     IntroductionRecord,
     SQLiteSellerDispatchClaims,

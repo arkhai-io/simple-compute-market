@@ -6,11 +6,11 @@ from collections.abc import Mapping
 from typing import Any
 
 from market_contact_exchange import (
-    AuthorizedIntroductionRequest,
     ContactSettlementConfig,
     IntroductionStart,
     contact_accepted_obligation_builder,
 )
+from market_contact_exchange_storefront import AuthorizedIntroductionRequest
 from market_core.schemas import SettlementPlan, derive_settlement_option_id
 from market_identity import Identity, IdentityScheme
 from market_settlement_runtime import derive_obligation_ref

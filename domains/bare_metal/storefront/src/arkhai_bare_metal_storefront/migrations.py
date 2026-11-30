@@ -22,8 +22,8 @@ import sqlite3
 from pathlib import Path
 
 from core_storefront import migrations as core_migrations
-from market_contact_exchange import migrations as contact_exchange_migrations
-from market_contact_exchange import strip_recorded_reveal
+from market_contact_exchange_storefront import migrations as contact_exchange_migrations
+from market_contact_exchange_storefront import strip_recorded_reveal
 from market_deal_servicing import create_page_position, create_payment_observations
 from market_deal_servicing import create_schema as create_servicing_schema
 from market_pool_overrides import migrations as pool_override_migrations

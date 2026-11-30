@@ -16,7 +16,7 @@ Seller-side delivery is never something a counterparty can trigger. A buyer repe
 
 ## The claim is its own table
 
-The claim is a row in `contact_introduction_seller_dispatches`, keyed by the introduction's obligation reference, and taking it is an insert that succeeds for one caller (`claim_seller_dispatch` in `market_contact_exchange.migrations`, passed to `IntroductionRouteService` as its `claim_seller_dispatch` callback). It is not a column on `contact_introductions`: that table's `contact_introductions_redaction_only` trigger refuses every update but the one-way payload redaction, which is how a revealed row is kept from being rewritten or un-redacted, and the claim leaves that trigger untouched.
+The claim is a row in `contact_introduction_seller_dispatches`, keyed by the introduction's obligation reference, and taking it is an insert that succeeds for one caller (`claim_seller_dispatch` in `market_contact_exchange_storefront.migrations`, passed to `IntroductionRouteService` as its `claim_seller_dispatch` callback). It is not a column on `contact_introductions`: that table's `contact_introductions_redaction_only` trigger refuses every update but the one-way payload redaction, which is how a revealed row is kept from being rewritten or un-redacted, and the claim leaves that trigger untouched.
 
 The table is created empty. That is correct only because no deployment holds an introduction revealed before the table exists: such an introduction would hold no claim, and the next start for it would announce it to its seller again.
 

@@ -82,7 +82,7 @@ tokens = ["arkhai.payments.v1"]
 
 [[mechanisms]]
 name = "contact-exchange"
-kits = ["arkhai-kit-contact-exchange"]
+kits = ["arkhai-kit-contact-exchange", "arkhai-kit-contact-exchange-storefront"]
 tokens = ["contact-exchange.v1"]
 
 # Entry-point groups a host discovers at startup. A package registering into

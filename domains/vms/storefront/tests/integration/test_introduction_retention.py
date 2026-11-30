@@ -15,10 +15,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from core_buyer.introductions import IntroductionPayloadsDeleted
-from market_contact_exchange import (
-    IntroductionAdminClient,
-    IntroductionPayloadsDeletedError,
-)
+from market_contact_exchange import IntroductionAdminClient
+from market_contact_exchange_storefront import IntroductionPayloadsDeletedError
 
 from tests.introduction_deals import (
     BUYER_CONTACT,
