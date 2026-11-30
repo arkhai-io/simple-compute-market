@@ -48,7 +48,7 @@ body bytes sent
 The signature covers the method, RFC 9421's `@query`, the fields `Market-Role`,
 `Market-Operation`, `Market-Resource` where the operation has a target object,
 `Market-Audience`, `Market-Request-ID` and `Market-Request-Origin`, and the content
-digest. Its `keyid` is the complete principal, `created` the signing instant, and
+digest ([`adversarial-design.md`, "A signed record is its signer's claim"](../../../docs/guidance/engineering/adversarial-design.md#a-signed-record-is-its-signers-claim)). Its `keyid` is the complete principal, `created` the signing instant, and
 `tag` the profile; `alg` is omitted, so the principal's scheme selects the
 cryptography through the verifier registry every marketplace proof dispatches on.
 Ed25519 signs the signature base directly and EIP-191 personal-signs the same bytes;
@@ -312,7 +312,8 @@ the registry keeps each publisher's publish and update requests and serves them 
 every listing read as `publication` and `updates`, which the VM buyer verifies to bind
 accepted pricing to the seller's own signature; each buyer keeps its counterparties'
 signed negotiation messages and the end-delivery receipt, verified against the
-Agreement alone; each storefront keeps its counterparties' messages.
+Agreement alone; each storefront keeps its counterparties' messages
+([`adversarial-design.md`, "Evidence is kept as the exact bytes received, apart from current state"](../../../docs/guidance/engineering/adversarial-design.md#evidence-is-kept-as-the-exact-bytes-received-apart-from-current-state); [`adversarial-design.md`, "The party a record protects keeps it"](../../../docs/guidance/engineering/adversarial-design.md#the-party-a-record-protects-keeps-it)).
 
 A version 3 message is kept as a **record of its signed values** beside its exact body
 bytes, and no header. A request record holds `protocol` (the signature's tag),

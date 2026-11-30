@@ -690,7 +690,7 @@ are lifecycle evidence, and a recorded create handle MUST NOT be replaced.
 Each write the lease lifecycle makes to a reservation MUST be a transition conditioned on
 the reservation's current state, refused, with nothing written, from any other state, so
 that a lifecycle acting on a stale read cannot undo what an operator or a completed release
-recorded:
+recorded ([`adversarial-design.md`, "A write is conditioned on the state it read"](../../../docs/guidance/engineering/adversarial-design.md#a-write-is-conditioned-on-the-state-it-read)):
 
 - Entering `releasing` MUST be allowed from `reserved`, `leased`, and `release_failed` (a
   retry). A reservation already `releasing` under the same release handle MUST be returned
@@ -873,7 +873,7 @@ no part of the response body, no header value, and no credential.
 
 ### Requirement: Lease end intent is recorded with its transition
 
-The site MUST record an immutable `lease_ended` event atomically with every transition establishing a lease's intended end, before teardown. It MUST carry stable event identity, reservation and site identities, effective instant, cause, source state, caller or failure reason when applicable, and the claimed deadline and its phase when a site deadline caused the end.
+The site MUST record an immutable `lease_ended` event atomically with every transition establishing a lease's intended end, before teardown ([`adversarial-design.md`, "Intent and outcome are separate records"](../../../docs/guidance/engineering/adversarial-design.md#intent-and-outcome-are-separate-records)). It MUST carry stable event identity, reservation and site identities, effective instant, cause, source state, caller or failure reason when applicable, and the claimed deadline and its phase when a site deadline caused the end.
 
 #### Scenario: An undelivered reservation ends directly
 
@@ -1077,7 +1077,7 @@ An activation request MUST name only the reservation, by its `capacity_reservati
 
 ### Requirement: Reserve replay is keyed by the deal's placement
 
-Every reserve MUST carry `placement_key`, a required field of the reserve request beside `claim` and `deal_ref`, naming one placement: `<negotiation_id>:<placement>` for a deal's placements, and a key derived from the administrator's own request for an administrator reserve. A reserve without it MUST be refused as malformed with nothing written. An exact replay under a recorded key MUST return the recorded reservation in its current state, held, committed or released, and MUST NOT admit new capacity; a replay under the key that changes the claim, pool, site, offering mode or lease window MUST be refused with nothing written.
+Every reserve MUST carry `placement_key`, a required field of the reserve request beside `claim` and `deal_ref`, naming one placement: `<negotiation_id>:<placement>` for a deal's placements, and a key derived from the administrator's own request for an administrator reserve. A reserve without it MUST be refused as malformed with nothing written. An exact replay under a recorded key MUST return the recorded reservation in its current state, held, committed or released, and MUST NOT admit new capacity; a replay under the key that changes the claim, pool, site, offering mode or lease window MUST be refused with nothing written ([`adversarial-design.md`, "A retry is the same request"](../../../docs/guidance/engineering/adversarial-design.md#a-retry-is-the-same-request)).
 
 #### Scenario: A lost reserve acknowledgement is replayed
 
@@ -1167,7 +1167,7 @@ offering mode that shares the reservation table.
 
 ### Requirement: A lease records its activation instant
 
-A reservation MUST carry a nullable `activated_at_utc`, written only by activation as an ISO-8601 UTC instant from the site's clock. Whether the site has recorded a lease's activation MUST be derived from it and stored nowhere else. Null MUST mean only that no activation is recorded: on a reservation that predates the column it says nothing about whether the resource was delivered, and no consumer may treat it as evidence that it was not.
+A reservation MUST carry a nullable `activated_at_utc`, written only by activation as an ISO-8601 UTC instant from the site's clock ([`adversarial-design.md`, "A decision about time is made on its authority's clock"](../../../docs/guidance/engineering/adversarial-design.md#a-decision-about-time-is-made-on-its-authoritys-clock)). Whether the site has recorded a lease's activation MUST be derived from it and stored nowhere else. Null MUST mean only that no activation is recorded: on a reservation that predates the column it says nothing about whether the resource was delivered, and no consumer may treat it as evidence that it was not.
 
 #### Scenario: The instant is read
 

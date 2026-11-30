@@ -39,7 +39,8 @@ the code imports carries its language's tag.
 | `diagrams` | topic | Diagrams, their sources, and what holds them to what they draw |
 | `dependencies` | topic | Imports and declared dependencies, and where a package belongs |
 | `testing` | topic | Test levels, the coverage between them, seams, doubles, and determinism |
-| `implementation` | topic | How production code is written: guards, libraries, composition and class hierarchies, service layering, operations safe to repeat, authority between parties, the time a process reads, operator controls |
+| `implementation` | topic | How production code is written: guards, libraries, composition and class hierarchies, service layering, operations safe to repeat, the time a process reads, operator controls |
+| `adversarial-design` | topic | Systems whose components answer to parties that do not trust one another: authority over a decision, claim admissibility, clocks, order and deadlines between parties, evidence, dispute adjudication, and enforcement |
 | `repository-content` | topic | What may enter a repository, private or public |
 | `terms` | topic | Vocabulary: one name per concept, one home per term |
 | `persistence` | topic | Stored representations, schema changes, migrations, and cutovers |

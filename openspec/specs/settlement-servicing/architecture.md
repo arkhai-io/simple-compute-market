@@ -238,7 +238,8 @@ dispatch, start and disclose with allow, refuse or pending, a reason, the operat
 identity and verified evidence references, and starts no billing. A snapshot decides
 only within `snapshot_freshness_seconds` of the storefront's clock, and every stop,
 end and funding bound is checked at the storefront's `now`; missing, unverifiable or
-regressing state is pending, never allow. Disclosure needs a verified rate `start`
+regressing state is pending, never allow
+([`adversarial-design.md`, "Pending never allows, and later evidence only narrows"](../../../docs/guidance/engineering/adversarial-design.md#pending-never-allows-and-later-evidence-only-narrows)). Disclosure needs a verified rate `start`
 bound to end service's journaled billing start. Refusals are classified by the
 authority's structured code: `transaction_stopped` at `start` is a delivery end,
 `request_id_reused` and `hold_not_reversible` require repair,

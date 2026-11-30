@@ -86,7 +86,7 @@ A peer message (`commit`, `hint`, `end_delivery`) MUST be buyer-to-seller and MU
 
 ### Requirement: A buyer's end-delivery request is acted on directly
 
-The storefront MUST act on buyer-authenticated end_delivery at its durable receipt time without an authority read, reject supplied at, and preserve receipt on same-key retry. Its signed response MUST state receipt, recorded end and physical progress, not claim queued teardown released. It MUST NOT stop billing; the storefront has no authority to do so for the buyer. Compute deals without adapters MUST allow surrender; outside-settlement stages MUST refuse it.
+The storefront MUST act on buyer-authenticated end_delivery at its durable receipt time without an authority read, reject supplied at, and preserve receipt on same-key retry ([`adversarial-design.md`, "A decision about time is made on its authority's clock"](../../../docs/guidance/engineering/adversarial-design.md#a-decision-about-time-is-made-on-its-authoritys-clock); [`adversarial-design.md`, "A recorded instant does not move"](../../../docs/guidance/engineering/adversarial-design.md#a-recorded-instant-does-not-move)). Its signed response MUST state receipt, recorded end and physical progress, not claim queued teardown released. It MUST NOT stop billing; the storefront has no authority to do so for the buyer. Compute deals without adapters MUST allow surrender; outside-settlement stages MUST refuse it.
 
 #### Scenario: A buyer tries to backdate surrender
 
@@ -403,7 +403,7 @@ The storefront MUST compare ended_at, delivered and cause with durable available
 
 ### Requirement: Receipts embed reusable signed claims
 
-For selected buyer surrender, end_delivery MUST embed SignedDeliveryEndClaim(cause=payer, delivered=true) at durable receipt time, signed by Agreement.seller through its dispute adapter. An earlier selected end MUST suppress the claim and automatic payer filing. Same-key retry MUST preserve claim/proof while surrender stays selected. The buyer MUST verify/retain it and MAY later file Filing.concurrence. It MUST NOT claim the receipt attests earlier time.
+For selected buyer surrender, end_delivery MUST embed SignedDeliveryEndClaim(cause=payer, delivered=true) at durable receipt time, signed by Agreement.seller through its dispute adapter. An earlier selected end MUST suppress the claim and automatic payer filing. Same-key retry MUST preserve claim/proof while surrender stays selected. The buyer MUST verify/retain it and MAY later file Filing.concurrence. It MUST NOT claim the receipt attests earlier time ([`adversarial-design.md`, "A signed record is its signer's claim"](../../../docs/guidance/engineering/adversarial-design.md#a-signed-record-is-its-signers-claim)).
 
 #### Scenario: Payments is unreachable
 
@@ -510,7 +510,7 @@ Signing MUST use kit/identity frame_fields(["arkhai.mediation.delivery-end-claim
 
 ### Requirement: Mechanical claims require payee agreement and guards
 
-SCM MUST preserve the signed authority record's ruling basis (payee_filed, payee_signed or operator) and MUST NOT infer a ruling from silence or manufacture a mechanical ruling. Its claims and concurrence MUST bind the exact Agreement and fixed end evidence; unsupported mapping or revision MUST report repair required. The authority's mechanical guards and triage policy are external context.
+SCM MUST preserve the signed authority record's ruling basis (payee_filed, payee_signed or operator) and MUST NOT infer a ruling from silence or manufacture a mechanical ruling ([`adversarial-design.md`, "Silence never pays, and is not punished as a fault"](../../../docs/guidance/engineering/adversarial-design.md#silence-never-pays-and-is-not-punished-as-a-fault); [`adversarial-design.md`, "A party lies to gain, never to lose"](../../../docs/guidance/engineering/adversarial-design.md#a-party-lies-to-gain-never-to-lose)). Its claims and concurrence MUST bind the exact Agreement and fixed end evidence; unsupported mapping or revision MUST report repair required. The authority's mechanical guards and triage policy are external context.
 
 #### Scenario: A payee-signed buyer claim
 
@@ -547,7 +547,7 @@ SCM MUST encode setup's once end at Agreement start and send delivered from reta
 
 ### Requirement: Payer-caused ends preserve priced stop terms
 
-For cause=payer, SCM MUST retain accepted terms, stop outcomes and the receipt-backed claim so the authority can resolve priced notice and treatment. It MUST NOT waive notice, backdate a payment stop or compute a net remedy. SCM MUST report the authority's result separately from surrender; rate-stop execution belongs to the rate adapter, not the once-only adapter.
+For cause=payer, SCM MUST retain accepted terms, stop outcomes and the receipt-backed claim so the authority can resolve priced notice and treatment. It MUST NOT waive notice, backdate a payment stop or compute a net remedy ([`adversarial-design.md`, "A recorded instant does not move"](../../../docs/guidance/engineering/adversarial-design.md#a-recorded-instant-does-not-move)). SCM MUST report the authority's result separately from surrender; rate-stop execution belongs to the rate adapter, not the once-only adapter.
 
 #### Scenario: A receipt-backed end preserves notice
 
@@ -588,7 +588,7 @@ An unentitled site withdrawal or failed/never-started delivery MUST journal `del
 
 ### Requirement: Never-delivered correction has a fixed non-future basis
 
-End service MUST fix the accepted Agreement start as the basis with never-delivered evidence, including a pre-start failure recorded after that start. If accepted start is ahead, it MUST journal now but file at that start with at equal to start. It MUST NOT future-date the filing, recompute on retry, or resume delivery.
+End service MUST fix the accepted Agreement start as the basis with never-delivered evidence, including a pre-start failure recorded after that start. If accepted start is ahead, it MUST journal now but file at that start with at equal to start. It MUST NOT future-date the filing, recompute on retry, or resume delivery ([`adversarial-design.md`, "A recorded instant does not move"](../../../docs/guidance/engineering/adversarial-design.md#a-recorded-instant-does-not-move)).
 
 #### Scenario: Failure precedes accepted start
 
@@ -700,7 +700,7 @@ End service MUST journal a required delivery_end filing with its final request a
 
 ### Requirement: Lifecycle commands have defined outcomes
 
-`submit` MUST take a command `{negotiation_id, kind, operation_key, at, payload}`, never an event. Its outcome MUST be `accepted` with the counterpart's records, `rejected` with its reason, `pending`, or `unknown`; a `dispute`'s outcome is the dispute authority's. An `unknown` outcome MUST be resolved by `read`. Each part event's idempotency key MUST derive from the operation key; a retry with the same key and different content MUST be rejected locally.
+`submit` MUST take a command `{negotiation_id, kind, operation_key, at, payload}`, never an event. Its outcome MUST be `accepted` with the counterpart's records, `rejected` with its reason, `pending`, or `unknown`; a `dispute`'s outcome is the dispute authority's. An `unknown` outcome MUST be resolved by `read` ([`adversarial-design.md`, "An unknown outcome is neither success nor failure"](../../../docs/guidance/engineering/adversarial-design.md#an-unknown-outcome-is-neither-success-nor-failure)). Each part event's idempotency key MUST derive from the operation key; a retry with the same key and different content MUST be rejected locally ([`adversarial-design.md`, "A retry is the same request"](../../../docs/guidance/engineering/adversarial-design.md#a-retry-is-the-same-request)).
 
 #### Scenario: A reverse's response is lost
 
@@ -714,7 +714,7 @@ End service MUST journal a required delivery_end filing with its final request a
 
 ### Requirement: Dispute writes are idempotent
 
-A `dispute` and an `append` MUST carry stable idempotency keys, so a retry returns the one case or item recorded. Delivery-end filings MUST use the semantic identity and original-writer reservation; other filings and appends MUST derive keys from the command's operation key. Caller keys MUST still reject changed command content.
+A `dispute` and an `append` MUST carry stable idempotency keys, so a retry returns the one case or item recorded ([`adversarial-design.md`, "A retry is the same request"](../../../docs/guidance/engineering/adversarial-design.md#a-retry-is-the-same-request)). Delivery-end filings MUST use the semantic identity and original-writer reservation; other filings and appends MUST derive keys from the command's operation key. Caller keys MUST still reject changed command content.
 
 #### Scenario: A filing's response is lost
 
@@ -946,7 +946,7 @@ End service MUST durably keep final requests with stable source identities, acto
 
 ### Requirement: Site end reports are kept and returned to the buyer
 
-The storefront MUST authenticate a `lease_ended` report against the reservation's configured site peer, deduplicate by event identity, retain the exact signed bytes, and submit a final request with its instant and cause. The buyer-authenticated lifecycle read MUST return those bytes and proof verbatim beside end-service attribution and physical progress.
+The storefront MUST authenticate a `lease_ended` report against the reservation's configured site peer, deduplicate by event identity, retain the exact signed bytes, and submit a final request with its instant and cause. The buyer-authenticated lifecycle read MUST return those bytes and proof verbatim beside end-service attribution and physical progress ([`adversarial-design.md`, "Evidence is kept as the exact bytes received, apart from current state"](../../../docs/guidance/engineering/adversarial-design.md#evidence-is-kept-as-the-exact-bytes-received-apart-from-current-state); [`adversarial-design.md`, "The party a record protects keeps it"](../../../docs/guidance/engineering/adversarial-design.md#the-party-a-record-protects-keeps-it)).
 
 #### Scenario: A report is pushed twice and then read
 
@@ -1025,7 +1025,7 @@ The foundation MUST define reserve, commit, dispatch, activate, start and disclo
 
 ### Requirement: Admission shares the end-service transaction and revision
 
-End service MUST provide `admit(negotiation_id, phase, expected_revision) → admitted | ended(T) | awaiting_observation, revision` using the caller's storefront database session. A durable revision/CAS MUST order reservation, dispatch, activation and credential authorization against end recording. Stale revisions MUST retry admission without authorizing effects. `awaiting_observation` is the answer while a missed delivery deadline waits for a payment observation ("Neutral delivery decisions delegate payment interpretation"); it MUST admit no phase, record nothing and leave the revision unchanged, and an authorization answered under it MUST NOT allow.
+End service MUST provide `admit(negotiation_id, phase, expected_revision) → admitted | ended(T) | awaiting_observation, revision` using the caller's storefront database session. A durable revision/CAS MUST order reservation, dispatch, activation and credential authorization against end recording. Stale revisions MUST retry admission without authorizing effects ([`adversarial-design.md`, "A write is conditioned on the state it read"](../../../docs/guidance/engineering/adversarial-design.md#a-write-is-conditioned-on-the-state-it-read)). `awaiting_observation` is the answer while a missed delivery deadline waits for a payment observation ("Neutral delivery decisions delegate payment interpretation"); it MUST admit no phase, record nothing and leave the revision unchanged, and an authorization answered under it MUST NOT allow.
 
 #### Scenario: A credential authorization races an end
 
@@ -1049,7 +1049,7 @@ End service MUST provide `record_end(final_request, filing_intent? | pending_cla
 
 ### Requirement: Evidence is keyed by negotiation
 
-A party MUST keep evidence as exact bytes in a store separate from replay state, keyed by negotiation ID. The commitment reference MUST be recorded once known, and a superseded commitment MUST be kept and marked superseded. The buyer's store MUST be the buyer-side lifecycle kit's, under a root the buyer composition passes beside the buyer profile, and the kit MUST NOT depend on core buyer; the storefront's MUST be the servicing kit's.
+A party MUST keep evidence as exact bytes in a store separate from replay state, keyed by negotiation ID ([`adversarial-design.md`, "Evidence is kept as the exact bytes received, apart from current state"](../../../docs/guidance/engineering/adversarial-design.md#evidence-is-kept-as-the-exact-bytes-received-apart-from-current-state)). The commitment reference MUST be recorded once known, and a superseded commitment MUST be kept and marked superseded. The buyer's store MUST be the buyer-side lifecycle kit's, under a root the buyer composition passes beside the buyer profile, and the kit MUST NOT depend on core buyer; the storefront's MUST be the servicing kit's.
 
 #### Scenario: Replay state is pruned
 
@@ -1063,7 +1063,7 @@ A party MUST keep evidence as exact bytes in a store separate from replay state,
 
 ### Requirement: Each party keeps its commitment envelopes and authority records
 
-The buyer MUST keep the seller's signed acceptance as its signed record and exact body before committing. The seller MUST keep the buyer's signed message the agreement rests on: the buyer's opening or counteroffer the seller accepted, or the buyer's acceptance of a seller counter; an administrative acceptance MUST be kept with its administrator as author.
+The buyer MUST keep the seller's signed acceptance as its signed record and exact body before committing. The seller MUST keep the buyer's signed message the agreement rests on: the buyer's opening or counteroffer the seller accepted, or the buyer's acceptance of a seller counter; an administrative acceptance MUST be kept with its administrator as author ([`adversarial-design.md`, "The party a record protects keeps it"](../../../docs/guidance/engineering/adversarial-design.md#the-party-a-record-protects-keeps-it)).
 
 #### Scenario: A buyer accepts
 

@@ -986,9 +986,9 @@ is required.
 
 Pool contracts MUST support optional `max_duration_seconds` and
 `available_until_utc` hints per offering mode without making the site the authority
-for commercial entitlements. A stated absolute bound MUST be timezone-aware UTC;
+for commercial entitlements ([`adversarial-design.md`, "A value declared to the deciding party can only ever be advisory"](../../../docs/guidance/engineering/adversarial-design.md#a-value-declared-to-the-deciding-party-can-only-ever-be-advisory)). A stated absolute bound MUST be timezone-aware UTC;
 unset or nonpositive relative bounds MUST mean no relative limit. Malformed values
-MUST be refused rather than converted into guessed defaults.
+MUST be refused rather than converted into guessed defaults ([`adversarial-design.md`, "A message has one meaning, and is recognised whole before it is acted on"](../../../docs/guidance/engineering/adversarial-design.md#a-message-has-one-meaning-and-is-recognised-whole-before-it-is-acted-on)).
 
 #### Scenario: Absolute capacity date
 
