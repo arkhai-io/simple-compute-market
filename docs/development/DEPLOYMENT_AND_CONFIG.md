@@ -334,7 +334,9 @@ is a well-known development value never for a public network. The out-of-band
 `arkhai-bob-runtime` Secret's `storefront.secrets.toml` carries what the chart
 never renders: `[Wallet] private_key`, Anvil account 2's published development
 key, for Bob's Alkahest client; `[Settlement.arkhai_payments] api_key`, the
-double's seller token; and Bob's `[[DisputeCredential]]` toward the dispute
+double's seller token; `[introduction_custody] keyset`, Bob's committed
+development keyset, without which his storefront, composing contact exchange,
+refuses to start; and Bob's `[[DisputeCredential]]` toward the dispute
 authority the local registry recommends, without which servicing would report his
 payment deals `repair_required`. It needs `[registry.auth]` only for a registry
 that requires write keys, which the local registry does not. The storefront validates its typed sections at startup; untyped
@@ -350,9 +352,10 @@ is stale). That definition refuses, in any spelling, every field a model marks
 secret or not applicable to the seller role, every field a typed section's
 model does not have, and every key in `Identity` other than its public
 principal, administrators, and service peers. So a wallet private key, a
-registry write token, the payments `api_key`, private identity material, and
-payer data are refused before anything renders; they belong in the Secret
-overlay, or for the signer credential in `identity.credentialSecret`. The
+registry write token, the payments `api_key`, introduction custody's keyset,
+private identity material, and payer data are refused before anything renders;
+they belong in the Secret overlay, or for the signer credential in
+`identity.credentialSecret`. The
 definition also refuses the payments `api_key_env` and every `[[DisputeCredential]]`
 entry, whole: the chart sets no variable a public `api_key_env` could name, and a
 dispute credential binds a token to an authority, so the entry is incomplete
@@ -394,8 +397,13 @@ the older chart with the newer values, or with `--reuse-values`, fails until the
 is removed — while `helm rollback`, which restores the older release's own values,
 and the storefront's own start are unaffected.
 
-The generated definition also types `[Settlement.contact]` and `[Delivery]`. A
-seller's contact is public configuration, so it is accepted in `config`. Each
+The generated definition also types `[Settlement.contact]`, `[Delivery]` and
+`[introduction_custody]`. A seller's contact is public configuration, so it is
+accepted in `config`. `[introduction_custody]` accepts its public
+`rekey_interval_seconds` and refuses `keyset`, in any spelling: introduction
+custody's cleartext Tink keyset, which every storefront holding introductions reads
+from its Secret overlay as `[introduction_custody] keyset` and refuses to start
+without ([introduction custody's configuration](../../openspec/specs/introduction-custody/configuration.md)). Each
 `[Delivery]` instance is typed by the sink it uses, its `sink` value or its own
 name. The sinks typed are those installed in the storefront's image that declare
 their settings model, found by discovery when the schema is generated: their secret
@@ -440,9 +448,12 @@ of whose headers gives the command it belongs to:
 | the lanes' time settings | every party of a lane on injected time, in configuration only the lanes load: the registries' lane profile `dev-env/registry/config-payments-lane.env`; the provisioning services' `dev-env/provisioning/config-lane-time.yml`, layered as the `lane-time` profile through `ACTIVE_PROFILES` by `compose.vms-lane.yml` and `compose.bare-metal-local.yml`; each storefront's lane configuration (`storefront.bob.lane.toml`, `storefront.alice.lane.toml`, `storefront.credits.lane.toml`, and the bare-metal lane's `storefront.dev.toml`); and, in `compose.apicredits-lane.yml`, the credits service's `APICREDITS_TIME__SOURCE`, its lane `admin` principal, and the sample app's `APICREDITS_SAMPLE_APP_TIME_SOURCE` and control token. The full local stack stays on wall time |
 
 The committed sources are: `dev-env/identities/` for every identity and each
-storefront's secret overlay (`*.storefront.secrets.toml`, holding its wallet key
-and, for the payment storefronts, its payments `api_key` and Bob's
-`[[DisputeCredential]]`, which only a lane configuration enabling payments uses);
+storefront's secret overlay (`*.storefront.secrets.toml`, holding its wallet key;
+for each compute storefront, its introduction custody keyset, a Tink keyset
+generated once and committed, which the lanes need since a storefront composing
+contact exchange refuses to start without one; and, for the payment storefronts,
+its payments `api_key` and Bob's `[[DisputeCredential]]`, which only a lane
+configuration enabling payments uses);
 `dev-env/registry/` for the registry profiles, one `config-<registry>.env` per
 registry and `config-payments-lane.env`, which each lane layers last; and
 `dev-env/provisioning/` for each site's profile (`config-<site>.yml`), holding its
@@ -639,7 +650,12 @@ Agreement does not fix is a blocked skip there.
   (`STOREFRONT_CA_BUNDLE_FILE`, `/etc/arkhai/ca/ca-bundle.pem`), as
   [`configuration.md`, "A private CA is mounted once, and each client names it"](../guidance/engineering/configuration.md#a-private-ca-is-mounted-once-and-each-client-names-it)
   requires of a setting in a Secret the chart never renders; an entry stating
-  none keeps none. It gives the registry the Compose lanes' development
+  none keeps none. It copies each compute storefront's `[introduction_custody]
+  keyset` from its Compose secret overlay, Bob's into `arkhai-bob-runtime` and
+  `dev-env/identities/bare-metal.storefront.secrets.toml`'s into
+  `arkhai-bare-metal-storefront-runtime`, so the Compose stacks and the local
+  cluster hold one development keyset per storefront, refusing an overlay that
+  states none. It gives the registry the Compose lanes' development
   administrator key, in `arkhai-registry-runtime`, and repeats it in
   `arkhai-e2e-credentials` for the end-to-end session's read of the registry's
   time source.
@@ -667,7 +683,8 @@ Agreement does not fix is a blocked skip there.
   Secret's overlay holds: a runtime Secret written without the payments token is
   reported by the storefront itself, its payments readiness blocked by
   `arkhai_payments.api_key_missing` and its payments check failing at the
-  `configuration` step.
+  `configuration` step, and one written without a custody keyset leaves a
+  storefront composing contact exchange refusing to start, naming the setting.
 
 The Helm validation scenarios need release 1 alone. What a scenario needing release 2
 states is [`local-clusters.md`](../guidance/repository/local-clusters.md#a-scenario-needing-release-2)'s,
@@ -724,6 +741,25 @@ over a migrated database is refused as ahead, so an upgrade is rolled back by
 restoring the backup taken before it. The operator handbook's
 ["Upgrading a deployment"](../operator-handbook.md#upgrading-a-deployment) is the
 procedure.
+
+The compute storefronts' commands, `market-storefront-migrate` and
+`bare-metal-storefront-migrate`, have a third mode for a database restored from a
+backup, run after `--check` and before the storefront starts:
+`--redact-restored-introductions` redacts every introduction still holding its
+contacts and discards every held contact, in one transaction, through custody's one
+deletion operation, and prints the counts; with `--preview` it prints what it would
+redact and changes nothing. A restore undoes every redaction made after the backup,
+and the evidence of an operator's deletion or a party's end was in the database that
+was lost, so no contact a restored database holds can be shown still eligible;
+expiry needs nothing, since the startup sweep applies the current window. The mode
+runs only on a database exactly at the image's chain and migrates nothing: on any
+other database it prints the check's refusal and changes nothing, so a database
+behind is migrated by the command first. Like the other modes it reads only the
+database path (and, on VM, the log level), and decrypts nothing, so it needs no
+keyset. It is a mode of the command, not a setting, so no configuration left in
+place can redact at a later start. The operator handbook's
+["Redacting a restored backup"](../operator-handbook.md#redacting-a-restored-backup)
+is the procedure.
 
 See [`migration-chain-tests.md`](../guidance/repository/migration-chain-tests.md) for how the
 chains are proven: each against its floor fixture, adoption, the store-open
@@ -853,11 +889,31 @@ The migrations after the v0.3.0 baseline, which an adopted database applies:
   (`20261129_002_vm_lifecycle_transport_rows_deleted`,
   `bare-metal-storefront-0022-lifecycle-transport-rows-deleted`, each applying
   the deletion `kit/deal-servicing` exports).
-- Each migration dropping a 0.4.0 replay table or deleting the transport rows
-  frees space, so on SQLite the migrate command compacts the database with
-  `VACUUM` once its chain has applied, outside any transaction, in the
-  deployment phase; the registry's command does the same after its Alembic
-  upgrade. A compaction that fails is reported naming the command, stays owed
+- Each compute storefront then moves its introductions into introduction custody
+  (`contact_exchange_introductions_into_custody`, which
+  `kit/contact-exchange-storefront` exports to both chains). It creates custody's
+  tables, `custody_introductions` and `custody_held_contacts`, with their triggers,
+  from custody's own statements; copies every row of the plaintext
+  `contact_introductions` table into `custody_introductions` as a tombstone, both
+  contact slots null, roles `buyer` and `seller`, `revealed_at` from the row's
+  `created_at`, `redacted_at` from its `payloads_deleted_at` or else the
+  migration's instant, and the context from its `introduction_package`; and drops
+  `contact_introductions` with its triggers and index. The seller-dispatch claims,
+  `contact_introduction_seller_dispatches`, stay as they are, keyed by the same
+  obligation reference. It runs with SQLite's `secure_delete` on, so every page it
+  frees is overwritten, and needs no keyset. Every contact a 0.3.0 or 0.4.0
+  storefront held is therefore deleted, and a start or read of a pre-upgrade
+  introduction answers the deleted outcome
+  ([contact-exchange settlement](../../openspec/specs/contact-exchange-settlement/spec.md),
+  "An upgraded storefront holds no plaintext contact").
+- Each migration dropping a 0.4.0 replay table, deleting the transport rows, or
+  moving the introductions into custody frees space, so on SQLite the migrate
+  command compacts the database with `VACUUM` once its chain has applied, outside
+  any transaction, in the deployment phase; the registry's command does the same
+  after its Alembic upgrade. For the introductions the compaction is also what
+  removes a contact an earlier release left in a page it freed when a redaction
+  shrank the row, which another table may since have reused: it rewrites every
+  page from the live rows. A compaction that fails is reported naming the command, stays owed
   in the database header, and runs at the command's next run, which needs free
   disk of about the database's size; `--check` never compacts. On PostgreSQL the
   registry's `DROP TABLE` returns the space itself.

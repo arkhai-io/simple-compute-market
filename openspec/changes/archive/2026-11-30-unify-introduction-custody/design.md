@@ -954,29 +954,63 @@ over-bound start body and of a malformed obligation reference on the read, end a
 operator-delete paths, answered 422, and the exact-retry tests pass their request id through them; both
 buyers' tests drive the introduction commands over the clients.
 
+## Where the code refines the design's text
+
+Closeout read the promoted documents against the code, which pre-closeout reviews 84 and 91
+read, and the documents describe the code. Where this design's text is looser than the code,
+the code's behaviour is within every requirement of the change's deltas:
+
+- D12, D29: the keyset policy refuses every output prefix but Tink's own (`RAW`, `LEGACY`
+  and `CRUNCHY`), 128-bit AES-GCM keys, an empty keyset and invalid key material, and
+  judges every key holding material whatever its status; `ReencryptionError` is a third
+  published error.
+- D33: the contracts package holds the disclosure's literals and `canonical_json`;
+  `retention_disclosure` itself is `market_introduction_custody.retention`'s.
+- D20: the dispatch claim is `kit/contact-exchange-storefront`'s, after D32's split.
+- D14, D17: the storefront loops are registered as `introduction_retention` and
+  `introduction_rekey`, stepped through the routes `introduction-retention` and
+  `introduction-rekey`; the loop controller owns their timers, gates and locks, and builds
+  a worker per step.
+- D14: a key holding nothing is absent from the status's `keys` rather than listed at zero,
+  as the rotation requirement's scenario allows.
+- D22: the storefront's status carries the window and `oldest_overdue_seconds`; the last
+  cycle's count is in the `run-cycle` answer, the `[RETENTION]` log line and the
+  `lifecycle` status.
+- D18: restore redaction runs only on a database at the image's migrations, so the
+  handbook's procedure migrates a database `--check` reports behind before redacting; the
+  bare-metal command reads only `db_path` and logs at INFO.
+- D19: bare metal opens custody, and needs a keyset, whenever a `[Settlement.contact]`
+  section is configured, even disabled; VM only while contact exchange is enabled.
+- D13, D24: `promote` validates the other party's contact, the roles and the context;
+  `hold` validates its role and contact.
+- D15: the migration runs with `secure_delete` on and compacts the database afterwards
+  (`DEPLOYMENT_AND_CONFIG.md`, "Migrations at startup").
+
 ## Design promotion record
 
 | Accepted decision | Permanent location |
 |---|---|
 | D1–D8, D13, D14, D16, D18, D21–D24 | `openspec/specs/introduction-custody/spec.md` |
-| D1, D10–D14, D16, D17 | the `introduction-custody` capability's architecture companion, created at closeout |
-| D19 | the `introduction-custody` capability's configuration guidance, created at closeout; `openspec/specs/contact-exchange-settlement/configuration.md`; `docs/development/DEPLOYMENT_AND_CONFIG.md` |
+| D1, D10–D14, D16, D17, D20, D21 | `openspec/specs/introduction-custody/architecture.md`, created at closeout ("One layer for every host", "Two packages", "The schema and the store", "Keyed encryption through Tink", "The record and what its ciphertexts are bound to", "Rotation re-encrypts", "Held contacts", "The workers", "What custody does not hold") |
+| D19 | `openspec/specs/introduction-custody/configuration.md`, created at closeout; `openspec/specs/contact-exchange-settlement/configuration.md`, "Contact-exchange custody"; `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Kubernetes: ConfigMap and Secret mounting" (its pass-through configuration), "Per-domain stack composition" and "Release topology" |
 | D10, D15, D27, D28 | `openspec/specs/contact-exchange-settlement/spec.md` |
 | D9, D28 | `openspec/specs/introduction-delivery/spec.md` |
-| D10 | `openspec/specs/README.md`; `docs/development/ARCHITECTURE.md`, "Kit areas"; `docs/guidance/repository/published-packages.md`, its table of packages |
-| D12 | `docs/guidance/repository/production-code.md`, "Libraries" |
-| D14 | `docs/guidance/engineering/persistence.md`, an integrity rule over encrypted data, with an example |
-| D6, D7, D14, D15, D18, D22 | `docs/operator-handbook.md` |
+| D10 | `openspec/specs/README.md`, rows for `introduction-custody` and `keyset-aead`; `docs/development/ARCHITECTURE.md`, "Kit areas"; `docs/guidance/repository/published-packages.md`, its table of packages |
+| D12 | `docs/guidance/repository/production-code.md`, "Libraries"; `openspec/specs/introduction-custody/architecture.md`, "Keyed encryption through Tink" |
+| D14 | `docs/guidance/engineering/persistence.md`, "An integrity guarantee over encrypted data is stated over its decrypted value", with an example |
+| D6, D7, D14, D15, D18, D22 | `docs/operator-handbook.md`, "Introduction custody on a storefront" (status, the retention sweep, ending one introduction, rotating the keyset, redacting a restored backup) and "Upgrading a deployment", "What the upgrade from v0.3.0 changes" |
 | D15, D18 | `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Migrations at startup" |
-| D17 | `docs/development/ARCHITECTURE.md`, "Operator lifecycle controls" |
+| D17 | `docs/development/ARCHITECTURE.md`, "Operator lifecycle controls"; `openspec/specs/introduction-custody/architecture.md`, "The workers" |
 | D20; D9, D28 | `openspec/specs/introduction-delivery/architecture.md`: the dispatch claim beside custody (D20); "Completing an interrupted reveal is the buyer's", an exact retry of a failed start completing it (D9, D28) |
-| D26 | `docs/development/ROADMAP.md`, Goal 9 |
+| D26 | `docs/development/ROADMAP.md`, "Goal 9 — Let buyers request compute and be introduced to sellers who can supply it": its current state names introduction custody as delivered for the storefronts, its gap row for this change is removed, and `add-buyer-compute-rfqs`' gap names the registry's composition of custody |
+| D36 | `docs/development/ROADMAP.md`, "Goal 4 — Make a domain a composition of kit": its gap of typed clients taking no request ID no longer names the buyer's introduction client |
+| Campaign index currency (D16, D26, D30, D31) | `openspec/changes/README.md`: this change's row `in closeout` with its delivered outcome; `add-buyer-compute-rfqs`' row naming the registry's composition (D26) and, added at closeout, custody's held-contact interface (D16); `harden-shared-relays`' row naming `arkhai-keyset-aead` and the retirement of `market_config.secret_at_rest` (D30); `buyers-use-the-storefront-client`'s row and design naming no introduction caller as its own and `kit-owned-storefront-shell`'s placement question settling the introductions (D31), confirmed; the campaign graph unchanged |
 | D28's grounds | `docs/development/ARCHITECTURE.md`'s admission core and `docs/guidance/engineering/implementation.md`'s exact retry, as written, which gain nothing |
-| D29 | the `keyset-aead` capability's specification and architecture companion, created at closeout; `tools/README.md`, "Standalone infrastructure components"; `docs/guidance/repository/package-layers.md`; `docs/guidance/repository/published-packages.md`; `docs/operator-handbook.md` |
+| D29 | `openspec/specs/keyset-aead/spec.md`, written by the archive, and `openspec/specs/keyset-aead/architecture.md`, created at closeout; `openspec/specs/README.md`; `tools/README.md`, "Standalone infrastructure components", its `keyset-aead/` subsection; `docs/guidance/repository/package-layers.md`, its standalone components; `docs/guidance/repository/published-packages.md`; `docs/operator-handbook.md`, "Rotating the keyset" |
 | D30 | `openspec/changes/README.md`, `harden-shared-relays`' row; `kit/config/src/market_config/secret_at_rest.py`'s docstring |
 | D31, D36 | `openspec/specs/contact-exchange-settlement/spec.md`, the mechanism's buyer commands over its typed clients |
 | D32 | `docs/guidance/repository/package-layers.md`, "Scope"; `docs/development/ARCHITECTURE.toml`'s mechanism rows; `docs/development/ARCHITECTURE.md`, "Kit areas"; `docs/guidance/repository/published-packages.md` |
-| D33 | the `introduction-custody` capability's architecture companion, created at closeout; `docs/development/ARCHITECTURE.md`, "Kit areas"; `docs/guidance/repository/published-packages.md` |
+| D33 | `openspec/specs/introduction-custody/architecture.md`, "Two packages"; `docs/development/ARCHITECTURE.md`, "Kit areas"; `docs/guidance/repository/published-packages.md` |
 | D34 | `core/storefront-client/README.md`, "Authentication guarantees" |
 | D35, D37, D38 | no permanent destination: D35 restates the per-request resolution the commands keep, D37 is placement the code and the release record carry, and D38 is change history |
 | D39 | `openspec/specs/contact-exchange-settlement/spec.md`; its grounds are `docs/guidance/engineering/implementation.md` and `integration-tests.md` as written, which gain nothing |
