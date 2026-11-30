@@ -18,7 +18,7 @@ a servicing step keeps the surrender's end with no filing and carries it out, th
 deal is torn down, the payer pays one period, and the seller's list shows the
 deal ended. The stages
 are the recurring purchase's through its accepted money, then
-``rate_dispute/stages.py``'s. Lane-double evidence; mock delivery is never
+``rate_dispute_stages.py``'s. Lane-double evidence; mock delivery is never
 evidence of a real guest.
 """
 
@@ -51,6 +51,18 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
     Stage11a2_ReleaseTeardownGateAndDrain,
     Stage11b_TeardownCompletion,
 )
+from tests.e2e.roles.helpers.rate_dispute_stages import (
+    RateDispute12_PayerReturned,
+    RateDispute13_DealEnded,
+    Unreachable07_SurrenderRulingInstalled,
+    Unreachable08_PaymentsUnreachable,
+    Unreachable09_BuyerSurrendersUnreachable,
+    Unreachable10_BillingRuns,
+    Unreachable11_StopAnswerLost,
+    Unreachable12_StopAnsweredOnce,
+    Unreachable13_SurrenderRuled,
+    Unreachable14_StorefrontRecordsTheEnd,
+)
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
     Recurring04_MandateApproved,
     Recurring05_DeliveryRecoveredAtTheStart,
@@ -62,18 +74,6 @@ from tests.e2e.roles.scenarios.vms.host_registry import (
     E2E_RATE_BUYER_END_UNREACHABLE_HOST,
     E2E_RATE_BUYER_END_UNREACHABLE_POOL_ID,
     E2E_RATE_BUYER_END_UNREACHABLE_RESOURCE_ID,
-)
-from tests.e2e.roles.scenarios.vms.rate_dispute.stages import (
-    RateDispute12_PayerReturned,
-    RateDispute13_DealEnded,
-    Unreachable07_SurrenderRulingInstalled,
-    Unreachable08_PaymentsUnreachable,
-    Unreachable09_BuyerSurrendersUnreachable,
-    Unreachable10_BillingRuns,
-    Unreachable11_StopAnswerLost,
-    Unreachable12_StopAnsweredOnce,
-    Unreachable13_SurrenderRuled,
-    Unreachable14_StorefrontRecordsTheEnd,
 )
 from tests.e2e.roles.scenarios.vms.rate_servicing.conftest import RateRow
 from tests.e2e.roles.scenarios.vms.rate_servicing.stages import (

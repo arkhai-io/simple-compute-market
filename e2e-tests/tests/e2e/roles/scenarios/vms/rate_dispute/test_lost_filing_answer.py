@@ -14,7 +14,7 @@ rules the case as the seller's filing is ruled; the storefront records the
 authority's stop with no further filing, the deal is torn down, the payer gets
 back what the ruling returned, and the seller's list shows the deal ended with
 the one case. The stages are the recurring purchase's through its accepted money,
-then ``rate_dispute/stages.py``'s. Lane-double evidence; mock delivery is never
+then ``rate_dispute_stages.py``'s. Lane-double evidence; mock delivery is never
 evidence of a real guest.
 """
 
@@ -47,6 +47,16 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
     Stage11a2_ReleaseTeardownGateAndDrain,
     Stage11b_TeardownCompletion,
 )
+from tests.e2e.roles.helpers.rate_dispute_stages import (
+    LostAnswer08_FilingAnswerDropped,
+    LostAnswer09_OperatorEndLosesItsAnswer,
+    LostAnswer10_ServicingAdoptsTheCase,
+    LostAnswer11_RulingDecided,
+    RateDispute07_FirstPeriodHeld,
+    RateDispute12_PayerReturned,
+    RateDispute13_DealEnded,
+    SellerFiling11_StorefrontRecordsTheRuling,
+)
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
     Recurring04_MandateApproved,
     Recurring05_DeliveryRecoveredAtTheStart,
@@ -58,16 +68,6 @@ from tests.e2e.roles.scenarios.vms.host_registry import (
     E2E_RATE_LOST_FILING_HOST,
     E2E_RATE_LOST_FILING_POOL_ID,
     E2E_RATE_LOST_FILING_RESOURCE_ID,
-)
-from tests.e2e.roles.scenarios.vms.rate_dispute.stages import (
-    LostAnswer08_FilingAnswerDropped,
-    LostAnswer09_OperatorEndLosesItsAnswer,
-    LostAnswer10_ServicingAdoptsTheCase,
-    LostAnswer11_RulingDecided,
-    RateDispute07_FirstPeriodHeld,
-    RateDispute12_PayerReturned,
-    RateDispute13_DealEnded,
-    SellerFiling11_StorefrontRecordsTheRuling,
 )
 from tests.e2e.roles.scenarios.vms.rate_servicing.conftest import RateRow
 from tests.e2e.roles.scenarios.vms.rate_servicing.stages import (

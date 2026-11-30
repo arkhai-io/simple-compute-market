@@ -14,15 +14,19 @@ purchase stages, the stages of ``recurring_purchase_stages.py`` and, for a rate
 servicing row, those of ``rate_servicing_stages.py``, for a watchdog module those
 of ``rate_watchdog_stages.py`` — once each, in one order, with an empty body, and
 inserts only its listing stage, its stage closing the listing and, for a
-rate-dispute row, its domain's dispute stages between them. A live verification
+rate-dispute row, the dispute stages of ``rate_dispute_stages.py`` between them,
+which both compute lanes' rows share and no order names: a bare-metal
+rate-dispute row declares its VM twin's stages, those among them, in the twin's
+order but for its domain's listing stages. A live verification
 module declares its lane twin's shared stages up to the ending's input or the
 filing and none after, its own stages giving the live payments or dispute
 authority that input and asserting on the output. A module setting
 lane time past its part's first reservation, in a shared stage or its own,
 declares the payments double's reservation before that stage, and one that sets
 none declares no reservation.
-A domain stage defined outside a scenario module, which a scenario subclasses,
-is read from its own module, so the handoff check sees what it writes.
+A domain stage or a dispute stage defined outside a scenario module, which a
+scenario subclasses, is read from its own module, so the handoff check sees
+what it writes.
 """
 
 from __future__ import annotations
@@ -60,21 +64,22 @@ RATE_STAGES = [node for node in classes(RATE_TREE) if is_stage(node)]
 WATCHDOG_STAGES = [node for node in classes(WATCHDOG_TREE) if is_stage(node)]
 SHARED = [*COMPUTE_STAGES, *PURCHASE_STAGES, *RECURRING_STAGES, *RATE_STAGES, *WATCHDOG_STAGES]
 SHARED_NAMES = {node.name for node in SHARED}
-#: Domain-own stages defined outside a scenario module, which a scenario
-#: subclasses with an empty body; read from their own source for the handoff.
+#: Domain-own stages defined outside a scenario module, and the rate-dispute
+#: stages both lanes share, which a scenario subclasses with an empty body; read
+#: from their own source for the handoff, and in no order.
 DOMAIN_STAGES = [
     node
     for path in (
         SCENARIOS / "bare_metal" / "publication_stages.py",
         SCENARIOS / "vms" / "rate_servicing" / "stages.py",
         SCENARIOS / "bare_metal" / "rate_servicing" / "stages.py",
-        SCENARIOS / "vms" / "rate_dispute" / "stages.py",
+        HELPERS / "rate_dispute_stages.py",
         SCENARIOS / "vms" / "live" / "stages.py",
     )
     for node in classes(tree(path))
     if is_stage(node)
 ]
-RATE_DISPUTE_TREE = tree(SCENARIOS / "vms" / "rate_dispute" / "stages.py")
+RATE_DISPUTE_TREE = tree(HELPERS / "rate_dispute_stages.py")
 LIVE_TREE = tree(SCENARIOS / "vms" / "live" / "stages.py")
 #: The domain's identity and the other fields a scenario's state is built
 #: with, which a stage may read without any stage writing them.
@@ -333,17 +338,23 @@ ORDERS = {
         SCENARIOS / domain / "rate_watchdog" / "test_rate_watchdog.py": WATCHDOG_ORDER
         for domain in ("vms", "bare_metal")
     },
-    SCENARIOS / "vms" / "rate_dispute" / "test_seller_filing.py": SELLER_FILING_ORDER,
-    SCENARIOS / "vms" / "rate_dispute" / "test_buyer_contested_case.py": CONTESTED_CASE_ORDER,
+    **{
+        SCENARIOS / domain / "rate_dispute" / module: order
+        for domain in ("vms", "bare_metal")
+        for module, order in (
+            ("test_seller_filing.py", SELLER_FILING_ORDER),
+            ("test_buyer_contested_case.py", CONTESTED_CASE_ORDER),
+            ("test_buyer_end_unreachable.py", CONTESTED_CASE_ORDER),
+            ("test_seller_never_files.py", NEVER_FILES_ORDER),
+            ("test_contested_evidence.py", CONTESTED_EVIDENCE_ORDER),
+        )
+    },
     SCENARIOS / "vms" / "rate_dispute" / "test_lost_filing_answer.py": CONTESTED_CASE_ORDER,
     SCENARIOS / "vms" / "rate_dispute" / "test_held_ruling_resend.py": SELLER_FILING_ORDER,
-    SCENARIOS / "vms" / "rate_dispute" / "test_buyer_end_unreachable.py": CONTESTED_CASE_ORDER,
     SCENARIOS / "vms" / "rate_dispute" / "test_spot_seller_filing.py": SELLER_FILING_ORDER,
     SCENARIOS / "vms" / "rate_dispute" / "test_penalty_above_holdings.py": SELLER_FILING_ORDER,
     SCENARIOS / "vms" / "rate_dispute" / "test_setup_alone_held.py": CONTESTED_CASE_ORDER,
     SCENARIOS / "vms" / "rate_dispute" / "test_paid_out_case.py": PAID_OUT_ORDER,
-    SCENARIOS / "vms" / "rate_dispute" / "test_seller_never_files.py": NEVER_FILES_ORDER,
-    SCENARIOS / "vms" / "rate_dispute" / "test_contested_evidence.py": CONTESTED_EVIDENCE_ORDER,
     **{
         SCENARIOS / "vms" / "live" / module: LIVE_ORDER
         for module in ("test_buyer_stop.py", "test_funds_exhausted.py", "test_preemption.py",
@@ -437,6 +448,49 @@ def run_names(scenario: Path) -> list[str]:
         bases = base_names(node)
         names.append(bases[0] if bases else node.name)
     return names
+
+
+#: Each domain's own listing stages: what a bare-metal rate-dispute row declares
+#: in place of its VM twin's.
+BARE_METAL_LISTING_STAGES = {
+    "VmRateListingCreated": "BareMetalRateListingPublished",
+    "VmRateCapacityEventCycle": "BareMetalPublicationClosesListing",
+}
+#: The bare-metal lane's rate-dispute rows, each the twin of the VM row of its
+#: name.
+BARE_METAL_DISPUTE_ROWS = sorted((SCENARIOS / "bare_metal" / "rate_dispute").glob("test_*.py"))
+
+
+def twin_faults(scenario: Path, twin: Path) -> list[str]:
+    """Where a bare-metal row's stages, in run order, differ from its VM twin's
+    but for the domain's listing stages: the dispute stages, which no order
+    names, are held to the twin's here."""
+    expected = [BARE_METAL_LISTING_STAGES.get(name, name) for name in run_names(twin)]
+    declared = run_names(scenario)
+    return [] if declared == expected else [f"runs {declared}; its VM twin runs {expected}"]
+
+
+def test_the_bare_metal_lane_runs_rate_dispute_twins():
+    assert [path.name for path in BARE_METAL_DISPUTE_ROWS] == sorted(
+        path.name for path in ORDERS if path.parent == SCENARIOS / "bare_metal" / "rate_dispute")
+    assert BARE_METAL_DISPUTE_ROWS
+
+
+@pytest.mark.parametrize("scenario", BARE_METAL_DISPUTE_ROWS, ids=_label)
+def test_a_bare_metal_rate_dispute_row_runs_its_vm_twins_stages(scenario: Path):
+    assert twin_faults(scenario, SCENARIOS / "vms" / "rate_dispute" / scenario.name) == []
+
+
+def test_a_bare_metal_row_whose_dispute_stages_differ_from_its_twins_is_refused(tmp_path):
+    twin = tmp_path / "test_twin.py"
+    twin.write_text("".join(f"class Test{name}({name}):\n    pass\n\n" for name in (
+        "VmRateListingCreated", "ContestedCase08_BuyerFiles", "ContestedCase09_StorefrontContests")))
+    scenario = tmp_path / "test_row.py"
+    scenario.write_text("".join(f"class Test{name}({name}):\n    pass\n\n" for name in (
+        "BareMetalRateListingPublished", "ContestedCase09_StorefrontContests",
+        "ContestedCase08_BuyerFiles")))
+    (fault,) = twin_faults(scenario, twin)
+    assert fault.startswith("runs ['BareMetalRateListingPublished', 'ContestedCase09"), fault
 
 
 @pytest.mark.parametrize("scenario", ORDERS, ids=_label)

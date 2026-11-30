@@ -144,10 +144,17 @@ E2E_MODULE ?= e2e_vm_payment_deal or e2e_vm_payment_purchase or e2e_vm_recurring
 E2E_APICREDITS_MODULE ?= e2e_credits_deal or e2e_credits_payment_deal
 # The bare-metal lane's scenarios. `e2e_bare_metal_deal` is in neither lane: it
 # needs a real whole host to SSH into, which the pipeline never has.
+# `e2e_bare_metal_rate_dispute`'s five rows each file a case on a whole-host
+# rate deal of their own, removing any rules they install on the lane's doubles
+# when they end; the buyer's end with the payment authority unreachable makes
+# the payments double unavailable only while its buyer first ends the deal, and
+# the contested case carrying both parties' evidence runs `market bare-metal
+# buy` in the harness's process.
 E2E_BARE_METAL_MODULE ?= e2e_bare_metal_publication or e2e_bare_metal_introduction \
                          or e2e_bare_metal_unbacked_introduction or e2e_bare_metal_mock_deal \
                          or e2e_bare_metal_payment_deal or e2e_bare_metal_recurring_purchase \
-                         or e2e_bare_metal_rate_servicing or e2e_bare_metal_rate_watchdog
+                         or e2e_bare_metal_rate_servicing or e2e_bare_metal_rate_watchdog \
+                         or e2e_bare_metal_rate_dispute
 
 # The runner's profiles, from config/: each lane target layers the shared
 # payments profile and its own, `docker,payments-lane,<lane>-lane`, so the

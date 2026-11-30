@@ -1584,7 +1584,7 @@ Touches a new `e2e-tests/tests/e2e/roles/scenarios/bare_metal/rate_dispute/`,
 `e2e-tests/pyproject.toml` and `e2e-tests/Makefile`. Follows sections 5b and 5d, whose
 stages it shares.
 
-- [ ] 6a.1 Add `bare_metal/rate_dispute/` under a new marker `e2e_bare_metal_rate_dispute`,
+- [x] 6a.1 Add `bare_metal/rate_dispute/` under a new marker `e2e_bare_metal_rate_dispute`,
   sharing the VM rows' stages where their bodies agree, each on its own whole-host rate
   deal through the bare-metal storefront's administrator end, the bare-metal buyer's
   commands and its teardown: the seller's filing ruled mechanically and the buyer's
@@ -1594,10 +1594,132 @@ stages it shares.
   marker in `e2e-tests/pyproject.toml` and the bare-metal lane's marker expression in
   `e2e-tests/Makefile`, with its comment. Verify each locally against the bare-metal
   lane, and the hold check accepting the new module.
-- [ ] 6a.2 Verify the section: `e2e_bare_metal_rate_dispute` passing locally on a fresh
+  Done: every body agreed, so the VM rows' stages moved whole, `git mv`, from
+  `scenarios/vms/rate_dispute/stages.py` to `helpers/rate_dispute_stages.py`, beside
+  the other shared stages; they reach the domain only through the row's
+  `RecurringPurchaseDriver` and the shared helpers. The module docstring now names both
+  lanes, the doubles' rule ids lost their `vm-` prefix, and the docstrings of
+  `Unreachable14` (its method renamed `..._and_files_nothing`) and `NeverFiles12`
+  say where each lane carries the end out at the site. Both storefronts carry out
+  the administrator's end and the buyer's surrender as they record them (each
+  storefront's `interrupt` and the kit's `end_delivery` route call `drive_physical`);
+  only the payer's end recorded on a stop's hint differs, carried out at once by the
+  bare-metal storefront (`lifecycle.py`'s peer handler, as `Recurring08` says) and
+  by the next servicing step in VM. `begin_teardown` reads the same state after a
+  servicing step in both lanes. Every VM rate-dispute module,
+  `scenarios/vms/live/stages.py` (its imports and its four citations of the stages'
+  functions) and `tests/unit/test_live_verification.py` use the new path, and their
+  first-party imports are re-sorted. Five modules under
+  `scenarios/bare_metal/rate_dispute/`, each named as its VM twin and declaring the
+  same stages, with bare metal's listing stages (`BareMetalRateListingPublished`,
+  `BareMetalPublicationClosesListing`) in place of VM's:
+  `test_seller_filing.py`, `test_buyer_contested_case.py`,
+  `test_buyer_end_unreachable.py`, `test_seller_never_files.py` and
+  `test_contested_evidence.py` (in-process buyer through `arkhai_bare_metal_buyer.cli`,
+  `BareMetalRateWatchdogDriver`, and the bare-metal buyer's `evidence_store()`). Their
+  `conftest.py` follows the bare-metal rate servicing rows' (the driver seeds a machine
+  and pool override of its own, so a row names no host or GPU model), adding
+  `mediation_target`, `buyer_evidence`, `purchase_driver_type`, and the in-process
+  command's interruption in the cleanup. Every row buys the on-demand option, so the
+  conftest takes no `rate_row`. The marker is in `e2e-tests/pyproject.toml` and in the
+  bare-metal lane's `E2E_BARE_METAL_MODULE`, with a comment.
+  `tests/unit/test_recurring_purchase_stages.py` reads the dispute stages from their new
+  path and lists the five modules for both domains, with the VM rows' orders; no order
+  names the dispute stages, as before the move, so a new check holds each bare-metal
+  row to its VM twin's stages in run order, the dispute stages among them, but for
+  the domain's listing stages, and refuses a constructed row whose dispute stages
+  are out of its twin's order.
+  System level, the bare-metal lane locally on a fresh stack
+  (`E2E_BARE_METAL_MODULE=e2e_bare_metal_rate_dispute`,
+  `E2E_BARE_METAL_PROJECT=coc-converge-bm`, taken down after): passed (175), on the
+  first run, every stage of the five modules (34 to 37 each), none skipped. e2e unit
+  (source checks, no services): `make -C e2e-tests test-unit` passed (1535, 1
+  skipped), among them the stage order and handoff of the five modules, and
+  `test_scenario_lane_holds.py` requiring every hold of each, the lane's marker
+  expression selecting them; after the fresh-context check's fixes, with the twin
+  check, 1542 passed, 1 skipped. Both lanes' rate-dispute modules and the VM live modules
+  collect (729). Outside the plan, the permanent descriptions of the in-process buyer named the
+  VM rate-dispute row alone: `test-compatibility`'s companion ("Lane time") and
+  `TESTING.md` now say each lane's, and the companion's "The in-lane mediation double"
+  says each compute lane's rate-deal disputes, not the VM lane's. The e2e README's
+  "Rate-deal disputes" names the new rows, each row's path to its end or filing and
+  the stages' path, and its payment-scenario list names the marker. Also outside the
+  plan, two one-line marker corrections `openspec/changes/README.md` held as unowned
+  rows "for the next change touching the e2e markers": `e2e_vm_rate_dispute`'s
+  description listed a reverse among the seller's filing's ruled effects, which the
+  new marker had copied, and `e2e_vm_dispute_lost_filing`'s said the repeated
+  operator end adopts the case, where the servicing retry does. Both fixed in
+  `e2e-tests/pyproject.toml`, the new marker too, and both rows removed.
+  System level after those changes, the VM lane locally on a fresh stack
+  (`E2E_MODULE=e2e_vm_rate_dispute`, `E2E_VMS_PROJECT=coc-converge-vm`, taken down
+  after), since its eleven rows now import the moved stages and program the renamed
+  rule ids: passed (385), none skipped. Both lane runs preceded the fresh-context
+  check's fixes, which change docstrings, one test method's name, marker and README
+  text and unit tests, no stage's behaviour; the lanes were not run again.
+- [x] 6a.2 Verify the section: `e2e_bare_metal_rate_dispute` passing locally on a fresh
   stack, the e2e unit suite (`test_scenario_lane_holds.py` among it), and
   `change-workflow run pre-commit converge-ongoing-compute-leases`. End-to-end:
   `e2e_bare_metal_rate_dispute`, which validation's pipeline run must show passing.
+  System level: 6a.1's runs, `e2e_bare_metal_rate_dispute` passed in full on a fresh
+  bare-metal stack (175) and `e2e_vm_rate_dispute` on a fresh VM stack (385). e2e unit
+  suite (`make -C e2e-tests test-unit`): passed (1542, 1 skipped) on the final tree.
+  `change-workflow run pre-commit`: run before the fresh-context check's fixes,
+  after-functional-change passed, pre-commit-functional passed (check-packaging, and
+  `test`, every suite), and pre-commit's only failure was the expected citation of
+  section 7's attachment,
+  `docs/attachments/converge-ongoing-compute-leases/live-verification.md`, which that
+  section creates; run again on the final tree, the same: after-functional-change
+  passed, pre-commit-functional passed (check-packaging, and `test`, every suite, in
+  497s), and pre-commit's only failure that citation. End-to-end scenarios confirmed
+  as planned: `e2e_bare_metal_rate_dispute` runs every row of this section, and
+  `e2e_vm_rate_dispute` its VM twins on the moved stages. No `change-workflow run
+  test-before`: the new modules run only against a lane, and the unit check's new
+  cases read files the base does not have. No owed lines: nothing here needs a push
+  to show.
+
+  Fresh-context check of the section's diff, and what came of it:
+  - The storefronts' difference was claimed of every end recorded on a request; only
+    the payer's hint differs (above). Narrowed in the stages' docstring, the README
+    and 6a.1's note; `Unreachable14` no longer implies a step carries the surrender
+    out.
+  - `scenarios/vms/live/stages.py` still cited the stages' functions at their old
+    module: fixed.
+  - The new marker copied the VM marker's "reverse of the earnings since the end",
+    an unowned row's: both fixed (above), with the lost-filing marker's row beside it.
+  - `test-compatibility`'s companion, "The in-lane mediation double", said the VM
+    lane's rate-deal disputes: fixed (above).
+  - The README said every row ends through the administrator's end and the buyer's
+    `end`, and that the rows declare the same stages: each row's path is named, and
+    bare metal's listing stages excepted.
+  - The shared stages' docstring listed the bare-metal lane's rows, an inventory that
+    goes stale: dropped. Nits fixed: "Its driver" read as the VM twin's, a third blank
+    line, a broken README wrap.
+  - Its suggestion, a source check holding each bare-metal twin to its VM twin's
+    stages, is added (above).
+  - Declined: moving the README's sentence on the storefronts' difference to
+    `TESTING.md`; the e2e README's scenario sections already describe their rows'
+    behaviour, and `TESTING.md`'s rate-dispute paragraph, still the VM lane's two
+    rows, is 8.9's "the rows by lane", as section 6.3 recorded. No second check: the
+    fixes are wording, one method name and a unit check.
+
+  Handoff:
+  - The rate-dispute stages are `helpers/rate_dispute_stages.py`, shared by both
+    lanes; section 6b's bare-metal revision row and 5e's VM rows add theirs there. A
+    bare-metal row named as a VM row must declare its twin's stages: the twin check
+    in `test_recurring_purchase_stages.py` compares every module in
+    `bare_metal/rate_dispute/` with `vms/rate_dispute/` of the same name, so 6b's
+    revision row either has a VM twin of its name or the check must exempt it.
+  - A bare-metal rate-dispute row needs no host, pool or GPU model: the conftest's
+    driver seeds its own machine and pool override, and every row buys the on-demand
+    option, so there is no `rate_row`. A row on another option adds one, as
+    `bare_metal/rate_servicing/conftest.py` does.
+  - The in-process bare-metal buyer is `in_process_buyer(cli,
+    command_module=arkhai_bare_metal_buyer.cli)`; its evidence store is
+    `arkhai_bare_metal_buyer.evidence.evidence_store()`.
+  - The bare-metal storefront carries out the payer's end recorded on a stop's hint
+    at once, held loops notwithstanding, so a stage reading the site between the hint
+    and a servicing step would find the end carried out in bare metal and not yet in
+    VM; no shared stage reads it there.
 
 ## 6b. The bare-metal lane's revision row
 

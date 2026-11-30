@@ -16,7 +16,7 @@ storefront return: a servicing step records the ruling's end, at the payer's,
 files nothing and carries the end out at the site, the deal is torn down, and
 the seller's list shows it ended.
 The stages are the recurring purchase's through its accepted money, then
-``rate_dispute/stages.py``'s. Lane-double evidence; mock delivery is never
+``rate_dispute_stages.py``'s. Lane-double evidence; mock delivery is never
 evidence of a real guest.
 """
 
@@ -49,6 +49,15 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
     Stage11a2_ReleaseTeardownGateAndDrain,
     Stage11b_TeardownCompletion,
 )
+from tests.e2e.roles.helpers.rate_dispute_stages import (
+    ContestedCase08_BuyerFiles,
+    NeverFiles08_BuyerStops,
+    NeverFiles10_OperatorRules,
+    NeverFiles11_RemedyWithoutTheSeller,
+    NeverFiles12_StorefrontReturns,
+    RateDispute07_FirstPeriodHeld,
+    RateDispute13_DealEnded,
+)
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
     Recurring04_MandateApproved,
     Recurring05_DeliveryRecoveredAtTheStart,
@@ -60,15 +69,6 @@ from tests.e2e.roles.scenarios.vms.host_registry import (
     E2E_RATE_SELLER_NEVER_FILES_HOST,
     E2E_RATE_SELLER_NEVER_FILES_POOL_ID,
     E2E_RATE_SELLER_NEVER_FILES_RESOURCE_ID,
-)
-from tests.e2e.roles.scenarios.vms.rate_dispute.stages import (
-    ContestedCase08_BuyerFiles,
-    NeverFiles08_BuyerStops,
-    NeverFiles10_OperatorRules,
-    NeverFiles11_RemedyWithoutTheSeller,
-    NeverFiles12_StorefrontReturns,
-    RateDispute07_FirstPeriodHeld,
-    RateDispute13_DealEnded,
 )
 from tests.e2e.roles.scenarios.vms.rate_servicing.conftest import RateRow
 from tests.e2e.roles.scenarios.vms.rate_servicing.stages import (

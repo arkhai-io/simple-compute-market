@@ -24,6 +24,7 @@ from tests.e2e.roles.helpers.cleanup import run_cleanup
 from tests.e2e.roles.helpers.in_process_buyer import InProcessBuyer
 from tests.e2e.roles.helpers.mediation import MediationTarget, configured_mediation
 from tests.e2e.roles.helpers.payments import configured_payments, payment_setting
+from tests.e2e.roles.helpers.rate_dispute_stages import RateDisputeState
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
     PERIOD_SECONDS,
     RateTerms,
@@ -34,7 +35,6 @@ from tests.e2e.roles.scenarios.vms.purchase_driver import (
     VmRecurringPurchaseDriver,
     vm_purchase_cli,
 )
-from tests.e2e.roles.scenarios.vms.rate_dispute.stages import RateDisputeState
 from tests.e2e.roles.scenarios.vms.rate_servicing.conftest import RateRow
 
 

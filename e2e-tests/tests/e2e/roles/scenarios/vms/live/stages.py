@@ -23,7 +23,7 @@ differs from its requirement, is a blocked skip naming it.
 A dispute module runs its lane twin's shared stages the same way, waits on wall
 time until the payments authority holds the part's first period's earnings
 (``LiveDispute07``), and files as its lane twin does, through the same client
-code (``rate_dispute/stages.py``'s functions): the storefront's own filing as
+code (``rate_dispute_stages.py``'s functions): the storefront's own filing as
 the payee, or the buyer's filing and the storefront's contest. It then polls
 the hosted dispute authority's signed record, read as the buyer through the
 mediation kit's public client, until the case is closed, bounded
@@ -75,6 +75,13 @@ from tests.e2e.roles.helpers.producer_assertions import (
     assert_payer_stop,
     assert_term_end,
 )
+from tests.e2e.roles.helpers.rate_dispute_stages import (
+    RateDisputeState,
+    contest_as_respondent,
+    end_delivery_as_a_failure,
+    file_the_buyers_claim,
+    filed_as_payee,
+)
 from tests.e2e.roles.helpers.rate_servicing_stages import (
     FUNDED_PERIODS,
     premature_stop_penalty,
@@ -87,13 +94,6 @@ from tests.e2e.roles.helpers.recurring_purchase_stages import (
     end_by_the_buyers_stop,
     reach_lane_instant,
     transaction_snapshot,
-)
-from tests.e2e.roles.scenarios.vms.rate_dispute.stages import (
-    RateDisputeState,
-    contest_as_respondent,
-    end_delivery_as_a_failure,
-    file_the_buyers_claim,
-    filed_as_payee,
 )
 
 log = logging.getLogger(__name__)
@@ -505,7 +505,7 @@ class LiveSellerFiling09_StorefrontFilesAsPayee:
         the lane twin's does: the storefront records the operator's end, files
         ``delivery_end`` as the payee with the hosted dispute authority, which
         accepts the filing, and begins the teardown, held at its gate
-        (``rate_dispute.stages.end_delivery_as_a_failure``,
+        (``rate_dispute_stages.end_delivery_as_a_failure``,
         ``filed_as_payee``). The end the storefront recorded is the one its
         filing claims. A storefront holding no dispute credential for the
         Agreement's authority refuses the filing, naming its repair; that is
@@ -565,7 +565,7 @@ class LiveContestedCase08_BuyerFiles:
         """The buyer files ``delivery_end`` through the mediation kit's dispute
         adapter, as the lane twin's does, claiming the end now; the hosted
         dispute authority accepts the filing and holds the part
-        (``rate_dispute.stages.file_the_buyers_claim``)."""
+        (``rate_dispute_stages.file_the_buyers_claim``)."""
         require_state(deal_state, "_first_period_held", "negotiation_id", "settlement_id",
                       "agreement")
         deal_state.delivery_end_at = injected_time.now()
@@ -585,7 +585,7 @@ class LiveContestedCase09_StorefrontContests:
         """One servicing step: the storefront's respondent discovery finds the
         case on the hosted authority's respondent listing and contests it on
         the record, as the lane twin's does
-        (``rate_dispute.stages.contest_as_respondent``).
+        (``rate_dispute_stages.contest_as_respondent``).
 
         The storefront's lifecycle read of the deal comes first: a storefront
         holding no dispute credential for the Agreement's authority cannot

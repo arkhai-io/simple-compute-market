@@ -62,8 +62,9 @@ The payment scenarios — `e2e_credits_payment_deal`, `e2e_bare_metal_payment_de
 `e2e_vm_payment_deal`, `e2e_vm_payment_purchase`, `e2e_vm_recurring_purchase`,
 `e2e_bare_metal_recurring_purchase`, `e2e_vm_rate_servicing`,
 `e2e_bare_metal_rate_servicing`, `e2e_vm_rate_watchdog`,
-`e2e_bare_metal_rate_watchdog`, `e2e_vm_rate_dispute` and the live verification
-modules `e2e_vm_live_rate_servicing` and `e2e_vm_live_dispute`, and the qualification modules
+`e2e_bare_metal_rate_watchdog`, `e2e_vm_rate_dispute`, `e2e_bare_metal_rate_dispute`
+and the live verification modules `e2e_vm_live_rate_servicing` and
+`e2e_vm_live_dispute`, and the qualification modules
 `e2e_vm_qualification`, `e2e_bare_metal_qualification` and
 `e2e_real_provisioning_reapply` — read the `PAYMENTS` section (environment prefix
 `ARKHAI_PAYMENTS__`) through `tests/e2e/roles/helpers/payments.py`. SERVICE_URL
@@ -525,7 +526,8 @@ a spot option for the spot seller's filing and the lane's setup-priced option fo
 the penalty's cap rows, under the lane's `[charged, returned]` declaration,
 delivered — then files a case; most first set lane time a minute into the
 second period, so the rate part's first period's earnings are held
-(`tests/e2e/roles/scenarios/vms/rate_dispute/stages.py`). The contested case
+(`tests/e2e/roles/helpers/rate_dispute_stages.py`, which both compute lanes'
+rows share). The contested case
 carrying both parties' evidence runs the buyer in the harness's process instead,
 its `market buy --watchdog` watching the deal, and shares the watchdog's first
 two stages in place of the purchase command's end and its accepted money:
@@ -562,6 +564,25 @@ list showing the deal `ended` with no open case or extension. No stage
 steps the storefront's servicing while a ruling waits at its gate, and each
 module removes any rules it installed through `lane_double_rules`. Off a Compose
 lane's injected lane time and doubles the modules are blocked.
+
+`e2e_bare_metal_rate_dispute` runs five of those rows in the bare-metal lane, five
+modules under `tests/e2e/roles/scenarios/bare_metal/rate_dispute/`, each named as
+its VM twin and declaring its stages but for bare metal's listing stages:
+`test_seller_filing.py`, `test_buyer_contested_case.py`,
+`test_buyer_end_unreachable.py`, `test_seller_never_files.py` and
+`test_contested_evidence.py`. Each buys the lane's recurring on-demand option on
+a whole host its driver seeds through the default buyer's `market bare-metal buy`
+(`--watchdog`, in the harness's process, for the contested case carrying both
+parties' evidence), and completes the teardown by reclaiming the host's access.
+The seller's filing ends delivery through the bare-metal storefront's
+administrator end; the buyer's end with the payment authority unreachable and
+the seller that never files end it through the bare-metal buyer's `market
+bare-metal end`; the buyer's contested cases file through the mediation kit's
+dispute adapter in the harness, the one carrying both parties' evidence after its
+watchdog's stop. The bare-metal storefront carries out at once the payer's end it
+records on a stop's hint, where the VM storefront leaves it to the next servicing
+step; the stages read the teardown after a servicing step, the same way in both
+lanes (`begin_teardown`).
 
 ### Live verification
 

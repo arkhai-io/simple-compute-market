@@ -39,6 +39,7 @@ from tests.e2e.roles.helpers.qualification import (
     observation_outcomes,
     stage_observations,
 )
+from tests.e2e.roles.helpers.rate_dispute_stages import RateDisputeState
 from tests.e2e.roles.helpers.rate_servicing_stages import SPOT_NOTICE_SECONDS
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
     LANE_RATE_TERMS,
@@ -62,7 +63,6 @@ from tests.e2e.roles.scenarios.vms.live.stages import (
     LiveRateState,
     storefront_credential_missing,
 )
-from tests.e2e.roles.scenarios.vms.rate_dispute.stages import RateDisputeState
 from tests.e2e.roles.scenarios.vms.purchase_driver import VmLiveRatePurchaseDriver
 
 Failed = pytest.fail.Exception

@@ -1,12 +1,16 @@
-"""VM stages of a dispute on a running rate deal, which each rate-dispute row subclasses.
+"""Stages of a dispute on a running rate deal, which each compute lane's rate-dispute rows subclass.
 
-Each row is one module on a deal of its own, bought through ``market buy`` by a
-default buyer under a shipped preset — on-demand, but for the spot seller's
-filing — against the lane's ``[charged, returned]`` declaration, and delivered:
-the recurring purchase's stages through ``Recurring07``, with the teardown gate
-armed (``Stage09c2``). The penalty's cap rows list the lane's setup-priced
-option, whose mandate holds the setup's once part before the rate part, which
-the stages read by its index (``RateTerms.rate_part``). Most rows then set lane
+Each row is one module on a deal of its own, bought through its domain's buy
+command (``market buy``, ``market bare-metal buy``) by a default buyer under a
+shipped preset — on-demand, but for the spot seller's filing — against the
+lane's ``[charged, returned]`` declaration, and delivered: the recurring
+purchase's stages through ``Recurring07``, with the teardown gate armed
+(``Stage09c2``). The stages reach the domain only through the row's purchase
+driver (``RecurringPurchaseDriver``) and the shared stages' helpers, so the
+VM lane and the bare-metal lane subclass the same stages. The penalty's cap
+rows list the lane's setup-priced option, whose mandate holds the setup's once
+part before the rate part, which the stages read by its index
+(``RateTerms.rate_part``). Most rows then set lane
 time a minute into the second period, so the rate part's first period's
 earnings are held (``RateDispute07``), and a case is filed and ruled:
 
@@ -76,8 +80,8 @@ earnings are held (``RateDispute07``), and a case is filed and ruled:
   stop charged (``NeverFiles10``); the payer is returned all but the first
   period, and neither double holds anything from the storefront after its
   billing start (``NeverFiles11``). Only then does the storefront return: a
-  servicing step records the ruling's end, at the payer's, files nothing and
-  carries the end out at the site (``NeverFiles12``), and the teardown and
+  servicing step records the ruling's end, at the payer's, and files nothing,
+  the end carried out at the site (``NeverFiles12``), and the teardown and
   ``RateDispute13`` follow.
 
 The buyer's end while the payment authority is unreachable rules a case inside
@@ -98,8 +102,14 @@ and the case is filed once (``Unreachable11``); run a third time, the command
 holds the stop accepted, payments holding the one stop (``Unreachable12``). The
 ruling resumes, its stop answered with the payer's and the period the payer was
 charged past the surrender reversed by the double's stop rule
-(``Unreachable13``), and a servicing step records the end and carries it out at
-the site (``Unreachable14``).
+(``Unreachable13``), and a servicing step keeps the surrender's end
+(``Unreachable14``).
+
+The administrator's end and the buyer's surrender are carried out at the site
+as the storefront records them, in both lanes; the payer's end it records on a
+stop's hint is carried out at once by the bare-metal storefront, and by the
+next servicing step in VM. A stage reads the teardown after a servicing step,
+so it reads it the same way in both lanes (``begin_teardown``).
 
 Each then runs the canonical teardown, ``Stage11a2`` and ``Stage11b``, reads
 the payer's returns (``RateDispute12``; the seller that never files reads them
@@ -119,7 +129,7 @@ nothing, so the double accepts the filing with the part ``not_held``,
 Lane time only moves forward, so the modules after it start where it left it.
 
 A contested case carrying both parties' evidence runs its buyer in the
-harness's process, ``market buy --watchdog`` watching the deal from available
+harness's process, its buy command's ``--watchdog`` watching the deal from available
 and into the first period (``Watchdog01``, ``Watchdog02``). The deal's access
 then stops answering: the watchdog's probes fail twice, a minute apart, and it
 keeps its observation and sends its one payer stop and hint, which the held
@@ -223,21 +233,21 @@ log = logging.getLogger(__name__)
 #: its earnings are held, and before the second's.
 INTO_SECOND_PERIOD_SECONDS = PERIOD_SECONDS + 60
 #: The mediation double's rule for the seller's filing.
-SELLER_FILING_RULE = "vm-rate-dispute-seller-filing"
+SELLER_FILING_RULE = "rate-dispute-seller-filing"
 #: The administrator's reason for ending the seller's delivery.
 SELLER_FAILURE_REASON = "the seller's delivery failed"
 #: The mediation double's rule dropping its answer to the storefront's filing.
-LOST_ANSWER_RULE = "vm-rate-dispute-lost-filing-answer"
+LOST_ANSWER_RULE = "rate-dispute-lost-filing-answer"
 #: The payments double's rule dropping its answer to the authority's stop.
-LOST_STOP_ANSWER_RULE = "vm-rate-dispute-lost-stop-answer"
+LOST_STOP_ANSWER_RULE = "rate-dispute-lost-stop-answer"
 #: The mediation double's rule for the buyer's surrender filing.
-SURRENDER_RULE = "vm-rate-dispute-buyer-surrender"
+SURRENDER_RULE = "rate-dispute-buyer-surrender"
 #: The payments double's outage while the buyer first ends the deal.
-PAYMENTS_OUTAGE_RULE = "vm-rate-dispute-payments-unreachable"
+PAYMENTS_OUTAGE_RULE = "rate-dispute-payments-unreachable"
 #: The payments double's rule dropping its answer to the payer's stop.
-LOST_PAYER_STOP_ANSWER_RULE = "vm-rate-dispute-lost-payer-stop-answer"
+LOST_PAYER_STOP_ANSWER_RULE = "rate-dispute-lost-payer-stop-answer"
 #: The mediation double's rule refusing any filing the adopting step would send.
-NO_SECOND_FILING_RULE = "vm-rate-dispute-no-second-filing"
+NO_SECOND_FILING_RULE = "rate-dispute-no-second-filing"
 
 
 @dataclass
@@ -1172,14 +1182,15 @@ class Unreachable13_SurrenderRuled:
 
 
 class Unreachable14_StorefrontRecordsTheEnd:
-    def test_u14_the_storefront_keeps_the_surrenders_end_and_carries_it_out(
+    def test_u14_the_storefront_keeps_the_surrenders_end_and_files_nothing(
         self, provisioning_client, storefront_admin_client, deal_driver: RecurringPurchaseDriver,
         deal_state: RateDisputeState,
     ):
         """One servicing step reads the ruling: the deal's end stays the
         buyer's surrender, at the instant the ruling's delivery end names, the
-        part's final stop the payer's, and nothing is filed. The step carries
-        out the end at the site, which one convergence advance dispatches
+        part's final stop the payer's, and nothing is filed. The storefront's
+        end-delivery route carried the surrender out at the site as it recorded
+        it, and one convergence advance dispatches the teardown
         (``begin_teardown``)."""
         require_state(deal_state, "_ruling_applied", "delivery_end_at", "negotiation_id",
                       "deal_lease", "reserved_resource_id")
@@ -1514,10 +1525,11 @@ class NeverFiles12_StorefrontReturns:
         servicing step reads the payer's stop and the closed case. The ruling's
         delivery end, at the instant of the payer's end, becomes the recorded
         end, classified ``ruling``; the part's final stop stays the payer's,
-        and the storefront files nothing, then or now. The step carries the end
-        out at the site, which one convergence advance dispatches
-        (``begin_teardown``), so the deal ends within the module, as every
-        row's does."""
+        and the storefront files nothing, then or now. The end is carried out
+        at the site — by this step in VM; bare metal's storefront carried it out
+        on the payer's hint, held loops notwithstanding — and one convergence
+        advance dispatches the teardown (``begin_teardown``), so the deal ends
+        within the module, as every row's does."""
         require_state(deal_state, "_payer_charged", "delivery_end_at", "negotiation_id",
                       "deal_lease", "reserved_resource_id")
         assert_lease_watchdog_held(provisioning_client)

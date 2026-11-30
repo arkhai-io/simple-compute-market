@@ -19,7 +19,7 @@ storefront records the authority's stop with no further filing, the deal is
 torn down, the payer gets back everything it paid, and the seller's list shows
 the deal ended. The stages are the recurring
 purchase's through its accepted money, the rate rows' reservation, then
-``rate_dispute/stages.py``'s seller filing and its penalty's cap.
+``rate_dispute_stages.py``'s seller filing and its penalty's cap.
 Lane-double evidence; mock delivery is never evidence of a real guest.
 """
 
@@ -52,6 +52,16 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
     Stage11a2_ReleaseTeardownGateAndDrain,
     Stage11b_TeardownCompletion,
 )
+from tests.e2e.roles.helpers.rate_dispute_stages import (
+    PenaltyCap10b_EveryHoldingTaken,
+    RateDispute07_FirstPeriodHeld,
+    RateDispute12_PayerReturned,
+    RateDispute13_DealEnded,
+    SellerFiling08_MechanicalRulingInstalled,
+    SellerFiling09_StorefrontFilesAsPayee,
+    SellerFiling10_RulingApplied,
+    SellerFiling11_StorefrontRecordsTheRuling,
+)
 from tests.e2e.roles.helpers.rate_servicing_stages import (
     SETUP_AMOUNT,
     Reservation06_ThroughTheAgreementsEnd,
@@ -67,16 +77,6 @@ from tests.e2e.roles.scenarios.vms.host_registry import (
     E2E_RATE_PENALTY_ABOVE_HOLDINGS_HOST,
     E2E_RATE_PENALTY_ABOVE_HOLDINGS_POOL_ID,
     E2E_RATE_PENALTY_ABOVE_HOLDINGS_RESOURCE_ID,
-)
-from tests.e2e.roles.scenarios.vms.rate_dispute.stages import (
-    PenaltyCap10b_EveryHoldingTaken,
-    RateDispute07_FirstPeriodHeld,
-    RateDispute12_PayerReturned,
-    RateDispute13_DealEnded,
-    SellerFiling08_MechanicalRulingInstalled,
-    SellerFiling09_StorefrontFilesAsPayee,
-    SellerFiling10_RulingApplied,
-    SellerFiling11_StorefrontRecordsTheRuling,
 )
 from tests.e2e.roles.scenarios.vms.rate_servicing.conftest import RateRow
 from tests.e2e.roles.scenarios.vms.rate_servicing.stages import (

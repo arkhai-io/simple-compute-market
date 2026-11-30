@@ -19,7 +19,7 @@ at the first failed probe and a reverse of the period the stop charged; the
 storefront records the ruled end with no filing, the deal is torn down, the
 payer gets everything back, and the seller's list shows the deal ended. The
 stages are the recurring purchase's through the rate part's start, the
-watchdog's first two, then ``rate_dispute/stages.py``'s. Blocked off injected
+watchdog's first two, then ``rate_dispute_stages.py``'s. Blocked off injected
 lane time or the lane's own doubles. Lane-double evidence; mock delivery is
 never evidence of a real guest.
 """
@@ -59,6 +59,16 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
     Stage11b_TeardownCompletion,
 )
 from tests.e2e.roles.helpers.in_process_buyer import InProcessBuyer, in_process_buyer
+from tests.e2e.roles.helpers.rate_dispute_stages import (
+    ContestedEvidence08_WatchdogStops,
+    ContestedEvidence09_BuyerFilesItsObservation,
+    ContestedEvidence10_StorefrontContests,
+    ContestedEvidence11_BothClassesRecorded,
+    ContestedEvidence12_OperatorRules,
+    ContestedEvidence13_StorefrontRecordsTheRuling,
+    RateDispute12_PayerReturned,
+    RateDispute13_DealEnded,
+)
 from tests.e2e.roles.helpers.rate_watchdog_stages import (
     RateWatchdogState,
     Watchdog01_MonitoredFromAvailable,
@@ -78,16 +88,6 @@ from tests.e2e.roles.scenarios.vms.host_registry import (
 )
 from tests.e2e.roles.scenarios.vms.purchase_driver import VmRateWatchdogDriver, vm_purchase_cli
 from tests.e2e.roles.scenarios.vms.rate_dispute.conftest import VmRateDisputeState
-from tests.e2e.roles.scenarios.vms.rate_dispute.stages import (
-    ContestedEvidence08_WatchdogStops,
-    ContestedEvidence09_BuyerFilesItsObservation,
-    ContestedEvidence10_StorefrontContests,
-    ContestedEvidence11_BothClassesRecorded,
-    ContestedEvidence12_OperatorRules,
-    ContestedEvidence13_StorefrontRecordsTheRuling,
-    RateDispute12_PayerReturned,
-    RateDispute13_DealEnded,
-)
 from tests.e2e.roles.scenarios.vms.rate_servicing.conftest import RateRow
 from tests.e2e.roles.scenarios.vms.rate_servicing.stages import (
     VmRateCapacityEventCycle,

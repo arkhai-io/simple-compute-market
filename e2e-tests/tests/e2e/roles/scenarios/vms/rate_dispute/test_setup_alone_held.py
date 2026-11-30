@@ -15,7 +15,7 @@ penalty, capped at what the parts then hold, takes the setup charge alone; the
 case closes. The storefront records the authority's stop with no further
 filing, the deal is torn down, the payer gets back everything it paid, and the
 seller's list shows the deal ended. The stages are the recurring purchase's
-through its accepted money, then ``rate_dispute/stages.py``'s seller filing
+through its accepted money, then ``rate_dispute_stages.py``'s seller filing
 and its penalty's cap; the ruling falls inside the part's first reservation,
 so the row reserves nothing further. Lane-double evidence; mock delivery is
 never evidence of a real guest.
@@ -50,6 +50,15 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
     Stage11a2_ReleaseTeardownGateAndDrain,
     Stage11b_TeardownCompletion,
 )
+from tests.e2e.roles.helpers.rate_dispute_stages import (
+    PenaltyCap07_SetupAloneHeld,
+    PenaltyCap10_SetupChargeAloneTaken,
+    RateDispute12_PayerReturned,
+    RateDispute13_DealEnded,
+    SellerFiling08_MechanicalRulingInstalled,
+    SellerFiling09_StorefrontFilesAsPayee,
+    SellerFiling11_StorefrontRecordsTheRuling,
+)
 from tests.e2e.roles.helpers.rate_servicing_stages import SETUP_AMOUNT
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
     Recurring04_MandateApproved,
@@ -62,15 +71,6 @@ from tests.e2e.roles.scenarios.vms.host_registry import (
     E2E_RATE_SETUP_ALONE_HELD_HOST,
     E2E_RATE_SETUP_ALONE_HELD_POOL_ID,
     E2E_RATE_SETUP_ALONE_HELD_RESOURCE_ID,
-)
-from tests.e2e.roles.scenarios.vms.rate_dispute.stages import (
-    PenaltyCap07_SetupAloneHeld,
-    PenaltyCap10_SetupChargeAloneTaken,
-    RateDispute12_PayerReturned,
-    RateDispute13_DealEnded,
-    SellerFiling08_MechanicalRulingInstalled,
-    SellerFiling09_StorefrontFilesAsPayee,
-    SellerFiling11_StorefrontRecordsTheRuling,
 )
 from tests.e2e.roles.scenarios.vms.rate_servicing.conftest import RateRow
 from tests.e2e.roles.scenarios.vms.rate_servicing.stages import (
