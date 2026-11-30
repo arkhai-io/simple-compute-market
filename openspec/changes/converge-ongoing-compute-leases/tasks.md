@@ -1205,7 +1205,7 @@ Delivers rows 12 and 12b (D8, D9). Implements `test-compatibility`'s added "The 
 rate rows are qualified on lane time" and its scenario "The seller never files". Touches
 `e2e-tests/tests/e2e/roles/scenarios/vms/rate_dispute/` and its `stages.py`.
 
-- [ ] 5d.1 Add under `e2e_vm_rate_dispute`, each on its own rate deal: a seller that never
+- [x] 5d.1 Add under `e2e_vm_rate_dispute`, each on its own rate deal: a seller that never
   files — the storefront's loops held throughout and never stepped, the buyer's stop at
   the payments double and its case filed through the harness's dispute adapter, an
   operator ruling programmed, and neither double recording any event from the
@@ -1214,9 +1214,182 @@ rate rows are qualified on lane time" and its scenario "The seller never files".
   evidence classes, `seller_assertion` and `buyer_observation`, read in the case record
   (D8, D9; the delta's scenario "The seller never files"). Verify each locally against
   the VM lane.
-- [ ] 5d.2 Verify the section: `e2e_vm_rate_dispute` passing locally on a fresh stack, the
+  Done: two modules under `e2e_vm_rate_dispute`, their stages in
+  `vms/rate_dispute/stages.py`, their hosts, pools, resources and GPU models (`B100`,
+  `B200`) in `host_registry.py`, their orders in
+  `tests/unit/test_recurring_purchase_stages.py`:
+  - `test_seller_never_files.py`: the recurring purchase through its accepted money and
+    the teardown gate, then `RateDispute07` (a minute into the second period, the first
+    period held); from the rate part's start (`Recurring06`'s servicing step) no stage
+    steps the storefront until the remedy is shown.
+    `NeverFiles08`: the buyer's own `market end` stops the part at the payments double,
+    charging the second period (`assert_payer_stop`); the held storefront still answers
+    its routes, so the stop's courtesy hint reaches it and it records the payer's end
+    with no filing. `ContestedCase08` (shared) files the buyer's case through the
+    harness's adapter; nobody answers it. `NeverFiles10`: an operator decision rules a
+    delivery end at the claimed end and a `reverse` of the period the stop charged,
+    asserted through the new `producer_assertions.assert_payer_stopped_case_ruled` with
+    no answer on the record; the part keeps the first period. `NeverFiles11`: the
+    payer's balance less what the part kept; the payments double's events from the
+    seller's account only its billing start, no record entry by the seller's account,
+    one case filed by the payer, no filing on the storefront's read, its loops still
+    held. `NeverFiles12`: the storefront returns — one servicing step records the
+    ruling's end, at the payer's instant, classified `ruling`, the part's final stop the
+    payer's, no filing — and carries the end out at the site; then the teardown and
+    `RateDispute13` (listed `ended`).
+  - `test_contested_evidence.py`: the buyer runs in the harness's process (the module
+    replaces `purchase_cli` with the in-process buyer and the new
+    `purchase_driver_type` fixture with `VmRateWatchdogDriver`; its state adds
+    `RateWatchdogState`'s fields), sharing the recurring purchase through the rate
+    start, then `Watchdog01` and `Watchdog02` (monitored, a minute into the first
+    period). `ContestedEvidence08`: the probe answers unreachable, one failure at that
+    instant, lane time a minute on, the threshold's failure; the watchdog exits
+    `stopped`, its stop charging the first period, the double's events `start` then
+    `stop`; the observation read from the buyer's own evidence store
+    (`buyer_observation`, probes at both failures); the storefront records the payer's
+    end at the stop on the hint. `ContestedEvidence09`: the buyer files at the first
+    failed probe through the harness's adapter carrying that observation.
+    `ContestedEvidence10`: a servicing step contests the claim (its end earlier than the
+    storefront's recorded payer end), one append by the seller's account.
+    `ContestedEvidence11`: the case's record, read as the buyer, asserted through the
+    new `producer_assertions.assert_contested_evidence`: the filed item, produced by the
+    buyer, equal as JSON to the observation the buyer kept, `buyer_observation` of kind
+    `watchdog_probe_failures`; the payee's `respondent_contest`, produced by the seller,
+    `seller_assertion`, its body naming the case and its `available_at` the rate part's
+    start — the instant lane time held through activation, availability and the rate
+    start — no later than the claimed end. `ContestedEvidence12`: an operator decision
+    rules a delivery end at the first failed probe and a reverse of the first period
+    (`assert_payer_stopped_case_ruled`, the seller's contest the one answer); the part
+    keeps nothing. `ContestedEvidence13`: a servicing step records the ruled end, earlier
+    than the payer's, classified `ruling`, the part's final stop still the payer's, no
+    filing; then the teardown, `RateDispute12` and `RateDispute13`.
+  Shared code: `helpers/mediation.py`'s `file_as_buyer` takes `items`, each packaged by
+  the new `market_evidence` in the contract's evidence envelope (exact canonical bytes,
+  their hash, the producer as `scheme:identifier`), and sends them through the adapter's
+  `delivery_end_request`, which `build_request` called with no concurrence and no items;
+  `file_the_buyers_claim` takes `items`, naming the Agreement's buyer as producer;
+  `RateDispute12`'s balance check is the helper `_payer_paid_what_the_parts_kept`, which
+  `NeverFiles11` shares; `rate_dispute/conftest.py`'s cleanup interrupts an in-process
+  command still at its gate.
+  Unit: `test_mediation_helper.py` (the filing's items in their envelopes, the bytes the
+  item's canonical JSON, accepted by the contract fake);
+  `test_producer_dispute_assertions.py`: the payer-stopped assertion holding on the
+  payments engine's output, unanswered and contested, failing naming an answer where
+  none is expected, a part stopped by the authority, a reverse of another amount, a stop
+  effect in the ruling, and ignoring references, payloads, signatures and `observedAt`;
+  the evidence assertion holding on a record shaped as the double writes it, failing
+  naming a filing without the observation, another item filed, a filed item of another
+  kind or class, bytes failing their hash, the observation produced by the seller, a
+  contest produced by the buyer, of another class, naming another case, with no
+  available record, or available after the claimed end, and no contest: passed.
+  System level, the VM lane locally under `E2E_VMS_PROJECT=coc-converge-vm`, each run on
+  a fresh stack: the first passed the seller that never files whole and failed
+  `ContestedEvidence08` reading the kept observation's body, which the model holds
+  decoded; the second passed both modules (65). After the fresh-context check's fixes
+  the third passed the contested-evidence module and failed the new `NeverFiles12`,
+  which expected the payer's end kept where the storefront records the ruling's end at
+  the same instant; the fourth, with that fixed, passed the never-files module (34);
+  the fifth, after the second check's fixes, passed both modules (69).
+  Differs from the plan:
+  - "Never stepped" holds from the rate part's start: the deal's delivery needs the
+    delivery re-drive and `Recurring06`'s servicing step, as every row's does. The row
+    then steps the storefront once more, after the remedy is shown (`NeverFiles12`):
+    left unserviced, the deal's ruling and site end would run on the storefront's
+    resumed timers or in a later module's servicing step, outside the module that made
+    them. Every observation of the remedy is made with no loop stepped since the rate
+    part's start.
+  - The buyer's stop there is the shipped buyer's `market end`, whose courtesy hint the
+    held storefront answers, recording the payer's end: a lane cannot make the
+    storefront unreachable (D8). The row asserts neither double holds an event from the
+    storefront after its billing start, which the deal's delivery needed; the delta's
+    scenario "The seller never files" says "neither double records any event from the
+    storefront", true of the row once delivered and not of the billing start before it.
+    The delta is left as written, for the round's triage.
+  - No buyer command files a case carrying evidence, so the contested row's buyer
+    filing is the harness's, carrying the observation the buyer's own watchdog kept in
+    its store; the buyer kit's own append (`BuyerLifecycle.append`, through
+    `build_append`) would name the seller as the producer, recorded as unowned work in
+    `openspec/changes/README.md`. The filed item's producer and bytes are what the
+    harness packaged, so the record's filed side shows the double kept them; the
+    independent evidence on the record is the storefront's contest.
+  - Row 12's case carries no evidence: the design's table says the buyer's remedy is
+    its case "from the accepted Agreement and kept evidence", and the task asks only
+    the case filed through the harness's adapter.
+  Outside the plan: `test-compatibility`'s companion ("Lane time") and `TESTING.md`
+  said the watchdog cases' buyer was the one run in the harness's process; both now
+  name the contested-evidence row's too.
+- [x] 5d.2 Verify the section: `e2e_vm_rate_dispute` passing locally on a fresh stack, the
   e2e unit suite, and `change-workflow run pre-commit converge-ongoing-compute-leases`.
   End-to-end: `e2e_vm_rate_dispute`, which validation's pipeline run must show passing.
+  System level, the VM lane locally on a fresh stack under
+  `E2E_VMS_PROJECT=coc-converge-vm`, taken down after, on the final tree:
+  `e2e_vm_rate_dispute` with the six `e2e_vm_dispute_*` scenarios, which share the
+  harness's buyer filing, passed (488), the eleven rate-dispute rows among them; the
+  second check's fixes after it change docstrings, move `NeverFiles12` in its module
+  and add the envelope-kind checks to `assert_contested_evidence`, which only
+  `ContestedEvidence11` calls, and 5d.1's fifth run passed both rows on them. e2e unit
+  suite (`make -C e2e-tests test-unit`): passed (1497, 1 skipped) before the second
+  check; the whole suite runs again in the pre-commit below.
+  `change-workflow run pre-commit`, on the final code: after-functional-change passed;
+  pre-commit-functional passed (check-packaging, and `test`, every suite, in 477s);
+  pre-commit's only failure is the expected citation of section 7's attachment,
+  `docs/attachments/converge-ongoing-compute-leases/live-verification.md`, which that
+  section creates.
+  End-to-end scenarios confirmed as planned: `e2e_vm_rate_dispute` runs both rows of
+  this section. No `change-workflow run test-before`: the e2e modules run only against
+  a lane, and the new unit tests call an assertion, a helper or a parameter the base
+  does not have, so they fail there as they are collected.
+
+  Fresh-context check of the section's diff, and what came of it:
+  - The never-files row left its deal's ruling and site end to the storefront's
+    resumed timers or a later module: `NeverFiles12` now steps it once the remedy is
+    shown, and the row tears down and lists the deal `ended` as every row does.
+  - What each part kept was inferred from the balance: `NeverFiles10` and
+    `ContestedEvidence12` now hold the part's kept amount (the first period; nothing).
+  - `ContestedEvidence08` claimed the command ended `stopped` and one payer stop: it now
+    holds the watchdog's exit reason and the double's events `start`, `stop`.
+  - The contest's `available_at` was held only to precede the claimed end: it is now
+    held to the instant the deal was delivered, the rate part's start; the unit tests
+    add a filed item of another kind or class, a contest of another producer, class or
+    case, and one available after the claimed end. "Byte for byte" became "as JSON
+    equal to the item it kept".
+  - Declined, for the round's triage: amending the delta's scenario "The seller never
+    files" (above); 5d.2 had been checked before its pre-commit ran, now recorded.
+
+  The second fresh-context check, after those fixes:
+  - "No loop stepped since delivery" was false: `Recurring06` steps servicing after
+    delivery. The notes, docstrings, README row and marker now say "since the rate
+    part's start".
+  - Docstrings still said the storefront is never stepped or read: reworded;
+    `ContestedEvidence10` no longer claims what `ContestedEvidence11` and `13` show;
+    `NeverFiles12` moved under its own section; the README's and the marker's
+    summaries name both rows' differences; a long docstring line reflowed.
+  - The evidence assertion did not hold the envelopes' kind: it does, with a unit test.
+  - The unowned row named the wrong package and missed that `market_evidence` copies the
+    envelope's format: corrected.
+  - Two permanent descriptions of the in-process buyer (above): corrected.
+  - Declined: building the envelope through the mediation kit, which packages only the
+    seller's evidence (`build_append`); the copy is recorded in the unowned row.
+
+  Handoff:
+  - A rate-dispute row can run its buyer in the harness's process: the module replaces
+    `purchase_cli` with `in_process_buyer`, `purchase_driver_type` with the watchdog's
+    driver, and `deal_state` with a state adding `RateWatchdogState`'s fields
+    (`test_contested_evidence.py`); `rate_dispute/conftest.py`'s cleanup interrupts its
+    command. Section 6a's bare-metal twin needs the bare-metal buyer's equivalents.
+  - The buyer's own evidence store is readable in the harness's process while the
+    in-process buyer's profile is set (`arkhai_vms_buyer.evidence.evidence_store()`).
+    An `EvidenceItem`'s `body` is held decoded on the model and base64 in its JSON.
+  - A harness filing carries evidence through `file_the_buyers_claim(items=...)`,
+    each item packaged by `market_evidence` naming the Agreement's buyer.
+  - With a payer's stop and a ruling's delivery end at the same instant, the storefront
+    records the ruling's end, classified `ruling` (`NeverFiles12`); with a buyer's
+    surrender and a ruling at the same instant it kept the surrender (`Unreachable14`).
+    A ruling's end earlier than a payer's end replaces it (`ContestedEvidence13`).
+  - A row that leaves the storefront unstepped steps it before the module ends, or its
+    deal is serviced by the resumed timers or a later module's step.
+  - The GPU models no e2e module names yet, for 5e to 6b: `GB10`, `RTX 4000 Ada`,
+    `RTX 4500 Ada`, `RTX 5000 Ada`. 5c's list is superseded.
 
 ## 5e. The VM lane's revision rows
 

@@ -65,7 +65,20 @@ earnings are held (``RateDispute07``), and a case is filed and ruled:
   (``HeldRuling11``); with the rule removed, resuming the ruling completes it,
   payments holding the one stop from the authority, the reversal and the
   penalty applied and the case closed (``HeldRuling12``), and
-  ``SellerFiling11`` follows.
+  ``SellerFiling11`` follows;
+- **a seller that never files** — no stage steps the storefront from the
+  rate part's start until the remedy is shown: the buyer's own ``end`` stops
+  the part at the payments double, charging the second period, and the held
+  storefront, which still answers its routes,
+  records the payer's end on the stop's hint (``NeverFiles08``); the buyer
+  files as in the contested case (``ContestedCase08``), nobody answers, and an
+  operator decision rules a delivery end and a ``reverse`` of the period the
+  stop charged (``NeverFiles10``); the payer is returned all but the first
+  period, and neither double holds anything from the storefront after its
+  billing start (``NeverFiles11``). Only then does the storefront return: a
+  servicing step records the ruling's end, at the payer's, files nothing and
+  carries the end out at the site (``NeverFiles12``), and the teardown and
+  ``RateDispute13`` follow.
 
 The buyer's end while the payment authority is unreachable rules a case inside
 the first period. A rule is installed for the buyer's filing, held at its gate,
@@ -88,9 +101,10 @@ charged past the surrender reversed by the double's stop rule
 (``Unreachable13``), and a servicing step records the end and carries it out at
 the site (``Unreachable14``).
 
-Each then runs the canonical teardown, ``Stage11a2`` and ``Stage11b``, reads the
-payer's returns (``RateDispute12``) and, the case closed, the seller's list
-reading the deal ``ended`` with no open extension (``RateDispute13``).
+Each then runs the canonical teardown, ``Stage11a2`` and ``Stage11b``, reads
+the payer's returns (``RateDispute12``; the seller that never files reads them
+before its storefront returns) and, the case closed, the seller's list reading
+the deal ``ended`` with no open extension (``RateDispute13``).
 
 A case over a rate part already paid out ends its deal by the buyer's own stop
 a minute into the first period, as the recurring purchase does
@@ -103,6 +117,23 @@ nothing, so the double accepts the filing with the part ``not_held``,
 ``paid_out``, dismisses the case with nothing held, and no money moves
 (``PaidOut11``); the seller's list reads the deal ``ended`` (``RateDispute13``).
 Lane time only moves forward, so the modules after it start where it left it.
+
+A contested case carrying both parties' evidence runs its buyer in the
+harness's process, ``market buy --watchdog`` watching the deal from available
+and into the first period (``Watchdog01``, ``Watchdog02``). The deal's access
+then stops answering: the watchdog's probes fail twice, a minute apart, and it
+keeps its observation and sends its one payer stop and hint, which the held
+storefront records as the payer's end (``ContestedEvidence08``). The buyer
+files at its first failed probe carrying that observation
+(``ContestedEvidence09``), and a servicing step contests the claim, whose end
+is earlier than the payer's end the storefront recorded and later than its
+record of the deal available (``ContestedEvidence10``); the case's record holds the buyer's
+``buyer_observation`` and the storefront's ``seller_assertion``
+(``ContestedEvidence11``). An operator decision rules a delivery end at the
+first failed probe and a ``reverse`` of the period the stop charged
+(``ContestedEvidence12``), and a servicing step records that earlier end,
+classified ``ruling``, with no filing (``ContestedEvidence13``); the canonical
+teardown and ``RateDispute12`` and ``RateDispute13`` follow.
 
 What the authorities emit — the dispute authority's signed record of the case,
 read as the buyer through the mediation kit's public client, and the payments
@@ -117,18 +148,21 @@ and are a blocked skip anywhere else. Each row is lane-double evidence. The
 inputs a row gives the dispute authority through this repository's own client
 code — the administrator's end and the storefront's filing
 (``end_delivery_as_a_failure``, held to its filing by ``filed_as_payee``), the
-buyer's filing (``file_the_buyers_claim``), the storefront's contest
-(``contest_as_respondent``) — are functions apart from the stages, which the
-live verification modules give a hosted authority the same way
-(``scenarios/vms/live/stages.py``); so is the buyer's surrender through its
-own command (``surrender_by_the_buyers_end``). These stages are not named ``Test*``: a
-module collects each by subclassing it with an empty body, in its run order.
+buyer's filing and the evidence it carries (``file_the_buyers_claim``), the
+storefront's contest (``contest_as_respondent``) — are functions apart from the
+stages, which the live verification modules give a hosted authority the same
+way (``scenarios/vms/live/stages.py``); so is the buyer's surrender through its
+own command (``surrender_by_the_buyers_end``). These stages are not named
+``Test*``: a module collects each by subclassing it with an empty body, in its
+run order.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -136,19 +170,31 @@ from typing import Any, Optional
 
 import pytest
 from lane_double_controls import Refusal, Rule, Ruling
-from market_deal_lifecycle_buyer import EndDeliveryProgress
+from market_deal_lifecycle_buyer import EndDeliveryProgress, FileEvidenceStore
+from market_deal_lifecycle_contracts.models import EvidenceItem
 
-from tests.e2e.roles.helpers.compute_deal import advance_storefront, assert_lease_watchdog_held
+from tests.e2e.roles.helpers.compute_deal import (
+    advance_storefront,
+    assert_lease_watchdog_held,
+    assert_storefront_loops_held,
+)
 from tests.e2e.roles.helpers.domain_deal import assert_market_run_succeeded, require_state
 from tests.e2e.roles.helpers.lane_doubles import LaneDoubleRules
 from tests.e2e.roles.helpers.lane_time import LaneTime
-from tests.e2e.roles.helpers.mediation import MediationTarget, file_as_buyer, read_record
+from tests.e2e.roles.helpers.mediation import (
+    MediationTarget,
+    file_as_buyer,
+    market_evidence,
+    read_record,
+)
 from tests.e2e.roles.helpers.payments import payment_setting
 from tests.e2e.roles.helpers.producer_assertions import (
     assert_contested_case_ruled,
+    assert_contested_evidence,
     assert_paid_out_case_dismissed,
     assert_payee_filing_ruled,
     assert_payer_stop,
+    assert_payer_stopped_case_ruled,
     assert_payer_surrender_ruled,
 )
 from tests.e2e.roles.helpers.rate_servicing_stages import (
@@ -163,6 +209,7 @@ from tests.e2e.roles.helpers.recurring_purchase_stages import (
     RateTerms,
     RecurringPurchaseDriver,
     begin_teardown,
+    end_by_the_buyers_stop,
     lane_double_run,
     payer_available,
     reach_lane_instant,
@@ -213,6 +260,8 @@ class RateDisputeState(RateServicingState):
     #: The seller's filing's ruling is installed, its penalty, which is zero
     #: under a spot option, recorded in ``penalty``.
     _ruling_installed: bool = False
+    #: The evidence item the buyer's watchdog kept when it stopped, as JSON.
+    buyer_observation: Optional[dict[str, Any]] = None
 
 
 def _require_lane_doubles(lane_time: LaneTime | None) -> None:
@@ -281,15 +330,19 @@ def filed_as_payee(ended: dict[str, Any]) -> tuple[int, str]:
 
 
 def file_the_buyers_claim(mediation_target: MediationTarget, buyer_evidence: Path,
-                          deal_state: RateDisputeState) -> str:
+                          deal_state: RateDisputeState,
+                          items: Sequence[EvidenceItem] = ()) -> str:
     """The buyer files ``delivery_end`` at ``delivery_end_at`` through the
-    mediation kit's dispute adapter, as its lifecycle would; the authority
-    accepts the filing and holds the one part by an extension. The case it
-    filed."""
+    mediation kit's dispute adapter, as its lifecycle would, carrying
+    ``items``, evidence it kept, as the Agreement's buyer produced them; the
+    authority accepts the filing and holds the one part by an extension. The
+    case it filed."""
+    buyer = deal_state.agreement["buyer"]
     outcome = file_as_buyer(mediation_target, negotiation_id=deal_state.negotiation_id,
                             transaction=deal_state.settlement_id,
                             agreement=deal_state.agreement, store=buyer_evidence,
-                            ended_at=deal_state.delivery_end_at)
+                            ended_at=deal_state.delivery_end_at,
+                            items=[market_evidence(item, buyer) for item in items])
     assert outcome.status == "accepted" and outcome.filing is not None, outcome
     assert [(part.part, part.status) for part in outcome.filing.parts] == [("0", "held")], outcome
     return str(outcome.filing.case_ref)
@@ -390,30 +443,37 @@ class RateDispute07_FirstPeriodHeld:
                  deal_state.settlement_id, instant, PERIOD_GROSS)
 
 
+def _payer_paid_what_the_parts_kept(payments_config: Any,
+                                    deal_state: RateDisputeState) -> list[dict[str, Any]]:
+    """The payer's available balance is what ``Purchase01`` read less what the
+    parts kept for the payee, their held and released amounts, while nothing
+    else spends from the account; the parts."""
+    parts: list[dict[str, Any]] = transaction_snapshot(
+        payments_config, deal_state.payer_account, deal_state.settlement_id)["parts"]
+    (asset,) = {part["asset"] for part in parts}
+    kept = sum(int(part["held"]) + int(part["released"]) for part in parts)
+    before = deal_state.payer_available_before
+    after = payer_available(payments_config, deal_state.payer_account)
+    assert after == {**before, asset: before.get(asset, 0) - kept}, (
+        f"payer {deal_state.payer_account}'s available balance is {after}; it was {before} "
+        f"before the purchase, and the parts kept {kept} {asset}"
+    )
+    return parts
+
+
 class RateDispute12_PayerReturned:
     def test_d12_the_payer_paid_only_what_the_ruling_left_the_payee(
         self, payments_config, deal_state: RateDisputeState,
     ):
         """The payer's available balance is what ``Purchase01`` read less what
-        the parts kept for the payee, their held and released amounts — the
-        rate part's and any setup charge's — so the unstarted remainder and
-        every reversed amount came back, while nothing else spends from the
-        account."""
+        the parts kept for the payee — the rate part's and any setup charge's —
+        so the unstarted remainder and every reversed amount came back."""
         require_state(deal_state, "_deal_ended", "payer_account", "payer_available_before",
                       "_teardown_job_completed")
-        parts = transaction_snapshot(payments_config, deal_state.payer_account,
-                                     deal_state.settlement_id)["parts"]
-        (asset,) = {part["asset"] for part in parts}
-        kept = sum(int(part["held"]) + int(part["released"]) for part in parts)
-        before = deal_state.payer_available_before
-        after = payer_available(payments_config, deal_state.payer_account)
-        assert after == {**before, asset: before.get(asset, 0) - kept}, (
-            f"payer {deal_state.payer_account}'s available balance is {after}; it was {before} "
-            f"before the purchase, and the parts kept {kept} {asset}"
-        )
+        parts = _payer_paid_what_the_parts_kept(payments_config, deal_state)
         deal_state._payer_charged = True
-        log.info("[d12] Payer %s available %s; the parts kept %s %s, reversed %s",
-                 deal_state.payer_account, after, kept, asset,
+        log.info("[d12] Payer %s: the parts kept %s, reversed %s", deal_state.payer_account,
+                 [int(part["held"]) + int(part["released"]) for part in parts],
                  [part["reversed"] for part in parts])
 
 
@@ -1320,3 +1380,360 @@ class PaidOut11_BuyerFilesOverThePaidOutPart:
         assert payer_available(payments_config, deal_state.payer_account) == available
         log.info("[po11] Case %s over paid-out transaction %s dismissed with nothing held",
                  deal_state.case_ref, deal_state.settlement_id)
+
+
+# ===========================================================================
+# A case over the payer's own stop, ruled by an operator
+# ===========================================================================
+
+def _operator_reverses_over_the_payers_stop(
+    payments_config: Any, mediation_target: MediationTarget, lane_double_rules: LaneDoubleRules,
+    deal_state: RateDisputeState, *, answers: list[str],
+) -> dict[str, Any]:
+    """An operator decision through the typed control client rules the
+    buyer's case: a delivery end at the claimed end and a reverse of one
+    period's price, closing the case. The payer's own stop already ended the
+    part, so the ruling carries no stop. The authority's record and the
+    payments snapshot are asserted through ``assert_payer_stopped_case_ruled``,
+    the answers on the record before the ruling being ``answers``; the
+    snapshot."""
+    case = lane_double_rules.controls["mediation"].decide(deal_state.case_ref, Ruling(
+        basis="operator", delivery_end=True, delivery_end_at=deal_state.delivery_end_at,
+        close=True, effects=[{"kind": "reverse", "part": 0, "amount": str(PERIOD_GROSS)}],
+    ))
+    assert case.state == "closed", case
+    record, snapshot = _producer_output(payments_config, mediation_target, deal_state)
+    assert_payer_stopped_case_ruled(
+        record, snapshot, case_ref=deal_state.case_ref, payer=str(deal_state.payer_account),
+        claimed_end=deal_state.delivery_end_at, authority=mediation_target.account,
+        reverse_amount=PERIOD_GROSS, answers=answers,
+    )
+    return snapshot
+
+
+# ===========================================================================
+# A seller that never files
+# ===========================================================================
+
+class NeverFiles08_BuyerStops:
+    def test_nf08_the_buyers_end_stops_the_part_at_payments(
+        self, purchase_cli, payments_config, storefront_admin_client,
+        deal_driver: RecurringPurchaseDriver, deal_state: RateDisputeState,
+    ):
+        """The storefront's loops are held, and no stage steps them until the
+        remedy is shown (``NeverFiles12``). At the case's delivery end the
+        buyer's own ``end`` stops the part at the payments double, accepted at
+        once, charging the started second period (``assert_payer_stop``). A
+        storefront whose loops are held still answers its routes, so the stop's
+        courtesy hint reaches it, and it records the payer's end with no
+        filing; that sends neither authority anything."""
+        require_state(deal_state, "delivery_end_at", "purchase_run", "payer_account",
+                      "settlement_id", "negotiation_id")
+        assert_storefront_loops_held(storefront_admin_client)
+        deal_state.buyer_end = end_by_the_buyers_stop(purchase_cli, deal_driver, deal_state)
+        snapshot = transaction_snapshot(payments_config, deal_state.payer_account,
+                                        deal_state.settlement_id)
+        assert_payer_stop(snapshot, payer=str(deal_state.payer_account),
+                          period_price=PERIOD_GROSS, period_seconds=PERIOD_SECONDS)
+        stop = snapshot["parts"][0]["stop"]
+        assert int(stop["effectiveAt"]) == deal_state.delivery_end_at, stop
+        read = deal_driver.lifecycle_read(deal_state.negotiation_id)
+        end = read.delivery.recorded_end
+        assert end is not None and end.cause == "payer", read.delivery
+        assert read.filings == [], read.filings
+        log.info("[nf08] The buyer stopped transaction %s at %s; the storefront, held, filed "
+                 "nothing", deal_state.settlement_id, stop["effectiveAt"])
+
+
+class NeverFiles10_OperatorRules:
+    def test_nf10_an_operator_rules_the_unanswered_case(
+        self, payments_config, mediation_target, lane_double_rules: LaneDoubleRules,
+        deal_state: RateDisputeState,
+    ):
+        """No answer reaches the buyer's case: the seller's storefront, its
+        loops held and not stepped, does not read it. An operator decision
+        rules it, with a
+        delivery end at the claimed end and a reverse of the second period,
+        which the payer's stop charged past it, closing the case; asserted with
+        no answer on the record (``_operator_reverses_over_the_payers_stop``).
+        The part keeps the first period for the seller."""
+        require_state(deal_state, "case_ref", "delivery_end_at", "buyer_end", "agreement",
+                      "negotiation_id", "payer_account")
+        snapshot = _operator_reverses_over_the_payers_stop(
+            payments_config, mediation_target, lane_double_rules, deal_state, answers=[])
+        part = snapshot["parts"][0]
+        assert int(part["held"]) + int(part["released"]) == PERIOD_GROSS, part
+        deal_state._ruling_applied = True
+        log.info("[nf10] The operator ruled case %s: reversed %s, case closed",
+                 deal_state.case_ref, snapshot["parts"][0]["reversed"])
+
+
+class NeverFiles11_RemedyWithoutTheSeller:
+    def test_nf11_the_payer_is_returned_with_nothing_from_the_storefront(
+        self, payments_config, mediation_target, storefront_admin_client,
+        lane_double_rules: LaneDoubleRules, deal_driver: RecurringPurchaseDriver,
+        deal_state: RateDisputeState,
+    ):
+        """The buyer's stop and its case were the whole remedy: the payer's
+        available balance is what ``Purchase01`` read less what the part kept,
+        the period the ruling left the payee. With no stage stepping its loops
+        since the rate part's start (``Recurring06``), the storefront sent
+        neither authority anything: the payments double holds no event from the seller's account
+        but its billing start, the dispute authority's record no entry by it,
+        and the mediation double the buyer's one case, filed by the payer. The
+        storefront's read shows no filing of its own."""
+        require_state(deal_state, "_ruling_applied", "case_ref", "payer_account",
+                      "payer_available_before", "settlement_id", "negotiation_id", "agreement")
+        assert_storefront_loops_held(storefront_admin_client)
+        parts = _payer_paid_what_the_parts_kept(payments_config, deal_state)
+        deal_state._payer_charged = True
+        seller = str(payment_setting("SELLER_ACCOUNT"))
+        snapshot = transaction_snapshot(payments_config, deal_state.payer_account,
+                                        deal_state.settlement_id)
+        sent = [entry["event"]["kind"] for entry in snapshot["events"]
+                if entry.get("account") == seller]
+        assert sent == ["start"], snapshot["events"]
+        record = read_record(mediation_target, negotiation_id=deal_state.negotiation_id,
+                             transaction=deal_state.settlement_id, agreement=deal_state.agreement)
+        assert [entry["actor"] for entry in record if entry["actor"] == seller] == [], record
+        cases = lane_double_rules.controls["mediation"].cases(deal_state.settlement_id).cases
+        assert [(case.case_ref, case.filer) for case in cases] == [
+            (deal_state.case_ref, "payer")], cases
+        read = deal_driver.lifecycle_read(deal_state.negotiation_id)
+        assert read.filings == [], read.filings
+        log.info("[nf11] Payer %s returned all but %s with no event from the storefront",
+                 deal_state.payer_account, [int(part["held"]) for part in parts])
+
+
+class NeverFiles12_StorefrontReturns:
+    def test_nf12_the_returning_storefront_files_nothing_and_ends_the_lease(
+        self, provisioning_client, storefront_admin_client, deal_driver: RecurringPurchaseDriver,
+        deal_state: RateDisputeState,
+    ):
+        """Once the remedy is shown, the seller's storefront returns: one
+        servicing step reads the payer's stop and the closed case. The ruling's
+        delivery end, at the instant of the payer's end, becomes the recorded
+        end, classified ``ruling``; the part's final stop stays the payer's,
+        and the storefront files nothing, then or now. The step carries the end
+        out at the site, which one convergence advance dispatches
+        (``begin_teardown``), so the deal ends within the module, as every
+        row's does."""
+        require_state(deal_state, "_payer_charged", "delivery_end_at", "negotiation_id",
+                      "deal_lease", "reserved_resource_id")
+        assert_lease_watchdog_held(provisioning_client)
+        advance_storefront(storefront_admin_client, deal_driver.servicing_loop)
+        read = deal_driver.lifecycle_read(deal_state.negotiation_id)
+        end = read.delivery.recorded_end
+        assert end is not None and (end.cause, end.ended_at) == (
+            "ruling", deal_state.delivery_end_at), read.delivery
+        (part,) = read.authority.parts
+        assert part.final_stop is not None and part.final_stop.cause == "payer", part
+        assert read.filings == [], read.filings
+        deal_state.teardown_fulfillment_id = begin_teardown(
+            provisioning_client, storefront_admin_client, deal_driver, deal_state)
+        deal_state._deal_ended = True
+        log.info("[nf12] The returning storefront filed nothing; fulfillment %s tearing down",
+                 deal_state.teardown_fulfillment_id)
+
+
+# ===========================================================================
+# A contested case carrying both parties' evidence
+# ===========================================================================
+
+#: How long after the watchdog's first failed probe lane time moves before its
+#: second, the threshold's: within the first period, so its stop charges that
+#: period alone.
+SECOND_PROBE_AFTER_SECONDS = 60
+
+
+def _kept_observation(store: FileEvidenceStore, negotiation_id: str) -> EvidenceItem:
+    """The one observation the buyer's watchdog kept for the deal in its store."""
+    record = asyncio.run(store.read(negotiation_id))
+    (item,) = [item for item in record.items if item.kind == "watchdog_probe_failures"]
+    return item
+
+
+class ContestedEvidence08_WatchdogStops:
+    def test_ce08_the_watchdog_observes_lost_access_and_stops_the_part(
+        self, purchase_cli, payments_config, storefront_admin_client, lane_time,
+        buyer_evidence_store: FileEvidenceStore, deal_driver: RecurringPurchaseDriver,
+        deal_state: RateDisputeState,
+    ):
+        """The deal's access stops answering the buyer's watchdog. ``Watchdog02``
+        left lane time a minute into the first period: one interval released,
+        the probe's first failure is stamped there; lane time moves a minute on
+        and a second interval brings the threshold's failure, and the watchdog
+        keeps its observation — both failed probes — and sends its one payer
+        stop and hint. The stop charges the first period
+        (``assert_payer_stop``), effective at the second failure, the payments
+        double's events for the transaction being the storefront's ``start``
+        and that ``stop``, and the command ends, its watchdog exiting
+        ``stopped``. The storefront, its loops held, records the
+        payer's end on the hint, with no filing.
+
+        The buyer's evidence store keeps the observation as a
+        ``buyer_observation`` whose probes are the two failures; the first is
+        when the buyer says delivery ended, the end its case claims."""
+        require_state(deal_state, "_into_first_period", "_teardown_gate_armed", "payer_account",
+                      "settlement_id", "negotiation_id")
+        assert_storefront_loops_held(storefront_admin_client)
+        probe = purchase_cli.probe
+        probe.reachable = False
+        # The watchdog's stop ends the deal, so cleanup sends no stop of its own.
+        deal_state._deal_ending = True
+        first = lane_time.now()
+        purchase_cli.release()
+        second = lane_time.reach(first + SECOND_PROBE_AFTER_SECONDS, fixed_by_agreement=False)
+        purchase_cli.release()
+        run = purchase_cli.wait_ended()
+        assert run.returncode == 0, f"the buy exited {run.returncode}: {run.stderr()[-1500:]}"
+        assert probe.answered[-2:] == [False, False], probe
+        (exited,) = [event for event in run.read_events()
+                     if event.get("event") == "watchdog_exited"]
+        assert exited.get("reason") == "stopped", exited
+        snapshot = transaction_snapshot(payments_config, deal_state.payer_account,
+                                        deal_state.settlement_id)
+        assert_payer_stop(snapshot, payer=str(deal_state.payer_account),
+                          period_price=PERIOD_GROSS, period_seconds=PERIOD_SECONDS)
+        assert int(snapshot["parts"][0]["stop"]["effectiveAt"]) == second, snapshot["parts"]
+        kinds = [entry["event"]["kind"] for entry in snapshot["events"]]
+        assert kinds == ["start", "stop"], snapshot["events"]
+        observation = _kept_observation(buyer_evidence_store, deal_state.negotiation_id)
+        assert observation.classification == "buyer_observation", observation
+        kept = json.loads(observation.body)
+        assert [failed["at"] for failed in kept["probes"]] == [first, second], kept
+        assert kept["decided_at"] == second, kept
+        read = deal_driver.lifecycle_read(deal_state.negotiation_id)
+        end = read.delivery.recorded_end
+        assert end is not None and (end.cause, end.ended_at) == ("payer", second), read.delivery
+        assert read.filings == [], read.filings
+        deal_state.delivery_end_at = first
+        deal_state.stop_landed_at = second
+        deal_state.buyer_observation = observation.model_dump(mode="json")
+        log.info("[ce08] The watchdog's probes failed at %s and %s; its stop landed at %s",
+                 first, second, second)
+
+
+class ContestedEvidence09_BuyerFilesItsObservation:
+    def test_ce09_the_buyers_case_carries_its_watchdogs_observation(
+        self, mediation_target, lane_double_rules: LaneDoubleRules, buyer_evidence: Path,
+        deal_state: RateDisputeState,
+    ):
+        """The buyer files ``delivery_end`` at its watchdog's first failed
+        probe through the mediation kit's dispute adapter, carrying the
+        observation its watchdog kept. With no rule installed the double
+        accepts the filing, holds the part by an extension and rules nothing."""
+        require_state(deal_state, "buyer_observation", "delivery_end_at", "negotiation_id",
+                      "settlement_id", "agreement")
+        observation = EvidenceItem.model_validate(deal_state.buyer_observation)
+        case_ref = file_the_buyers_claim(mediation_target, buyer_evidence, deal_state,
+                                         items=[observation])
+        case = _the_case(lane_double_rules, deal_state.settlement_id)
+        assert (case.case_ref, case.state, case.filer) == (case_ref, "open", "payer"), case
+        deal_state.case_ref = case.case_ref
+        log.info("[ce09] The buyer filed case %s at %s with its watchdog's observation",
+                 case.case_ref, deal_state.delivery_end_at)
+
+
+class ContestedEvidence10_StorefrontContests:
+    def test_ce10_a_servicing_step_contests_the_case_with_the_available_record(
+        self, storefront_admin_client, deal_driver: RecurringPurchaseDriver,
+        deal_state: RateDisputeState,
+    ):
+        """One servicing step. The buyer claims an end earlier than the payer's
+        end the storefront recorded, so respondent discovery contests the
+        case: one append by the seller's account, carrying the storefront's
+        contest beside the evidence it kept, which ``ContestedEvidence11``
+        reads. The recorded end stays the payer's."""
+        require_state(deal_state, "case_ref", "stop_landed_at", "negotiation_id")
+        advance_storefront(storefront_admin_client, deal_driver.servicing_loop)
+        read = deal_driver.lifecycle_read(deal_state.negotiation_id)
+        answers = [event.actor for event in read.authority.disputes
+                   if event.kind == "appended" and event.case_ref == deal_state.case_ref]
+        assert answers == [str(payment_setting("SELLER_ACCOUNT"))], read.authority.disputes
+        end = read.delivery.recorded_end
+        assert end is not None and (end.cause, end.ended_at) == (
+            "payer", deal_state.stop_landed_at), read.delivery
+        log.info("[ce10] The storefront contested case %s", deal_state.case_ref)
+
+
+class ContestedEvidence11_BothClassesRecorded:
+    def test_ce11_the_case_record_holds_both_parties_evidence_classes(
+        self, payments_config, mediation_target, deal_state: RateDisputeState,
+    ):
+        """The dispute authority's record of the case, read as the buyer, holds
+        both evidence classes (``assert_contested_evidence``): the buyer's
+        filing carries its watchdog's observation, a ``buyer_observation``, as
+        the buyer kept it; the storefront's answer carries its contest, a
+        ``seller_assertion`` stating the deal available from the instant it
+        was delivered, before the claimed end. Lane time held one instant from
+        the Agreement's start through the deal's activation, availability and
+        rate start, so that instant is the rate part's start, which the
+        payments snapshot states."""
+        require_state(deal_state, "case_ref", "buyer_observation", "delivery_end_at",
+                      "negotiation_id", "settlement_id", "agreement", "payer_account")
+        delivered_at = int(_the_part(payments_config, deal_state)["started"])
+        record = read_record(mediation_target, negotiation_id=deal_state.negotiation_id,
+                             transaction=deal_state.settlement_id, agreement=deal_state.agreement)
+        assert_contested_evidence(
+            record, case_ref=deal_state.case_ref, payee=str(payment_setting("SELLER_ACCOUNT")),
+            buyer=deal_state.agreement["buyer"], seller=deal_state.agreement["seller"],
+            observation=deal_state.buyer_observation, claimed_end=deal_state.delivery_end_at,
+            delivered_at=delivered_at,
+        )
+        log.info("[ce11] Case %s holds the buyer's observation and the seller's contest",
+                 deal_state.case_ref)
+
+
+class ContestedEvidence12_OperatorRules:
+    def test_ce12_an_operator_rules_the_contested_case_for_the_buyer(
+        self, payments_config, mediation_target, lane_double_rules: LaneDoubleRules,
+        deal_state: RateDisputeState,
+    ):
+        """An operator decision rules the case on the buyer's evidence: a
+        delivery end at the first failed probe and a reverse of the first
+        period, which the payer's stop charged, closing the case; asserted with
+        the storefront's contest the one answer on the record
+        (``_operator_reverses_over_the_payers_stop``). The part keeps nothing
+        for the seller."""
+        require_state(deal_state, "case_ref", "delivery_end_at", "agreement", "negotiation_id",
+                      "payer_account")
+        deal_state._deal_ending = True
+        snapshot = _operator_reverses_over_the_payers_stop(
+            payments_config, mediation_target, lane_double_rules, deal_state,
+            answers=[str(payment_setting("SELLER_ACCOUNT"))])
+        part = snapshot["parts"][0]
+        assert int(part["held"]) + int(part["released"]) == 0, part
+        deal_state._ruling_applied = True
+        log.info("[ce12] The operator ruled case %s: reversed %s, case closed",
+                 deal_state.case_ref, snapshot["parts"][0]["reversed"])
+
+
+class ContestedEvidence13_StorefrontRecordsTheRuling:
+    def test_ce13_the_storefront_records_the_ruled_end_before_the_payers(
+        self, provisioning_client, storefront_admin_client, deal_driver: RecurringPurchaseDriver,
+        deal_state: RateDisputeState,
+    ):
+        """One servicing step reads the ruling: its delivery end, at the first
+        failed probe, is earlier than the payer's end the storefront recorded,
+        so it becomes the deal's recorded end, classified ``ruling``; the
+        part's final stop stays the payer's, and nothing is filed. The payer's
+        end began the teardown at the site, which one convergence advance
+        dispatches (``begin_teardown``)."""
+        require_state(deal_state, "_ruling_applied", "delivery_end_at", "negotiation_id",
+                      "deal_lease", "reserved_resource_id")
+        assert_lease_watchdog_held(provisioning_client)
+        advance_storefront(storefront_admin_client, deal_driver.servicing_loop)
+        read = deal_driver.lifecycle_read(deal_state.negotiation_id)
+        end = read.delivery.recorded_end
+        assert end is not None and (end.cause, end.ended_at) == (
+            "ruling", deal_state.delivery_end_at), read.delivery
+        (part,) = read.authority.parts
+        assert part.final_stop is not None and part.final_stop.cause == "payer", part
+        assert read.filings == [], read.filings
+        deal_state.teardown_fulfillment_id = begin_teardown(
+            provisioning_client, storefront_admin_client, deal_driver, deal_state)
+        deal_state._deal_ended = True
+        log.info("[ce13] Agreement %s's ruled end recorded at %s; fulfillment %s tearing down",
+                 deal_state.negotiation_id, end.ended_at, deal_state.teardown_fulfillment_id)
+

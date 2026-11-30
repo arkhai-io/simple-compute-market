@@ -270,6 +270,29 @@ PAID_OUT_ORDER = [
     *READINESS, *PURCHASE, *DELIVERY, "Recurring08_BuyerEnds", *TEARDOWN,
     "Recurring09_PayerChargedOnePeriod",
 ]
+#: A seller that never files: the deal delivered and the teardown gate armed,
+#: then its domain's stages, the storefront stepped only once the remedy is
+#: shown, then the teardown. Ruled inside the first reservation, it declares
+#: none.
+NEVER_FILES_ORDER = [*READINESS, *PURCHASE, *DELIVERY, *TEARDOWN]
+#: A contested case carrying the buyer's watchdog's observation: delivered while
+#: the in-process ``buy`` waits at the harness's gate, monitored from available
+#: and into the first period, the teardown gate armed, then its domain's stages
+#: — the access lost, the case filed, contested and ruled — and the teardown.
+#: The purchase command ends only at the watchdog's stop, so the module
+#: declares neither the purchase command's end nor its accepted money.
+CONTESTED_EVIDENCE_ORDER = [
+    *READINESS, *PURCHASE,
+    "Stage09a_FulfillmentConvergesToActive",
+    "Recurring05_DeliveryRecoveredAtTheStart",
+    "Stage09b_SettlementReadyAndCredentials",
+    "Stage09c_LeaseRecorded",
+    "Recurring06_RateStartedAfterActivation",
+    "Watchdog01_MonitoredFromAvailable",
+    "Watchdog02_IntoTheFirstPeriod",
+    "Stage09c2_ArmTeardownGate",
+    *TEARDOWN,
+]
 #: A live verification module: its lane twin's shared stages up to the
 #: ending's input or the filing, which its own stages give the live payments or
 #: dispute authority and whose output they assert on; no shared stage after it,
@@ -319,6 +342,8 @@ ORDERS = {
     SCENARIOS / "vms" / "rate_dispute" / "test_penalty_above_holdings.py": SELLER_FILING_ORDER,
     SCENARIOS / "vms" / "rate_dispute" / "test_setup_alone_held.py": CONTESTED_CASE_ORDER,
     SCENARIOS / "vms" / "rate_dispute" / "test_paid_out_case.py": PAID_OUT_ORDER,
+    SCENARIOS / "vms" / "rate_dispute" / "test_seller_never_files.py": NEVER_FILES_ORDER,
+    SCENARIOS / "vms" / "rate_dispute" / "test_contested_evidence.py": CONTESTED_EVIDENCE_ORDER,
     **{
         SCENARIOS / "vms" / "live" / module: LIVE_ORDER
         for module in ("test_buyer_stop.py", "test_funds_exhausted.py", "test_preemption.py",

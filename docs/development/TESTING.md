@@ -542,9 +542,9 @@ section among them. Lane time only moves forward and is never reset: a module
 continues from the instant the one before left, and a set earlier than the
 harness's instant fails naming both instants. The buyer, started afresh for each
 stage, reads its time from that file on every read, as the `[time]` table of the
-configuration the harness generates for it names; the watchdog cases' buyer, run
-in the harness's process, has no `[time]` table and reads the harness's own
-source.
+configuration the harness generates for it names; a buyer run in the harness's
+process — the watchdog cases', and the VM rate-dispute row's whose buyer watches
+its deal — has no `[time]` table and reads the harness's own source.
 
 A run is on injected or wall time throughout, and the session reads the status of
 every party its profile names and fails naming one on the other. The local Helm

@@ -505,7 +505,7 @@ Off a Compose lane's injected lane time and doubles the modules are blocked.
 
 ### Rate-deal disputes
 
-`e2e_vm_rate_dispute` runs in the VM lane: nine modules under
+`e2e_vm_rate_dispute` runs in the VM lane: eleven modules under
 `tests/e2e/roles/scenarios/vms/rate_dispute/`, each on a rate deal of its own and
 lane-double evidence. Each shares the recurring purchase's stages through its
 accepted money — a default buyer's `market buy` of a recurring on-demand option,
@@ -513,7 +513,10 @@ a spot option for the spot seller's filing and the lane's setup-priced option fo
 the penalty's cap rows, under the lane's `[charged, returned]` declaration,
 delivered — then files a case; most first set lane time a minute into the
 second period, so the rate part's first period's earnings are held
-(`tests/e2e/roles/scenarios/vms/rate_dispute/stages.py`):
+(`tests/e2e/roles/scenarios/vms/rate_dispute/stages.py`). The contested case
+carrying both parties' evidence runs the buyer in the harness's process instead,
+its `market buy --watchdog` watching the deal, and shares the watchdog's first
+two stages in place of the purchase command's end and its accepted money:
 
 | Module | What it proves |
 |---|---|
@@ -526,6 +529,8 @@ second period, so the rate part's first period's earnings are held
 | `test_penalty_above_holdings.py` | the seller's filing on the setup-priced option, ruled as in `test_seller_filing.py` with no reverse of the setup charge, which the producer's ruling of a delivered deal's filing keeps: once the stop's reversal returned the period earned after the end, the Agreement's penalty exceeds what both parts hold, the setup charge and the first period, and takes both, so the payer gets back everything it paid. No published trace rules a setup part under a penalty, so what the penalty takes from the setup part is the double's penalty rule over the payments engine |
 | `test_setup_alone_held.py` | the seller's filing on the setup-priced option a minute into the first period, before the rate part has earned a period, its ruling applied at once: the stop returns the period it falls in, and the penalty, capped at what the parts hold, takes the setup charge alone |
 | `test_paid_out_case.py` | the buyer's own stop a minute into the first period and the teardown, then lane time set past the release instant the stopped part's snapshot states, so the part pays out the started period; the buyer's filing through the mediation kit's dispute adapter in the harness is accepted with the part `not_held`, `paid_out`, since payments will not extend a stopped part holding nothing, and the case is dismissed with nothing held and no money moved (`assert_paid_out_case_dismissed`). Lane time only moves forward, so the modules after it start where it left it |
+| `test_seller_never_files.py` | the storefront's loops stay held, no stage stepping them from the rate part's start until the remedy is shown: a minute into the second period the buyer's `market end` stops the part at the payments double, charging that period, and the held storefront, which still answers its routes, records the payer's end on the stop's hint and files nothing; the buyer files `delivery_end` through the mediation kit's dispute adapter in the harness, nobody answers the case, and an operator decision rules a delivery end and a `reverse` of the period the stop charged (`assert_payer_stopped_case_ruled`, no answer on the record). The payer gets back all but the first period, which the part keeps, the payments double holds no event from the seller's account but its billing start, and the dispute authority's record no entry by it. Only then does the storefront return: a servicing step records the ruling's end, at the payer's, files nothing and carries the end out at the site |
+| `test_contested_evidence.py` | the buyer's watchdog, run in the harness's process with its probe programmed, finds the deal's access lost a minute into the first period: two failed probes a minute apart, its observation kept, and one payer stop charging the first period, which the held storefront records as the payer's end on its hint. The buyer files `delivery_end` at the first failed probe carrying that observation, each item in the dispute authority's evidence envelope (`market_evidence`), and the storefront's respondent discovery, whose record holds the deal available since its start, contests the claim. The case's record holds both evidence classes: the buyer's `buyer_observation`, as its watchdog kept it, and the storefront's `seller_assertion` contest, its available record the instant the deal was delivered, before the claimed end (`assert_contested_evidence`). An operator decision rules a delivery end at the first failed probe and a `reverse` of the period charged, so the part keeps nothing, and the storefront records that earlier end, classified `ruling`, with no filing |
 
 The seller's filings, but for the setup charge alone held, and the held ruling's
 resend need the part funded past its first reservation, so they call the
@@ -539,8 +544,9 @@ recurring purchase's endings assert through that module's payment assertions the
 same way. Each but the case over a paid-out part then completes the teardown
 through the shared teardown stages and checks the payer got back everything the
 parts did not keep for the seller; that one tears its deal down and checks the
-payer's balance before it files. Each, once the case is closed, reads the
-seller's list showing the deal `ended` with no open case or extension. No stage
+payer's balance before it files, and the seller that never files checks it
+before its storefront returns. Each, once the case is closed, reads the seller's
+list showing the deal `ended` with no open case or extension. No stage
 steps the storefront's servicing while a ruling waits at its gate, and each
 module removes any rules it installed through `lane_double_rules`. Off a Compose
 lane's injected lane time and doubles the modules are blocked.

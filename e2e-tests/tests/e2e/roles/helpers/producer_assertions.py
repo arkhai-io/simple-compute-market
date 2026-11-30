@@ -49,10 +49,21 @@ references, case references beyond finding the case, the entries' own ``at``
 carries but for the effect id: a reversal is matched to the ruling's effect
 whose id its payload names, since a stop whose time has passed brings the
 authority's own reversal of what the part earned since.
+
+The evidence a party's entry carries is the party's own, which the authority
+records as it was sent: each item's exact bytes, their hash, and the producer
+and instant the sender claims. Its assertion opens each item — the bytes
+checked against their hash, then read as the market's evidence item, whose body
+it reads in turn — and compares the item's classification and kind, and what
+its body states, with what the scenario's parties kept.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
+import hashlib
+import json
 import math
 from dataclasses import dataclass
 from typing import Any, Mapping
@@ -902,4 +913,175 @@ def assert_paid_out_case_dismissed(
         *[Check(f"{prefix}.{name}", field(snapshot, f"{prefix}.{name}"),
                 field(before, f"{prefix}.{name}"), "the snapshot read before the filing")
           for name in ("held", "released", "reversed", "refunded", "stop")],
+    ])
+
+
+def assert_payer_stopped_case_ruled(
+    record: list[Mapping[str, Any]], snapshot: Mapping[str, Any], *, case_ref: str, payer: str,
+    claimed_end: int, authority: str, reverse_amount: int, answers: list[str], part: int = 0,
+) -> None:
+    """A buyer's ``delivery_end`` filing on a rate deal whose payer had already
+    stopped its part, ruled by an operator with a delivery end and a reverse.
+
+    Exact: the case filed once by the payer, claiming ``delivery_end`` at
+    ``claimed_end``, the end the buyer filed, ``part`` held; the answers on the
+    record before the ruling, by account, ``answers`` — none where the seller
+    never answered, the payee's where it contested; the ruling's basis
+    ``operator``, its delivery end the claimed one, its effects a delivery end
+    and a ``reverse`` of ``reverse_amount`` from ``part``, in that order, every
+    one applied; the case closed as ruled; the part stopped by the payer's own
+    stop, ``charged``, the stopping event's account the payer's, nothing
+    reserved; no stop of the authority's recorded at payments; the case's
+    extension lifted. By relation: the extension the filing reports is the one
+    the authority opened and lifted at payments; the ruled entry's effects are
+    the closed entry's; the authority's reversals attributed to the reverse
+    effect summing to its amount; no other reversal; the refund the rest of what
+    was paid. Each reversal is the effect's whose id its payload names.
+    Everything else is ignored (module docstring).
+    """
+    ruling, effects = _ruling_checks(record, case_ref=case_ref, basis="operator",
+                                     kinds=["end_delivery", "reverse"])
+    ruled = _case_entries(record, case_ref, "ruled")
+    ruled_at = ruled[0].get("sequence", 0) if ruled else 0
+    answered = [entry.get("actor") for entry in _case_entries(record, case_ref, "appended")
+                if entry.get("sequence", 0) < ruled_at]
+    prefix = f"parts.{part}"
+    gross = amount(field(snapshot, f"{prefix}.gross"))
+    held = amount(field(snapshot, f"{prefix}.held"))
+    released = amount(field(snapshot, f"{prefix}.released"))
+    reversed_ = amount(field(snapshot, f"{prefix}.reversed"))
+    remainder = (ABSENT if ABSENT in (gross, held, released, reversed_)
+                 else gross - held - released - reversed_)
+    reversals = _reversals_by_effect(snapshot, authority=authority, part=part)
+    reverse_id = effects.get("reverse", {}).get("id", ABSENT)
+    taken = 0 if reverse_id is ABSENT else sum(reversals.pop(reverse_id, []))
+    case = f"case {case_ref}"
+    require(f"the ruling of {case} on the payer's filing over its own stop", [
+        *_protection_checks(record, snapshot, case_ref=case_ref, filer=payer,
+                            claimed_end=claimed_end, authority=authority, part=part),
+        Check(f"{case}: the answers before the ruling", answered, answers),
+        *ruling,
+        _ruled_end_check(effects, case_ref=case_ref, ruled_end=claimed_end),
+        Check(f"{case}: the reverse effect", field(effects.get("reverse", {}), "effect"),
+              {"kind": "reverse", "part": part, "amount": str(reverse_amount)}),
+        Check(f"{prefix}.stop.cause", field(snapshot, f"{prefix}.stop.cause"), "payer"),
+        Check(f"{prefix}.stop.partialPeriod", field(snapshot, f"{prefix}.stop.partialPeriod"),
+              "charged"),
+        _stopper_check(snapshot, prefix, "stop", account=payer),
+        Check(f"the authority's stop events on part {part}",
+              _authority_events(snapshot, "stop", authority, part), []),
+        Check(f"{prefix}.reserved", amount(field(snapshot, f"{prefix}.reserved")), 0),
+        Check(f"{prefix}.refunded", amount(field(snapshot, f"{prefix}.refunded")), remainder,
+              f"{prefix}.gross less the held, released and reversed amounts"),
+        Check(f"the authority's reversals of part {part} for {case}'s reverse effect", taken,
+              reverse_amount, "the reverse effect's amount"),
+        Check(f"the authority's reversals of part {part} for no effect of {case}'s ruling",
+              reversals, {}),
+    ])
+
+
+#: The envelope kind the market's evidence travels in under the dispute
+#: authority's contract.
+MARKET_EVIDENCE = "arkhai.market-evidence.v1"
+#: An envelope that holds no item to compare.
+_UNOPENED: tuple[bool, Any, Any] = (False, ABSENT, ABSENT)
+
+
+def _opened(envelope: Mapping[str, Any]) -> tuple[bool, Any, Any]:
+    """An evidence envelope opened: whether its bytes hash to the digest it
+    states, the market evidence item they hold, and that item's body read as
+    JSON; ``ABSENT`` for what does not decode."""
+    encoded = str(envelope.get("bytes", ""))
+    try:
+        raw = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+    except (binascii.Error, ValueError):
+        return _UNOPENED
+    matches = hashlib.sha256(raw).hexdigest() == envelope.get("sha256")
+    try:
+        item = json.loads(raw)
+        body = json.loads(base64.b64decode(item["body"]))
+    except (ValueError, KeyError, TypeError, binascii.Error):
+        return matches, ABSENT, ABSENT
+    return matches, item, body
+
+
+def _producer(identity: Mapping[str, Any]) -> str:
+    return f"{identity.get('scheme')}:{identity.get('identifier')}"
+
+
+def assert_contested_evidence(
+    record: list[Mapping[str, Any]], *, case_ref: str, payee: str, buyer: Mapping[str, Any],
+    seller: Mapping[str, Any], observation: Mapping[str, Any], claimed_end: int,
+    delivered_at: int,
+) -> None:
+    """A buyer's case carrying its watchdog's observation, contested by the
+    storefront with its record of the deal's availability: each party's
+    evidence class as the case's record holds it.
+
+    ``observation`` is the evidence item the buyer's watchdog kept, as JSON;
+    ``buyer`` and ``seller`` the Agreement's parties; ``delivered_at`` the
+    instant the deal became available, as the scenario observed it.
+
+    Exact: the case's one filed entry carries one evidence item, in the
+    market's evidence envelope, its bytes hashing to the digest it states,
+    produced by ``buyer``, of class
+    ``buyer_observation`` and kind ``watchdog_probe_failures``; the payee's
+    answers before any ruling carry, among the items they append, the
+    storefront's contest, in the same envelope, its bytes hashing to their
+    digest, produced by
+    ``seller``, of class ``seller_assertion`` and kind ``respondent_contest``,
+    its body naming the case. By relation: the filed item is ``observation``,
+    the buyer's own, as JSON equal to the item it kept; the contest's body
+    states the instant the storefront recorded the deal available,
+    ``delivered_at``, and that instant is no later than ``claimed_end``, the
+    end the buyer claims. The storefront's other appended
+    items, which it keeps of every exchange, and every envelope's own instant
+    are ignored (module docstring).
+    """
+    filed = _case_entries(record, case_ref, "filed")
+    entry: Mapping[str, Any] = filed[0] if filed else {}
+    envelopes = field(entry, "filing.items")
+    envelopes = envelopes if isinstance(envelopes, list) else []
+    opened = [(_opened(envelope), envelope.get("producer", ABSENT)) for envelope in envelopes]
+    ruled = _case_entries(record, case_ref, "ruled")
+    ruled_at = ruled[0].get("sequence", math.inf) if ruled else math.inf
+    contests = [
+        (_opened(envelope), envelope.get("producer", ABSENT), envelope.get("kind", ABSENT))
+        for answer in _case_entries(record, case_ref, "appended")
+        if answer.get("actor") == payee and answer.get("sequence", 0) < ruled_at
+        for envelope in answer.get("items", [])
+        if field(_opened(envelope)[1], "kind") == "respondent_contest"
+    ]
+    kinds = [envelope.get("kind", ABSENT) for envelope in envelopes]
+    (matches, item, _), producer = opened[0] if len(opened) == 1 else (_UNOPENED, ABSENT)
+    (contest_matches, contest, body), contest_producer, contest_kind = (
+        contests[0] if len(contests) == 1 else (_UNOPENED, ABSENT, ABSENT))
+    available = field(body, "available_at")
+    before_claim = (ABSENT if available is ABSENT or available is None
+                    else int(available) <= claimed_end)
+    case = f"case {case_ref}"
+    require(f"the evidence of {case}", [
+        Check(f"{case}: filed entries", len(filed), 1),
+        Check(f"{case}: the filing's evidence items", len(opened), 1),
+        Check(f"{case}: the filed envelopes' kinds", kinds, [MARKET_EVIDENCE]),
+        Check(f"{case}: the filed item's bytes hash to its sha256", matches, True),
+        Check(f"{case}: the filed item's producer", producer, _producer(buyer)),
+        Check(f"{case}: the filed item's classification", field(item, "classification"),
+              "buyer_observation"),
+        Check(f"{case}: the filed item's kind", field(item, "kind"), "watchdog_probe_failures"),
+        Check(f"{case}: the filed item", item, dict(observation),
+              "the observation the buyer's watchdog kept"),
+        Check(f"{case}: the payee's contests before any ruling", len(contests), 1),
+        Check(f"{case}: the contest's envelope kind", contest_kind, MARKET_EVIDENCE),
+        Check(f"{case}: the contest's bytes hash to its sha256", contest_matches, True),
+        Check(f"{case}: the contest's producer", contest_producer, _producer(seller)),
+        Check(f"{case}: the contest's classification", field(contest, "classification"),
+              "seller_assertion"),
+        Check(f"{case}: the case the contest's body names", field(body, "case.case_ref"),
+              case_ref),
+        Check(f"{case}: the contest's available_at", available, delivered_at,
+              "the instant the deal became available"),
+        Check(f"{case}: the contest's available_at no later than the claimed end", before_claim,
+              True, f"the storefront's available record {available!r}, the claimed end "
+              f"{claimed_end}"),
     ])

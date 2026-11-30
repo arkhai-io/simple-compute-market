@@ -28,17 +28,20 @@ the certificate verified against it, stay the target's own.
 No buyer command files a case on a deal still delivering, so where a scenario
 needs one the harness files as the buyer itself (``file_as_buyer``): through the
 mediation kit's dispute adapter over its typed client, as the buyer's lifecycle
-submits a filing, never a hand-built request. A scenario reads what the
-authority recorded the same way, as the buyer through that client
-(``read_record``), each entry verified against the record key the Agreement pins.
+submits a filing, never a hand-built request. A filing may carry evidence the
+buyer kept, each item in the envelope the dispute authority's contract gives
+evidence (``market_evidence``). A scenario reads what the authority recorded the
+same way, as the buyer through that client (``read_record``), each entry
+verified against the record key the Agreement pins.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import ssl
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -56,7 +59,9 @@ from market_deal_lifecycle.adapters import (
 )
 from market_deal_lifecycle.terms import decode_terms
 from market_deal_lifecycle_buyer import FileEvidenceStore
-from market_deal_lifecycle_contracts.models import LifecycleCommand, LifecycleOutcome, Rejected
+from market_deal_lifecycle_contracts.models import (
+    EvidenceItem, LifecycleCommand, LifecycleOutcome, Rejected,
+)
 from market_identity import canonical_json
 from pydantic import SecretStr
 
@@ -299,19 +304,38 @@ def read_record(
     return asyncio.run(read())
 
 
+def market_evidence(item: EvidenceItem, producer: Mapping[str, Any]) -> dict[str, Any]:
+    """``item`` as a filing or an append carries it under the dispute
+    authority's contract: its exact canonical bytes, unpadded base64url, their
+    hash, its instant, and ``producer``, the party that kept it, as
+    ``scheme:identifier``. The mediation kit's append packages the seller's
+    evidence the same way (``MediationAdapter.build_append``), and its filing
+    checks each item's hash against its bytes before anything is sent."""
+    body = canonical_json(item)
+    return {
+        "kind": "arkhai.market-evidence.v1",
+        "producer": f"{producer['scheme']}:{producer['identifier']}",
+        "at": item.recorded_at,
+        "sha256": hashlib.sha256(body).hexdigest(),
+        "bytes": base64.urlsafe_b64encode(body).decode().rstrip("="),
+    }
+
+
 def file_as_buyer(
     target: MediationTarget, *, negotiation_id: str, transaction: str,
     agreement: Mapping[str, Any], store: Path, ended_at: int | None = None,
+    items: Sequence[Mapping[str, Any]] = (),
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> LifecycleOutcome:
     """File a delivery-end claim as the buyer on the accepted deal; the dispute
     adapter's lifecycle outcome.
 
     The claim is the one the buyer's ``market end`` sends: delivery ended now,
-    delivered, caused by the payer. The client is bound to the target's
-    identity, so an Agreement pinning another authority fails here before
-    anything is sent, and authenticates with the buyer's token, trusting the
-    target's CA bundle alone. The adapter takes its single-writer check and
+    delivered, caused by the payer. It carries ``items``, evidence the buyer
+    kept, each in its contract envelope (``market_evidence``). The client is
+    bound to the target's identity, so an Agreement pinning another authority
+    fails here before anything is sent, and authenticates with the buyer's
+    token, trusting the target's CA bundle alone. The adapter takes its single-writer check and
     idempotency keys from a buyer evidence store over ``store``, a directory of
     the caller's own, as the buyer's lifecycle supplies one. An accepted outcome's
     filing answer carries the case reference and each part's hold. ``transport``
@@ -331,7 +355,7 @@ def file_as_buyer(
                                    transport=target_transport(target, transport),
                                    ca_bundle=target.ca_bundle_path) as client:
             adapter = MediationAdapter(binding, dict(agreement), client)
-            request = adapter.build_request(intent)
+            request = adapter.delivery_end_request(intent, items=[dict(item) for item in items])
             if isinstance(request, Rejected):
                 return request
             command = LifecycleCommand(
