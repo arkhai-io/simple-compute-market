@@ -681,6 +681,48 @@ Rejected:
   already owns.
 - Leaving the docstring as it is, which would keep stating something false.
 
+### D31 — Contact exchange's buyer half leaves the core layer and the storefront half
+
+Settled by the owner in the triage of round 2 (`50-implementation.triage.md`, finding
+`52 O1`; `50 F3` follows it). The buyer's introduction client is
+`core_buyer.introductions.IntroductionTransport`, in the core layer, whose scope is empty,
+although introductions are the `contact-exchange.v1` mechanism's: it repeats the routes and
+operation names `kit/contact-exchange` owns, which core may not import, so the route contract
+has two owners and `make check-architecture`, reading imports, cannot see it. This change had
+extended it, putting the buyer's `end` on that transport (3.8). And since contact exchange
+now depends on custody (3.1), every buyer that mounts its command group installs custody,
+`arkhai-keyset-aead`, SQLAlchemy and Tink, which D29 counted against itself.
+
+Contact exchange splits its buyer half from its storefront half, on `kit/deal-lifecycle`'s
+pattern of contracts, client and buyer packages beside the kit: the routes, operations and
+wire models in a contracts package; the buyer's and the seller's typed clients in a client
+package, as methods over the storefront client's `authenticated_request`, as the kit's seller
+client already is and as `kit-owned-storefront-shell` recommends for a mechanism's routes
+("introductions beside `kit/contact-exchange`"); and the buyer command group in a package
+that does not depend on custody. `core_buyer.introductions` is deleted; the buyers and the
+storefronts' tests use the client package, and the exact-retry tests pass their request id
+through it (`50 F3`). Buyers then install neither custody nor Tink.
+
+The move takes the introductions row of `buyers-use-the-storefront-client`, which keeps its
+other callers and shrinks to them, and settles the introductions bullet of
+`kit-owned-storefront-shell`'s client-placement question.
+
+Open for the design session: the packages' names and kinds, which module of the kit goes
+where, the buyer's error mapping and publisher-trust resolution over the storefront client
+for this route family (two of `buyers-use-the-storefront-client`'s listed gaps), the release
+manifest, `ARCHITECTURE.toml` and `published-packages.md` entries, the version bumps, and the
+proposal's and deltas' scope.
+
+Rejected:
+
+- Leaving the move to `buyers-use-the-storefront-client`, which kept extending the core
+  transport here; the owner chose to remove the dependency while the change is in it.
+- Kit client methods over the storefront client without the split, which removes the core
+  dependency but leaves custody and Tink in every buyer.
+- Moving `IntroductionTransport` into the kit as it is, the kit depending on `core_buyer`:
+  it moves the hand-built signing path rather than removing it and pulls the buyer runtime
+  into every storefront.
+
 ## Open Questions
 
 What `add-buyer-compute-rfqs` implements for the registry is decided here (D11, D16, D17,
@@ -726,3 +768,4 @@ databases. The contact-exchange lane scenarios keep passing, with early end adde
 | D28 | `docs/guidance/repository/`, a new file, `exact-retry-records.md`, stating what a route records for exact retry, its tags from that layer's tag table |
 | D29 | the `keyset-aead` capability's specification and architecture companion, created at closeout; `tools/README.md`, "Standalone infrastructure components"; `docs/guidance/repository/package-layers.md`; `docs/guidance/repository/published-packages.md`; `docs/operator-handbook.md` |
 | D30 | `openspec/changes/README.md`, `harden-shared-relays`' row; `kit/config/src/market_config/secret_at_rest.py`'s docstring |
+| D31 | `docs/development/ARCHITECTURE.md`, "Kit areas"; `docs/guidance/repository/published-packages.md`; `openspec/specs/contact-exchange-settlement/spec.md` — confirmed when its details are designed |

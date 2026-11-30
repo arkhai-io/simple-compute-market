@@ -418,7 +418,15 @@ class IntroductionRouteService:
             # whose earlier completion failed converges after deletion.
             await self._complete(agreement)
             raise self._deleted(existing.payloads_deleted_at)
-        seller_contact = self._seller_contact_for(agreement)
+        # A start repeating a reveal answers the durable reveal: the seller's
+        # contact is the one revealed, whatever the configuration says now, and
+        # the persist still compares the buyer's contact and the agreed context.
+        # Only a first reveal resolves the configured contact.
+        seller_contact = (
+            existing.seller_contact
+            if existing is not None
+            else self._seller_contact_for(agreement)
+        )
         try:
             record = await self._callbacks.persist(
                 agreement,

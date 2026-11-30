@@ -589,6 +589,38 @@ async def test_repeated_starts_after_a_completed_reveal_contact_no_seller_sink()
     assert delivered == [_OBLIGATION_REF]
 
 
+@pytest.mark.parametrize(
+    "configured_now",
+    [{"email": "rotated@example.com"}, None],
+    ids=["contact-changed", "contact-removed"],
+)
+async def test_a_repeated_start_answers_the_durable_reveal_after_the_contact_changes(
+    configured_now: Mapping[str, str] | None,
+) -> None:
+    """Once revealed, a repeated start answers the stored reveal, not the
+    origin's contact as configured now, and still refuses a changed buyer
+    contact."""
+    harness = Harness()
+    delivered: list[str] = []
+    first = await harness.service(deliver=_recording(delivered)).start(
+        {"principal": BUYER}, _start()
+    )
+    service = harness.service(deliver=_recording(delivered), seller_contact=configured_now)
+
+    assert await service.start({"principal": BUYER}, _start()) == first
+
+    assert harness.resolved == []
+    assert delivered == [_OBLIGATION_REF]
+    changed = IntroductionStart(
+        negotiation_id="neg-1",
+        obligation_ref=_OBLIGATION_REF,
+        contact_payload={"email": "other@example.com"},
+    )
+    with pytest.raises(IntroductionRouteError) as caught:
+        await service.start({"principal": BUYER}, changed)
+    assert caught.value.status_code == 409
+
+
 async def test_a_failed_claim_answers_503_and_the_next_start_claims_and_dispatches() -> None:
     harness = Harness()
     delivered: list[str] = []

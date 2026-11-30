@@ -210,6 +210,41 @@ async def test_an_exact_retry_of_an_interrupted_start_completes_the_reveal_once(
     assert status.status == "complete"
 
 
+async def test_a_completed_start_repeated_after_the_seller_contact_changes_answers_its_reveal(
+    tmp_path,
+) -> None:
+    """A storefront restarted with its contact changed answers an exact retry
+    and a new start of a completed reveal with the contact revealed, not the
+    one configured now, and dispatches nothing again."""
+    path = str(tmp_path / "storefront.db")
+    dispatches: list[str] = []
+
+    def deliver(projection: dict[str, Any], agreement: Any) -> None:
+        dispatches.append(projection["obligation_ref"])
+
+    runtime = _runtime(path, deliver=deliver)
+    option = await _insert_contact_listing(runtime)
+    with serving(_app(runtime)) as base_url:
+        negotiation_id, obligation_ref = await _accept_typed(base_url, option)
+        started = _start_exactly(base_url, negotiation_id, obligation_ref, "start-1")
+
+    restarted = _runtime(
+        path, contact={"contact_payload": {"telegram": "@rotated"}}, deliver=deliver
+    )
+    with serving(_app(restarted)) as base_url:
+        retried = _start_exactly(base_url, negotiation_id, obligation_ref, "start-1")
+        repeated = _introductions(base_url).start(
+            negotiation_id=negotiation_id,
+            obligation_ref=obligation_ref,
+            contact_payload=dict(_BUYER_CONTACT),
+        )
+
+    assert started["counterparty_contact"] == _SELLER_CONTACT
+    assert retried == started
+    assert repeated["counterparty_contact"] == _SELLER_CONTACT
+    assert dispatches == [obligation_ref]
+
+
 async def test_a_recorded_reveal_holds_no_contact(tmp_path) -> None:
     """The start's, the buyer's read's and the seller's read's recorded
     outcomes keep the reveal's other members and no contact of either party."""

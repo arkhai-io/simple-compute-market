@@ -164,3 +164,7 @@ This change builds one custody layer with both sets, and composes it into the st
   rotating with Tinkey.
 - D30: the superseded Fernet helper to `harden-shared-relays`' row in
   `openspec/changes/README.md` and `secret_at_rest`'s docstring.
+- D31: contact exchange's buyer half in packages of its own to
+  `docs/development/ARCHITECTURE.md`, "Kit areas", `docs/guidance/repository/published-packages.md`
+  and `contact-exchange-settlement`; the design session that settles its details
+  confirms the destinations.

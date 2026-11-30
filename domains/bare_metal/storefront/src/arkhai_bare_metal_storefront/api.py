@@ -1230,8 +1230,10 @@ async def system_status(request: Request) -> BareMetalHealthResponse:
     Any configured site's authority reads it under the ``service`` role to
     check that it can reach and authenticate to this storefront, verified
     against that site's service-peer principals, the trust its capacity-released
-    callback is authenticated against. Pool overrides and obligations waiting
-    for an operator are reported to the administrator alone.
+    callback is authenticated against. Pool overrides, obligations waiting for
+    an operator, and introduction custody's live status (the retention window
+    with the oldest unredacted introduction's age past it, and what each key
+    holds) are reported to the administrator alone.
     """
     runtime = _runtime(request)
     as_site = request.headers.get("x-market-role") == "service"
@@ -1269,6 +1271,7 @@ async def system_status(request: Request) -> BareMetalHealthResponse:
         status["settlement_manual_required"] = (
             await runtime.settlement_runtime.manual_required_count()
         )
+        status["introduction_custody"] = await runtime.contact_exchange.custody_status()
     return BareMetalHealthResponse.model_validate(status)
 
 

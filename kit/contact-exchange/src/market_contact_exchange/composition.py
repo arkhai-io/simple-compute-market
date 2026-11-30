@@ -21,6 +21,7 @@ from market_identity import Identity
 from market_introduction_custody import IntroductionRekey, IntroductionRetentionSweep
 from market_settlement_runtime import SettlementObligationRecord, derive_obligation_ref
 
+from .custody_loops import custody_status
 from .custody_store import CustodyIntroductionStore
 from .introduction_routes import (
     AuthorizeIntroduction,
@@ -273,6 +274,20 @@ class ContactExchangeComposition:
         if self._config() is None or custody is None:
             return None
         return IntroductionRekey(custody.engine, custody.custody)
+
+    async def custody_status(self) -> dict[str, Any] | None:
+        """Custody's live status, for the storefront's administrator status.
+
+        The sweep's window and the oldest unredacted introduction's age past
+        it, and the primary key with what each key holds, read now; ``None``
+        exactly when :meth:`retention_sweep` is.
+        """
+
+        sweep = self.retention_sweep()
+        rekey = self.rekey()
+        if sweep is None or rekey is None:
+            return None
+        return await custody_status(sweep, rekey)
 
     async def delete_introduction(self, obligation_ref: str) -> dict[str, Any] | None:
         """Delete one introduction's payloads now, whatever the window says.

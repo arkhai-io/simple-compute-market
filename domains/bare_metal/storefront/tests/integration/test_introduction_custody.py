@@ -386,8 +386,10 @@ async def test_a_storefront_configuring_no_contact_exchange_starts_without_a_key
         ) as admin:
             health = await admin.get_health()
             loops = (await admin.admin_pause_lifecycle_loops())["loops"]
+            status = await admin.get_system_status()
 
     assert custody is None
+    assert status.extra["introduction_custody"] is None
     assert "introduction_retention" not in health.disclosures
     assert "alkahest_chain_probe" in loops
     assert "introduction_retention" not in loops
@@ -456,6 +458,7 @@ async def test_a_held_retention_sweep_previews_then_steps_through_the_lifecycle_
             # Past the window only once the storefront is serving, so the
             # startup sweep had nothing to delete and the step is what deletes it.
             _backdate_reveal(tmp_path / "storefront.db", obligation_ref, days=31)
+            overdue = await admin.get_system_status()
             preview = await admin.admin_dry_run_lifecycle_cycle("introduction-retention")
             before = _introductions(base_url).read(obligation_ref=obligation_ref)
             stepped = await admin.admin_run_lifecycle_cycle("introduction-retention")
@@ -477,6 +480,10 @@ async def test_a_held_retention_sweep_previews_then_steps_through_the_lifecycle_
     assert again["eligible"] == []
     outcome = status.lifecycle["introduction_retention"]["last_outcome"]
     assert (outcome["trigger"], outcome["completed"]) == ("step", True), outcome
+    # Spec scenario "An operator reads overdue contacts": system status reads
+    # the overdue age live, before any cycle has run, and none once deleted.
+    assert overdue.extra["introduction_custody"]["retention"]["oldest_overdue_seconds"] > 0
+    assert status.extra["introduction_custody"]["retention"]["oldest_overdue_seconds"] is None
 
 
 async def test_a_rotation_is_stepped_until_the_old_key_holds_nothing(monkeypatch, tmp_path):
@@ -491,9 +498,11 @@ async def test_a_rotation_is_stepped_until_the_old_key_holds_nothing(monkeypatch
     with serving(_app(monkeypatch, tmp_path, keyset=rotation.after)) as base_url:
         async with _admin(base_url) as admin:
             held = await admin.admin_pause_lifecycle_loops()
+            rotated = await admin.get_system_status()
             preview = await admin.admin_dry_run_lifecycle_cycle("introduction-rekey")
             stepped = await admin.admin_run_lifecycle_cycle("introduction-rekey")
             settled = await admin.admin_dry_run_lifecycle_cycle("introduction-rekey")
+            reencrypted = await admin.get_system_status()
             read = _introductions(base_url).read(obligation_ref=obligation_ref)
 
     assert held["loops"]["introduction_rekey"] == "paused"
@@ -508,3 +517,8 @@ async def test_a_rotation_is_stepped_until_the_old_key_holds_nothing(monkeypatch
     assert _holdings(stepped)[rotation.new_key] == 2
     assert settled["introductions"] == []
     assert read["counterparty_contact"] == CONTACT_SECTION["contact_payload"]
+    # System status reports each key's holdings live, before and after the step.
+    for status, holdings in ((rotated, {rotation.old_key: 2}), (reencrypted, {rotation.new_key: 2})):
+        custody = status.extra["introduction_custody"]["rekey"]
+        assert custody["primary_key_id"] == rotation.new_key
+        assert _holdings(custody) == holdings

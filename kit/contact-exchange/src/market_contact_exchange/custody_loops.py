@@ -8,9 +8,10 @@ storefront's lifecycle route returns for it, beside the worker's status: the
 retention sweep's beside its window and how far past it the oldest unredacted
 introduction is, and the re-encryption worker's beside the primary key and what
 each key still holds, so an operator previewing or stepping either reads its
-status, and after a rotation reads the old key's count fall to zero. A step
-given no worker answers that the loop is disabled, as a storefront answers
-while contact exchange is not composed.
+status, and after a rotation reads the old key's count fall to zero. The same
+two statuses, read live rather than from a cycle, are what a storefront's
+administrator status carries. A step given no worker answers that the loop is
+disabled, as a storefront answers while contact exchange is not composed.
 See openspec/specs/contact-exchange-settlement/spec.md, "A storefront holds its
 introductions in introduction custody".
 """
@@ -124,10 +125,26 @@ async def rekey_preview(rekey: IntroductionRekey | None) -> dict[str, Any]:
     }
 
 
+async def custody_status(
+    sweep: IntroductionRetentionSweep, rekey: IntroductionRekey
+) -> dict[str, Any]:
+    """Custody's live status for a storefront's administrator status: the
+    sweep's window and how far past it the oldest unredacted introduction is,
+    and the primary key with what each key holds, read when asked rather than
+    left by the last cycle, so an operator watching a rotation sees the old
+    key's count fall to zero before removing it."""
+
+    return {
+        "retention": await _overdue(sweep),
+        "rekey": await _key_holdings(rekey),
+    }
+
+
 __all__ = [
     "INTRODUCTION_REKEY_INTERVAL_SECONDS",
     "INTRODUCTION_REKEY_LOOP",
     "INTRODUCTION_REKEY_ROUTE",
+    "custody_status",
     "rekey_cycle",
     "rekey_preview",
     "retention_cycle",

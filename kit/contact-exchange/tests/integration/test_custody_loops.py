@@ -195,3 +195,42 @@ async def test_a_loop_with_no_worker_answers_disabled(database: Path) -> None:
     assert await retention_preview(None) == {"loop": "introduction_retention", "enabled": False}
     assert await rekey_cycle(composition.rekey()) == {"loop": "introduction_rekey", "enabled": False}
     assert await rekey_preview(None) == {"loop": "introduction_rekey", "enabled": False}
+
+
+async def test_custody_status_reads_the_overdue_age_and_each_key_s_holdings_live(
+    database: Path, clock: InjectedTime
+) -> None:
+    """The status a storefront's administrator status carries is read when
+    asked: it moves as an introduction falls overdue and as a rekey step moves
+    a key's holdings, with no cycle run in between for the first."""
+    rotation = Rotation()
+    before = open_custody_store(database, rotation.before)
+    await before.reveal(_record("aa" * 32))
+    before.dispose()
+    after = open_custody_store(database, rotation.after)
+    composition = _composition(after, database, retention_seconds=_DAY)
+
+    assert await composition.custody_status() == {
+        "retention": {"window_seconds": _DAY, "oldest_overdue_seconds": None},
+        "rekey": {
+            "primary_key_id": rotation.new_key,
+            "keys": [{"key_id": rotation.old_key, "introduction_contacts": 2, "held_contacts": 0}],
+        },
+    }
+    clock.set(clock.now() + _DAY + 60)
+    await rekey_cycle(composition.rekey())
+
+    assert await composition.custody_status() == {
+        "retention": {"window_seconds": _DAY, "oldest_overdue_seconds": 60},
+        "rekey": {
+            "primary_key_id": rotation.new_key,
+            "keys": [{"key_id": rotation.new_key, "introduction_contacts": 2, "held_contacts": 0}],
+        },
+    }
+    after.dispose()
+
+
+async def test_custody_status_is_none_while_contact_exchange_is_not_composed(
+    database: Path,
+) -> None:
+    assert await _composition(None, database).custody_status() is None

@@ -195,6 +195,64 @@ async def test_a_recorded_reveal_holds_no_contact(world) -> None:
             assert value not in every_body
 
 
+async def test_a_completed_start_repeated_after_the_seller_contact_changes_answers_its_reveal(
+    tmp_path,
+) -> None:
+    """A storefront restarted with the site's contact changed answers an exact
+    retry and a new start of a completed reveal with the contact revealed, not
+    the one configured now."""
+    async with publication_app(
+        tmp_path,
+        mechanism_fulfillment=CONTACT_PUBLISHABLE,
+        contacts={SITE: SITE_CONTACTS[SITE]},
+    ) as first_app:
+        first_app.pools.append(pool("broker-a", backing="unbacked"))
+        await offer_introduction(first_app, SITE, "broker-a")
+        with serving(first_app.app) as base_url:
+            listing = (await publish(first_app))["broker-a"]
+            negotiation_id, obligation_ref = await accept_introduction(first_app, listing)
+            start = {
+                "negotiation_id": negotiation_id,
+                "obligation_ref": obligation_ref,
+                "contact_payload": dict(BUYER_CONTACT),
+            }
+            started = _buyer_request(
+                base_url,
+                method="POST",
+                path="/api/v1/introductions",
+                body=start,
+                operation="introduction_start",
+                resource=obligation_ref,
+                request_id="start-1",
+            )
+
+    rotated = {"email": "rotated@example.com"}
+    async with publication_app(
+        tmp_path,
+        mechanism_fulfillment=CONTACT_PUBLISHABLE,
+        contacts={SITE: rotated},
+    ) as restarted:
+        with serving(restarted.app) as base_url:
+            retried = _buyer_request(
+                base_url,
+                method="POST",
+                path="/api/v1/introductions",
+                body=start,
+                operation="introduction_start",
+                resource=obligation_ref,
+                request_id="start-1",
+            )
+            repeated = introduction_transport(base_url).start(
+                negotiation_id=negotiation_id,
+                obligation_ref=obligation_ref,
+                contact_payload=dict(BUYER_CONTACT),
+            )
+
+    assert started["counterparty_contact"] == SITE_CONTACTS[SITE]
+    assert retried == started
+    assert repeated["counterparty_contact"] == SITE_CONTACTS[SITE]
+
+
 async def test_the_buyers_end_redacts_for_both_parties_and_repeats_converge(world) -> None:
     with serving(world.app) as base_url:
         negotiation_id, obligation_ref = await _revealed(world, base_url)
