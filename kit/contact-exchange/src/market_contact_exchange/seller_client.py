@@ -5,50 +5,30 @@ and may end one the same way the buyer does, signed with the marketplace
 identity the Agreement names. Starting a reveal carries the buyer's contact and
 is the buyer's alone, so re-reading and ending are the seller's methods. As
 with the operator client, these methods wrap the core client's market-neutral
-``authenticated_request``; the path and operation come from this module, which
-the storefront routes bind as well.
+``authenticated_request``; the path, operation and wire models come from
+:mod:`market_contact_exchange.routes`, which the storefront routes bind as well.
+The obligation reference and an end's body are validated by the route's own
+models before anything is signed, and a read of an introduction whose contacts
+the storefront deleted raises :class:`IntroductionPayloadsDeleted`.
 """
 
 from __future__ import annotations
 
-from typing import Any, Literal, Protocol
+from typing import Any, Protocol
 
-from pydantic import BaseModel, ConfigDict
+from storefront_client import StorefrontClientError
 
-#: The route a storefront composing contact exchange serves for re-reading a reveal.
-INTRODUCTION_ROUTE = "/api/v1/introductions/{obligation_ref}"
-#: The semantic operation the route authenticates; the resource is the obligation ref.
-INTRODUCTION_READ_OPERATION = "introduction_read"
-#: The signed operation a buyer starts an introduction under.
-INTRODUCTION_START_OPERATION = "introduction_start"
-#: The route, under ``POST``, a storefront composing contact exchange serves for
-#: ending an introduction; its body names the deal's negotiation.
-INTRODUCTION_END_ROUTE = "/api/v1/introductions/{obligation_ref}/end"
-#: The signed operation a party ends an introduction's contact access by; the
-#: resource is the obligation ref.
-INTRODUCTION_END_OPERATION = "introduction_end"
-
-
-class IntroductionReveal(BaseModel):
-    """One party's view of a revealed introduction: the counterparty's contact."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    obligation_ref: str
-    mechanism: str
-    revealed: bool
-    introduction: dict[str, Any]
-    counterparty_contact: dict[str, Any]
-    retention: dict[str, Any] | None = None
-
-
-class IntroductionDeletedOutcome(BaseModel):
-    """The deleted outcome: an introduction's contacts are gone, and since when."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    code: Literal["introduction_payloads_deleted"]
-    payloads_deleted_at: str
+from .buyer_client import deleted_outcome
+from .routes import (
+    INTRODUCTION_END_OPERATION,
+    INTRODUCTION_END_ROUTE,
+    INTRODUCTION_READ_OPERATION,
+    INTRODUCTION_ROUTE,
+    IntroductionDeletedOutcome,
+    IntroductionEnd,
+    IntroductionReveal,
+    validate_obligation_ref,
+)
 
 
 class _Transport(Protocol):
@@ -56,6 +36,7 @@ class _Transport(Protocol):
 
 
 def _read(obligation_ref: str) -> tuple[tuple[str, str], dict[str, Any]]:
+    obligation_ref = validate_obligation_ref(obligation_ref)
     return (
         "GET",
         INTRODUCTION_ROUTE.format(obligation_ref=obligation_ref),
@@ -67,6 +48,8 @@ def _read(obligation_ref: str) -> tuple[tuple[str, str], dict[str, Any]]:
 
 
 def _end(obligation_ref: str, negotiation_id: str) -> tuple[tuple[str, str], dict[str, Any]]:
+    obligation_ref = validate_obligation_ref(obligation_ref)
+    end = IntroductionEnd(negotiation_id=negotiation_id)
     return (
         "POST",
         INTRODUCTION_END_ROUTE.format(obligation_ref=obligation_ref),
@@ -74,7 +57,7 @@ def _end(obligation_ref: str, negotiation_id: str) -> tuple[tuple[str, str], dic
         "role": "seller",
         "operation": INTRODUCTION_END_OPERATION,
         "resource": obligation_ref,
-        "body": {"negotiation_id": negotiation_id},
+        "body": end.model_dump(mode="json"),
     }
 
 
@@ -90,13 +73,20 @@ class IntroductionSellerClient:
         """Re-read one revealed introduction as its seller.
 
         Served whether or not the storefront still offers contact exchange for
-        new work. Refused with 409 before the buyer starts the reveal, and with
-        410 once the introduction's contact payloads are deleted.
+        new work. Refused with 409 before the buyer starts the reveal; raises
+        :class:`IntroductionPayloadsDeleted` once the introduction's contact
+        payloads are deleted.
         """
         args, kwargs = _read(obligation_ref)
-        return IntroductionReveal.model_validate(
-            await self._client.authenticated_request(*args, **kwargs, request_id=request_id)
-        )
+        try:
+            answer = await self._client.authenticated_request(
+                *args, **kwargs, request_id=request_id
+            )
+        except StorefrontClientError as error:
+            if (deleted := deleted_outcome(error, obligation_ref)) is not None:
+                raise deleted from error
+            raise
+        return IntroductionReveal.model_validate(answer)
 
     async def end_introduction(
         self, obligation_ref: str, *, negotiation_id: str, request_id: str | None = None
@@ -125,9 +115,13 @@ class SyncIntroductionSellerClient:
         """Re-read one revealed introduction as its seller; see
         ``IntroductionSellerClient.read_introduction``."""
         args, kwargs = _read(obligation_ref)
-        return IntroductionReveal.model_validate(
-            self._client.authenticated_request(*args, **kwargs, request_id=request_id)
-        )
+        try:
+            answer = self._client.authenticated_request(*args, **kwargs, request_id=request_id)
+        except StorefrontClientError as error:
+            if (deleted := deleted_outcome(error, obligation_ref)) is not None:
+                raise deleted from error
+            raise
+        return IntroductionReveal.model_validate(answer)
 
     def end_introduction(
         self, obligation_ref: str, *, negotiation_id: str, request_id: str | None = None
@@ -141,13 +135,6 @@ class SyncIntroductionSellerClient:
 
 
 __all__ = [
-    "INTRODUCTION_END_OPERATION",
-    "INTRODUCTION_END_ROUTE",
-    "INTRODUCTION_READ_OPERATION",
-    "INTRODUCTION_START_OPERATION",
-    "INTRODUCTION_ROUTE",
-    "IntroductionDeletedOutcome",
-    "IntroductionReveal",
     "IntroductionSellerClient",
     "SyncIntroductionSellerClient",
 ]

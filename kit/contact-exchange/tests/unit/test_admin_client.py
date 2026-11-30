@@ -89,3 +89,21 @@ def test_an_unexpected_answer_is_refused() -> None:
         SyncIntroductionAdminClient(
             _Recording({**_ANSWER, "contact": "x"})
         ).delete_introduction_payloads(_REF)
+
+
+#: 63 characters, uppercase, non-hexadecimal, and a path segment.
+_MALFORMED = ["ab" * 31 + "a", "AB" * 32, "zz" * 32, "../" + "ab" * 30 + "a"]
+
+
+@pytest.mark.parametrize("reference", _MALFORMED)
+def test_a_malformed_obligation_reference_is_refused_before_sending(reference: str) -> None:
+    sync_recording, async_recording = _Recording(), _AsyncRecording()
+
+    with pytest.raises(ValidationError):
+        SyncIntroductionAdminClient(sync_recording).delete_introduction_payloads(reference)
+    with pytest.raises(ValidationError):
+        asyncio.run(
+            IntroductionAdminClient(async_recording).delete_introduction_payloads(reference)
+        )
+
+    assert sync_recording.calls == async_recording.calls == []

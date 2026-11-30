@@ -27,47 +27,16 @@ from market_introduction_custody_contracts import (
     INTRODUCTION_PAYLOADS_DELETED,
     validate_contact_payload,
 )
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, Field
 
-from .seller_client import (
+from .routes import (
     INTRODUCTION_END_OPERATION,
     INTRODUCTION_READ_OPERATION,
     INTRODUCTION_START_OPERATION,
+    IntroductionEnd,
+    IntroductionStart,
 )
 from .settlement_config import MECHANISM
-
-
-class IntroductionStart(BaseModel):
-    """The complete caller-controlled input admitted by the start route.
-
-    The buyer's contact payload accompanies start, so "available to both
-    parties" is a well-defined terminal condition.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    negotiation_id: str = Field(min_length=1)
-    obligation_ref: str = Field(pattern=r"^[0-9a-f]{64}$")
-    contact_payload: dict[str, str] = Field(min_length=1)
-
-    @field_validator("contact_payload")
-    @classmethod
-    def bound_contact_payload(cls, value: dict[str, str]) -> dict[str, str]:
-        return validate_contact_payload(value)
-
-
-class IntroductionEnd(BaseModel):
-    """The complete caller-controlled input admitted by the end route, beside its path.
-
-    The deal is named by its negotiation, as a start names it, because an
-    introduction never started has no settlement obligation to find it by: the
-    end must still find the deal to authorize its parties and refuse the end as
-    not revealed.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    negotiation_id: str = Field(min_length=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -564,21 +533,18 @@ class IntroductionRouteService:
 __all__ = [
     "INTRODUCTION_COMPLETION_UNAVAILABLE",
     "INTRODUCTION_NOT_REVEALED",
-    "INTRODUCTION_PAYLOADS_DELETED",
     "SELLER_CONTACT_UNAVAILABLE",
     "AuthorizedIntroductionRequest",
     "ClaimSellerDispatch",
     "DeliverIntroduction",
     "IntroductionAgreement",
     "IntroductionDisclosure",
-    "IntroductionEnd",
     "IntroductionNotRevealedError",
     "IntroductionPayloadsDeletedError",
     "IntroductionRecord",
     "IntroductionRouteCallbacks",
     "IntroductionRouteError",
     "IntroductionRouteService",
-    "IntroductionStart",
     "LoadIntroduction",
     "RedactIntroduction",
     "ResolveSellerContact",

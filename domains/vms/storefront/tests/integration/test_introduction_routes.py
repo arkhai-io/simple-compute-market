@@ -20,6 +20,7 @@ import pytest
 from core_buyer import signed_storefront_json
 from core_buyer.introductions import IntroductionPayloadsDeleted
 from core_buyer.negotiation_client import AuthenticatedHTTPError
+import market_contact_exchange
 from market_contact_exchange import (
     INTRODUCTION_NOT_REVEALED,
     INTRODUCTION_PAYLOADS_DELETED,
@@ -261,7 +262,7 @@ async def test_the_buyers_end_redacts_for_both_parties_and_repeats_converge(worl
         with pytest.raises(IntroductionPayloadsDeleted) as buyer_read:
             buyer.read(obligation_ref=obligation_ref)
         seller = IntroductionSellerClient(world.seller)
-        with pytest.raises(StorefrontClientError) as seller_read:
+        with pytest.raises(market_contact_exchange.IntroductionPayloadsDeleted) as seller_read:
             await seller.read_introduction(obligation_ref)
         again = buyer.end(negotiation_id=negotiation_id, obligation_ref=obligation_ref)
         by_seller = await seller.end_introduction(
@@ -272,7 +273,8 @@ async def test_the_buyers_end_redacts_for_both_parties_and_repeats_converge(worl
     assert again == ended
     assert by_seller.model_dump() == ended
     assert buyer_read.value.payloads_deleted_at == ended["payloads_deleted_at"]
-    assert seller_read.value.status_code == 410
+    assert seller_read.value.payloads_deleted_at == ended["payloads_deleted_at"]
+    assert seller_read.value.__cause__.status_code == 410
     record = await world.contact_exchange.custody.read(obligation_ref, agreement_ref="")
     assert record.payloads_deleted_at == ended["payloads_deleted_at"]
     assert (record.buyer_contact, record.seller_contact) == ({}, {})

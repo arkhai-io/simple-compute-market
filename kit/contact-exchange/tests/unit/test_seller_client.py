@@ -7,6 +7,7 @@ import inspect
 
 import pytest
 from pydantic import ValidationError
+from storefront_client import StorefrontClientError
 
 from market_contact_exchange import (
     INTRODUCTION_END_OPERATION,
@@ -15,6 +16,7 @@ from market_contact_exchange import (
     INTRODUCTION_ROUTE,
     IntroductionDeletedOutcome,
     IntroductionEnd,
+    IntroductionPayloadsDeleted,
     IntroductionReveal,
     IntroductionSellerClient,
     SyncIntroductionSellerClient,
@@ -41,16 +43,21 @@ def _record() -> IntroductionRecord:
 class _Recording:
     """Stands where a core storefront client's ``authenticated_request`` does."""
 
-    def __init__(self, answer: dict | None = None) -> None:
+    def __init__(
+        self, answer: dict | None = None, refusal: StorefrontClientError | None = None
+    ) -> None:
         self.calls: list[tuple] = []
         self._answer = (
             introduction_projection(_record(), for_role="seller")
             if answer is None
             else answer
         )
+        self._refusal = refusal
 
     def authenticated_request(self, method, path, **kwargs):
         self.calls.append((method, path, kwargs))
+        if self._refusal is not None:
+            raise self._refusal
         return self._answer
 
 
@@ -154,3 +161,63 @@ def test_an_unexpected_answer_is_refused() -> None:
         SyncIntroductionSellerClient(
             _Recording({**projection, "buyer_contact": {}})
         ).read_introduction(_REF)
+
+
+#: 63 characters, uppercase, non-hexadecimal, and a path segment.
+_MALFORMED = ["ab" * 31 + "a", "AB" * 32, "zz" * 32, "../" + "ab" * 30 + "a"]
+
+
+@pytest.mark.parametrize("reference", _MALFORMED)
+@pytest.mark.parametrize(
+    ("method", "arguments"),
+    [("read_introduction", {}), ("end_introduction", {"negotiation_id": "neg-1"})],
+)
+def test_a_malformed_obligation_reference_is_refused_before_sending(
+    method: str, arguments: dict, reference: str
+) -> None:
+    sync_recording, async_recording = _Recording(_DELETED), _AsyncRecording(_DELETED)
+
+    with pytest.raises(ValidationError):
+        getattr(SyncIntroductionSellerClient(sync_recording), method)(reference, **arguments)
+    with pytest.raises(ValidationError):
+        asyncio.run(
+            getattr(IntroductionSellerClient(async_recording), method)(reference, **arguments)
+        )
+
+    assert sync_recording.calls == async_recording.calls == []
+
+
+def test_an_end_without_a_negotiation_is_refused_before_sending() -> None:
+    recording = _Recording(_DELETED)
+
+    with pytest.raises(ValidationError):
+        SyncIntroductionSellerClient(recording).end_introduction(_REF, negotiation_id="")
+
+    assert recording.calls == []
+
+
+def test_a_read_of_a_deleted_introduction_raises_the_deleted_outcome() -> None:
+    refusal = StorefrontClientError("storefront answered 410", 410, body={"detail": _DELETED})
+
+    with pytest.raises(IntroductionPayloadsDeleted) as sync_raised:
+        SyncIntroductionSellerClient(_Recording(refusal=refusal)).read_introduction(_REF)
+    with pytest.raises(IntroductionPayloadsDeleted) as async_raised:
+        asyncio.run(
+            IntroductionSellerClient(_AsyncRecording(refusal=refusal)).read_introduction(_REF)
+        )
+
+    for raised in (sync_raised, async_raised):
+        assert raised.value.obligation_ref == _REF
+        assert raised.value.payloads_deleted_at == "2026-10-01T12:00:00Z"
+        assert raised.value.__cause__ is refusal
+
+
+def test_a_read_refused_otherwise_stays_a_client_error() -> None:
+    refusal = StorefrontClientError(
+        "storefront answered 409", 409, body={"detail": "introduction has not been started"}
+    )
+
+    with pytest.raises(StorefrontClientError) as raised:
+        SyncIntroductionSellerClient(_Recording(refusal=refusal)).read_introduction(_REF)
+
+    assert raised.value is refusal

@@ -66,19 +66,23 @@ name = "apicredits"
 directory = "domains/apicredits"
 tokens = ["api_credits.v1"]
 
+# A settlement mechanism's kits: each holds the mechanism's scope and
+# vocabulary, and no other kit does. A mechanism lists more than one when its
+# callers install a light half without the runtime its host composes; see
+# package-layers.md, "Scope".
 [[mechanisms]]
 name = "alkahest"
-kit = "arkhai-kit-alkahest"
+kits = ["arkhai-kit-alkahest"]
 tokens = ["alkahest.v1"]
 
 [[mechanisms]]
 name = "arkhai-payments"
-kit = "arkhai-kit-arkhai-payments"
+kits = ["arkhai-kit-arkhai-payments"]
 tokens = ["arkhai.payments.v1"]
 
 [[mechanisms]]
 name = "contact-exchange"
-kit = "arkhai-kit-contact-exchange"
+kits = ["arkhai-kit-contact-exchange"]
 tokens = ["contact-exchange.v1"]
 
 # Entry-point groups a host discovers at startup. A package registering into
