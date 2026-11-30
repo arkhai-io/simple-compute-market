@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from market_schema_migrations import Chain, SqliteMigrationConnection, migrate, schema_snapshot
+from market_schema_migrations import Chain, Floor, SqliteMigrationConnection, migrate, schema_snapshot
 from market_schema_migrations.sqlalchemy_adapter import SqlAlchemyMigrationConnection
 from request_replay import Dispatch, Entry, Policy, RequestReplay, Resolution
 from sqlalchemy import create_engine
@@ -50,7 +50,7 @@ EXPECTED = {
 
 def test_the_sqlite3_migration_creates_the_replay_table_its_store_uses(tmp_path: Path) -> None:
     path = tmp_path / "authority.sqlite3"
-    chain = Chain(service="authority", command="authority-migrate", baselines=(SQLITE_REPLAY_TABLE_MIGRATION,))
+    chain = Chain(service="authority", command="authority-migrate", baselines=(SQLITE_REPLAY_TABLE_MIGRATION,), floor=Floor("0.0.0"))
     connection = sqlite3.connect(path)
     try:
         report = migrate(chain, SqliteMigrationConnection(connection))
@@ -73,7 +73,7 @@ def test_the_sqlalchemy_migration_creates_the_replay_table_its_store_uses(tmp_pa
     path = tmp_path / "authority.sqlite3"
     engine = create_engine(f"sqlite:///{path}")
     try:
-        chain = Chain(service="authority", command="authority-migrate", baselines=(SQLALCHEMY_REPLAY_TABLE_MIGRATION,))
+        chain = Chain(service="authority", command="authority-migrate", baselines=(SQLALCHEMY_REPLAY_TABLE_MIGRATION,), floor=Floor("0.0.0"))
         with engine.connect() as connection:
             report = migrate(chain, SqlAlchemyMigrationConnection(connection))
         before = snapshot(path)

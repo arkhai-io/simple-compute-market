@@ -9,7 +9,7 @@ import urllib.error
 from pathlib import Path
 
 import pytest
-from market_delivery import DeliveryError, introduction_delivery_event
+from market_delivery import DeliveryError, SigningAs, introduction_delivery_event
 from market_delivery.builtin.command_sink import build_command_sink
 from market_delivery.builtin.file_sink import build_file_sink
 from market_delivery.builtin.smtp_sink import build_smtp_sink
@@ -302,8 +302,12 @@ def test_smtp_settings_require_a_username_with_a_password() -> None:
         )
 
 
-def _signed_delivery(monkeypatch, url: str):
-    """The request a signing webhook sends to ``url``: its body and headers."""
+_INTRODUCTION_SIGNING = SigningAs(role="seller", operation="introduction_delivery")
+
+
+def _signed_delivery(monkeypatch, url: str, signing: SigningAs = _INTRODUCTION_SIGNING):
+    """The request a signing webhook sends to ``url``, signing as ``signing``
+    names: its body and headers."""
 
     seen = {}
 
@@ -324,13 +328,21 @@ def _signed_delivery(monkeypatch, url: str):
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
     signer = Ed25519Signer(b"s" * 32)
     event = _event()
-    build_webhook_sink({"url": url, "sign": True}, signer=signer)(event)
+    build_webhook_sink({"url": url, "sign": True}, signer=signer, signing=signing)(event)
     return signer, event, seen["data"], seen["headers"]
 
 
-def test_a_signing_webhook_sends_a_request_the_receiver_can_verify(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("role", "operation"),
+    [("seller", "introduction_delivery"), ("service", "operator_event_delivery")],
+)
+def test_a_signing_webhook_signs_as_its_composition_names(monkeypatch, role, operation) -> None:
+    """The receiver verifies the request it is sent, signed under the role and
+    operation the composition building the sink states."""
     url = "https://seller.invalid/introductions?tenant=7"
-    signer, event, data, headers = _signed_delivery(monkeypatch, url)
+    signer, event, data, headers = _signed_delivery(
+        monkeypatch, url, SigningAs(role=role, operation=operation)
+    )
 
     assert json.loads(data) == json.loads(json.dumps(event.payload()))
     result = verify_market_request(method="POST", headers=headers, body=data, target_uri=url)
@@ -338,7 +350,7 @@ def test_a_signing_webhook_sends_a_request_the_receiver_can_verify(monkeypatch) 
     assert result.request is not None
     assert result.request.principal == signer.identity
     assert (result.request.role, result.request.operation, result.request.resource) == (
-        "seller", "introduction_delivery", event.obligation_ref,
+        role, operation, event.reference,
     )
     assert result.request.audience is None
 
@@ -360,3 +372,10 @@ def test_a_signed_delivery_made_for_another_endpoint_is_refused(monkeypatch, rec
 def test_a_signing_webhook_requires_a_signer() -> None:
     with pytest.raises(ValueError, match="marketplace signer"):
         build_webhook_sink({"url": "https://seller.invalid/hook", "sign": True})
+
+
+def test_a_signing_webhook_requires_the_role_and_operation_it_signs_as() -> None:
+    with pytest.raises(ValueError, match="role and operation"):
+        build_webhook_sink(
+            {"url": "https://seller.invalid/hook", "sign": True}, signer=Ed25519Signer(b"s" * 32)
+        )

@@ -32,12 +32,12 @@ from market_authenticated_requests import (
     sqlite_replay_store,
 )
 from market_identity import Ed25519Signer, TrustedIdentitySet
-from market_schema_migrations import Chain, SqliteMigrationConnection, migrate
+from market_schema_migrations import Chain, Floor, SqliteMigrationConnection, migrate
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from market_resource_pools import DEFAULT_POOL_ID, ResourcePool
+from market_resource_pools import DEFAULT_POOL_ID, ResourcePool, ResourcePoolFacts
 from market_resource_pools.db import Base as ResourcePoolBase
 from market_site.auth import CAPACITY_ROUTE_CONTRACTS, SiteRouteTable
 from market_site.db import Base
@@ -61,6 +61,7 @@ def _replay_store(path: Path) -> Any:
         service="the site's replay store",
         command="site-replay-migrate",
         baselines=(SQLITE_REPLAY_TABLE_MIGRATION,),
+        floor=Floor("0.0.0"),
     )
     connection = sqlite3.connect(path)
     try:
@@ -90,7 +91,12 @@ def site_app(tmp_path: Path) -> tuple[Any, CapacityLedgerService]:
                 policy_tags={"deliverable_modes": ["vm"]},
             )
         )
-    ledger = CapacityLedgerService(session_factory, unit_claim_keys=("units", "gpu_count"), mirror_dimension="gpu_count")
+    ledger = CapacityLedgerService(
+        session_factory,
+        pool_facts=ResourcePoolFacts(),
+        unit_claim_keys=("units", "gpu_count"),
+        mirror_dimension="gpu_count",
+    )
     ledger.register_resource(
         resource_id="kvm1",
         total_units=1,

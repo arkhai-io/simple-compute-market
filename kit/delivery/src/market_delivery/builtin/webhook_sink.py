@@ -5,13 +5,14 @@ bot without the marketplace learning any of their formats. Failures report a
 status code and never the URL, which commonly carries the operator's own token.
 
 With ``sign = true`` the request is signed with the process's marketplace
-signer under ``kit/identity``'s version 3 profile, so the receiving API can verify
-the sender against the storefront principal it already trusts rather than relying
-on the secrecy of its URL. A delivery's receiver is an endpoint known only by its
-URL, not a marketplace authority with a principal, so the signature covers the
-configured URL as its target URI in place of an audience: a delivery made for one
-endpoint fails verification at any other. The signed body is the bytes sent, the
-same JSON an unsigned instance sends.
+signer under ``kit/identity``'s version 3 profile, as the role and operation the
+composition building the sink states, so the receiving API can verify the sender
+against the principal it already trusts rather than relying on the secrecy of its
+URL. A delivery's receiver is an endpoint known only by its URL, not a marketplace
+authority with a principal, so the signature covers the configured URL as its
+target URI in place of an audience: a delivery made for one endpoint fails
+verification at any other. The signed resource is the deliverable's reference, and
+the signed body the bytes sent, the same JSON an unsigned instance sends.
 """
 
 from __future__ import annotations
@@ -27,8 +28,14 @@ import injected_time
 from market_identity import MarketRequest, Signer, sign_market_request
 from pydantic import Field
 
-from ..events import DeliveryEvent
-from ..sinks import DeclaredSink, DeliveryError, DeliverySink, SinkSettings
+from ..sinks import (
+    DeclaredSink,
+    Deliverable,
+    DeliveryError,
+    DeliverySink,
+    SigningAs,
+    SinkSettings,
+)
 
 
 class WebhookSinkSettings(SinkSettings):
@@ -46,19 +53,16 @@ class WebhookSinkSettings(SinkSettings):
     sign: bool = False
 
 
-#: The role and operation a signed delivery states.
-SIGNED_DELIVERY_ROLE = "seller"
-SIGNED_DELIVERY_OPERATION = "introduction_delivery"
-
-
-def _signature_headers(signer: Signer, data: bytes, resource: str, url: str) -> dict[str, str]:
+def _signature_headers(
+    signer: Signer, signing: SigningAs, data: bytes, resource: str, url: str
+) -> dict[str, str]:
     now = injected_time.now()
     signed = sign_market_request(
         signer=signer,
         request=MarketRequest(
             method="POST",
-            role=SIGNED_DELIVERY_ROLE,
-            operation=SIGNED_DELIVERY_OPERATION,
+            role=signing.role,
+            operation=signing.operation,
             resource=resource,
             request_id=uuid.uuid4().hex,
             origin=now,
@@ -74,27 +78,36 @@ def build_webhook_sink(
     settings: Mapping[str, Any],
     *,
     signer: Signer | None = None,
+    signing: SigningAs | None = None,
 ) -> DeliverySink:
-    """Configure the POST-to-an-endpoint sink."""
+    """Configure the POST-to-an-endpoint sink.
+
+    A signing webhook signs with ``signer`` as ``signing`` names, both given by
+    the composition building it.
+    """
 
     config = WebhookSinkSettings.model_validate(dict(settings))
     if config.sign and signer is None:
         raise ValueError("a signing webhook requires the process's marketplace signer")
+    if config.sign and signing is None:
+        raise ValueError(
+            "a signing webhook requires the role and operation its composition signs as"
+        )
     if not config.url.startswith(("http://", "https://")):
         raise ValueError("webhook sink url must be an http or https URL")
     if config.send not in {"json", "text"}:
         raise ValueError("webhook sink send must be 'json' or 'text'")
     timeout = config.timeout_seconds
 
-    def deliver_to_webhook(event: DeliveryEvent) -> None:
+    def deliver_to_webhook(event: Deliverable) -> None:
         if config.send == "text":
-            body = {"text": event.rendered}
+            body: Any = {"text": event.rendered}
         else:
             body = event.payload()
         data = json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8")
         signed_headers: dict[str, str] = {}
-        if config.sign and signer is not None:
-            signed_headers = _signature_headers(signer, data, event.obligation_ref, config.url)
+        if config.sign and signer is not None and signing is not None:
+            signed_headers = _signature_headers(signer, signing, data, event.reference, config.url)
         request = urllib.request.Request(  # noqa: S310 - scheme checked above
             config.url,
             data=data,

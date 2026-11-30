@@ -7,7 +7,7 @@ requires-python = ">=3.12"
 # The wire contract, the signing vocabulary, and an HTTP client: a caller of the
 # provisioning service installs none of its service code.
 dependencies = [
-    # The relay response reporting active_lease_count and drained.
+    # The job view carrying its structured failure.
     "arkhai-compute-provisioning-contracts>=0.18.0",
     # VersionedEnvelope, which fulfillment results arrive in.
     "arkhai-core>=0.4.0",

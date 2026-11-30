@@ -2,7 +2,7 @@
 
 ### Requirement: Deal-scoped lifecycle events
 
-When a lease's release completes and its capacity returns to the site, the provisioner MUST notify the owning storefront through the storefront's capacity-released callback: a `service`-role signed request carrying the reservation ID, the site ID, and the release time when known. Its request identity MUST be derived from a stable identity of that release, so a retried notification is an exact replay, and the provisioner MUST retry it from durable state until the storefront acknowledges it. The provisioner's internal lifecycle event, which carries the event identity, deal reference, and event kind, is not sent. Capacity release is the one fulfillment transition a provisioner pushes to a storefront; a storefront learns every other transition by reading the fulfillment.
+When a lease's release completes and its capacity returns to the site, the provisioner MUST notify the owning storefront through the storefront's capacity-released callback: a `service`-role signed request carrying the reservation ID, the site ID, and the release time when known. It MUST do so for each release its lease lifecycle makes, and for no release a caller asks of the site's own release route. Its request identity MUST be derived from a stable identity of that release, and its origin MUST be the instant that release was recorded, so a retried notification is an exact replay, and the provisioner MUST retry it from durable state until the storefront acknowledges it or refuses it outright, answering 400, 404 or 409; a refused notification is abandoned and holds back no later one. The provisioner's internal lifecycle event, which carries the event identity, deal reference, and event kind, is not sent. Capacity release is the one fulfillment transition a provisioner pushes to a storefront; a storefront learns every other transition by reading the fulfillment.
 
 #### Scenario: A reservation's capacity is released
 
@@ -13,6 +13,11 @@ When a lease's release completes and its capacity returns to the site, the provi
 
 - **WHEN** the provisioner sends a capacity-released notification and does not learn that the storefront acknowledged it
 - **THEN** it resends the notification under the same request identity and origin, re-signed, and the storefront runs the notification again, which converges on the released reservation, and answers it signed, however long after the first attempt
+
+#### Scenario: The storefront refuses a notification
+
+- **WHEN** the storefront answers a capacity-released notification with 404, holding no such reservation
+- **THEN** the provisioner abandons that notification and delivers the notifications after it
 
 #### Scenario: Provisioning succeeds
 

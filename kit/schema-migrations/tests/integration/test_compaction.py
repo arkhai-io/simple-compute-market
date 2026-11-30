@@ -20,6 +20,7 @@ from market_schema_migrations import (
     Chain,
     CheckState,
     CompactionFailed,
+    Floor,
     MigrateReport,
     Migration,
     SqliteMigrationConnection,
@@ -61,6 +62,7 @@ def _chain(*, frees_space: bool) -> Chain[Any]:
         command="example-service-migrate",
         baselines=(Migration("base_tables", _create),),
         migrations=(Migration("drop_dropped", _drop, frees_space=frees_space),),
+        floor=Floor("0.0.0"),
     )
 
 
@@ -71,6 +73,7 @@ def _populated(path: Path) -> None:
         service="example-service",
         command="example-service-migrate",
         baselines=(Migration("base_tables", _create),),
+        floor=Floor("0.0.0"),
     )
     connection = sqlite3.connect(path)
     try:

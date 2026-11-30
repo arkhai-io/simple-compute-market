@@ -57,6 +57,7 @@ jobs:
           - test-frp-grant-admission
           - test-injected-time
           - test-request-replay
+          - test-eventing
           - test-lane-double-controls
           - test-payments-lane-double
           - test-mediation-lane-double

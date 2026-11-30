@@ -7,8 +7,9 @@ requires-python = ">=3.12"
 dependencies = [
     "arkhai-compute-provisioning-contracts>=0.18.0",
     "arkhai-core>=0.4.0",
-    # The teardown rerun policy the job-backed provider dispatches by.
+    # ConfigurationRefusedError, which the codec refuses a preparation with.
     "arkhai-compute-provisioning>=0.31.0",
+    # The codec protocol's classify and the failure record it reads.
     "arkhai-compute-provisioning-ansible>=0.10.0",
     "arkhai-injected-time>=0.1.0",
     "arkhai-vms-provisioning-operator-client>=0.13.0",

@@ -134,6 +134,11 @@ def wheels(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
             REPO / "tools" / "request-replay",
             "arkhai_request_replay-*.whl",
         ),
+        # The event store the site kit records its transitions' events in.
+        "eventing": (
+            REPO / "tools" / "eventing",
+            "arkhai_eventing-*.whl",
+        ),
     }
     built: dict[str, Path] = {}
     for name, (project, pattern) in projects.items():

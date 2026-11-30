@@ -39,7 +39,7 @@ from market_identity import (
     sign_market_request,
     verify_market_response,
 )
-from market_schema_migrations import Chain, Migration, SqliteMigrationConnection, migrate
+from market_schema_migrations import Chain, Floor, Migration, SqliteMigrationConnection, migrate
 from sqlalchemy import create_engine
 
 from market_authenticated_requests import (
@@ -89,6 +89,7 @@ def migrated_database(path: Path) -> Path:
         command="toy-migrate",
         baselines=(Migration("toy_0001_items", _create_items),),
         migrations=(SQLITE_REPLAY_TABLE_MIGRATION,),
+        floor=Floor("0.0.0"),
     )
     connection = sqlite3.connect(path)
     try:

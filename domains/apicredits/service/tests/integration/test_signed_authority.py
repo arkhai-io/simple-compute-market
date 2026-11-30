@@ -29,8 +29,7 @@ from arkhai_apicredits.settlement.credits_client import (
     derive_credit_fulfillment_id,
 )
 from market_identity import build_public_request, canonical_json
-from market_resource_pools import read_site_declarations
-from market_resource_pools_contracts import BACKED
+from market_resource_pools_contracts import BACKED, read_site_declarations
 
 from apicredits_service.db.database import IncompatibleDatabase
 

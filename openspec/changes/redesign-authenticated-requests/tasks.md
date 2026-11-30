@@ -2646,7 +2646,9 @@ annotations evaluated, for the older FastAPI some authorities lock.
       *Done:* provisioning's chain appends the kit's replay table,
       `20261129_001_drop_provisioning_replay_reservations` (`frees_space`),
       `20261129_002_capacity_release_request_origin` and `20261129_003_rotation_answers`;
-      the API-credits chain appends the replay table. Library integration
+      the API-credits chain appends the replay table. Since the merge of `dev` on
+      2026-11-30, whose event store replaced the callback outbox, the chain appends these
+      after the event store's migrations, without `20261129_002_capacity_release_request_origin`. Library integration
       (`test_migration_chain.py`): the floor adopted equal to a fresh chain; a 0.4.0
       database with 2,000 replay rows compacted from 8.7 MB to 340 KB, the table gone;
       a rerun changing nothing; `--check` previewing the drop and changing nothing; the
@@ -3608,7 +3610,10 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
       *Done:* the service-peer callback's refusals are signed by the core. Provisioning's sender
       passes the outbox's recorded origin: `deliver(event, *, origin)`,
       `notify_storefront_capacity_released(…, origin=)`, the container reading
-      `capacity_release_outbox.request_origin(...)`. Application integration (VM
+      `capacity_release_outbox.request_origin(...)`. Since the merge of `dev` on 2026-11-30
+      the service's event store delivers the callback (`CapacityReleasedDestination`), its
+      origin the instant its `site.capacity_released` event was recorded
+      (`capacity_release_request_origin`); the outbox is gone. Application integration (VM
       `test_site_trust`): a notification resent four hours later under the same request ID and
       origin, re-signed through the version 3 storefront client, dispatched again and answered
       released (compute-provisioning-contract "The storefront's acknowledgement is lost";
@@ -3912,7 +3917,7 @@ authorities lock; section 7's handoff too: the inventory walks lazily included r
       `market_deal_servicing` exports `LIFECYCLE_TRANSPORT_NEGOTIATION`,
       `LIFECYCLE_TRANSPORT_ROWS_DELETION` and `delete_lifecycle_transport_rows(conn)`, which the
       VM (`20261129_002_vm_lifecycle_transport_rows_deleted`) and bare-metal
-      (`bare-metal-storefront-0021-lifecycle-transport-rows-deleted`) chains append after it,
+      (`bare-metal-storefront-0022-lifecycle-transport-rows-deleted`) chains append after it,
       `frees_space`. Library integration, each storefront's `test_migration_chain.py`: from
       the floor fixture, a database with 2,000 rows in `auth_replay_reservations` has the table
       dropped, `authenticated_request_replay` added, the file compacted to under a quarter of

@@ -39,9 +39,7 @@ from market_identity import (
     sign_market_request,
     verify_market_response,
 )
-from market_resource_pools.db import ResourcePool
-from market_resource_pools.migrations import BASELINE as POOLS_BASELINE
-from market_schema_migrations import Chain, SqliteMigrationConnection, migrate
+from market_schema_migrations import Chain, Floor, SqliteMigrationConnection, migrate
 from market_schema_migrations.sqlalchemy_adapter import SqlAlchemyMigrationConnection
 from market_site.auth import CAPACITY_ROUTE_CONTRACTS, HEALTH_PATH, SiteRouteContract, SiteRouteTable
 from market_site.identity import SiteIdentity
@@ -50,6 +48,7 @@ from market_site.migrations import BASELINE as SITE_BASELINE
 from market_site.migrations import MIGRATIONS as SITE_MIGRATIONS
 from market_site.router import make_capacity_router
 from market_site_client import SiteCapacityAdminClient, SiteCapacityClient
+from pool_facts_double import PoolFactsDouble
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
@@ -91,6 +90,7 @@ def migrated_replay_database(path: Path) -> Path:
         service="the site authority's replay store",
         command="site-replay-migrate",
         baselines=(SQLITE_REPLAY_TABLE_MIGRATION,),
+        floor=Floor("0.0.0"),
     )
     connection = sqlite3.connect(path)
     try:
@@ -101,40 +101,36 @@ def migrated_replay_database(path: Path) -> Path:
 
 
 def migrated_ledger(path: Path) -> CapacityLedgerService:
-    """A ledger over a database its chain built from the pools' and the site's
-    baselines and the site's later migrations, holding one pool that places
-    virtual machines.
+    """A ledger over a database its chain built from the site's baseline and
+    later migrations, reading one pool that places virtual machines.
 
-    The pool is inserted directly: the site serves no route that creates one.
+    The pool is the composition's: the site reads Resource Pool facts through
+    its port, which the test's double answers.
     """
 
     chain = Chain(
         service="the site authority's ledger",
         command="site-ledger-migrate",
-        baselines=(POOLS_BASELINE, SITE_BASELINE),
+        baselines=(SITE_BASELINE,),
         migrations=SITE_MIGRATIONS,
+        floor=Floor("0.0.0"),
     )
     engine = create_engine(f"sqlite:///{path}", poolclass=NullPool)
     with engine.connect() as connection:
         migrate(chain, SqlAlchemyMigrationConnection(connection))
-    with sessionmaker(bind=engine)() as db, db.begin():
-        db.add(
-            ResourcePool(
-                id=POOL_ID,
-                label="Pool A",
-                provider="test",
-                enabled=True,
-                policy_tags={"deliverable_modes": ["vm"]},
-            )
-        )
     return open_ledger(path)
 
 
 def open_ledger(path: Path) -> CapacityLedgerService:
     """A ledger over a database already built, as a process starting over it
-    opens it."""
+    opens it, reading the one pool that places virtual machines."""
 
-    return CapacityLedgerService(sessionmaker(bind=create_engine(f"sqlite:///{path}", poolclass=NullPool)))
+    pools = PoolFactsDouble()
+    pools.declare(POOL_ID, ("vm",))
+    return CapacityLedgerService(
+        sessionmaker(bind=create_engine(f"sqlite:///{path}", poolclass=NullPool)),
+        pool_facts=pools,
+    )
 
 
 def site_identity(trusted_principals: Mapping[str, Iterable[str]] = TRUSTED_PRINCIPALS) -> SiteIdentity:

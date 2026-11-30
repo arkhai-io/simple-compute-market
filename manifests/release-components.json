@@ -11,6 +11,11 @@
       "dist": "arkhai-request-replay"
     },
     {
+      "key": "eventing",
+      "path": "tools/eventing",
+      "dist": "arkhai-eventing"
+    },
+    {
       "key": "kit-schema-migrations",
       "path": "kit/schema-migrations",
       "dist": "arkhai-kit-schema-migrations"

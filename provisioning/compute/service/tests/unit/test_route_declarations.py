@@ -44,6 +44,11 @@ EXPECTED: dict[str, tuple[ExactRetry, bool]] = {
     "provisioning_fulfillment_convergence_resume": (_RECORDED, False),
     "provisioning_lease_watchdog_pause": (_RECORDED, False),
     "provisioning_lease_watchdog_resume": (_RECORDED, False),
+    "provisioning_event_delivery_cycle": (_RECORDED, False),
+    "provisioning_event_delivery_pause": (_RECORDED, False),
+    "provisioning_event_delivery_resume": (_RECORDED, False),
+    # Resuming a parked event destination, one transaction.
+    "provisioning_event_destination_resume": (_RECORDED, True),
     "provisioning_lease_retry_release": (_RECORDED, True),
     # The mock profile's rule writes, VM's and bare metal's.
     "provisioning_test_rule_add": (_RECORDED, False),
@@ -111,6 +116,8 @@ EXPECTED: dict[str, tuple[ExactRetry, bool]] = {
     "provisioning_test_jobs_drain": (_RERUN, False),
     "provisioning_test_job_wait": (_RERUN, True),
     "provisioning_test_rules_list": (_RERUN, False),
+    "provisioning_events_list": (_RERUN, False),
+    "provisioning_event_deliveries": (_RERUN, False),
     "provisioning_test_bare_metal_rules_list": (_RERUN, False),
     # The hosted site: an absolute replace and an upsert recorded; a reserve
     # keyed by its placement, a release by its reservation; monotonic moves of
