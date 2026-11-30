@@ -26,6 +26,15 @@ renaming a model or adding an alias would change matching semantics without need
 
 ### D2 — Preserve schema identity and acceptance of existing listings
 
+The fetched release record inspected is `marketplace-v0.4.0` at `a207d3dc6`.
+Its bill of materials records `arkhai-core-registry` 0.6.1. The separately verified
+source of the existing registry image is `8ff704b8e`; the release-record commit
+and the image-source commit are distinct. That release's packaged compute schema,
+the image-source schema and the starting branch's schema are byte-identical.
+The release's registry database models also match the starting branch: model names
+remain string values inside retained JSON documents, not a database enum, and the
+existing request and response carriers retain the same wire representation.
+
 Keep the filter-spec version and schema identity unchanged. This is an additive
 correction: every previously accepted listing remains accepted, while a listing
 whose model is one of the three additions becomes valid. The ordinary content ETag
