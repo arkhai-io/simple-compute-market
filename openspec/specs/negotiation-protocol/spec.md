@@ -496,7 +496,7 @@ no retained accepted payload counts as holding a different rate structure while
 another registry's is known. The buyer may still exit the negotiation.
 
 A buyer MUST refuse an acceptance whose derived payment exceeds its own monetary
-ceiling. A price the buyer derives rather than states MUST price the shape it opens
+ceiling ([`adversarial-design.md`, "A claim is admitted on the first footing that applies"](../../../docs/guidance/engineering/adversarial-design.md#a-claim-is-admitted-on-the-first-footing-that-applies)). A price the buyer derives rather than states MUST price the shape it opens
 with, not the listing's advertised shape. Settlement MUST read money only from the
 Agreement and its bound mandate, never from the negotiated scalar.
 

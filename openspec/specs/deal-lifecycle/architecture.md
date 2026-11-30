@@ -443,8 +443,9 @@ The published per-part contract carries authorities per part — `{stop: [{accou
 notice, partialPeriod}], reverse, extend, start}`, `start` on rate parts — and
 `partialPeriod` ∈ `charged | returned | prorated | chosen` on stop entries, on every
 part end and on the pending and final stop records. An entitled stop takes effect at
-`max(at ?? now, now + senderNotice)` at authority receipt and is never backdated; the
-earliest pending stop wins and cannot be withdrawn; no stop privilege is implied by a
+`max(at ?? now, now + senderNotice)` at authority receipt and is never backdated
+([`adversarial-design.md`, "A decision about time is made on its authority's clock"](../../../docs/guidance/engineering/adversarial-design.md#a-decision-about-time-is-made-on-its-authoritys-clock); [`adversarial-design.md`, "A recorded instant does not move"](../../../docs/guidance/engineering/adversarial-design.md#a-recorded-instant-does-not-move)).
+The earliest pending stop wins and cannot be withdrawn; no stop privilege is implied by a
 role, and there is no payee waiver of payer notice or payer early release. Approval
 reserves the first batch; periods begin at the payee's `start` but stay reserved until
 the period ends or the part stops. Exhaustion stops every co-funded part at
@@ -478,16 +479,18 @@ the deal, and a seller mistreated by one chooses another for its next deals; the
 marketplace does not protect a party from its own chosen mediator. An advisory
 expected time to rule, if the authority publishes one, is shown as advisory.
 
-For cause=payee the authority stops rates now returned, reverses held earnings
-since the fixed end and non-setup once unserved share, then caps the penalty at
-remaining held earnings in mandate order: a 2400 minor-unit penalty with only 900
-of earned amounts still held after refunds reverses 900, not 2400 or money already
-paid out. A never-delivered rate deal whose billing started before the deadline
+For cause=payee the authority stops rates now returned, and reverses held earnings
+since the fixed end and non-setup once unserved share. It then caps the penalty at
+remaining held earnings in mandate order
+([`adversarial-design.md`, "A ruling reaches only what its authority has jurisdiction over"](../../../docs/guidance/engineering/adversarial-design.md#a-ruling-reaches-only-what-its-authority-has-jurisdiction-over)):
+a 2400 minor-unit penalty with only 900 of earned amounts still held after refunds
+reverses 900, not 2400 or money already paid out. A never-delivered rate deal whose billing started before the deadline
 has everything earned since the Agreement start reversed, so its buyer's net charge
 is zero. For cause=payer it preserves priced
 notice/treatment, nets prior accepted/pending stops/effects, keeps non-setup once
 and applies no penalty. Missing/chosen payer entry goes to an operator. Past
-remedies use present stop plus held-money adjustment, never a backdated stop.
+remedies use present stop plus held-money adjustment, never a backdated stop
+([`adversarial-design.md`, "A recorded instant does not move"](../../../docs/guidance/engineering/adversarial-design.md#a-recorded-instant-does-not-move)).
 Setup is once with encoded end at/before Agreement start and returns iff
 delivered=false for either cause. Effects/extension lifts belong to the authority.
 Its filing response reports each part's protection or its own pending/error,

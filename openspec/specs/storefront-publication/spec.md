@@ -2095,7 +2095,7 @@ price the same shape, or when any entry's amount, asset, or period is invalid.
 
 An unreadable declaration MUST NOT fall through to a lower tier or to no rate. An
 absent declaration and a malformed one are different: falling through would silently
-drop a price the seller believes they advertised. A declaration stated as `null`,
+drop a price the seller believes they advertised ([`adversarial-design.md`, "Omission states no commitment"](../../../docs/guidance/engineering/adversarial-design.md#omission-states-no-commitment)). A declaration stated as `null`,
 for the whole `asking_rates` key or for one offering mode, is malformed, not absent.
 
 #### Scenario: A declaration names an unknown shape field

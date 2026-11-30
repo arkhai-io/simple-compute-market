@@ -105,7 +105,7 @@ Every completed authenticated registry response MUST use the shared version 2 re
 
 ### Requirement: Durable replay reservation
 
-The registry MUST durably reserve `(principal, request_id)` before dispatch. Reuse with different canonical request content MUST be rejected, an exact retry of a completed request MUST return the recorded status and body under a fresh signed response without repeating the operation, and a concurrent retry while the first attempt holds its lease MUST NOT dispatch a second operation. An expired unfinished lease MAY be reclaimed by one attempt.
+The registry MUST durably reserve `(principal, request_id)` before dispatch. Reuse with different canonical request content MUST be rejected, an exact retry of a completed request MUST return the recorded status and body under a fresh signed response without repeating the operation, and a concurrent retry while the first attempt holds its lease MUST NOT dispatch a second operation ([`adversarial-design.md`, "A retry is the same request"](../../../docs/guidance/engineering/adversarial-design.md#a-retry-is-the-same-request)). An expired unfinished lease MAY be reclaimed by one attempt.
 
 #### Scenario: Completed publication is retried
 
@@ -651,7 +651,7 @@ retain distinct seller evidence and MUST NOT rewrite the publication proof. The
 evidence MUST let a consumer verify the seller's body, context and identity rather
 than treating the registry's signature as the seller's commitment: the registry
 attests what it served and which keys belong to the publisher; the seller's proof
-attests the terms.
+attests the terms ([`adversarial-design.md`, "An authority speaks for its own records and nothing else"](../../../docs/guidance/engineering/adversarial-design.md#an-authority-speaks-for-its-own-records-and-nothing-else); [`adversarial-design.md`, "Evidence is kept as the exact bytes received, apart from current state"](../../../docs/guidance/engineering/adversarial-design.md#evidence-is-kept-as-the-exact-bytes-received-apart-from-current-state)).
 
 #### Scenario: A consumer verifies a listing's commercial term
 
