@@ -169,6 +169,57 @@ operator-invoked deletion, and MUST serve both disclosures this capability requi
 - **THEN** it runs the retention sweep and serves the operator deletion and both
   disclosures
 
+### Requirement: The mechanism owns the buyer's introduction commands
+
+Starting an introduction from an accepted run, re-reading it, ending it, and re-delivering
+it to the buyer's own sinks MUST have one implementation, owned by the mechanism as a buyer
+command group that every domain buyer whose listings can settle by introduction mounts. The
+mechanism MUST own the typed clients of its introduction routes — the buyer's, the seller's
+and the operator's — over the storefront client's authenticated transport, and the commands
+MUST reach the storefront only through them. A domain buyer MUST supply only its storefront
+client, signed as the buyer and verifying responses against the seller's publisher set it
+resolves, its run-recovery hook — how a recorded run is reloaded under that domain's
+configuration and registry trust — and its buyer sinks, and MUST NOT carry a copy of the
+start, read, end, deleted-outcome, or delivery handling, nor any introduction route, signed
+operation, or wire model. The mechanism MUST NOT depend on a core role package or the
+delivery capability to provide these commands; both arrive injected.
+
+Each client MUST validate a request by the request model its route binds before sending
+it, refusing an invalid one without signing or sending anything; the storefront MUST
+validate every request itself, whatever sent it.
+
+Negotiating an introduction option opens a negotiation in the domain's own terms, so each
+such domain buyer MUST also expose a command that negotiates exactly one advertised
+rateless introduction option and records the accepted run in the shared run log, from
+which the mechanism's commands recover it.
+
+#### Scenario: A domain buyer mounts the introduction commands
+
+- **WHEN** a domain buyer whose listings can settle by introduction is installed
+- **THEN** its command surface offers negotiating an introduction option, starting
+  the introduction, re-reading it with optional re-delivery, and ending it
+- **AND** the start, read, end, and re-delivery behaviour is the mechanism's
+  implementation, reaching the storefront through the mechanism's client
+
+#### Scenario: The storefront deleted the introduction's payloads
+
+- **WHEN** a buyer starts or re-reads an introduction whose payloads the storefront
+  deleted, through any domain buyer
+- **THEN** the command reports the deleted outcome and exits successfully
+- **AND** nothing is delivered
+
+#### Scenario: A buyer offers a contact over the payload bounds
+
+- **WHEN** a buyer starts an introduction with a contact payload of 17 entries
+- **THEN** the mechanism's buyer client refuses it before signing, nothing is sent, and
+  the command reports a usage error naming the contact
+
+#### Scenario: An over-bound start reaches the storefront by another sender
+
+- **WHEN** a correctly signed start request whose contact payload breaks the bounds
+  reaches the storefront without passing through the mechanism's client
+- **THEN** the storefront refuses it and persists nothing
+
 ## ADDED Requirements
 
 ### Requirement: A storefront holds its introductions in introduction custody

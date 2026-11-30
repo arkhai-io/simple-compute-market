@@ -50,6 +50,14 @@ This change builds one custody layer with both sets, and composes it into the st
 - **Each side's delivery to its own sinks** stays as `introduction-delivery` defines it, but
   for an exact retry of a start whose completion failed, which now completes the reveal; the
   seller-side dispatch claim stays contact exchange's (D9, D20).
+- **The buyer's introduction client leaves the core layer**: `core_buyer.introductions` is
+  deleted, and contact exchange owns its buyer's, seller's and operator's typed clients over
+  the storefront client, each validating a request by the model its route binds before
+  sending (D31, D34–D36, D39).
+- **Buyers install no storefront half**: contact exchange becomes a light mechanism kit and
+  `kit/contact-exchange-storefront`, a mechanism's row listing its kits, and custody's
+  validator and bounds move to `kit/introduction-custody-contracts`, so a buyer installs
+  neither the storefront's runtime, custody's store, SQLAlchemy nor Tink (D32, D33, D37).
 
 ### Non-goals
 
@@ -74,7 +82,9 @@ This change builds one custody layer with both sets, and composes it into the st
 
 - `contact-exchange-settlement`: a storefront holds its introductions in introduction
   custody; buyers may end an introduction early; introduction routes record no contact for
-  exact retry; an upgraded storefront holds no plaintext contact.
+  exact retry; an upgraded storefront holds no plaintext contact; the mechanism's buyer
+  commands reach its routes through its own typed clients, which validate a request before
+  sending it.
 - `introduction-delivery`: an exact retry of a start whose completion failed completes the
   reveal, as a new start does; the seller-side dispatch claim stays beside custody.
 
@@ -82,9 +92,22 @@ This change builds one custody layer with both sets, and composes it into the st
 
 - New standalone component `tools/keyset-aead`, published as `arkhai-keyset-aead`,
   depending on Tink alone.
-- New kit `kit/introduction-custody`, depending on SQLAlchemy and `arkhai-keyset-aead`.
+- New kit `kit/introduction-custody`, depending on SQLAlchemy and `arkhai-keyset-aead`, and
+  its contracts package `kit/introduction-custody-contracts`, depending on nothing (D33).
+- New kit `kit/contact-exchange-storefront`, the storefront's runtime of the mechanism;
+  `kit/contact-exchange` keeps the registration, route contract, clients and buyer commands
+  (D32, D37).
+- The mechanism-scope rule: a mechanism's row in `docs/development/ARCHITECTURE.toml` lists
+  its kits, read by `scripts/architecture.py` and stated in
+  `docs/guidance/repository/package-layers.md` (D32).
+- `core/storefront-client`: a refused signed response's body on `StorefrontClientError` (D34).
+- `core/buyer`: `core_buyer.introductions` removed (D31).
+- The VM and bare-metal buyers: the introduction commands over contact exchange's clients and
+  a storefront client dependency (D35, D36).
 - `kit/config`: `secret_at_rest`'s docstring names the keyed component as its successor (D30).
 - `kit/contact-exchange` onto custody, with a new route, client method and buyer command.
+- The storefronts' introduction tests and the contact-exchange end-to-end scenarios onto
+  contact exchange's clients.
 - The VM and bare-metal storefronts: a SQLAlchemy runtime dependency, a keyset in the Secret
   overlay, two storefront migrations, a new lifecycle loop, a migration-command mode, the
   credential-capable route declarations, and their charts' values schemas.
@@ -101,6 +124,9 @@ This change builds one custody layer with both sets, and composes it into the st
 - `harden-shared-relays` (deferred) owns replacing provisioning's Fernet scheme, its gap (4);
   its row records that the replacement is `arkhai-keyset-aead` and that it retires
   `market_config.secret_at_rest` (D30).
+- `buyers-use-the-storefront-client` loses its introduction callers to this change and keeps
+  the rest; `kit-owned-storefront-shell`'s client-placement question has its introductions
+  bullet settled (D31).
 
 ## Permanent documentation impact
 
@@ -164,7 +190,21 @@ This change builds one custody layer with both sets, and composes it into the st
   rotating with Tinkey.
 - D30: the superseded Fernet helper to `harden-shared-relays`' row in
   `openspec/changes/README.md` and `secret_at_rest`'s docstring.
-- D31: contact exchange's buyer half in packages of its own to
-  `docs/development/ARCHITECTURE.md`, "Kit areas", `docs/guidance/repository/published-packages.md`
-  and `contact-exchange-settlement`; the design session that settles its details
-  confirms the destinations.
+- D31: the buyer commands over the mechanism's own clients to `contact-exchange-settlement`.
+- D32: a mechanism listing its kits to `docs/guidance/repository/package-layers.md`, "Scope",
+  and `docs/development/ARCHITECTURE.toml`; the light kit and its storefront runtime to
+  `docs/development/ARCHITECTURE.md`, "Kit areas", and
+  `docs/guidance/repository/published-packages.md`.
+- D33: custody's contracts package to `introduction-custody`'s companion,
+  `docs/development/ARCHITECTURE.md`, "Kit areas", and
+  `docs/guidance/repository/published-packages.md`.
+- D34: a refused signed response's body to `core/storefront-client`'s documentation of
+  `StorefrontClientError`.
+- D35: no permanent destination — it keeps the per-request trust resolution the commands
+  already make.
+- D36: the clients and what a domain buyer supplies to `contact-exchange-settlement`.
+- D37: no permanent destination — module placement and versions are carried by the code and
+  the release record.
+- D38: no permanent destination — the implementation cadence is change history.
+- D39: clients validating by the shared request models to `contact-exchange-settlement`; the
+  rule itself is already `docs/guidance/engineering/implementation.md`'s.

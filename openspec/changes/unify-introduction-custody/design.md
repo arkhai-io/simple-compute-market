@@ -52,6 +52,8 @@ host and rotates without losing a secret, its gap (4).
 
 D1–D9 were settled in the review of pull request #401 on 2026-11-27, D10–D28 in this
 change's design discussion, and D29 and D30 when planning's return reopened it the same day.
+D31 was settled in the triage of the second implementation round on 2026-11-30, and D32–D39
+when that triage returned the change to design the same day.
 
 ### D1 — One custody layer for every introduction
 
@@ -113,7 +115,9 @@ current eligibility cannot be established, before reads reopen (D18).
 
 ### D8 — One payload validator
 
-Contact payloads are bounded by one validator, used at every ingress (D24).
+Contact payloads are bounded by one validator: every service applies it to what it
+receives, and every typed client applies it before sending, through the request models it
+shares with the service (D24, D39).
 
 ### D9 — Delivery is unchanged but for the exact retry of a failed start
 
@@ -131,9 +135,10 @@ dispatch claim, and completion stays the buyer's, by a start of its own.
 ### D10 — A mechanism-neutral kit and its own capability
 
 Custody is a new kit, `kit/introduction-custody`: kit layer, empty scope, foundation area,
-with a package allowlist of `arkhai-keyset-aead` (D29), `arkhai-injected-time`, through which
-it reads the process time source for `revealed_at`, retention and its workers (D13, D22), as
-the injected-time capability requires of every production read, and `sqlalchemy`. Its
+with a package allowlist of `arkhai-kit-introduction-custody-contracts` (D33),
+`arkhai-keyset-aead` (D29), `arkhai-injected-time`, through which it reads the process time
+source for `revealed_at`, retention and its workers (D13, D22), as the injected-time
+capability requires of every production read, and `sqlalchemy`. Its
 distribution is `arkhai-kit-introduction-custody`, imported as `market_introduction_custody`,
 named as `kit/contact-exchange`'s `arkhai-kit-contact-exchange` and `market_contact_exchange`
 are. Its requirements are a new capability, `introduction-custody`,
@@ -515,9 +520,11 @@ nearest precedent.
 ### D24 — One payload validator, in custody
 
 `validate_contact_payload` moves to custody with the rules a release has shipped: at most 16
-entries, keys of 1 to 64 characters, values non-blank and at most 512 characters. Custody
-applies it on `reveal` and `hold`; contact exchange's configuration and start route call it
-from custody. `market_core.rfq.RfqContact` does not carry forward.
+entries, keys of 1 to 64 characters, values non-blank and at most 512 characters. It sits in
+custody's contracts package (D33), so a party that only sends contacts applies it without
+custody's store. Custody applies it on `reveal` and `hold`; contact exchange's configuration,
+its start route's request model and, through that model, its typed buyer client call it
+(D39). `market_core.rfq.RfqContact` does not carry forward.
 
 Rejected: the RFQ branch's stricter refusal of blank keys, which would refuse a
 configuration 0.4.0 accepted for no stated harm.
@@ -540,6 +547,9 @@ Two rounds, the component and the kit reviewed before anything adopts them:
   lane and local keysets — closing with the integration and lane scenarios. The storefronts
   pin `kit/contact-exchange` exactly, so the first session keeps their composition working
   until the second switches them over.
+
+D31–D39 add a third round, implemented in four sessions sized to finish without compacting,
+then one implementation review and validation of the round before closeout (D38).
 
 ### D26 — The registry composes custody with RFQs
 
@@ -681,47 +691,232 @@ Rejected:
   already owns.
 - Leaving the docstring as it is, which would keep stating something false.
 
-### D31 — Contact exchange's buyer half leaves the core layer and the storefront half
+### D31 — The buyer's introduction client leaves the core layer, and buyers install no storefront half
 
-Settled by the owner in the triage of round 2 (`50-implementation.triage.md`, finding
-`52 O1`; `50 F3` follows it). The buyer's introduction client is
-`core_buyer.introductions.IntroductionTransport`, in the core layer, whose scope is empty,
-although introductions are the `contact-exchange.v1` mechanism's: it repeats the routes and
+The buyer's introduction client was `core_buyer.introductions.IntroductionTransport`, in the
+core layer, whose scope is empty, although introductions are the `contact-exchange.v1`
+mechanism's (finding `52 O1` of the second implementation round). It repeated the routes and
 operation names `kit/contact-exchange` owns, which core may not import, so the route contract
-has two owners and `make check-architecture`, reading imports, cannot see it. This change had
-extended it, putting the buyer's `end` on that transport (3.8). And since contact exchange
-now depends on custody (3.1), every buyer that mounts its command group installs custody,
+had two owners and `make check-architecture`, reading imports, could not see it; and since
+contact exchange depends on custody, every buyer mounting its commands installed custody,
 `arkhai-keyset-aead`, SQLAlchemy and Tink, which D29 counted against itself.
 
-Contact exchange splits its buyer half from its storefront half, on `kit/deal-lifecycle`'s
-pattern of contracts, client and buyer packages beside the kit: the routes, operations and
-wire models in a contracts package; the buyer's and the seller's typed clients in a client
-package, as methods over the storefront client's `authenticated_request`, as the kit's seller
-client already is and as `kit-owned-storefront-shell` recommends for a mechanism's routes
-("introductions beside `kit/contact-exchange`"); and the buyer command group in a package
-that does not depend on custody. `core_buyer.introductions` is deleted; the buyers and the
-storefronts' tests use the client package, and the exact-retry tests pass their request id
-through it (`50 F3`). Buyers then install neither custody nor Tink.
+`core_buyer.introductions` is deleted. Contact exchange owns every client of its routes — the
+buyer's, the seller's and the operator's — as typed methods over the storefront client's
+`authenticated_request` (D36), and buyers install neither the storefront's half of the
+mechanism nor custody's store or Tink (D32, D33). What a buyer needs is not a "buyer half":
+the VM buyer composes the mechanism's registration, shared by both roles, so the cut is
+between the mechanism's shared half — its registration, route contract and wire models,
+clients and buyer commands — and the storefront's runtime. The buyers, the storefronts' tests
+and the end-to-end scenarios use the clients, and the exact-retry tests pass their request id
+through them (`50 F3`).
 
 The move takes the introductions row of `buyers-use-the-storefront-client`, which keeps its
 other callers and shrinks to them, and settles the introductions bullet of
 `kit-owned-storefront-shell`'s client-placement question.
 
-Open for the design session: the packages' names and kinds, which module of the kit goes
-where, the buyer's error mapping and publisher-trust resolution over the storefront client
-for this route family (two of `buyers-use-the-storefront-client`'s listed gaps), the release
-manifest, `ARCHITECTURE.toml` and `published-packages.md` entries, the version bumps, and the
-proposal's and deltas' scope.
+Rejected:
+
+- Leaving the move to `buyers-use-the-storefront-client`, while this change extended the core
+  transport; the dependency is removed while the change is in it.
+- Kit client methods over the storefront client without separating the storefront's runtime,
+  which removes the core dependency but leaves custody and Tink in every buyer.
+- Moving `IntroductionTransport` into the kit as it is, the kit depending on `core_buyer`: it
+  moves the hand-built signing path rather than removing it and pulls the buyer runtime into
+  every storefront.
+
+### D32 — A light mechanism kit and its storefront runtime, a mechanism listing its kits
+
+Contact exchange is two distributions:
+
+```text
+kit/contact-exchange             arkhai-kit-contact-exchange 0.6.0            market_contact_exchange
+  the registration, the route contract and wire models (routes.py), the buyer's, seller's
+  and operator's client pairs, the buyer commands
+kit/contact-exchange-storefront  arkhai-kit-contact-exchange-storefront 0.1.0  market_contact_exchange_storefront
+  the route service, the custody adapter, the migrations, the loops, the dispatch claims,
+  retention and the composition
+```
+
+Buyers depend on the light kit alone; the storefronts depend on both. The light kit depends
+on `arkhai-core`, custody's contracts (D33), the settlement runtime, the storefront client
+(D34), pydantic and typer; the storefront kit on the light kit, custody, the migration engine,
+the identity kit, the settlement runtime, the time component and SQLAlchemy. The storefront kit
+depends on the light kit and never the reverse, held by acyclicity and by a boundary test in
+the light kit forbidding the import, as `kit/site` and `kit/resource-pools` hold theirs.
+
+Both know `contact-exchange.v1`, so the mechanism-scope rule admits more than one kit: a
+mechanism's row in `ARCHITECTURE.toml` lists its kits, and only those hold its scope.
+
+```toml
+[[mechanisms]]
+name = "contact-exchange"
+kits = ["arkhai-kit-contact-exchange", "arkhai-kit-contact-exchange-storefront"]
+tokens = ["contact-exchange.v1"]
+```
+
+`package-layers.md`'s kit row and `ARCHITECTURE.md`, "Kit areas", say a mechanism's scope is
+held only by the kits its row lists, and `scripts/architecture.py` reads the list; Alkahest
+and Arkhai payments list one kit each and change nothing. A caller of the mechanism's routes
+installs none of the storefront's service code, the reason `implementation.md`, "Route
+contracts and their HTTP binding", gives for a thin client package, and the boundary is
+one distributions and `make check-architecture` hold.
 
 Rejected:
 
-- Leaving the move to `buyers-use-the-storefront-client`, which kept extending the core
-  transport here; the owner chose to remove the dependency while the change is in it.
-- Kit client methods over the storefront client without the split, which removes the core
-  dependency but leaves custody and Tink in every buyer.
-- Moving `IntroductionTransport` into the kit as it is, the kit depending on `core_buyer`:
-  it moves the hand-built signing path rather than removing it and pulls the buyer runtime
-  into every storefront.
+- One distribution with a `storefront` extra and subpackage, after `kit/schema-migrations`'
+  and `kit/delivery`'s extras. It needs no rule change, and the client sits "beside the
+  capability" as that section allows, but buyers install the storefront's service code,
+  unimportable without its extra, and only an import test holds the boundary.
+- `kit/deal-lifecycle`'s pattern of contracts, client, buyer and runtime packages. On top of
+  the rule change it widens the `contracts` kind allowlist for custody's validator and needs a
+  library package for the registration, which uses the settlement runtime: four packages for
+  the boundary two give.
+- A `kit/contact-exchange-client` of empty scope, which passes the check by never naming the
+  mechanism's token while knowing its routes: the knowledge the check cannot see that this
+  change removes from `core_buyer`.
+- The storefront runtime as a compute-family specialization, `domains/compute/contact-exchange`,
+  which the scope rule admits without change; the runtime knows nothing of compute, and API
+  credits, which has no family, could never compose it.
+
+### D33 — Custody's contracts package
+
+Custody is two distributions: `kit/introduction-custody-contracts`
+(`arkhai-kit-introduction-custody-contracts` 0.1.0, imported as
+`market_introduction_custody_contracts`), a contracts package of empty scope depending on the
+standard library alone, holds the payload validator and its bounds, the role and context
+bounds, the disclosure value, `INDEFINITE_RETENTION` and the deleted outcome's code;
+`kit/introduction-custody` holds the store, schema, key checks and workers and depends on its
+contracts. The contact-exchange light kit and, with `add-buyer-compute-rfqs`, the RFQ buyer
+depend on the contracts alone; the storefront kit and the registry on custody. Custody's
+scope is empty, so no rule changes, and the `contracts` kind allowlist holds the package's
+lightness.
+
+Rejected:
+
+- A light base and a `store` extra in one distribution. Buyers would install custody's store
+  code, the reason D32 rejects the same shape for contact exchange.
+- The validator in contact exchange, custody taking the bounds as a parameter. The registry
+  would need a second validator (D8, D24).
+- Custody unchanged, which installs Tink in every buyer through the registration.
+
+### D34 — A refused signed response carries its body
+
+`StorefrontClientError` gains `body`, the verified JSON of a refused signed response, so a
+typed method over `authenticated_request` reads its detail; `arkhai-core-storefront-client`
+takes its one version bump. The light kit declares the storefront client, a client kit of
+empty scope, and its buyer and seller clients raise the kit's
+`IntroductionPayloadsDeleted(obligation_ref, payloads_deleted_at)` for the deleted outcome,
+any other refusal staying a `StorefrontClientError` with its body.
+
+Rejected:
+
+- Detecting the error by its attributes without declaring the client: it catches broadly and
+  hides the edge from the check.
+- Parsing the error's text, which holds 200 characters of the body.
+- The kit's own HTTP calls for these routes, a second signed transport.
+
+### D35 — Trust is resolved per command
+
+Each introduction command constructs its storefront client from a fresh resolution of the
+seller's publisher set, `expected_publishers=resolve()`, the domain buyer's resolver recording
+`publisher_trust_refreshed` as before. Each command makes one request, so this is the
+per-request resolution the core transport made.
+
+Rejected: a resolver in the storefront client, `buyers-use-the-storefront-client`'s open
+question for every route family, which keeps it.
+
+### D36 — The clients and what a domain buyer supplies
+
+The light kit's clients come as async and sync pairs with identical signatures and a
+`request_id` keyword, after its seller and operator clients and `kit/pool-overrides`':
+
+```python
+class SyncIntroductionBuyerClient:               # and IntroductionBuyerClient, async
+    def start_introduction(self, obligation_ref: str, *, negotiation_id: str,
+                           contact_payload: Mapping[str, str],
+                           request_id: str | None = None) -> IntroductionReveal: ...
+    def read_introduction(self, obligation_ref: str, *,
+                          request_id: str | None = None) -> IntroductionReveal: ...
+    def end_introduction(self, obligation_ref: str, *, negotiation_id: str,
+                         request_id: str | None = None) -> IntroductionDeletedOutcome: ...
+
+@dataclass(frozen=True)
+class RecoveredIntroductionRun:
+    negotiation_id: str
+    settlement_plan: Mapping[str, Any] | None
+    client: SyncIntroductionBuyerClient
+    record: Callable[..., None]
+    deliver: Callable[[Mapping[str, Any]], None] | None = None
+```
+
+`start_introduction` and `read_introduction` raise `IntroductionPayloadsDeleted`;
+`end_introduction` answers the deleted outcome as its result. `IntroductionCommandContext`
+loses `deleted_error`, the commands catching the kit's own error. A domain buyer builds the
+storefront client as D35 says and wraps it, and gains `arkhai-core-storefront-client`. The
+storefront client re-sends the identical signed request for a repeated `request_id` on one
+instance, so an exact-retry test is exact.
+
+Rejected: the three callables a domain buyer wires to its transport, a seam whose only job is
+choosing the transport the kit now owns.
+
+### D37 — Module placement, versions and the release record
+
+- The light kit: `settlement_config.py`, `client.py`, `routes.py` — the route and operation
+  constants and the request and response models the routes bind, from `seller_client.py`
+  and `introduction_routes.py` — `buyer_client.py`, `seller_client.py`, `admin_client.py`,
+  `buyer_commands.py`.
+- The storefront kit: `composition.py`, the route service with `strip_recorded_reveal`,
+  `custody_store.py`, `custody_loops.py`, `migrations.py`, `retention.py`, `store.py`.
+- Custody's contracts: `validation.py`, the record and error types the contracts name, and the
+  retention constants and disclosure value from `retention.py`, whose sweep stays in custody.
+- `core_buyer.introductions`, its test and its export are removed.
+- Versions: `arkhai-core-buyer` 0.9.0, `arkhai-kit-contact-exchange` 0.6.0 and both buyers
+  were bumped once in this change already; custody 0.1.0 is unreleased; the two new packages
+  start at 0.1.0; `arkhai-core-storefront-client` takes one bump.
+- `manifests/release-components.json` gains the two new units; `published-packages.md` gains
+  their rows, and the buyer rows gain `arkhai-core-storefront-client`; `ARCHITECTURE.toml`'s
+  mechanism rows take `kits`, and no override or exception row is added.
+- `core_buyer.delivery` stays: it is mechanism-neutral through `kit/delivery`.
+
+### D38 — The third round's cadence
+
+One round, in four sessions, then one implementation review and validation of it:
+
+1. Custody's contracts package (D33) and `StorefrontClientError.body` (D34).
+2. The mechanism's `kits` rule (D32) and the light contact-exchange kit with its clients
+   (D34, D36, D37, D39).
+3. `kit/contact-exchange-storefront`, both storefronts composed from it.
+4. Both buyers onto the clients (D35), `core_buyer.introductions` deleted, the storefronts'
+   tests and the end-to-end scenarios onto the clients, the exact-retry tests passing their
+   request id (`50 F3`), and the release record.
+
+Each session leaves a working tree, and each is sized to finish without compacting.
+
+### D39 — The typed clients validate by the shared contract before sending
+
+Each of the light kit's clients builds the request model its route binds before sending —
+`IntroductionStart` for a start, with custody's payload validator through its field
+validator; `IntroductionEnd` for an end; the obligation reference for a read or an operator's
+deletion — and a refusal raises the model's `ValidationError` before anything is signed. The
+buyer's `introduce` reports it as a usage error on `--contact`; `parse_contact` keeps only the
+`key=value` parsing. The storefront binds the same models and refuses on its own, whatever
+sent the request.
+
+This is the engineering guidance applied: `implementation.md`, "Route contracts and their HTTP
+binding" — "a typed caller and the server refuse it before dispatch" — and "Deciding which
+party is authoritative" — a party "cannot rely on the counterparty running a particular
+client". The storefront's own refusal is proven by a rejection-path test,
+`integration-tests.md`'s first exception, sending the body through the storefront client's
+`authenticated_request`. A buyer older than a storefront that loosens a bound refuses what that
+storefront would accept until it upgrades; D24 keeps the bounds a release shipped.
+
+Rejected:
+
+- The check in the command alone, the client a plain transport: it contradicts the guidance
+  above, and every other caller of the client sends unchecked.
+- No buyer-side check, the buyer signing and sending an over-bound payload to read the
+  storefront's refusal.
 
 ## Open Questions
 
@@ -747,6 +942,16 @@ introduction, credential-capable retries after a redaction, an exact retry compl
 failed start with one seller dispatch, and the migration-command mode. The
 storefront migration-chain tests prove the D15 and D28 migrations from 0.3.0 and 0.4.0
 databases. The contact-exchange lane scenarios keep passing, with early end added.
+Unit tests in `kit/introduction-custody-contracts` prove the validator's bounds and the role
+and context bounds. Unit tests in the light contact-exchange kit prove each client pair's
+parity, its request built from the shared model and refused before sending, the deleted
+outcome raised from a refused response's body, and a boundary test that the kit imports no
+storefront kit, custody store, SQLAlchemy or Tink; `core/storefront-client`'s tests prove a
+refused signed response's body on the error. The architecture check's tests prove a mechanism
+row listing two kits, each holding the scope and no other kit. Each storefront's integration
+tests reach the introduction routes through the clients, with a rejection-path test of an
+over-bound start body, and the exact-retry tests pass their request id through them; both
+buyers' tests drive the introduction commands over the clients.
 
 ## Design promotion record
 
@@ -768,4 +973,9 @@ databases. The contact-exchange lane scenarios keep passing, with early end adde
 | D28 | `docs/guidance/repository/`, a new file, `exact-retry-records.md`, stating what a route records for exact retry, its tags from that layer's tag table |
 | D29 | the `keyset-aead` capability's specification and architecture companion, created at closeout; `tools/README.md`, "Standalone infrastructure components"; `docs/guidance/repository/package-layers.md`; `docs/guidance/repository/published-packages.md`; `docs/operator-handbook.md` |
 | D30 | `openspec/changes/README.md`, `harden-shared-relays`' row; `kit/config/src/market_config/secret_at_rest.py`'s docstring |
-| D31 | `docs/development/ARCHITECTURE.md`, "Kit areas"; `docs/guidance/repository/published-packages.md`; `openspec/specs/contact-exchange-settlement/spec.md` — confirmed when its details are designed |
+| D31, D36 | `openspec/specs/contact-exchange-settlement/spec.md`, the mechanism's buyer commands over its typed clients |
+| D32 | `docs/guidance/repository/package-layers.md`, "Scope"; `docs/development/ARCHITECTURE.toml`'s mechanism rows; `docs/development/ARCHITECTURE.md`, "Kit areas"; `docs/guidance/repository/published-packages.md` |
+| D33 | the `introduction-custody` capability's architecture companion, created at closeout; `docs/development/ARCHITECTURE.md`, "Kit areas"; `docs/guidance/repository/published-packages.md` |
+| D34 | `core/storefront-client`'s module documentation of `StorefrontClientError` |
+| D35, D37, D38 | no permanent destination: D35 restates the per-request resolution the commands keep, D37 is placement the code and the release record carry, and D38 is change history |
+| D39 | `openspec/specs/contact-exchange-settlement/spec.md`; its grounds are `docs/guidance/engineering/implementation.md` and `integration-tests.md` as written, which gain nothing |
