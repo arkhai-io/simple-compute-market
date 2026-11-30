@@ -81,6 +81,16 @@ invalid proof is refused. An anonymous lookup of an expired, closed or taken-dow
 returns the ordinary unknown result. Authorized participants can inspect their own
 terminal history.
 
+Public RFQ search, exact lookup and query declaration requests carry a client
+request ID. Reuse the registry response-context proof already used by the draft
+public RFQ client. For each request whose context can be bound, sign both results
+and refusals under the active registry signer. Bind the HTTP method, operation,
+resource, request ID, response status and canonical body. A request without a
+usable ID receives an unsigned refusal. The client checks the exact pinned
+registry authority and its own request context before accepting the response.
+A registry identity label in the body is descriptive. The proof establishes its
+authority for the exchange.
+
 Supply and demand use distinct routes and records. Each has its own query results.
 
 ### D4 — Structured fields reuse the listing vocabulary
@@ -129,8 +139,9 @@ location types, and version. The registry derives it from the active compiled
 RFQ contract and gives it an ETag that includes the location reference snapshot.
 Clients using a declaration send its ETag with their search. A stale `If-Match`
 produces HTTP 412 and no result page. For signed search, version and filters are
-bound inputs to the query proof. A supplied invalid authentication proof is refused. The client reuses
-registry contract discovery and caches by authority and ETag. A registry without
+bound inputs to the query proof. A supplied invalid authentication proof is refused. The client reuses registry contract discovery, verifies the public declaration's
+response proof, and caches by the pinned authority and ETag. Include the active
+ETag in the signed declaration body and require the transport ETag to agree. A registry without
 this declaration is reported as lacking RFQ support. Existing listing clients
 continue to fetch and version the listing declaration independently.
 

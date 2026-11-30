@@ -26,7 +26,10 @@ with its allowed fields and operators and an ETag identifying its active
 semantics and location data. RFQ search MUST refuse a stale supplied ETag
 with HTTP 412. Unknown fields, invalid operators and malformed or empty
 operands MUST be refused. The declaration and its version are independent of
-the listing declaration's public contract.
+the listing declaration's public contract. The registry MUST sign the
+declaration with the active ETag in its response body. A typed client MUST
+verify its pinned registry authority and request context and check that the
+transport ETag agrees before caching the declaration.
 
 #### Scenario: An unsigned client discovers valid filters
 
@@ -37,6 +40,25 @@ the listing declaration's public contract.
 
 - **WHEN** an unsigned client filters RFQs using an ETag from a previous RFQ declaration
 - **THEN** the registry returns HTTP 412 and serves no page under that stale declaration
+
+### Requirement: Public RFQ exchanges prove their registry authority
+
+Public RFQ search, exact lookup and filter declaration SHALL accept a client
+request ID without requiring a caller signature on a public registry. The
+registry MUST sign the response status and body for a bindable request using
+its active signer. The proof MUST bind the method, operation, resource and
+request ID. The public client MUST check the pinned authority and expected
+request context before accepting a result or refusal.
+
+#### Scenario: A cached declaration has a substituted ETag
+
+- **WHEN** a registry's response body is otherwise valid but its transport ETag disagrees with the signed declaration body
+- **THEN** the client rejects it and caches neither the declaration nor its version
+
+#### Scenario: A public request supplies no usable request ID
+
+- **WHEN** the registry receives an unsigned RFQ request with a missing or unbindable ID
+- **THEN** it refuses the request without a response proof
 
 ### Requirement: RFQ account admission has an operation scope
 

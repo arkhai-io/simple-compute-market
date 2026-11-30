@@ -103,13 +103,21 @@ Open RFQ search and exact lookup by ID SHALL use the registry's supply read gate
 The registry SHALL preserve its identity in the result and keep private records in
 authorized projections. An invalid supplied proof MUST be refused. Anonymous
 lookup of a closed, expired or taken-down RFQ SHALL return the ordinary unknown
-result.
+result. Public RFQ clients MUST provide a usable request ID and verify the
+response context against the pinned registry authority before using the result.
+The registry MUST sign every bindable public result or refusal. A request
+without a usable ID receives an unsigned refusal.
 
 #### Scenario: Public supply admits an unsigned lookup
 
 - **WHEN** the registry allows anonymous supply reads and an unsigned visitor looks up an open RFQ
 - **THEN** the visitor receives the public request including its published note when present
 - **AND** the response contains the issuing registry identity and excludes party references, responses, introductions and contacts
+
+#### Scenario: A public result comes from the wrong authority
+
+- **WHEN** the client reads a public RFQ response supplied under an unexpected registry principal or a different request ID
+- **THEN** it rejects the response before using the result
 
 #### Scenario: The operator requires a read key
 
