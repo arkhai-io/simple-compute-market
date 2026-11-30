@@ -5,9 +5,9 @@
 Delivers D1–D3 and the registry-discovery delta's schema-driven listing validation:
 three additional exact GPU names, unchanged existing acceptance and registry carriers.
 
-- [ ] 1.1 Extend `core/registry/tests/integration/test_filter_spec.py` through the authenticated typed `RegistryClient` to publish, read back and exactly filter B300, A30 and RTX PRO 6000 Blackwell alongside an existing H200 listing, and reject an unknown model. Add only the three names to `core/registry/src/core_registry/filter-spec.yaml`; verify the focused application-integration case fails before the schema edit and passes afterwards, and that all original enum values, aliases, schema identity and version remain unchanged (D1, D2; registry-discovery delta).
-- [ ] 1.2 Bump `arkhai-core-registry` in `core/registry/pyproject.toml` from 0.7.0 to 0.7.1 and refresh required `uv.lock` files through `make lock`; verify the built registry wheel carries the expanded schema and packaging checks pass (D3; package-versions and locks guidance).
-- [ ] 1.3 Run registry unit and application-integration suites through their Make targets, then the required functional/precommit hooks including `make check-packaging` and all local suites. Record evidence, check the complete section diff in fresh context, and record the handoff and design-promotion destinations before committing (repository functional-check and implementation obligations).
+- [x] 1.1 Extend `core/registry/tests/integration/test_filter_spec.py` through the authenticated typed `RegistryClient` to publish, read back and exactly filter B300, A30 and RTX PRO 6000 Blackwell alongside an existing H200 listing, and reject an unknown model. Add only the three names to `core/registry/src/core_registry/filter-spec.yaml`; verify the focused application-integration case fails before the schema edit and passes afterwards, and that all original enum values, aliases, schema identity and version remain unchanged (D1, D2; registry-discovery delta).
+- [x] 1.2 Bump `arkhai-core-registry` in `core/registry/pyproject.toml` from 0.7.0 to 0.7.1 and refresh required `uv.lock` files through `make lock`; verify the built registry wheel carries the expanded schema and packaging checks pass (D3; package-versions and locks guidance).
+- [x] 1.3 Run registry unit and application-integration suites through their Make targets, then the required functional/precommit hooks including `make check-packaging` and all local suites. Record evidence, check the complete section diff in fresh context, and record the handoff and design-promotion destinations before committing (repository functional-check and implementation obligations).
 
 End-to-end: no existing system scenario selects these three exact names. No new
 system scenario is owed for an enum-only validation correction, whose full changed
@@ -18,6 +18,31 @@ publication/discovery and deal composition, without claiming they prove these na
 Owed by validation (ci tests.yml): dispatch the permitted tests workflow for the
 implemented commit and compare each job with the workflow's current dev baseline,
 as `.agents/evidence/ci.md` requires.
+
+### Section 1 evidence and handoff
+
+- Application integration: the new focused test failed before the enum edit on
+  B300 publication (HTTP 422), then passed after the edit. The complete registry
+  application-integration suite passes: 173 tests. Registry unit suite: 167 passed.
+- A parsed-schema comparison confirms exactly 42 agreed models, exactly three
+  additions, every old model retained, no duplicates, and all non-enum schema
+  values and aliases unchanged. The built registry 0.7.1 wheel contains that schema.
+- `make lock` passed; only the registry's own lock entry changed, from 0.7.0 to
+  0.7.1. Full required functional/precommit checks passed, including clean
+  packaging (83.1 seconds), every default unit/integration suite through
+  `make test` (3132.8 seconds), and the workflow/repository closing checks.
+- The local receipt describes tree `93d74547ed3c907d58ddf37d4d8b82703d1cc2c4`,
+  attempt `20261130T083143.013849Z`; its before/after tree checks passed. Only inert
+  completion and promotion notes were edited afterwards. This is not a receipt
+  for the resulting commit tree; normal validation assesses that commit separately.
+  Default native/external-process skips remain skips; no physical qualification is
+  claimed.
+- Independent fresh-context diff check against `fbe4f835a` found no unintended
+  dependency, shape, ABI, environment or guidance change; full-check evidence was
+  explicitly still pending at that check and subsequently passed as recorded above.
+  No findings were declined.
+- End-to-end coverage and the owed `ci tests.yml` line remain as planned; neither
+  pipeline nor Helm is claimed to exercise the three exact added names.
 
 ## 2. Closeout
 

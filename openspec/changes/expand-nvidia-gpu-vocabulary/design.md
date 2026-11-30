@@ -71,3 +71,16 @@ release operator's separate procedure.
 ## Open questions
 
 None.
+
+## Design promotion record
+
+| Accepted decision | Classification and permanent location |
+|---|---|
+| D1 — Accept the three canonical names | Permanent: archive merges the verified scenario into `openspec/specs/registry-discovery/spec.md`, Schema-driven listing validation. |
+| D2 — Preserve schema identity and prior acceptance | Follows the existing registry-discovery contract; no additional permanent rule or architecture edit. Withdrawal-before-rollback remains release readiness recorded in this change. |
+| D3 — Patch version and implementation cadence | Temporary change execution and existing package-version policy; no additional permanent destination. |
+
+The implementation changes the packaged vocabulary, its authenticated registry
+application-integration coverage, the distribution version and its own lock entry.
+It changes no database, wire carrier, schema identity or deployment. Closeout
+confirms the promotion and the archive performs the specification merge once.

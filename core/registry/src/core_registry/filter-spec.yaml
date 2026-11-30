@@ -87,6 +87,7 @@ listing_shape:
           # a curated indexer can shrink it.
           enum:
             # Datacenter — Blackwell
+            - B300
             - B200
             - B100
             # Grace Blackwell — DGX Spark
@@ -98,6 +99,7 @@ listing_shape:
             - A100
             - A40
             - A10
+            - A30
             # Datacenter — Ada Lovelace
             - L40S
             - L40
@@ -105,6 +107,8 @@ listing_shape:
             # Datacenter — Turing/Volta
             - V100
             - T4
+            # Workstation — Blackwell
+            - RTX PRO 6000 Blackwell
             # Workstation — Ada Lovelace
             - RTX 6000 Ada
             - RTX 5000 Ada
