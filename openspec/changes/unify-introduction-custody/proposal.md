@@ -198,8 +198,8 @@ This change builds one custody layer with both sets, and composes it into the st
 - D33: custody's contracts package to `introduction-custody`'s companion,
   `docs/development/ARCHITECTURE.md`, "Kit areas", and
   `docs/guidance/repository/published-packages.md`.
-- D34: a refused signed response's body to `core/storefront-client`'s documentation of
-  `StorefrontClientError`.
+- D34: a refused signed response's body to `core/storefront-client/README.md`,
+  "Authentication guarantees".
 - D35: no permanent destination — it keeps the per-request trust resolution the commands
   already make.
 - D36: the clients and what a domain buyer supplies to `contact-exchange-settlement`.

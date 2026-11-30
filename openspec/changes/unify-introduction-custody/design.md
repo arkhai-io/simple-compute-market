@@ -990,6 +990,6 @@ buyers' tests drive the introduction commands over the clients.
 | D31, D36 | `openspec/specs/contact-exchange-settlement/spec.md`, the mechanism's buyer commands over its typed clients |
 | D32 | `docs/guidance/repository/package-layers.md`, "Scope"; `docs/development/ARCHITECTURE.toml`'s mechanism rows; `docs/development/ARCHITECTURE.md`, "Kit areas"; `docs/guidance/repository/published-packages.md` |
 | D33 | the `introduction-custody` capability's architecture companion, created at closeout; `docs/development/ARCHITECTURE.md`, "Kit areas"; `docs/guidance/repository/published-packages.md` |
-| D34 | `core/storefront-client`'s module documentation of `StorefrontClientError` |
+| D34 | `core/storefront-client/README.md`, "Authentication guarantees" |
 | D35, D37, D38 | no permanent destination: D35 restates the per-request resolution the commands keep, D37 is placement the code and the release record carry, and D38 is change history |
 | D39 | `openspec/specs/contact-exchange-settlement/spec.md`; its grounds are `docs/guidance/engineering/implementation.md` and `integration-tests.md` as written, which gain nothing |
