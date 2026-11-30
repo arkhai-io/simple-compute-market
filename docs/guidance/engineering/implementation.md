@@ -6,8 +6,8 @@ tags: [engineering, implementation]
 
 How production code is written: what it guards against, what it builds rather than
 reuses, how shared behaviour is composed and classes are related, how a service's
-layers divide the work, which party decides, where a process reads the time, and how
-a long-running worker is driven by hand.
+layers divide the work, where a process reads the time, and how a long-running
+worker is driven by hand.
 
 ## No speculative guard code
 
@@ -101,41 +101,15 @@ every write path that needs it, individual and bulk alike, rather than repeated 
 adapter. The order is a default, not a ranking of messages: a path is not
 reordered, nor a lookup added, only to report a different error first.
 
-## Deciding which party is authoritative
-
-Where two components could each decide something, authority follows what each can
-see and what each controls, judged as if they were separate businesses that
-disagree: the authority is the party that can make its answer stick. Either party
-can refuse more than the other would; neither can make the other accept. A rule one
-party declares but does not enforce where it decides is therefore advisory to the
-other, whatever its wording; a rule that must bind every party acting for it belongs
-where it decides, over what a request carries. A warehouse that never sees an
-order's price, for example, cannot refuse an order on price, while a shop cannot
-make the warehouse ship stock it does not hold; the shop mirrors the warehouse's
-limits early only to avoid promising what the warehouse will refuse.
-
-The same judgement applies to what crosses a wire between parties. Anything a
-counterparty can send is handled on its own terms, whatever client produced it: a
-party cannot rely on the counterparty running a particular client, or on that
-client filling a field sensibly. An input a party needs is derived by that party
-rather than taken from the other's message, and a message missing what it must carry
-is refused at the point that acts on it, rather than read as asking for less.
-
-A timestamp is its source's claim, never an authoritative fact. Any receiver — a
-dispute authority included — orders the messages it receives by its own arrival, and
-that order holds only for that receiver. No party can prove the order in which two
-messages were originated or sent unless the later is derived from the earlier, for
-example by carrying a digest of it. A design that needs an origin order between two
-parties' messages makes the later message carry that derivation; one that needs only a
-single authority's order relies on that authority's own recorded sequence.
-
 ## One time source per process
 
 A process reads the time of the world — any instant it stores, signs, sends to
 another party, or compares with an instant another party knows — from one time
 source, installed by its composition root, and from nothing else. A read straight
 from the wall clock bypasses that source: where a test sets the time every party
-reads, the one read of the wall clock disagrees with every other party.
+reads, the one read of the wall clock disagrees with every other party. What an
+instant means once it crosses to another party is
+[Adversarial design, "Clocks"](adversarial-design.md#clocks).
 
 A duration of the process's own activity — a timeout, a poll budget, a backoff, a
 rate-limiter window, a loop interval — is not the time of the world. It is measured

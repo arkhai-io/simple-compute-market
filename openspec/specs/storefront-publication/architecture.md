@@ -44,7 +44,8 @@ authority on refusal or outage.
 
 ## Advisory publication, authoritative admission
 
-A listing is an offer based on the seller's latest complete capacity view. It is not a physical reservation.
+A listing is an offer based on the seller's latest complete capacity view. It is not a physical reservation
+([`adversarial-design.md`, "A copy of another party's rule only avoids a refusal"](../../../docs/guidance/engineering/adversarial-design.md#a-copy-of-another-partys-rule-only-avoids-a-refusal)).
 
 ```text
 site projections → storefront cache → listing reconciliation → registry
@@ -52,7 +53,7 @@ site projections → storefront cache → listing reconciliation → registry
        └──────── authoritative reservation occurs at the site
 ```
 
-Publication must be feasibility-based rather than derived solely from aggregate totals. An unavailable site is not authoritative evidence of zero capacity, so refresh failure retains the last complete cached generation and records staleness instead of closing listings destructively.
+Publication must be feasibility-based rather than derived solely from aggregate totals. An unavailable site is not authoritative evidence of zero capacity, so refresh failure retains the last complete cached generation and records staleness instead of closing listings destructively ([`adversarial-design.md`, "An authority that cannot be reached has said nothing"](../../../docs/guidance/engineering/adversarial-design.md#an-authority-that-cannot-be-reached-has-said-nothing)).
 
 ## Projection families
 

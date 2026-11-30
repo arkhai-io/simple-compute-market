@@ -124,7 +124,7 @@ procedure.
 
 The site is the party that can see the host and that owns the lease's release, so it is
 where an operator's assertion belongs
-(`docs/guidance/engineering/implementation.md`, "Deciding which party is authoritative").
+(`docs/guidance/engineering/adversarial-design.md`, "One party decides each thing").
 
 Rejected: a seller command acknowledging physical recovery at the storefront. It would
 add a command kind, a client method and an audit record for an assertion the site

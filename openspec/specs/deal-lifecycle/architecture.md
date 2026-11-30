@@ -96,9 +96,12 @@ by the shared loop controller; the site has no payment dependency or credential.
 | Dispute authority extend, lift and remedy effects | Payment authority, outside SCM |
 
 Commands have stable operation keys and accepted/rejected/pending/unknown outcomes.
-Unknown is not failure or success: read and same-key retry resolve it. Payment and
-dispute records have separate sequence/cursor domains; no global order is inferred.
-Exact signed records are retained separately from each refresh's current outcome.
+Unknown is not failure or success: read and same-key retry resolve it
+([`adversarial-design.md`, "An unknown outcome is neither success nor failure"](../../../docs/guidance/engineering/adversarial-design.md#an-unknown-outcome-is-neither-success-nor-failure)). Payment and
+dispute records have separate sequence/cursor domains; no global order is inferred
+([`adversarial-design.md`, "One authority's sequence orders its own decisions"](../../../docs/guidance/engineering/adversarial-design.md#one-authoritys-sequence-orders-its-own-decisions)).
+Exact signed records are retained separately from each refresh's current outcome
+([`adversarial-design.md`, "Evidence is kept as the exact bytes received, apart from current state"](../../../docs/guidance/engineering/adversarial-design.md#evidence-is-kept-as-the-exact-bytes-received-apart-from-current-state)).
 Snapshot verification checks mode, deal/mandate/receipt binding, identity validity
 windows and the durable minimum sequence before state consumption. A failed refresh
 does not turn an old verified view into current successful observation.
@@ -140,7 +143,8 @@ and one stopped mid-page services that page again.
 End service retains every final request: stable source identity, actor, cause,
 instant, evidence and controlling source, including equal-time/superseded requests.
 Earliest instant wins; stable identity orders ties (buyer-surrender/payment-stop
-sources sort before site-event echoes). There is one delivery end, not separate
+sources sort before site-event echoes)
+([`adversarial-design.md`, "Ties are broken by a stated rule"](../../../docs/guidance/engineering/adversarial-design.md#ties-are-broken-by-a-stated-rule)). There is one delivery end, not separate
 local financial and physical end decisions. Ruling attribution uses the pinned
 dispute-record signer; payment account-to-principal mapping is injected from
 accepted identities and never inferred from account syntax.
@@ -188,9 +192,11 @@ Non-delivery is established at the earlier of term end and the accepted delivery
 deadline after max(commitment, Agreement start), without durable timely available
 evidence. Site activation is not buyer delivery. Never-delivered correction fixes
 Agreement start as its basis: journal now, wait until start if future, and never
-future-date or recompute a filing. A later lawful stop cannot erase prior failure.
+future-date or recompute a filing. A later lawful stop cannot erase prior failure
+([`adversarial-design.md`, "A recorded fact is not undone by a later one"](../../../docs/guidance/engineering/adversarial-design.md#a-recorded-fact-is-not-undone-by-a-later-one)).
 A seller exceptional end journals a cause=payee case and sends no stop/reverse for
-that remedy. Physical teardown does not wait for filing, classification or ruling.
+that remedy. Physical teardown does not wait for filing, classification or ruling
+([`adversarial-design.md`, "Work a party can do alone does not wait for others"](../../../docs/guidance/engineering/adversarial-design.md#work-a-party-can-do-alone-does-not-wait-for-others)).
 
 Due ends terminate now; future ends truncate at second precision or finer.
 Before dispatch, release only behind the site's guard; in-flight create is adopted
@@ -213,7 +219,8 @@ revision, end service returns `pending`, its reason naming the journaled answer 
 changed one, and journals nothing; the delivery path drives a pending phase again later.
 Answers are compared by status alone, since a fresh read's evidence references differ
 every time. A changed answer can therefore only hold a phase back, never advance one, as
-financial evidence only narrows admission. The watch's record of an end moves the
+financial evidence only narrows admission
+([`adversarial-design.md`, "Pending never allows, and later evidence only narrows"](../../../docs/guidance/engineering/adversarial-design.md#pending-never-allows-and-later-evidence-only-narrows)). The watch's record of an end moves the
 revision, and admission then answers `ended`; an end already due by now is admission's
 own refusal and is returned as it is, not as a changed answer. Teardown follows the end
 the watch records, never an authorization.
@@ -225,7 +232,8 @@ is a courtesy lost while the storefront is down, so end service learns of the st
 only when the payment watch
 records the authority's final stop. For a deal that is not once-only, admission's
 missed-deadline branch therefore acts only on a successful payment observation made
-at or after the deadline that shows no lawful end effective at or before it. Until
+at or after the deadline that shows no lawful end effective at or before it
+([`adversarial-design.md`, "A decision's outcome is learned from its authority, after its deadline"](../../../docs/guidance/engineering/adversarial-design.md#a-decisions-outcome-is-learned-from-its-authority-after-its-deadline)). Until
 one is made admission answers `awaiting_observation` at the unchanged revision; end
 service keeps an answer that admits nothing and turns an allow into pending, so
 nothing is recorded or filed. The servicing cycle reads the payment authority before
@@ -292,7 +300,8 @@ client in both domains, with recorded profile signer and storefront trust;
 `market bare-metal teardown` is its deprecated alias, printing a notice naming `end`.
 For a once-only deal `end` is the surrender below.
 end_delivery has no supplied at: the seller signs its durable receipt time and
-preserves it on retry. It ends delivery immediately, even before fulfillment or
+preserves it on retry
+([`adversarial-design.md`, "A decision about time is made on its authority's clock"](../../../docs/guidance/engineering/adversarial-design.md#a-decision-about-time-is-made-on-its-authoritys-clock); [`adversarial-design.md`, "A recorded instant does not move"](../../../docs/guidance/engineering/adversarial-design.md#a-recorded-instant-does-not-move)). It ends delivery immediately, even before fulfillment or
 without a financial adapter. Once-only/Alkahest surrender invents no refund or stop;
 outside-settlement introductions refuse it. Reads return delivery evidence even
 when the authority view is explicitly unsupported or unavailable.
@@ -304,7 +313,8 @@ the one assertion the authority rules on without a person, and only because of i
 direction: signing "the buyer surrendered at T" or "I never delivered" can only
 cost the payee, so there is nothing to weigh; an assertion the seller could gain by
 is evidence a person weighs against the buyer's own records, and silence rules
-nothing. An uncertain surrender
+nothing
+([`adversarial-design.md`, "A party lies to gain, never to lose"](../../../docs/guidance/engineering/adversarial-design.md#a-party-lies-to-gain-never-to-lose)). An uncertain surrender
 is retried under the same key before a claim is fixed; a selected earlier seller
 end suppresses automatic payer filing. Delivery acknowledgement, payment command
 and case protection are distinct outcomes.
@@ -312,7 +322,8 @@ and case protection are distinct outcomes.
 A rate deal's normal end is the buyer's own stop: `end` journals the payer's stop at
 the payment authority, then sends a stable-key `hint`. With a nonzero payer notice it
 sends no `end_delivery`, and delivery continues until watch observes the effective
-stop and end service acts. A hint or read failure never changes the stop's outcome.
+stop and end service acts. A hint or read failure never changes the stop's outcome
+([`adversarial-design.md`, "A courtesy message carries no weight"](../../../docs/guidance/engineering/adversarial-design.md#a-courtesy-message-carries-no-weight)).
 When the payment authority cannot be reached, the buyer half keeps the journaled stop
 and retries it under the same key, and billing runs until it lands; the storefront is
 never a buyer payment-command relay and cannot stop the buyer's billing.
@@ -389,10 +400,12 @@ push to the storefront is a separately acknowledged consumer of that event. Stor
 signed wrappers
 survive retries and signer changes; authenticated lease reads recover the same
 bytes. Both parties retain obtained reports. The site report is independent
-signed evidence, not a payment stop, delivery attestation or proof of free capacity.
+signed evidence, not a payment stop, delivery attestation or proof of free capacity
+([`adversarial-design.md`, "A signed record is its signer's claim"](../../../docs/guidance/engineering/adversarial-design.md#a-signed-record-is-its-signers-claim)).
 A buyer verifies it directly only with independent trust in the site signer;
 otherwise it keeps the bytes for adjudication. A seller can withhold a report,
-so buyer protection cannot depend on receiving it.
+so buyer protection cannot depend on receiving it
+([`adversarial-design.md`, "The party a record protects keeps it"](../../../docs/guidance/engineering/adversarial-design.md#the-party-a-record-protects-keeps-it)).
 See [site capacity](../site-capacity/architecture.md#intended-end-evidence) and
 [physical provisioning](../physical-provisioning/architecture.md#lease-end-report-delivery).
 
@@ -459,7 +472,8 @@ non-prestart time and no prior mechanical delivery-end ruling. Other cases remai
 human-triaged; silence never rules. Signed basis is payee_filed/payee_signed/operator.
 No response bound is asked of the authority and none is a gate: a binding bound ends
 cases filed faster than they can be ruled in default judgements against someone, and
-one large enough to avoid that is no bound. Parties agree to their authority before
+one large enough to avoid that is no bound
+([`adversarial-design.md`, "A ruling is bounded in time where records decide it, and in cost where they do not"](../../../docs/guidance/engineering/adversarial-design.md#a-ruling-is-bounded-in-time-where-records-decide-it-and-in-cost-where-they-do-not)). Parties agree to their authority before
 the deal, and a seller mistreated by one chooses another for its next deals; the
 marketplace does not protect a party from its own chosen mediator. An advisory
 expected time to rule, if the authority publishes one, is shown as advisory.

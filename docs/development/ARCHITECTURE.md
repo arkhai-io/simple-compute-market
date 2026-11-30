@@ -579,9 +579,11 @@ separately, preserving each counterpart's accepted/rejected/pending/unknown answ
 | Seller physical delivery end | Own storefront/end service |
 | Dispute authority extend/lift and remedy effects | Payment authority, outside SCM |
 
-Authorities are trusted for their own records, never inferred from a peer hint.
+Authorities are trusted for their own records, never inferred from a peer hint
+([`adversarial-design.md`, "An authority speaks for its own records and nothing else"](../guidance/engineering/adversarial-design.md#an-authority-speaks-for-its-own-records-and-nothing-else)).
 The buyer's protection is its own authority action and retained evidence/case,
-not counterparty cooperation or the assumption that the seller runs SCM. Signed
+not counterparty cooperation or the assumption that the seller runs SCM
+([`adversarial-design.md`, "No party's protection depends on its counterparty"](../guidance/engineering/adversarial-design.md#no-partys-protection-depends-on-its-counterparty)). Signed
 claim formats and mechanism-defined commitment keep alternative arbiters possible.
 Current Alkahest has no lifecycle adapter and is used at the user's own risk.
 See [lifecycle authority limits](../../openspec/specs/deal-lifecycle/architecture.md#current-limits).
@@ -589,14 +591,15 @@ See [lifecycle authority limits](../../openspec/specs/deal-lifecycle/architectur
 ### Deciding which party is authoritative
 
 Authority is the party that can make its answer stick
-([`implementation.md`, "Deciding which party is authoritative"](../guidance/engineering/implementation.md#deciding-which-party-is-authoritative)).
+([`adversarial-design.md`, "Authority"](../guidance/engineering/adversarial-design.md#authority)).
 Applied across the storefront–site boundary:
 
 - **The site never sees commercial terms.** Nothing commercial crosses the
   provisioning boundary — a capacity claim carries dimensions, offering mode, and
   placement requirements, never a price — so a site cannot refuse a deal on price.
   A price a site declares on its pools is a default the storefront may adopt or
-  replace through its own override, and the storefront's resolution decides.
+  replace through its own override, and the storefront's resolution decides
+([`adversarial-design.md`, "A value declared to the deciding party can only ever be advisory"](../guidance/engineering/adversarial-design.md#a-value-declared-to-the-deciding-party-can-only-ever-be-advisory)).
 - **The site sees every dimension a claim reserves and controls admission**, so it
   prevails on physical capacity, offering mode, and the host requirement. A
   storefront that has agreed a shape cannot make the site admit it; the storefront
@@ -606,11 +609,13 @@ Applied across the storefront–site boundary:
   accept.**
 
 A rule a site declares but does not enforce at admission is therefore advisory to
-the storefront whatever its wording. A rule that must bind every storefront acting
+the storefront whatever its wording
+([`adversarial-design.md`, "Either party can refuse more, and neither can make the other accept"](../guidance/engineering/adversarial-design.md#either-party-can-refuse-more-and-neither-can-make-the-other-accept)). A rule that must bind every storefront acting
 for a site belongs in site admission, over what a claim carries.
 
 The same judgement applies to what crosses a wire between parties: anything a
-counterparty can send is handled on its own terms, whatever client produced it. So
+counterparty can send is handled on its own terms, whatever client produced it
+([`adversarial-design.md`, "No party relies on the counterparty's software"](../guidance/engineering/adversarial-design.md#no-party-relies-on-the-counterpartys-software); [`adversarial-design.md`, "Claim admissibility"](../guidance/engineering/adversarial-design.md#claim-admissibility)). So
 an escrow proposal that names no escrow
 contract is refused at the seller's materialization chokepoint as well as by its
 default shape guard, rather than read as a negotiation carrying no escrow, and a
@@ -619,7 +624,8 @@ other's message (see "Settlement configuration").
 
 ### Omission states no commitment
 
-A term a declaration leaves out states that nothing is committed on it. It is not a
+A term a declaration leaves out states that nothing is committed on it
+([`adversarial-design.md`, "Omission states no commitment"](../guidance/engineering/adversarial-design.md#omission-states-no-commitment)). It is not a
 default value and not an error: the decision belongs to the party holding the next
 decision, and site admission keeps the last word on whether a deal is scheduled and
 provisioned. Existing terms already behave this way. A dimension a VM shape omits is
@@ -685,7 +691,7 @@ A listing's capacity backing is declared by the pool it derives from and read fr
 
 Every VM listing is a listing shape, and a published dimension is a commitment: the claim a VM listing produces reserves every quantity it publishes, so it publishes exactly the quantities its shape declares. A dimension its shape omits is outside the commitment; fulfillment may supply it from the pool's configured VM defaults or leave it to downstream provisioning, and the operator keeps capacity sufficient for it. A VM shape comes from the storefront's own override for that site and pool, else the pool's `listing_shapes` hint, else the VM domain's default generator, and it is published only where a source member is feasible for it.
 
-A bare-metal listing's shape is derived, not chosen: it is its Physical Resource's declaration read through the compute-family schema, published under the same flat names so the compute filters read both domains alike. Its commitment is one whole unit: the claim reserves exactly one `units` of the resource, exclusively, and requires the shape's attributes, while the shape's quantities describe what that unit contains rather than being reserved one by one. The shape's digest completes the listing's derivation identity, so a corrected declaration closes the listing and publishes a successor. A bare-metal listing is backed or unbacked, as its pool declares. Some of its fields commit the marketplace to delivering something — its host identity, physical host identity, and access methods — and these delivery terms are the backing delegate's decision: a backed listing carries every one, and an unbacked listing, which nothing stands behind, carries none, even where its declaration names a host. The site builds a resource's publication view through the delegate's `carry_delivery_terms`, and the trusted view carrier the site and the storefront share applies its `delivery_term_constraints` against the containing pool's backing, so a view contradicting its pool refuses the site's generation. An unbacked listing is never judged against availability; it is refused only by its declaration. API-credit listings are not listing shapes. A configured site whose projection the storefront does not hold is unknown, not empty: its listings are held, and nothing is derived in its place. See the [storefront publication architecture](../../openspec/specs/storefront-publication/architecture.md#listing-shapes-and-the-storefronts-authority).
+A bare-metal listing's shape is derived, not chosen: it is its Physical Resource's declaration read through the compute-family schema, published under the same flat names so the compute filters read both domains alike. Its commitment is one whole unit: the claim reserves exactly one `units` of the resource, exclusively, and requires the shape's attributes, while the shape's quantities describe what that unit contains rather than being reserved one by one. The shape's digest completes the listing's derivation identity, so a corrected declaration closes the listing and publishes a successor. A bare-metal listing is backed or unbacked, as its pool declares. Some of its fields commit the marketplace to delivering something — its host identity, physical host identity, and access methods — and these delivery terms are the backing delegate's decision: a backed listing carries every one, and an unbacked listing, which nothing stands behind, carries none, even where its declaration names a host. The site builds a resource's publication view through the delegate's `carry_delivery_terms`, and the trusted view carrier the site and the storefront share applies its `delivery_term_constraints` against the containing pool's backing, so a view contradicting its pool refuses the site's generation. An unbacked listing is never judged against availability; it is refused only by its declaration. API-credit listings are not listing shapes. A configured site whose projection the storefront does not hold is unknown, not empty: its listings are held, and nothing is derived in its place ([`adversarial-design.md`, "An authority that cannot be reached has said nothing"](../guidance/engineering/adversarial-design.md#an-authority-that-cannot-be-reached-has-said-nothing)). See the [storefront publication architecture](../../openspec/specs/storefront-publication/architecture.md#listing-shapes-and-the-storefronts-authority).
 
 VM and bare-metal publication each run on their own as a storefront lifecycle loop over the site projections the storefront holds, and every listing, backed or unbacked, derives only from those projections: a storefront holds no physical inventory to derive from. A publication command is a client of that loop, run through the storefront's administrator API. Terms of sale come only from durable sources — pool declarations, per-pool overrides, and configuration — never from a command's arguments. A storefront that derives listings from site projections refuses to start when publishing is impossible for the whole storefront: no registry, or one without its authority pin; no enabled settlement mechanism; or no site, or a site not bound to exactly one service peer. Missing storefront-wide terms are not such a case, because a pool's override or hint may state them. A pool that resolves no lease bound is held and reported; a candidate whose pool resolves no settlement clause is refused as `no_settlement_option`, its open listing closed through reconciliation and reopened once a clause resolves.
 
@@ -710,7 +716,8 @@ immutable site-signed `lease_ended` reports state intended end before teardown;
 the capacity-released callback states proven capacity return. Each is a consumer
 of the event the site records with its transition ([Events](#events)).
 Authenticated lease reads recover the original signed reports. Neither an intended end nor its push
-acknowledgement frees capacity. Fulfillment status/results remain pull surfaces.
+acknowledgement frees capacity
+([`adversarial-design.md`, "Intent and outcome are separate records"](../guidance/engineering/adversarial-design.md#intent-and-outcome-are-separate-records)). Fulfillment status/results remain pull surfaces.
 A storefront reconciles listings for every capacity delta regardless of initiator.
 See [site evidence](../../openspec/specs/site-capacity/architecture.md#intended-end-evidence).
 
@@ -804,7 +811,7 @@ A marketplace principal is the complete canonical `{scheme, identifier}` credent
 
 Authenticated service-to-service calls use the scheme-neutral version 2 request and response proofs in both directions. The caller binds its role, complete principal, semantic operation and resource, request identity, timestamp, and canonical body digest; the authority reserves the replay identity before dispatch. The response or callback is likewise signed and verified against the exact public service principal and role pinned for that connection before its payload is trusted. Trust therefore comes from operator-configured public principals and authority bindings, never from an address or principal asserted inside the payload, an administrator token, or access to either side's signer credential.
 
-Each signed hop checks the signer's timestamp against the verifier's own instant within a skew, 300 s almost everywhere, in both directions, so the two parties on a hop must agree on time within it. A timestamp is a claim checked within a tolerance, never an order between two parties. Every signer and verifier therefore reads its timestamps and its freshness reference from its process's one time source ([injected time](../../openspec/specs/injected-time/architecture.md#one-source-per-process)). In an end-to-end lane every party — the storefronts, the provisioning service and the site it hosts, the registries, the API-credits service and the site ledger it hosts, the sample app's metering middleware, both lane doubles, the chain, the buyer and the harness's own signing clients — runs on one lane time the scenario sets, so moving time keeps every hop within the skew: a party moved alone would break every signed exchange with a party that did not move ([lane time](../../openspec/specs/test-compatibility/architecture.md#lane-time-and-the-doubles-controls)). The skew stays a security parameter no configuration widens. One operation alone is exempt from request freshness: the time-setting operation of a signed administrator surface, present only on an instance configured for injected time, whose signature, principal, operation and request-id reservation are verified as every request's ([`marketplace-identity`](../../openspec/specs/marketplace-identity/spec.md)).
+Each signed hop checks the signer's timestamp against the verifier's own instant within a skew, 300 s almost everywhere, in both directions, so the two parties on a hop must agree on time within it. A timestamp is a claim checked within a tolerance, never an order between two parties ([`adversarial-design.md`, "Freshness is a tolerance, not an order"](../guidance/engineering/adversarial-design.md#freshness-is-a-tolerance-not-an-order)). Every signer and verifier therefore reads its timestamps and its freshness reference from its process's one time source ([injected time](../../openspec/specs/injected-time/architecture.md#one-source-per-process)). In an end-to-end lane every party — the storefronts, the provisioning service and the site it hosts, the registries, the API-credits service and the site ledger it hosts, the sample app's metering middleware, both lane doubles, the chain, the buyer and the harness's own signing clients — runs on one lane time the scenario sets, so moving time keeps every hop within the skew: a party moved alone would break every signed exchange with a party that did not move ([lane time](../../openspec/specs/test-compatibility/architecture.md#lane-time-and-the-doubles-controls)). The skew stays a security parameter no configuration widens. One operation alone is exempt from request freshness: the time-setting operation of a signed administrator surface, present only on an instance configured for injected time, whose signature, principal, operation and request-id reservation are verified as every request's ([`marketplace-identity`](../../openspec/specs/marketplace-identity/spec.md)).
 
 ### The administrator's reach
 
@@ -1072,7 +1079,8 @@ Alkahest: Agreement → SettlementPlan → active obligations → Receipt
 
 ### Capacity reservation
 
-Negotiation-time availability is advisory. Authoritative reservation occurs at a site authority.
+Negotiation-time availability is advisory. Authoritative reservation occurs at a site authority
+([`adversarial-design.md`, "A copy of another party's rule only avoids a refusal"](../guidance/engineering/adversarial-design.md#a-copy-of-another-partys-rule-only-avoids-a-refusal)).
 
 1. The storefront reads snapshots for listing and policy decisions.
 2. Accepted terms create a TTL soft hold where required.
@@ -1080,9 +1088,9 @@ Negotiation-time availability is advisory. Authoritative reservation occurs at a
 4. Fulfillment runs against the committed reservation.
 5. Lease expiry or early termination invokes physical teardown before capacity release.
 
-A reserve may carry a placement key in its deal reference, `<negotiation_id>:<placement>`, naming the deal and the purpose of the placement (`hold` or `settlement`). The site treats it as an idempotency key beside `escrow_uid`: an exact replay returns the recorded reservation in whatever state it has reached, and a replay that changes the request is refused with nothing written. The site judges a replay against the request it recorded at admission rather than the row, since commit and truncation move the row's window. A storefront whose reserve acknowledgement is lost therefore finds the same reservation rather than leaving an orphan, and a lapsed hold is replaced under a different placement.
+A reserve may carry a placement key in its deal reference, `<negotiation_id>:<placement>`, naming the deal and the purpose of the placement (`hold` or `settlement`). The site treats it as an idempotency key beside `escrow_uid`: an exact replay returns the recorded reservation in whatever state it has reached, and a replay that changes the request is refused with nothing written ([`adversarial-design.md`, "A retry is the same request"](../guidance/engineering/adversarial-design.md#a-retry-is-the-same-request)). The site judges a replay against the request it recorded at admission rather than the row, since commit and truncation move the row's window. A storefront whose reserve acknowledgement is lost therefore finds the same reservation rather than leaving an orphan, and a lapsed hold is replaced under a different placement.
 
-A site also records a delivered lease's activation: once, from its own clock, addressed by the reservation identity alone, the instant the lease began running. Activation is a fact of the lease's lifecycle that the site records, not delivery evidence: the deal lifecycle judges delivery from the storefront's own records, and a lease with no recorded activation, including one older than the record, says nothing about whether it was delivered. It changes neither the lease's window nor admission. The compute delivery path calls it through the storefront's guarded capacity path once the fulfillment is ready and before billing starts, so every lease delivered on that path records its activation; a lease delivered earlier records none. See the [site-capacity architecture](../../openspec/specs/site-capacity/architecture.md#reservation-lifecycle).
+A site also records a delivered lease's activation: once, from its own clock, addressed by the reservation identity alone, the instant the lease began running ([`adversarial-design.md`, "A decision about time is made on its authority's clock"](../guidance/engineering/adversarial-design.md#a-decision-about-time-is-made-on-its-authoritys-clock)). Activation is a fact of the lease's lifecycle that the site records, not delivery evidence: the deal lifecycle judges delivery from the storefront's own records, and a lease with no recorded activation, including one older than the record, says nothing about whether it was delivered. It changes neither the lease's window nor admission. The compute delivery path calls it through the storefront's guarded capacity path once the fulfillment is ready and before billing starts, so every lease delivered on that path records its activation; a lease delivered earlier records none. See the [site-capacity architecture](../../openspec/specs/site-capacity/architecture.md#reservation-lifecycle).
 
 A reservation whose negotiated shape changes is superseded, never mutated: `CapacityLedgerService.resize_reservation` atomically releases the old reservation and admits a new one under a new `capacity_reservation_id`, so the reservation's committed dimensions always reflect the shape actually being negotiated. Scheduling (see "Fulfillment" below) MAY further narrow within a reservation's bound for a placement or pricing check against a candidate shape; a scheduling narrower than the reservation reports back exactly what it scheduled, not the reservation's original shape, since that is what gets provisioned if accepted (`openspec/specs/site-capacity/spec.md`'s committed-dimensions-through-scheduling requirement). `resize_reservation` has no negotiation-side caller, because no storefront holds capacity before a negotiation's shape is final: an acceptance hold, where configured, claims the agreed shape, and otherwise the claim built at settlement from the agreed shape is reserved fresh, so there is nothing to resize. A hold placed while the shape is still negotiated would be its first caller.
 
