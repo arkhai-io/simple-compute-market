@@ -220,6 +220,15 @@ which the mechanism's commands recover it.
   reaches the storefront without passing through the mechanism's client
 - **THEN** the storefront refuses it and persists nothing
 
+#### Scenario: A malformed obligation reference
+
+- **WHEN** a read, an end, or an operator's deletion names an obligation reference that is
+  not 64 lowercase hexadecimal characters
+- **THEN** the mechanism's client refuses it before signing, and nothing is sent
+- **AND** the same request reaching the storefront by another sender is refused as
+  invalid before any introduction is looked up, while a well-formed reference naming no
+  introduction keeps the absent-record outcome
+
 ## ADDED Requirements
 
 ### Requirement: A storefront holds its introductions in introduction custody

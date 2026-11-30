@@ -740,8 +740,9 @@ kit/contact-exchange-storefront  arkhai-kit-contact-exchange-storefront 0.1.0  m
 
 Buyers depend on the light kit alone; the storefronts depend on both. The light kit depends
 on `arkhai-core`, custody's contracts (D33), the settlement runtime, the storefront client
-(D34), pydantic and typer; the storefront kit on the light kit, custody, the migration engine,
-the identity kit, the settlement runtime, the time component and SQLAlchemy. The storefront kit
+(D34), pydantic and typer; the storefront kit on `arkhai-core`, whose settlement types its
+composition imports, the light kit, custody, the migration engine, the identity kit, the
+settlement runtime, the time component and SQLAlchemy. The storefront kit
 depends on the light kit and never the reverse, held by acyclicity and by a boundary test in
 the light kit forbidding the import, as `kit/site` and `kit/resource-pools` hold theirs.
 
@@ -853,9 +854,11 @@ class RecoveredIntroductionRun:
 `start_introduction` and `read_introduction` raise `IntroductionPayloadsDeleted`;
 `end_introduction` answers the deleted outcome as its result. `IntroductionCommandContext`
 loses `deleted_error`, the commands catching the kit's own error. A domain buyer builds the
-storefront client as D35 says and wraps it, and gains `arkhai-core-storefront-client`. The
-storefront client re-sends the identical signed request for a repeated `request_id` on one
-instance, so an exact-retry test is exact.
+storefront client as D35 says and wraps it, and gains `arkhai-core-storefront-client`. A
+repeated `request_id` on one instance, with its content unchanged, is an exact retry under the
+replay contract: the storefront client refuses changed content and signs the request again,
+and the replay hash excludes freshness and the lookup key, so an exact-retry test is exact
+without byte-identical requests.
 
 Rejected: the three callables a domain buyer wires to its transport, a seam whose only job is
 choosing the transport the kit now owns.
@@ -863,8 +866,8 @@ choosing the transport the kit now owns.
 ### D37 — Module placement, versions and the release record
 
 - The light kit: `settlement_config.py`, `client.py`, `routes.py` — the route and operation
-  constants and the request and response models the routes bind, from `seller_client.py`
-  and `introduction_routes.py` — `buyer_client.py`, `seller_client.py`, `admin_client.py`,
+  constants, the request and response models the routes bind, from `seller_client.py`
+  and `introduction_routes.py`, and the obligation-reference type (D39) — `buyer_client.py`, `seller_client.py`, `admin_client.py`,
   `buyer_commands.py`.
 - The storefront kit: `composition.py`, the route service with `strip_recorded_reveal`,
   `custody_store.py`, `custody_loops.py`, `migrations.py`, `retention.py`, `store.py`.
@@ -897,11 +900,20 @@ Each session leaves a working tree, and each is sized to finish without compacti
 
 Each of the light kit's clients builds the request model its route binds before sending —
 `IntroductionStart` for a start, with custody's payload validator through its field
-validator; `IntroductionEnd` for an end; the obligation reference for a read or an operator's
-deletion — and a refusal raises the model's `ValidationError` before anything is signed. The
+validator; `IntroductionEnd` for an end; the obligation reference for a read, an end's path or
+an operator's deletion — and a refusal raises the model's `ValidationError` before anything is
+signed. The
 buyer's `introduce` reports it as a usage error on `--contact`; `parse_contact` keeps only the
 `key=value` parsing. The storefront binds the same models and refuses on its own, whatever
 sent the request.
+
+The obligation reference is one constrained type in the light kit's `routes.py`, 64 lowercase
+hexadecimal characters (`69 F2`): `IntroductionStart.obligation_ref` uses it, both storefronts
+bind it at the read, end and operator-delete path parameters, and every client validates a
+reference through it before signing or formatting it into a path. A malformed reference is
+something the request establishes by itself, so the client refuses it and the storefront
+answers 422 before any lookup; a well-formed reference naming no introduction keeps the
+absent-record outcome.
 
 This is the engineering guidance applied: `implementation.md`, "Route contracts and their HTTP
 binding" — "a typed caller and the server refuse it before dispatch" — and "Deciding which
@@ -944,13 +956,15 @@ storefront migration-chain tests prove the D15 and D28 migrations from 0.3.0 and
 databases. The contact-exchange lane scenarios keep passing, with early end added.
 Unit tests in `kit/introduction-custody-contracts` prove the validator's bounds and the role
 and context bounds. Unit tests in the light contact-exchange kit prove each client pair's
-parity, its request built from the shared model and refused before sending, the deleted
+parity, its request built from the shared model and refused before sending, a malformed
+obligation reference refused before signing, the deleted
 outcome raised from a refused response's body, and a boundary test that the kit imports no
 storefront kit, custody store, SQLAlchemy or Tink; `core/storefront-client`'s tests prove a
 refused signed response's body on the error. The architecture check's tests prove a mechanism
 row listing two kits, each holding the scope and no other kit. Each storefront's integration
-tests reach the introduction routes through the clients, with a rejection-path test of an
-over-bound start body, and the exact-retry tests pass their request id through them; both
+tests reach the introduction routes through the clients, with rejection-path tests of an
+over-bound start body and of a malformed obligation reference on the read, end and
+operator-delete paths, answered 422, and the exact-retry tests pass their request id through them; both
 buyers' tests drive the introduction commands over the clients.
 
 ## Design promotion record
