@@ -128,8 +128,8 @@ delivers nothing.
 One rule of `introduction-delivery` changes with D28 (17 F1): an exact retry of a start
 whose completion failed runs the start again and completes the reveal, as a new start
 does, instead of answering its recorded 503. The rule it replaces rested only on every
-route answering an exact replay with its recorded outcome, which `marketplace-identity`'s
-credential-capable routes no longer do. Dispatch stays at most once, held by the seller
+route answering an exact replay with its recorded outcome, which a route declared `RERUN`
+under the admission core no longer does. Dispatch stays at most once, held by the seller
 dispatch claim, and completion stays the buyer's, by a start of its own.
 
 ### D10 — A mechanism-neutral kit and its own capability
@@ -377,7 +377,7 @@ Rejected:
 
 - A typed refusal for every repeated or absent case, leaving retries to the host's own
   rows (17 F4). Sound, since those rows commit with custody's, but it gives custody two
-  creating operations with different repeat rules and gives every credential-capable
+  creating operations with different repeat rules and gives every re-run
   selection retry a special case in the host.
 - A typed not-held refusal whenever the held contact is gone, the host recovering a
   completed selection from its own selection row (29 F1). It keeps the schema a column
@@ -586,45 +586,32 @@ Rejected:
 
 ### D28 — Introduction routes record no contact for exact retry
 
-Introduction start, read and end are credential-capable routes on both storefronts
-(`CREDENTIAL_CAPABLE_ROUTES`): their recorded outcomes hold no contact, and an exact retry
-runs again under current authorization, so after a redaction it answers the deleted outcome
-rather than replaying a contact. A storefront migration removes the contact members from the
-introduction outcomes already recorded. The replay table, `auth_replay_reservations`, keeps
-no operation name, so the migration finds a recorded reveal by its body: a JSON object
-whose `mechanism` is `contact-exchange.v1`, whose `revealed` is true, and which carries
-`counterparty_contact`, the shape `introduction_projection` writes; it removes that member
-and leaves every other row as it is. The table is core storefront's and the shape contact
-exchange's, so each storefront chain composes the migration from a core storefront helper
-that rewrites recorded outcomes and contact exchange's own function that strips a reveal.
-A response the system can re-derive from a record it
-protects from modification gains nothing from being recorded for replay: a retry cannot
-differ from running the request again.
+Introduction start, read and end are declared `RERUN` on both storefronts, under the
+admission core every authority authenticates through (`kit/authenticated-requests`): an
+exact retry runs again under current authorization and nothing records its body, so no
+contact is kept for replay, and after a redaction a retry answers the deleted outcome rather
+than replaying a contact. The operator's deletion of one introduction stays `RECORDED`. A
+response the system can re-derive from a record it protects from modification gains nothing
+from being recorded for replay: a retry cannot differ from running the request again.
 
-Every exact retry runs again, whatever the outcome recorded (17 F1). A retried start
-resumes, as `marketplace-identity` has a credential-capable route's mutation resume:
-custody's identical reveal returns the stored record, completion is idempotent, and the
-seller dispatch claim, already taken, dispatches nothing; a start whose completion failed
-is completed by its exact retry, which amends `introduction-delivery` (D9). The retry is
-resolved in two places today, and both change: each storefront's map, and
-`IntroductionRouteService._replay` in `kit/contact-exchange`, which answers a recorded
-outcome after authorization and before custody is read, and which the start, read and end
-operations no longer call.
+Every exact retry runs again, whatever its first attempt answered (17 F1). A retried start
+resumes: custody's identical reveal returns the stored record, completion is idempotent, and
+the seller dispatch claim, already taken, dispatches nothing; a start whose completion failed
+is completed by its exact retry, which amends `introduction-delivery` (D9). The kit's route
+service answers no recorded outcome of its own: `IntroductionRouteService._replay` is
+removed.
 
 Rejected (17 F1): replaying a recorded refusal, the failed start's 503 among them, while
 running a recorded reveal again. It keeps `introduction-delivery`'s rule at the cost of a
 start route that resumes one mutation and replays another, an exception to the identity
 rule for a case a retry can complete.
 
-This takes the introduction slice of the unbounded-replay gap `redesign-authenticated-requests`
-owns; the change index records the move in that change's row, and the roadmap's row narrows
-at closeout.
-
-Rejected:
-
-- Leaving the replay copies to `redesign-authenticated-requests`, which keeps a plaintext
-  copy of every reveal beside the encrypted one until that redesign lands.
-- Encrypting the replay records, which redesigns replay state for one route family.
+As first settled, D28 declared these routes in each storefront's map of credential-capable
+routes and added a storefront migration stripping contacts from the reveals already recorded
+in the version 2 replay table. The merge of `dev` at `54c42b687` brought
+`redesign-authenticated-requests`' admission core, which declares every route `RERUN` or
+`RECORDED` and drops that table, so both were replaced by the `RERUN` declarations; the
+outcome D28 settled is unchanged.
 
 ### D29 — Keyed encryption is a standalone component, and Tinkey edits keysets
 
@@ -869,7 +856,7 @@ choosing the transport the kit now owns.
   constants, the request and response models the routes bind, from `seller_client.py`
   and `introduction_routes.py`, and the obligation-reference type (D39) — `buyer_client.py`, `seller_client.py`, `admin_client.py`,
   `buyer_commands.py`.
-- The storefront kit: `composition.py`, the route service with `strip_recorded_reveal`,
+- The storefront kit: `composition.py`, the route service,
   `custody_store.py`, `custody_loops.py`, `migrations.py`, `retention.py`, `store.py`.
 - Custody's contracts: `validation.py`, the record and error types the contracts name, and the
   retention constants and disclosure value from `retention.py`, whose sweep stays in custody.
@@ -950,9 +937,9 @@ own held contact created, redacted or not — the promotion source unchangeable 
 trigger, restore redaction, and the workers' pause, preview and step.
 Each storefront's integration tests prove its composition through its own routes: the
 keyset refusals, the startup sweep, early end and its refusal for an unrevealed
-introduction, credential-capable retries after a redaction, an exact retry completing a
+introduction, exact retries after a redaction, an exact retry completing a
 failed start with one seller dispatch, and the migration-command mode. The
-storefront migration-chain tests prove the D15 and D28 migrations from 0.3.0 and 0.4.0
+storefront migration-chain tests prove the D15 migration from 0.3.0 and 0.4.0
 databases. The contact-exchange lane scenarios keep passing, with early end added.
 Unit tests in `kit/introduction-custody-contracts` prove the validator's bounds and the role
 and context bounds. Unit tests in the light contact-exchange kit prove each client pair's
@@ -982,9 +969,9 @@ buyers' tests drive the introduction commands over the clients.
 | D6, D7, D14, D15, D18, D22 | `docs/operator-handbook.md` |
 | D15, D18 | `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Migrations at startup" |
 | D17 | `docs/development/ARCHITECTURE.md`, "Operator lifecycle controls" |
-| D20 | `openspec/specs/introduction-delivery/architecture.md` |
-| D26, D28 | `docs/development/ROADMAP.md`, Goals 6 and 9 |
-| D28 | `docs/guidance/repository/`, a new file, `exact-retry-records.md`, stating what a route records for exact retry, its tags from that layer's tag table |
+| D20; D9, D28 | `openspec/specs/introduction-delivery/architecture.md`: the dispatch claim beside custody (D20); "Completing an interrupted reveal is the buyer's", an exact retry of a failed start completing it (D9, D28) |
+| D26 | `docs/development/ROADMAP.md`, Goal 9 |
+| D28's grounds | `docs/development/ARCHITECTURE.md`'s admission core and `docs/guidance/engineering/implementation.md`'s exact retry, as written, which gain nothing |
 | D29 | the `keyset-aead` capability's specification and architecture companion, created at closeout; `tools/README.md`, "Standalone infrastructure components"; `docs/guidance/repository/package-layers.md`; `docs/guidance/repository/published-packages.md`; `docs/operator-handbook.md` |
 | D30 | `openspec/changes/README.md`, `harden-shared-relays`' row; `kit/config/src/market_config/secret_at_rest.py`'s docstring |
 | D31, D36 | `openspec/specs/contact-exchange-settlement/spec.md`, the mechanism's buyer commands over its typed clients |

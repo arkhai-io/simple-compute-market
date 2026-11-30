@@ -45,8 +45,9 @@ This change builds one custody layer with both sets, and composes it into the st
 - **Contact payloads are validated once**, by one bounded validator (D8, D24).
 - **Upgrading a 0.3.0 or 0.4.0 storefront redacts the contacts it held**, keeping every
   introduction as a tombstone (D15).
-- **Introduction routes record no contact for exact retry**: every exact retry runs again,
-  and the contacts already recorded are removed (D28).
+- **Introduction routes record no contact for exact retry**: start, read and end are
+  declared `RERUN` under the admission core, so every exact retry runs again and no body is
+  recorded (D28).
 - **Each side's delivery to its own sinks** stays as `introduction-delivery` defines it, but
   for an exact retry of a start whose completion failed, which now completes the reveal; the
   seller-side dispatch claim stays contact exchange's (D9, D20).
@@ -64,8 +65,6 @@ This change builds one custody layer with both sets, and composes it into the st
 - Composing custody into the registry: `add-buyer-compute-rfqs` does it when the registry
   first holds contacts, with the PostgreSQL dialect and the gate that proves it (D26).
 - Unifying the storefront loop controller with the provisioning service's worker gates.
-- Bounding replay records of routes other than the introduction routes, which stays
-  `redesign-authenticated-requests`'.
 
 ## Capabilities
 
@@ -109,8 +108,8 @@ This change builds one custody layer with both sets, and composes it into the st
 - The storefronts' introduction tests and the contact-exchange end-to-end scenarios onto
   contact exchange's clients.
 - The VM and bare-metal storefronts: a SQLAlchemy runtime dependency, a keyset in the Secret
-  overlay, two storefront migrations, a new lifecycle loop, a migration-command mode, the
-  credential-capable route declarations, and their charts' values schemas.
+  overlay, the custody migration in each chain, a new lifecycle loop, a migration-command
+  mode, the introduction routes' `RERUN` declarations, and their charts' values schemas.
 - Local stacks and lanes: a committed public development keyset in each storefront's Secret
   overlay and in the local cluster's topology script; no generating target (D19).
 - Operators: keysets are generated and rotated with Tinkey (D14, D29).
@@ -119,8 +118,8 @@ This change builds one custody layer with both sets, and composes it into the st
 
 - `add-buyer-compute-rfqs` depends on it, adds the stage before selection on top of it, and
   takes the registry's composition of custody (D26).
-- `redesign-authenticated-requests` owns the unbounded replay records; this change takes
-  their introduction slice (D28).
+- `redesign-authenticated-requests` (archived) gives every authority its admission core and
+  bounds every route's replay state; the introduction routes are `RERUN` under it (D28).
 - `harden-shared-relays` (deferred) owns replacing provisioning's Fernet scheme, its gap (4);
   its row records that the replacement is `arkhai-keyset-aead` and that it retires
   `market_config.secret_at_rest` (D30).
@@ -145,8 +144,9 @@ This change builds one custody layer with both sets, and composes it into the st
 - D6: the sweep to `introduction-custody` and `docs/operator-handbook.md`.
 - D7: restore redaction to `introduction-custody` and `docs/operator-handbook.md`.
 - D8: one payload validator to `introduction-custody`.
-- D9: the exact retry of a failed start to `introduction-delivery`; the rest of delivery is
-  unchanged, and `introduction-delivery` already states it.
+- D9: the exact retry of a failed start to `introduction-delivery` and its architecture's
+  "Completing an interrupted reveal is the buyer's"; the rest of delivery is unchanged, and
+  `introduction-delivery` already states it.
 - D10: the kit and its capability to `openspec/specs/README.md`, `introduction-custody`'s
   companion, `contact-exchange-settlement`, `docs/development/ARCHITECTURE.md`, "Kit
   areas", and `docs/guidance/repository/published-packages.md`'s table of packages.
@@ -179,10 +179,10 @@ This change builds one custody layer with both sets, and composes it into the st
 - D26: the registry's composition with RFQs to `docs/development/ROADMAP.md`, Goal 9's open
   gaps.
 - D27: early end on the storefronts to `contact-exchange-settlement`.
-- D28: credential-capable introduction routes to `contact-exchange-settlement`; the rule that
-  a response re-derivable from a record protected from modification is not recorded for
-  exact retry to a new file in `docs/guidance/repository/`, `exact-retry-records.md`; the narrowed replay gap to
-  `docs/development/ROADMAP.md`, Goal 6.
+- D28: the introduction routes' `RERUN` declarations to `contact-exchange-settlement` and
+  the exact retry running again to `introduction-delivery`; its grounds,
+  `docs/development/ARCHITECTURE.md`'s admission core and
+  `docs/guidance/engineering/implementation.md`'s exact retry, gain nothing.
 - D29: the standalone keyed-encryption component to the new `keyset-aead` specification and
   companion, `tools/README.md`, "Standalone infrastructure components",
   `docs/guidance/repository/package-layers.md`'s list of standalone components,
