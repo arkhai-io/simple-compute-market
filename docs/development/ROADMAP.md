@@ -380,7 +380,7 @@ Role-based access and enterprise accounts, where several people act for one orga
 
 | Item | Status |
 |---|---|
-| Private notes revealed with an introduction: nuance a structured RFQ cannot state, shown only after both consents | Unowned — RFQs publish no free text (`add-buyer-compute-rfqs`, D5) |
+| Private notes revealed with an introduction: nuance a structured RFQ cannot state, shown only after both consents | Unowned — the optional published RFQ note is visible wherever the open request is visible (`add-buyer-compute-rfqs`, D5) |
 
 ---
 
