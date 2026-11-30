@@ -29,12 +29,24 @@ RFQs and responses. Use the exact registry, operation, resource, request ID and
 inputs in the checked exchange. Signed refusals use the shared response framing.
 
 The CLI resolves the selected buyer profile for the complete terminal flow. A
-browser integration uses the same RFQ operations through the account-facing signing
-client. An authorized agent uses the user's configured buyer profile in the user's
-workspace. Its environment enforces the user's explicit permission to submit contact
-sharing. The CLI accepts explicit noninteractive inputs for the same consent and
-recipient checks it presents in an interactive preview, with machine-readable results.
-The registry authenticates the buyer principal and the affirmative contact action.
+browser integration uses the same typed RFQ operation and signed registry exchange.
+Its buyer account session authorizes the account service to sign the exact operation
+under that buyer's principal. The account service must authenticate the current
+browser session, verify origin and write intent, and bind the previewed recipient
+and affirmative consent before using the buyer-authorized signer. The signer must
+be inaccessible to service administrators acting alone, as buyer account login's
+key custody requires. The session and key-bound admission proof refresh through the
+account service. A signing or refresh refusal stops the mutation. This RFQ contract
+requires the browser signer from the account service before hosted qualification.
+Browser key export would introduce another credential lifecycle.
+
+An authorized agent uses the user's configured buyer profile in their workspace.
+Its environment enforces the user's explicit permission to submit contact sharing.
+The CLI accepts noninteractive consent and recipient inputs that match the
+interactive preview and returns machine-readable results. A browser client uses a
+session-authorized signer, and CLI and workspace callers use the profile credential
+provider. The registry validates the same principal proof and affirmative contact
+action in either case.
 
 A separate RFQ account authority, agent credential, agent-only API and browser
 handoff each add an authorization path. The shared profile and request contract serve
@@ -45,10 +57,14 @@ the chosen launch workflow. Principal recovery across key changes remains with
 
 The registry applies its configured write gate to every party mutation. Open mode
 admits a valid marketplace principal. Operator-issued key mode also requires that
-key. Account mode also checks the key-bound admission proof from the configured buyer
-account issuer. The admission certificate can establish admission without granting
-registry administration or seller publication authority. An account-gated launch
-registry uses ordinary account sign-in. Any admitted principal other than the RFQ
+key. Account mode also checks the key-bound admission certificate from the configured
+buyer account issuer. Buyer account admission is scoped to RFQ party writes.
+The RFQ write gate checks both the key binding and operation scope before dispatch.
+Seller publication and other registry writes keep their own gates, which refuse the
+buyer RFQ certificate as a write credential. Registry administration checks its
+administrator credential. The login dependency must support this separation in its
+operation scopes and gate behavior. An account-gated launch registry uses ordinary
+account sign-in. Any admitted principal other than the RFQ
 owner can respond, including one without a seller role or listing.
 
 Write admission and public read visibility are independent. Operators choose their
@@ -57,7 +73,8 @@ deployment's write posture and callers use the ordinary login and signing flow.
 ### D3 — Open discovery follows supply visibility
 
 An open RFQ is browsable and addressable by registry and RFQ ID. Unsigned search and
-lookup use the same read-key rule as supply discovery. A public result contains the
+lookup use the same read-key rule as supply discovery, independently of listing
+publication's signer rules. A public result contains the
 published terms and optional note, registry identity, RFQ ID and response deadline.
 Party references, responses, introductions and contacts are private. A supplied
 invalid proof is refused. An anonymous lookup of an expired, closed or taken-down RFQ
@@ -68,8 +85,12 @@ Supply and demand use distinct routes and records. Each has its own query result
 
 ### D4 — Structured fields reuse the listing vocabulary
 
-Every buyer-entered field is optional. An empty create object is valid. The registry
-assigns the RFQ ID, owner, creation time and response deadline. A request may include
+Every buyer-entered field is optional. An empty create object is valid. Empty
+`requirements`, an empty `locations` array and a blank note are treated as omitted
+after authenticating and binding the supplied body to its request ID. Explicit
+nulls, unknown fields, wrong kinds and incomplete supplied structures such as an
+empty price object are refused. The registry assigns the RFQ ID, owner, creation time
+and response deadline. A request may include
 GPU model and other supported hardware properties, requested node count, acceptable
 locations, start window, rental tenor and a target price. The start window, tenor and
 response deadline have independent meanings.
@@ -90,9 +111,28 @@ includes the capacity basis when a price is per node or GPU. A price range filte
 requires the same asset and unit and uses decimal comparison. A price published on an
 RFQ is a negotiating target. Providers and buyers arrange deal terms after contact.
 
-Search reuses the declarative filter evaluator. For a specific filter a record must
-provide a matching value, including a match established by the location rules.
+Search reuses the declarative filter evaluator. The registry derives a demand
+declaration from its configured listing contract and the demand-owned fields.
+It projects eligible shared shape filters from listing paths into RFQ requirement
+paths. Only predicates whose fields and comparison semantics are exposed by the RFQ
+contract are declared. Demand-owned location alternatives, dates and price
+qualifiers use their RFQ fields. Each amount bound co-requires asset, period and
+capacity basis. Unknown fields or operators and malformed or empty filter operands
+are refused. Missing values fail a specific criterion, including an allowed exclusion
+set. An existence operator, when declared, checks for presence. An absence query
+would have separate semantics and is outside the launch filter declaration.
 General browsing includes an open record even when every optional field is absent.
+
+The registry serves the public query declaration at `GET /rfqs/filter-spec` under
+the same gate as RFQ discovery. It names the applicable fields, operators, value and
+location types, and version. The registry derives it from the active compiled
+RFQ contract and gives it an ETag that includes the location reference snapshot.
+Clients using a declaration send its ETag with their search. A stale `If-Match`
+produces HTTP 412 and no result page. For signed search, version and filters are
+bound inputs to the query proof. A supplied invalid authentication proof is refused. The client reuses
+registry contract discovery and caches by authority and ETag. A registry without
+this declaration is reported as lacking RFQ support. Existing listing clients
+continue to fetch and version the listing declaration independently.
 
 Example create inputs:
 
@@ -198,8 +238,11 @@ cannot be reconstructed. Follow the shared custody change's host requirements.
 
 ### D8 — Change a deadline in place and repost changed terms
 
-The buyer may move the deadline of an open RFQ within its configured horizon. The
-open request keeps its pending responses and consents. For another change, the buyer
+The buyer may move the deadline of an open RFQ within its lifetime cap measured from
+creation. The registry fixes that bound at creation from the configured horizon.
+The open request keeps its pending responses and consents. The response preview
+discloses the current deadline and its latest possible deadline so the respondent
+can evaluate the full interval of their conditional consent. For another change, the buyer
 can close and repost. Closure may link to a replacement RFQ in the same registry
 owned by the same buyer. The replacement receives fresh responses. A deadline that
 has passed is terminal. The registry checks version, ownership and the deadline
@@ -212,9 +255,9 @@ a second consent workflow.
 ### D9 — The registry assigns default deadlines and bounds use
 
 The default response deadline is 30 days from creation. Explicit and moved
-deadlines must be in the future and within the configured horizon from the
-operation's time. Use a 90-day default maximum horizon, with the configured
-maximum at least 30 days. Keep the existing 4,000-character description bound for
+deadlines must be in the future and within the absolute lifetime cap fixed at
+creation. Use a 90-day default maximum horizon, with the configured maximum at
+least 30 days. Repeated extensions keep the original cap. Keep the existing 4,000-character description bound for
 the optional note. Allow up to 32 location alternatives and limit cloud codes to
 64 ASCII letters, digits, dots, underscores or hyphens. Bound the entire request
 body to 64 KiB and reuse the limits of the shared types where possible. Registry
@@ -250,8 +293,10 @@ read, including exact replay, authorize the current party and check the current
 custody policy. Neither read receipts nor mutation receipts retain contact data.
 Contact-bearing writes use shared credential-capable replay handling. A completed
 selection resumes by its stored RFQ response and introduction identity, with
-custody's repeat-safe promotion. Preserve the registry's current signed request
-rules while `redesign-authenticated-requests` is pending. Adapt to its successor
+custody's repeat-safe promotion. Ordinary completed operations keep the registry's recorded-status and recorded-body
+replay rule. Credential-capable contact delivery uses a fresh read and a contact-free
+outcome under the same reservation. Preserve these signed request rules while
+`redesign-authenticated-requests` is pending. Adapt to its successor
 contract if that change lands first, preserving these outcomes.
 
 ### D13 — Reuse map and implementation cadence
@@ -278,8 +323,11 @@ cadence follow this design's separate authority and lifecycle boundaries.
 ## Open Questions
 
 - Release integration rechecks the exact login and shared custody interfaces when their
-  changes land. Reopen the design if either lacks a necessary capability, such as
-  key-bound admission or promoting a held contact in the host's transaction.
+  changes land. The login interface must provide operation-scoped RFQ admission
+  with seller publication separate and the account service must provide the
+  browser's authorized signing and refresh seam. Shared custody must promote a
+  held contact in the host's transaction. Reopen the design if a prerequisite
+  cannot provide the required boundary.
 - Broad seller location alignment and database-side search stay with
   `search-rfqs-in-the-database`. Its design rechecks storage and indexes when it
   starts. Buyer key recovery and account-wide moderation have separate changes.

@@ -17,10 +17,12 @@ to providers who can supply different parts of it.
 - Optional location alternatives support countries, geographic regions, cities and
   bare cloud-region codes. Exact code search and verified geographic matching
   reuse published reference data. Specific filters require a matching value and
-  general browsing includes requests with omitted fields (D4, D5).
+  general browsing includes requests with omitted fields. The registry publishes
+  the RFQ filter declaration with its own query version (D4, D5).
 - Open RFQ search and lookup follow the registry's supply-read posture. The
   ordinary buyer signs through the selected marketplace profile. The registry
-  applies its configured write admission and allows any admitted principal other
+  applies its configured write admission. A buyer account certificate admits the
+  signed RFQ operation under its scope. Any admitted principal other
   than the owner to respond. The complete flow works in the CLI through the APIs
   used by a browser integration. An authorized agent can run it with the buyer's
   existing profile in their workspace (D1–D3).
@@ -37,7 +39,8 @@ to providers who can supply different parts of it.
   repost for other edits and can link a replacement. Operator takedown removes
   the RFQ from public discovery and ends pending responses. Completed introductions
   retain their ordinary contact policy. Bounds apply to request sizes, deadlines
-  and records per principal (D8–D10).
+  and records per principal. A fixed cap from creation bounds repeated deadline
+  extensions without requiring respondents to confirm again (D8–D10).
 
 ## Capabilities
 
@@ -53,7 +56,9 @@ to providers who can supply different parts of it.
 
 ## Dependencies and Related Changes
 
-- `add-buyer-account-login` provides buyer account login and key-bound admission.
+- `add-buyer-account-login` provides login and key-bound RFQ admission. The hosted
+  account integration provides a user-authorized browser signer for the same
+  buyer-principal operations.
 - `unify-introduction-custody` provides held and revealed contact operations. This
   change composes their schema, workers, admin controls and restore path in the
   registry. Both dependencies gate implementation.

@@ -19,21 +19,71 @@ publication SHALL retain the listing schema's required fields.
 - **THEN** an open RFQ with omitted optional fields can be returned
 - **AND** its existence and input requirements are independent of the seller listing collection
 
-### Requirement: RFQ requests preserve registry access and replay boundaries
+### Requirement: RFQ discovery publishes its versioned query contract
 
-The registry SHALL apply the supply read gate to unsigned open RFQ discovery
-and the configured registry write gate to signed party mutations. Registry
-controls and publisher ownership retain their separate authorization.
-Credential-capable RFQ routes SHALL use principal-scoped replay and current
-participant authorization for contact delivery.
+The registry SHALL serve the RFQ filter declaration under the RFQ read gate,
+with its allowed fields and operators and an ETag identifying its active
+semantics and location data. RFQ search MUST refuse a stale supplied ETag
+with HTTP 412. Unknown fields, invalid operators and malformed or empty
+operands MUST be refused. The declaration and its version are independent of
+the listing declaration's public contract.
+
+#### Scenario: An unsigned client discovers valid filters
+
+- **WHEN** an unsigned client requests the RFQ filter declaration from a registry with public discovery
+- **THEN** it receives the RFQ filter vocabulary and its active ETag
+
+#### Scenario: An unsigned client holds a stale declaration
+
+- **WHEN** an unsigned client filters RFQs using an ETag from a previous RFQ declaration
+- **THEN** the registry returns HTTP 412 and serves no page under that stale declaration
+
+### Requirement: RFQ account admission has an operation scope
+
+The configured registry write gate SHALL authorize signed RFQ party mutations.
+In account mode an admission certificate MUST bind the signing principal and
+RFQ write scope. Seller publication, other registry writes and administrative
+operations SHALL continue to require their own corresponding authorities.
 
 #### Scenario: A buyer account is admitted for RFQ activity
 
-- **WHEN** a principal proves admission using the configured buyer account issuer
+- **WHEN** a principal proves RFQ admission using the configured buyer account issuer
 - **THEN** the registry can authorize an RFQ write under that principal
-- **AND** publishing a seller listing or invoking an administrator operation still requires its own authority
+- **AND** an attempt to publish a listing using that proof as its write credential is refused
 
-#### Scenario: Private contact material appears in a successful operation
+#### Scenario: A caller has only RFQ admission
 
-- **WHEN** a credential-capable RFQ operation accesses a contact
-- **THEN** its replay state retains a contact-free outcome and serves contact access only after current authorization
+- **WHEN** an admitted RFQ caller attempts an administrator operation without the administrator credential
+- **THEN** the registry refuses the operation
+
+## MODIFIED Requirements
+
+### Requirement: Durable replay reservation
+
+The registry MUST durably reserve `(principal, request_id)` before dispatch.
+Reuse with different canonical request content MUST be rejected. A concurrent
+retry while the first attempt holds its lease MUST NOT dispatch a second
+operation. An expired unfinished lease MAY be reclaimed by one attempt.
+
+For ordinary completed operations the exact retry MUST return the recorded
+status and body under a fresh signed response. A credential-capable route
+MUST persist only a contact-free outcome. Its exact read retry MUST
+reauthorize and obtain the current body, and can be refused. Its exact
+mutation retry MUST resume or return the outcome of the same logical
+operation without making another mutation.
+
+#### Scenario: Completed publication is retried
+
+- **WHEN** a publisher repeats the exact authenticated publication after losing its acknowledgement
+- **THEN** the registry returns the recorded outcome without creating or mutating the listing again
+
+#### Scenario: Request ID is reused with a changed body
+
+- **WHEN** the same principal reuses a request ID for different canonical request content
+- **THEN** the registry rejects the request as changed reuse before dispatch
+
+#### Scenario: A credential-capable read is retried after access ends
+
+- **WHEN** a participant exactly retries a contact read after its authorization ends
+- **THEN** the registry refuses access under the current policy
+- **AND** its durable replay record holds no contact

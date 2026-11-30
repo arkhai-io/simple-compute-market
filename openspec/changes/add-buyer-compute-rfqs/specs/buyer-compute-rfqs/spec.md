@@ -5,7 +5,10 @@
 The registry SHALL accept a buyer's compute RFQ in a separate demand collection.
 Each buyer-entered field is optional. The registry SHALL assign the ID, owning
 marketplace principal, creation time and response deadline. The deadline defaults
-to 30 days after creation when the buyer omits it.
+to 30 days after creation when the buyer omits it. An empty requirements object,
+an empty location list and a blank note SHALL be omitted from the stored terms.
+The registry MUST authenticate and bind submitted inputs before that normalization.
+It MUST refuse nulls, unknown fields and type errors.
 
 #### Scenario: A buyer posts an empty request
 
@@ -13,6 +16,16 @@ to 30 days after creation when the buyer omits it.
 - **THEN** the registry creates an open request with an assigned ID and a 30-day response deadline
 - **AND** its structured fields and note remain absent
 - **AND** it appears in ordinary open-RFQ browsing through the applicable read gate
+
+#### Scenario: An input client sends empty optional values
+
+- **WHEN** a buyer sends empty requirements and locations and a blank note in an otherwise valid create
+- **THEN** those terms are absent in the stored and published RFQ
+
+#### Scenario: The create request has an invalid explicit value
+
+- **WHEN** an optional field is explicitly null, has the wrong type or name, or omits required parts of a supplied price
+- **THEN** the registry refuses the request and creates no RFQ
 
 ### Requirement: A buyer can publish precise or descriptive terms
 
@@ -43,8 +56,8 @@ basis. The start window, rental tenor and response deadline remain independent.
 The registry SHALL reuse the configured declarative filter semantics for shared
 structured RFQ fields. An RFQ with an absent field SHALL be excluded by a specific
 criterion on that field. Price comparisons SHALL require a matching asset and
-quote unit and compare exact decimal amounts. General browsing SHALL include open
-requests regardless of optional fields.
+quote unit and compare exact decimal amounts. General browsing SHALL include open requests regardless of optional fields. An
+unknown field or operator and a malformed or empty filter operand MUST be refused.
 
 #### Scenario: A seller specifies a GPU
 
@@ -106,8 +119,8 @@ result.
 ### Requirement: Principals use the registry write gate
 
 A marketplace principal MUST sign every party mutation. The registry SHALL
-enforce its configured open, operator-key or buyer-account admission mode. An
-admitted principal distinct from the buyer MAY respond regardless of seller role
+enforce its configured open, operator-key or buyer-account admission mode. Buyer account admission MUST bind
+the RFQ write scope and signing principal. An admitted principal distinct from the buyer MAY respond regardless of seller role
 or listing. The registry SHALL authorize private RFQ history by ownership and
 participant role.
 
@@ -147,7 +160,9 @@ the published demand quantity intact.
 
 Responding SHALL bind the respondent's affirmative conditional consent and chosen
 contact to the addressed buyer. Selecting SHALL bind the buyer's affirmative
-consent and chosen contact to the addressed respondent. The registry MUST verify
+consent and chosen contact to the addressed respondent. Before responding, a
+caller SHALL be shown the RFQ's current deadline and the latest deadline to which
+it can be moved. The registry MUST verify
 the exact eligible RFQ-scoped party reference before either action commits. Each
 selection SHALL create one pairwise introduction.
 
@@ -201,8 +216,8 @@ SHALL apply the shared host key, worker, rotation and restore requirements.
 
 ### Requirement: Buyers may change only the deadline in place
 
-An owning buyer MAY move the response deadline of an open RFQ within the configured
-horizon. Existing pending responses retain their consent. Changed terms use a new
+An owning buyer MAY move the response deadline of an open RFQ within its fixed
+lifetime cap measured from creation. Existing pending responses retain their consent. Changed terms use a new
 RFQ and the old RFQ MAY name that replacement at closure. The replacement MUST
 belong to the same principal and registry.
 
@@ -216,6 +231,12 @@ belong to the same principal and registry.
 - **WHEN** the buyer closes an RFQ and links a new RFQ that they own in the same registry
 - **THEN** their terminal history can point respondents to the replacement
 - **AND** any response to the replacement requires its own consent
+
+#### Scenario: Repeated deadline moves reach the lifetime cap
+
+- **WHEN** a buyer attempts to extend an RFQ beyond its lifetime cap
+- **THEN** the registry refuses the edit and retains the prior deadline
+- **AND** the pending contacts and consents remain bounded by the original cap
 
 ### Requirement: Open RFQ activity is bounded
 
@@ -267,12 +288,19 @@ profile. It SHALL call the same signed operations used by browser integrations.
 An authorized workspace agent SHALL be able to use those same commands with
 explicit noninteractive consent and recipient inputs and machine-readable
 outcomes. The workspace or signing environment holds the user's agent permission.
+A browser integration SHALL obtain the same buyer-principal proof from a current
+user-authorized account session and sign the exact approved RFQ operation.
 
 #### Scenario: An authorized workspace agent selects a response
 
 - **WHEN** a workspace agent with permission supplies the same verified context, chosen contact and explicit consent as the interactive CLI
 - **THEN** the CLI submits the same selection operation under the buyer's profile
 - **AND** the registry enforces the same principal, admission and recipient checks
+
+#### Scenario: A browser signing session expires
+
+- **WHEN** a browser attempts a contact-sharing operation after its signing session expires
+- **THEN** fresh account authorization is required before the buyer's principal can sign the operation
 
 ### Requirement: Introduction completes the RFQ journey
 
