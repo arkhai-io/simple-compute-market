@@ -14,7 +14,8 @@ stored with, and a changed key leaves every stored secret unreadable until it is
 submitted again. ``arkhai-keyset-aead`` is the keyed component: it binds a value to
 the record it is stored in through associated data, names the key each ciphertext
 was written under, and re-encrypts under a new key with every value still readable.
-This helper remains for the secrets that do not yet need either.
+This helper encrypts the runtime-administered secrets described above, which
+accept both limits.
 
 The key is a URL-safe base64-encoded 32-byte Fernet key. Generating one::
 
