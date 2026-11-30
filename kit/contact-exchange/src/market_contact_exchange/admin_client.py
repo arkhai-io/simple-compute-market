@@ -3,35 +3,23 @@
 The core storefront client carries no mechanism's vocabulary, so these methods wrap
 its market-neutral ``authenticated_request``. ``IntroductionAdminClient`` wraps the
 async client and ``SyncIntroductionAdminClient`` the sync one, with identical method
-signatures. The path and operation come from this module, which the storefront route
-binds as well, so the client and the route cannot name the operation differently.
+signatures. The path, operation and outcome come from
+:mod:`market_contact_exchange.routes`, which the storefront route binds as well, so
+the client and the route cannot name the operation differently, and the obligation
+reference is validated by the route's own type before a path is formatted or
+anything is signed.
 """
 
 from __future__ import annotations
 
 from typing import Any, Protocol
 
-from pydantic import BaseModel, ConfigDict
-
-#: The route a storefront composing contact exchange serves for operator deletion.
-INTRODUCTION_PAYLOADS_ROUTE = "/api/v1/admin/introductions/{obligation_ref}/payloads"
-#: The semantic operation the route authenticates; the resource is the obligation ref.
-DELETE_INTRODUCTION_PAYLOADS_OPERATION = "admin_delete_introduction_payloads"
-
-
-class IntroductionPayloadsDeletion(BaseModel):
-    """The outcome of deleting one introduction's contact payloads.
-
-    ``redacted`` says whether this call deleted them. ``payloads_deleted_at`` is when
-    they were deleted, by this call or an earlier one, and None when the deal never
-    revealed an introduction.
-    """
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    obligation_ref: str
-    redacted: bool
-    payloads_deleted_at: str | None
+from .routes import (
+    DELETE_INTRODUCTION_PAYLOADS_OPERATION,
+    INTRODUCTION_PAYLOADS_ROUTE,
+    IntroductionPayloadsDeletion,
+    validate_obligation_ref,
+)
 
 
 class _Transport(Protocol):
@@ -39,6 +27,7 @@ class _Transport(Protocol):
 
 
 def _delete(obligation_ref: str) -> tuple[tuple[str, str], dict[str, Any]]:
+    obligation_ref = validate_obligation_ref(obligation_ref)
     return (
         "DELETE",
         INTRODUCTION_PAYLOADS_ROUTE.format(obligation_ref=obligation_ref),
@@ -87,9 +76,6 @@ class SyncIntroductionAdminClient:
 
 
 __all__ = [
-    "DELETE_INTRODUCTION_PAYLOADS_OPERATION",
-    "INTRODUCTION_PAYLOADS_ROUTE",
     "IntroductionAdminClient",
-    "IntroductionPayloadsDeletion",
     "SyncIntroductionAdminClient",
 ]

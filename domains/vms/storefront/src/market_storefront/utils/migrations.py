@@ -22,7 +22,7 @@ import sqlite3
 from pathlib import Path
 
 from core_storefront import migrations as core_migrations
-from market_contact_exchange import migrations as contact_exchange_migrations
+from market_contact_exchange_storefront import migrations as contact_exchange_migrations
 from market_deal_servicing import (
     create_page_position, create_payment_observations, delete_lifecycle_transport_rows,
 )
@@ -270,6 +270,9 @@ CHAIN: Chain[sqlite3.Connection] = Chain(
         # The lifecycle routes' transport rows: replay state no request reads and
         # no evidence, deleted and the space returned.
         Migration("20261129_002_vm_lifecycle_transport_rows_deleted", delete_lifecycle_transport_rows, frees_space=True),
+        # Every introduction into custody as a tombstone; the plaintext table it
+        # drops frees space, so the run compacts the database after the chain.
+        contact_exchange_migrations.INTRODUCTIONS_INTO_CUSTODY,
     ),
     floor=Floor("marketplace 0.3.0", FLOOR_IDS),
 )

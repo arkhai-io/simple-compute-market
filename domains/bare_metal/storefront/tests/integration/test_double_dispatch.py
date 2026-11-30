@@ -12,10 +12,9 @@ any non-GET re-run operation of the route table no case proves.
 Application integration over the composed storefront, through the canonical
 clients: each repeats a request's origin under the request ID it is given, so a
 retry is the client's own call under the same ID, and the route's current answer
-is the same call under a new one. The buyer's introduction client takes no
-request ID, so the introduction start's case signs its requests here. The dry
-runs write nothing and owe no case; the lifecycle routes are proven by the
-deal-servicing kit's own suite, which owns them.
+is the same call under a new one. The dry runs write nothing and owe no case;
+the lifecycle routes are proven by the deal-servicing kit's own suite, which
+owns them.
 """
 
 from __future__ import annotations
@@ -32,7 +31,7 @@ from compute_provisioning_contracts.lease_ends import LEASE_ENDED_CALLBACK, Leas
 from core_storefront.identity_authority import SERVICE_PEER_AUTHORITY
 from market_authenticated_requests import REPLAY_TABLE
 from market_deal_servicing import LIFECYCLE_OPERATIONS
-from market_contact_exchange import IntroductionAdminClient
+from market_contact_exchange import IntroductionAdminClient, IntroductionBuyerClient, IntroductionPayloadsDeleted
 from market_identity import Eip191Signer, ExactRetry, TrustedIdentitySet
 from request_replay.harness import DoubleDispatchCase, assert_complete, run_double_dispatch, sqlite_snapshot
 from storefront_client import StorefrontClient, StorefrontClientError
@@ -50,12 +49,12 @@ from held_loops import held_loop_controller
 from integration.test_payment_settlement_client import ADMIN, SELLER, enabled, harness  # noqa: F401 - fixtures
 from integration.test_spot_notice import approve_rate
 from loopback import serving
-from signed_requests import signed_request
 from signed_sites import SignedSite, SignedSites
 from site_trust import seeded_sites
 from storefront_configuration import publishable_configuration, write_configuration
 from test_deal_controls import _client, _runtime as _alkahest_runtime
 from test_http_introductions import _admin as _introductions_admin
+from test_http_introductions import _buyer_storefront as _introductions_buyer
 from test_http_introductions import (
     _BUYER_CONTACT,
     _accept_typed,
@@ -66,8 +65,6 @@ from test_http_introductions import (
 from test_http_settlement import ADMIN_SIGNER as ALKAHEST_ADMIN
 from test_http_settlement import BUYER, ESCROW_UID, SITE_SIGNER, _buyer
 from test_http_settlement import _app as _alkahest_app
-from test_http_introductions import BUYER_SIGNER as INTRODUCTION_BUYER
-from test_http_introductions import SELLER_SIGNER as INTRODUCTION_SELLER
 from storefront_configuration import ADMIN as ROTATION_ADMIN
 from storefront_configuration import SELLER_CREDENTIAL
 from storefront_configuration import SITE as ROTATION_SITE
@@ -490,6 +487,24 @@ async def test_a_time_setting_retried_after_a_later_one_moves_nothing_back(tmp_p
 # -- the introduction start -----------------------------------------------------
 
 
+async def _started(
+    buyer: IntroductionBuyerClient, negotiation_id: str, obligation_ref: str, request_id: str
+) -> tuple[Any, ...]:
+    """The buyer's start under ``request_id``: the contact it revealed, or the
+    deleted outcome it was answered."""
+
+    try:
+        reveal = await buyer.start_introduction(
+            obligation_ref,
+            negotiation_id=negotiation_id,
+            contact_payload=dict(_BUYER_CONTACT),
+            request_id=request_id,
+        )
+    except IntroductionPayloadsDeleted as deleted:
+        return ("deleted", deleted.outcome())
+    return ("revealed", reveal.counterparty_contact)
+
+
 @proves("introduction_start")
 @pytest.mark.asyncio
 async def test_an_introduction_start_retried_after_its_payloads_were_deleted_persists_nothing(
@@ -507,22 +522,11 @@ async def test_an_introduction_start_retried_after_its_payloads_were_deleted_per
     option = await _insert_contact_listing(runtime)
     with serving(_contact_app(runtime)) as base_url:
         negotiation_id, obligation_ref = await _accept_typed(base_url, option)
-        start_body = {
-            "negotiation_id": negotiation_id,
-            "obligation_ref": obligation_ref,
-            "contact_payload": dict(_BUYER_CONTACT),
-        }
-        origin = injected_source.now()
-        async with httpx.AsyncClient(base_url=base_url) as raw:
+        async with _introductions_buyer(base_url) as storefront:
+            buyer = IntroductionBuyerClient(storefront)
 
-            async def start(request_id: str) -> tuple[int, Any]:
-                headers, content, _, _ = signed_request(
-                    INTRODUCTION_BUYER, role="buyer", method="POST", operation="introduction_start",
-                    resource=obligation_ref, body=start_body, audience=INTRODUCTION_SELLER,
-                    request_id=request_id, origin=origin,
-                )
-                answer = await raw.post("/api/v1/introductions", content=content, headers=headers)
-                return answer.status_code, answer.json()
+            async def start(request_id: str) -> tuple[Any, ...]:
+                return await _started(buyer, negotiation_id, obligation_ref, request_id)
 
             async def delete_payloads() -> None:
                 async with _introductions_admin(base_url) as admin:
@@ -539,6 +543,49 @@ async def test_an_introduction_start_retried_after_its_payloads_were_deleted_per
                 snapshot=_snapshot(runtime.db.db_path),
             )
     assert deliveries == [obligation_ref]
+
+
+# -- the introduction end -------------------------------------------------------
+
+
+@proves("introduction_end")
+@pytest.mark.asyncio
+async def test_an_introduction_end_retried_after_a_later_start_changes_nothing(
+    tmp_path, injected_source
+) -> None:
+    """Retried after the buyer started the ended introduction again, the end is
+    answered as an end is now -- the deletion its first attempt wrote -- and the
+    later start, refused as deleted, persisted nothing the retry changes."""
+
+    runtime = _contact_runtime(str(tmp_path / "storefront.db"))
+    option = await _insert_contact_listing(runtime)
+    with serving(_contact_app(runtime)) as base_url:
+        negotiation_id, obligation_ref = await _accept_typed(base_url, option)
+        async with _introductions_buyer(base_url) as storefront:
+            buyer = IntroductionBuyerClient(storefront)
+
+            async def end(request_id: str) -> Any:
+                return await buyer.end_introduction(
+                    obligation_ref, negotiation_id=negotiation_id, request_id=request_id
+                )
+
+            first = await _started(buyer, negotiation_id, obligation_ref, "start-1")
+            assert first[0] == "revealed"
+
+            async def start_again() -> None:
+                again = await _started(buyer, negotiation_id, obligation_ref, "start-2")
+                assert again[0] == "deleted"
+
+            await run_double_dispatch(
+                DoubleDispatchCase(
+                    operation="introduction_end",
+                    request=lambda: end("end-1"),
+                    later_write=start_again,
+                    exact_retry=lambda: end("end-1"),
+                    current_answer=lambda: end("end-2"),
+                ),
+                snapshot=_snapshot(runtime.db.db_path),
+            )
 
 
 def test_every_rerun_mutation_has_a_case() -> None:

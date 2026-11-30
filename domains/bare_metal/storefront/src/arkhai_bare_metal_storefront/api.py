@@ -80,14 +80,20 @@ from market_authenticated_requests import (
 )
 from market_contact_exchange import (
     DELETE_INTRODUCTION_PAYLOADS_OPERATION,
+    INTRODUCTION_END_OPERATION,
+    INTRODUCTION_END_ROUTE,
     INTRODUCTION_PAYLOADS_ROUTE,
     INTRODUCTION_ROUTE,
-    INTRODUCTION_ROUTES,
     INTRODUCTION_START_OPERATION,
-    INTRODUCTIONS_ROUTE,
+    INTRODUCTION_START_ROUTE,
+    IntroductionEnd,
+    IntroductionStart,
+    ObligationRef,
+)
+from market_contact_exchange_storefront import (
+    INTRODUCTION_ROUTES,
     AuthorizedIntroductionRequest,
     IntroductionRouteError,
-    IntroductionStart,
 )
 from market_arkhai_payments import ARKHAI_PAYMENTS_MECHANISM
 from market_identity import EMPTY_BODY, CapturedEnvelope, ExactRetry, Identity, RotationRequest, TrustedIdentitySet
@@ -265,7 +271,7 @@ async def start_introduction(
 
 
 async def read_introduction(
-    obligation_ref: str,
+    obligation_ref: ObligationRef,
     request: Request,
 ) -> Mapping[str, Any]:
     try:
@@ -274,8 +280,20 @@ async def read_introduction(
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
+async def end_introduction(
+    obligation_ref: ObligationRef,
+    body: IntroductionEnd,
+    request: Request,
+) -> Mapping[str, Any]:
+    """End one introduction's contact access for both parties, as either party."""
+    try:
+        return await _introduction_service(request).end(request, obligation_ref, body)
+    except IntroductionRouteError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
 async def delete_introduction_payloads(
-    obligation_ref: str,
+    obligation_ref: ObligationRef,
     request: Request,
 ) -> Mapping[str, Any]:
     """Delete one introduction's contact payloads now, whatever the window says.
@@ -284,10 +302,10 @@ async def delete_introduction_payloads(
     obligation record remain; repeating the request converges.
     """
     runtime = _runtime(request)
-    retention = runtime.introduction_retention()
-    if retention is None:
+    deleted = await runtime.delete_introduction(obligation_ref)
+    if deleted is None:
         raise HTTPException(status_code=404, detail="contact exchange is disabled")
-    return await retention.delete_one(obligation_ref)
+    return deleted
 
 
 def _listing_response(
@@ -879,8 +897,10 @@ async def system_status(request: Request) -> BareMetalHealthResponse:
     Any configured site's authority reads it under the ``service`` role to
     check that it can reach and authenticate to this storefront, verified
     against that site's service-peer principals, the trust its capacity-released
-    callback is authenticated against. Pool overrides and obligations waiting
-    for an operator are reported to the administrator alone.
+    callback is authenticated against. Pool overrides, obligations waiting for
+    an operator, and introduction custody's live status (the retention window
+    with the oldest unredacted introduction's age past it, and what each key
+    holds) are reported to the administrator alone.
     """
     runtime = _runtime(request)
     as_site = _admitted(request).request.role == SERVICE_ROLE
@@ -893,6 +913,7 @@ async def system_status(request: Request) -> BareMetalHealthResponse:
         status["settlement_manual_required"] = (
             await runtime.settlement_runtime.manual_required_count()
         )
+        status["introduction_custody"] = await runtime.contact_exchange.custody_status()
     return BareMetalHealthResponse.model_validate(status)
 
 
@@ -1326,16 +1347,21 @@ _RECORDED = ExactRetry.RECORDED
 _RERUN = ExactRetry.RERUN
 _START = INTRODUCTION_ROUTES[INTRODUCTION_START_OPERATION]
 _READ = next(route for route in INTRODUCTION_ROUTES.values() if route.path == INTRODUCTION_ROUTE)
+_END = INTRODUCTION_ROUTES[INTRODUCTION_END_OPERATION]
 _DELETE_PAYLOADS = INTRODUCTION_ROUTES[DELETE_INTRODUCTION_PAYLOADS_OPERATION]
 
 STOREFRONT_ROUTES: tuple[StorefrontRoute, ...] = (
     StorefrontRoute(
-        "POST", INTRODUCTIONS_ROUTE, start_introduction, _START.operation, _START.roles,
+        "POST", INTRODUCTION_START_ROUTE, start_introduction, _START.operation, _START.roles,
         _START.exact_retry, body_resource(_START.resource_field),
     ),
     StorefrontRoute(
         "GET", INTRODUCTION_ROUTE, read_introduction, _READ.operation, _READ.roles,
         _READ.exact_retry, path_resource(_READ.resource_field),
+    ),
+    StorefrontRoute(
+        "POST", INTRODUCTION_END_ROUTE, end_introduction, _END.operation, _END.roles,
+        _END.exact_retry, path_resource(_END.resource_field),
     ),
     StorefrontRoute(
         "DELETE", INTRODUCTION_PAYLOADS_ROUTE, delete_introduction_payloads,

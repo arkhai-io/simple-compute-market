@@ -182,6 +182,25 @@ package reading the time of the world depends on it.
   is part of `make test` and the Tests workflow's matrix; `make
   dist-injected-time`, part of `make dist`, builds its wheel into `.dist/`.
 
+### `keyset-aead/`
+
+Authenticated encryption with associated data under a Tink keyset (distribution
+`arkhai-keyset-aead`, import `keyset_aead`): a value encrypted under the keyset's
+primary key and bound to the associated data its caller gives, the key id each
+ciphertext names read without decrypting, the keysets it admits — AES-256-GCM
+AEAD keys with Tink's own output prefix and an enabled primary — and
+a re-encryption under the primary key checked before it is returned. It depends on
+Tink alone. Its [README](keyset-aead/README.md) is its interface, and its
+specification is [`keyset-aead`](../openspec/specs/keyset-aead/spec.md); keysets
+are generated and edited with Tinkey, Tink's own tool.
+
+- `make test` (in its directory) type-checks the package and runs its unit tests,
+  the structure test holding its boundary among them.
+- `make build` builds its wheel into its own `dist/`, or into `DIST_DIR`.
+- From the repository root, `make test-keyset-aead` runs its `make test` and is
+  part of `make test` and the Tests workflow's matrix; `make dist-keyset-aead`,
+  part of `make dist`, builds its wheel into `.dist/`.
+
 ### `request-replay/`
 
 Replay refusal, exact-retry resolution and in-flight leasing over an opaque request

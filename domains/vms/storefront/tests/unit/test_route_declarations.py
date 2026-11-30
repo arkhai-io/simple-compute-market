@@ -66,6 +66,7 @@ DECLARED: dict[str, tuple[ExactRetry, frozenset[str], bool]] = {
     "deal_heartbeat": (D, BUYER, True),
     "introduction_start": (D, BUYER, True),
     "introduction_read": (D, frozenset({"buyer", "seller"}), True),
+    "introduction_end": (D, frozenset({"buyer", "seller"}), True),
     "admin_interrupt_deal": (D, ADMIN, True),
     "admin_rotate_identity": (D, ADMIN, True),
     "admin_retire_identity": (D, ADMIN, True),

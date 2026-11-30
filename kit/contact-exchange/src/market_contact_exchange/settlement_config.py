@@ -16,6 +16,7 @@ from market_core.schemas import (
     settlement_option_rates,
     settlement_option_schema,
 )
+from market_introduction_custody_contracts import INDEFINITE_RETENTION, validate_contact_payload
 from market_settlement_runtime import (
     AcceptedObligationArtifacts,
     ComparisonOperator,
@@ -40,9 +41,6 @@ _PROFILE_KEY = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
 _MAX_PROFILES = 32
 _MAX_CHANNEL_CHARS = 128
 _MAX_TERMS_CHARS = 4000
-_MAX_PAYLOAD_ENTRIES = 16
-_MAX_PAYLOAD_KEY_CHARS = 64
-_MAX_PAYLOAD_VALUE_CHARS = 512
 _MAX_ORIGINS = 256
 _MAX_ORIGIN_CHARS = 128
 
@@ -53,9 +51,6 @@ _MAX_ORIGIN_CHARS = 128
 #: configuration, accept it.
 _NEVER_PUBLISHED = {"roles": ["seller"], "never_published": True}
 
-#: The retention window's literal for "never delete". A sentinel rather than a
-#: null because TOML, which some storefronts are configured in, has no null.
-INDEFINITE_RETENTION = "indefinite"
 DEFAULT_RETENTION_SECONDS = 30 * 24 * 60 * 60
 DEFAULT_RETENTION_SWEEP_INTERVAL_SECONDS = 60 * 60
 _CLAUSE_OPERATORS = frozenset(
@@ -66,26 +61,6 @@ _CLAUSE_OPERATORS = frozenset(
         ComparisonOperator.NOT_IN,
     }
 )
-
-
-def validate_contact_payload(value: Mapping[str, str]) -> dict[str, str]:
-    """Bound one opaque contact payload; shared by config and the reveal route."""
-
-    payload = dict(value)
-    if len(payload) > _MAX_PAYLOAD_ENTRIES:
-        raise ValueError(
-            f"contact payload allows at most {_MAX_PAYLOAD_ENTRIES} entries"
-        )
-    for key, item in payload.items():
-        if not isinstance(key, str) or not key or len(key) > _MAX_PAYLOAD_KEY_CHARS:
-            raise ValueError("contact payload keys must be short and non-empty")
-        if (
-            not isinstance(item, str)
-            or not item.strip()
-            or len(item) > _MAX_PAYLOAD_VALUE_CHARS
-        ):
-            raise ValueError("contact payload values must be non-blank and bounded")
-    return payload
 
 
 class ContactProfile(BaseModel):

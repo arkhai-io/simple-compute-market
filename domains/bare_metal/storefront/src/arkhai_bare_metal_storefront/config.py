@@ -48,6 +48,7 @@ from market_authenticated_requests import AuthenticatedRequestsSettings
 from market_config.config_loader import storefront_config_files
 from market_config.registry_url import normalize_registry_url
 from market_config.setting_types import PositiveSeconds, positive_seconds
+from market_contact_exchange_storefront import INTRODUCTION_REKEY_INTERVAL_SECONDS
 from market_identity import Identity, Signer, TrustedIdentitySet
 from market_resource_pools_contracts import UtcAvailability
 from market_settlement_runtime.rate_publication import (
@@ -289,6 +290,19 @@ class WalletSettings(_Section):
     private_key: str = Field(default="", repr=False, json_schema_extra={"secret": True})
 
 
+class IntroductionCustodySettings(_Section):
+    """``[introduction_custody]``: introduction custody's keyset and re-encryption cadence.
+
+    The keyset is custody's cleartext Tink keyset, from the Secret overlay;
+    custody refuses it absent or malformed, naming the setting, while contact
+    exchange is configured. ``rekey_interval_seconds`` is how often the
+    re-encryption loop runs.
+    """
+
+    keyset: str | None = Field(default=None, repr=False, json_schema_extra={"secret": True})
+    rekey_interval_seconds: PositiveSeconds = INTRODUCTION_REKEY_INTERVAL_SECONDS
+
+
 class TimeSettings(_Section):
     """``[Time]``: the process's time source, ``"wall"`` unless set ``"injected"``.
 
@@ -363,6 +377,9 @@ class BareMetalStorefrontSettings(_Section):
     wallet: WalletSettings = Field(default_factory=WalletSettings)
     chains: dict[str, ChainSettings] = Field(default_factory=dict)
     time: TimeSettings = Field(default_factory=TimeSettings)
+    introduction_custody: IntroductionCustodySettings = Field(
+        default_factory=IntroductionCustodySettings
+    )
     #: The admission core's settings: the retention of recorded outcomes and
     #: the sweep's interval, each 86400 seconds unless stated.
     authenticated_requests: AuthenticatedRequestsSettings = Field(
@@ -578,6 +595,7 @@ __all__ = [
     "BareMetalStorefrontSettings",
     "CapacitySettings",
     "ChainSettings",
+    "IntroductionCustodySettings",
     "NegotiationSettings",
     "PricingSettings",
     "RegistryAuthoritySettings",

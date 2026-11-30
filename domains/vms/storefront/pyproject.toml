@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-vms-storefront"
-version = "0.30.0"
+version = "0.31.0"
 license = "MIT"
 description = "Provider-side storefront server: hosts /orders, /negotiate, /settle, /alerts/resource endpoints. The provider-side counterpart to arkhai-vms-buyer."
 authors = [
@@ -35,6 +35,7 @@ dependencies = [
     "arkhai-kit-storefront==0.13.0",
     "arkhai-kit-negotiation-runtime==0.6.1",
     "arkhai-kit-contact-exchange==0.6.0",
+    "arkhai-kit-contact-exchange-storefront==0.1.0",
     "arkhai-kit-delivery==0.3.0",
     "arkhai-kit-delivery-apprise==0.2.0",
     # The first version whose ledger takes the pool reader its capacity-reservation
@@ -42,7 +43,7 @@ dependencies = [
     "arkhai-kit-site>=0.15.0",
     "arkhai-kit-capability-admissibility>=0.1.0",
     "arkhai-bare-metal>=0.10.0",
-    "arkhai-bare-metal-storefront==0.30.0",
+    "arkhai-bare-metal-storefront==0.31.0",
     "arkhai-vms>=0.9.0",
     "arkhai-vms-listings[overrides]>=0.10.0",
     "arkhai-vms-negotiation>=0.7.0",
@@ -104,6 +105,10 @@ dev = [
     # tests seed beneath their site ledger, and the pool reader that ledger
     # reads them through. Test-only.
     "arkhai-kit-resource-pools>=0.11.0",
+    # Builds introduction custody's keysets, and rotates them, with Tink's own
+    # keyset builder, as an operator does with Tinkey. Test-only; the storefront
+    # reaches Tink only through introduction custody.
+    "tink>=1.16.1",
 ]
 
 [project.optional-dependencies]

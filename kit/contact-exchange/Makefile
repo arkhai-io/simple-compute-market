@@ -14,5 +14,5 @@ init: reinit ## Create or update the environment
 reinit: ## Reinstall the local package environment
 	python3 ../../scripts/uv_project.py reinit
 
-test: reinit ## Run the unit and integration suites
-	uv run pytest tests/unit tests/integration -q
+test: reinit ## Run the unit suite
+	uv run pytest tests/unit -q

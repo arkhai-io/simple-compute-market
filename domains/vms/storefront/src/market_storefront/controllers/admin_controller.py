@@ -49,10 +49,8 @@ from market_authenticated_requests import (
     ResourceUnbound,
     RouteBinding,
 )
-from market_contact_exchange import (
-    DELETE_INTRODUCTION_PAYLOADS_OPERATION,
-    INTRODUCTION_ROUTES,
-)
+from market_contact_exchange import DELETE_INTRODUCTION_PAYLOADS_OPERATION, ObligationRef
+from market_contact_exchange_storefront import INTRODUCTION_ROUTES
 from market_deal_lifecycle_contracts.models import EvidenceItem
 from market_deal_servicing.evidence import EvidenceSession, in_transaction
 from market_identity import ExactRetry, RotationRequest, canonical_json
@@ -561,7 +559,7 @@ class AdminController:
     )
     async def delete_introduction_payloads(
         self,
-        obligation_ref: str,
+        obligation_ref: ObligationRef,
         _admitted: Admitted = admission(
             _DELETE_PAYLOADS.operation,
             roles=_DELETE_PAYLOADS.roles,
@@ -575,10 +573,14 @@ class AdminController:
         record remain; repeating the request converges.
         """
         composition = _container.resolved_contact_exchange
-        retention = composition.retention() if composition is not None else None
-        if retention is None:
+        deleted = (
+            await composition.delete_introduction(obligation_ref)
+            if composition is not None
+            else None
+        )
+        if deleted is None:
             raise HTTPException(status_code=404, detail="contact exchange is disabled")
-        return await retention.delete_one(obligation_ref)
+        return deleted
 
     @router.post(
         "/lifecycle/pause",

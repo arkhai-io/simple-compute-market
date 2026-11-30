@@ -2,7 +2,9 @@
 
 Library integration: real SQLite files migrated through the chain's engine, no
 application. A v0.3.0 database is built from the floor fixture's stored DDL
-with every ID that release's chain recorded (``tests/floor_database.py``).
+with every ID that release's chain recorded (``tests/floor_database.py``); a
+v0.4.0 database is that database migrated through the later migrations the
+v0.4.0 release's chain held, which are unchanged since.
 """
 
 from __future__ import annotations
@@ -10,9 +12,16 @@ from __future__ import annotations
 import dataclasses
 import json
 import sqlite3
+import time
 from pathlib import Path
 
 import pytest
+from injected_time import InjectedTime
+from market_contact_exchange_storefront import (
+    IntroductionPayloadsDeletedError,
+    IntroductionRecord,
+    open_custody_store,
+)
 from market_deal_servicing import create_schema as create_servicing_schema
 from market_identity import Ed25519Signer
 from market_schema_migrations import (
@@ -29,6 +38,7 @@ from market_schema_migrations import (
 )
 
 from market_storefront.utils.migrations import CHAIN, FLOOR_IDS, migrate_storefront_database
+from tests.custody_keysets import keyset_text
 from tests.floor_database import (
     create_floor_database,
     create_upgraded_database,
@@ -613,6 +623,306 @@ def test_stored_vm_credentials_are_cleared(tmp_path) -> None:
         assert "auth_replay_reservations" not in schema_snapshot(connection)["tables"]
     finally:
         connection.close()
+
+
+#: The migrations after the floor the marketplace v0.4.0 release's chain held:
+#: a database that release migrated records the chain's baselines and these.
+_V0_4_0_LATER = (
+    "20261106_001_negotiation_message_terms",
+    "20261111_001_publication_published_payload",
+    "20261111_002_negotiation_negotiated_scalar",
+    "20261111_003_listing_availability",
+    "20261106_001_vm_delivery_activation",
+    "20261106_002_vm_credentials_cleared",
+    "20261109_001_vm_store_open_tables",
+    "20261109_002_vm_frozen_inventory_dropped",
+    "20261115_001_vm_payment_observations",
+    "20261116_001_vm_servicing_page_position",
+)
+_INTRODUCTIONS_INTO_CUSTODY = "contact_exchange_introductions_into_custody"
+_MECHANISM = "contact-exchange.v1"
+#: Introductions a release revealed: one still revealed, one whose payloads the
+#: release deleted, and one whose seller-side delivery was claimed.
+_REVEALED = "aa" * 32
+_REDACTED = "bb" * 32
+_CLAIMED = "cc" * 32
+_CREATED_AT = {
+    _REVEALED: "2026-10-01T09:00:00Z",
+    _REDACTED: "2026-09-01T09:00:00Z",
+    _CLAIMED: "2026-10-02T09:00:00Z",
+}
+_DELETED_AT = "2026-10-15T08:00:00Z"
+_RELEASE_BUYER = {"email": "release-buyer@example.invalid"}
+_RELEASE_SELLER = {"telegram": "@release_seller_handle"}
+#: Every contact value a release database holds, none of which may remain.
+_RELEASE_CONTACT_VALUES = (b"release-buyer@example.invalid", b"@release_seller_handle")
+_PACKAGE = '{"channel": "telegram", "profile": "default", "terms": "Net-30 prose."}'
+_RETENTION = {
+    "window_seconds": 2592000,
+    "basis": "current_policy",
+    "scope": "introduction_record",
+}
+#: The principals the recorded outcomes are keyed under; neither is a real identity.
+_BUYER_PRINCIPAL = ("eip191", "0x" + "b1" * 20)
+_SELLER_PRINCIPAL = ("ed25519", "5e" * 32)
+_RELEASES = pytest.mark.parametrize("release", ["0.3.0", "0.4.0"])
+
+
+def _recorded_form(body: object) -> str:
+    """A body as the storefront records an outcome."""
+    return json.dumps(body, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+def _release_reveal(obligation_ref: str, counterparty: dict) -> dict:
+    """A reveal as the release's introduction routes answered and recorded it."""
+    return {
+        "obligation_ref": obligation_ref,
+        "mechanism": _MECHANISM,
+        "revealed": True,
+        "introduction": json.loads(_PACKAGE),
+        "counterparty_contact": counterparty,
+        "retention": _RETENTION,
+    }
+
+
+#: The outcomes a release recorded for exact retry, keyed by request ID: the
+#: principal, the status and the body (``None`` for a request still running).
+#: Three hold a counterparty's contact, which the dropped replay table takes
+#: with it.
+_RECORDED: dict[str, tuple[tuple[str, str], int | None, object]] = {
+    "start-revealed": (_BUYER_PRINCIPAL, 200, _release_reveal(_REVEALED, _RELEASE_SELLER)),
+    "read-claimed": (_SELLER_PRINCIPAL, 200, _release_reveal(_CLAIMED, _RELEASE_BUYER)),
+    "start-claimed": (_BUYER_PRINCIPAL, 200, _release_reveal(_CLAIMED, _RELEASE_SELLER)),
+    "read-redacted": (
+        _BUYER_PRINCIPAL,
+        410,
+        {"code": "introduction_payloads_deleted", "payloads_deleted_at": _DELETED_AT},
+    ),
+    "read-unstarted": (
+        _SELLER_PRINCIPAL,
+        409,
+        {"detail": "introduction has not been started"},
+    ),
+    "negotiate": (_BUYER_PRINCIPAL, 200, {"action": "accept", "negotiation_id": "neg-1"}),
+    "running": (_BUYER_PRINCIPAL, None, None),
+}
+
+
+def _release_database(path: Path, release: str) -> Path:
+    """A database as the ``release`` storefront left it, holding no rows."""
+    create_floor_database(path)
+    if release == "0.4.0":
+        through_v0_4_0 = tuple(m for m in CHAIN.migrations if m.id in _V0_4_0_LATER)
+        assert len(through_v0_4_0) == len(_V0_4_0_LATER)
+        connection = sqlite3.connect(path)
+        try:
+            migrate(
+                dataclasses.replace(CHAIN, migrations=through_v0_4_0),
+                SqliteMigrationConnection(connection),
+            )
+        finally:
+            connection.close()
+        assert _recorded(path) == sorted((*CHAIN.baseline_ids, *_V0_4_0_LATER))
+    return path
+
+
+def _plant_introductions(path: Path) -> None:
+    """The introductions and recorded outcomes the release wrote, as it wrote them."""
+    connection = sqlite3.connect(path)
+    with connection:
+        for obligation_ref in (_REVEALED, _REDACTED, _CLAIMED):
+            connection.execute(
+                "INSERT INTO contact_introductions (obligation_ref, agreement_ref, "
+                "buyer_contact, seller_contact, introduction_package, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    obligation_ref,
+                    f"neg-{obligation_ref[:2]}",
+                    json.dumps(_RELEASE_BUYER, sort_keys=True),
+                    json.dumps(_RELEASE_SELLER, sort_keys=True),
+                    _PACKAGE,
+                    _CREATED_AT[obligation_ref],
+                ),
+            )
+        # The release's one-way redaction, the only update its trigger admits.
+        connection.execute(
+            "UPDATE contact_introductions SET payloads_deleted_at = ?, "
+            "buyer_contact = '{}', seller_contact = '{}' WHERE obligation_ref = ?",
+            (_DELETED_AT, _REDACTED),
+        )
+        connection.execute(
+            "INSERT INTO contact_introduction_seller_dispatches (obligation_ref, claimed_at) "
+            "VALUES (?, '2026-10-02T09:00:05Z')",
+            (_CLAIMED,),
+        )
+        for request_id, ((scheme, identifier), status, body) in _RECORDED.items():
+            connection.execute(
+                "INSERT INTO auth_replay_reservations (principal_scheme, "
+                "principal_identifier, request_id, request_hash, response_status, "
+                "response_body, attempt_token, lease_until, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, '2026-10-01T09:00:00Z')",
+                (
+                    scheme,
+                    identifier,
+                    request_id,
+                    "0" * 64,
+                    status,
+                    None if body is None else _recorded_form(body),
+                    "attempt" if body is None else None,
+                    1_790_000_000 if body is None else None,
+                ),
+            )
+    connection.close()
+
+
+def _plant_overflowing_introductions(path: Path) -> None:
+    """Introductions as long as the release's bounds admit, half of them redacted.
+
+    Each row overflows its page; the release's redaction shrank half of them,
+    freeing their overflow pages with the contacts still written on them.
+    """
+    buyer = json.dumps(
+        {f"key{index}": f"overflowing-buyer-{index}-" + "x" * 480 for index in range(16)},
+        sort_keys=True,
+    )
+    seller = json.dumps({"telegram": "@overflowing_seller"}, sort_keys=True)
+    package = json.dumps({"channel": "telegram", "terms": "t" * 4000}, sort_keys=True)
+    connection = sqlite3.connect(path)
+    try:
+        with connection:
+            for index in range(8):
+                connection.execute(
+                    "INSERT INTO contact_introductions (obligation_ref, agreement_ref, "
+                    "buyer_contact, seller_contact, introduction_package) "
+                    "VALUES (?, 'neg-long', ?, ?, ?)",
+                    (f"{index:064x}", buyer, seller, package),
+                )
+        with connection:
+            connection.execute(
+                "UPDATE contact_introductions SET payloads_deleted_at = ?, "
+                "buyer_contact = '{}', seller_contact = '{}' "
+                "WHERE agreement_ref = 'neg-long' AND CAST(substr(obligation_ref, 64) "
+                "AS INTEGER) % 2 = 0",
+                (_DELETED_AT,),
+            )
+        assert connection.execute("PRAGMA freelist_count").fetchone()[0] > 0
+    finally:
+        connection.close()
+
+
+def _rows(path: Path, query: str) -> list[tuple]:
+    connection = sqlite3.connect(path)
+    try:
+        return connection.execute(query).fetchall()
+    finally:
+        connection.close()
+
+
+def _migration_time(source: InjectedTime) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(source.now()))
+
+
+@_RELEASES
+def test_every_release_introduction_becomes_a_tombstone_and_its_claim_is_kept(
+    tmp_path, release, injected_source
+) -> None:
+    path = _release_database(tmp_path / "release.db", release)
+    _plant_introductions(path)
+    claims = "SELECT * FROM contact_introduction_seller_dispatches ORDER BY obligation_ref"
+    claims_schema = (
+        "SELECT type, name, sql FROM sqlite_master "
+        "WHERE name LIKE 'contact_introduction%' ORDER BY name"
+    )
+    claims_before = _rows(path, claims)
+    assert claims_before == [(_CLAIMED, "2026-10-02T09:00:05Z")]
+    schema_before = [row for row in _rows(path, claims_schema) if "seller_dispatches" in row[1]]
+
+    report = migrate_storefront_database(path)
+
+    assert _INTRODUCTIONS_INTO_CUSTODY in report.applied
+    migrated_at = _migration_time(injected_source)
+    assert _rows(
+        path,
+        "SELECT introduction_id, role_a, contact_a, role_b, contact_b, context, "
+        "revealed_at, redacted_at, promoted_from, promoted_slot "
+        "FROM custody_introductions ORDER BY introduction_id",
+    ) == [
+        (_REVEALED, "buyer", None, "seller", None, _PACKAGE, _CREATED_AT[_REVEALED],
+         migrated_at, None, None),
+        (_REDACTED, "buyer", None, "seller", None, _PACKAGE, _CREATED_AT[_REDACTED],
+         _DELETED_AT, None, None),
+        (_CLAIMED, "buyer", None, "seller", None, _PACKAGE, _CREATED_AT[_CLAIMED],
+         migrated_at, None, None),
+    ]
+    assert _rows(path, "SELECT * FROM custody_held_contacts") == []
+    # The plaintext table goes with its triggers and index; the claims stay.
+    assert _rows(path, claims_schema) == schema_before
+    assert _rows(path, claims) == claims_before
+    fresh = tmp_path / "fresh.db"
+    migrate_storefront_database(fresh)
+    assert _snapshot(path) == _snapshot(fresh)
+
+
+@_RELEASES
+def test_no_release_contact_remains_in_the_database_file(
+    tmp_path, release, injected_source
+) -> None:
+    """Pages a release's redaction freed may still hold contacts, wherever any
+    table has since reused them, and the release's recorded reveals held them
+    too; the version 2 replay table is dropped, and the run compacts the
+    database after the chain."""
+    path = _release_database(tmp_path / "release.db", release)
+    _plant_introductions(path)
+    _plant_overflowing_introductions(path)
+    raw = path.read_bytes()
+    assert all(value in raw for value in _RELEASE_CONTACT_VALUES)
+    assert b"overflowing-buyer-" in raw
+
+    migrate_storefront_database(path)
+
+    raw = path.read_bytes()
+    for value in (*_RELEASE_CONTACT_VALUES, b"overflowing-buyer-", b"@overflowing_seller"):
+        assert value not in raw
+    assert _rows(path, "SELECT COUNT(*) FROM custody_introductions") == [(11,)]
+    assert _rows(
+        path, "SELECT COUNT(*) FROM custody_introductions WHERE redacted_at IS NULL"
+    ) == [(0,)]
+
+
+@_RELEASES
+async def test_a_start_read_or_end_of_a_release_introduction_answers_the_deleted_outcome(
+    tmp_path, release, injected_source
+) -> None:
+    """Through custody as the storefront opens it over its migrated database."""
+    path = _release_database(tmp_path / "release.db", release)
+    _plant_introductions(path)
+    migrate_storefront_database(path)
+    migrated_at = _migration_time(injected_source)
+    store = open_custody_store(path, keyset_text())
+    try:
+        for obligation_ref, deleted_at in (
+            (_REVEALED, migrated_at),
+            (_REDACTED, _DELETED_AT),
+            (_CLAIMED, migrated_at),
+        ):
+            record = await store.read(obligation_ref, agreement_ref="neg")
+            assert record is not None
+            assert record.payloads_deleted_at == deleted_at
+            assert record.buyer_contact == record.seller_contact == {}
+            with pytest.raises(IntroductionPayloadsDeletedError) as deleted:
+                await store.reveal(
+                    IntroductionRecord(
+                        obligation_ref=obligation_ref,
+                        agreement_ref="neg",
+                        buyer_contact=_RELEASE_BUYER,
+                        seller_contact=_RELEASE_SELLER,
+                        introduction_package=json.loads(_PACKAGE),
+                    )
+                )
+            assert deleted.value.payloads_deleted_at == deleted_at
+            assert await store.end(obligation_ref) == deleted_at
+    finally:
+        store.dispose()
 
 
 def test_a_database_from_marketplace_0_4_0_loses_its_replay_table_and_is_compacted(

@@ -40,6 +40,7 @@ from market_config.config_loader import (  # type: ignore[import-not-found]
 from market_config.registry_url import normalize_registry_url
 from market_authenticated_requests import AuthenticatedRequestsSettings
 from market_config.setting_types import PositiveSeconds, SiteAuthorityUrl
+from market_contact_exchange_storefront import INTRODUCTION_REKEY_INTERVAL_SECONDS
 from market_identity import Identity, IdentityScheme, Signer, TrustedIdentitySet
 from market_settlement_runtime import (
     compile_settlement_publication_clause,
@@ -347,6 +348,50 @@ def introduction_retention_sweep_interval(seconds: Any) -> float:
     instant."""
 
     return _positive_seconds(seconds, key="Settlement.contact.retention_sweep_interval_seconds")
+
+
+class IntroductionCustodyConfigDeclaration(BaseModel):
+    """``[introduction_custody]``: introduction custody's keyset and re-encryption cadence.
+
+    Declares the section for a chart's generated values schema, which refuses
+    the keyset in public configuration: it belongs in the Secret overlay. Read
+    while contact exchange is composed, by :func:`introduction_custody_keyset`
+    and :func:`introduction_rekey_interval`.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    keyset: str = Field(default="", json_schema_extra={"secret": True})
+    rekey_interval_seconds: PositiveSeconds = INTRODUCTION_REKEY_INTERVAL_SECONDS
+
+
+def _introduction_custody_section(source: Dynaconf | None) -> dict[str, Any]:
+    active = settings if source is None else source
+    raw = active.get("introduction_custody")
+    if raw is None:
+        return {}
+    value = _plain_config_value(raw)
+    if not isinstance(value, dict):
+        raise ValueError("introduction_custody must be a table")
+    return value
+
+
+def introduction_custody_keyset(source: Dynaconf | None = None) -> str | None:
+    """``[introduction_custody] keyset``, custody's cleartext keyset from the
+    Secret overlay, or None when unset; custody refuses it naming the setting."""
+
+    keyset = _introduction_custody_section(source).get("keyset")
+    return None if keyset is None else str(keyset)
+
+
+def introduction_rekey_interval(source: Dynaconf | None = None) -> float:
+    """Seconds between re-encryption cycles: ``[introduction_custody]
+    rekey_interval_seconds``, refused by key unless it is positive seconds."""
+
+    stated = _introduction_custody_section(source).get("rekey_interval_seconds")
+    if stated is None:
+        return float(INTRODUCTION_REKEY_INTERVAL_SECONDS)
+    return _positive_seconds(stated, key="introduction_custody.rekey_interval_seconds")
 
 
 _POSITIVE_SECONDS: TypeAdapter[float] = TypeAdapter(PositiveSeconds)

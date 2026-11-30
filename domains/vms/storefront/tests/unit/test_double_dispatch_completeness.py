@@ -2,10 +2,11 @@
 
 The re-run mutations are read from the application's own route table: each route
 admitting a non-read request under a re-run declaration. The dry runs write
-nothing and owe no case. The lifecycle routes and the introduction start are the
-storefront kits' route services, whose cases their kits' suites hold
-(``kit/deal-servicing``'s ``test_route_double_dispatch.py``, ``kit/contact-exchange``'s
-``test_introduction_admission.py``), as a shared runtime is tested once. Every
+nothing and owe no case. The lifecycle routes and the introduction start and end
+are the storefront kits' route services, whose cases their kits' suites hold
+(``kit/deal-servicing``'s ``test_route_double_dispatch.py``,
+``kit/contact-exchange-storefront``'s ``test_introduction_admission.py``), as a
+shared runtime is tested once. Every
 other one names the test running its case through the storefront.
 """
 
@@ -31,7 +32,7 @@ DRY_RUNS = {
 }
 
 #: Re-run mutations whose cases their route services' kits hold.
-KIT_CASES = {"lifecycle_submit", "lifecycle_peer", "introduction_start"}
+KIT_CASES = {"lifecycle_submit", "lifecycle_peer", "introduction_start", "introduction_end"}
 
 #: Each re-run mutation's case, by module and test.
 CASES = {

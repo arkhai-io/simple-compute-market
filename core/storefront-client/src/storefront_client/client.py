@@ -113,14 +113,26 @@ class StorefrontClientError(Exception):
     ``code`` is the refusal's body code where the storefront's answer states
     one -- ``request_in_progress`` for an exact retry its first attempt still
     holds, say -- and ``None`` otherwise.
+
+    ``body`` is the JSON of a signed response the client refused for its
+    status, set only once the publisher's signature over it verified, so a
+    caller may read a refusal's detail as the storefront's own answer. It is
+    ``None`` for every other error: an unsigned, unverifiable or non-JSON
+    response, a response to an unauthenticated request, or a broken contract.
     """
 
     def __init__(
-        self, message: str, status_code: int | None = None, code: str | None = None
+        self,
+        message: str,
+        status_code: int | None = None,
+        code: str | None = None,
+        *,
+        body: Any = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.code = code
+        self.body = body
 
 
 def _body_code(text: str) -> str | None:
@@ -464,18 +476,28 @@ class _StorefrontClientBase:
                 f"{method} {url} returned a non-JSON body", status_code=resp.status_code,
             ) from exc
         if resp.status_code not in allowed_statuses:
-            self._raise_for_status(method, url, resp.status_code, resp.text)
+            self._raise_for_status(
+                method, url, resp.status_code, resp.text, verified_body=payload
+            )
         if not isinstance(payload, dict):
             raise StorefrontClientError(f"{method} {url} returned non-object JSON")
         return payload
 
     @staticmethod
-    def _raise_for_status(method: str, url: str, status: int, text: str) -> None:
+    def _raise_for_status(
+        method: str, url: str, status: int, text: str, *, verified_body: Any = None
+    ) -> None:
+        """Raise for a refused status, carrying ``verified_body`` as the error's body.
+
+        Only a caller that has verified the response's signature over its
+        parsed JSON passes ``verified_body``.
+        """
         if status >= 400:
             raise StorefrontClientError(
                 f"{method} {url} returned {status}: {text[:200]}",
                 status_code=status,
                 code=_body_code(text),
+                body=verified_body,
             )
 
 
@@ -606,7 +628,9 @@ class StorefrontClient(_StorefrontClientBase):
         on, or ``None`` for an operation with no target. ``params`` travel as the
         query, which the signature covers, and ``body`` is signed exactly as
         sent. The response must carry a valid publisher signature; a non-2xx
-        status then raises ``StorefrontClientError`` carrying it.
+        status then raises ``StorefrontClientError`` carrying the status and, as
+        ``body``, the verified JSON, so a typed method over this transport reads
+        the refusal's detail.
 
         Sending again under the same ``request_id`` is an exact retry, signed
         afresh with the first attempt's origin, and the storefront resolves it as
@@ -1916,7 +1940,9 @@ class SyncStorefrontClient(_StorefrontClientBase):
         on, or ``None`` for an operation with no target. ``params`` travel as the
         query, which the signature covers, and ``body`` is signed exactly as
         sent. The response must carry a valid publisher signature; a non-2xx
-        status then raises ``StorefrontClientError`` carrying it.
+        status then raises ``StorefrontClientError`` carrying the status and, as
+        ``body``, the verified JSON, so a typed method over this transport reads
+        the refusal's detail.
 
         Sending again under the same ``request_id`` is an exact retry, signed
         afresh with the first attempt's origin, and the storefront resolves it as

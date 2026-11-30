@@ -13,6 +13,7 @@ from core_storefront.domain_registry import StorefrontDomainRegistry
 from core_storefront.escrow_identity import backfill_escrow_obligation_records
 from core_storefront.stage_log import set_stage_event_db_path
 from market_authenticated_requests import AdmissionCore, AuthenticatedRequestsSettings
+from market_contact_exchange_storefront import retention_drain
 from market_core import MarketDomainContract
 from market_deal_servicing import create_lifecycle_router
 import injected_time
@@ -60,8 +61,10 @@ async def _start_runtime(runtime: BareMetalStorefrontRuntime) -> None:
     projection load runs before any timer, so neither the site-projection
     poller nor publication runs its first cycle over projections nothing has
     loaded, and the escrow backfill before servicing, which reads what it
-    records. Every loop then runs on the controller's timer over its
-    registered step.
+    records. Custody's startup sweep runs before any loop or request reads an
+    introduction, so what fell due while the storefront was down is deleted
+    first. Every loop then runs on the controller's timer over its registered
+    step.
     """
     if runtime.settlement_composition is not None and runtime.registry_configuration is not None:
         await runtime.settlement_composition.disputes.refresh(
@@ -87,6 +90,9 @@ async def _start_runtime(runtime: BareMetalStorefrontRuntime) -> None:
         )
     if runtime.site_projections is not None:
         await runtime.site_projections.poll_once()
+    sweep = runtime.introduction_retention_sweep()
+    if sweep is not None:
+        await retention_drain(sweep)
     intervals = register_bare_metal_loops(runtime)
     for name in runtime.loops.start_loops(task_logger=logger):
         logger.info("[STARTUP] %s started (interval=%ss)", name, intervals.get(name))
@@ -102,6 +108,8 @@ async def _stop_runtime(runtime: BareMetalStorefrontRuntime) -> None:
     """
     await runtime.loops.stop_loops()
     await runtime.lifecycle.close()
+    if runtime.introduction_custody is not None:
+        runtime.introduction_custody.dispose()
 
 
 def build_bare_metal_storefront_app(

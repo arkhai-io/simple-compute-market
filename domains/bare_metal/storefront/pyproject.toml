@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-bare-metal-storefront"
-version = "0.30.0"
+version = "0.31.0"
 license = "MIT"
 description = "Seller-side storefront composition for the Arkhai bare-metal domain."
 requires-python = ">=3.12,<3.14"
@@ -19,6 +19,7 @@ dependencies = [
     "arkhai-kit-delivery==0.3.0",
     "arkhai-kit-delivery-apprise==0.2.0",
     "arkhai-kit-contact-exchange==0.6.0",
+    "arkhai-kit-contact-exchange-storefront==0.1.0",
     "arkhai-compute-provisioning-client>=0.13.0",
     "arkhai-core>=0.6.0",
     "arkhai-core-registry-client>=0.14.0",
@@ -86,6 +87,10 @@ dev = [
     "jsonschema>=4.0",
     # Reads the registry's filter specification.
     "pyyaml>=6.0",
+    # Builds introduction custody's keysets, and rotates them, with Tink's own
+    # keyset builder, as an operator does with Tinkey. Test-only; the storefront
+    # reaches Tink only through introduction custody.
+    "tink>=1.16.1",
 ]
 
 [tool.uv]

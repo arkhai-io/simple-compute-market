@@ -47,7 +47,7 @@ from tests.introduction_deals import (
     BUYER_CONTACT,
     CONTACT_PUBLISHABLE,
     accept_introduction,
-    introduction_transport,
+    buyer_introductions,
     offer_introduction,
     publish,
 )
@@ -181,7 +181,11 @@ PARTY_ROUTES = (
 #: Party routes swept against an accepted introduction below, since only a
 #: deal settled by contact exchange reaches their authentication.
 INTRODUCTION_ROUTES = frozenset(
-    {("POST", "/api/v1/introductions"), ("GET", "/api/v1/introductions/{obligation_ref}")}
+    {
+        ("POST", "/api/v1/introductions"),
+        ("GET", "/api/v1/introductions/{obligation_ref}"),
+        ("POST", "/api/v1/introductions/{obligation_ref}/end"),
+    }
 )
 
 #: The buyer's lifecycle routes, mounted from the deal-servicing kit and held
@@ -350,8 +354,8 @@ def _thread_count(db_path: str) -> int:
 
 
 async def test_the_introduction_routes_refuse_the_administrator(tmp_path, monkeypatch):
-    """An accepted introduction's start and its read once the buyer has
-    started it, each signed under ``admin`` by the storefront's active
+    """An accepted introduction's start, and its read and end once the buyer
+    has started it, each signed under ``admin`` by the storefront's active
     administrator over the party's own operation and resource: refused, and the
     administrator's start reveals nothing. Rejection-path requests, sent
     through the typed client's generic signed request; only their status is
@@ -390,17 +394,23 @@ async def test_the_introduction_routes_refuse_the_administrator(tmp_path, monkey
                         body=start,
                     )
                 # A reveal is read only once its buyer has started it.
-                revealed = introduction_transport(base_url).start(
-                    negotiation_id=negotiation_id,
-                    obligation_ref=obligation_ref,
-                    contact_payload=dict(BUYER_CONTACT),
+                revealed = buyer_introductions(base_url).start_introduction(
+                    obligation_ref, negotiation_id=negotiation_id, contact_payload=BUYER_CONTACT
                 )
                 with pytest.raises(StorefrontClientError) as read:
                     await admin.authenticated_request(
                         "GET", f"/api/v1/introductions/{obligation_ref}", role="admin",
                         operation="introduction_read", resource=obligation_ref,
                     )
+                with pytest.raises(StorefrontClientError) as ended:
+                    await admin.authenticated_request(
+                        "POST", f"/api/v1/introductions/{obligation_ref}/end", role="admin",
+                        operation="introduction_end", resource=obligation_ref,
+                        body={"negotiation_id": negotiation_id},
+                    )
 
-    assert (started.value.status_code, read.value.status_code) == (403, 403)
+    assert (
+        started.value.status_code, read.value.status_code, ended.value.status_code
+    ) == (403, 403, 403)
     # The buyer's start was the first: the administrator's revealed nothing.
-    assert revealed["counterparty_contact"] == SITE_CONTACTS[SITE_A]
+    assert revealed.counterparty_contact == SITE_CONTACTS[SITE_A]

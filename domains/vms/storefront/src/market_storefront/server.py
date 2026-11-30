@@ -554,6 +554,8 @@ async def _stop_vm_services(services: VmStorefrontServices) -> None:
         await services.settlement_composition.lifecycle.close()
     if services.settlement_composition.payments_coordinator is not None:
         await services.settlement_composition.payments_coordinator.stop()
+    if services.contact_exchange.custody is not None:
+        services.contact_exchange.custody.dispose()
     _container.clear_lifespan_state(registry=services.registry)
     logger.info("[SHUTDOWN] Storefront shutting down")
 

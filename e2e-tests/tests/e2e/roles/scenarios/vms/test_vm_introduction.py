@@ -7,7 +7,9 @@ asking rate, one capacity-backed and one unbacked, and a storefront pool
 override offers the unbacked pool by introduction alone; the lane's default
 listing publishes no rate. The buyer negotiates and reveals the introduction
 through the production ``market`` CLI, and Bob's storefront mails the buyer's
-contact to the seller through the lane's Mailpit.
+contact to the seller through the lane's Mailpit. The buyer then ends the
+introduction with the same CLI: the storefront deletes both parties' contacts,
+and a further read answers the deleted outcome.
 
 The storefront's timer loops are held for the module and publication is stepped,
 so the cycle the scenario observes is the one it ran.
@@ -15,14 +17,18 @@ so the cycle the scenario observes is the one it ran.
 
 from __future__ import annotations
 
+import json
 import uuid
 from pathlib import Path
+from typing import Any
 
 import pytest
+from market_contact_exchange import INTRODUCTION_PAYLOADS_DELETED
 from e2e_harness.settings import settings
 from market_identity import IdentityScheme
 
 from tests.e2e.roles.buyer_cli import _toml_quote, create_profiled_buyer_cli
+from tests.e2e.roles.helpers.domain_deal import require_state
 from tests.e2e.roles.helpers.introduction_stages import (
     IntroductionState,
     Stage00_DisclosureBeforeCommitment,
@@ -127,3 +133,40 @@ class TestStage02_Reveal(Stage02_Reveal):
 
 class TestStage03_SellerDelivery(Stage03_SellerDelivery):
     pass
+
+
+def _printed_object(text: str) -> dict[str, Any]:
+    """The JSON object a ``market`` command printed last."""
+    for line in reversed(text.strip().splitlines()):
+        if line.startswith("{"):
+            return json.loads(line)
+    raise AssertionError(f"no JSON object in output: {text[-2000:]}")
+
+
+class TestStage04_BuyerEnd:
+    def test_06_the_buyer_ends_the_introduction_for_both_parties(
+        self, introduction_driver: VmIntroductionDriver, introduction_state: IntroductionState
+    ):
+        """After the reveal, and after the seller was mailed, the buyer ends
+        contact access: the storefront deletes both parties' contacts, a
+        further read answers the deleted outcome, and ending again converges on
+        the same deletion."""
+        require_state(introduction_state, "revealed", "run_id", "obligation_ref")
+        buyer = introduction_driver.buyer
+        run_id = introduction_state.run_id
+
+        ended = buyer.run(introduction_driver.end_introduction_args(run_id), timeout=120.0)
+        assert ended.returncode == 0, ended.stdout()[-2000:] + ended.stderr()[-2000:]
+        outcome = _printed_object(ended.stdout())
+        assert outcome["obligation_ref"] == introduction_state.obligation_ref, outcome
+        assert outcome["revealed"] is False, outcome
+        assert outcome["code"] == INTRODUCTION_PAYLOADS_DELETED, outcome
+        assert outcome["payloads_deleted_at"], outcome
+
+        read = buyer.run(introduction_driver.read_introduction_args(run_id), timeout=120.0)
+        assert read.returncode == 0, read.stdout()[-2000:] + read.stderr()[-2000:]
+        assert _printed_object(read.stdout()) == outcome
+
+        again = buyer.run(introduction_driver.end_introduction_args(run_id), timeout=120.0)
+        assert again.returncode == 0, again.stdout()[-2000:] + again.stderr()[-2000:]
+        assert _printed_object(again.stdout()) == outcome

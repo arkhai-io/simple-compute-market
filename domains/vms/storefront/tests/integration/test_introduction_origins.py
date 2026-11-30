@@ -1,14 +1,16 @@
 """Settlement by introduction on the VM storefront, end to end in one app.
 
 The publication loop publishes a listing from a site, a buyer negotiates it to
-acceptance, and the production buyer's ``IntroductionTransport`` reveals it over
-loopback HTTP. The contact the reveal carries is the one configured for the site
-the listing's durable binding records -- the same site the negotiation inherited
--- and never another site's.
+acceptance, and the contact-exchange kit's buyer client, over the sync
+storefront client the buyer's commands sign with, reveals it over loopback
+HTTP. The contact the reveal carries is the one configured for the site the
+listing's durable binding records -- the same site the negotiation inherited --
+and never another site's.
 """
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -18,8 +20,8 @@ import httpx
 import pytest
 from arkhai_vms import make_vm_provision_terms
 from arkhai_vms_buyer.buyer_client import negotiate_with_seller
-from core_buyer.negotiation_client import AuthenticatedHTTPError
 from fastapi import FastAPI
+from market_contact_exchange_storefront import SELLER_CONTACT_UNAVAILABLE
 from market_core.schemas import SettlementOption, SettlementSelection
 from market_identity import TrustedIdentitySet
 from storefront_client import StorefrontClient, StorefrontClientError
@@ -33,7 +35,7 @@ from tests.introduction_deals import (
     BUYER_CONTACT,
     CONTACT_PUBLISHABLE,
     accept_introduction,
-    introduction_transport,
+    buyer_introductions,
     offer_introduction,
     publish,
 )
@@ -65,17 +67,15 @@ async def test_one_site_governs_publication_negotiation_and_reveal(tmp_path) -> 
         negotiation_id, obligation_ref = await accept_introduction(world, listing)
         inherited = await world.db.load_thread_binding(negotiation_id=negotiation_id)
         with serving(world.app) as base_url:
-            revealed = introduction_transport(base_url).start(
-                negotiation_id=negotiation_id,
-                obligation_ref=obligation_ref,
-                contact_payload=dict(BUYER_CONTACT),
+            revealed = buyer_introductions(base_url).start_introduction(
+                obligation_ref, negotiation_id=negotiation_id, contact_payload=BUYER_CONTACT
             )
-            reread = introduction_transport(base_url).read(obligation_ref=obligation_ref)
+            reread = buyer_introductions(base_url).read_introduction(obligation_ref)
 
         assert published.site_id == inherited.site_id == SITE
-        assert revealed["counterparty_contact"] == SITE_CONTACTS[SITE]
-        assert reread["counterparty_contact"] == SITE_CONTACTS[SITE]
-        assert revealed["obligation_ref"] == obligation_ref
+        assert revealed.counterparty_contact == SITE_CONTACTS[SITE]
+        assert reread.counterparty_contact == SITE_CONTACTS[SITE]
+        assert revealed.obligation_ref == obligation_ref
 
 
 async def test_each_site_reveals_its_own_sellers_contact(tmp_path) -> None:
@@ -95,14 +95,12 @@ async def test_each_site_reveals_its_own_sellers_contact(tmp_path) -> None:
         with serving(world.app) as base_url:
             for pool_id, site in (("broker-a", SITE), ("broker-b", SITE_B)):
                 negotiation_id, obligation_ref = await accept_introduction(world, listings[pool_id])
-                revealed[site] = introduction_transport(base_url).start(
-                    negotiation_id=negotiation_id,
-                    obligation_ref=obligation_ref,
-                    contact_payload=dict(BUYER_CONTACT),
+                revealed[site] = buyer_introductions(base_url).start_introduction(
+                    obligation_ref, negotiation_id=negotiation_id, contact_payload=BUYER_CONTACT
                 )
 
-        assert revealed[SITE]["counterparty_contact"] == SITE_CONTACTS[SITE]
-        assert revealed[SITE_B]["counterparty_contact"] == SITE_CONTACTS[SITE_B]
+        assert revealed[SITE].counterparty_contact == SITE_CONTACTS[SITE]
+        assert revealed[SITE_B].counterparty_contact == SITE_CONTACTS[SITE_B]
 
 
 async def test_a_site_without_a_contact_offers_and_reveals_no_introduction(tmp_path) -> None:
@@ -152,15 +150,13 @@ async def test_a_reveal_whose_site_lost_its_contact_is_refused_before_anything(
         )
 
         with serving(world.app) as base_url:
-            with pytest.raises(AuthenticatedHTTPError) as refused:
-                introduction_transport(base_url).start(
-                    negotiation_id=negotiation_id,
-                    obligation_ref=obligation_ref,
-                    contact_payload=dict(BUYER_CONTACT),
+            with pytest.raises(StorefrontClientError) as refused:
+                buyer_introductions(base_url).start_introduction(
+                    obligation_ref, negotiation_id=negotiation_id, contact_payload=BUYER_CONTACT
                 )
 
-        assert "seller_contact_unavailable" in str(refused.value)
-        assert await world.contact_exchange.store.load(obligation_ref) is None
+        assert refused.value.body["detail"]["code"] == SELLER_CONTACT_UNAVAILABLE
+        assert await world.contact_exchange.custody.read(obligation_ref, agreement_ref="") is None
         assert await world.composition.repository.load_settlement_obligation(
             obligation_ref
         ) is None
@@ -179,17 +175,16 @@ async def test_a_reveal_against_another_obligation_is_refused_with_no_payload(
         listing = (await publish(world))["broker-a"]
         negotiation_id, obligation_ref = await accept_introduction(world, listing)
         with serving(world.app) as base_url:
-            with pytest.raises(AuthenticatedHTTPError) as refused:
-                introduction_transport(base_url).start(
-                    negotiation_id=negotiation_id,
-                    obligation_ref="0" * 64,
-                    contact_payload=dict(BUYER_CONTACT),
+            with pytest.raises(StorefrontClientError) as refused:
+                buyer_introductions(base_url).start_introduction(
+                    "0" * 64, negotiation_id=negotiation_id, contact_payload=BUYER_CONTACT
                 )
 
-        assert "404" in str(refused.value)
+        assert refused.value.status_code == 404
         assert SITE_CONTACTS[SITE]["email"] not in str(refused.value)
-        assert await world.contact_exchange.store.load(obligation_ref) is None
-        assert await world.contact_exchange.store.load("0" * 64) is None
+        assert SITE_CONTACTS[SITE]["email"] not in json.dumps(refused.value.body)
+        assert await world.contact_exchange.custody.read(obligation_ref, agreement_ref="") is None
+        assert await world.contact_exchange.custody.read("0" * 64, agreement_ref="") is None
 
 
 async def test_a_deal_accepted_by_introduction_is_refused_settlement(

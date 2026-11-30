@@ -41,6 +41,9 @@ dependencies = [
     # Stages 06, 07, and 09 of the listing-shapes scenario write storefront pool
     # overrides through the kit's typed client.
     "arkhai-kit-pool-overrides>=0.2.0",
+    # The introduction scenarios reveal, end and delete introductions through
+    # contact exchange's typed clients, and read its deleted outcome's code.
+    "arkhai-kit-contact-exchange>=0.6.0",
     "arkhai-kit-config",
     "arkhai-core-registry-client>=0.14.0",
     "arkhai-kit-alkahest>=0.11.0",

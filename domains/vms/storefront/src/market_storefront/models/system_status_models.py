@@ -25,3 +25,7 @@ class VmSystemStatusResponse(HealthResponse):
     #: Each open deal the configuration composes no adapter for, with the
     #: configuration that would.
     unserviceable_deals: list[dict[str, str]] | None = None
+    #: Introduction custody's live status while contact exchange is composed:
+    #: ``retention`` (``window_seconds``, ``oldest_overdue_seconds``) and
+    #: ``rekey`` (``primary_key_id``, and ``keys``, each key's held contacts).
+    introduction_custody: dict[str, Any] | None = None

@@ -41,6 +41,7 @@ from market_storefront.settlement_composition import (
 from market_storefront.retired_settings import RETIRED_KEYS
 from market_storefront.utils.config import (
     IdentityConfigDeclaration,
+    IntroductionCustodyConfigDeclaration,
     RegistryConfigDeclaration,
     TimeConfigDeclaration,
     WalletConfigDeclaration,
@@ -109,6 +110,9 @@ def storefront_config_definition(role: str = ROLE) -> dict[str, Any]:
         # secret overlay and none is accepted here.
         "disputecredential": False,
         "identity": model_fragment(IdentityConfigDeclaration, role=role),
+        "introduction_custody": model_fragment(
+            IntroductionCustodyConfigDeclaration, role=role
+        ),
         "registry": model_fragment(RegistryConfigDeclaration, role=role),
         "settlement": _settlement_section(role),
         "time": model_fragment(TimeConfigDeclaration, role=role),

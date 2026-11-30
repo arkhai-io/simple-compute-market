@@ -171,6 +171,7 @@ dependencies = [
     { name = "arkhai-core" },
     { name = "arkhai-core-buyer" },
     { name = "arkhai-core-registry-client" },
+    { name = "arkhai-core-storefront-client" },
     { name = "arkhai-injected-time" },
     { name = "arkhai-kit-alkahest" },
     { name = "arkhai-kit-arkhai-mediation" },
@@ -243,6 +244,19 @@ dependencies = [
 ]
 wheels = [
     { path = "arkhai_core_registry_client-0.14.0-py3-none-any.whl" },
+]
+
+[[package]]
+name = "arkhai-core-storefront-client"
+version = "0.31.0"
+source = { registry = "../../../.dist" }
+dependencies = [
+    { name = "arkhai-injected-time" },
+    { name = "arkhai-kit-identity" },
+    { name = "httpx" },
+]
+wheels = [
+    { path = "arkhai_core_storefront_client-0.31.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -360,9 +374,8 @@ version = "0.6.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
-    { name = "arkhai-injected-time" },
-    { name = "arkhai-kit-identity" },
-    { name = "arkhai-kit-schema-migrations" },
+    { name = "arkhai-core-storefront-client" },
+    { name = "arkhai-kit-introduction-custody-contracts" },
     { name = "arkhai-kit-settlement-runtime" },
     { name = "pydantic" },
     { name = "typer" },
@@ -454,6 +467,14 @@ dependencies = [
 ]
 wheels = [
     { path = "arkhai_kit_identity-0.6.0-py3-none-any.whl" },
+]
+
+[[package]]
+name = "arkhai-kit-introduction-custody-contracts"
+version = "0.1.0"
+source = { registry = "../../../.dist" }
+wheels = [
+    { path = "arkhai_kit_introduction_custody_contracts-0.1.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -561,6 +582,7 @@ dependencies = [
     { name = "arkhai-compute" },
     { name = "arkhai-core" },
     { name = "arkhai-core-buyer" },
+    { name = "arkhai-core-storefront-client" },
     { name = "arkhai-injected-time" },
     { name = "arkhai-kit-alkahest" },
     { name = "arkhai-kit-arkhai-mediation" },

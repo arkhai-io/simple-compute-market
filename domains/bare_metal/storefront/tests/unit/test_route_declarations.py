@@ -33,6 +33,7 @@ ADMIN, BUYER, SELLER, SERVICE = "admin", "buyer", "seller", "service"
 DECLARED: dict[tuple[str, str], tuple[str, frozenset[str], ExactRetry, bool]] = {
     ("POST", "/api/v1/introductions"): ("introduction_start", frozenset({BUYER}), RERUN, True),
     ("GET", "/api/v1/introductions/{obligation_ref}"): ("introduction_read", frozenset({BUYER, SELLER}), RERUN, True),
+    ("POST", "/api/v1/introductions/{obligation_ref}/end"): ("introduction_end", frozenset({BUYER, SELLER}), RERUN, True),
     ("DELETE", "/api/v1/admin/introductions/{obligation_ref}/payloads"): (
         "admin_delete_introduction_payloads", frozenset({ADMIN}), RECORDED, True,
     ),
