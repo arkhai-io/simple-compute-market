@@ -413,7 +413,7 @@ in the bare-metal lane, modules under
 `tests/e2e/roles/scenarios/<domain>/rate_servicing/`, each its own deal and
 lane-double evidence, under a shipped preset with a default buyer and the lane's
 `[charged, returned]` declaration (`tests/e2e/roles/helpers/rate_servicing_stages.py`).
-Three run in both lanes, each sharing the recurring purchase's stages through its
+Five run in both lanes, each sharing the recurring purchase's stages through its
 accepted money, then ending its deal one way:
 
 - funds running out: the deal is paid from the payments double's second payer
@@ -435,13 +435,25 @@ accepted money, then ending its deal one way:
   the Agreement's end, which the shared buyer's balance pays for, and lane time
   is set there; the part ends `returned`, the storefront records the term end
   with no filing and tears the deal down, and the buyer's read names no funding
-  stop.
+  stop;
+- the buyer's stop during a spot notice: the seller's notice held as a pending
+  stop, as the preemption holds it, then the buyer's own `end` before it is due,
+  charging the started period; once lane time passes the notice's instant the
+  payer's stop still stands, with no seller's stop, and the storefront's
+  recorded end is still the payer's;
+- the on-demand notice refused: the seller's notice, sent as the preemption
+  sends it, on an on-demand deal whose option entitles no seller stop; the
+  storefront refuses it naming `delivery_end`, the double holds no notice or
+  stop, and the buyer then ends the deal by its own stop.
 
-The VM lane runs seven more. Four end a delivered deal too: the maximum term
+Each lane runs these last two to exercise its own storefront's refusal and
+servicing of a notice; neither runs the storefront's `deals preempt` command
+itself, which signs with the storefront's own configured identity, but sends the
+typed seller lifecycle client's notice that the command sends.
+
+The VM lane runs five more. Two end a delivered deal too: the maximum term
 after a late start, the site activating past the Agreement's start so its end
-falls inside a period; the buyer's stop during a spot notice, standing once the
-notice falls due; the on-demand notice refused, naming `delivery_end`, before the
-buyer's own stop; and the baseline's setup variant, on the lane's setup-priced
+falls inside a period; and the baseline's setup variant, on the lane's setup-priced
 option (`setup = true` in `storefront.bob.lane.toml` alone), its setup charge
 kept for the seller after the buyer's stop. Three are never delivered, each held
 back its own way: the create job held at its gate past the delivery deadline, on

@@ -1477,10 +1477,50 @@ modified "A dispute on a running rate deal is qualified in both compute lanes". 
 `e2e-tests/tests/e2e/roles/scenarios/bare_metal/rate_dispute/`, `e2e-tests/pyproject.toml`
 and `e2e-tests/Makefile`.
 
-- [ ] 6.1 Add to `bare_metal/rate_servicing/` under `e2e_bare_metal_rate_servicing`: the
+- [x] 6.1 Add to `bare_metal/rate_servicing/` under `e2e_bare_metal_rate_servicing`: the
   buyer's earlier stop during a spot notice and the on-demand notice refused at the
   bare-metal storefront's `deals preempt` (D9). Verify each locally with
   `make -C e2e-tests test-e2e-bare-metal E2E_MODULE=<marker>`.
+  Done: two modules under `e2e_bare_metal_rate_servicing`, the VM rows' twins on the
+  shared stages unchanged, each on a whole host its driver seeds (the bare-metal rows
+  name no host registry entry or GPU model):
+  `bare_metal/rate_servicing/test_notice_buyer_stop.py` (the spot option,
+  `SPOT_NOTICE_SECONDS`: `Preemption07`, `Recurring08` before the notice is due,
+  `NoticeBuyerStop09`, the teardown, `Recurring09`, `Recurring10`) and
+  `test_notice_refused.py` (the on-demand option: `NoticeRefused07`, then the recurring
+  purchase's buyer end). Their orders join the both-lane entries of
+  `tests/unit/test_recurring_purchase_stages.py`; the bare-metal marker's description in
+  `e2e-tests/pyproject.toml` and the e2e README's "Rate servicing rows" (five rows in both
+  lanes, five more in the VM lane) name them. System level, the bare-metal lane locally
+  on a fresh stack (`E2E_BARE_METAL_MODULE=e2e_bare_metal_rate_servicing`,
+  `E2E_BARE_METAL_PROJECT=coc-converge-bm`, taken down after): passed (154), every
+  stage of the five rows, the new modules 32 and 31 stages, none skipped; the bare-metal
+  storefront refused the on-demand notice with "accepted option has no payee
+  entitlement; actual seller non-delivery uses delivery_end". The plan's
+  `E2E_MODULE` is the VM lane's variable; the bare-metal target reads
+  `E2E_BARE_METAL_MODULE`.
+  Differs from the plan, as section 5a's VM twin does: the notice goes through the typed
+  seller lifecycle client, `SyncSellerLifecycleClient.notice`, the one call
+  `bare-metal-storefront deals preempt` makes, signed as the lane's storefront
+  administrator. The command builds its client from the storefront's configuration
+  files and `ARKHAI_IDENTITY_CREDENTIAL`, and `e2e-tests` does not install
+  `arkhai-bare-metal-storefront`. So the lane proves the bare-metal storefront's refusal
+  and its servicing of a held notice, not the command's path to them. The command's own
+  path is application integration for an accepted spot notice only: the VM storefront's
+  `tests/integration/test_spot_notice.py::test_preempt_cli_recovers_pending_stop_and_an_earlier_payer_end`
+  runs `deals preempt` through each domain's CLI, `bare_metal` among its parameters, its
+  client factory replaced. The bare-metal storefront's own `test_spot_notice.py` sends an
+  accepted spot notice through the typed client. No test refuses an on-demand notice
+  through the bare-metal storefront or its command but `NoticeRefused07`, whose refusal
+  is the kit's shared `SellerServicing` rule, so the bare-metal row shows the storefront
+  routing the notice to it. This joins section 5a's open item for the round's triage
+  ("refused at `deals preempt`" in the delta and D9). The fresh-context check named the
+  cheapest way to prove the command's refusal: a case in that parametrized test where an
+  on-demand notice through each domain's `deals preempt` exits 1 naming `delivery_end`.
+  Running the command in the bare-metal lane would instead need the storefront package
+  as an `e2e-tests` dependency and its settings pointed at the lane.
+  Outside the plan: `test-compatibility`'s companion, "Ordinary Arkhai purchase
+  evidence", listed three rate rows in both lanes; it now names the two added here.
 - [x] 6.2 (Moved to sections 6a and 6b.) Add `bare_metal/rate_dispute/` under a new marker `e2e_bare_metal_rate_dispute`,
   sharing the VM rows' stages where their bodies agree: the twins of the VM lane's
   seller's filing ruled mechanically and buyer's contested case ruled by an operator;
@@ -1492,10 +1532,47 @@ and `e2e-tests/Makefile`.
   `e2e-tests/pyproject.toml` and the bare-metal lane's marker expression in
   `e2e-tests/Makefile`. Verify each locally with `make -C e2e-tests test-e2e-bare-metal
   E2E_MODULE=e2e_bare_metal_rate_dispute`, and the hold check accepting the new module.
-- [ ] 6.3 Verify the section: `e2e_bare_metal_rate_servicing` passing locally on a fresh
+- [x] 6.3 Verify the section: `e2e_bare_metal_rate_servicing` passing locally on a fresh
   stack, the e2e unit suite, and `change-workflow run pre-commit
   converge-ongoing-compute-leases`. End-to-end: `e2e_bare_metal_rate_servicing`, which
   validation's pipeline run must show passing.
+  System level: 6.1's run, `e2e_bare_metal_rate_servicing` passed in full on a fresh
+  stack (154). e2e unit suite (`make -C e2e-tests test-unit`): passed (1508, 1 skipped),
+  the stage-order check holding both new modules to their orders, and
+  `test_scenario_lane_holds.py` requiring every hold of them. `change-workflow run
+  pre-commit`, on the final tree: after-functional-change passed; pre-commit-functional
+  passed (check-packaging, and `test`, every suite, in 488s); pre-commit's only failure
+  is the expected citation of section 7's attachment,
+  `docs/attachments/converge-ongoing-compute-leases/live-verification.md`, which that
+  section creates. The fresh-context check's fixes after the lane run change the task
+  note and a sentence of `test-compatibility`'s companion, nothing the lane runs. End-to-end
+  scenarios confirmed as planned: `e2e_bare_metal_rate_servicing` runs both rows. No
+  `change-workflow run test-before`: the new modules run only against a lane, and the
+  unit check's change only lists them. No owed lines: nothing here needs a push to show.
+
+  Fresh-context check of the section's diff, and what came of it:
+  - 6.1's note said no bare-metal test runs `deals preempt`; the VM storefront's
+    `test_spot_notice.py` runs it through both domains' CLIs for an accepted spot
+    notice. Corrected, with the check's suggestion for the open item.
+  - `test-compatibility`'s companion, "Ordinary Arkhai purchase evidence", listed three
+    rate rows in both lanes, and no closeout task touched that paragraph: fixed.
+  - `TESTING.md`'s "The canonical compute deal" still says three rate modules each; it was
+    already stale for the VM lane, and 8.9 owes "the rows by lane" there. Left to 8.9.
+  - The open item on "refused at `deals preempt`" stays for the round's triage, as 6.1's
+    note says.
+
+  Handoff:
+  - A bare-metal rate row needs no host registry entry or GPU model: its driver seeds a
+    machine and a pool override of its own. A new row is a module beside
+    `test_preemption.py`, its `RateRow` stating the notice, and an entry in the both-lane
+    or a domain's own map of `ORDERS` in `tests/unit/test_recurring_purchase_stages.py`.
+  - The bare-metal lane target reads `E2E_BARE_METAL_MODULE`, not `E2E_MODULE`. Sections
+    6a and 6b's verification lines say "against the bare-metal lane"; use that variable
+    with `E2E_BARE_METAL_PROJECT=coc-converge-bm`. The five rate-servicing rows take about
+    a minute on a stack built in a few more.
+  - The shared rate stages ran unchanged in bare metal, its hint carrying the payer's end
+    out at the site before `Recurring08`'s servicing step, as `Recurring08`'s docstring
+    says.
 
 ## 6a. The bare-metal lane's dispute twins and buyer rows
 

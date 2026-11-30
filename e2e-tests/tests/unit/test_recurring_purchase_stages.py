@@ -315,14 +315,14 @@ ORDERS = {
             ("test_funds_exhausted.py", FUNDS_EXHAUSTED_ORDER),
             ("test_preemption.py", PREEMPTION_ORDER),
             ("test_maximum_term.py", MAXIMUM_TERM_ORDER),
+            ("test_notice_buyer_stop.py", NOTICE_BUYER_STOP_ORDER),
+            ("test_notice_refused.py", NOTICE_REFUSED_ORDER),
         )
     },
     **{
         SCENARIOS / "vms" / "rate_servicing" / module: order
         for module, order in (
             ("test_setup_baseline.py", SETUP_BASELINE_ORDER),
-            ("test_notice_buyer_stop.py", NOTICE_BUYER_STOP_ORDER),
-            ("test_notice_refused.py", NOTICE_REFUSED_ORDER),
             ("test_maximum_term_late_start.py", LATE_START_ORDER),
             ("test_undelivered.py", UNDELIVERED_ORDER),
             ("test_never_available_unstarted.py", UNSTARTED_ORDER),
