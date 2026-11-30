@@ -56,6 +56,7 @@ def test_the_refusal_codes_are_exactly_the_profiles() -> None:
         "unsupported_protocol",
         "exact_retry_expired",
         "exact_retry_outcome_unknown",
+        "request_in_progress",
         "admission_unavailable",
     }
 

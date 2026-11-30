@@ -38,7 +38,7 @@ from compute_provisioning_service.services.operator_events import (
 
 from .bare_metal_deal import begun_bare_metal_deal, create_job_id
 from .conftest import SERVICE_SIGNER
-from .storefront_peer_double import CAPACITY_RELEASED, LEASE_ENDED, LOST
+from .storefront_peer_double import CAPACITY_RELEASED, IN_PROGRESS, LEASE_ENDED, LOST
 from .test_capacity_api import capacity  # noqa: F401  (a fixture)
 from .test_lease_end_reports import IDENTITY, _Principals
 from .test_leases_api import _committed
@@ -155,6 +155,29 @@ async def test_a_refused_callback_is_abandoned_and_the_next_is_delivered(
         "delivery abandoned" in record.getMessage() and refused in record.getMessage()
         for record in caplog.records
     )
+
+
+async def test_a_callback_the_storefront_still_holds_in_progress_is_retried(
+    clients, source, storefront_peer_double
+):
+    """A 409 whose code is ``request_in_progress`` -- the storefront's first
+    attempt at the callback still holds its lease -- refuses nothing: the
+    callback stays pending and is delivered on a later cycle."""
+    storefront_peer_double.answer(CAPACITY_RELEASED, IN_PROGRESS)
+    reservation = _committed("fixture-callback-in-progress")
+
+    await clients.family.force_release_lease(
+        reservation, LeaseForceRelease(reason="fixture host inspected")
+    )
+    status = _status(await clients.family.get_event_deliveries())
+    assert (status.abandoned, status.pending) == (0, 1)
+
+    source.set(injected_time.now() + 11)
+    await clients.family.run_event_delivery_cycle()
+
+    assert len(storefront_peer_double.taken(CAPACITY_RELEASED)) == 2
+    status = _status(await clients.family.get_event_deliveries())
+    assert (status.abandoned, status.delivered, status.pending) == (0, 1, 0)
 
 
 async def test_a_release_through_the_site_s_own_route_draws_no_callback(

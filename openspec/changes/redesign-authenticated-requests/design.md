@@ -815,7 +815,11 @@ Idempotency-Key draft asks a resource to publish its expiry.
 
 An exact retry of a `RECORDED` route whose outcome is no longer held is answered with a
 signed `410 Gone`, body `{"code": "exact_retry_expired", "detail": "…"}`, distinct from
-the 409 of an attempt in progress or a changed reuse.
+the 409 of an attempt in progress or a changed reuse. The 409 of an attempt in progress
+carries the body code `request_in_progress`, so a caller that abandons a request on an
+outright refusal -- the provisioner's capacity-released sender, which abandons a
+callback answered 400, 404 or 409 -- tells it from a domain's 409 and retries the same
+request (the owner's direction at the merge of `dev`, 2026-11-30).
 
 Rejected: a hash-only tombstone kept forever, which never ends the growth; a UUIDv7
 request ID carrying the origin, which makes the ID's format a security input every

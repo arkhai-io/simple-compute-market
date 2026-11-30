@@ -40,6 +40,7 @@ Usage (async)::
 
 from __future__ import annotations
 
+import json
 import logging
 import urllib.parse
 from collections import OrderedDict
@@ -107,11 +108,29 @@ _REMEMBERED_REQUESTS = 1024
 
 
 class StorefrontClientError(Exception):
-    """HTTP or protocol error from the storefront API."""
+    """HTTP or protocol error from the storefront API.
 
-    def __init__(self, message: str, status_code: int | None = None) -> None:
+    ``code`` is the refusal's body code where the storefront's answer states
+    one -- ``request_in_progress`` for an exact retry its first attempt still
+    holds, say -- and ``None`` otherwise.
+    """
+
+    def __init__(
+        self, message: str, status_code: int | None = None, code: str | None = None
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
+        self.code = code
+
+
+def _body_code(text: str) -> str | None:
+    """The ``code`` a refusal's JSON body states, or ``None``."""
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return None
+    code = payload.get("code") if isinstance(payload, dict) else None
+    return code if isinstance(code, str) else None
 
 
 def _strict(model: Any, payload: Any) -> Any:
@@ -456,6 +475,7 @@ class _StorefrontClientBase:
             raise StorefrontClientError(
                 f"{method} {url} returned {status}: {text[:200]}",
                 status_code=status,
+                code=_body_code(text),
             )
 
 

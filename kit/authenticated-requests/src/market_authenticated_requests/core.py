@@ -422,7 +422,15 @@ class AdmissionCore:
                 verified=verified,
             )
         if isinstance(admission, InProgress):
-            return self.answer(route, 409, {"detail": "The authenticated request is still in progress"}, verified=verified)
+            return self.answer(
+                route,
+                409,
+                {
+                    "code": RefusalCode.REQUEST_IN_PROGRESS.value,
+                    "detail": "The authenticated request is still in progress",
+                },
+                verified=verified,
+            )
         if isinstance(admission, ChangedReuse):
             return self.answer(
                 route, 409, {"detail": "Request ID was reused with changed signed content"}, verified=verified

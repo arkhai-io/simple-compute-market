@@ -41,6 +41,9 @@ class RefusalCode(str, Enum):
     UNSUPPORTED_PROTOCOL = "unsupported_protocol"
     EXACT_RETRY_EXPIRED = "exact_retry_expired"
     EXACT_RETRY_OUTCOME_UNKNOWN = "exact_retry_outcome_unknown"
+    #: An exact retry arrived while the first attempt still holds its lease: the
+    #: caller retries the same request once that attempt has ended.
+    REQUEST_IN_PROGRESS = "request_in_progress"
     #: The authority's replay store failed while it admitted the request, so
     #: nothing about the request was concluded: its caller retries the same one.
     ADMISSION_UNAVAILABLE = "admission_unavailable"

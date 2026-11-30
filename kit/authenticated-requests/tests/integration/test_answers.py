@@ -215,7 +215,10 @@ def test_a_recorded_handler_running_past_its_lease_is_renewed_then_answers(
         assert injected_time.now() > START + LEASE
         in_progress = await caller.send("POST", "/slow", operation="slow_recorded", origin=START)
         assert in_progress.status_code == 409
-        assert in_progress.json() == {"detail": "The authenticated request is still in progress"}
+        assert in_progress.json() == {
+            "code": "request_in_progress",
+            "detail": "The authenticated request is still in progress",
+        }
 
         assert sleep.asked == [LEASE / 3, LEASE / 3]
         world.toy.slow_finish.set()

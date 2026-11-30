@@ -162,7 +162,10 @@ async def test_an_adjustment_held_past_its_lease_is_in_progress_then_answers_its
     retried = await adjusted()
 
     assert in_progress.value.response.status_code == 409
-    assert in_progress.value.response.json() == {"detail": "The authenticated request is still in progress"}
+    assert in_progress.value.response.json() == {
+        "code": "request_in_progress",
+        "detail": "The authenticated request is still in progress",
+    }
     assert sleep.asked[:2] == [LEASE / 3, LEASE / 3]
     assert answered["balance"] == 15
     assert retried == answered

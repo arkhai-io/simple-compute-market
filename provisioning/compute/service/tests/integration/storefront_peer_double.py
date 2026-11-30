@@ -35,11 +35,14 @@ from market_identity import (
 LEASE_ENDED = "lease_ended"
 CAPACITY_RELEASED = "capacity_released"
 
-#: An answer: an HTTP status to fail with, ``"unsupported"``, or ``"lost"`` —
-#: the storefront took the request and its acknowledgement never arrived.
+#: An answer: an HTTP status to fail with, ``"unsupported"``, ``"lost"`` —
+#: the storefront took the request and its acknowledgement never arrived — or
+#: ``"in_progress"``, the admission core's signed 409 for an exact retry its
+#: first attempt still holds.
 ACKNOWLEDGE = 200
 UNSUPPORTED = "unsupported"
 LOST = "lost"
+IN_PROGRESS = "in_progress"
 
 _CAPACITY_RELEASED_PATH = "/api/v1/admin/fulfillment/events/capacity-released"
 
@@ -114,20 +117,26 @@ class StorefrontPeerDouble:
         self.requests.append(taken)
         if isinstance(answer, int) and answer != ACKNOWLEDGE:
             return httpx.Response(answer, json={"detail": "refused by the storefront double"})
+        if answer == IN_PROGRESS:
+            return self._signed(
+                verified,
+                {"code": "request_in_progress", "detail": "The authenticated request is still in progress"},
+                status=409,
+            )
         body = {"status": "unsupported"} if answer == UNSUPPORTED else {"status": "accepted"}
         return self._signed(verified, body)
 
-    def _signed(self, verified: VerifiedRequest, body: dict) -> httpx.Response:
+    def _signed(self, verified: VerifiedRequest, body: dict, *, status: int = 200) -> httpx.Response:
         content = json.dumps(body).encode()
         signed = sign_market_response(
             signer=self.signer,
-            status=200,
+            status=status,
             body=content,
             request=verified,
             created=injected_time.now(),
         )
         return httpx.Response(
-            200,
+            status,
             content=content,
             headers={"content-type": "application/json", **signed.headers},
         )
