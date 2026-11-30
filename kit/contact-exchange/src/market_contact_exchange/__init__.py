@@ -16,7 +16,6 @@ from .buyer_client import (
     SyncIntroductionBuyerClient,
 )
 from .buyer_commands import (
-    EndIntroduction,
     IntroductionCommandContext,
     RecoveredIntroductionRun,
     create_contact_command_group,
@@ -86,7 +85,6 @@ __all__ = [
     "ContactProfile",
     "ContactPublicationInput",
     "ContactSettlementConfig",
-    "EndIntroduction",
     "IntroductionAdminClient",
     "IntroductionBuyerClient",
     "IntroductionCommandContext",

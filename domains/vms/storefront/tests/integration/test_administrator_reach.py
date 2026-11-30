@@ -51,7 +51,7 @@ from tests.introduction_deals import (
     BUYER_CONTACT,
     CONTACT_PUBLISHABLE,
     accept_introduction,
-    introduction_transport,
+    buyer_introductions,
     offer_introduction,
     publish,
 )
@@ -403,10 +403,8 @@ async def test_the_introduction_routes_refuse_the_administrator(tmp_path, monkey
                         body=start,
                     )
                 # A reveal is read only once its buyer has started it.
-                revealed = introduction_transport(base_url).start(
-                    negotiation_id=negotiation_id,
-                    obligation_ref=obligation_ref,
-                    contact_payload=dict(BUYER_CONTACT),
+                revealed = buyer_introductions(base_url).start_introduction(
+                    obligation_ref, negotiation_id=negotiation_id, contact_payload=BUYER_CONTACT
                 )
                 with pytest.raises(StorefrontClientError) as read:
                     await admin.authenticated_request(
@@ -424,4 +422,4 @@ async def test_the_introduction_routes_refuse_the_administrator(tmp_path, monkey
         started.value.status_code, read.value.status_code, ended.value.status_code
     ) == (403, 403, 403)
     # The buyer's start was the first: the administrator's revealed nothing.
-    assert revealed["counterparty_contact"] == SITE_CONTACTS[SITE_A]
+    assert revealed.counterparty_contact == SITE_CONTACTS[SITE_A]

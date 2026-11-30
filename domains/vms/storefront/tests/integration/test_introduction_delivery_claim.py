@@ -5,10 +5,11 @@ completion fails at the settlement runtime and the start answers 503. The
 buyer's next start, a new request or the same request resent exactly, completes
 the reveal and is the one start that claims the seller-side delivery; every
 later start answers the durable reveal and sends nothing. The operator's
-explicit re-delivery still sends. Requests go through the production buyer's
-``IntroductionTransport`` over loopback HTTP, or, where a start is resent
-exactly, the buyer's signing helper the transport signs through, and the
-seller's delivery is the delivery kit's own, over one recording sink.
+explicit re-delivery still sends. Requests go through the contact-exchange
+kit's buyer client over the sync storefront client the buyer's commands sign
+with, over loopback HTTP, a start resent exactly repeating its request identity
+on one instance, and the seller's delivery is the delivery kit's own, over one
+recording sink.
 """
 
 from __future__ import annotations
@@ -21,11 +22,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from core_buyer import signed_storefront_json
-from core_buyer.negotiation_client import AuthenticatedHTTPError
+from market_contact_exchange import IntroductionReveal
 from market_contact_exchange_storefront import INTRODUCTION_COMPLETION_UNAVAILABLE
 from market_delivery import ConfiguredSink, DeliveryEvent, SellerIntroductionDelivery
-from market_identity import TrustedIdentitySet
+from storefront_client import StorefrontClientError
 
 import market_storefront.container as container
 from market_storefront.contact_exchange import build_vm_contact_exchange
@@ -33,21 +33,17 @@ from tests.introduction_deals import (
     BUYER_CONTACT,
     CONTACT_PUBLISHABLE,
     accept_introduction,
-    introduction_transport,
+    buyer_introductions,
     offer_introduction,
     publish,
 )
-from tests.fake_site import TEST_MARKETPLACE_SIGNER
 from tests.loopback import serving
-from tests.publication_app import BUYER_SIGNER, SITE, SITE_CONTACTS, pool, publication_app
+from tests.publication_app import SITE, SITE_CONTACTS, pool, publication_app
 
 pytestmark = pytest.mark.asyncio
 
 #: Bound on waiting for the background dispatch to reach the sink.
 _SINK_WAIT_SECONDS = 5.0
-
-#: Bound on one loopback request.
-_REQUEST_TIMEOUT_SECONDS = 10.0
 
 
 class RecordingSink:
@@ -115,13 +111,6 @@ class InterruptedReveal:
     negotiation_id: str
     obligation_ref: str
 
-    def start_body(self) -> dict[str, Any]:
-        return {
-            "negotiation_id": self.negotiation_id,
-            "obligation_ref": self.obligation_ref,
-            "contact_payload": dict(BUYER_CONTACT),
-        }
-
 
 @contextlib.asynccontextmanager
 async def interrupted_reveal(tmp_path) -> AsyncIterator[InterruptedReveal]:
@@ -163,30 +152,28 @@ async def test_an_interrupted_reveal_is_delivered_to_the_seller_once(tmp_path) -
         runtime, delivery, sink = reveal.runtime, reveal.delivery, reveal.sink
         negotiation_id, obligation_ref = reveal.negotiation_id, reveal.obligation_ref
 
-        def start() -> dict[str, Any]:
-            return introduction_transport(base_url).start(
-                negotiation_id=negotiation_id,
-                obligation_ref=obligation_ref,
-                contact_payload=dict(BUYER_CONTACT),
+        def start() -> IntroductionReveal:
+            return buyer_introductions(base_url).start_introduction(
+                obligation_ref, negotiation_id=negotiation_id, contact_payload=BUYER_CONTACT
             )
 
         with serving(world.app) as base_url:
-            with pytest.raises(AuthenticatedHTTPError) as interrupted:
+            with pytest.raises(StorefrontClientError) as interrupted:
                 start()
-            assert "503" in str(interrupted.value)
-            assert INTRODUCTION_COMPLETION_UNAVAILABLE in str(interrupted.value)
+            assert interrupted.value.status_code == 503
+            assert interrupted.value.body["detail"] == INTRODUCTION_COMPLETION_UNAVAILABLE
             assert runtime.failures == [obligation_ref]
             assert await contact_exchange.custody.read(obligation_ref, agreement_ref="") is not None
             assert delivery.dispatches == []
 
             revealed = start()
-            assert revealed["revealed"] is True
-            assert revealed["counterparty_contact"] == SITE_CONTACTS[SITE]
+            assert revealed.revealed is True
+            assert revealed.counterparty_contact == SITE_CONTACTS[SITE]
             assert delivery.dispatches == [obligation_ref]
             assert sink.received.wait(_SINK_WAIT_SECONDS)
 
             for _ in range(2):
-                assert start()["revealed"] is True
+                assert start().revealed is True
             assert delivery.dispatches == [obligation_ref]
 
         (event,) = sink.events
@@ -215,35 +202,28 @@ async def test_an_exact_retry_of_an_interrupted_start_completes_the_reveal_once(
     seller once; a further exact retry and a new start dispatch nothing."""
     async with interrupted_reveal(tmp_path) as reveal:
 
-        def start_exactly() -> dict[str, Any]:
-            return signed_storefront_json(
-                base_url + "/api/v1/introductions",
-                reveal.start_body(),
-                signer=BUYER_SIGNER,
-                principal=BUYER_SIGNER.identity,
-                method="POST",
-                operation="introduction_start",
-                resource=reveal.obligation_ref,
-                timeout=_REQUEST_TIMEOUT_SECONDS,
-                request_id="start-1",
-                resolve_response_principals=lambda: TrustedIdentitySet(
-                    identities=(TEST_MARKETPLACE_SIGNER.identity,)
-                ),
+        def start(**retry: str) -> IntroductionReveal:
+            return buyer.start_introduction(
+                reveal.obligation_ref,
+                negotiation_id=reveal.negotiation_id,
+                contact_payload=BUYER_CONTACT,
+                **retry,
             )
 
         with serving(reveal.world.app) as base_url:
-            with pytest.raises(AuthenticatedHTTPError) as interrupted:
-                start_exactly()
+            buyer = buyer_introductions(base_url)
+            with pytest.raises(StorefrontClientError) as interrupted:
+                start(request_id="start-1")
             assert interrupted.value.status_code == 503
             assert reveal.delivery.dispatches == []
 
-            retried = start_exactly()
-            assert retried["counterparty_contact"] == SITE_CONTACTS[SITE]
+            retried = start(request_id="start-1")
+            assert retried.counterparty_contact == SITE_CONTACTS[SITE]
             assert reveal.delivery.dispatches == [reveal.obligation_ref]
             assert reveal.sink.received.wait(_SINK_WAIT_SECONDS)
 
-            assert start_exactly() == retried
-            assert introduction_transport(base_url).start(**reveal.start_body()) == retried
+            assert start(request_id="start-1") == retried
+            assert start() == retried
             assert reveal.delivery.dispatches == [reveal.obligation_ref]
 
         status = await reveal.runtime.get_status(reveal.negotiation_id)

@@ -20,7 +20,9 @@ from arkhai_bare_metal_buyer.fulfillment import BareMetalFulfillmentTransport
 from arkhai_bare_metal_buyer.plugin import domain
 from arkhai_bare_metal_buyer.settlement_composition import buyer_term_context
 from core_buyer.cli import build_app
-from core_buyer.introductions import IntroductionPayloadsDeleted
+from market_contact_exchange import ContactSettlementConfig, contact_accepted_obligation_builder
+from market_core.schemas import SettlementPlan, derive_settlement_option_id
+from market_settlement_runtime import derive_obligation_ref
 from market_core import DomainCapability
 from typer.testing import CliRunner
 from market_identity import IdentityScheme, TrustedIdentitySet, create_signer
@@ -252,11 +254,7 @@ def test_the_context_builds_sinks_before_recovering_the_deal(monkeypatch) -> Non
 
     monkeypatch.setattr(cli, "load_buyer_delivery_sinks", sinks)
     monkeypatch.setattr(cli, "_recovered_deal", recovered)
-    monkeypatch.setattr(
-        cli,
-        "IntroductionTransport",
-        lambda **kwargs: SimpleNamespace(start=None, read=None, end=None),
-    )
+    monkeypatch.setattr(cli, "storefront_client", lambda *args: SimpleNamespace())
 
     run = cli._IntroductionContext().recover("run-1", None, deliver=True)
     assert order == ["sinks", "deal"]
@@ -268,13 +266,94 @@ def test_the_context_builds_sinks_before_recovering_the_deal(monkeypatch) -> Non
     assert quiet.deliver is None
 
 
-def test_the_deleted_outcome_is_the_transports() -> None:
+def test_an_introduction_command_verifies_against_the_publisher_set_the_resolver_reads(
+    monkeypatch,
+) -> None:
+    """The command's storefront client is built once, from the resolver's current set.
 
-    assert _IntroductionContext.deleted_error is IntroductionPayloadsDeleted
-    deleted = IntroductionPayloadsDeleted(
-        obligation_ref="a" * 64, payloads_deleted_at="2026-10-01T12:00:00Z"
+    The run recorded the seller's first publisher set; the deal's trust resolver
+    now reads a rotated one, and the rotated set is the one the command's
+    storefront client verifies the answer against.
+    """
+
+    buyer = create_signer(IdentityScheme.ED25519, bytes(range(32)))
+    seller = create_signer(IdentityScheme.ED25519, bytes([1]) * 32)
+    rotated = TrustedIdentitySet(
+        identities=(create_signer(IdentityScheme.ED25519, bytes([2]) * 32).identity,)
     )
-    assert deleted.outcome()["payloads_deleted_at"] == "2026-10-01T12:00:00Z"
+    settlement = {
+        "schema": "contact-exchange.v1",
+        "profile": "default",
+        "channel": "email",
+        "terms": "Quoted per engagement.",
+        "claimant_principal": seller.identity.model_dump(mode="json"),
+    }
+    artifacts = contact_accepted_obligation_builder(
+        ContactSettlementConfig(),
+        {"option_id": derive_settlement_option_id(settlement=settlement), "settlement": settlement},
+        {
+            "buyer_principal": buyer.identity,
+            "seller_principal": seller.identity,
+            "expiration_unix": 4_000_000_000,
+        },
+    )
+    plan = SettlementPlan.model_validate(
+        {"obligations": [artifacts.obligation], "service_terms": dict(artifacts.service_terms)}
+    )
+    ref = derive_obligation_ref("neg-1", 0, plan.obligations[0].model_dump(mode="json"))
+    deal = SimpleNamespace(
+        negotiation_id="neg-1",
+        settlement_plan=plan.model_dump(mode="json"),
+        seller_url="https://seller.invalid",
+        publisher_principals=TrustedIdentitySet(identities=(seller.identity,)),
+    )
+    identity = SimpleNamespace(signer=buyer, profile_id="profile-1")
+    resolved: list[TrustedIdentitySet] = []
+
+    def trust() -> TrustedIdentitySet:
+        resolved.append(rotated)
+        return rotated
+
+    calls: list[tuple] = []
+
+    class Storefront:
+        def authenticated_request(self, method, path, **kwargs):
+            calls.append((method, path, kwargs))
+            return {
+                "obligation_ref": ref,
+                "mechanism": "contact-exchange.v1",
+                "revealed": True,
+                "introduction": {"listing_id": "listing-1"},
+                "counterparty_contact": {"email": "seller@example.test"},
+            }
+
+    built: list[tuple] = []
+
+    def storefront_client(seller_url, signer, publishers):
+        built.append((seller_url, signer, publishers))
+        return Storefront()
+
+    monkeypatch.setattr(cli, "_recovered_deal", lambda run_id, config: (deal, identity, trust))
+    monkeypatch.setattr(cli, "storefront_client", storefront_client)
+
+    result = CliRunner().invoke(settlement_app, ["contact", "introduction", "--run-id", "run-1"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["counterparty_contact"] == {"email": "seller@example.test"}
+    assert resolved == [rotated]
+    assert built == [("https://seller.invalid", buyer, rotated)]
+    assert calls == [
+        (
+            "GET",
+            f"/api/v1/introductions/{ref}",
+            {
+                "role": "buyer",
+                "operation": "introduction_read",
+                "resource": ref,
+                "request_id": None,
+            },
+        )
+    ]
 
 
 # The two compute-schema filters these tests query, declared as a registry does.

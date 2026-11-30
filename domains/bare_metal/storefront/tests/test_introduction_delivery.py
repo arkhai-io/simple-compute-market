@@ -64,7 +64,7 @@ async def test_the_reveal_tells_the_seller_its_own_half(tmp_path) -> None:
 
     with serving(_app(runtime)) as base_url:
         negotiation_id, obligation_ref, projection = await _accept_and_start(base_url, option)
-        assert projection["counterparty_contact"] == _SELLER_CONTACT
+        assert projection.counterparty_contact == _SELLER_CONTACT
         await _await_delivery(received)
 
     (event,) = received
@@ -98,8 +98,8 @@ async def test_every_sink_failing_leaves_the_reveal_and_the_deal_intact(
     with serving(_app(runtime)) as base_url:
         negotiation_id, obligation_ref, projection = await _accept_and_start(base_url, option)
 
-    assert projection["revealed"] is True
-    assert projection["counterparty_contact"] == _SELLER_CONTACT
+    assert projection.revealed is True
+    assert projection.counterparty_contact == _SELLER_CONTACT
     status = await runtime.settlement_runtime.get_status(negotiation_id)
     assert status.status == "complete"
     record = await runtime.contact_exchange.custody.read(obligation_ref, agreement_ref="")
@@ -129,7 +129,7 @@ async def test_a_hanging_sink_does_not_extend_the_counterparty_request(
             started = time.monotonic()
             _, _, projection = await _accept_and_start(base_url, option)
             elapsed = time.monotonic() - started
-            assert projection["revealed"] is True
+            assert projection.revealed is True
             # The counterparty's request is finished while the sink it
             # triggered is still blocked: delivery is not on that path.
             assert elapsed < 5
@@ -153,12 +153,10 @@ async def test_a_repeat_start_announces_one_introduction_once(tmp_path) -> None:
         negotiation_id, obligation_ref, _ = await _accept_and_start(base_url, option)
         await _await_delivery(received)
         first = len(received)
-        again = _introductions(base_url).start(
-            negotiation_id=negotiation_id,
-            obligation_ref=obligation_ref,
-            contact_payload=dict(_BUYER_CONTACT),
+        again = _introductions(base_url).start_introduction(
+            obligation_ref, negotiation_id=negotiation_id, contact_payload=_BUYER_CONTACT
         )
-        assert again["revealed"] is True
+        assert again.revealed is True
         await asyncio.sleep(0.2)
 
     assert first == 1

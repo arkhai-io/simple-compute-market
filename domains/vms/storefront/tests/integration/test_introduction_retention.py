@@ -4,8 +4,9 @@ A storefront composing contact exchange discloses its retention window before a
 buyer hands anything over, lets an operator delete one introduction's payloads,
 and runs the retention sweep as a lifecycle loop an operator can preview and
 step. Every check goes through the client a deployed caller uses: the
-storefront client for health, administration, and lifecycle; the production
-buyer's ``IntroductionTransport`` for the reveal.
+storefront client for health, administration, and lifecycle; the
+contact-exchange kit's buyer client, over the sync storefront client the
+buyer's commands sign with, for the reveal.
 """
 
 from __future__ import annotations
@@ -14,15 +15,14 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from core_buyer.introductions import IntroductionPayloadsDeleted
-from market_contact_exchange import IntroductionAdminClient
+from market_contact_exchange import IntroductionAdminClient, IntroductionPayloadsDeleted
 from market_contact_exchange_storefront import IntroductionPayloadsDeletedError
 
 from tests.introduction_deals import (
     BUYER_CONTACT,
     CONTACT_PUBLISHABLE,
     accept_introduction,
-    introduction_transport,
+    buyer_introductions,
     offer_introduction,
     publish,
 )
@@ -87,33 +87,27 @@ async def test_readiness_discloses_the_window_the_reveal_carries(world) -> None:
     listing = (await publish(world))["broker-a"]
     negotiation_id, obligation_ref = await accept_introduction(world, listing)
     with serving(world.app) as base_url:
-        revealed = introduction_transport(base_url).start(
-            negotiation_id=negotiation_id,
-            obligation_ref=obligation_ref,
-            contact_payload=dict(BUYER_CONTACT),
+        revealed = buyer_introductions(base_url).start_introduction(
+            obligation_ref, negotiation_id=negotiation_id, contact_payload=BUYER_CONTACT
         )
-    assert revealed["retention"] == disclosure
+    assert revealed.retention == disclosure
 
 
 async def test_operator_deletion_keeps_the_deal_and_stops_every_reveal(world) -> None:
     listing = (await publish(world))["broker-a"]
     negotiation_id, obligation_ref = await accept_introduction(world, listing)
     with serving(world.app) as base_url:
-        introduction_transport(base_url).start(
-            negotiation_id=negotiation_id,
-            obligation_ref=obligation_ref,
-            contact_payload=dict(BUYER_CONTACT),
+        buyer_introductions(base_url).start_introduction(
+            obligation_ref, negotiation_id=negotiation_id, contact_payload=BUYER_CONTACT
         )
         admin = IntroductionAdminClient(world.client)
         deleted = await admin.delete_introduction_payloads(obligation_ref)
         again = await admin.delete_introduction_payloads(obligation_ref)
         with pytest.raises(IntroductionPayloadsDeleted) as on_read:
-            introduction_transport(base_url).read(obligation_ref=obligation_ref)
+            buyer_introductions(base_url).read_introduction(obligation_ref)
         with pytest.raises(IntroductionPayloadsDeleted) as on_start:
-            introduction_transport(base_url).start(
-                negotiation_id=negotiation_id,
-                obligation_ref=obligation_ref,
-                contact_payload=dict(BUYER_CONTACT),
+            buyer_introductions(base_url).start_introduction(
+                obligation_ref, negotiation_id=negotiation_id, contact_payload=BUYER_CONTACT
             )
 
     assert deleted.redacted is True
@@ -136,10 +130,8 @@ async def test_the_retention_sweep_deletes_what_its_preview_named(world) -> None
         refs = []
         for _ in range(2):
             negotiation_id, obligation_ref = await accept_introduction(world, listing)
-            introduction_transport(base_url).start(
-                negotiation_id=negotiation_id,
-                obligation_ref=obligation_ref,
-                contact_payload=dict(BUYER_CONTACT),
+            buyer_introductions(base_url).start_introduction(
+                obligation_ref, negotiation_id=negotiation_id, contact_payload=BUYER_CONTACT
             )
             refs.append(obligation_ref)
         expired, fresh = refs
@@ -147,15 +139,13 @@ async def test_the_retention_sweep_deletes_what_its_preview_named(world) -> None
 
         preview = await world.client.admin_dry_run_lifecycle_cycle("introduction-retention")
         assert preview["eligible"] == [expired]
-        assert introduction_transport(base_url).read(obligation_ref=expired)
+        assert buyer_introductions(base_url).read_introduction(expired)
 
         stepped = await world.client.admin_run_lifecycle_cycle("introduction-retention")
         assert (stepped["loop"], stepped["deleted"]) == ("introduction_retention", 1)
         with pytest.raises(IntroductionPayloadsDeleted):
-            introduction_transport(base_url).read(obligation_ref=expired)
+            buyer_introductions(base_url).read_introduction(expired)
         assert (
-            introduction_transport(base_url).read(obligation_ref=fresh)[
-                "counterparty_contact"
-            ]
+            buyer_introductions(base_url).read_introduction(fresh).counterparty_contact
             == SITE_CONTACTS[SITE]
         )

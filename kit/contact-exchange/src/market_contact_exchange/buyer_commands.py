@@ -4,9 +4,11 @@ Starting an introduction from an accepted run, re-reading it, re-delivering it,
 and ending it are the same in every domain, so they live here once and every domain buyer
 mounts them, as a mechanism's buyer commands are mounted under
 ``settlement <mechanism>``. What differs by domain -- how a recorded run is
-reloaded under that domain's configuration and registry trust, the transport,
-the run log, and the buyer's own sinks -- arrives through the context the
-domain supplies, so this kit depends on no buyer role package.
+reloaded under that domain's configuration and registry trust, the storefront
+client it is signed and verified with, the run log, and the buyer's own sinks --
+arrives through the context the domain supplies, so this kit depends on no buyer
+role package. The requests themselves are the mechanism's buyer client's
+(:mod:`market_contact_exchange.buyer_client`), which owns the routes.
 """
 
 from __future__ import annotations
@@ -19,55 +21,31 @@ from typing import Any, Protocol
 import typer
 from market_core.schemas import SettlementPlan
 from market_settlement_runtime import derive_obligation_ref
+from pydantic import BaseModel, ValidationError
 
+from .buyer_client import IntroductionPayloadsDeleted, SyncIntroductionBuyerClient
 from .settlement_config import MECHANISM
-
-
-class StartIntroduction(Protocol):
-    def __call__(
-        self,
-        *,
-        negotiation_id: str,
-        obligation_ref: str,
-        contact_payload: Mapping[str, str],
-    ) -> Mapping[str, Any]: ...
-
-
-class ReadIntroduction(Protocol):
-    def __call__(self, *, obligation_ref: str) -> Mapping[str, Any]: ...
-
-
-class EndIntroduction(Protocol):
-    """End the introduction for both parties; answers the deleted outcome."""
-
-    def __call__(self, *, negotiation_id: str, obligation_ref: str) -> Mapping[str, Any]: ...
 
 
 @dataclass(frozen=True)
 class RecoveredIntroductionRun:
     """One accepted run, reloaded by the domain buyer for an introduction command.
 
-    ``deliver`` is the buyer's own delivery bound to this deal, or None when
-    the command was not asked to deliver. ``record`` appends one event to the
-    run's log.
+    ``client`` signs as the buyer and verifies the seller's answers against the
+    publisher set the domain resolved for this command. ``deliver`` is the
+    buyer's own delivery bound to this deal, or None when the command was not
+    asked to deliver. ``record`` appends one event to the run's log.
     """
 
     negotiation_id: str
     settlement_plan: Mapping[str, Any] | None
-    start: StartIntroduction
-    read: ReadIntroduction
-    end: EndIntroduction
+    client: SyncIntroductionBuyerClient
     record: Callable[..., None]
     deliver: Callable[[Mapping[str, Any]], None] | None = None
 
 
 class IntroductionCommandContext(Protocol):
     """What a domain buyer supplies to the mechanism's introduction commands."""
-
-    #: The exception the domain's transport raises when the storefront has
-    #: deleted the introduction's payloads. It carries ``obligation_ref``,
-    #: ``payloads_deleted_at``, and ``outcome()``.
-    deleted_error: type[Exception]
 
     def recover(
         self, run_id: str, config: str | None, *, deliver: bool
@@ -82,7 +60,11 @@ class IntroductionCommandContext(Protocol):
 
 
 def parse_contact(entries: list[str]) -> dict[str, str]:
-    """Read ``key=value`` contact entries, refusing anything else."""
+    """Read ``key=value`` contact entries, refusing anything else.
+
+    Only the entries' form is checked here: the payload's bounds are the start
+    route's, which the buyer client applies before signing.
+    """
 
     payload: dict[str, str] = {}
     for entry in entries:
@@ -112,7 +94,25 @@ def _echo(value: Any) -> None:
     typer.echo(json.dumps(value, ensure_ascii=True, sort_keys=True, default=str))
 
 
-def _report_deleted(run: RecoveredIntroductionRun, deleted: Any) -> None:
+def _answer(model: BaseModel) -> dict[str, Any]:
+    """The storefront's answer as it sent it: only the fields it set."""
+
+    return model.model_dump(mode="json", exclude_unset=True)
+
+
+def _contact_refused(error: ValidationError) -> typer.BadParameter:
+    """A start the client refused, as a usage error on ``--contact``.
+
+    The contact is the one thing the start carries that the operator typed: the
+    negotiation and the obligation reference come from the accepted run, whose
+    reference derivation already refuses an empty negotiation.
+    """
+
+    reasons = "; ".join(detail["msg"] for detail in error.errors())
+    return typer.BadParameter(reasons, param_hint="--contact")
+
+
+def _report_deleted(run: RecoveredIntroductionRun, deleted: IntroductionPayloadsDeleted) -> None:
     """Report that the storefront deleted this introduction's contact payloads.
 
     An outcome, not a failure: the deal stands, but the storefront holds
@@ -156,16 +156,21 @@ def create_contact_command_group(
         run = context.recover(run_id, config, deliver=True)
         obligation_ref = introduction_obligation_ref(run)
         try:
-            projection = run.start(
-                negotiation_id=run.negotiation_id,
-                obligation_ref=obligation_ref,
-                contact_payload=payload,
+            projection = _answer(
+                run.client.start_introduction(
+                    obligation_ref,
+                    negotiation_id=run.negotiation_id,
+                    contact_payload=payload,
+                )
             )
-        except context.deleted_error as deleted:
+        except ValidationError as refused:
+            # The client refuses before signing, so nothing was sent.
+            raise _contact_refused(refused) from refused
+        except IntroductionPayloadsDeleted as deleted:
             _report_deleted(run, deleted)
             return
         run.record("introduction_revealed", obligation_ref=obligation_ref)
-        _echo(dict(projection))
+        _echo(projection)
         # After the answer is printed: delivery is never fatal, since the
         # reveal is durable and re-readable.
         if run.deliver is not None:
@@ -197,11 +202,11 @@ def create_contact_command_group(
         run = context.recover(run_id, config, deliver=deliver)
         obligation_ref = introduction_obligation_ref(run)
         try:
-            projection = run.read(obligation_ref=obligation_ref)
-        except context.deleted_error as deleted:
+            projection = _answer(run.client.read_introduction(obligation_ref))
+        except IntroductionPayloadsDeleted as deleted:
             _report_deleted(run, deleted)
             return
-        _echo(dict(projection))
+        _echo(projection)
         if run.deliver is not None:
             run.deliver(projection)
 
@@ -219,24 +224,23 @@ def create_contact_command_group(
         context = context_factory()
         run = context.recover(run_id, config, deliver=False)
         obligation_ref = introduction_obligation_ref(run)
-        outcome = run.end(negotiation_id=run.negotiation_id, obligation_ref=obligation_ref)
+        outcome = run.client.end_introduction(
+            obligation_ref, negotiation_id=run.negotiation_id
+        )
         run.record(
             "introduction_ended",
             obligation_ref=obligation_ref,
-            payloads_deleted_at=outcome.get("payloads_deleted_at"),
+            payloads_deleted_at=outcome.payloads_deleted_at,
         )
-        _echo({"obligation_ref": obligation_ref, "revealed": False, **dict(outcome)})
+        _echo({"obligation_ref": obligation_ref, "revealed": False, **_answer(outcome)})
 
     group.add_typer(introduction, name="introduction")
     return group
 
 
 __all__ = [
-    "EndIntroduction",
     "IntroductionCommandContext",
-    "ReadIntroduction",
     "RecoveredIntroductionRun",
-    "StartIntroduction",
     "create_contact_command_group",
     "introduction_obligation_ref",
     "parse_contact",

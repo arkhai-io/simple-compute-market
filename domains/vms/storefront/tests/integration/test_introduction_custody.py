@@ -21,7 +21,6 @@ value, never used on a public network.
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import logging
 import re
@@ -36,8 +35,12 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-from core_buyer.introductions import IntroductionPayloadsDeleted
 from market_config.config_loader import ChainConfig
+from market_contact_exchange import (
+    IntroductionBuyerClient,
+    IntroductionPayloadsDeleted,
+    IntroductionReveal,
+)
 from market_contact_exchange_storefront import (
     KeysetConfigurationError,
     MissingKeysError,
@@ -61,13 +64,14 @@ from tests.introduction_deals import (
     BUYER_CONTACT,
     CONTACT_PUBLISHABLE,
     accept_introduction,
-    introduction_transport,
+    buyer_introductions,
     offer_introduction,
     publish,
 )
 from tests.loopback import served, serving
 from tests.publication_app import (
     ADMIN_SIGNER,
+    BUYER_SIGNER,
     HARNESS_KEYSET,
     SERVICE_SIGNER,
     SETTLEMENT,
@@ -241,12 +245,10 @@ async def _revealed(tmp_path: Path, *, keyset: str = HARNESS_KEYSET) -> str:
         listing = (await publish(app))["broker-a"]
         negotiation_id, obligation_ref = await accept_introduction(app, listing)
         with serving(app.app) as base_url:
-            revealed = introduction_transport(base_url).start(
-                negotiation_id=negotiation_id,
-                obligation_ref=obligation_ref,
-                contact_payload=dict(BUYER_CONTACT),
+            revealed = buyer_introductions(base_url).start_introduction(
+                obligation_ref, negotiation_id=negotiation_id, contact_payload=BUYER_CONTACT
             )
-    assert revealed["counterparty_contact"] == SITE_CONTACTS[SITE]
+    assert revealed.counterparty_contact == SITE_CONTACTS[SITE]
     return obligation_ref
 
 
@@ -280,12 +282,16 @@ def _backdate_reveal(db_path: Path, obligation_ref: str, *, days: int) -> None:
         conn.close()
 
 
-async def _read(base_url: str, obligation_ref: str) -> dict:
-    """The buyer's read through the production introduction client, which sends
-    through ``urllib`` and so runs off the loop serving the storefront."""
-    return await asyncio.to_thread(
-        introduction_transport(base_url).read, obligation_ref=obligation_ref
-    )
+async def _read(base_url: str, obligation_ref: str) -> IntroductionReveal:
+    """The buyer's read through the contact-exchange kit's buyer client, over an
+    async storefront client on the loop serving the storefront."""
+    async with StorefrontClient(
+        base_url,
+        signer=BUYER_SIGNER,
+        caller_role="buyer",
+        expected_publishers=TrustedIdentitySet(identities=(TEST_MARKETPLACE_SIGNER.identity,)),
+    ) as buyer:
+        return await IntroductionBuyerClient(buyer).read_introduction(obligation_ref)
 
 
 def _holdings(answer: Mapping[str, Any]) -> dict[int, int]:
@@ -405,7 +411,7 @@ async def test_startup_with_nothing_overdue_deletes_nothing(tmp_path, process, c
     async with _started(process, tmp_path / "storefront.db") as (base_url, _admin):
         read = await _read(base_url, obligation_ref)
 
-    assert read["counterparty_contact"] == SITE_CONTACTS[SITE]
+    assert read.counterparty_contact == SITE_CONTACTS[SITE]
     assert any(
         "deleted payloads of 0 introduction(s); oldest_overdue_seconds=None" in record.getMessage()
         for record in caplog.records
@@ -443,7 +449,7 @@ async def test_a_held_retention_sweep_previews_then_steps_through_the_lifecycle_
     # The sweep's status: how far past the window the oldest introduction is.
     assert preview["window_seconds"] == _WINDOW_DAYS * 86400
     assert 86400 <= preview["oldest_overdue_seconds"] < 90000
-    assert before["counterparty_contact"] == SITE_CONTACTS[SITE]
+    assert before.counterparty_contact == SITE_CONTACTS[SITE]
     assert stepped == {
         "loop": "introduction_retention",
         "deleted": 1,
@@ -493,7 +499,7 @@ async def test_a_rotation_is_stepped_until_the_old_key_holds_nothing(tmp_path, p
     assert _holdings(stepped).get(rotation.old_key, 0) == 0
     assert _holdings(stepped)[rotation.new_key] == 2
     assert settled["introductions"] == []
-    assert read["counterparty_contact"] == SITE_CONTACTS[SITE]
+    assert read.counterparty_contact == SITE_CONTACTS[SITE]
     # System status reports each key's holdings live, before and after the step.
     for status, holdings in ((rotated, {rotation.old_key: 2}), (reencrypted, {rotation.new_key: 2})):
         custody = status.extra["introduction_custody"]["rekey"]

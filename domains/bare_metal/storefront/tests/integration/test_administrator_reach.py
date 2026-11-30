@@ -379,9 +379,9 @@ async def test_the_introduction_routes_refuse_the_administrator(tmp_path):
                 )
             unrevealed = await runtime.settlement_runtime.get_status(negotiation_id)
             # A reveal is read only once its buyer has started it.
-            _introductions(base_url).start(
+            _introductions(base_url).start_introduction(
+                obligation_ref,
                 negotiation_id=negotiation_id,
-                obligation_ref=obligation_ref,
                 contact_payload={"email": "buyer@example.com"},
             )
             with pytest.raises(StorefrontClientError) as read:

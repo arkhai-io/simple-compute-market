@@ -19,8 +19,8 @@ from arkhai_bare_metal import (
     BareMetalProvisionTerms,
 )
 from core_buyer import (
+    DEFAULT_HTTP_TIMEOUT,
     BuyerActionHandler,
-    IntroductionTransport,
     ResolvedBuyerIdentity,
     deliver_introduction,
     load_buyer_delivery_sinks,
@@ -29,11 +29,11 @@ from core_buyer import (
     resolve_fresh_buyer_identity,
     resolve_recovery_buyer_identity,
 )
-from core_buyer.introductions import IntroductionPayloadsDeleted
 from core_buyer.negotiation_client import negotiate_with_seller
 from market_contact_exchange import MECHANISM as CONTACT_MECHANISM
 from market_contact_exchange import (
     RecoveredIntroductionRun,
+    SyncIntroductionBuyerClient,
     create_contact_command_group,
 )
 from core_buyer.deal_helpers import (
@@ -47,9 +47,10 @@ from market_core.schemas import (
     SettlementOption,
     SettlementSelection,
 )
-from market_identity import TrustedIdentitySet
+from market_identity import Signer, TrustedIdentitySet
 from pydantic_core import to_jsonable_python
 from registry_client import SyncRegistryClient
+from storefront_client import SyncStorefrontClient
 from registry_client.query import compile_resource_query
 from market_settlement_runtime import derive_obligation_ref
 
@@ -453,21 +454,33 @@ def _exit_on_refused_stop(result: Mapping[str, Any]) -> None:
 
 
 
+def storefront_client(
+    seller_url: str, signer: Signer, publishers: TrustedIdentitySet
+) -> SyncStorefrontClient:
+    """The storefront client one introduction command signs and verifies with."""
+
+    return SyncStorefrontClient(
+        seller_url,
+        signer=signer,
+        caller_role="buyer",
+        expected_publishers=publishers,
+        timeout=DEFAULT_HTTP_TIMEOUT,
+    )
+
+
 class _IntroductionContext:
     """The bare-metal buyer's run recovery and delivery for the introduction commands."""
-
-    deleted_error = IntroductionPayloadsDeleted
 
     def recover(
         self, run_id: str, config: str | None, *, deliver: bool
     ) -> RecoveredIntroductionRun:
         sinks = load_buyer_delivery_sinks(config) if deliver else None
         deal, identity, trust = _recovered_deal(run_id, config)
-        transport = IntroductionTransport(
-            seller_url=deal.seller_url,
-            principal=deal.buyer_principal,
-            signer=identity.signer,
-            resolve_seller_principals=trust,
+        # Each command makes one request, so resolving the seller's publishers
+        # once here is resolving them per request: a rotation the registry
+        # publishes is the set this command's answer is verified against.
+        client = SyncIntroductionBuyerClient(
+            storefront_client(deal.seller_url, identity.signer, trust())
         )
 
         def record(name: str, **fields: Any) -> None:
@@ -499,9 +512,7 @@ class _IntroductionContext:
         return RecoveredIntroductionRun(
             negotiation_id=deal.negotiation_id,
             settlement_plan=deal.settlement_plan,
-            start=transport.start,
-            read=transport.read,
-            end=transport.end,
+            client=client,
             record=record,
             deliver=deliver_copy if sinks is not None else None,
         )

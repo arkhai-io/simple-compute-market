@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from core_buyer.introductions import INTRODUCTION_PAYLOADS_DELETED
+from market_contact_exchange import INTRODUCTION_PAYLOADS_DELETED
 from e2e_harness.settings import settings
 from market_identity import IdentityScheme
 
