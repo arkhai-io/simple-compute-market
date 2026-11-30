@@ -112,8 +112,11 @@ repeat, and a default of recording keeps outcomes no retry needs. A mutation dec
 to run again is one that is safe to repeat
 ([Idempotent operations](#idempotent-operations)), proven by a test that dispatches
 the same request twice with a later write to the same resource between them and
-asserts that the second dispatch changes nothing and answers the current state. A
-second dispatch straight after the first proves only that the operation is
+asserts that the second dispatch leaves the later write intact and answers as the
+route's recognition of the repeat prescribes
+([Idempotent operations](#idempotent-operations)): from the record the first request
+left, as applied, or, where only the state it produced recognises it, as a first
+request would be answered now. A second dispatch straight after the first proves only that the operation is
 idempotent against itself.
 
 ## Idempotent operations
