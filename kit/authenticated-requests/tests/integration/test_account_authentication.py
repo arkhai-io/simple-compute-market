@@ -15,7 +15,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from market_identity import AccountView, Ed25519Signer, Eip191Signer, Signer
+from market_identity import AccountIssuer, AccountView, Ed25519Signer, Eip191Signer, Signer
 from market_identity.fixtures.accounts import (
     DEVELOPMENT_ISSUER,
     DEVELOPMENT_SUBJECT,
@@ -159,6 +159,26 @@ def test_an_authority_trusting_no_issuer_refuses_a_valid_certificate(
     world.run(scenario)
     assert world.toy.dispatches == {"item_publish": 1}
     assert world.toy.accounts == [None]
+
+
+def test_issuers_given_as_a_callable_are_read_at_each_admission(
+    tmp_path: Path, form: str, caller_key: Ed25519Signer
+) -> None:
+    # An authority binding its issuers at startup, after its core is built, passes
+    # a callable: what it gives when a request arrives is what the core trusts.
+    bound: list[AccountIssuer] = []
+    world = make_world(tmp_path, form, caller_key, account_issuers=lambda: tuple(bound))
+    certificate = build_account_certificate(caller_key.identity, now=START)
+
+    async def scenario(caller: Caller) -> None:
+        refused = await _publish(caller, account=certificate)
+        assert refused.status_code == 401
+        assert refused.json() == {"code": "account_certificate_refused", "check": "issuer_not_trusted"}
+        bound.append(development_account_issuer())
+        assert (await _publish(caller, account=certificate, request_id="request-2")).status_code == 200
+
+    world.run(scenario)
+    assert [account.subject if account else None for account in world.toy.accounts] == [DEVELOPMENT_SUBJECT]
 
 
 def test_a_recorded_retry_with_a_refreshed_certificate_or_none_is_answered_from_its_outcome(

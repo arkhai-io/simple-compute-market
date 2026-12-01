@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-core-registry"
-version = "0.7.2"
+version = "0.8.0"
 license = "MIT"
 description = "Listing discovery/index service (registry role)"
 requires-python = ">=3.12"
@@ -47,6 +47,7 @@ dev = [
 testpaths = ["tests"]
 asyncio_mode = "auto"
 addopts = ["--tb=short", "-v"]
+filterwarnings = ["ignore:EdDSA is deprecated:UserWarning"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/core_registry"]

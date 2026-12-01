@@ -18,6 +18,7 @@ import pytest_asyncio
 from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
 from market_core import RegistryDescriptor
 from market_identity import (
+    AccountIssuer,
     Ed25519Signer,
     Eip191Signer,
     MarketRequest,
@@ -93,11 +94,19 @@ def db_session(db_sessions):
     session.close()
 
 
+@pytest.fixture
+def account_issuers() -> tuple[AccountIssuer, ...]:
+    """The account issuers the registry is bound with: none, unless a test
+    parametrizes or overrides this fixture, as startup binds the configured ones."""
+
+    return ()
+
+
 @pytest.fixture(autouse=True)
-def registry_authority(monkeypatch, registry_database: str):
+def registry_authority(monkeypatch, registry_database: str, account_issuers):
     signer = Ed25519Signer(bytes(range(1, 33)))
     replay_engine = create_engine(registry_database)
-    admission.bind(signer=signer, store=sqlalchemy_replay_store(replay_engine))
+    admission.bind(signer=signer, store=sqlalchemy_replay_store(replay_engine), account_issuers=account_issuers)
     api.state.registry_descriptor = RegistryDescriptor.model_validate(
         {
             "access": {"posture": "public"},

@@ -21,7 +21,7 @@ import asyncio
 import json
 import re
 import sqlite3
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -451,7 +451,7 @@ def make_core(
     busy_timeout: float = 5.0,
     trust: Callable[[str], Trust] | None = None,
     on_signed_outcome: Callable[[SignedOutcome], None] | None = None,
-    account_issuers: tuple[AccountIssuer, ...] = (),
+    account_issuers: Sequence[AccountIssuer] | Callable[[], Sequence[AccountIssuer]] = (),
 ) -> AdmissionCore:
     trusted = {
         "seller": TrustedIdentitySet(identities=(caller.identity,)),
@@ -523,7 +523,7 @@ def make_world(
     busy_timeout: float = 5.0,
     trust: Callable[[str], Trust] | None = None,
     on_signed_outcome: Callable[[SignedOutcome], None] | None = None,
-    account_issuers: tuple[AccountIssuer, ...] = (),
+    account_issuers: Sequence[AccountIssuer] | Callable[[], Sequence[AccountIssuer]] = (),
 ) -> World:
     """The toy in ``form`` over a replay store of ``store_kind``; a test meeting a
     held write lock passes ``busy_timeout=0``."""

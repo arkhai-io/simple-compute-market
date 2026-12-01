@@ -208,7 +208,9 @@ class AdmissionCore:
     request's audience must list. ``trust`` gives whom it trusts in a role.
     ``store`` is the replay store bound to the authority's own database.
     ``account_issuers`` are the account services whose certificates the authority
-    authenticates accounts from, none by default.
+    authenticates accounts from, none by default: a sequence, or a callable giving
+    them, read at each admission, for an authority that binds its issuers at
+    startup as it binds its signer.
     ``time_setting_operation`` names the operation that sets the time under
     injected time: while the installed source is settable, its request is
     exempt from both freshness bounds, every other check kept. ``clock`` is the
@@ -232,10 +234,14 @@ class AdmissionCore:
         clock: Callable[[], int] = injected_time.now,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         on_signed_outcome: Callable[[SignedOutcome], None] | None = None,
-        account_issuers: Sequence[AccountIssuer] = (),
+        account_issuers: Sequence[AccountIssuer] | Callable[[], Sequence[AccountIssuer]] = (),
     ) -> None:
         self._settings = settings if settings is not None else AuthenticatedRequestsSettings()
-        self._account_issuers = tuple(account_issuers)
+        if callable(account_issuers):
+            self._account_issuers = account_issuers
+        else:
+            fixed = tuple(account_issuers)
+            self._account_issuers = lambda: fixed
         self._signer = signer
         self._trust = trust
         self._max_skew = max_skew_seconds
@@ -403,7 +409,7 @@ class AdmissionCore:
             # its recorded outcome: an invalid covered field is never accepted on
             # that path, and a retry carries whatever certificate its caller holds.
             authenticated = verify_account_certificate(
-                request.account, principal=request.principal, issuers=self._account_issuers, now=self._clock()
+                request.account, principal=request.principal, issuers=self._account_issuers(), now=self._clock()
             )
             if isinstance(authenticated, AccountCheck):
                 return self.answer(

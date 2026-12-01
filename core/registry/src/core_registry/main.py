@@ -88,6 +88,7 @@ async def lifespan(app: FastAPI):
     admission.bind(
         signer=registry_signer,
         store=sqlalchemy_replay_store(create_engine(settings.database_url)),
+        account_issuers=settings.account_issuers,
     )
     app.state.registry_descriptor = build_registry_descriptor(
         base_url=settings.registry_descriptor_base_url,
@@ -161,6 +162,11 @@ api.add_middleware(
 
 # Register routes
 api.include_router(router)
+
+# A gated write presenting no grant its route accepts is refused 403
+# ``admission_required``, naming what the route grants on; the admission core
+# signs the answer as it signs every answer a route gives.
+api.add_exception_handler(admission.AdmissionRequired, admission.admission_required_response)
 
 # The time-setting route, mounted only while the source installed above is
 # injected: a wall-time registry serves no such route, and its time is changed
