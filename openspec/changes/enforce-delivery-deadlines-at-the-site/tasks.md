@@ -1031,14 +1031,17 @@ owed to what a release has shipped"; `docs/guidance/engineering/versioning.md`, 
 per unit of work" and "Before 1.0.0"). Touches `pyproject.toml` files and their locks
 only; no code changes.
 
-- [ ] 8a.1 Bump `arkhai-compute` (`domains/compute/pyproject.toml`) from 0.3.0 to 0.4.0,
+- [x] 8a.1 Bump `arkhai-compute` (`domains/compute/pyproject.toml`) from 0.3.0 to 0.4.0,
   the minor step its incompatible `end_classification.py` edits owe (`classify_site_end`
   and `site_classification` gained required arguments; `ClassifiedEnd` added). Raise the
   floor of the two consumers that rely on the new classification,
   `domains/vms/storefront/pyproject.toml` and `domains/bare_metal/storefront/pyproject.toml`,
   from `arkhai-compute>=0.3.0` to `>=0.4.0`. Verify `make check-version-bumps` passes (one
   step from the merge base).
-- [ ] 8a.2 Bump `arkhai-kit-settlement-runtime` (`kit/settlement-runtime/pyproject.toml`)
+  Done as planned. The buyers' `arkhai-compute>=0.3.0` and the domains' `>=0.2.0` stay:
+  they call none of the changed classification. `make check-version-bumps` passed
+  (every version the change moves since `dev` moves one step).
+- [x] 8a.2 Bump `arkhai-kit-settlement-runtime` (`kit/settlement-runtime/pyproject.toml`)
   from 0.8.2 to 0.9.0, the minor step its incompatible edit owes (`derive_rate_preset`'s
   deadline argument replaced by `pool_deadline: PoolDeliveryDeadline`;
   `PoolDeliveryDeadline` and `published_delivery_deadline` added). Move the exact pins
@@ -1048,13 +1051,29 @@ only; no code changes.
   (`domains/vms/storefront`, `domains/bare_metal/storefront`) from `>=0.8.0` to `>=0.9.0`,
   since they publish through the cap that version introduces. Verify `make
   check-version-bumps` passes.
-- [ ] 8a.3 Raise `arkhai-compute-delivery`'s floor on `arkhai-kit-deal-servicing`
+  Done as planned. Every other package whose pin or floor moved was already bumped on
+  `dev` past the version `marketplace-v0.4.0` recorded (`arkhai-core-buyer` 0.9.0,
+  `arkhai-kit-config` 0.6.2, `arkhai-kit-contact-exchange` 0.6.0, `arkhai-vms-buyer`
+  0.14.0, `arkhai-bare-metal-buyer` 0.10.0, both storefronts 0.31.0,
+  `arkhai-compute-delivery` 0.3.0), so the changed metadata needs no bump of its own
+  under "One bump per unit of work"; `arkhai-kit-arkhai-payments` owed one of its own
+  for its source (below, "Outside the plan"). The other floors on the runtime
+  (`domains/apicredits` `>=0.4.0`, its storefront and `kit/alkahest` `>=0.8.0`,
+  `kit/contact-exchange-storefront` `>=0.8.1`) stay: none calls `derive_rate_preset` or
+  the cap. `make check-version-bumps` passed.
+- [x] 8a.3 Raise `arkhai-compute-delivery`'s floor on `arkhai-kit-deal-servicing`
   (`domains/compute/delivery/pyproject.toml`) from `>=0.4.0` to `>=0.5.0`, the version whose
   end selection excludes echoes, which the delivery path relies on.
-- [ ] 8a.4 Relock every project whose declarations changed or that resolves a bumped
+  Done as planned, its comment naming that reliance beside the two it already named.
+- [x] 8a.4 Relock every project whose declarations changed or that resolves a bumped
   package (`make lock`, narrowed with `PROJECTS` where that suffices), so each lock holds
   the bumped wheels.
-- [ ] 8a.5 Verification point: `make check-version-bumps`, `make check-packaging` (locks,
+  Done with `make lock` unnarrowed, run again after the bumps outside the plan: 35 locks
+  changed, so narrowing saved nothing. Each lock's diff is the bumped versions and wheel
+  paths (`arkhai-kit-settlement-runtime` 0.9.0 in 33, `arkhai-kit-arkhai-payments`
+  0.10.0 in 16, `arkhai-compute` 0.4.0 in 12) and the moved specifiers; no other package
+  moved.
+- [x] 8a.5 Verification point: `make check-version-bumps`, `make check-packaging` (locks,
   environments, layers, scope, dependencies, kinds, release declaration) and `make
   check-release-versions` pass; the suites of every package whose declarations changed pass
   (`make -C domains/compute test`, `make -C kit/settlement-runtime test`, both storefronts',
@@ -1063,6 +1082,61 @@ only; no code changes.
   pre-commit enforce-delivery-deadlines-at-the-site` passes. End-to-end: none adds coverage;
   every VM, bare-metal and API-credits lane scenario installs the relocked wheels, so the
   full lanes the next validation gathers are its evidence.
+  Done: `make check-version-bumps` passed; `make check-packaging` passed (locks,
+  environments, layers, scope, dependencies, kinds, release declaration, time reads);
+  `make check-release-versions` passed: no wheel the tree builds keeps a version
+  `marketplace-v0.4.0` recorded with other bytes (it compares only recorded versions, so
+  a bumped version passes it unread, and it cannot catch a bump too small for the edit,
+  which is how `arkhai-kit-arkhai-payments` escaped it). The suites ran in `change-workflow run pre-commit`'s `make test`, which passed whole:
+  `domains/compute` 41 passed, `kit/settlement-runtime` 320, `domains/vms/storefront`
+  1173 and 725 in its two pytest runs, `domains/bare_metal/storefront` 768,
+  `domains/vms/buyer` 349, `domains/bare_metal/buyer` 88, `domains/compute/delivery` 147,
+  `kit/arkhai-payments` 363, `core/buyer` 182, `kit/config` 273, `kit/contact-exchange`
+  146, and `kit/resource-pools` 147 for its floor outside the plan; the same counts on
+  the run before those fixes and on the final tree. No code changed, so these show the
+  relocked environments resolve and run, not new behaviour. `change-workflow run pre-commit
+  enforce-delivery-deadlines-at-the-site` passed. End-to-end as planned: none adds
+  coverage; the next validation's full VM, bare-metal and API-credits lanes run the
+  relocked wheels.
+
+Outside the plan (section 8a's fresh-context check; each confirmed against the code
+before it was made):
+- `arkhai-kit-arkhai-payments` 0.9.1 to 0.10.0. `dev` bumped it only a patch step from the
+  0.9.0 `marketplace-v0.4.0` recorded, and this change edited its public
+  `arkhai_payments_option_builder` incompatibly: it no longer reads
+  `resources["delivery_deadline_seconds"]` as the published deadline and instead caps the
+  clause's deadline at a typed `resources["pool_delivery_deadline"]`, so a caller still
+  passing the old key publishes different terms with no error. 9.7's note counted it
+  among packages already bumped far enough; it was not. Its exact pins `==0.9.1` move to
+  `==0.10.0` (`domains/bare_metal/storefront`, `domains/bare_metal/buyer`), and
+  `domains/vms/storefront`'s floor rises from `>=0.9.0` to `>=0.10.0`, since both
+  storefronts publish through the cap. Its other consumers' floors stay. The API-credits
+  storefront does build its option through the builder (`settlement_composition.py`,
+  `build_option`), but passes neither `compute` nor `pool_delivery_deadline`, so 0.9.x and
+  0.10.0 both publish the clause's own deadline for it. `domains/apicredits` and its
+  buyer, `domains/compute/delivery`, `domains/vms/buyer`, `e2e-tests`,
+  `kit/arkhai-mediation` and both lane doubles never reach the builder's deadline from
+  production code.
+- `kit/settlement-runtime`'s floor on `arkhai-kit-deal-lifecycle`, `>=0.1.0` to `>=0.6.0`:
+  `rate_publication.py` imports `DisputeWindowBeforeDeadline`, which this change added
+  under deal-lifecycle 0.6.0.
+- `kit/resource-pools`' floor on `arkhai-kit-resource-pools-contracts`, `>=0.4.0` to
+  `>=0.5.0`: `delivery_deadline.py` imports `NO_DELIVERY_DEADLINE` and
+  `stated_delivery_deadline`, which this change added under contracts 0.5.0.
+- A scan of every package whose source the change touched, for a floor below a name the
+  change added that the package imports, found only those two floors. Every remaining
+  floor below a touched package's current version was read: the provisioning adapters on
+  `arkhai-kit-resource-pools`, `arkhai-core-storefront` on its contracts, and
+  `arkhai-compute-delivery` and `arkhai-kit-arkhai-payments` on `arkhai-kit-deal-lifecycle`
+  use nothing the change added there.
+- `make check-version-bumps` passed after these too: `arkhai-kit-arkhai-payments` moves one
+  step from `dev`.
+
+Handoff (section 8a): closeout resumes at 9.3. 9.7's packaging run is owed again on the
+bumped tree, and its note's version findings are met by this section, with the bump of
+`arkhai-kit-arkhai-payments` it missed. No check catches a bump too small for its edit or a
+floor below a name its consumer imports: they were found by reading each touched package's
+diff against `dev` and the release record. Closeout edits no `pyproject.toml` or lock.
 
 ## 9. Closeout
 

@@ -14,9 +14,10 @@ dependencies = [
     "arkhai-kit-deal-lifecycle>=0.5.0",
     "arkhai-kit-deal-lifecycle-contracts>=0.1.0",
     # End service, admission, the end journal and seller evidence: the path
-    # relies on end service asking the payment adapter for every deal and
-    # holding back an answer that changed at an unchanged revision.
-    "arkhai-kit-deal-servicing>=0.4.0",
+    # relies on end service asking the payment adapter for every deal, holding
+    # back an answer that changed at an unchanged revision, and never selecting
+    # an echo of another request as the deal's end.
+    "arkhai-kit-deal-servicing>=0.5.0",
     # CapacityEffects and the listing's durable capacity binding.
     "arkhai-kit-capacity-publication>=0.13.0",
     # The site's refusal and unauthenticated-answer errors the path classifies.
