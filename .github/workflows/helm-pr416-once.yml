@@ -38,9 +38,15 @@ jobs:
       - uses: azure/setup-helm@v4
         with:
           version: v4.3.0
-      - uses: foundry-rs/foundry-toolchain@v1
-        with:
-          version: v1.5.1
+      - name: Install SCM's pinned Foundry release
+        run: |
+          archive="$RUNNER_TEMP/scm-foundry.tar.gz"
+          url="https://github.com/foundry-rs/foundry/releases/download/v1.5.1/foundry_v1.5.1_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 --retry-all-errors --retry-max-time 90 "$url?run=$GITHUB_RUN_ID" -o "$archive"
+          echo "73640b01bd9ed29fdb4965085099371f8cf0dbbec3e2086cf54564efc4dcfe88  $archive" | sha256sum --check
+          install -d "$RUNNER_TEMP/scm-foundry-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/scm-foundry-bin"
+          echo "$RUNNER_TEMP/scm-foundry-bin" >> "$GITHUB_PATH"
       - name: Start an isolated kind cluster
         run: |
           curl -fsSL --retry 3 \
