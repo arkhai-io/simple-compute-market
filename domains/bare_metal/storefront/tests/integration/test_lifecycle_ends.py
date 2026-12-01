@@ -19,7 +19,7 @@ from market_deal_servicing.evidence import transaction
 from market_deal_servicing.journal import stable_ref
 from market_identity import Ed25519Signer, TrustedIdentitySet, canonical_json
 from site_trust import seeded_sites
-from storefront_client import StorefrontClient
+from storefront_client import StorefrontClient, StorefrontClientError
 
 from integration.test_payment_settlement_client import BUYER, SELLER, harness, enabled, _runtime
 from integration.test_rate_delivery import PAYER as RATE_PAYER
@@ -160,31 +160,44 @@ def filings(path, negotiation_id):
         return [intent for intent in EndSession(conn).intents(negotiation_id) if intent.kind == "filing"]
 
 
-async def withdraw(world, negotiation_id, *, at):
-    """The world's site withdraws the deal's reservation at ``at``, pushing its
-    signed report to the app's lease-ended callback; returns the report's source."""
+def reservation_of(world, negotiation_id):
+    """The deal's reservation and the site holding it."""
     with sqlite3.connect(world.db.db_path) as conn:
-        reservation, site_id = conn.execute(
+        return conn.execute(
             "SELECT capacity_reservation_id, site_id FROM bare_metal_fulfillment_lifecycle WHERE negotiation_id=?",
             (negotiation_id,),
         ).fetchone()
+
+
+async def push(world, report, *, site_id):
+    """``SITE``, seeded as ``site_id``'s service peer, pushes its signed
+    ``report`` to the app's lease-ended callback; returns the app's answer."""
     bindings, peers = seeded_sites(world.db.db_path, {site_id: SITE.identity})
     object.__setattr__(world.runtime, "site_bindings", bindings)
     object.__setattr__(world.runtime, "service_peer_trust", peers)
-    report = sign_lease_end(LeaseEndedEvent(
-        event_id="site-withdrawal", capacity_reservation_id=reservation, site_id=site_id,
-        effective_at=at, cause="force_release", source_state="leased",
-        reason="site withdrawal", caller=SITE.identity,
-    ), SITE)
+    event = LeaseEndedEvent.model_validate_json(report.payload)
     async with StorefrontClient(
         "http://test", signer=SITE, caller_role="service",
         expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
         transport=httpx.ASGITransport(app=world.app),
     ) as site:
-        await site.authenticated_request(
-            "POST", LEASE_ENDED_CALLBACK["path"].format(capacity_reservation_id=reservation),
-            role="service", operation="lease_ended", resource=reservation, body=report.model_dump(mode="json"),
+        return await site.authenticated_request(
+            "POST", LEASE_ENDED_CALLBACK["path"].format(capacity_reservation_id=event.capacity_reservation_id),
+            role="service", operation="lease_ended", resource=event.capacity_reservation_id,
+            body=report.model_dump(mode="json"),
         )
+
+
+async def withdraw(world, negotiation_id, *, at):
+    """The world's site withdraws the deal's reservation at ``at``, pushing its
+    signed report to the app's lease-ended callback; returns the report's source."""
+    reservation, site_id = reservation_of(world, negotiation_id)
+    report = sign_lease_end(LeaseEndedEvent(
+        event_id="site-withdrawal", capacity_reservation_id=reservation, site_id=site_id,
+        effective_at=at, cause="force_release", source_state="leased",
+        reason="site withdrawal", caller=SITE.identity,
+    ), SITE)
+    await push(world, report, site_id=site_id)
     return "site-event:site-withdrawal"
 
 
@@ -285,3 +298,105 @@ async def test_a_once_only_deal_payment_term_end_is_the_term_end_and_a_later_wit
     )
     assert withdrawal.kind == "unentitled_withdrawal"
     assert withdrawn == []
+
+
+@pytest.mark.asyncio
+async def test_a_report_of_a_reservation_outside_every_deal_is_acknowledged_and_records_nothing(tmp_path):
+    """A configured site's peer reports the end of a reservation no deal of
+    this storefront holds, as capacity an administrator reserved is: the app
+    acknowledges it as outside any deal, so the site does not take the
+    storefront for one refusing reports, and no deal gains evidence or an end.
+    A report naming a site whose peer the caller is not is refused."""
+    payments = FakePaymentsClient(signer=PAYMENTS_SERVICE)
+    async with recurring_world(tmp_path, payments=payments) as world:
+        negotiation_id, data = await accepted_once_deal(world)
+        approve(payments, data)
+        await world.buyer.settle_agreement(negotiation_id)
+        _, site_id = reservation_of(world, negotiation_id)
+        report = sign_lease_end(LeaseEndedEvent(
+            event_id="administrator-release", capacity_reservation_id="reservation-administrator",
+            site_id=site_id, effective_at=world.runtime.lifecycle.clock(), cause="release",
+            source_state="leased",
+        ), SITE)
+
+        answer = await push(world, report, site_id=site_id)
+        # A report naming a site the caller is not the peer of is still refused.
+        elsewhere = sign_lease_end(LeaseEndedEvent(
+            event_id="elsewhere-release", capacity_reservation_id="reservation-elsewhere",
+            site_id="site-elsewhere", effective_at=world.runtime.lifecycle.clock(), cause="release",
+            source_state="leased",
+        ), SITE)
+        with pytest.raises(StorefrontClientError) as refused:
+            await push(world, elsewhere, site_id=site_id)
+
+        read = await world.buyer_lifecycle.read(negotiation_id)
+        with sqlite3.connect(world.db.db_path) as conn:
+            ends = conn.execute("SELECT count(*) FROM servicing_final_requests").fetchone()[0]
+            evidence = conn.execute(
+                "SELECT count(*) FROM servicing_evidence_items WHERE evidence_id LIKE 'site-event:%'",
+            ).fetchone()[0]
+    assert answer == {"status": "no_deal"}
+    assert refused.value.status_code == 403, refused.value
+    assert (ends, evidence) == (0, 0)
+    assert read.delivery.recorded_end is None and read.delivery.site_reports == []
+
+
+@pytest.mark.asyncio
+async def test_an_activation_lapse_and_its_release_failure_from_one_site_transaction_are_one_end(tmp_path):
+    """A once-only deal whose site never made delivery available: the site's
+    one transaction records the activation lapse, then the failure to release
+    it at the same instant, and pushes both in that order. The lapse is the
+    deal's one end, the seller's activation lapse, filed once; the failure is
+    retained as that end's evidence and files nothing of its own."""
+    payments = FakePaymentsClient(signer=PAYMENTS_SERVICE)
+    async with recurring_world(tmp_path, payments=payments) as world:
+        negotiation_id, data = await accepted_once_deal(world)
+        approve(payments, data)
+        # The site places and commits the reservation, but its fulfillment is
+        # never reported active, so nothing is made available.
+        world.provisioning.state = "dispatch_pending"
+        await world.buyer.settle_agreement(negotiation_id)
+        with transaction(world.db.db_path) as conn:
+            record = EndSession(conn).read(negotiation_id)
+        reservation, site_id = reservation_of(world, negotiation_id)
+        at = world.runtime.lifecycle.clock()
+        assert record.available_at is None and record.delivery_deadline_seconds is not None
+        # The site lapses at or before the deal's own deadline, which end
+        # service has not yet counted missed.
+        assert at <= record.deadline
+        deadline = dict(
+            capacity_reservation_id=reservation, site_id=site_id, effective_at=at,
+            source_state="leased", claimed_deadline=at, deadline_phase="activation",
+        )
+        # Event identities are the site's own; the failure's sorts before the
+        # lapse's among requests at one instant, so the end is chosen by what
+        # each report echoes, not by its order.
+        lapse = sign_lease_end(LeaseEndedEvent(event_id="lapse", cause="activation_lapsed", **deadline), SITE)
+        failure = sign_lease_end(LeaseEndedEvent(
+            event_id="failure", cause="release_failed", reason="teardown failed", **deadline,
+        ), SITE)
+
+        answers = [await push(world, report, site_id=site_id) for report in (lapse, failure)]
+
+        read = await world.buyer_lifecycle.read(negotiation_id)
+        with transaction(world.db.db_path) as conn:
+            end = EndSession(conn)
+            selected = end.selected_end(negotiation_id)
+            kinds = {ref: end.classification(negotiation_id, ref).kind
+                     for ref in ("site-event:lapse", "site-event:failure")}
+            echoed = next(request for request in end.requests(negotiation_id)
+                          if request.source_ref == "site-event:failure").controlling_source_ref
+        filed = filings(world.db.db_path, negotiation_id)
+    assert answers == [{"status": "recorded"}] * 2
+    assert selected.source_ref == "site-event:lapse"
+    assert read.delivery.recorded_end is not None
+    assert (read.delivery.recorded_end.source, read.delivery.recorded_end.cause,
+            read.delivery.recorded_end.ended_at) == ("lease_ended", "activation_lapsed", at)
+    assert kinds == {"site-event:lapse": "activation_lapse", "site-event:failure": "activation_lapse"}
+    assert echoed == "site-event:lapse"
+    assert sorted(item.body for item in read.delivery.site_reports) == sorted(
+        canonical_json(report) for report in (lapse, failure)
+    )
+    [filing] = filed
+    assert filing.operation_key == stable_ref(negotiation_id, "filing", "site-event:lapse")
+    assert len(read.filings) == 1

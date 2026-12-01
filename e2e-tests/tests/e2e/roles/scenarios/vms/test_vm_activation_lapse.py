@@ -10,12 +10,12 @@ set a second short of the activation deadline, where one lease-watchdog cycle
 leaves the lease alone, and then to the deadline, where one cycle reclaims it:
 nothing was dispatched, so the release is proven at once and the capacity
 returned, and the site's signed lease-end report states the activation lapse,
-its deadline and its phase. The cycle delivers the report and the
-capacity-released callback to the storefront before it answers, and the
-storefront classifies the lapse as the seller's failure on receipt, the report's
-instant being the deal's own deadline, which end service counts missed only after
-it, journaling its filing. A deal-servicing step past the deadline then sends that
-filing, the deal's one, and records no second end.
+its deadline and its phase. One event-delivery cycle of the provisioning
+service then delivers the report and the capacity-released callback to the
+storefront, which classifies the lapse as the seller's failure on receipt, the
+report's instant being the deal's own deadline, which end service counts missed
+only after it, journaling its filing. A deal-servicing step past the deadline then
+sends that filing, the deal's one, and records no second end.
 
 The storefront's loops, Alice's, fulfillment convergence and the lease watchdog
 are held for the module, so every effect asserted is one a stage asked for. The
@@ -285,8 +285,7 @@ def test_03_at_its_deadline_the_site_reclaims_the_undelivered_lease(
     Nothing was dispatched, so the lease is released directly, its capacity
     returned at once, and the site's one signed report states the lapse: cause
     ``activation_lapsed``, the activation deadline as its claimed deadline, phase
-    ``activation``, effective at that deadline. The cycle delivers the report and
-    the capacity-released callback to the storefront before it answers.
+    ``activation``, effective at that deadline.
     """
     require_state(lapse, "negotiation_id", "reservation_id", "deadline")
     _blocked_on_wall_time(lane_time)
@@ -312,16 +311,19 @@ def test_03_at_its_deadline_the_site_reclaims_the_undelivered_lease(
 
 
 def test_04_the_report_reaches_the_storefront_and_is_the_seller_s_failure(
-    lapse, storefront_admin_client,
+    lapse, storefront_admin_client, provisioning_client,
 ):
     """The storefront holds the site's report as the deal's end, and its release.
 
-    It keeps the exact report and records it as the deal's end: the lapse, at the
+    One event-delivery cycle of the provisioning service pushes the report and
+    the capacity-released callback, whatever its timer has done. The storefront
+    keeps the exact report and records it as the deal's end: the lapse, at the
     deal's own deadline, which end service counts missed only after it, with the
     seller's failure filing journaled and not yet sent. The capacity-released
     callback marks the deal released, once.
     """
     require_state(lapse, "negotiation_id", "reservation_id", "deadline", "report")
+    provisioning_client.run_event_delivery_cycle()
     assert len(_released_events(storefront_admin_client, lapse.reservation_id)) == 1
     view = lifecycle_read(lapse.negotiation_id)
     (kept,) = view.delivery.site_reports

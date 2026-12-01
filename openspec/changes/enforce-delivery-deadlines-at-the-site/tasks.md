@@ -415,6 +415,17 @@ its contracts and service, and `kit/site`'s projection allowlist.
   passed. The expectation it tests: a lane lease activated before its deadline is due only at its end, and no lane
   deal leaves an unactivated lease past its deadline while the watchdog runs, which 8.2
   checks across the lanes.
+  Fix (triage of implementation review 26, 26 F2, beyond the plan's file list): the
+  API-credit host's projection now carries the deadline its pools resolve, as the compute
+  host's does: `load_pool_directory`
+  (`domains/apicredits/service/src/apicredits_service/db/database.py`) resolves each
+  pool's tag through `resolve_delivery_deadline` with no provider default, as its
+  pool-facts reader has none, and omits the field where none resolves. Library integration
+  (`domains/apicredits/service`'s `test_default_pool.py`,
+  `test_the_projection_carries_the_deadline_a_pool_resolves`): a pool stating nothing
+  projects no deadline, one stating 1800 projects 1800 — passed; `make -C
+  domains/apicredits/service test`, 150 passed. `change-workflow run test-before --at
+  c545a2ee7` failed it there, on the missing field.
 
 Handoff (section 4):
 - A retried release (`retry_release`) of an unactivated lease past its deadline, with no
@@ -575,14 +586,69 @@ phase"). Touches `domains/compute/delivery`, `kit/capacity-publication` and
   passed); `change-workflow run pre-commit` passed every suite (`make test`). End-to-end:
   the scenarios are as planned, and no lane ran in this session; validation's pipeline run
   is their evidence.
+  Fix (triage of implementation review 26, 26 F1, the owner's decision A, recorded under
+  D5): a site report timed before the storefront's recorded missed deadline echoes it, and
+  an echo is never the deal's end. `_activation_end` echoes a recorded `delivery_deadline`
+  end whatever the order of the instants; `kit/deal-servicing`'s journal admits that end
+  as a controlling end later than the report it controls (`_validate_controlling`, its
+  own missed deadline only), and `selected_end` is the earliest request naming no
+  controlling end. The deal-lifecycle delta modifies "End service keeps the earliest final
+  request" and adds the skew scenario to the lapse's classification. Unit
+  (`test_end_classification.py`, `test_a_missed_deadline_recorded_at_a_later_instant_is_echoed`,
+  replacing the pending one): passed, 41.
+  Fix (26 F3): the paths the notes above left unproven above unit level now have tests
+  over a real journal. Library integration (`kit/deal-servicing`'s new
+  `test_echo_selection.py`): the skewed echo of the missed deadline is admitted, the
+  deal's end stays the deadline, one filing, and `admit` answers at the deadline; a report
+  earlier than a controlling end other than the missed deadline is still refused, with
+  nothing written; a direct release failure's pair through `DeliveryIngress.site_report`
+  is one end, the lapse, with one filing, though the failure's reference sorts first —
+  `make -C kit/deal-servicing test`, 154 passed. Application integration in the VM
+  storefront (`test_lifecycle_failures.py`):
+  `test_a_recurring_deals_lapse_waits_for_a_payment_observation_then_is_the_sellers_lapse`
+  (a recurring deal's lapse, pushed through the lifecycle's ingress, is pending with no
+  filing; one deal-servicing cycle through the typed admin client records the payment
+  observation and its site-report correction resolves it to `activation_lapse` with one
+  filing) and `test_a_direct_release_failure_and_its_lapse_are_one_end_filed_once`; in the
+  bare-metal storefront (`test_lifecycle_ends.py`),
+  `test_an_activation_lapse_and_its_release_failure_from_one_site_transaction_are_one_end`,
+  through the app's route and so its own caller of the classifier — the VM storefront's
+  integration suite 725 passed and unit 1173 passed, the bare-metal suite 768 passed.
+  `change-workflow run test-before --at c545a2ee7` (`TEST_BEFORE_DIST=dist-ci-kits` for
+  the storefronts) failed the skewed echo and the pair in `test_echo_selection.py` and the
+  bare-metal pair (the old journal selected the failure, sorting first), and passed the
+  refusal and both VM tests there: those prove behaviour the round already had, unproven
+  until now.
+  The fresh-context check of these fixes found, and this round fixed: the permanent
+  "The recorded end retains cause and source" still exposing the earliest request's
+  attribution, now modified in the delta beside a scenario of an echo sharing its
+  controlling end's instant; the design's claim that the selection rule changes no
+  other deal, corrected under D5 (an echo at its controlling end's instant whose source
+  sorts first, as a release failure's beside its lapse, now attributes the end to the
+  controlling one, the instant unchanged), and deal-lifecycle's companion section "One
+  end instant, transactional admission" added to 9.9's D5 line; and the compute delivery
+  path's own end hand-off (`domains/compute/delivery/src/compute_delivery/path.py`) still
+  taking the first request rather than `selected_end` — `make -C
+  domains/compute/delivery test`, 147 passed, `domains/compute`'s suite 41 passed.
+  Declined: the `no_deal` answer named as a constant in the VM storefront and a literal
+  in bare metal, and absent from `LEASE_ENDED_CALLBACK`, whose consumer reads only an
+  `unsupported` answer; a weaker either-state assertion in the recurring test's
+  precondition. Not verified, and left as found: the VM route's outer `KeyError` still
+  answers 404 should `site_report` itself raise one for a deal with a hold and no
+  servicing record.
+  The round's fixes (26 F1–F3, 27 V1, 28 O1) passed `change-workflow run pre-commit`:
+  "after-functional-change … passed", "pre-commit-functional … passed" (check-packaging,
+  and `make test`, every suite, in 610s) and "pre-commit … passed", every check of the
+  change passing.
+  Fix (28 O1): the delivery wheel's eight `dev` dependencies, all for
+  `test_commit_clocks.py` and none the wheel's own, each carry a comment naming what that
+  test uses it for (`domains/compute/delivery/pyproject.toml`); the diagram is task 9.9's.
 
 Handoff (section 5):
 - A site report's instant is on the site's clock and the storefront's ends on its own, and
-  the journal orders and selects ends by those numbers together (`requests`,
-  `selected_end`): a lapse report left pending under a later missed deadline still sorts
-  first and becomes the deal's selected end. Nothing files twice, but which end the
-  journal selects under clock skew is not settled by D5; the round's review should judge
-  whether it needs a design of its own.
+  the journal orders ends by those numbers together (`requests`); the deal's end is the
+  earliest request naming no controlling end (`selected_end`), so a skewed echo never
+  displaces the end it echoes (D5).
 - A report naming the activation phase with something available stays pending: the
   storefront recorded availability the site never saw activated, which D5 does not
   classify.
@@ -912,11 +978,34 @@ lease watchdog releases a lease the site reports due"). Touches the bare-metal s
   planned: `e2e_vm_activation_lapse`, the scenario of the change's premise, and the
   full VM and bare-metal lanes, which validation's pipeline run gathers; the local run
   shows the one module on a fresh stack, not its place among the lane's other modules.
+  Fix (triage of implementation review 26, 27 V1, outside the plan): the pipeline's VM lane
+  failed `e2e_vm_activation_lapse` test_04 because an earlier scenario released an
+  administrator's reservation, the storefront answered its lease-end report 404 ("Unknown
+  committed reservation"), and the site's report consumer parked the storefront's
+  destination as one that takes no reports, so no later report was pushed, this lapse's
+  included. Both storefronts now acknowledge a report of a reservation outside their deals
+  with `{"status": "no_deal"}` and record nothing (`domains/vms/storefront/src/market_storefront/controllers/lease_reports.py`;
+  `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/api.py`, `lease_ended`),
+  as the VM capacity-released callback already treats such a reservation; the
+  deal-lifecycle delta adds the requirement. The lane scenario runs one provisioning
+  event-delivery cycle (`run_event_delivery_cycle`) before test_04 reads, rather than
+  racing the worker's timer, and no longer says the watchdog cycle delivers the report.
+  Application integration: `test_a_report_of_a_reservation_outside_any_deal_is_acknowledged_and_records_nothing`
+  (VM, `test_lifecycle_ends.py`, which also refuses another site's peer) and
+  `test_a_report_of_a_reservation_outside_every_deal_is_acknowledged_and_records_nothing`
+  (bare metal, `test_lifecycle_ends.py`; the fresh-context check found the bare-metal
+  route acknowledging before it checked the caller, so it now parses the report, refuses
+  a path naming another reservation, and checks the reporting site's peer first, as the
+  VM route does, and the test refuses another site's report with 403) — passed, and
+  `change-workflow run test-before
+  --at c545a2ee7` failed both there, on the 404. End-to-end: the corrected scenario has
+  not run in this session; the fix commit's validation runs the VM lane.
 
 Handoff (section 8):
-- The lane's lease watchdog delivers a cycle's events before `check-leases` answers, so
-  a scenario reads a report or a capacity-released event once after the step; the
-  lanes do not hold the event delivery worker, which only retries.
+- `check-leases` runs no event delivery: the provisioning service's worker pushes a
+  cycle's reports and capacity-released callbacks on its own timer, which the lanes do
+  not hold, so a scenario that reads either at the storefront first runs one cycle
+  (`run_event_delivery_cycle`).
 - A lane module cannot run twice on one stack: a listing's binding to its resource
   outlives the listing, so a rerun refuses at listing creation. Rerun on a fresh
   stack, `make -C e2e-tests test-e2e-vm E2E_MODULE=<marker>
@@ -982,8 +1071,14 @@ Handoff (section 8):
   - D5: `openspec/specs/physical-provisioning/architecture.md`, "Lease-end report delivery";
     `openspec/specs/site-capacity/architecture.md`, "Intended-end evidence"; the lapse's
     classification in `openspec/specs/deal-lifecycle/architecture.md`, "Site evidence and
-    retention".
-  - D6: `openspec/specs/compute-delivery/architecture.md`, "Commit and hold adoption";
+    retention", and the selection rule (an echo is never the deal's end) in its "One end
+    instant, transactional admission"; the storefronts' `no_deal` acknowledgement in
+    `openspec/specs/physical-provisioning/architecture.md`, "Lease-end report delivery".
+  - D6: `openspec/specs/compute-delivery/architecture.md`, "Commit and hold adoption",
+    and, in its "Position", a draw.io diagram (source beside SVG under
+    `openspec/specs/compute-delivery/`) of the library's responsibilities, its runtime
+    dependencies and the ports each storefront supplies, noting that the clock tests' site
+    rig is development-only (28 O1);
     `openspec/specs/storefront-publication/architecture.md`, "Compute terms of sale" (the
     projected value and the held pool).
   - D7: `openspec/specs/storefront-publication/architecture.md`, "One per-clause step for both

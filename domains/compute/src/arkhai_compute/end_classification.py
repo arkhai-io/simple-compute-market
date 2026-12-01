@@ -226,28 +226,27 @@ def _activation_end(
 ) -> SiteClassification:
     """Classify a report naming the site's activation deadline by its cause.
 
-    Only the activation-lapse cause states a lapse. It echoes an end the journal
-    recorded at or before its instant: the storefront's own missed delivery
-    deadline, else the earliest lawful end. With neither, a deal whose own
+    Only the activation-lapse cause states a lapse. It echoes the storefront's own
+    missed delivery deadline wherever the journal recorded one, whatever the order
+    of the two instants: a site clock behind the storefront's can name an earlier
+    instant for the lapse of the same lease, and the journal keeps such an echo as
+    that end's evidence, never as the deal's end. Else it echoes the earliest
+    lawful end recorded at or before its instant. With neither, a deal whose own
     deadline passed before the report's instant is pending, since end service
     records that missed deadline, with its filing, at its next admission, and the
-    report then echoes it; classifying the report first would file the one
-    failure twice. A deadline passes only after its instant, as end service
-    counts it, so a report at the deal's own deadline precedes it: end service
-    never records that deadline behind a report already ending the deal there,
-    and a pending report would wait for it for ever. Otherwise it is the seller's
-    activation lapse where nothing was available, once no payment observation is
-    awaited that could still record an earlier end: the site lapsed at or before
-    the deal's own deadline, or the deal accepted none. A missed deadline the
-    storefront recorded at a later instant than the report's, as a site clock
-    behind the storefront's can make it, is the same end but cannot control a
-    report it follows, so the report stays pending rather than stand as a second
-    seller failure. A release failure carrying the activation phase is the site
-    failing to release a lapse it already reported in the same transaction, at
-    the same instant, so it echoes the end that report was classified as and is
-    never a second end; it stays pending until that report is classified. See
-    openspec/specs/deal-lifecycle/spec.md, "A site's activation-lapse report is
-    classified by its cause and its phase".
+    report then echoes it; classifying the report first would file the one failure
+    twice. A deadline passes only after its instant, as end service counts it, so
+    a report at the deal's own deadline precedes it: end service never records
+    that deadline behind a report already ending the deal there, and a pending
+    report would wait for it for ever. Otherwise it is the seller's activation
+    lapse where nothing was available, once no payment observation is awaited that
+    could still record an earlier end: the site lapsed at or before the deal's own
+    deadline, or the deal accepted none. A release failure carrying the activation
+    phase is the site failing to release a lapse it already reported in the same
+    transaction, at the same instant, so it echoes the end that report was
+    classified as and is never a second end; it stays pending until that report is
+    classified. See openspec/specs/deal-lifecycle/spec.md, "A site's
+    activation-lapse report is classified by its cause and its phase".
     """
     earlier = [end for end in ends if end.source_ref != ref]
     if event.cause == "release_failed":
@@ -259,7 +258,7 @@ def _activation_end(
         return SiteClassification(None, [ref])
     missed = next((end for end in earlier if end.source == "delivery_deadline"), None)
     if missed is not None:
-        return _echo(ref, missed) if missed.at <= event.effective_at else SiteClassification(None, [ref])
+        return _echo(ref, missed)
     lawful = sorted((end for end in earlier if end.lawful and end.at <= event.effective_at), key=lambda end: end.at)
     if lawful:
         return _echo(ref, lawful[0])

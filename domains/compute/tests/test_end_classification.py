@@ -108,15 +108,14 @@ def test_a_lapse_echoes_the_storefronts_own_missed_deadline():
     assert result.evidence_refs == [LAPSE_REF, "delivery-deadline", "delivery-deadline"]
 
 
-def test_a_missed_deadline_recorded_at_a_later_instant_leaves_the_lapse_pending():
+def test_a_missed_deadline_recorded_at_a_later_instant_is_echoed():
     """A site clock behind the storefront's can name an earlier instant for a
-    lapse the storefront's own deadline preceded in real time: the journal
-    refuses an echo controlled by a later end, and the lapse is no second
-    seller failure."""
+    lapse the storefront's own deadline preceded in real time: the lapse echoes
+    that deadline, as evidence of the same end, never a second seller failure."""
     missed = ClassifiedEnd("delivery-deadline", "delivery_deadline", LAPSED_AT + 5, "non_delivery", False,
                            ["delivery-deadline"])
     result = classify_site_end(site_report(), **lapse_args(ends=[missed]))
-    assert result == SiteClassification(None, [LAPSE_REF])
+    assert result.kind == "non_delivery" and result.controlling_source_ref == "delivery-deadline"
 
 
 def test_a_lapse_after_an_earlier_lawful_end_echoes_it_and_a_later_one_does_not_count():

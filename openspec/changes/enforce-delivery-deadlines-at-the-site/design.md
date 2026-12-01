@@ -322,6 +322,26 @@ The cause and the phase are open strings, so the record's version does not chang
   exists, and unclassified while a deal that is not once-only waits for its payment read.
   A report carrying the activation phase under cause `release_failed` echoes the end
   already classified.
+- **An echo is evidence, never the deal's end** (implementation review 26, F1). A site
+  clock behind the storefront's by more than the gap between approval and commit names an
+  earlier instant for a lapse the storefront's missed deadline preceded in real time, and
+  on a payments deal whose start has passed the storefront then records its failure
+  first. The report still echoes that failure: the journal admits the storefront's own
+  missed deadline as a controlling end later than the report it controls, and the deal's
+  end is the earliest request that echoes no other, so the echo neither moves the end nor
+  files again. No echo precedes its controlling end otherwise; where one shares its
+  instant and its source identity sorts first, as a release failure's beside its lapse
+  can, the rule moves only the attribution to the controlling end, never the end's
+  instant. Rejected: leaving the report pending under skew, which, the
+  journal selecting the earliest request, would make an unclassified report the deal's
+  end at the site's instant.
+- **A report of a reservation outside any deal is acknowledged** (validation 27, V1).
+  Every release records a lease-end report, an administrator's reservation's included,
+  and the site's consumer parks a storefront answering 404 as one that takes no reports.
+  Both storefronts acknowledge such a report and record nothing, as the VM storefront's
+  capacity-released callback already does, so one administrative release does not stop
+  every later report, this lapse's included, until an administrator resumes the
+  destination.
 - **Every claimed lapse carries its own report first.** A release failure that takes a
   lease out of `leased` directly — an `UNRELEASABLE` decision, or a `FREE` release the
   guard refused twice — first records the end report its context names, under the

@@ -964,7 +964,7 @@ class ComputeDeliveryPath:
         requests = session.requests(nid)
         if any(request.source_ref == failure.source_ref for request in requests):
             return
-        selected = requests[0] if requests else None
+        selected = session.selected_end(nid)
         controlling = _classification(conn, nid, selected.source_ref) if selected else None
         lawful = (
             selected is not None and controlling is not None

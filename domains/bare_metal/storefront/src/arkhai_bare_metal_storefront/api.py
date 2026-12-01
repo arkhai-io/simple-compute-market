@@ -11,7 +11,11 @@ from urllib.parse import parse_qsl
 
 import injected_time
 from arkhai_bare_metal import CanonicalPrincipal
-from compute_provisioning_contracts.lease_ends import LEASE_ENDED_CALLBACK
+from compute_provisioning_contracts.lease_ends import (
+    LEASE_ENDED_CALLBACK,
+    LeaseEndedEvent,
+    SignedLeaseEndedReport,
+)
 from arkhai_bare_metal.evidence_routes import (
     EVIDENCE_OPERATION,
     EVIDENCE_PATH,
@@ -1047,7 +1051,20 @@ async def lease_ended(capacity_reservation_id: str, request: Request) -> dict[st
         capacity_reservation_id=capacity_reservation_id,
     )
     if row is None:
-        raise HTTPException(status_code=404, detail="reservation is not this storefront's")
+        # A reservation outside any of this storefront's deals, as capacity
+        # reserved administratively is: the reporting site's own peer has its
+        # lease's end acknowledged with nothing recorded, since a 404 would read
+        # to the site as a storefront that takes no reports, and park every
+        # later report to it.
+        try:
+            report = SignedLeaseEndedReport.model_validate_json(await request.body())
+            event = LeaseEndedEvent.model_validate_json(report.payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if event.capacity_reservation_id != capacity_reservation_id:
+            raise HTTPException(status_code=400, detail="report reservation differs from callback path")
+        _site_peer(request, runtime, event.site_id)
+        return {"status": "no_deal"}
     _site_peer(request, runtime, row["site_id"])
     # The site's own signed report is the evidence; the transport's headers are
     # not kept, as a report read back from the site's lease carries none.
