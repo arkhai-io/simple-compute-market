@@ -6,22 +6,20 @@ import hashlib
 import logging
 import re
 import uuid
+from collections import OrderedDict
 from collections.abc import Mapping
 from typing import Any, Literal, Self
 
 import httpx
 import injected_time
 from market_identity import (
-    EMPTY_BODY,
-    RESPONSE_PROTOCOL,
-    AuthenticatedResponse,
     Identity,
-    RequestEnvelope,
-    SignatureProof,
-    canonical_body_hash,
+    MarketRequest,
+    VerificationCode,
     canonical_json,
-    sign_request,
-    verify_response,
+    encode_query,
+    sign_market_request,
+    verify_market_response,
 )
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -236,15 +234,6 @@ def _service_error(response: httpx.Response) -> CreditsServiceError:
     )
 
 
-SIGNATURE_VERSION_HEADER = "X-Market-Signature-Version"
-IDENTITY_SCHEME_HEADER = "X-Market-Identity-Scheme"
-IDENTITY_IDENTIFIER_HEADER = "X-Market-Identity-Identifier"
-ROLE_HEADER = "X-Market-Role"
-REQUEST_ID_HEADER = "X-Market-Request-ID"
-TIMESTAMP_HEADER = "X-Market-Timestamp"
-SIGNATURE_HEADER = "X-Market-Signature"
-
-
 class CreditsServiceAuthenticationError(CreditsServiceError):
     """Something answered, but not verifiably the credits authority.
 
@@ -255,39 +244,18 @@ class CreditsServiceAuthenticationError(CreditsServiceError):
     """
 
 
-def _required_header(headers: Mapping[str, str], name: str) -> str:
-    value = headers.get(name)
-    if value is None:
-        raise KeyError(name)
-    return str(value)
-
-
-def _signed_response_body(response: httpx.Response) -> Any:
-    """The body as the signature covers it.
-
-    A bodyless response hashes as `EMPTY_BODY`, matching how the service
-    signs one. Non-JSON text is passed through so a malformed answer fails
-    verification rather than raising while being parsed.
-    """
-    if not response.content:
-        return EMPTY_BODY
-    try:
-        return response.json()
-    except ValueError:
-        return response.text
-
-
 #: This client's operations as the credits service names them. Must agree
 #: exactly with `CREDITS_ROUTE_CONTRACTS` in
 #: `domains/apicredits/service/src/apicredits_service/middleware/route_contracts.py`: the
 #: service recomputes the operation and resource from the route it matched
 #: and verifies the signature over its own values, so a mismatch here is a
 #: signature that cannot verify rather than a cosmetic drift. Asserted by
-#: `tests/unit/test_credits_route_parity.py`.
+#: `domains/apicredits/service/tests/integration/test_credits_route_parity.py`.
 #:
-#: `credits_issue` signs the `fulfillment_id` carried in the request body
-#: (`body_resource`, optional): unlike the others the resource is not in the
-#: path, and an issuance without one signs the empty resource.
+#: `credits_issue` acts on the `fulfillment_id` its request body carries
+#: (`body_resource`): unlike the others the resource is not in the path. The key
+#: list, the status and the time-set act on no single object, so their requests
+#: state no resource.
 ISSUE_OPERATION = "credits_issue"
 ISSUANCE_GET_OPERATION = "credits_issuance_get"
 KEY_GET_OPERATION = "credits_key_get"
@@ -308,17 +276,18 @@ STOREFRONT_ROLE = "seller"
 #: routes admit.
 ADMIN_ROLE = "admin"
 
-#: The role the authority signs its responses with.
-AUTHORITY_RESPONSE_ROLE = "service"
-
+#: How many signed requests a client remembers for their exact retries, the
+#: oldest forgotten first.
+REMEMBERED_REQUESTS = 1024
 
 class CreditsServiceClient:
     """Configured typed client for one credits authority.
 
     ``signer`` and ``expected_authorities`` select signed authentication:
-    each request carries a marketplace identity v2 envelope signed in the
-    ``caller_role``, and every response -- refusals included -- is verified
-    as coming from a trusted authority principal. Omitting them falls back
+    each request is signed under the marketplace's version 3 request profile in
+    the ``caller_role``, naming the expected authorities as its audience, and
+    every answer -- refusals included -- is verified as coming from one of
+    them. Omitting them falls back
     to the legacy ``X-Admin-Key`` shared secret.
 
     Both are kept because the service accepts exactly one of them at a
@@ -328,6 +297,13 @@ class CreditsServiceClient:
     ``caller_role`` is the role a signed request asserts: the storefront's
     ``seller`` by default, or ``admin`` for an operator reading the service's
     status or setting its time.
+
+    Every method takes an optional ``request_id``. A request signed without one
+    gets a fresh ID. An exact retry passes the ID of the request it repeats and
+    is signed again with that request's origin, so the service resolves it as
+    the route declares; reusing an ID for other content raises ``ValueError``
+    before anything is sent. The client remembers its last
+    :data:`REMEMBERED_REQUESTS` signed requests. An unsigned client ignores the ID.
     """
 
     def __init__(
@@ -354,6 +330,8 @@ class CreditsServiceClient:
         self._expected_authorities = expected_authorities
         self._max_response_skew = max_response_skew
         self._caller_role = caller_role
+        # Each remembered request ID's content digest and origin.
+        self._signed_requests: OrderedDict[str, tuple[str, int]] = OrderedDict()
 
     @property
     def signing_enabled(self) -> bool:
@@ -365,24 +343,39 @@ class CreditsServiceClient:
     def _http(self, timeout: float) -> httpx.AsyncClient:
         return httpx.AsyncClient(timeout=timeout, transport=self._transport)
 
+    def _origin(self, request_id: str, digest: str, now: int) -> int:
+        """The origin a request under ``request_id`` is signed with: the first
+        signing's for an exact retry, else ``now``."""
+        recorded = self._signed_requests.get(request_id)
+        if recorded is not None:
+            if recorded[0] != digest:
+                raise ValueError("request_id was reused with changed request content")
+            self._signed_requests.move_to_end(request_id)
+            return recorded[1]
+        self._signed_requests[request_id] = (digest, now)
+        if len(self._signed_requests) > REMEMBERED_REQUESTS:
+            self._signed_requests.popitem(last=False)
+        return now
+
     async def _call(
         self,
         method: str,
         path: str,
         *,
         operation: str,
-        resource: str,
+        resource: str | None,
         body: Any | None = None,
         params: Mapping[str, Any] | None = None,
         timeout: float,
+        request_id: str | None = None,
     ) -> httpx.Response:
         """Issue one request, signed when this client is configured to.
 
-        On the signed path the RFC 8785 canonical bytes that were hashed are
-        the bytes sent, because the service recomputes the body hash from
-        what it receives. Query parameters are not part of the signed
-        envelope: the service matches the route, and so the operation and
-        resource it verifies, on the path alone.
+        ``resource`` names the object the operation acts on, or ``None`` for one
+        with no target. On the signed path the bytes signed are the bytes sent:
+        the body serialized once, and the query built through the profile's one
+        query encoding, which the signature covers. ``request_id`` names the
+        request an exact retry repeats.
         """
         url = f"{self._service_url}{path}"
         if self._signer is None:
@@ -395,139 +388,62 @@ class CreditsServiceClient:
                     headers=self._headers(),
                 )
 
-        envelope_body = EMPTY_BODY if body is None else body
-        request_id = uuid.uuid4().hex
-        authenticated = sign_request(
-            signer=self._signer,
-            envelope=RequestEnvelope(
-                role=self._caller_role,
-                principal=self._signer.identity,
-                method=method,
-                operation=operation,
-                resource=resource,
-                request_id=request_id,
-                timestamp=injected_time.now(),
-                body_hash=canonical_body_hash(envelope_body),
-            ),
+        content = b"" if body is None else canonical_json(body)
+        suffix = encode_query(
+            (key, str(value)) for key, value in (params or {}).items() if value is not None
         )
-        headers = {
-            "Accept": "application/json",
-            SIGNATURE_VERSION_HEADER: authenticated.protocol,
-            IDENTITY_SCHEME_HEADER: authenticated.principal.scheme.value,
-            IDENTITY_IDENTIFIER_HEADER: authenticated.principal.identifier,
-            ROLE_HEADER: authenticated.role,
-            REQUEST_ID_HEADER: authenticated.request_id,
-            TIMESTAMP_HEADER: str(authenticated.timestamp),
-            SIGNATURE_HEADER: authenticated.proof.value,
-        }
-        content = None if body is None else canonical_json(body)
-        if content is not None:
+        now = injected_time.now()
+        resolved_request_id = request_id or uuid.uuid4().hex
+        digest = hashlib.sha256(
+            canonical_json([method.upper(), operation, resource, suffix]) + b"\n" + content
+        ).hexdigest()
+        request = MarketRequest(
+            method=method,
+            role=self._caller_role,
+            operation=operation,
+            resource=resource,
+            request_id=resolved_request_id,
+            origin=self._origin(resolved_request_id, digest, now),
+        )
+        signed = sign_market_request(
+            signer=self._signer,
+            request=request,
+            body=content,
+            created=now,
+            query=suffix,
+            audience=self._expected_authorities,
+        )
+        headers = {"Accept": "application/json", **signed.headers}
+        if body is not None:
             headers["Content-Type"] = "application/json"
         async with self._http(timeout) as http:
             response = await http.request(
-                method, url, content=content, headers=headers, params=params,
+                method, url + suffix, content=content or None, headers=headers,
             )
-        self._verify_authority_response(
-            response,
-            method=method,
-            operation=operation,
-            resource=resource,
-            request_id=request_id,
-        )
-        return response
-
-    def _verify_authority_response(
-        self,
-        response: httpx.Response,
-        *,
-        method: str,
-        operation: str,
-        resource: str,
-        request_id: str,
-    ) -> None:
-        """Establish that a trusted authority produced this response.
-
-        Verified against the operation, resource and request id that were
-        *signed*, not values recovered from the response, so a substituted
-        answer cannot nominate the question it is answering.
-
-        `expected_role` is `service`: the authority signs its responses in
-        the service role whatever role this client signs its requests in,
-        `seller` or `admin`. The kit's own `verify_authenticated_response` fixes that
-        expectation to `seller` because it verifies storefronts, which is
-        why it is not reused here.
-        """
-        body = _signed_response_body(response)
-        try:
-            scheme = _required_header(response.headers, IDENTITY_SCHEME_HEADER)
-            protocol = _required_header(
-                response.headers, SIGNATURE_VERSION_HEADER
-            )
-            if protocol != RESPONSE_PROTOCOL:
-                raise CreditsServiceAuthenticationError(
-                    "unsupported_response_signature_version",
-                    protocol,
-                    status_code=response.status_code,
-                )
-            principal = Identity(
-                scheme=scheme,
-                identifier=_required_header(
-                    response.headers, IDENTITY_IDENTIFIER_HEADER
-                ),
-            )
-            authenticated = AuthenticatedResponse(
-                protocol=protocol,
-                role=_required_header(response.headers, ROLE_HEADER),
-                principal=principal,
-                method=method,
-                operation=operation,
-                resource=resource,
-                request_id=_required_header(
-                    response.headers, REQUEST_ID_HEADER
-                ),
-                timestamp=int(
-                    _required_header(response.headers, TIMESTAMP_HEADER)
-                ),
-                status=response.status_code,
-                body_hash=canonical_body_hash(body),
-                proof=SignatureProof(
-                    scheme=scheme,
-                    value=_required_header(response.headers, SIGNATURE_HEADER),
-                ),
-            )
-        except CreditsServiceAuthenticationError:
-            raise
-        except (KeyError, TypeError, ValueError) as exc:
-            raise CreditsServiceAuthenticationError(
-                "missing_or_malformed_response_authentication",
-                f"HTTP {response.status_code}",
-                status_code=response.status_code,
-            ) from exc
-
-        result = verify_response(
-            authenticated,
-            body=body,
+        result = verify_market_response(
+            status=response.status_code,
+            headers=response.headers,
+            body=response.content,
+            request=request.binding,
+            expected_principals=self._expected_authorities,
             now=injected_time.now(),
             max_skew=self._max_response_skew,
-            expected_role=AUTHORITY_RESPONSE_ROLE,
-            expected_principals=self._expected_authorities,
-            expected_method=method,
-            expected_operation=operation,
-            expected_resource=resource,
-            expected_request_id=request_id,
         )
-        if not result.verified:
+        if result.code != VerificationCode.VERIFIED:
             raise CreditsServiceAuthenticationError(
-                "response_authentication_failed",
-                result.code.value,
+                "unauthenticated_service",
+                f"HTTP {response.status_code}: credits-service response "
+                f"authentication failed: {result.code.value}",
                 status_code=response.status_code,
             )
+        return response
 
     async def submit_credit_issuance(
         self,
         request: CreditIssuanceRequest,
         *,
         timeout: float = 30.0,
+        request_id: str | None = None,
     ) -> CreditIssuanceResult:
         """Commit or retrieve exactly the immutable issuance request."""
 
@@ -536,12 +452,12 @@ class CreditsServiceClient:
             "POST",
             "/api/v1/issuance",
             operation=ISSUE_OPERATION,
-            # `credits_issue` declares an optional `body_resource` of
-            # `fulfillment_id`; the service signs the empty resource when the
-            # body carries none, so this mirrors that exactly.
-            resource=str(payload.get("fulfillment_id") or ""),
+            # `credits_issue` binds its resource from the body's required
+            # `fulfillment_id`.
+            resource=str(payload["fulfillment_id"]),
             body=payload,
             timeout=timeout,
+            request_id=request_id,
         )
         if response.status_code == 200:
             return CreditIssuanceResult.model_validate(response.json())
@@ -552,6 +468,7 @@ class CreditsServiceClient:
         fulfillment_id: str,
         *,
         timeout: float = 10.0,
+        request_id: str | None = None,
     ) -> CreditIssuanceResult | None:
         """Resolve one committed grant without rotating or returning its secret."""
 
@@ -561,6 +478,7 @@ class CreditsServiceClient:
             operation=ISSUANCE_GET_OPERATION,
             resource=fulfillment_id,
             timeout=timeout,
+            request_id=request_id,
         )
         if response.status_code == 404:
             return None
@@ -573,6 +491,7 @@ class CreditsServiceClient:
         key_id: str,
         *,
         timeout: float = 10.0,
+        request_id: str | None = None,
     ) -> dict[str, Any] | None:
         """The key's ownership claim + status, or None when unknown."""
         resp = await self._call(
@@ -581,6 +500,7 @@ class CreditsServiceClient:
             operation=KEY_GET_OPERATION,
             resource=key_id,
             timeout=timeout,
+            request_id=request_id,
         )
         if resp.status_code == 404:
             return None
@@ -593,6 +513,7 @@ class CreditsServiceClient:
         status: str | None = None,
         owner_id: str | None = None,
         timeout: float = 10.0,
+        request_id: str | None = None,
     ) -> dict[str, Any]:
         """Every key, optionally filtered by status or owner."""
         params = {k: v for k, v in (("status", status), ("owner_id", owner_id)) if v is not None}
@@ -600,9 +521,10 @@ class CreditsServiceClient:
             "GET",
             "/api/v1/keys",
             operation=KEYS_LIST_OPERATION,
-            resource="",
+            resource=None,
             params=params or None,
             timeout=timeout,
+            request_id=request_id,
         )
         resp.raise_for_status()
         return resp.json()
@@ -612,6 +534,7 @@ class CreditsServiceClient:
         key_id: str,
         *,
         timeout: float = 10.0,
+        request_id: str | None = None,
     ) -> dict[str, Any]:
         """The grants credited to one key."""
         resp = await self._call(
@@ -620,6 +543,7 @@ class CreditsServiceClient:
             operation=KEY_GRANTS_LIST_OPERATION,
             resource=key_id,
             timeout=timeout,
+            request_id=request_id,
         )
         resp.raise_for_status()
         return resp.json()
@@ -631,6 +555,7 @@ class CreditsServiceClient:
         after_id: int = 0,
         limit: int = 500,
         timeout: float = 10.0,
+        request_id: str | None = None,
     ) -> dict[str, Any]:
         """One page of a key's consumption events, after ``after_id``."""
         resp = await self._call(
@@ -640,6 +565,7 @@ class CreditsServiceClient:
             resource=key_id,
             params={"after_id": int(after_id), "limit": int(limit)},
             timeout=timeout,
+            request_id=request_id,
         )
         resp.raise_for_status()
         return resp.json()
@@ -649,6 +575,7 @@ class CreditsServiceClient:
         key_id: str,
         *,
         timeout: float = 10.0,
+        request_id: str | None = None,
     ) -> dict[str, Any]:
         resp = await self._call(
             "POST",
@@ -656,6 +583,7 @@ class CreditsServiceClient:
             operation=KEY_REVOKE_OPERATION,
             resource=key_id,
             timeout=timeout,
+            request_id=request_id,
         )
         resp.raise_for_status()
         return resp.json()
@@ -667,6 +595,7 @@ class CreditsServiceClient:
         delta: int,
         reason: str,
         timeout: float = 10.0,
+        request_id: str | None = None,
     ) -> dict[str, Any]:
         resp = await self._call(
             "POST",
@@ -675,24 +604,26 @@ class CreditsServiceClient:
             resource=key_id,
             body={"delta": int(delta), "reason": reason},
             timeout=timeout,
+            request_id=request_id,
         )
         resp.raise_for_status()
         return resp.json()
 
-    async def get_system_status(self, *, timeout: float = 10.0) -> dict[str, Any]:
+    async def get_system_status(self, *, timeout: float = 10.0, request_id: str | None = None) -> dict[str, Any]:
         """The service's status, ``{"time": {...}}``; the ``admin`` role alone reads it."""
         resp = await self._call(
             "GET",
             "/api/v1/system/status",
             operation=SYSTEM_STATUS_OPERATION,
-            resource="",
+            resource=None,
             timeout=timeout,
+            request_id=request_id,
         )
         if resp.is_error:
             raise _service_error(resp)
         return resp.json()
 
-    async def set_time(self, now: int, *, timeout: float = 10.0) -> dict[str, Any]:
+    async def set_time(self, now: int, *, timeout: float = 10.0, request_id: str | None = None) -> dict[str, Any]:
         """Set an injected service's time to ``now``, in Unix seconds, sent as given.
 
         The ``admin`` role alone may; the service refuses anything but an
@@ -706,9 +637,10 @@ class CreditsServiceClient:
             "POST",
             "/api/v1/system/time",
             operation=SYSTEM_TIME_OPERATION,
-            resource="",
+            resource=None,
             body={"now": now},
             timeout=timeout,
+            request_id=request_id,
         )
         if resp.is_error:
             raise _service_error(resp)

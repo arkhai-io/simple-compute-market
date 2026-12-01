@@ -13,6 +13,8 @@ from compute_provisioning_contracts import (
     HostResponse,
     HostUpdate,
     LeaseTermination,
+    RelayCreate,
+    RelayGrantKeyActivate,
     RelayGrantKeyStage,
     RelayResponse,
     resolve_provisioning_route,
@@ -109,7 +111,7 @@ def test_every_bound_mutation_contract_is_reachable(contract):
     )
 
     assert operation == contract.operation
-    assert resource == contract.match(contract.method, path, body)
+    assert resource == contract.resource(contract.matches(contract.method, path), body)
 
 
 def test_family_routes_name_their_roles():
@@ -236,6 +238,32 @@ def test_a_staged_private_key_is_masked_in_the_model():
     assert "c3VwcGxpZWQta2V5" not in repr(body)
     assert "c3VwcGxpZWQta2V5" not in body.model_dump_json()
     assert body.private_key.get_secret_value() == "c3VwcGxpZWQta2V5"
+
+
+_RELAY_CREATE = {
+    "relay_addr": "203.0.113.9",
+    "relay_port": 7000,
+    "vm_port_range_start": 6100,
+    "vm_port_range_count": 10,
+}
+
+
+@pytest.mark.parametrize("relay_id", [None, ""], ids=["absent", "empty"])
+def test_a_relay_create_names_its_relay(relay_id):
+    """The identifier is how a repeated create is recognised, so a create
+    without one is refused rather than given a generated one."""
+    fields = dict(_RELAY_CREATE) if relay_id is None else dict(_RELAY_CREATE, id=relay_id)
+
+    with pytest.raises(ValidationError, match="id"):
+        RelayCreate(**fields)
+    assert RelayCreate(**_RELAY_CREATE, id="site-a").id == "site-a"
+
+
+@pytest.mark.parametrize("body", [{}, {"kid": ""}], ids=["absent", "empty"])
+def test_an_activation_names_the_staged_key(body):
+    with pytest.raises(ValidationError, match="kid"):
+        RelayGrantKeyActivate(**body)
+    assert RelayGrantKeyActivate(kid="k1").kid == "k1"
 
 
 def test_every_fulfillment_route_is_a_family_route():

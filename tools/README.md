@@ -182,6 +182,46 @@ package reading the time of the world depends on it.
   is part of `make test` and the Tests workflow's matrix; `make
   dist-injected-time`, part of `make dist`, builds its wheel into `.dist/`.
 
+### `keyset-aead/`
+
+Authenticated encryption with associated data under a Tink keyset (distribution
+`arkhai-keyset-aead`, import `keyset_aead`): a value encrypted under the keyset's
+primary key and bound to the associated data its caller gives, the key id each
+ciphertext names read without decrypting, the keysets it admits — AES-256-GCM
+AEAD keys with Tink's own output prefix and an enabled primary — and
+a re-encryption under the primary key checked before it is returned. It depends on
+Tink alone. Its [README](keyset-aead/README.md) is its interface, and its
+specification is [`keyset-aead`](../openspec/specs/keyset-aead/spec.md); keysets
+are generated and edited with Tinkey, Tink's own tool.
+
+- `make test` (in its directory) type-checks the package and runs its unit tests,
+  the structure test holding its boundary among them.
+- `make build` builds its wheel into its own `dist/`, or into `DIST_DIR`.
+- From the repository root, `make test-keyset-aead` runs its `make test` and is
+  part of `make test` and the Tests workflow's matrix; `make dist-keyset-aead`,
+  part of `make dist`, builds its wheel into `.dist/`.
+
+### `request-replay/`
+
+Replay refusal, exact-retry resolution and in-flight leasing over an opaque request
+key (distribution `arkhai-request-replay`, import `request_replay`): a request
+reserved before it runs, a second copy or a changed reuse refused, an exact retry
+run again or answered its recorded response as its route declares, a lease held
+while an attempt runs, every row bounded by an expiry and deleted by a sweep, a
+`sqlite3` store and a SQLAlchemy store, the table's statements for each service's
+own migrations to run, ASGI helpers, and a harness proving a route may run an exact
+retry again. It depends on the standard library alone; its SQLAlchemy store needs
+the `sqlalchemy` extra. Its [README](request-replay/README.md) is its interface;
+`kit/authenticated-requests` is the market layer over it.
+
+- `make test` (in its directory) type-checks the package and runs its unit tests,
+  the structure test holding its boundary among them, and its library-integration
+  tests, which run every rule on both stores over real SQLite files.
+- `make build` builds its wheel into its own `dist/`, or into `DIST_DIR`.
+- From the repository root, `make test-request-replay` runs its `make test` and is
+  part of `make test` and the Tests workflow's matrix; `make dist-request-replay`,
+  part of `make dist`, builds its wheel into `.dist/`.
+
 ### `eventing/`
 
 One eventing system per service (distribution `arkhai-eventing`, import

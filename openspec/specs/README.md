@@ -26,7 +26,9 @@ An architecture companion does not replace a normative requirement. When explana
 | Eventing | [Spec](eventing/spec.md) | [Architecture](eventing/architecture.md) |
 | Fulfillment | [Spec](fulfillment/spec.md) | [Architecture](fulfillment/architecture.md) |
 | Injected time | [Spec](injected-time/spec.md) | [Architecture](injected-time/architecture.md) |
+| Introduction custody | [Spec](introduction-custody/spec.md) | [Architecture](introduction-custody/architecture.md) |
 | Introduction delivery | [Spec](introduction-delivery/spec.md) | [Architecture](introduction-delivery/architecture.md) |
+| Keyed encryption (`keyset-aead`) | [Spec](keyset-aead/spec.md) | [Architecture](keyset-aead/architecture.md) |
 | Market change workflow | [Spec](market-change-workflow/spec.md) | [README](market-change-workflow/README.md), [index](market-change-workflow/index.md) |
 | Market composition | [Spec](market-composition/spec.md) | [Architecture](market-composition/architecture.md) |
 | Marketplace identity | [Spec](marketplace-identity/spec.md) | [Architecture](marketplace-identity/architecture.md) |

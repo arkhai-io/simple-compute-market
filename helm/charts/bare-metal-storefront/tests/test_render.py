@@ -199,8 +199,9 @@ def test_production_values_render_mount_and_derive_together() -> None:
     # numbers as numbers, and an EVM address and a rate as strings.
     assert sorted(config) == [
         "Chains", "Identity", "Settlement", "Wallet", "base_url", "capacity", "db_path",
-        "port", "pricing", "registry",
+        "introduction_custody", "port", "pricing", "registry",
     ]
+    assert config["introduction_custody"] == {"rekey_interval_seconds": 3600}
     assert config["Settlement"] == {"schema_version": 1, "priority": ["alkahest.v1"], "alkahest": {"enabled": True}}
     assert config["capacity"]["sites"] == {"site-a": "https://site-a.example.com"}
     assert config["Wallet"] == {"address": "0x00000000000000000000000000000000000000aa"}

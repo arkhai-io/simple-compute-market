@@ -308,16 +308,17 @@ class StorefrontIdentityAuthority:
         operator: Identity,
         now: int,
     ) -> IdentitySubjectStatus:
-        """Verify and atomically apply one two-proof rotation intent."""
+        """Verify and atomically apply one two-proof rotation intent.
 
-        verification = verify_rotation(request, now=now)
-        if not verification.verified:
-            raise IdentityAuthorityError("rotation requires two valid unexpired proofs")
+        An intent already applied under its nonce is answered with the
+        subject's status before the checks that govern applying one -- its
+        proofs' expiry and the overlap bound -- so its exact retry, however late
+        and after whatever later rotation, learns that it applied. Only the very
+        intent the authority verified when it applied matches the stored hash.
+        """
+
         intent = request.intent
-        if intent.overlap_seconds > self._max_overlap_seconds:
-            raise IdentityAuthorityError("requested identity overlap exceeds authority bound")
         intent_hash = hashlib.sha256(canonical_rotation_bytes(intent)).hexdigest()
-        overlap_until = now + intent.overlap_seconds
         current = (intent.current.scheme.value, intent.current.identifier)
         replacement = (intent.replacement.scheme.value, intent.replacement.identifier)
 
@@ -338,6 +339,13 @@ class StorefrontIdentityAuthority:
                     )
                 conn.commit()
                 return self.status(authority=intent.authority, subject=intent.subject)
+
+            verification = verify_rotation(request, now=now)
+            if not verification.verified:
+                raise IdentityAuthorityError("rotation requires two valid unexpired proofs")
+            if intent.overlap_seconds > self._max_overlap_seconds:
+                raise IdentityAuthorityError("requested identity overlap exceeds authority bound")
+            overlap_until = now + intent.overlap_seconds
 
             subject = conn.execute(
                 "SELECT 1 FROM identity_subjects WHERE authority=? AND subject=?",
@@ -517,6 +525,27 @@ class StorefrontIdentityAuthority:
                 raise IdentityAuthorityError(
                     "retirement principal does not match the rotation current identity"
                 )
+            current_status = conn.execute(
+                """
+                SELECT status FROM identity_bindings
+                WHERE authority=? AND subject=?
+                  AND principal_scheme=? AND principal_identifier=?
+                """,
+                (
+                    authority,
+                    subject,
+                    principal.scheme.value,
+                    principal.identifier,
+                ),
+            ).fetchone()
+            if current_status is None:
+                raise IdentityAuthorityError("retirement target is not bound")
+            # A retired identity is answered as it stands, before the primary
+            # check that governs retiring one, so a retirement's exact retry
+            # after the replacement rotated again learns that it applied.
+            if current_status == ("retired",):
+                conn.commit()
+                return self.status(authority=authority, subject=subject)
             replacement_status = conn.execute(
                 """
                 SELECT status FROM identity_bindings
@@ -534,24 +563,6 @@ class StorefrontIdentityAuthority:
                 raise IdentityAuthorityError(
                     "rotation replacement is no longer the subject primary"
                 )
-            current_status = conn.execute(
-                """
-                SELECT status FROM identity_bindings
-                WHERE authority=? AND subject=?
-                  AND principal_scheme=? AND principal_identifier=?
-                """,
-                (
-                    authority,
-                    subject,
-                    principal.scheme.value,
-                    principal.identifier,
-                ),
-            ).fetchone()
-            if current_status is None:
-                raise IdentityAuthorityError("retirement target is not bound")
-            if current_status == ("retired",):
-                conn.commit()
-                return self.status(authority=authority, subject=subject)
             if current_status[0] not in {"overlap", "disabled"}:
                 raise IdentityAuthorityError(
                     "only the prior rotation identity can be retired"

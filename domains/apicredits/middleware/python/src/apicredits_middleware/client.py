@@ -9,6 +9,7 @@ a ``MockTransport`` instead of a live service.
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 from typing import Any
 
@@ -39,15 +40,16 @@ UNAUTHENTICATED_SERVICE = "unauthenticated_service"
 #: the service recomputes the operation and resource from the matched route
 #: and verifies the signature over *its* values, so a disagreement here is
 #: not a loose end -- it is a signature that cannot verify. The batch route
-#: signs the empty resource because it names no single key; its contract
-#: declares no `path_resource`.
+#: names no single key, so its operation has no target and its request states
+#: no resource; its contract declares no `path_resource`.
 #:
-#: `test_route_contract_parity.py` asserts this table against the service's,
+#: `domains/apicredits/service/tests/integration/test_credits_route_parity.py`
+#: asserts this table against the service's,
 #: so a route change on either side fails a test rather than a deployment.
 VERIFY_OPERATION = "credits_key_verify"
 CONSUME_OPERATION = "credits_key_consume"
 CONSUME_BATCH_OPERATION = "credits_key_consume_batch"
-BATCH_RESOURCE = ""
+BATCH_RESOURCE = None
 
 #: Re-exported beside the operation table it pairs with: the role is what
 #: decides whether a verified signature is also permitted on the route.
@@ -79,12 +81,17 @@ class TokensClient:
     convenient but unpooled.
 
     ``signing`` selects how the service is authenticated to. With it, each
-    request carries a marketplace identity v2 envelope signed in the
-    ``service`` role and every response — refusals included — is verified
-    as the authority's. Without it, the legacy ``X-Admin-Key`` shared
+    request is signed under the marketplace's version 3 request profile in the
+    ``service`` role and every answer — refusals included — is verified as the
+    authority's. Without it, the legacy ``X-Admin-Key`` shared
     secret is sent, which is all the TypeScript and Rust siblings can
     currently do. Both are supported because the service accepts exactly
     one of them at a time, chosen by its own configuration.
+
+    Each call takes an optional ``request_id``: an exact retry passes the ID
+    of the signed request it repeats, with the same arguments -- for a
+    consumption, the same idempotency key -- and is signed with that
+    request's origin. Without signing the ID is ignored.
     """
 
     def __init__(
@@ -108,7 +115,8 @@ class TokensClient:
         body: dict[str, Any],
         *,
         operation: str | None = None,
-        resource: str = "",
+        resource: str | None = None,
+        request_id: str | None = None,
     ) -> httpx.Response:
         """POST ``body`` to ``path``, signed when this client is configured to.
 
@@ -122,13 +130,14 @@ class TokensClient:
             raise ValueError("a signed request requires its operation name")
         call = self._signing.sign(
             method="POST", operation=operation, resource=resource, body=body,
+            request_id=request_id,
         )
         response = await self._send(url, content=call.content, headers=call.headers)
         self._signing.verify(
             call,
             headers=response.headers,
             status=response.status_code,
-            body=_response_body(response),
+            body=response.content,
         )
         return response
 
@@ -138,13 +147,16 @@ class TokensClient:
         async with httpx.AsyncClient(timeout=self._timeout) as http:
             return await http.post(url, **kwargs)
 
-    async def verify(self, *, key_id: str, secret: str) -> VerifyResult:
+    async def verify(
+        self, *, key_id: str, secret: str, request_id: str | None = None,
+    ) -> VerifyResult:
         try:
             resp = await self._post(
                 f"/api/v1/keys/{key_id}/verify",
                 {"secret": secret},
                 operation=VERIFY_OPERATION,
                 resource=key_id,
+                request_id=request_id,
             )
         except ResponseAuthenticationError:
             # Same disposition as a transport failure below: the gate denies
@@ -162,17 +174,30 @@ class TokensClient:
         )
 
     async def consume(
-        self, *, key_id: str, amount: int, idempotency_key: str | None = None,
+        self,
+        *,
+        key_id: str,
+        amount: int,
+        idempotency_key: str | None = None,
+        request_id: str | None = None,
     ) -> ConsumeResult:
-        body: dict[str, Any] = {"amount": int(amount)}
-        if idempotency_key is not None:
-            body["idempotency_key"] = idempotency_key
+        """Spend ``amount`` of a key's credits.
+
+        The service requires an idempotency key, by which it recognises a
+        repeat of this consumption and charges it once; one is minted where
+        the caller gives none.
+        """
+        body: dict[str, Any] = {
+            "amount": int(amount),
+            "idempotency_key": idempotency_key or _new_idempotency_key(),
+        }
         try:
             resp = await self._post(
                 f"/api/v1/keys/{key_id}/consume",
                 body,
                 operation=CONSUME_OPERATION,
                 resource=key_id,
+                request_id=request_id,
             )
         except ResponseAuthenticationError:
             # Fails closed, and says which kind of closed: an unverifiable
@@ -197,14 +222,19 @@ class TokensClient:
         )
 
     async def consume_batch(
-        self, items: list[dict[str, Any]],
+        self, items: list[dict[str, Any]], *, request_id: str | None = None,
     ) -> list[ConsumeResult]:
+        items = [
+            item if item.get("idempotency_key") else {**item, "idempotency_key": _new_idempotency_key()}
+            for item in items
+        ]
         try:
             resp = await self._post(
                 "/api/v1/keys/consume-batch",
                 {"items": items},
                 operation=CONSUME_BATCH_OPERATION,
                 resource=BATCH_RESOURCE,
+                request_id=request_id,
             )
         except ResponseAuthenticationError:
             return [
@@ -239,17 +269,5 @@ class TokensClient:
         return out
 
 
-def _response_body(response: httpx.Response) -> Any:
-    """The body exactly as the signature covers it.
-
-    An empty body is ``None`` here and becomes ``EMPTY_BODY`` in the
-    envelope, matching how the service hashes a bodyless response. A
-    non-JSON body is passed through as text so a malformed answer fails
-    verification rather than raising while being read.
-    """
-    if not response.content:
-        return None
-    try:
-        return response.json()
-    except ValueError:
-        return response.text
+def _new_idempotency_key() -> str:
+    return uuid.uuid4().hex

@@ -13,6 +13,7 @@ FastAPI app with dependency overrides.
 from __future__ import annotations
 
 import json
+from typing import Any
 import sqlite3
 from collections.abc import AsyncIterator
 from datetime import datetime, timezone
@@ -33,13 +34,13 @@ from market_settlement_runtime import MechanismReadiness
 from storefront_client.client import StorefrontClient, StorefrontClientError
 
 import market_storefront.container as _container
+from market_storefront.admission import install_admission
 from market_storefront.controllers.listings_controller import router as listings_router
 from market_storefront.domain_runtime import (
     build_vm_storefront_domain,
     build_vm_storefront_registry,
 )
-from market_storefront.middleware import admin_identity as _admin_identity
-from market_storefront.middleware.seller_auth import listing_lifecycle_middleware
+import market_storefront.admission as _admission
 import market_storefront.negotiation_runtime as _negotiation_runtime
 from market_storefront.publication_binding import prepare_vm_listing_binding
 from market_storefront.services.listing_service import ListingService
@@ -78,14 +79,16 @@ def _configure_administrator_auth(
     app: FastAPI,
     db: SQLiteClient,
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
+) -> Any:
+    """``app`` behind the storefront's admission core, its one administrator
+    configured."""
     monkeypatch.setattr(
-        _admin_identity,
-        "get_administrator_configs",
+        _admission,
+        "administrator_configs",
         lambda: {"operator": _TEST_ADMINISTRATORS},
     )
-    _admin_identity.initialize_administrator_identities(db.db_path)
-    app.middleware("http")(_admin_identity.administrator_identity_middleware)
+    _admission.initialize_administrator_identities(db.db_path)
+    return install_admission(app)
 
 
 # ---------------------------------------------------------------------------
@@ -180,7 +183,7 @@ async def client(
 
     app = FastAPI()
     app.include_router(listings_router)
-    _configure_administrator_auth(app, db, monkeypatch)
+    app = _configure_administrator_auth(app, db, monkeypatch)
 
     transport = httpx.ASGITransport(app=app)
     with recorded_registries():
@@ -209,7 +212,7 @@ async def unsigned_client(
 
     app = FastAPI()
     app.include_router(listings_router)
-    _configure_administrator_auth(app, db, monkeypatch)
+    app = _configure_administrator_auth(app, db, monkeypatch)
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
@@ -317,7 +320,9 @@ class TestPauseListing:
             "/api/v1/listings/any-listing/pause",
             json={},
         )
-        assert response.status_code == 401
+        # An unsigned request states no request identity, so the core refuses
+        # it as an unsupported protocol, unsigned.
+        assert response.status_code == 400
 
     async def test_pause_sets_flag(self, client):
         c, db = client
@@ -325,6 +330,22 @@ class TestPauseListing:
         result = await c.pause_listing("pausable")
         assert result.paused is True
         assert await db.is_listing_paused(listing_id="pausable") is True
+
+    async def test_a_delayed_exact_retry_of_a_pause_after_a_resume_changes_nothing(self, client):
+        """marketplace-identity "A delayed retry of an absolute setter follows a
+        later write"; storefront-publication "Exact retry of an administrator
+        setter": the pause is recorded, so its exact retry after a later resume
+        is answered with the pause's recorded outcome and the listing stays
+        resumed."""
+        c, db = client
+        await _seed_listing(db, "retried")
+        paused = await c.pause_listing("retried", request_id="pause-once")
+        await c.resume_listing("retried")
+
+        retried = await c.pause_listing("retried", request_id="pause-once")
+
+        assert retried == paused and retried.paused is True
+        assert await db.is_listing_paused(listing_id="retried") is False
 
     async def test_pause_unknown_listing_raises(self, client):
         c, _ = client
@@ -344,7 +365,9 @@ class TestResumeListing:
             "/api/v1/listings/any-listing/resume",
             json={},
         )
-        assert response.status_code == 401
+        # An unsigned request states no request identity, so the core refuses
+        # it as an unsupported protocol, unsigned.
+        assert response.status_code == 400
 
     async def test_resume_clears_flag(self, client):
         c, db = client
@@ -491,7 +514,7 @@ async def admin_client(
     app = FastAPI()
     app.include_router(listings_router)
     app.include_router(admin_router)
-    _configure_administrator_auth(app, db, monkeypatch)
+    app = _configure_administrator_auth(app, db, monkeypatch)
     transport = httpx.ASGITransport(app=app)
     async with StorefrontClient(
         "http://test",
@@ -541,7 +564,7 @@ async def unsigned_admin_client(
     app = FastAPI()
     app.include_router(listings_router)
     app.include_router(admin_router)
-    _configure_administrator_auth(app, db, monkeypatch)
+    app = _configure_administrator_auth(app, db, monkeypatch)
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
@@ -734,7 +757,9 @@ class TestEvaluateNegotiate:
                 "buyer_principal": _TEST_BUYER_SIGNER.identity.model_dump(mode="json"),
             },
         )
-        assert response.status_code == 401
+        # An unsigned request states no request identity, so the core refuses
+        # it as an unsupported protocol, unsigned.
+        assert response.status_code == 400
 
 
 def _bisection_chain():
@@ -762,7 +787,7 @@ async def seller_auth_client(db):
 
     app = FastAPI()
     app.include_router(listings_router)
-    app.middleware("http")(listing_lifecycle_middleware)
+    app = install_admission(app)
 
     transport = httpx.ASGITransport(app=app)
     async with StorefrontClient(
@@ -864,7 +889,7 @@ async def _full_client(db, *, readiness):
 
     app = FastAPI()
     app.include_router(listings_router)
-    app.middleware("http")(listing_lifecycle_middleware)
+    app = install_admission(app)
 
     transport = httpx.ASGITransport(app=app)
     async with StorefrontClient(

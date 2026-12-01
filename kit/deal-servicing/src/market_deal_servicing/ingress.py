@@ -13,9 +13,8 @@ from market_deal_lifecycle_contracts.models import (
     DeliveryView, EndDeliveryAcknowledgement, EndDeliveryMessage, EvidenceItem,
     Instant, Reference, WireModel,
 )
-from market_identity import (
-    AuthenticatedRequest, Identity, TrustedIdentitySet, canonical_json, verify_request,
-)
+from market_identity import Identity, RequestRecord, canonical_json
+from market_identity.records import principal_identity
 from pydantic import JsonValue
 
 from .evidence import EvidenceSession, transaction
@@ -49,14 +48,12 @@ class DeliveryIngress:
     def __init__(
         self, path: str | Path, *, clock: Callable[[], int], verify_site: SiteReportVerifier,
         classify_site: Callable[[VerifiedSiteEnd, EndSession], Classification | None] = lambda *_: None,
-        max_request_skew: int = 300,
         receipt_claim: Callable[[str, int], dict[str, JsonValue] | None] = lambda *_: None,
     ):
         self.path = Path(path)
         self.clock = clock
         self.verify_site = verify_site
         self.classify_site = classify_site
-        self.max_request_skew = max_request_skew
         self.receipt_claim = receipt_claim
 
     def site_report(self, negotiation_id: str, *, body: bytes, headers: dict[str, str]) -> DeliveryView:
@@ -103,22 +100,21 @@ class DeliveryIngress:
                 )
             return end.view(negotiation_id)
 
-    def end_delivery(
-        self, envelope: AuthenticatedRequest, *, body: bytes, headers: dict[str, str],
-    ) -> EndDeliveryAcknowledgement:
+    def end_delivery(self, surrender: RequestRecord, *, body: bytes) -> EndDeliveryAcknowledgement:
+        """Record the buyer's surrender at its receipt.
+
+        ``surrender`` is the record of the buyer's signed request, which the
+        storefront's admission core verified and admitted, and ``body`` its exact
+        bytes; both are kept as the surrender's evidence, in the transaction that
+        records it.
+        """
         value = json.loads(body)
         message = EndDeliveryMessage.model_validate(value)
         now = self.clock()
         with transaction(self.path) as conn, atomic(conn):
             deal = SellerSession(conn).read(message.negotiation_id)
-            verified = verify_request(
-                envelope, body=value, now=now, max_skew=self.max_request_skew,
-                expected_role="buyer", expected_method="POST", expected_operation="lifecycle_peer",
-                expected_resource=message.negotiation_id,
-                expected_principals=TrustedIdentitySet(identities=(deal.buyer,)),
-            )
-            if not verified.verified:
-                raise ValueError(f"buyer surrender authentication failed: {verified.code.value}")
+            if principal_identity(surrender.principal) != deal.buyer:
+                raise ValueError("buyer surrender is not signed by the deal's buyer")
             end = EndSession(conn)
             digest = hashlib.sha256(canonical_json(message)).hexdigest()
             row = conn.execute(
@@ -134,12 +130,16 @@ class DeliveryIngress:
                     "INSERT INTO servicing_end_receipts VALUES (?,?,?,?)",
                     (message.negotiation_id, message.operation_key, digest, receipt_at),
                 )
-            evidence_ref = "buyer-end-envelope:" + envelope.request_id
-            EvidenceSession(conn).put(message.negotiation_id, EvidenceItem(
-                evidence_id=evidence_ref, kind="end_delivery", classification="buyer_observation",
-                recorded_at=now, body=base64.b64encode(body), headers=headers,
-                context={"authenticated_request": envelope.model_dump(mode="json")},
-            ))
+            evidence_ref = "buyer-end-envelope:" + surrender.request_id
+            evidence = EvidenceSession(conn)
+            # An exact retry is the same request re-signed under its request ID;
+            # the copy first received is the surrender's evidence.
+            if not any(item.evidence_id == evidence_ref for item in evidence.read(message.negotiation_id).items):
+                evidence.put(message.negotiation_id, EvidenceItem(
+                    evidence_id=evidence_ref, kind="end_delivery", classification="buyer_observation",
+                    recorded_at=now, body=base64.b64encode(body),
+                    context={"request": surrender.model_dump(mode="json")},
+                ))
             source_ref = "buyer-surrender:" + message.operation_key
             prior = next((item for item in end.requests(message.negotiation_id)
                           if item.source_ref == source_ref), None)

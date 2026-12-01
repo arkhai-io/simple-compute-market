@@ -1,0 +1,322 @@
+"""The promoted accepted-state interpretation against introductions held in custody.
+
+Library integration over a real SQLite database built as a storefront chain
+builds it, with custody's keyset and the seller-dispatch claims beside it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import pytest
+from market_contact_exchange import ContactSettlementConfig
+from market_contact_exchange_storefront import (
+    ContactExchangeComposition,
+    CustodyIntroductionStore,
+    IntroductionAgreement,
+    IntroductionPayloadsDeletedError,
+    IntroductionRecord,
+    IntroductionRouteError,
+    SQLiteSellerDispatchClaims,
+    claim_seller_dispatch,
+)
+
+from .accepted_deal import (
+    BUYER,
+    NEGOTIATION,
+    Runtime,
+    accepted_plan,
+    authorize,
+    contact_config,
+    start_request,
+)
+
+
+class Held:
+    """Custody and the claims beside it, as one storefront holds them."""
+
+    def __init__(self, custody: CustodyIntroductionStore, claims: SQLiteSellerDispatchClaims):
+        self.custody = custody
+        self.claims = claims
+
+    async def load(self, ref: str) -> IntroductionRecord | None:
+        return await self.custody.read(ref, agreement_ref=NEGOTIATION)
+
+
+@pytest.fixture
+def store(custody_store: CustodyIntroductionStore, claims: SQLiteSellerDispatchClaims) -> Held:
+    return Held(custody_store, claims)
+
+
+def _composition(
+    store: Held,
+    *,
+    origin: str | None = "dc-west",
+    config: ContactSettlementConfig | None = None,
+    terminal_state: str = "success",
+    known_origins: tuple[str, ...] = ("dc-west", "dc-east"),
+    delivered: list[tuple[Mapping[str, Any], IntroductionAgreement]] | None = None,
+) -> tuple[ContactExchangeComposition, Runtime, str]:
+    plan, ref = accepted_plan()
+    runtime = Runtime()
+    section = config or contact_config()
+
+    async def load_thread(*, negotiation_id: str) -> Mapping[str, Any] | None:
+        if negotiation_id != NEGOTIATION:
+            return None
+        return {"terminal_state": terminal_state, "settlement_plan": plan}
+
+    async def load_obligation(obligation_ref: str) -> Mapping[str, Any] | None:
+        # The obligation exists once a start's completion registered its plan.
+        if obligation_ref != ref or "register" not in runtime.calls:
+            return None
+        return {
+            "obligation_ref": ref,
+            "agreement_ref": NEGOTIATION,
+            "obligation_index": 0,
+            "obligation_hash": "0" * 64,
+            "obligation": plan["obligations"][0],
+        }
+
+    async def load_origin(negotiation_id: str) -> str | None:
+        return origin
+
+    composition = ContactExchangeComposition(
+        config=lambda: section,
+        custody=store.custody,
+        claims=store.claims,
+        load_thread=load_thread,
+        load_obligation=load_obligation,
+        load_origin=load_origin,
+        settlement_runtime=runtime,
+        known_origins=known_origins,
+        deliver=(
+            (lambda projection, agreement: delivered.append((projection, agreement)))
+            if delivered is not None
+            else None
+        ),
+    )
+    return composition, runtime, ref
+
+
+@pytest.mark.parametrize(
+    ("origin", "expected"),
+    [("dc-west", "ops@west.example"), ("dc-east", "sales@east.example")],
+)
+async def test_a_reveal_carries_the_contact_of_its_own_origin(
+    store, origin: str, expected: str
+) -> None:
+    composition, runtime, ref = _composition(store, origin=origin)
+    projection = await composition.reveal_service(authorize).start(BUYER, start_request(ref))
+    stored = await store.load(ref)
+    assert stored is not None
+    assert stored.seller_contact == {"email": expected}
+    assert projection["counterparty_contact"] == {"email": expected}
+    assert runtime.calls == ["register", "materialize", "bind", "check", "collect"]
+
+
+async def test_an_origin_without_a_contact_refuses_before_persisting(store) -> None:
+    delivered: list[Any] = []
+    composition, runtime, ref = _composition(store, origin="dc-north", delivered=delivered)
+    service = composition.reveal_service(authorize)
+    with pytest.raises(IntroductionRouteError) as caught:
+        await service.start(BUYER, start_request(ref))
+    assert caught.value.status_code == 503
+    assert await store.load(ref) is None
+    assert runtime.calls == []
+    assert delivered == []
+
+
+async def test_a_mismatched_obligation_ref_is_refused_without_a_payload(store) -> None:
+    composition, _, ref = _composition(store)
+    service = composition.reveal_service(authorize)
+    with pytest.raises(IntroductionRouteError) as caught:
+        await service.start(BUYER, start_request("0" * 64))
+    assert caught.value.status_code == 404
+    assert "does not match" in str(caught.value.detail)
+    assert await store.load(ref) is None
+
+
+async def test_an_unaccepted_deal_is_not_found(store) -> None:
+    composition, _, ref = _composition(store, terminal_state="failure")
+    with pytest.raises(IntroductionRouteError) as caught:
+        await composition.reveal_service(authorize).start(BUYER, start_request(ref))
+    assert caught.value.status_code == 404
+
+
+async def test_the_seller_dispatch_sees_the_agreement_origin(store) -> None:
+    delivered: list[tuple[Mapping[str, Any], IntroductionAgreement]] = []
+    composition, _, ref = _composition(store, origin="dc-east", delivered=delivered)
+    await composition.reveal_service(authorize).start(BUYER, start_request(ref))
+    ((projection, agreement),) = delivered
+    assert agreement.origin == "dc-east"
+    assert projection["counterparty_contact"] == {"email": "buyer@example.com"}
+
+
+async def test_redelivery_reads_the_durable_reveal_and_stops_after_deletion(store) -> None:
+    composition, _, ref = _composition(store)
+    await composition.reveal_service(authorize).start(BUYER, start_request(ref))
+    record, agreement = await composition.load_revealed(ref)
+    assert record.buyer_contact == {"email": "buyer@example.com"}
+    assert agreement.origin == "dc-west"
+
+    await composition.delete_introduction(ref)
+    with pytest.raises(IntroductionPayloadsDeletedError):
+        await composition.load_revealed(ref)
+
+
+def _single(contact: str = "one@x.example") -> ContactSettlementConfig:
+    return ContactSettlementConfig.model_validate(
+        {
+            "enabled": True,
+            "contact_payload": {"email": contact},
+            "profiles": {"default": {"channel": "email", "terms": "Quoted per engagement."}},
+        }
+    )
+
+
+@pytest.mark.parametrize("origin", [None, "elsewhere", "old-site"])
+async def test_the_single_form_refuses_any_origin_but_its_own(store, origin) -> None:
+    """A deal with no recorded origin, or one accepted at a site this storefront
+    no longer serves, is refused before anything is stored or driven."""
+    delivered: list[Any] = []
+    composition, runtime, ref = _composition(
+        store,
+        origin=origin,
+        config=_single(),
+        known_origins=("new-site",),
+        delivered=delivered,
+    )
+    with pytest.raises(IntroductionRouteError) as caught:
+        await composition.reveal_service(authorize).start(BUYER, start_request(ref))
+    assert caught.value.status_code == 503
+    assert caught.value.detail["code"] == "seller_contact_unavailable"
+    assert await store.load(ref) is None
+    assert runtime.calls == []
+    assert delivered == []
+
+
+async def test_the_single_form_reveals_for_its_own_origin(store) -> None:
+    composition, _, ref = _composition(
+        store, origin="new-site", config=_single(), known_origins=("new-site",)
+    )
+    projection = await composition.reveal_service(authorize).start(BUYER, start_request(ref))
+    assert projection["counterparty_contact"] == {"email": "one@x.example"}
+
+
+def test_construction_refuses_contacts_that_do_not_fit_the_origins(store) -> None:
+    with pytest.raises(ValueError, match="dc-east"):
+        _composition(store, known_origins=("dc-west",))
+    single = ContactSettlementConfig.model_validate(
+        {"enabled": True, "contact_payload": {"email": "one@x.example"}}
+    )
+    with pytest.raises(ValueError, match="one origin"):
+        _composition(store, config=single)
+
+
+def test_disabled_contact_exchange_offers_nothing(store) -> None:
+    composition = ContactExchangeComposition(
+        config=lambda: None,
+        custody=store.custody,
+        claims=store.claims,
+        load_thread=None,  # type: ignore[arg-type]
+        load_obligation=None,  # type: ignore[arg-type]
+        load_origin=None,  # type: ignore[arg-type]
+        settlement_runtime=Runtime(),
+        known_origins=(),
+    )
+    assert composition.reveal_service(authorize) is None
+    assert composition.retention_sweep() is None
+    assert composition.disclosures() == {}
+
+
+def test_disclosures_state_the_retention_window(store) -> None:
+    composition, _, _ = _composition(store, config=contact_config(retention_seconds=3600))
+    assert composition.disclosures()["introduction_retention"]["window_seconds"] == 3600
+
+
+def test_of_two_independent_sessions_exactly_one_claims_the_seller_dispatch(
+    database: Path,
+) -> None:
+    """One session's uncommitted claim blocks the other's; once it commits,
+    the other finds the introduction claimed. A rolled-back claim leaves it
+    claimable."""
+    ref = "ab" * 32
+    first = sqlite3.connect(database, timeout=0)
+    second = sqlite3.connect(database, timeout=0)
+    try:
+        first.execute("BEGIN IMMEDIATE")
+        assert claim_seller_dispatch(first, ref) is True
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            claim_seller_dispatch(second, ref)
+        second.rollback()
+        first.commit()
+        assert claim_seller_dispatch(second, ref) is False
+        second.commit()
+
+        other = "cd" * 32
+        first.execute("BEGIN IMMEDIATE")
+        assert claim_seller_dispatch(first, other) is True
+        first.rollback()
+        assert claim_seller_dispatch(second, other) is True
+        second.commit()
+        assert claim_seller_dispatch(first, other) is False
+    finally:
+        first.close()
+        second.close()
+
+
+async def test_concurrent_store_claims_have_one_winner(store) -> None:
+    ref = "ab" * 32
+    results = await asyncio.gather(*(store.claims.claim(ref) for _ in range(4)))
+    assert sorted(results) == [False, False, False, True]
+    assert await store.claims.claim(ref) is False
+
+
+async def test_a_claimed_introduction_is_still_redacted_through_custody(
+    store, database: Path
+) -> None:
+    composition, _, ref = _composition(store)
+    await composition.reveal_service(authorize).start(BUYER, start_request(ref))
+    conn = sqlite3.connect(database)
+    try:
+        assert conn.execute(
+            "SELECT obligation_ref FROM contact_introduction_seller_dispatches"
+        ).fetchall() == [(ref,)]
+    finally:
+        conn.close()
+    await composition.delete_introduction(ref)
+    record = await store.load(ref)
+    assert record is not None and record.payloads_deleted_at is not None
+
+
+async def test_a_reveal_whose_first_completion_failed_dispatches_once_on_the_next_start(
+    store,
+) -> None:
+    delivered: list[tuple[Mapping[str, Any], IntroductionAgreement]] = []
+    composition, runtime, ref = _composition(store, delivered=delivered)
+    collect = runtime.collect
+    failures: list[bool] = []
+
+    async def collect_failing_once(**kwargs: Any) -> None:
+        if not failures:
+            failures.append(True)
+            raise RuntimeError("settlement store unavailable")
+        await collect(**kwargs)
+
+    runtime.collect = collect_failing_once  # type: ignore[method-assign]
+    service = composition.reveal_service(authorize)
+
+    with pytest.raises(IntroductionRouteError) as caught:
+        await service.start(BUYER, start_request(ref))
+    assert caught.value.status_code == 503
+    assert await store.load(ref) is not None
+    assert delivered == []
+
+    await service.start(BUYER, start_request(ref))
+    await service.start(BUYER, start_request(ref))
+    assert len(delivered) == 1

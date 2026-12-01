@@ -7,6 +7,9 @@ contract authority for every public client operation.
 """
 
 from __future__ import annotations
+
+import uuid
+
 from compute_provisioning_ansible import ssh_connection
 
 from base64 import b64encode
@@ -166,6 +169,7 @@ class TestCapacityClientEndpointCoverage:
             pool_id="default",
         )
         reserved = ledger.reserve(
+            placement_key=f"placement-{uuid.uuid4()}",
             claim={
                 "offering_mode": "vm",
                 "gpu_count": 1,

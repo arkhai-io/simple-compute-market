@@ -147,7 +147,7 @@ An end due after availability MUST NOT stop the continuation, which settles serv
 
 ### Requirement: Every step recovers the same resource
 
-A lost acknowledgement at any step MUST be recovered without a second resource: reserve through the site's placement key, dispatch through the recorded dispatch step and fulfillment identity, activation by repeating it for the same reservation, and billing start under the same key. The progress port MUST record the dispatch before `begin_fulfillment` is called.
+A lost acknowledgement at any step MUST be recovered without a second resource ([`adversarial-design.md`, "A retry is the same request"](../../../docs/guidance/engineering/adversarial-design.md#a-retry-is-the-same-request)): reserve through the site's placement key, dispatch through the recorded dispatch step and fulfillment identity, activation by repeating it for the same reservation, and billing start under the same key. The progress port MUST record the dispatch before `begin_fulfillment` is called.
 
 #### Scenario: A reserve acknowledgement is lost
 

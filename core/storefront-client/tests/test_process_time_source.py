@@ -5,22 +5,9 @@ from collections.abc import Iterator
 import injected_time
 import pytest
 from injected_time import InjectedTime
-from market_identity import (
-    Ed25519Signer,
-    ResponseEnvelope,
-    TrustedIdentitySet,
-    canonical_body_hash,
-    sign_response,
-)
+from market_identity import Ed25519Signer, TrustedIdentitySet, sign_market_response
 
 from storefront_client.auth import (
-    IDENTITY_IDENTIFIER_HEADER,
-    IDENTITY_SCHEME_HEADER,
-    REQUEST_ID_HEADER,
-    ROLE_HEADER,
-    SIGNATURE_HEADER,
-    SIGNATURE_VERSION_HEADER,
-    TIMESTAMP_HEADER,
     SignedRequest,
     StorefrontAuthenticationError,
     build_authenticated_request,
@@ -33,7 +20,7 @@ INSTANT = 1_794_822_300
 
 _BUYER = Ed25519Signer(bytes(range(32)))
 _SELLER = Ed25519Signer(bytes(range(1, 33)))
-_BODY = {"status": "ok"}
+_BODY = b'{"status":"ok"}'
 
 
 @pytest.fixture(autouse=True)
@@ -49,35 +36,22 @@ def _request() -> SignedRequest:
     return build_authenticated_request(
         signer=_BUYER, role="buyer", method="POST", operation="negotiate_new",
         resource="listing-1", body={"amount": "7"},
+        audience=TrustedIdentitySet(identities=(_SELLER.identity,)),
     )
 
 
 def _response_headers(request: SignedRequest, *, timestamp: int) -> dict[str, str]:
-    signed = sign_response(
-        signer=_SELLER,
-        envelope=ResponseEnvelope(
-            role="seller", principal=_SELLER.identity, method=request.method,
-            operation=request.operation, resource=request.resource,
-            request_id=request.request_id, timestamp=timestamp, status=200,
-            body_hash=canonical_body_hash(_BODY),
-        ),
-    )
-    return {
-        SIGNATURE_VERSION_HEADER: signed.protocol,
-        IDENTITY_SCHEME_HEADER: signed.principal.scheme.value,
-        IDENTITY_IDENTIFIER_HEADER: signed.principal.identifier,
-        ROLE_HEADER: signed.role,
-        REQUEST_ID_HEADER: signed.request_id,
-        TIMESTAMP_HEADER: str(signed.timestamp),
-        SIGNATURE_HEADER: signed.proof.value,
-    }
+    return sign_market_response(
+        signer=_SELLER, status=200, body=_BODY, request=request.binding, created=timestamp
+    ).headers
 
 
 def test_a_signed_request_carries_the_source_s_instant() -> None:
     request = _request()
 
-    assert request.timestamp == INSTANT
-    assert request.headers[TIMESTAMP_HEADER] == str(INSTANT)
+    assert request.record.timestamp == INSTANT
+    assert request.origin == INSTANT
+    assert request.headers["Market-Request-Origin"] == str(INSTANT)
 
 
 def test_a_response_stamped_at_the_source_s_instant_verifies() -> None:

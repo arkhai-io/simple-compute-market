@@ -3,8 +3,7 @@
 The family's routes, the site's capacity and capacity-definition contracts, the
 pool declarations, the Ansible host import, and each adapter's declarations are
 assembled into one table; every route resolves to its own contract, with no two
-contributions claiming one path, and each site route is canonicalized as the
-site client signs it.
+contributions claiming one path.
 """
 
 from __future__ import annotations
@@ -14,7 +13,11 @@ import re
 import pytest
 from bare_metal_provisioning_adapter.routers import bare_metal_route_contracts
 from compute_provisioning_ansible.host_import import HOST_IMPORT_ROUTES
-from compute_provisioning_contracts import PROVISIONING_ROUTE_CONTRACTS, MockRouteMount
+from compute_provisioning_contracts import (
+    PROVISIONING_ROUTE_CONTRACTS,
+    MockRouteMount,
+    ProvisioningRouteResourceUnbound,
+)
 from market_resource_pools_contracts import RESOURCE_POOL_ROUTES
 from market_site.auth import (
     CAPACITY_DEFINITION_ROUTE_CONTRACTS,
@@ -23,11 +26,7 @@ from market_site.auth import (
 from vm_provisioning_adapter.routers import vm_route_contracts
 
 from compute_provisioning_service.main import provisioning_route_table
-from compute_provisioning_service.route_table import (
-    assemble_service_route_table,
-    canonical_request_body,
-    is_site_route,
-)
+from compute_provisioning_service.route_table import assemble_service_route_table
 
 _TABLE = assemble_service_route_table(vm_route_contracts(), bare_metal_route_contracts())
 
@@ -121,7 +120,7 @@ def test_every_assembled_route_resolves_to_itself(contract) -> None:
     resolved, resource = _TABLE.resolve(contract.method, path, body)
 
     assert resolved is contract
-    assert resource == contract.match(contract.method, path, body)
+    assert resource == contract.resource(contract.matches(contract.method, path), body)
 
 
 def _signed(declarations) -> list[tuple]:
@@ -174,31 +173,18 @@ def test_site_routes_admit_their_named_role_and_admin() -> None:
     assert routes["provisioning_capacity_definitions_import"].allowed_roles == ("admin",)
 
 
-@pytest.mark.parametrize(
-    ("body", "expected_resource"),
-    [
-        ({"deal_ref": {"settlement_obligation_ref": "obligation-1"}}, ""),
-        ({"capacity_reservation_id": "reservation-1"}, "reservation-1"),
-    ],
-)
-def test_capacity_release_route_allows_optional_reservation_hint(body, expected_resource) -> None:
-    contract, resource = _TABLE.resolve("POST", "/api/v1/capacity/releases", body)
-    assert (contract.operation, resource) == ("capacity_release", expected_resource)
+def test_a_release_binds_the_reservation_it_names() -> None:
+    contract, resource = _TABLE.resolve(
+        "POST", "/api/v1/capacity/releases", {"capacity_reservation_id": "reservation-1"}
+    )
+
+    assert (contract.operation, resource) == ("capacity_release", "reservation-1")
 
 
-def test_site_queries_are_canonicalized_as_the_site_client_signs_them() -> None:
-    assert is_site_route("GET", "/api/v1/capacity/reservations")
-    assert canonical_request_body(
-        "GET", "/api/v1/capacity/reservations", query={"state": "held", "escrow_uid": None}
-    ) == {"state": "held"}
-    assert canonical_request_body("GET", "/api/v1/capacity/events") == {"after": 0, "limit": 500}
-    assert canonical_request_body(
-        "GET", "/api/v1/capacity/events", query={"limit": "25", "after": "7"}
-    ) == {"after": 7, "limit": 25}
-
-
-def test_family_queries_keep_the_family_form() -> None:
-    assert not is_site_route("GET", "/api/v1/jobs/")
-    assert canonical_request_body("GET", "/api/v1/jobs/", query={"limit": 5}) == {
-        "query": {"limit": 5}
-    }
+def test_a_release_naming_only_an_escrow_binds_no_reservation() -> None:
+    with pytest.raises(ProvisioningRouteResourceUnbound):
+        _TABLE.resolve(
+            "POST",
+            "/api/v1/capacity/releases",
+            {"deal_ref": {"settlement_obligation_ref": "obligation-1"}},
+        )

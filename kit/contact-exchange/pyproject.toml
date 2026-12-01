@@ -1,15 +1,14 @@
 [project]
 name = "arkhai-kit-contact-exchange"
-version = "0.5.1"
+version = "0.6.0"
 description = "Introduction-only settlement: contact exchange with no payment and no provisioning"
 requires-python = ">=3.12,<3.14"
 license = "MIT"
 dependencies = [
   "arkhai-core==0.6.0",
-  "arkhai-injected-time>=0.1.0",
-  "arkhai-kit-identity==0.5.0",
-  "arkhai-kit-schema-migrations>=0.1.0",
-  "arkhai-kit-settlement-runtime==0.8.1",
+  "arkhai-core-storefront-client>=0.31.0",
+  "arkhai-kit-introduction-custody-contracts>=0.1.0",
+  "arkhai-kit-settlement-runtime==0.8.2",
   "pydantic>=2.7",
   "typer>=0.12.0",
 ]
@@ -23,18 +22,20 @@ packages = ["src/market_contact_exchange"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
-testpaths = ["tests/unit", "tests/integration"]
+testpaths = ["tests/unit"]
 asyncio_mode = "auto"
 
 [dependency-groups]
-dev = ["pytest>=8.3.4,<9.0.0", "pytest-asyncio>=0.23"]
+dev = [
+  # Test-only: the buyer commands' tests build the deal's principals, and the
+  # package itself imports no identity type.
+  "arkhai-kit-identity>=0.5.0",
+  "pytest>=8.3.4,<9.0.0",
+  "pytest-asyncio>=0.23",
+]
 
 # The package allowlist: every distribution this package may declare or import
 # beyond the standard library, because its lightness is part of its contract.
 # make check-architecture holds it; see docs/guidance/repository/package-layers.md, "Kind".
 [tool.arkhai.architecture]
-allowed-dependencies = ["arkhai-core", "arkhai-injected-time", "arkhai-kit-identity", "arkhai-kit-schema-migrations", "arkhai-kit-settlement-runtime", "pydantic", "typer"]
-
-# The time component's import name differs from its distribution's.
-[tool.arkhai.architecture.import-roots]
-injected_time = "arkhai-injected-time"
+allowed-dependencies = ["arkhai-core", "arkhai-core-storefront-client", "arkhai-kit-introduction-custody-contracts", "arkhai-kit-settlement-runtime", "pydantic", "typer"]

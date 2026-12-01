@@ -2,7 +2,14 @@
 
 ``FakeSite`` mirrors the provisioning service's ``/api/v1/capacity``
 surface behind an ``httpx.MockTransport``. The real wire shapes are pinned
-by that service's own integration tests. ``site_capacity`` injects the exact
+by that service's own integration tests. It authenticates as the site's
+admission core does, under ``kit/identity``'s version 3 profile: it verifies
+each request over the exact query and body bytes received, binds the route's
+operation and resource, checks the audience names it, freshness, and the
+storefront's principal, and refuses a request ID reused for changed content;
+an exact retry of a ``recorded`` route is answered with its kept outcome, of a
+``rerun`` route dispatched again. Every answer naming a request is signed
+over that request. ``site_capacity`` injects the exact
 ``CapacityRuntime`` and the projection state over its aggregate used by
 settle/fulfillment tests; ``capacity_runtime_over`` is available when a test
 owns composition directly. ``FakeProjectionSite`` serves only the two
@@ -17,32 +24,24 @@ import contextlib
 import hashlib
 import itertools
 import json
-import time
 from collections.abc import AsyncIterator
 from typing import Any
 from unittest.mock import patch
 
 import httpx
+import injected_time
 from core_storefront.aggregation import AggregateCapacityClient
 from market_capacity_publication import SiteProjectionState
 from market_identity import (
-    EMPTY_BODY,
-    ResponseEnvelope,
+    RequestBinding,
     TrustedIdentitySet,
-    canonical_body_hash,
     create_signer,
-    sign_response,
+    principal_text,
+    sign_market_response,
+    stated_request_binding,
+    verify_market_request,
 )
-from market_site_client.client import (
-    IDENTITY_IDENTIFIER_HEADER,
-    IDENTITY_SCHEME_HEADER,
-    REQUEST_ID_HEADER,
-    ROLE_HEADER,
-    SIGNATURE_HEADER,
-    SIGNATURE_VERSION_HEADER,
-    TIMESTAMP_HEADER,
-    resolve_capacity_route,
-)
+from market_site_client.client import resolve_capacity_route
 
 import market_storefront.container as container
 
@@ -56,6 +55,14 @@ TEST_SITE_AUTHORITIES = TrustedIdentitySet(
 # verify. A development key; never used on a public network.
 TEST_UNTRUSTED_SIGNER = create_signer("ed25519", b"\x43" * 32)
 
+#: The skew the fake site accepts, the admission core's default.
+_MAX_SKEW = 300
+#: The one capacity operation whose exact retry the site answers with the kept
+#: outcome: it mirrors ``kit/site``'s ``recorded`` declaration of
+#: ``capacity_resource_put``, which the client's contract table does not carry.
+#: Every other capacity route is declared ``rerun``, and dispatched again.
+_RECORDED_OPERATION = "capacity_resource_put"
+
 
 class FakeSite:
     """Dict-backed single-site capacity ledger."""
@@ -64,6 +71,9 @@ class FakeSite:
         self.deliverable_modes = frozenset(deliverable_modes or ())
         self.resources: dict[str, dict] = {}
         self.reservations: dict[str, dict] = {}
+        self.placements: dict[str, str] = {}
+        #: What each placement key was reserved for: its claim and lease window.
+        self.placement_requests: dict[str, dict] = {}
         self.events: list[dict] = []
         self._versions = itertools.count(1)
         self._ids = itertools.count(1)
@@ -90,6 +100,12 @@ class FakeSite:
         #: Reservations fulfillment delivered against: the site's release
         #: guard refuses to free them, as the provisioning service's does.
         self.delivered: set[str] = set()
+        #: The principals the site admits, in the seller or operator role.
+        self.trusted_callers = TrustedIdentitySet(
+            identities=(TEST_MARKETPLACE_SIGNER.identity,)
+        )
+        # Each reserved request ID's request hash, and a recorded route's outcome.
+        self._replays: dict[tuple[str, str], tuple[str, httpx.Response | None]] = {}
 
     def add_resource(
         self,
@@ -157,55 +173,91 @@ class FakeSite:
             self.served_pool_projection(), revision=self.pool_projection_revision
         )
 
+    def _signer(self) -> Any:
+        return self.signer or (
+            TEST_SITE_AUTHORITY_SIGNER if self.verifiable else TEST_UNTRUSTED_SIGNER
+        )
+
     def _handle(self, request: httpx.Request) -> httpx.Response:
         if not self.reachable:
             raise httpx.ConnectError("fake site is unreachable", request=request)
         self.requests.append((request.method, request.url.path))
-        response = self._dispatch(request)
-        request_body = json.loads(request.content) if request.content else {}
-        response_body = response.json() if response.content else EMPTY_BODY
-        operation, resource = resolve_capacity_route(
-            request.method,
-            request.url.path,
-            request_body,
-        )
-        signer = self.signer or (
-            TEST_SITE_AUTHORITY_SIGNER if self.verifiable else TEST_UNTRUSTED_SIGNER
-        )
-        signed = sign_response(
-            signer=signer,
-            envelope=ResponseEnvelope(
-                role="service",
-                principal=signer.identity,
-                method=request.method,
-                operation=operation,
-                resource=resource,
-                request_id=request.headers[REQUEST_ID_HEADER],
-                timestamp=int(time.time()),
-                status=response.status_code,
-                body_hash=canonical_body_hash(response_body),
-            ),
-        )
-        headers = {
-            SIGNATURE_VERSION_HEADER: signed.protocol,
-            IDENTITY_SCHEME_HEADER: signed.principal.scheme.value,
-            IDENTITY_IDENTIFIER_HEADER: signed.principal.identifier,
-            ROLE_HEADER: signed.role,
-            REQUEST_ID_HEADER: signed.request_id,
-            TIMESTAMP_HEADER: str(signed.timestamp),
-            SIGNATURE_HEADER: signed.proof.value,
-        }
-        if response_body is EMPTY_BODY:
-            return httpx.Response(
-                response.status_code,
-                content=b"",
-                headers=headers,
+        stated = stated_request_binding(method=request.method, headers=request.headers)
+        body = json.loads(request.content) if request.content else None
+        try:
+            operation, resource = resolve_capacity_route(
+                request.method, request.url.path, body
             )
-        return httpx.Response(
-            response.status_code,
-            json=response_body,
-            headers=headers,
+        except ValueError:
+            return self._signed(stated, 404, {"code": "operation_not_served"})
+        bound = (
+            None
+            if stated is None
+            else RequestBinding.model_construct(
+                method=stated.method, operation=operation, resource=resource,
+                request_id=stated.request_id,
+            )
         )
+        raw_query = request.url.query.decode("ascii")
+        verification = verify_market_request(
+            method=request.method,
+            headers=request.headers,
+            body=request.content,
+            query="?" + raw_query if raw_query else "",
+        )
+        verified = verification.request
+        if not verification.verified or verified is None:
+            return self._signed(bound, 401, {"detail": verification.code.value})
+        assert bound is not None
+        if (verified.operation, verified.resource) != (operation, resource):
+            return self._signed(bound, 400, {"code": "operation_mismatch"})
+        if not verified.addressed_to(self._signer().identity):
+            return self._signed(bound, 421, {"code": "audience_mismatch"})
+        if not verified.fresh(now=injected_time.now(), max_skew=_MAX_SKEW):
+            return self._signed(bound, 401, {"detail": "timestamp_skew"})
+        if verified.role not in ("seller", "admin"):
+            return self._signed(bound, 403, {"detail": "Marketplace role is not authorized"})
+        if not self.trusted_callers.allows(verified.principal):
+            return self._signed(bound, 403, {"detail": "wrong_principal"})
+        replay_key = (principal_text(verified.principal), verified.request_id)
+        reserved = self._replays.get(replay_key)
+        if reserved is not None:
+            request_hash, recorded = reserved
+            if request_hash != verified.request_hash:
+                return self._signed(
+                    bound, 409, {"detail": "Request ID was reused with changed signed content"}
+                )
+            if recorded is not None:
+                return self._sign(bound, recorded.status_code, recorded.content)
+        response = self._dispatch(request)
+        self._replays[replay_key] = (
+            verified.request_hash,
+            response if operation == _RECORDED_OPERATION else None,
+        )
+        return self._sign(bound, response.status_code, response.content)
+
+    def _signed(
+        self, binding: RequestBinding | None, status_code: int, payload: dict[str, Any]
+    ) -> httpx.Response:
+        return self._sign(binding, status_code, json.dumps(payload).encode())
+
+    def _sign(
+        self, binding: RequestBinding | None, status_code: int, content: bytes
+    ) -> httpx.Response:
+        """An answer signed over ``binding`` by the site's current signer, or
+        unsigned for a request stating no request identity."""
+        headers = {"content-type": "application/json"} if content else {}
+        if binding is not None:
+            headers.update(
+                sign_market_response(
+                    signer=self._signer(),
+                    status=status_code,
+                    body=content,
+                    request=binding,
+                    created=injected_time.now(),
+                ).headers
+            )
+        return httpx.Response(status_code, content=content, headers=headers)
 
     def _dispatch(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -290,10 +342,36 @@ class FakeSite:
             return httpx.Response(200, json={"match": self._match(body["claim"])})
 
         if request.method == "POST" and path == "/api/v1/capacity/reservations":
+            placement_key = body.get("placement_key")
+            if not isinstance(placement_key, str) or not placement_key:
+                return httpx.Response(422, json={"detail": "placement_key is required"})
+            # A repeat under a recorded key answers its reservation, and one
+            # asking for another claim, pool, offering mode or lease window is
+            # refused with nothing written, as the site's ledger refuses it.
+            placement_request = {
+                "claim": body.get("claim") or {},
+                "lease_start_utc": body.get("lease_start_utc"),
+                "lease_duration_seconds": body.get("lease_duration_seconds"),
+            }
+            if placement_key in self.placements:
+                if self.placement_requests[placement_key] != placement_request:
+                    return httpx.Response(
+                        409,
+                        json={
+                            "detail": f"placement {placement_key!r} was reserved for a "
+                            "different claim, offering mode or lease window"
+                        },
+                    )
+                return httpx.Response(
+                    200,
+                    json={"reservation": self.reservations[self.placements[placement_key]]},
+                )
             match = self._match(body["claim"])
             if match is None:
                 return httpx.Response(200, json={"reservation": None})
             capacity_reservation_id = f"alloc-{next(self._ids)}"
+            self.placements[placement_key] = capacity_reservation_id
+            self.placement_requests[placement_key] = placement_request
             self.reservations[capacity_reservation_id] = {
                 "capacity_reservation_id": capacity_reservation_id,
                 "resource_id": match["resource_id"],
@@ -333,20 +411,11 @@ class FakeSite:
             return httpx.Response(200, json={"reservation": reservation})
 
         if path == "/api/v1/capacity/releases":
-            reservation = None
-            if body.get("capacity_reservation_id"):
-                reservation = self.reservations.get(body["capacity_reservation_id"])
-            else:
-                escrow = (body.get("deal_ref") or {}).get("escrow_uid")
-                reservation = next(
-                    (
-                        a
-                        for a in self.reservations.values()
-                        if a["deal_ref"].get("escrow_uid") == escrow
-                        and a["state"] != "released"
-                    ),
-                    None,
+            if not body.get("capacity_reservation_id"):
+                return httpx.Response(
+                    422, json={"detail": "capacity_reservation_id is required"}
                 )
+            reservation = self.reservations.get(body["capacity_reservation_id"])
             if reservation is None or reservation["state"] == "released":
                 return httpx.Response(200, json={"reservation": None})
             if reservation["capacity_reservation_id"] in self.delivered:

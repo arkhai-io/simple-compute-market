@@ -23,6 +23,7 @@ from typing import Any
 
 from compute_provisioning_contracts import (
     RelayCreate,
+    RelayGrantKeyActivate,
     RelayGrantKeyStage,
     RelayLeaseListResponse,
     RelayLeaseView,
@@ -39,6 +40,7 @@ from .rebinding import ManagementRouteRefused, RelayRebindingRefused
 from .service import (
     UNSET,
     RelayEndpointConflictError,
+    RelayExistsError,
     RelayGrantKeyNotStagedError,
     RelayNotFoundError,
     RelayService,
@@ -104,7 +106,7 @@ class RelayRouteService:
                 token=body.token,
                 enabled=body.enabled,
             )
-        except RelayEndpointConflictError as exc:
+        except (RelayExistsError, RelayEndpointConflictError) as exc:
             raise ProvisioningRouteError(409, str(exc)) from exc
         except RelayValidationError as exc:
             raise ProvisioningRouteError(422, str(exc)) from exc
@@ -191,13 +193,16 @@ class RelayRouteService:
             raise ProvisioningRouteError(422, str(exc)) from None
         return RelayStagedGrantKey(kid=staged.kid, public_key=staged.public_key)
 
-    def activate_grant_key(self, relay_id: str) -> RelayResponse:
+    def activate_grant_key(
+        self, relay_id: str, body: RelayGrantKeyActivate
+    ) -> RelayResponse:
         try:
-            view = self._relays.activate_grant_key(relay_id)
+            view = self._relays.activate_grant_key(relay_id, body.kid)
         except RelayNotFoundError as exc:
             raise _missing(relay_id) from exc
         except RelayGrantKeyNotStagedError as exc:
-            # 409: the request is well-formed, and is valid once a key is staged.
+            # 409: the request is well-formed, and names a key the relay does
+            # not have staged now; the detail says what state that key is in.
             raise ProvisioningRouteError(409, str(exc)) from exc
         return _response(view)
 

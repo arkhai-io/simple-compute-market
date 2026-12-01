@@ -81,7 +81,7 @@ async def test_bound_effects_never_fan_out_or_use_reservation_cache(runtime):
     composed, remotes, _ = runtime
     binding = PublicationBinding("site-b", "vm", "pool-1", BACKED)
 
-    reserved = await composed.reserve(binding, claim={"offering_mode": "vm"})
+    reserved = await composed.reserve(binding, placement_key="neg-1:hold", claim={"offering_mode": "vm"})
     committed = await composed.commit(
         binding,
         resource_id="gpu-1",
@@ -101,6 +101,7 @@ async def test_bound_effects_never_fan_out_or_use_reservation_cache(runtime):
     remotes["site-a"].release.assert_not_awaited()
     remotes["site-b"].commit.assert_awaited_once()
     remotes["site-b"].release.assert_awaited_once()
+    assert remotes["site-b"].reserve.await_args.kwargs["placement_key"] == "neg-1:hold"
 
 
 @pytest.mark.asyncio
@@ -110,6 +111,7 @@ async def test_unknown_recorded_site_fails_closed(runtime):
     with pytest.raises(CapacityBindingError, match="unconfigured site"):
         await composed.reserve(
             PublicationBinding("removed-site", "vm", "pool-1", BACKED),
+            placement_key="neg-2:hold",
             claim={"offering_mode": "vm"},
         )
 
@@ -144,7 +146,7 @@ async def test_capacity_effects_refuse_an_unbacked_binding_before_any_site_call(
     unbacked = PublicationBinding("site-b", "vm", "pool-1", UNBACKED)
 
     with pytest.raises(CapacityNotAdmittedError, match="reserve"):
-        await composed.reserve(unbacked, claim={"offering_mode": "vm"})
+        await composed.reserve(unbacked, placement_key="neg-3:hold", claim={"offering_mode": "vm"})
     with pytest.raises(CapacityNotAdmittedError, match="commit"):
         await composed.commit(
             unbacked, resource_id="gpu-1", capacity_reservation_id="r-1"
@@ -227,6 +229,7 @@ async def test_effects_over_any_aggregate_act_only_at_the_sites_it_names():
 
     reserved = await effects.reserve(
         PublicationBinding("site-a", "bare_metal", "res-1", BACKED),
+        placement_key="neg-4:hold",
         claim={"offering_mode": "bare_metal"},
     )
     with pytest.raises(CapacityBindingError, match="unconfigured site"):

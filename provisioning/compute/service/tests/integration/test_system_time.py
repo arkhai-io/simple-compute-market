@@ -6,7 +6,7 @@ every system test is; the storefront's view through the family client signed as
 the seller. The client and the service read this process's one time source, so
 a setting moves both. The service mounts its time route only when its source is
 injected when it is imported, which this suite's process is not, so an injected
-test mounts the route on the suite's app as the service would, as the suite
+test mounts the route on the suite's application as the service would, as the suite
 mounts the mock profile's routers. Once mounted, the route sets nothing under
 wall time and answers 404, as the unmounted route's absence does.
 
@@ -29,7 +29,7 @@ from injected_time import InjectedTime, WallTime
 
 from compute_provisioning_service import container
 from compute_provisioning_service.controllers.system_controller import make_time_router
-from compute_provisioning_service.main import app
+from compute_provisioning_service.main import api
 
 from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER, mount_unless_served
 from .test_leases_api import _committed, seller  # noqa: F401 - a fixture these tests take
@@ -51,7 +51,7 @@ def injected_source(installed_source):
     mounted as an injected service mounts it."""
     source = InjectedTime(start=T - 60)
     injected_time.install(source)
-    mount_unless_served(app, make_time_router())
+    mount_unless_served(api, make_time_router())
     return source
 
 
@@ -158,7 +158,7 @@ def test_the_composition_mounts_the_time_route_only_under_injected_time(source, 
             sys.executable,
             "-c",
             "import compute_provisioning_service.main as m; "
-            "print('/api/v1/system/time' in m.app.openapi()['paths'])",
+            "print('/api/v1/system/time' in m.api.openapi()['paths'])",
         ],
         env={**os.environ, "PROVISIONING_TIME__SOURCE": source},
         capture_output=True,

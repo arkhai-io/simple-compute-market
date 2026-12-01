@@ -1,8 +1,8 @@
-.PHONY: test test-alkahest test-capability-shape test-capability-pricing test-capability-admissibility test-capacity-publication test-pool-overrides test-config test-contact-exchange test-delivery test-delivery-apprise test-identity test-policy test-site test-site-client test-resource-pools-contracts test-resource-pools test-resource-pools-client test-fulfillment test-settlement-runtime test-negotiation-runtime test-storefront dist dist-ci dist-capability-shape dist-capability-pricing dist-capability-admissibility dist-capacity-publication dist-pool-overrides dist-contact-exchange dist-delivery dist-delivery-apprise dist-site dist-site-client dist-resource-pools-contracts dist-resource-pools dist-resource-pools-client dist-fulfillment dist-settlement-runtime dist-negotiation-runtime dist-storefront test-arkhai-payments test-schema-migrations dist-schema-migrations
+.PHONY: test test-alkahest test-capability-shape test-capability-pricing test-capability-admissibility test-capacity-publication test-pool-overrides test-config test-contact-exchange test-contact-exchange-storefront test-introduction-custody test-introduction-custody-contracts test-delivery test-delivery-apprise test-identity test-policy test-site test-site-client test-resource-pools-contracts test-resource-pools test-resource-pools-client test-fulfillment test-settlement-runtime test-negotiation-runtime test-storefront dist dist-ci dist-capability-shape dist-capability-pricing dist-capability-admissibility dist-capacity-publication dist-pool-overrides dist-contact-exchange dist-contact-exchange-storefront dist-introduction-custody dist-introduction-custody-contracts dist-delivery dist-delivery-apprise dist-site dist-site-client dist-resource-pools-contracts dist-resource-pools dist-resource-pools-client dist-fulfillment dist-settlement-runtime dist-negotiation-runtime dist-storefront test-arkhai-payments test-schema-migrations dist-schema-migrations test-authenticated-requests dist-authenticated-requests
 
 DIST_DIR ?= ../.dist
 
-test: dist test-deal-servicing test-deal-lifecycle-client test-deal-lifecycle-buyer test-arkhai-mediation test-deal-lifecycle test-deal-lifecycle-contracts test-alkahest test-capability-shape test-capability-pricing test-capability-admissibility test-capacity-publication test-pool-overrides test-config test-contact-exchange test-delivery test-delivery-apprise test-identity test-policy test-site test-site-client test-resource-pools-contracts test-resource-pools test-resource-pools-client test-fulfillment test-settlement-runtime test-negotiation-runtime test-storefront test-arkhai-payments test-schema-migrations
+test: dist test-deal-servicing test-deal-lifecycle-client test-deal-lifecycle-buyer test-arkhai-mediation test-deal-lifecycle test-deal-lifecycle-contracts test-alkahest test-capability-shape test-capability-pricing test-capability-admissibility test-capacity-publication test-pool-overrides test-config test-contact-exchange test-contact-exchange-storefront test-introduction-custody test-introduction-custody-contracts test-delivery test-delivery-apprise test-identity test-policy test-site test-site-client test-resource-pools-contracts test-resource-pools test-resource-pools-client test-fulfillment test-settlement-runtime test-negotiation-runtime test-storefront test-arkhai-payments test-schema-migrations test-authenticated-requests
 
 .PHONY: test-deal-servicing test-deal-lifecycle-client test-deal-lifecycle-buyer dist-deal-lifecycle-buyer
 
@@ -64,6 +64,15 @@ test-config:
 test-contact-exchange:
 	cd contact-exchange && $(MAKE) test
 
+test-contact-exchange-storefront:
+	cd contact-exchange-storefront && $(MAKE) test
+
+test-introduction-custody:
+	cd introduction-custody && $(MAKE) test
+
+test-introduction-custody-contracts:
+	cd introduction-custody-contracts && $(MAKE) test
+
 test-capability-shape:
 	cd capability-shape && $(MAKE) test
 
@@ -118,9 +127,12 @@ test-storefront:
 test-schema-migrations:
 	cd schema-migrations && $(MAKE) test
 
+test-authenticated-requests:
+	cd authenticated-requests && $(MAKE) test
+
 dist: dist-ci
 
-dist-ci: dist-deal-lifecycle-client dist-deal-lifecycle-buyer dist-deal-servicing dist-arkhai-mediation dist-deal-lifecycle dist-deal-lifecycle-contracts dist-capability-shape dist-capability-pricing dist-capability-admissibility dist-capacity-publication dist-pool-overrides dist-contact-exchange dist-delivery dist-delivery-apprise dist-site dist-site-client dist-resource-pools-contracts dist-resource-pools dist-resource-pools-client dist-fulfillment dist-settlement-runtime dist-negotiation-runtime dist-storefront dist-arkhai-payments dist-schema-migrations
+dist-ci: dist-deal-lifecycle-client dist-deal-lifecycle-buyer dist-deal-servicing dist-arkhai-mediation dist-deal-lifecycle dist-deal-lifecycle-contracts dist-capability-shape dist-capability-pricing dist-capability-admissibility dist-capacity-publication dist-pool-overrides dist-contact-exchange dist-contact-exchange-storefront dist-introduction-custody dist-introduction-custody-contracts dist-delivery dist-delivery-apprise dist-site dist-site-client dist-resource-pools-contracts dist-resource-pools dist-resource-pools-client dist-fulfillment dist-settlement-runtime dist-negotiation-runtime dist-storefront dist-arkhai-payments dist-schema-migrations dist-authenticated-requests
 
 dist-schema-migrations:
 	-mkdir -p $(DIST_DIR)
@@ -128,11 +140,35 @@ dist-schema-migrations:
 	@ls $(DIST_DIR)/arkhai_kit_schema_migrations-*-none-any.whl > /dev/null 2>&1 || \
 		(echo "ERROR: arkhai-kit-schema-migrations produced a platform-specific wheel" && exit 1)
 
+dist-introduction-custody-contracts:
+	-mkdir -p $(DIST_DIR)
+	cd introduction-custody-contracts && $(MAKE) build
+	@ls $(DIST_DIR)/arkhai_kit_introduction_custody_contracts-*-none-any.whl > /dev/null 2>&1 || \
+		(echo "ERROR: arkhai-kit-introduction-custody-contracts produced a platform-specific wheel" && exit 1)
+
+dist-introduction-custody: dist-introduction-custody-contracts
+	-mkdir -p $(DIST_DIR)
+	cd introduction-custody && $(MAKE) build
+	@ls $(DIST_DIR)/arkhai_kit_introduction_custody-*-none-any.whl > /dev/null 2>&1 || \
+		(echo "ERROR: arkhai-kit-introduction-custody produced a platform-specific wheel" && exit 1)
+
+dist-authenticated-requests: dist-schema-migrations
+	-mkdir -p $(DIST_DIR)
+	cd authenticated-requests && $(MAKE) build
+	@ls $(DIST_DIR)/arkhai_kit_authenticated_requests-*-none-any.whl > /dev/null 2>&1 || \
+		(echo "ERROR: arkhai-kit-authenticated-requests produced a platform-specific wheel" && exit 1)
+
 dist-contact-exchange: dist-settlement-runtime
 	-mkdir -p $(DIST_DIR)
 	cd contact-exchange && $(MAKE) build
 	@ls $(DIST_DIR)/arkhai_kit_contact_exchange-*-none-any.whl > /dev/null 2>&1 || \
 		(echo "ERROR: arkhai-kit-contact-exchange produced a platform-specific wheel" && exit 1)
+
+dist-contact-exchange-storefront: dist-contact-exchange dist-introduction-custody
+	-mkdir -p $(DIST_DIR)
+	cd contact-exchange-storefront && $(MAKE) build
+	@ls $(DIST_DIR)/arkhai_kit_contact_exchange_storefront-*-none-any.whl > /dev/null 2>&1 || \
+		(echo "ERROR: arkhai-kit-contact-exchange-storefront produced a platform-specific wheel" && exit 1)
 
 dist-capability-shape:
 	-mkdir -p $(DIST_DIR)

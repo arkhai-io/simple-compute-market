@@ -10,7 +10,9 @@ of a release the lease lifecycle made, recorded in the transaction of the
 release that freed the capacity, as the signed capacity-released callback,
 retrying with backoff until the storefront acknowledges it or refuses it. A
 refusal — 400, 404 or 409, a reservation the storefront does not hold, say —
-abandons that one callback to the finally sink, and the next follows. A release
+abandons that one callback to the finally sink, and the next follows; a 409
+whose code is ``request_in_progress``, an exact retry the storefront's first
+attempt still holds, is no refusal, and is retried. A release
 a caller of the site's own release route asks for draws no callback. Its one
 destination is the configured storefront, whichever URL configures it, so a
 pending callback follows the storefront to a new URL; while no URL is
@@ -26,6 +28,7 @@ import httpx
 import injected_time
 from eventing import AbandonDelivery, Consumer, Envelope, RetryPolicy
 from market_identity import TrustedIdentitySet
+from market_identity.wire import RefusalCode
 from market_site.events import SITE_CAPACITY_RELEASED
 from sqlalchemy.orm import Session, sessionmaker
 from storefront_client import StorefrontClientError, SyncStorefrontClient
@@ -98,6 +101,15 @@ def capacity_release_request_id(capacity_reservation_id: str, released_at: str) 
     return "capacity-release-" + hashlib.sha256(release.encode("utf-8")).hexdigest()
 
 
+def capacity_release_request_origin(envelope: Envelope) -> int:
+    """The callback's signed request origin: the instant its event was recorded,
+    the same on every send, so a resend under the callback's one request
+    identity -- after a restart, or once the storefront's client is rebuilt --
+    is the same request re-signed, which the storefront re-runs, rather than a
+    changed reuse of its request ID."""
+    return int(envelope.occurred_at.timestamp())
+
+
 #: The storefront's answers refusing one callback outright: retrying it cannot
 #: succeed.
 REFUSED_CALLBACK_STATUSES = frozenset({400, 404, 409})
@@ -121,9 +133,14 @@ class CapacityReleasedDestination:
                 site_id=str(details["site_id"]),
                 released_at=released_at,
                 request_id=capacity_release_request_id(capacity_reservation_id, released_at),
+                origin=capacity_release_request_origin(envelope),
             )
         except StorefrontClientError as exc:
-            if exc.status_code in REFUSED_CALLBACK_STATUSES:
+            # The admission core's 409 for an exact retry its first attempt
+            # still holds refuses nothing: the same callback is retried once that
+            # attempt has ended.
+            in_progress = exc.code == RefusalCode.REQUEST_IN_PROGRESS.value
+            if exc.status_code in REFUSED_CALLBACK_STATUSES and not in_progress:
                 raise AbandonDelivery(f"refused: HTTP {exc.status_code}: {exc}") from exc
             raise
 
@@ -161,6 +178,7 @@ __all__ = [
     "CapacityReleasedDestination",
     "StorefrontPeer",
     "capacity_release_request_id",
+    "capacity_release_request_origin",
     "capacity_released_consumer",
     "storefront_peer_url",
 ]

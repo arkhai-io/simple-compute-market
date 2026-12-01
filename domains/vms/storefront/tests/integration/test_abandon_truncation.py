@@ -80,6 +80,7 @@ async def _terminal_reservation(db, fake, *, pool_id: str, commit: bool) -> str:
     )
     reserved = await capacity.reserve(
         binding,
+        placement_key=f"{agreement_ref}:settlement",
         claim={"offering_mode": "vm"},
         deal_ref={"listing_id": f"listing-{pool_id}", "negotiation_id": agreement_ref},
     )
@@ -156,6 +157,7 @@ async def test_truncates_the_ledger_lease_to_now(db):
         )
         reserved = await capacity.reserve(
             binding,
+            placement_key=f"{agreement_ref}:settlement",
             claim={"offering_mode": "vm"},
             deal_ref={
                 "listing_id": listing_id,

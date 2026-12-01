@@ -36,11 +36,13 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from dynaconf import Dynaconf
+from market_authenticated_requests import AuthenticatedRequestsSettings
 from market_config import (
     DynaconfBootstrapOptions,
     DynaconfBootstrapResult,
     load_dynaconf,
 )
+from pydantic import ValidationError
 
 # The service owns environment lookup and optional-include policy; the shared kit
 # owns deterministic profile/include resolution and Dynaconf construction.
@@ -79,6 +81,10 @@ RETIRED_SETTINGS: Mapping[str, str] = {
 
 class RetiredSettingsError(RuntimeError):
     """The configuration states a setting the service no longer reads."""
+
+
+class InvalidSettingError(ValueError):
+    """The configuration states a value a setting refuses, named by its key."""
 
 
 _bootstrap = _load_bootstrap(os.environ)
@@ -136,6 +142,32 @@ class Settings:
         if not hasattr(section, "items"):
             return None
         return {str(key).lower(): item for key, item in section.items()}.get("source")
+
+    @property
+    def authenticated_requests(self) -> AuthenticatedRequestsSettings:
+        """The admission core's retention of recorded outcomes and its sweep
+        interval, each 24 hours unless ``authenticated_requests`` states it.
+
+        A value that is not a positive whole number of seconds, or a key the
+        section does not hold, is refused, naming each such key in full.
+        """
+        section = self._source.get("authenticated_requests")
+        stated = {str(key).lower(): value for key, value in section.items()} if hasattr(section, "items") else {}
+        try:
+            return AuthenticatedRequestsSettings.model_validate(stated)
+        except ValidationError as invalid:
+            refused = []
+            for error in invalid.errors():
+                key = "authenticated_requests." + ".".join(str(part) for part in error["loc"])
+                if error["type"] == "extra_forbidden":
+                    refused.append(f"{key} is not a setting")
+                else:
+                    refused.append(
+                        f"{key} must be a positive whole number of seconds, not {error['input']!r}"
+                    )
+            raise InvalidSettingError(
+                "the provisioning configuration states invalid settings: " + "; ".join(refused)
+            ) from None
 
     @property
     def resolved_vm_playbook_path(self) -> Path:

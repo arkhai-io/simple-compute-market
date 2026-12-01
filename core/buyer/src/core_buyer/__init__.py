@@ -24,10 +24,6 @@ from core_buyer.explanation import (
     build_buyer_explanation,
     format_buyer_explanation,
 )
-from core_buyer.introductions import (
-    IntroductionProjection,
-    IntroductionTransport,
-)
 from core_buyer.orchestration import signed_storefront_json
 from core_buyer.orchestrator import (
     DEFAULT_HTTP_TIMEOUT,
@@ -82,8 +78,6 @@ __all__ = [
     "RegistryDiscovery",
     "RegistryQueryPlan",
     "RegistryAuthority",
-    "IntroductionProjection",
-    "IntroductionTransport",
     "deliver_introduction",
     "load_buyer_delivery_sinks",
     "report_delivery",

@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
+import injected_time
 from core_buyer import DEFAULT_HTTP_TIMEOUT, signed_storefront_json
 from market_identity import Identity, Signer, TrustedIdentitySet
 from market_deal_lifecycle_client import LifecycleClient
 
 from .lifecycle import run_sync
+
+
+_REMEMBERED_REQUESTS = 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +27,20 @@ class BareMetalFulfillmentTransport:
     signer: Signer
     resolve_seller_principals: Callable[[], TrustedIdentitySet]
     timeout: float = DEFAULT_HTTP_TIMEOUT
+    # The origin of each recent request ID, so an exact retry repeats it: a
+    # request ID sent with another origin is changed reuse.
+    _origins: OrderedDict[str, int] = field(
+        default_factory=OrderedDict, init=False, repr=False, compare=False
+    )
+
+    def _origin(self, request_id: str | None) -> int | None:
+        if request_id is None:
+            return None
+        origin = self._origins.setdefault(request_id, injected_time.now())
+        self._origins.move_to_end(request_id)
+        while len(self._origins) > _REMEMBERED_REQUESTS:
+            self._origins.popitem(last=False)
+        return origin
 
     def _request(
         self,
@@ -44,6 +63,7 @@ class BareMetalFulfillmentTransport:
             timeout=self.timeout,
             resolve_response_principals=self.resolve_seller_principals,
             request_id=request_id,
+            origin=self._origin(request_id),
         )
 
     def status(self, negotiation_id: str, *, request_id: str | None = None) -> dict[str, Any]:

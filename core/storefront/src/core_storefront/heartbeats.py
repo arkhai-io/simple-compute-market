@@ -25,6 +25,12 @@ class HeartbeatStore(Protocol):
 
     async def latest_heartbeat(self, deal_ref: str) -> dict[str, Any] | None: ...
 
+    async def stored_heartbeat(
+        self, deal_ref: str, sent_at_unix: float
+    ) -> dict[str, Any] | None:
+        """The heartbeat stored for ``deal_ref`` with this send time, if any."""
+        ...
+
     async def insert_heartbeat(self, record: dict[str, Any]) -> None: ...
 
 
@@ -39,9 +45,23 @@ async def record_heartbeat(
     now: float | None = None,
     max_skew_seconds: float = DEFAULT_MAX_SKEW_SECONDS,
 ) -> dict[str, Any]:
-    """Validate and persist a monotonic heartbeat for the exact deal parties."""
+    """Validate and persist a monotonic heartbeat for the exact deal parties.
+
+    A heartbeat already stored for the same deal, principals and send time is
+    the same heartbeat sent again, and is answered as it was recorded before the
+    skew and newness checks, which govern only accepting a new one: its exact
+    retry, however late and after whatever later heartbeat, learns that it was
+    accepted.
+    """
 
     now_f = float(injected_time.now()) if now is None else now
+    stored = await store.stored_heartbeat(deal_ref, float(sent_at_unix))
+    if (
+        stored is not None
+        and stored.get("buyer_principal") == buyer_principal.model_dump(mode="json")
+        and stored.get("seller_principal") == seller_principal.model_dump(mode="json")
+    ):
+        return stored
     if abs(now_f - sent_at_unix) > max_skew_seconds:
         raise HeartbeatError(
             f"heartbeat sent_at {sent_at_unix} outside ±{max_skew_seconds}s window",

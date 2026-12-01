@@ -1,0 +1,29 @@
+[project]
+name = "arkhai-kit-introduction-custody-contracts"
+version = "0.1.0"
+description = "Introduction custody's contracts: the bounds on a contact, a role and a context, the retention disclosure's terms and the deleted outcome's code"
+requires-python = ">=3.12,<3.14"
+license = "MIT"
+dependencies = []
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/market_introduction_custody_contracts"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests/unit"]
+
+[dependency-groups]
+dev = ["pytest>=8.3.4,<9.0.0"]
+
+# The package allowlist: every distribution this package may declare or import
+# beyond the standard library, because its lightness is part of its contract: a
+# party that only sends contacts installs these bounds and nothing of custody's
+# store or keyed encryption. make check-architecture holds it; see
+# docs/guidance/repository/package-layers.md, "Kind".
+[tool.arkhai.architecture]
+allowed-dependencies = []

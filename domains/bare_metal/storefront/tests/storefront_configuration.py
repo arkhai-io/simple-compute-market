@@ -18,6 +18,8 @@ from typing import Any
 
 from market_identity import Eip191Signer
 
+from custody_keysets import HARNESS_KEYSET, keyset_overlay
+
 # Development keys; never used on any public network.
 SELLER = Eip191Signer(bytes.fromhex("11" * 32))
 SELLER_CREDENTIAL = "0x" + "11" * 32
@@ -81,12 +83,14 @@ def write_configuration(
     *,
     toml: str | None = None,
     secrets: str | None = None,
+    custody_keyset: str | None = HARNESS_KEYSET,
 ) -> Path:
     """Write the storefront's configuration files and point the loader at them.
 
     ``document`` is written as the rendered ``storefront.json``, ``toml`` as an
-    operator's ``storefront.toml``, and ``secrets`` as the overlay. Returns the
-    configuration directory.
+    operator's ``storefront.toml``, and ``secrets`` as the overlay, which
+    states ``custody_keyset`` as ``[introduction_custody] keyset`` unless it is
+    None. Returns the configuration directory.
     """
     directory = tmp_path / "xdg" / "arkhai"
     directory.mkdir(parents=True, exist_ok=True)
@@ -94,6 +98,8 @@ def write_configuration(
         (directory / "storefront.json").write_text(json.dumps(document), encoding="utf-8")
     if toml is not None:
         (directory / "storefront.toml").write_text(toml, encoding="utf-8")
+    if custody_keyset is not None:
+        secrets = (secrets or "") + keyset_overlay(custody_keyset)
     if secrets is not None:
         (directory / "storefront.secrets.toml").write_text(secrets, encoding="utf-8")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(directory.parent))

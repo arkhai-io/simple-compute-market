@@ -16,7 +16,6 @@ public half.
 
 from __future__ import annotations
 
-import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -92,8 +91,12 @@ class RelayValidationError(ValueError):
     """A supplied relay field is unusable."""
 
 
+class RelayExistsError(ValueError):
+    """A relay is already recorded under the identifier a create names."""
+
+
 class RelayGrantKeyNotStagedError(LookupError):
-    """Activation was requested for a relay with no staged grant key."""
+    """The key an activation names is not the relay's staged grant key."""
 
 
 @dataclass(frozen=True)
@@ -378,11 +381,11 @@ class RelayService:
     def create_relay(
         self,
         *,
+        relay_id: str,
         relay_addr: str,
         relay_port: int,
         vm_port_range_start: int,
         vm_port_range_count: int,
-        relay_id: str | None = None,
         label: str | None = None,
         token: str | None = None,
         enabled: bool = True,
@@ -394,15 +397,21 @@ class RelayService:
         one. A generated key never leaves the
         service, so it survives only with the database, and the operator
         configures the relay's plugin with the public half the read returns.
+
+        A relay already recorded under ``relay_id`` refuses the create, before
+        the endpoint is compared: a repeated create whose relay has since moved
+        is refused under its identifier, never recorded a second time.
         """
         with self._write() as db:
             addr = self._validated_addr(relay_addr)
             self._validate_window(vm_port_range_start, vm_port_range_count)
+            if db.get(Relay, relay_id) is not None:
+                raise RelayExistsError(f"Relay '{relay_id}' already exists")
             self._reject_duplicate_endpoint(db, addr, relay_port, excluding=None)
             key = grant_key or GrantKey.generate()
             self._reject_used_key(db, key.kid)
             row = Relay(
-                id=relay_id or str(uuid.uuid4()),
+                id=relay_id,
                 label=label,
                 relay_addr=addr,
                 relay_port=int(relay_port),
@@ -538,8 +547,14 @@ class RelayService:
             db.flush()
             return StagedGrantKeyView(kid=key.kid, public_key=key.public_key)
 
-    def activate_grant_key(self, relay_id: str) -> RelayView:
-        """Make the staged key the active one, retiring the active one.
+    def activate_grant_key(self, relay_id: str, kid: str) -> RelayView:
+        """Make the staged key ``kid`` the active one, retiring the active one.
+
+        ``kid`` must be the key staged now. An activation naming any other key
+        activates nothing and is refused with that key's state, so a repeated
+        activation arriving after a later staging leaves the later key staged
+        until its own activation: its public half may not be in the relay's
+        plugin yet.
 
         The retired key is kept by id with its retirement time, so the relay
         read tells the operator which key the relay's plugin still holds and
@@ -547,10 +562,8 @@ class RelayService:
         """
         with self._write() as db:
             row = self._require(db, relay_id)
-            if row.staged_grant_key_id is None:
-                raise RelayGrantKeyNotStagedError(
-                    f"Relay '{relay_id}' has no staged grant key to activate"
-                )
+            if row.staged_grant_key_id != kid:
+                raise RelayGrantKeyNotStagedError(self._not_staged(db, row, kid))
             now = _utcnow()
             if row.grant_key_id is not None:
                 db.add(
@@ -630,6 +643,34 @@ class RelayService:
         return None
 
     @staticmethod
+    def _not_staged(db: Session, row: Relay, kid: str) -> str:
+        """Why ``kid`` cannot be activated on ``row``: the key's state and the
+        relay's staged key."""
+        if row.grant_key_id == kid:
+            state = "is its active key"
+        elif (
+            db.query(RelayRetiredGrantKey)
+            .filter(
+                RelayRetiredGrantKey.relay_id == row.id,
+                RelayRetiredGrantKey.key_id == kid,
+            )
+            .first()
+            is not None
+        ):
+            state = "was retired by it"
+        else:
+            state = "is not one it holds or held"
+        staged = (
+            "it has no staged key"
+            if row.staged_grant_key_id is None
+            else f"its staged key is '{row.staged_grant_key_id}'"
+        )
+        return (
+            f"Relay '{row.id}' cannot activate grant key '{kid}': the key {state}, "
+            f"and {staged}"
+        )
+
+    @staticmethod
     def _view(db: Session, row: Relay) -> RelayView:
         retired = (
             db.query(RelayRetiredGrantKey)
@@ -692,6 +733,7 @@ __all__ = [
     "ActiveGrantKeyView",
     "GrantKeysView",
     "RelayEndpointConflictError",
+    "RelayExistsError",
     "RelayGrantKeyNotStagedError",
     "RelayLeaseRecord",
     "RelayNotFoundError",

@@ -29,13 +29,15 @@ class CapacityAdminRouteError(RuntimeError):
         self.detail = detail
 
 
-#: ``(listing_id, claim, deal_ref)`` → the reservation, or ``None`` when no
-#: capacity matched the claim. Raises ``CapacityNotAdmittedError`` when no
+#: ``(listing_id, claim, deal_ref, placement_key)`` → the reservation, or
+#: ``None`` when no capacity matched the claim; ``placement_key`` is the one the
+#: site records the hold under. Raises ``CapacityNotAdmittedError`` when no
 #: admission authority stands behind the listing, ``CapacityBindingError`` when
 #: the listing's site is not configured, and ``LookupError`` when the listing has
 #: no binding.
 ReserveHook = Callable[
-    [str, Mapping[str, Any], Mapping[str, Any]], Awaitable[Mapping[str, Any] | None]
+    [str, Mapping[str, Any], Mapping[str, Any], str],
+    Awaitable[Mapping[str, Any] | None],
 ]
 #: ``(event)`` → what the storefront recorded. Raises ``LookupError`` when the
 #: reservation is unknown to the storefront.
@@ -49,7 +51,15 @@ class CapacityAdminRouteService:
         self._reserve = reserve
         self._released = released
 
-    async def reserve(self, body: Mapping[str, Any]) -> dict[str, Any]:
+    async def reserve(
+        self, body: Mapping[str, Any], *, placement_key: str
+    ) -> dict[str, Any]:
+        """Hold capacity for ``body``'s listing under ``placement_key``.
+
+        The key names this one administrative placement, derived from the
+        administrator's own request, so a repeat of that request is answered
+        with the hold it made rather than a second one.
+        """
         listing_id = str(body.get("listing_id") or "")
         if not listing_id:
             raise CapacityAdminRouteError(400, "a listing with a capacity binding is required")
@@ -58,7 +68,10 @@ class CapacityAdminRouteService:
             deal_ref["escrow_uid"] = body["escrow_uid"]
         try:
             reserved = await self._reserve(
-                listing_id, dict(body.get("required_attributes") or {}), deal_ref
+                listing_id,
+                dict(body.get("required_attributes") or {}),
+                deal_ref,
+                placement_key,
             )
         except LookupError as exc:
             raise CapacityAdminRouteError(404, str(exc)) from exc

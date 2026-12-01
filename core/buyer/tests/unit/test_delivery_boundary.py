@@ -12,6 +12,7 @@ import core_buyer.delivery as delivery
 
 MECHANISM_PACKAGES = (
     "market_contact_exchange",
+    "market_contact_exchange_storefront",
     "market_alkahest",
     "market_hosted_settlement",
 )

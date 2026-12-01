@@ -40,7 +40,7 @@ import apicredits_storefront.container as container
 from apicredits_storefront.controllers.negotiate_controller import (
     router as negotiate_router,
 )
-from apicredits_storefront.middleware.response_auth import authenticate_response
+from tests.admission import admitted
 from tests._settings_overrides import settings_overrides
 from tests.integration.credit_negotiation import (
     BUYER_SIGNER,
@@ -116,7 +116,6 @@ async def storefront(db, fake_capacity, key_records, monkeypatch):
         ],
     )
     app = FastAPI()
-    app.middleware("http")(authenticate_response)
     app.include_router(negotiate_router)
     with settings_overrides(
         **{
@@ -124,7 +123,7 @@ async def storefront(db, fake_capacity, key_records, monkeypatch):
             "identity.identifier": SELLER_SIGNER.identity.identifier,
         }
     ):
-        yield SimpleNamespace(app=app, db=db)
+        yield SimpleNamespace(app=admitted(app), db=db)
 
 
 def _buyer(app) -> StorefrontClient:

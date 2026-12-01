@@ -1,7 +1,9 @@
 """Core storefront's migrations, for every storefront composition's chain.
 
 A storefront composition's chain begins with :data:`BASELINE`, then the
-baselines of the kits it composes that own tables, then its domain's. The
+baselines of the kits it composes that own tables, then its domain's; it
+composes :data:`MIGRATIONS` after them, and :data:`ADMISSION_MIGRATIONS` after
+its own later migrations. The
 baseline is fixed DDL reproducing the market-state tables, indexes, and triggers
 the marketplace v0.3.0 release's storefront database client built; a later
 change to them is a migration after it, never an edit to it, since an adopted
@@ -13,6 +15,7 @@ from __future__ import annotations
 
 import sqlite3
 
+from market_authenticated_requests import SQLITE_REPLAY_TABLE_MIGRATION
 from market_schema_migrations import Migration
 
 _BASELINE_DDL: tuple[str, ...] = (
@@ -663,3 +666,28 @@ MIGRATIONS: tuple[Migration[sqlite3.Connection], ...] = (
     Migration("20261111_003_listing_availability", _add_listing_availability),
 )
 """Core's migrations after the baseline, composed by every storefront chain."""
+
+
+def _drop_auth_replay_reservations(connection: sqlite3.Connection) -> None:
+    """Drop the version 2 requests' replay table.
+
+    Its rows reserve version 2 requests, which a storefront refuses, so they
+    protect nothing, and they are replay state rather than evidence. Dropping
+    the table frees its pages, which the run then returns to the file system.
+    """
+    connection.execute("DROP TABLE IF EXISTS auth_replay_reservations")
+
+
+ADMISSION_MIGRATIONS: tuple[Migration[sqlite3.Connection], ...] = (
+    # The admission core's replay table, which the storefront's admission core
+    # reserves every request in.
+    SQLITE_REPLAY_TABLE_MIGRATION,
+    Migration(
+        "20261129_001_drop_auth_replay_reservations",
+        _drop_auth_replay_reservations,
+        frees_space=True,
+    ),
+)
+"""The admission core's replay table, and the version 2 replay table dropped;
+every storefront chain appends them after its own later migrations, in this
+order."""

@@ -20,7 +20,7 @@ _END = "2099-01-01 01:00"
 
 async def _committed(capacity, fake) -> str:
     binding = PublicationBinding("default", "vm", _POOL, BACKED)
-    reserved = await capacity.reserve(binding, claim={"offering_mode": "vm"})
+    reserved = await capacity.reserve(binding, placement_key="neg-1:hold", claim={"offering_mode": "vm"})
     assert reserved is not None
     reservation_id = str(reserved["capacity_reservation_id"])
     committed = await capacity.commit(

@@ -56,12 +56,28 @@ operator identity, and—when reads are gated—the acquisition pointer are
 operator-authored configuration. Contradictory or incomplete inputs stop
 startup.
 
-The descriptor is returned through the ordinary authenticated registry
-exchange. Its response proof shows that the named principal controls the
-active signing credential. That is proof of possession, not an endorsement of
-the claimed URL or operator. A directory may separately curate and sign the
-portable descriptor body; that offline assertion is a different trust layer
-from the registry's online response proof.
+The descriptor read is the registry's one public operation: its request
+carries only a request identity, the operation and a request ID, with no
+signature, and needs no read key, and the registry answers it with the version
+3 signed response bound over that identity. Nothing is reserved, since the read
+changes nothing. A client adding a registry by its URL knows no registry
+principal, so the bootstrap verifies the signed answer against the principals
+the descriptor names; that answer, bound to the client's fresh request ID,
+proves that whoever answered holds the named key at the time of the read and
+is no replay of an older descriptor. A client configured with the registry's principals verifies
+the same answer against them.
+
+That is proof of possession, not an endorsement of the claimed URL or
+operator. The bootstrap therefore makes TLS its precondition: it refuses a URL
+whose scheme is not `https`, before sending any request, unless its caller
+passes `allow_insecure_http`, an opt-in for local stacks and tests, and the
+client's certificate checking proves the host. It refuses a descriptor whose
+base URL is not the URL it read, so a site holding a certificate for its own
+name cannot pin its key under another registry's base URL. Trust on first use
+is kept for adding a registry by URL; after it, every read is verified against
+the learned principal. A directory may separately curate and sign the portable
+descriptor body; that offline assertion is a different trust layer from the
+registry's online response proof.
 
 ## Injected signer boundary
 
@@ -69,11 +85,11 @@ The registry client depends on the scheme-neutral signer interface rather than a
 
 ## Body-bound exchanges and durable replay
 
-The version 2 marketplace envelope binds the complete canonical request body, semantic mutation, resource, caller role and principal, request identity, and time. The route supplies the expected operation and resource independently of URL spelling, and query inputs that affect discovery are represented in the signed semantic body. Authentication precedes schema validation and dispatch, ensuring a valid proof cannot accompany altered listing fields.
+The registry admits every signed request through the market's admission core (`kit/authenticated-requests`), under the shared version 3 request profile, whose signature binds the body bytes' digest, caller role and principal, method, query, semantic operation, resource where the operation has one, audience, request ID, origin, and signing time. The route supplies the expected operation and resource independently of URL spelling, and query inputs that affect discovery, the filter-spec ETag among them, travel in the query the signature covers. Authentication precedes schema validation and dispatch, ensuring a valid proof cannot accompany altered listing fields.
 
-Registry responses are authenticated in the opposite direction. Their proof binds the authority principal, request identity, operation, resource, status, timestamp, and response body; the client checks it against an explicit registry trust set before treating a publication, read, update, close, or rotation result as authoritative.
+Registry responses are authenticated in the opposite direction. The version 3 response profile binds the authority principal, status, originating request, signing time, and response body; the client checks it against an explicit registry trust set before treating a publication, read, update, close, or rotation result as authoritative.
 
-Replay reservations are durable database state keyed by principal and request ID. A reservation is acquired before dispatch and leased to one attempt. Changed reuse is rejected, a concurrent attempt cannot run beside the lease owner, and an expired unfinished lease can be reclaimed. Once complete, the recorded status and body are returned under a newly signed response for an exact retry. This makes retry after a lost acknowledgement safe without weakening request freshness or duplicating a mutation.
+Replay reservations are durable rows in the admission core's replay table on the registry's own database, keyed by principal and request ID. A reservation is acquired before dispatch and leased to one attempt. Changed reuse is rejected, and a concurrent attempt cannot run beside the lease owner. Each route declares how an exact retry is resolved: listing publication, update, and deletion are recorded, so an exact retry within the retention is answered the recorded status and body under a freshly signed response and never runs again; the reads and publisher rotation and retirement run an exact retry again, and an expired unfinished lease on such a route can be reclaimed. Every row expires and a periodic sweep deletes it. This makes retry after a lost acknowledgement safe without weakening request freshness or duplicating a mutation.
 
 ## Publisher principal rotation
 
@@ -95,11 +111,13 @@ A listing's signed `storefront_url` is its own, so a storefront that moves reach
 
 ## Seller publication evidence
 
-The registry's response signature proves what the registry served, not what the seller published. A listing therefore also carries the seller's own evidence: `publisher_publication` holds `body_base64`, the exact HTTP body bytes received, and `request`, the complete authenticated version 2 envelope — principal, operation, resource, request ID, timestamp, body hash, and proof. The marketplace signature binds the canonical JSON hash, not whitespace; keeping the transport bytes preserves the original representation without pretending the protocol signs it. No secret is retained, and the per-row size is acceptable at this scale.
+The registry's response signature proves what the registry served, not what the seller published ([`adversarial-design.md`, "An authority speaks for its own records and nothing else"](../../../docs/guidance/engineering/adversarial-design.md#an-authority-speaks-for-its-own-records-and-nothing-else)). A listing therefore also carries the seller's own evidence, the seller's request record beside the body bytes: `publication` holds `body_base64`, the exact HTTP body bytes received, and `request`, the record of the seller's signed request as the admission core admitted it — every value its signature covers, as data: protocol, principal, role, method, query, operation, resource where the request named one, request ID, signing time, origin, audience, and proof. No digest is kept, since the verifier computes it from the body, and no header is kept, since the record holds every signed value and the profile's one accepted spelling rebuilds the signature base from it. The signature binds the body bytes' digest, so keeping the transport bytes keeps exactly what the seller signed. No secret is retained, and the per-row size is acceptable at this scale. Evidence the registry retained under version 2 is returned as stored, its `request` the version 2 envelope, whose own `protocol` tells a reader which verifier applies.
 
-A consumer verifies a listing's terms by decoding the body, checking its canonical hash and the envelope's signature, checking the listing identity and the `listing.publish` operation, and then reading the terms from that verified body. Historical verification uses the signed timestamp, not the live request freshness window. The registry attests which keys belong to the publisher, in `publisher_principals` at read time; the seller's proof attests the terms. One consequence of rotation follows: a listing signed by a key since retired no longer verifies until its seller republishes. An independent seller identity beside the registry-attested keys is a candidate for that write hardening. A rebuilt row has no seller evidence, and says so with nulls.
+A consumer verifies a listing's terms offline through `kit/identity`'s request evidence verifier, giving it the record, the decoded body, the listing's `publisher_principals` as the trusted principals, the `seller` role, and the `listing.publish` operation; the verifier reads either version by its `protocol`, rebuilds the signature base, computes the digest from the body, checks the proof under the principal's scheme and the principal against the trusted set, and the consumer then reads the terms from that verified body. Historical verification applies no request freshness and checks no audience membership, which concerned only the registry that admitted the request ([`adversarial-design.md`, "A record is verified as of the time it claims"](../../../docs/guidance/engineering/adversarial-design.md#a-record-is-verified-as-of-the-time-it-claims)). The registry attests which keys belong to the publisher, in `publisher_principals` at read time; the seller's proof attests the terms. One consequence of rotation follows: a listing signed by a key since retired does not verify until its seller republishes. An independent seller identity beside the registry-attested keys is a candidate for that write hardening. A rebuilt row has no seller evidence, and says so with nulls.
 
-Status and oracle updates do not rewrite the publication evidence. `publisher_updates` holds, per mutable field, the latest signed update in the same `{body_base64, request}` shape, so an oracle change is never presented as part of the original signed publication. A republication replaces the publication evidence and clears the oracle update's, since it replaces the commercial content; it keeps the status update's when it states no status. Full mutation history is not kept; a consumer that needs it, or a versioned identity protocol that changes the envelope, is the trigger to revisit the shape.
+Status and oracle updates do not rewrite the publication evidence. `updates` maps each field a signed update changed, `status` or `oracle_address`, to that update's publication in the same `{body_base64, request}` shape, so an oracle change is never presented as part of the original signed publication. A republication overwrites the publication evidence and clears the oracle update's, since it supersedes the commercial content; it keeps the status update's when it states no status. Full mutation history is not kept; a consumer that needs it is the trigger to revisit the shape.
+
+The read lays this evidence over the seller's published document, whose shape admits any extra field, so a seller's published document may not carry `publication`, `updates`, `publisher_publication`, or `publisher_updates`: publication refuses each by name as reserved registry metadata. The last two are the names a consumer's previously retained record may hold the evidence under, so no seller term is silently overwritten by evidence or read as evidence.
 
 ## Listing pricing and the resize carrier
 

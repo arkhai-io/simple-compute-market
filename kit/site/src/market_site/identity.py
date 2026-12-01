@@ -2,8 +2,8 @@
 
 Nothing here is domain-specific. A site authority verifies signed requests and
 signs its own responses whether its inventory is virtual machines, bare metal
-or prepaid API credits, so the resolution belongs beside the middleware that
-consumes it rather than repeated in each service that mounts the router.
+or prepaid API credits, so the resolution belongs beside the route contracts the
+admission core reads rather than repeated in each service that mounts the router.
 
 Deliberately takes plain values -- a credential reference, a pinned principal,
 a mapping of role to principal entries -- rather than a settings object. Each
@@ -23,6 +23,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
+from market_authenticated_requests import Trust
 from market_identity import (
     CredentialProviderError,
     CredentialProviderKind,
@@ -33,6 +34,8 @@ from market_identity import (
     create_signer,
     default_credential_registry,
 )
+
+from market_site.auth import TrustsNoOne
 
 logger = logging.getLogger(__name__)
 
@@ -82,10 +85,9 @@ def resolve_trusted_principals(
 
     A role with no entries is *absent*, not empty. `TrustedIdentitySet` refuses
     to be empty, and the distinction is load-bearing: `expected_principals`
-    raises for an absent role and the middleware turns that into a signed
-    refusal naming the missing configuration. Silently trusting nobody and
-    silently trusting anybody are both worse than saying which role was never
-    configured.
+    raises for an absent role, and `SiteIdentity.trust` answers it with a trust
+    that admits nobody and logs which role was never configured. Silently
+    trusting anybody is worse than saying so.
     """
     resolved: dict[str, TrustedIdentitySet] = {}
     for role, entries in dict(configured or {}).items():
@@ -226,7 +228,14 @@ class SiteIdentity:
     def expected_principals(self, role: str) -> TrustedIdentitySet:
         """The principals trusted for one caller role.
 
-        Raises for a role nobody is configured for; `SiteAuthMiddleware` turns
-        that into a signed refusal naming the gap.
+        Raises for a role nobody is configured for, since a trusted set cannot
+        be empty; :meth:`trust` answers that role with a trust admitting nobody.
         """
         return self.trusted_principals[role.strip().lower()]
+
+    def trust(self, role: str) -> Trust:
+        """Whom the authority trusts in one caller role, for the admission core:
+        the configured principals, or nobody for a role none is configured for."""
+
+        trusted = self.trusted_principals.get(role.strip().lower())
+        return trusted if trusted is not None else TrustsNoOne(role)

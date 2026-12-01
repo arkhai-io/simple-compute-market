@@ -7,7 +7,8 @@ service, external credential, browser or container is required or created.
 
 The checkout-owned environment installs internal dependencies from fresh `.dist`
 wheels. The invocation creates and deletes its own SQLite database and mounts the
-production router on FastAPI with an in-process ASGI transport. Buyer, seller,
+production router on FastAPI, under an admission core over that database as a
+storefront mounts it, with an in-process ASGI transport. Buyer, seller,
 administrator and stranger use explicitly deterministic public development
 identities; never use them on a public network. No inherited deployment selector
 or ignored configuration is consumed.
@@ -65,7 +66,8 @@ the owning adapter's SignedDeliveryEndClaim at durable receipt time. Claim and
 proof are stored atomically with receipt/end recording, not regenerated on retry.
 The adapter verifies the Agreement digest, exact seller and exact claim, maps the
 unchanged claim into Filing.concurrence, and refuses a one-second backdate.
-The neutral receipt verifier continues to verify request/response v2 signatures;
+The neutral receipt verifier checks a receipt's request and response through the
+identity kit's evidence verifiers, version 3 records and version 2 envelopes alike;
 no competing claim frame or standalone acknowledgement claim is introduced.
 
 The previous neutral test asserted the temporary null-only embedding gate. Its

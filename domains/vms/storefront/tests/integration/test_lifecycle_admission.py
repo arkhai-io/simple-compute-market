@@ -96,7 +96,7 @@ async def test_future_end_sends_and_records_mid_minute_without_rounding(db):
     binding = await _persist_terminal_negotiation(
         db, agreement_ref="precision", listing_id="precision", pool_id="precision",
     )
-    reserved = await capacity.reserve(binding, claim={"offering_mode": "vm"},
+    reserved = await capacity.reserve(binding, placement_key="neg-1:hold", claim={"offering_mode": "vm"},
                                       deal_ref={"negotiation_id": "precision"})
     reservation = reserved["capacity_reservation_id"]
     await capacity.commit(binding, resource_id=None, capacity_reservation_id=reservation,

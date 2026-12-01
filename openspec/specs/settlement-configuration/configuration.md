@@ -148,7 +148,8 @@ deal alive past the removal of the retiring entry, which ends the cutover. Each 
 optional but required on a retiring entry, and `retiring` (default false). A nonempty list must include the
 current `service_identity` as a non-retiring entry. With no list, that identity
 alone remains trusted. Receipt signatures are checked at `approvedAt`; snapshot
-signatures at `observedAt`. A valid current-key snapshot may attest an embedded
+signatures at `observedAt`
+([`adversarial-design.md`, "A record is verified as of the time it claims"](../../../docs/guidance/engineering/adversarial-design.md#a-record-is-verified-as-of-the-time-it-claims)). A valid current-key snapshot may attest an embedded
 receipt from a configured retiring identity valid at its approval, without
 rewriting the receipt or its proof. Callers pass their durable minimum event
 sequence to the shared snapshot verifier; wrong mode, deal or regressing state
@@ -160,7 +161,8 @@ storefront's clock and still decide a rate delivery phase; a snapshot observed a
 of that clock is fresh. The payment authority's clock and the storefront's are
 independent claims, so the window is a liveness allowance for skew and latency, not an
 ordering: every stop, end and funding bound is still checked at the storefront's own
-clock, and a staler snapshot answers pending until it is refreshed.
+clock, and a staler snapshot answers pending until it is refreshed
+([`adversarial-design.md`, "Freshness is a tolerance, not an order"](../../../docs/guidance/engineering/adversarial-design.md#freshness-is-a-tolerance-not-an-order)).
 
 Agreement attachment is set on each side. A buyer's `attach_agreement` (default `false`)
 attaches the exact Agreement when it approves a payment; setting it in a seller

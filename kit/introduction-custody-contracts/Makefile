@@ -1,0 +1,18 @@
+# Every uv command in this Makefile uses the repository's declared Python version.
+export UV_PYTHON := $(or $(shell cat ../../.python-version 2>/dev/null),$(error ../../.python-version not found))
+export UV_BUILD_CONSTRAINT := $(or $(wildcard $(abspath ../../build-constraints.txt)),$(error ../../build-constraints.txt not found))
+
+DIST_DIR ?= ../../.dist
+
+.PHONY: build init reinit test
+
+build: ## Build the wheel into the shared .dist/
+	uv build --wheel --out-dir $(DIST_DIR)
+
+init: reinit ## Create or update the environment
+
+reinit: ## Reinstall the local package environment
+	python3 ../../scripts/uv_project.py reinit
+
+test: reinit ## Run the unit tests
+	uv run pytest tests/unit -q

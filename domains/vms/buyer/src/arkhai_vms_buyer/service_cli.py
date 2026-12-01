@@ -8,10 +8,10 @@ reclaim the escrow if it expires uncollected. `market service --from
 <run_id>` is that engine: a foreground loop over the same run-log the
 buy/settle stages share, restartable at any point.
 
-Heartbeats use the same scheme-neutral, body-bound marketplace v2 request
-contract as every other buyer action. The authenticated timestamp also
-provides the heartbeat's claimed send time, which the seller holds to strict
-per-deal monotonicity.
+Heartbeats use the same scheme-neutral, body-bound marketplace request
+signature as every other buyer action. The request's signed origin, its first
+signing instant, which an exact retry repeats, is the heartbeat's claimed send
+time, which the seller holds to strict per-deal monotonicity.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ def send_heartbeat(
     resolve_seller_principals,
     status: str = "healthy",
 ) -> dict[str, Any]:
-    """Send one v2 body-bound, principal-bound heartbeat."""
+    """Send one body-bound, principal-bound signed heartbeat."""
     from core_buyer.orchestration import _signed_json
 
     return _signed_json(

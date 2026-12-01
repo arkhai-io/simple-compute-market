@@ -1,4 +1,10 @@
-"""Buyer peer messages and delivery reads over marketplace identity v2."""
+"""Buyer peer messages and delivery reads over the marketplace version 3 profile.
+
+The buyer signs each request itself, addressed to the seller's storefront
+principals, and accepts only an answer those principals signed and bound to it.
+An exact retry under a remembered request ID repeats its first signing instant as
+its origin, re-signed now.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +12,7 @@ import base64
 import hashlib
 import re
 import uuid
+from collections import OrderedDict
 from urllib.parse import quote
 
 import httpx
@@ -16,10 +23,14 @@ from market_deal_lifecycle_contracts.models import (
 )
 from market_deal_lifecycle_contracts.routes import lifecycle_route
 from market_identity import (
-    EMPTY_BODY, AuthenticatedResponse, EnvelopeCapture, Identity, RequestEnvelope,
-    SignatureProof, Signer, TrustedIdentitySet, canonical_body_hash, canonical_json,
-    capture_envelope, sign_request, verify_response,
+    EMPTY_BODY, EnvelopeCapture, MarketRequest, Signer, TrustedIdentitySet, canonical_json,
+    capture_envelope, sign_market_request, verify_market_response,
 )
+from market_identity.wire import SIGNATURE
+
+#: How many recent request IDs the client remembers, so an exact retry repeats its
+#: origin and a changed reuse is refused before it is sent.
+_REMEMBERED_REQUESTS = 1024
 
 
 class LifecycleClientError(ValueError):
@@ -46,7 +57,7 @@ class LifecycleClient:
         self._publishers = expected_publishers
         self._capture = capture
         self._skew = max_timestamp_skew
-        self._requests: dict[str, tuple[str, str, str]] = {}
+        self._requests: OrderedDict[str, tuple[tuple[str, str, bytes], int]] = OrderedDict()
         self._responses: dict[str, SignedEndDeliveryReceipt] = {}
         self._end_receipts: dict[tuple[str, str], SignedEndDeliveryReceipt] = {}
         self._client = httpx.AsyncClient(base_url=base_url.rstrip("/"), timeout=timeout, transport=transport)
@@ -99,7 +110,7 @@ class LifecycleClient:
         return acknowledgement
 
     def end_receipt(self, negotiation_id: str, operation_key: str) -> SignedEndDeliveryReceipt:
-        """Exact envelopes for offline Agreement-bound verification and evidence."""
+        """The exact signed records and bodies, for offline Agreement-bound verification and evidence."""
         return self._end_receipts[negotiation_id, operation_key]
 
     async def read(self, negotiation_id: str, *, request_id: str | None = None) -> LifecycleRead:
@@ -119,61 +130,59 @@ class LifecycleClient:
             raise ValueError("negotiation_id does not match the lifecycle route")
         method = route["method"]
         request_id = uuid.uuid4().hex if request_id is None else request_id
-        digest = canonical_body_hash(body)
-        context = (method, negotiation_id, digest)
-        if request_id in self._requests and self._requests[request_id] != context:
-            raise ValueError("request_id was reused with changed request content")
-        self._requests[request_id] = context
-        request = sign_request(signer=self._signer, envelope=RequestEnvelope(
-            role="buyer", principal=self._signer.identity, method=method, operation=operation,
-            resource=negotiation_id, request_id=request_id, timestamp=injected_time.now(), body_hash=digest,
-        ))
-        headers = {
-            "Accept": "application/json", "X-Market-Signature-Version": request.protocol,
-            "X-Market-Identity-Scheme": request.principal.scheme.value,
-            "X-Market-Identity-Identifier": request.principal.identifier,
-            "X-Market-Role": request.role, "X-Market-Request-ID": request.request_id,
-            "X-Market-Timestamp": str(request.timestamp), "X-Market-Signature": request.proof.value,
-        }
         content = None if body is EMPTY_BODY else canonical_json(body)
+        context = (method, negotiation_id, content or b"")
+        now = injected_time.now()
+        remembered = self._requests.get(request_id)
+        if remembered is not None and remembered[0] != context:
+            raise ValueError("request_id was reused with changed request content")
+        origin = now if remembered is None else remembered[1]
+        self._requests[request_id] = (context, origin)
+        self._requests.move_to_end(request_id)
+        while len(self._requests) > _REMEMBERED_REQUESTS:
+            self._requests.popitem(last=False)
+        request = MarketRequest(
+            method=method, role="buyer", operation=operation, resource=negotiation_id,
+            request_id=request_id, origin=origin,
+        )
+        signed = sign_market_request(
+            signer=self._signer, request=request, body=content or b"", created=now,
+            audience=self._publishers,
+        )
+        assert signed.record is not None
+        headers = {"Accept": "application/json", **signed.headers}
         if content is not None:
             headers["Content-Type"] = "application/json"
         try:
             response = await self._client.request(method, path, content=content, headers=headers)
         except httpx.TransportError as exc:
             raise LifecycleClientError("lifecycle transport failed; outcome is unknown") from exc
+        if not any(name.lower() == SIGNATURE.lower() for name in response.headers):
+            raise LifecycleClientError(
+                "lifecycle answer carries no response authentication", status_code=response.status_code,
+            )
+        reference = injected_time.now()
+        verified = verify_market_response(
+            status=response.status_code, headers=response.headers, body=response.content,
+            request=request.binding, expected_principals=self._publishers, now=reference,
+            max_skew=self._skew,
+        )
+        if not verified.verified or verified.record is None:
+            raise LifecycleClientError(f"lifecycle response authentication failed: {verified.code.value}", status_code=response.status_code)
+        capture_envelope(self._capture, envelope=verified.record, raw_body=response.content,
+                         verified_at=reference, expected_principals=self._publishers)
+        capture_envelope(self._capture, envelope=signed.record, raw_body=content or b"",
+                         verified_at=reference, expected_principals=TrustedIdentitySet(identities=(self._signer.identity,)))
         try:
             payload = response.json()
-            principal = Identity.model_validate({
-                "scheme": response.headers["X-Market-Identity-Scheme"],
-                "identifier": response.headers["X-Market-Identity-Identifier"],
-            })
-            authenticated = AuthenticatedResponse(
-                protocol=response.headers["X-Market-Signature-Version"],
-                role=response.headers["X-Market-Role"], principal=principal,
-                method=method, operation=operation, resource=negotiation_id,
-                request_id=response.headers["X-Market-Request-ID"],
-                timestamp=int(response.headers["X-Market-Timestamp"]), status=response.status_code,
-                body_hash=canonical_body_hash(payload),
-                proof=SignatureProof(scheme=principal.scheme, value=response.headers["X-Market-Signature"]),
-            )
-        except (KeyError, ValueError, TypeError) as exc:
-            raise LifecycleClientError("unreadable lifecycle response authentication", status_code=response.status_code) from exc
-        reference = injected_time.now()
-        verified = verify_response(
-            authenticated, body=payload, now=reference, max_skew=self._skew,
-            expected_role="seller", expected_principals=self._publishers, expected_method=method,
-            expected_operation=operation, expected_resource=negotiation_id, expected_request_id=request_id,
-            capture=self._capture, raw_body=response.content, headers=response.headers,
-        )
-        if not verified.verified:
-            raise LifecycleClientError(f"lifecycle response authentication failed: {verified.code.value}", status_code=response.status_code)
-        capture_envelope(self._capture, envelope=request, raw_body=content or b"", headers=headers,
-                         verified_at=reference, expected_principals=TrustedIdentitySet(identities=(request.principal,)))
+        except ValueError as exc:
+            raise LifecycleClientError("lifecycle response must be JSON", status_code=response.status_code) from exc
         if operation == "lifecycle_peer" and isinstance(body, dict) and body.get("kind") == "end_delivery" and not response.is_error:
+            # The receipt is the records of what was sent and what verified, each
+            # with its exact bytes, so it verifies offline against the Agreement.
             self._responses[request_id] = SignedEndDeliveryReceipt(
-                request=request, request_body=base64.b64encode(content or b""),
-                response=authenticated, response_body=base64.b64encode(response.content),
+                request=signed.record, request_body=base64.b64encode(content or b""),
+                response=verified.record, response_body=base64.b64encode(response.content),
             )
         if response.is_error:
             raise LifecycleClientError(f"lifecycle HTTP {response.status_code}: {payload}", status_code=response.status_code)

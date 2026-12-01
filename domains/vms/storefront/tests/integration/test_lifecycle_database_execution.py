@@ -1,15 +1,57 @@
-"""Lifecycle recovery, operator and negotiation work leave the event loop available."""
+"""Lifecycle recovery, operator work and negotiation evidence capture leave the
+event loop available.
+
+Negotiation evidence is kept through the admission core's signed-outcome hook,
+which the core runs in a worker thread before it sends the answer; the case
+drives that capture through the storefront's own core.
+"""
 
 import asyncio
 import threading
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 from market_deal_servicing.evidence import transaction
-from market_identity import canonical_json
 
+from market_authenticated_requests import Answer, SignedOutcome
+from market_identity import (
+    MarketRequest,
+    RequestBinding,
+    TrustedIdentitySet,
+    canonical_json,
+    sign_market_request,
+    sign_market_response,
+)
+
+import market_storefront.admission as admission
 from tests.integration.test_payment_settlement import BUYER, NEGOTIATION, SELLER, make
+
+
+def _accepting_round(h) -> Answer:
+    """The storefront's signed answer accepting a buyer's round, as its core
+    hands it to the signed-outcome hook."""
+    now = h.lifecycle.clock()
+    request_body = canonical_json({"action": "accept", "buyer_principal": BUYER.identity.model_dump(mode="json")})
+    request = MarketRequest(
+        method="POST", role="buyer", operation="negotiate_continue", resource=NEGOTIATION,
+        request_id="fixture-round", origin=now,
+    )
+    signed_request = sign_market_request(
+        signer=BUYER, request=request, body=request_body, created=now,
+        audience=TrustedIdentitySet(identities=(SELLER.identity,)),
+    )
+    response_body = canonical_json({
+        "negotiation_id": NEGOTIATION, "action": "accept", "agreement_bytes": "fixture accepted agreement",
+    })
+    response = sign_market_response(
+        signer=SELLER, status=200, body=response_body,
+        request=RequestBinding(method="POST", operation="negotiate_continue", resource=NEGOTIATION,
+                               request_id="fixture-round"),
+        created=now,
+    )
+    return Answer(200, [], response_body, SignedOutcome(
+        request=signed_request.record, request_body=request_body,
+        response=response.record, response_body=response_body,
+    ))
 
 
 @pytest.mark.asyncio
@@ -38,18 +80,7 @@ async def test_busy_writer_does_not_block_lifecycle_operations(make, operation):
             NEGOTIATION, actor=SELLER.identity, operation_key="operator-end", reason="fixture maintenance",
         )
     else:
-        request = SimpleNamespace(
-            state=SimpleNamespace(marketplace_authenticated=SimpleNamespace(
-                principal=BUYER.identity, timestamp=h.lifecycle.clock(),
-            )),
-            body=AsyncMock(return_value=b"fixture buyer message"),
-            headers={"x-fixture-envelope": "buyer"}, method="POST",
-        )
-        action = h.lifecycle.capture_negotiation(
-            request, canonical_json({"negotiation_id": NEGOTIATION, "action": "accept",
-                                     "agreement_bytes": "fixture accepted agreement"}),
-            {"x-fixture-envelope": "seller"}, operation="negotiate_continue", resource=NEGOTIATION, status=200,
-        )
+        action = admission.core.capture(_accepting_round(h))
     task = asyncio.create_task(action)
     try:
         await asyncio.sleep(0)  # One explicit scheduling turn, not elapsed-time ordering.
@@ -60,6 +91,7 @@ async def test_busy_writer_does_not_block_lifecycle_operations(make, operation):
     assert progressed == [True], "SQLite blocked the event loop from releasing an independent writer"
     if operation == "capture_negotiation":
         record = await h.lifecycle.evidence.read(NEGOTIATION)
-        captured = [item for item in record.items if "x-fixture-envelope" in item.headers]
-        assert {item.context["role"] for item in captured} == {"buyer", "seller"}
+        kept = {item.evidence_id.split(":", 1)[0]: item for item in record.items}
+        assert "request" in kept["buyer-envelope"].context
+        assert "response" in kept["seller-envelope"].context
         assert record.acceptance_expires_at == h.data.mandate.expires

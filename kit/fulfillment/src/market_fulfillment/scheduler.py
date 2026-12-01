@@ -113,25 +113,23 @@ class PhysicalSettlementScheduler:
             )
             requirement = self._requirement(reservation, request)
             existing = tx.get_assignment(request.capacity_reservation_id)
-            enabled_pools = {pool.id: pool for pool in tx.list_enabled_pools()}
             if existing is not None:
-                pool = enabled_pools.get(existing.pool_id)
-                if pool is None or not pool_delivers_offering_mode(
-                    pool.policy_tags, requirement.offering_mode
-                ):
-                    raise NoEligibleSettlementResourceError(
-                        f"pool {existing.pool_id!r} does not declare offering mode "
-                        f"{requirement.offering_mode!r}"
-                    )
+                # The assignment is the record of a scheduling already applied,
+                # so it is answered whatever its pool has become since: a
+                # repeat that lost the first answer learns the placement it
+                # holds, which a pool disabled or withdrawn from the mode
+                # afterwards does not undo. Whether a pool still delivers
+                # governs only a new placement, below.
+                #
                 # An assignment carries the host it was placed on, and
                 # dispatching to it honours the agreement. One recorded with no
-                # host in a pool whose provider needs one can never be
-                # dispatched, so it is refused rather than returned: it can
-                # only have been placed before placement refused such
-                # candidates. It stays assigned until its reservation is
-                # released or expires, which abandons it.
+                # host by a provider that needs one can never be dispatched, so
+                # it is refused rather than returned: it can only have been
+                # placed before placement refused such candidates. It stays
+                # assigned until its reservation is released or expires, which
+                # abandons it.
                 if not existing.resource_host_id and pool_needs_host(
-                    pool.provider, self._host_requirement
+                    existing.provider, self._host_requirement
                 ):
                     raise NoEligibleSettlementResourceError(
                         f"capacity reservation {request.capacity_reservation_id!r} "

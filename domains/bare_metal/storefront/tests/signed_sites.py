@@ -4,10 +4,14 @@ A storefront verifies each site's responses against the site's service-peer
 principals, so a test that follows a rotation needs a site whose signing
 principal it can change between calls. Each :class:`SignedSite` answers the
 resource-pool projection and its version, as the capacity client reads them,
-and a lease read, as the provisioning client does, each signed as its current
-``signer`` over the route's own operation and resource. :class:`SignedSites`
-serves several by host through one transport, and builds the storefront's site
-clients over it, the production clients with only their transport replaced.
+and a lease read, as the provisioning client does. It admits a request as the
+site's admission core does, under ``kit/identity``'s version 3 profile: verified
+over the exact query and body bytes received, stating the route's own operation
+and resource, and addressed to the site's current ``signer``; and it signs every
+answer, a refusal included, as that signer over the request.
+:class:`SignedSites` serves several by host through one transport, and builds
+the storefront's site clients over it, the production clients with only their
+transport replaced.
 
 Every signer a caller passes is a development fixture, never for use on a
 public network.
@@ -16,34 +20,22 @@ public network.
 from __future__ import annotations
 
 import json
-import time
 from collections.abc import Mapping
 from typing import Any
 
 import httpx
+import injected_time
 from compute_provisioning_client import ComputeProvisioningClient
-from compute_provisioning_contracts import (
-    PROVISIONING_ROUTE_TABLE,
-    canonical_provisioning_request_body,
-)
+from compute_provisioning_contracts import PROVISIONING_ROUTE_TABLE
 from market_identity import (
-    EMPTY_BODY,
-    ResponseEnvelope,
+    RequestBinding,
     Signer,
-    canonical_body_hash,
-    sign_response,
+    sign_market_response,
+    stated_request_binding,
+    verify_market_request,
 )
 from market_site_client import SiteCapacityClient
-from market_site_client.client import (
-    IDENTITY_IDENTIFIER_HEADER,
-    IDENTITY_SCHEME_HEADER,
-    REQUEST_ID_HEADER,
-    ROLE_HEADER,
-    SIGNATURE_HEADER,
-    SIGNATURE_VERSION_HEADER,
-    TIMESTAMP_HEADER,
-    resolve_capacity_route,
-)
+from market_site_client.client import resolve_capacity_route
 
 from arkhai_bare_metal_storefront.site_clients import SiteClientFactories
 from source_sites import listing_source_projection
@@ -60,7 +52,7 @@ class SignedSite:
 
     def answer(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
-        sent = json.loads(request.content) if request.content else EMPTY_BODY
+        sent = json.loads(request.content) if request.content else None
         if path.startswith(_CAPACITY_PREFIX):
             if path.endswith("/version"):
                 body: Any = {
@@ -80,39 +72,46 @@ class SignedSite:
                 "lease_end_utc": "2030-01-01T00:00:00+00:00",
                 "status": "active",
             }
-            contract, resource = PROVISIONING_ROUTE_TABLE.resolve(
-                request.method,
-                path,
-                canonical_provisioning_request_body(request.method, path, sent, query={}),
-            )
+            contract, resource = PROVISIONING_ROUTE_TABLE.resolve(request.method, path, sent)
             operation = contract.operation
-        signed = sign_response(
+        stated = stated_request_binding(method=request.method, headers=request.headers)
+        if stated is None:
+            return httpx.Response(400, json={"detail": "no request identity"})
+        binding = RequestBinding(
+            method=request.method,
+            operation=operation,
+            resource=resource,
+            request_id=stated.request_id,
+        )
+        raw_query = request.url.query.decode("ascii")
+        verification = verify_market_request(
+            method=request.method,
+            headers=request.headers,
+            body=request.content,
+            query="?" + raw_query if raw_query else "",
+        )
+        verified = verification.request
+        if verified is None:
+            return self._signed(binding, 401, {"detail": verification.code.value})
+        if (verified.operation, verified.resource) != (operation, resource):
+            return self._signed(binding, 400, {"code": "operation_mismatch"})
+        if not verified.addressed_to(self.signer.identity):
+            return self._signed(binding, 421, {"code": "audience_mismatch"})
+        return self._signed(binding, 200, body)
+
+    def _signed(self, binding: RequestBinding, status: int, payload: Any) -> httpx.Response:
+        content = json.dumps(payload).encode()
+        signature = sign_market_response(
             signer=self.signer,
-            envelope=ResponseEnvelope(
-                role="service",
-                principal=self.signer.identity,
-                method=request.method,
-                operation=operation,
-                resource=resource,
-                request_id=request.headers[REQUEST_ID_HEADER],
-                timestamp=int(time.time()),
-                status=200,
-                body_hash=canonical_body_hash(body),
-            ),
+            status=status,
+            body=content,
+            request=binding,
+            created=injected_time.now(),
         )
         return httpx.Response(
-            200,
-            content=json.dumps(body).encode(),
-            headers={
-                "content-type": "application/json",
-                SIGNATURE_VERSION_HEADER: signed.protocol,
-                IDENTITY_SCHEME_HEADER: signed.principal.scheme.value,
-                IDENTITY_IDENTIFIER_HEADER: signed.principal.identifier,
-                ROLE_HEADER: signed.role,
-                REQUEST_ID_HEADER: signed.request_id,
-                TIMESTAMP_HEADER: str(signed.timestamp),
-                SIGNATURE_HEADER: signed.proof.value,
-            },
+            status,
+            content=content,
+            headers={"content-type": "application/json", **signature.headers},
         )
 
 

@@ -161,11 +161,11 @@ class CapacityReservation(Base):
     )
     deal_ref = Column(JSON, nullable=True)
     escrow_uid = Column(String, nullable=True, index=True)  # lifted from deal_ref
-    # ``deal_ref["placement_key"]`` as reserve recorded it: the deal and the
-    # purpose of the placement, under which an exact replay of the reserve
-    # returns this row in whatever state it has reached. Unique, because a
-    # replay must find one recorded reservation; null for a reserve without
-    # the key.
+    # The placement key reserve recorded: the placement, under which an exact
+    # replay of the reserve returns this row in whatever state it has
+    # reached. Unique, because a replay must find one recorded reservation;
+    # null for a row no reserve admitted under a key: a resize's replacement,
+    # or one recorded before this column.
     placement_key = Column(String, nullable=True, unique=True, index=True)
     # The reserve request a placement key was admitted for — claim, offering
     # mode and lease window as asked — against which a replay is compared.

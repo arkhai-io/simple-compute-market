@@ -25,7 +25,6 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-from core_storefront.auth import signed_response_headers
 from market_alkahest import ALKAHEST_CHAIN_PROBE_LOOP, AlkahestChainProbe, ProbedChain
 from market_capacity_publication import SiteEventCycle
 from market_config.config_loader import ChainConfig
@@ -54,13 +53,14 @@ from apicredits_storefront.lifecycle_steps import (
     register_api_credit_lifecycle_steps,
     register_api_credit_loops,
 )
-from apicredits_storefront.middleware import admin_auth
 from apicredits_storefront.services.system_service import SystemService
 from apicredits_storefront.settlement_composition import (
     build_storefront_settlement_registry,
 )
 from apicredits_storefront.utils import config as storefront_config
+from tests.admission import trust_administrators
 from tests._settings_overrides import settings_overrides
+from tests.site_authority import signed_site_answer, verified_site_request
 from tests.integration.test_publish_reconcile import _QuotaRuntime, _quota_service
 
 # Deterministic development keys for this test only; never used on any network.
@@ -131,11 +131,7 @@ async def storefront(db, monkeypatch):
     monkeypatch.setattr(
         container, "resolved_system_service", SystemService(sqlite_client=db)
     )
-    monkeypatch.setattr(
-        admin_auth,
-        "resolve_admin_identities",
-        lambda: TrustedIdentitySet(identities=(ADMIN_SIGNER.identity,)),
-    )
+    trust_administrators(monkeypatch, ADMIN_SIGNER.identity)
     def start(site: _QuotaSite) -> None:
         register_api_credit_lifecycle_steps(loops)
         with settings_overrides(
@@ -440,18 +436,15 @@ class _CreditsLedger:
             raise httpx.ConnectError("connection refused", request=request)
         self.registrations += 1
         resource_id = request.url.path.rsplit("/", 1)[-1]
-        body = {"resource_id": resource_id}
-        headers = signed_response_headers(
-            signer=_LEDGER_SIGNER,
-            role="service",
-            method=request.method,
+        verified = verified_site_request(
+            request,
+            authority=_LEDGER_SIGNER,
             operation="capacity_resource_put",
             resource=resource_id,
-            request_id=request.headers["X-Market-Request-ID"],
-            status=200,
-            body=body,
         )
-        return httpx.Response(200, json=body, headers=headers)
+        return signed_site_answer(
+            verified, authority=_LEDGER_SIGNER, status=200, body={"resource_id": resource_id}
+        )
 
 
 async def test_the_seed_completes_once_the_credits_service_answers(
@@ -515,10 +508,11 @@ async def test_the_seed_completes_once_the_credits_service_answers(
 
 
 async def test_an_unsigned_status_read_is_refused(storefront):
-    # Rejection path: system status is the administrator's signed read.
+    # Rejection path: system status is the administrator's signed read, and a
+    # request carrying no signature states no profile the storefront accepts.
     app = storefront[0]
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://seller"
     ) as client:
         response = await client.get("/api/v1/system/status")
-    assert response.status_code == 401
+    assert response.status_code == 400

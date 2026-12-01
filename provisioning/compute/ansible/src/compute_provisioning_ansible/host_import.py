@@ -29,6 +29,9 @@ HOST_IMPORT_ROUTES = (
         "path": HOST_IMPORT_PATH,
         "operation": "provisioning_hosts_import",
         "roles": ("admin",),
+        # An upsert: an exact retry of the multipart import resends identical
+        # bytes, which a later host write would be overwritten by.
+        "exact_retry": "recorded",
     },
 )
 

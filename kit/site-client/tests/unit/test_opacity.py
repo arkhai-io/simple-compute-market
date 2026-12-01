@@ -27,6 +27,7 @@ async def test_reserve_commit_send_no_placement_fields() -> None:
     )
 
     reservation = await capacity.reserve(
+        placement_key="neg-opaque:settlement",
         claim={
             "offering_mode": "vm",
             "pool_id": "host-private",
