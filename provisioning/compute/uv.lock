@@ -135,7 +135,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-authenticated-requests"
-version = "0.1.0"
+version = "0.2.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -147,7 +147,7 @@ dependencies = [
     { name = "starlette" },
 ]
 wheels = [
-    { path = "arkhai_kit_authenticated_requests-0.1.0-py3-none-any.whl" },
+    { path = "arkhai_kit_authenticated_requests-0.2.0-py3-none-any.whl" },
 ]
 
 [[package]]

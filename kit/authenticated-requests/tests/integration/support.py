@@ -9,7 +9,9 @@ no target, recorded, and keeps the request's record and body as evidence. ``POST
 /fail`` and ``POST /fail-again`` raise after writing, recorded and re-run. ``POST
 /slow`` waits for the test before answering, and ``POST /hold`` holds the
 database's write lock until the test lets it commit. ``POST /admin/time`` sets the
-injected time and re-runs. ``GET /descriptor`` is a public operation, answering the
+injected time and re-runs. ``/items/{item}/raise`` and ``POST /items`` keep the
+account each admitted request authenticated, for a test of the core's account
+authentication. ``GET /descriptor`` is a public operation, answering the
 toy's name. ``GET /health`` is unauthenticated. Every write counts its dispatches.
 """
 
@@ -29,6 +31,8 @@ import httpx
 import injected_time
 from fastapi import Depends, FastAPI, Request
 from market_identity import (
+    AccountIssuer,
+    AccountView,
     Ed25519Signer,
     ExactRetry,
     MarketRequest,
@@ -113,6 +117,7 @@ class Toy:
     hold_finish: asyncio.Event = field(default_factory=asyncio.Event)
     retries: list[bool] = field(default_factory=list)
     kept: list[Admitted] = field(default_factory=list)
+    accounts: list[AccountView | None] = field(default_factory=list)
     engines: list[Any] = field(default_factory=list)
 
     def count(self, operation: str) -> None:
@@ -252,6 +257,7 @@ def build_app(toy: Toy, core: AdmissionCore, *, form: str, extra: list[Route] | 
     async def item_raise(item: str, request: Request, admission: Admitted = admitted(raise_route)) -> dict[str, Any]:
         toy.count("item_raise")
         toy.retries.append(admission.exact_retry)
+        toy.accounts.append(admission.account)
         value = json.loads(await request.body())["value"]
         return {"item": item, "value": toy.write(item, value, at_least=True)}
 
@@ -286,6 +292,7 @@ def build_app(toy: Toy, core: AdmissionCore, *, form: str, extra: list[Route] | 
     async def item_publish(request: Request, admission: Admitted = admitted(publish_route)) -> dict[str, Any]:
         toy.count("item_publish")
         toy.kept.append(admission)
+        toy.accounts.append(admission.account)
         document = json.loads(await request.body())
         return {"item": document["item"], "value": toy.write(document["item"], document["value"], at_least=False)}
 
@@ -359,9 +366,11 @@ class Caller:
         raw_body: bytes | None = None,
         query: str = "",
         sent_query: str | None = None,
+        account: str | None = None,
     ) -> httpx.Response:
         """Send a signed request covering ``query``, sent with ``sent_query`` where
-        a test alters it after signing, else with ``query`` itself."""
+        a test alters it after signing, else with ``query`` itself, carrying the
+        account certificate ``account`` where one is given."""
 
         payload = raw_body if raw_body is not None else (b"" if body is None else json.dumps(body).encode())
         now = injected_time.now()
@@ -379,6 +388,7 @@ class Caller:
             created=now if created is None else created,
             query=query,
             audience=audience or self.authority,
+            account=account,
         ).headers
         target = path + (query if sent_query is None else sent_query)
         return await self.client.request(method, target, content=payload, headers=headers)
@@ -441,6 +451,7 @@ def make_core(
     busy_timeout: float = 5.0,
     trust: Callable[[str], Trust] | None = None,
     on_signed_outcome: Callable[[SignedOutcome], None] | None = None,
+    account_issuers: tuple[AccountIssuer, ...] = (),
 ) -> AdmissionCore:
     trusted = {
         "seller": TrustedIdentitySet(identities=(caller.identity,)),
@@ -456,6 +467,7 @@ def make_core(
         time_setting_operation="time_set",
         sleep=sleep,
         on_signed_outcome=on_signed_outcome or (outcomes.append if outcomes is not None else None),
+        account_issuers=account_issuers,
     )
 
 
@@ -511,6 +523,7 @@ def make_world(
     busy_timeout: float = 5.0,
     trust: Callable[[str], Trust] | None = None,
     on_signed_outcome: Callable[[SignedOutcome], None] | None = None,
+    account_issuers: tuple[AccountIssuer, ...] = (),
 ) -> World:
     """The toy in ``form`` over a replay store of ``store_kind``; a test meeting a
     held write lock passes ``busy_timeout=0``."""
@@ -521,5 +534,6 @@ def make_world(
     core = make_core(
         toy, caller=caller_signer, authority=signer, outcomes=outcomes, sleep=sleep, wrap_store=wrap_store,
         store_kind=store_kind, busy_timeout=busy_timeout, trust=trust, on_signed_outcome=on_signed_outcome,
+        account_issuers=account_issuers,
     )
     return World(toy=toy, core=core, app=build_app(toy, core, form=form), caller_signer=caller_signer, authority=signer, outcomes=outcomes)

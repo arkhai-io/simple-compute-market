@@ -1,12 +1,12 @@
 [project]
 name = "arkhai-kit-authenticated-requests"
-version = "0.1.0"
+version = "0.2.0"
 license = "MIT"
 description = "The admission core every marketplace authority authenticates its requests through: version 3 verification, replay reservation, exact-retry resolution, and signed answers"
 requires-python = ">=3.10,<3.14"
 dependencies = [
     "arkhai-injected-time>=0.1.0",
-    "arkhai-kit-identity>=0.6.0",
+    "arkhai-kit-identity>=0.7.0",
     "arkhai-kit-schema-migrations>=0.1.0",
     "arkhai-request-replay>=0.1.0",
     "fastapi>=0.115",
@@ -33,6 +33,9 @@ packages = ["src/market_authenticated_requests"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests/unit", "tests/integration"]
+# market_identity.accounts silences this one warning when it is imported, but pytest
+# restores its filters after collection, where the import happens.
+filterwarnings = ["ignore:EdDSA is deprecated:UserWarning"]
 
 [dependency-groups]
 dev = [

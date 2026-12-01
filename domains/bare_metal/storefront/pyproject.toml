@@ -37,7 +37,7 @@ dependencies = [
     "arkhai-kit-settlement-runtime>=0.8.0",
     "arkhai-kit-schema-migrations>=0.2.0",
     "arkhai-kit-storefront==0.13.1",
-    "arkhai-kit-authenticated-requests>=0.1.0",
+    "arkhai-kit-authenticated-requests>=0.2.0",
     "dynaconf>=3.0.0",
     "fastapi~=0.115.8",
     "httpx>=0.27",

@@ -21,7 +21,7 @@ dependencies = [
     "arkhai-kit-schema-migrations[sqlalchemy]>=0.2.0",
     # The admission core every signed route admits through, and its replay
     # store over the credits database.
-    "arkhai-kit-authenticated-requests[sqlalchemy]>=0.1.0",
+    "arkhai-kit-authenticated-requests[sqlalchemy]>=0.2.0",
     "arkhai-request-replay>=0.1.0",
     "dynaconf>=3.0.0",
     "fastapi>=0.115.0",

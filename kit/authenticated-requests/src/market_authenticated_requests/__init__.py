@@ -1,7 +1,8 @@
 """The admission core every authority authenticates its requests through.
 
-An authority builds one :class:`AdmissionCore` over its signer, its trust, and a
-replay store bound to its own database (:func:`sqlite_replay_store`, or
+An authority builds one :class:`AdmissionCore` over its signer, its trust, the
+account issuers it authenticates accounts from (none by default), and a replay
+store bound to its own database (:func:`sqlite_replay_store`, or
 ``market_authenticated_requests.sqlalchemy_support.sqlalchemy_replay_store`` with
 the ``sqlalchemy`` extra), and wraps its application with :func:`install`. In the
 middleware form it passes its route table; in the dependency form each route takes

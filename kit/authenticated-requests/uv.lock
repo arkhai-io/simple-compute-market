@@ -63,7 +63,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-authenticated-requests"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -96,7 +96,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
-    { name = "arkhai-kit-identity", specifier = ">=0.6.0" },
+    { name = "arkhai-kit-identity", specifier = ">=0.7.0" },
     { name = "arkhai-kit-schema-migrations", specifier = ">=0.1.0" },
     { name = "arkhai-kit-schema-migrations", extras = ["sqlalchemy"], marker = "extra == 'sqlalchemy'", specifier = ">=0.1.0" },
     { name = "arkhai-request-replay", specifier = ">=0.1.0" },

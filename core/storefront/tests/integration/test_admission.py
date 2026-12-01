@@ -40,6 +40,7 @@ from market_identity import (
     verify_request_evidence,
     verify_response_evidence,
 )
+from market_identity.fixtures.accounts import build_account_certificate
 from storefront_client import StorefrontClient, StorefrontClientError
 
 from core_database import core_database
@@ -141,7 +142,7 @@ def _storefront(tmp_path, captured: list[SignedOutcome]):
     return wrapped, database, calls
 
 
-def _signed(signer, *, role, method, operation, resource, request_id=None):
+def _signed(signer, *, role, method, operation, resource, request_id=None, account=None):
     request = MarketRequest(
         method=method,
         role=role,
@@ -156,6 +157,7 @@ def _signed(signer, *, role, method, operation, resource, request_id=None):
         body=b"",
         created=NOW,
         audience=TrustedIdentitySet(identities=(STOREFRONT.identity,)),
+        account=account,
     )
     return request, signed
 
@@ -253,6 +255,37 @@ async def test_a_route_raising_after_authentication_is_answered_with_a_signed_50
     assert response.status_code == 500
     assert _verified(response, request)
     assert "the handler failed" not in response.text
+
+
+async def test_a_storefront_trusting_no_issuer_refuses_a_valid_certificate_signed(tmp_path) -> None:
+    """marketplace-identity, "An authority trusting no issuer receives a certificate".
+
+    A rejection-path test: no storefront client carries a certificate, since no
+    storefront publishes a descriptor listing an issuer, so the request is signed
+    through the identity kit's profile, and its refusal verified as the typed client
+    verifies every answer. The certificate is valid, from the identity kit's
+    development issuer, and bound to the administrator's key.
+    """
+
+    app, database, calls = _storefront(tmp_path, [])
+    certificate = build_account_certificate(ADMINISTRATOR.identity, now=NOW)
+    request, signed = _signed(
+        ADMINISTRATOR,
+        role=ADMIN_ROLE,
+        method="POST",
+        operation="listing_pause",
+        resource="lst-1",
+        account=certificate,
+    )
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://sf") as http:
+        response = await http.post("/api/v1/admin/listings/lst-1/pause", headers=signed.headers)
+
+    assert response.status_code == 401
+    assert response.json() == {"code": "account_certificate_refused", "check": "issuer_not_trusted"}
+    assert _verified(response, request)
+    assert calls == []
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM authenticated_request_replay").fetchone() == (0,)
 
 
 async def test_health_is_served_unauthenticated(tmp_path) -> None:

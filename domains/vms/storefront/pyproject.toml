@@ -21,7 +21,7 @@ dependencies = [
     "arkhai-core-registry-client>=0.14.0",
     "arkhai-core-storefront-client>=0.31.0",
     "arkhai-core-storefront>=0.20.0",
-    "arkhai-kit-authenticated-requests>=0.1.0",
+    "arkhai-kit-authenticated-requests>=0.2.0",
     "arkhai-kit-capacity-publication==0.13.1",
     "arkhai-kit-pool-overrides==0.4.1",
     "arkhai-kit-site-client>=0.14.0",

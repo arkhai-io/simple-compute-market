@@ -215,7 +215,7 @@ requires-dist = [
     { name = "arkhai-kit-alkahest", specifier = ">=0.14.0" },
     { name = "arkhai-kit-arkhai-mediation", specifier = ">=0.1.0" },
     { name = "arkhai-kit-arkhai-payments", specifier = ">=0.9.0" },
-    { name = "arkhai-kit-authenticated-requests", specifier = ">=0.1.0" },
+    { name = "arkhai-kit-authenticated-requests", specifier = ">=0.2.0" },
     { name = "arkhai-kit-capacity-publication", specifier = "==0.13.1" },
     { name = "arkhai-kit-config", specifier = ">=0.5.0" },
     { name = "arkhai-kit-identity", specifier = "==0.7.0" },
@@ -391,7 +391,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-authenticated-requests"
-version = "0.1.0"
+version = "0.2.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -403,7 +403,7 @@ dependencies = [
     { name = "starlette" },
 ]
 wheels = [
-    { path = "arkhai_kit_authenticated_requests-0.1.0-py3-none-any.whl" },
+    { path = "arkhai_kit_authenticated_requests-0.2.0-py3-none-any.whl" },
 ]
 
 [[package]]
