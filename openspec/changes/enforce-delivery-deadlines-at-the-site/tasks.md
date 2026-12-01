@@ -1023,12 +1023,25 @@ Handoff (section 8):
 
 ## 9. Closeout
 
-- [ ] 9.1 Comment hygiene: run `make check-comment-hygiene`; any finding, or a comment the
+Order note (closeout, 2026-12-01): 9.7's checks ran before 9.3–9.6 so that a return to
+implementation would come before closeout wrote any permanent document. 9.7 found
+version bumps owed (its note), and the change returned to implementation with 9.3–9.12
+open.
+
+- [x] 9.1 Comment hygiene: run `make check-comment-hygiene`; any finding, or a comment the
   change added that names the change, a task or a review, returns the change to
   implementation.
-- [ ] 9.2 Import placement: check the imports the change added against the engineering
+  Done: `make check-comment-hygiene` passed (no change ids, task numbers or change names
+  outside `openspec/`). The comments and docstrings the change added
+  (`git diff origin/dev...HEAD`) were read for history wording and for references to a
+  review, migration or change: none. A comment on a lease "committed before the site
+  recorded deadlines" describes rows a 0.4.0 database holds; "now" in
+  `test_vm_activation_lapse.py`'s stage 05 docstring is the scenario's own sequence.
+- [x] 9.2 Import placement: check the imports the change added against the engineering
   guidance's "Imports go at module level"; one that should move returns the change to
   implementation.
+  Done: the change adds no import below module level. The added Python lines hold no
+  indented `import` or `from … import`.
 - [ ] 9.3 Documentation compliance: re-check D1–D9 against `openspec/README.md`,
   "Documentation placement", and `AGENTS.md`'s placement table, and confirm each permanent
   document written describes the current state with no wording relative to the change.
@@ -1047,6 +1060,46 @@ Handoff (section 8):
 - [ ] 9.7 Packaging: run `make check-packaging`, then `make check-architecture-change
   CHANGE=enforce-delivery-deadlines-at-the-site`, and resolve every failure (`openspec/README.md`,
   "Packaging").
+  Not done; returns the change to implementation (closeout, 2026-12-01). `make
+  check-packaging` passed (locks, environments, layers, scope, dependencies, kinds, release
+  declaration, time reads), and `make check-architecture-change
+  CHANGE=enforce-delivery-deadlines-at-the-site` passed: the change owns no architecture
+  row. The change bumps no package version, though, and no check catches the bumps it
+  owes. Read against `marketplace-v0.4.0`'s bill of materials and
+  `docs/guidance/repository/package-versions.md` ("A version changes when its contents
+  change"; "Before 1.0.0"), with `docs/guidance/engineering/versioning.md` ("One bump per
+  unit of work"):
+  - `arkhai-compute` (`domains/compute`) is still at 0.3.0, the version `marketplace-v0.4.0`
+    recorded, and its `end_classification.py` changed: `classify_site_end` and
+    `site_classification` take new required arguments (`deadline`, `payment_unobserved`,
+    `ends`), and it gains `ClassifiedEnd`. That is an incompatible change, so it owes a
+    minor bump, to 0.4.0. Until then the next load's `make check-release-versions` refuses
+    it: same version, different bytes. Its callers, `arkhai-vms-storefront` and
+    `arkhai-bare-metal-storefront`, both still on `arkhai-compute>=0.3.0`, raise their
+    floor to the bumped version.
+  - `arkhai-kit-settlement-runtime` (`kit/settlement-runtime`) is at 0.8.2. That is a
+    patch bump `dev` made from the released 0.8.1. This change replaced
+    `derive_rate_preset`'s `delivery_deadline_seconds` argument with `pool_deadline:
+    PoolDeliveryDeadline` and added `PoolDeliveryDeadline` and
+    `published_delivery_deadline`. That edit is incompatible and needs a larger bump than
+    the one the package has, so it owes the minor bump, to 0.9.0. The exact pins
+    `==0.8.2` move with it (`arkhai-kit-arkhai-payments`, `arkhai-core-buyer`,
+    `arkhai-kit-config`, `arkhai-kit-contact-exchange`, `arkhai-vms-buyer`,
+    `arkhai-bare-metal-buyer`). `arkhai-vms-storefront` and `arkhai-bare-metal-storefront`
+    publish through the cap that `ClausePublication.publish` applies, which is new in
+    this version. Their direct floors, `>=0.8.0`, rise to 0.9.0, as `versioning.md`'s
+    "Before 1.0.0" asks of a consumer that depends on the new behaviour.
+  - `arkhai-compute-delivery` relies on `selected_end` excluding echoes, which
+    `arkhai-kit-deal-servicing` 0.5.0 holds and the released 0.4.0 does not. Its floor
+    `>=0.4.0` should rise to `>=0.5.0`.
+  - The other packages the change touched were already bumped on `dev` past what 0.4.0
+    recorded, by a step as large as this change's edits need, and their consumers' floors
+    already name those versions. That includes `arkhai-compute-provisioning-contracts`
+    0.18.0: `e2e-tests` already requires `>=0.18.0`, so section 8's handoff about raising
+    its floor at closeout is already met.
+  Fix round (implementation): make these bumps, pins and floors, relock the projects
+  they touch, and run `make check-version-bumps`, `make check-packaging` and the suites
+  `change-workflow run pre-commit` runs. Closeout edits no `pyproject.toml` or lock.
 - [ ] 9.8 End-to-end pipeline: record the pipeline run the latest passing validation
   gathered, its result, and the scenarios that exercise the change — `e2e_vm_activation_lapse`
   and those named on sections 2–7's `End-to-end:` lines — from that validation's record
