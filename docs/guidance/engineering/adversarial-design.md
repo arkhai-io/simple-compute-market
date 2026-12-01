@@ -46,6 +46,17 @@ party cannot rest on an understanding of the code of the sending party. A party 
 rely on the counterparty running a particular client, or on that client filling a field
 sensibly.
 
+### An administrator acts as its operator, never as another party
+
+A component's administrator is the party that operates it, and reaches what that party
+owns. Every operation on the operator's own resources admits the administrator: a role
+that could administer the whole component but not one named operation only obstructs the
+person holding it. Where an operation's authorization binds the caller to a matter as
+one of its parties, the administrator is never admitted as that party. It acts there
+only through operations of its own, which record it as the administrator, so a party's
+history holds only what that party sent. A shop's administrator may cancel any order as
+the shop; it never places or withdraws an order as the customer.
+
 ## Authority
 
 Two parties that disagree need a way for their disagreement to end. It ends at whichever

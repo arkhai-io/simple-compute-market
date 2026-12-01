@@ -4,12 +4,30 @@ tags: [repository, architecture]
 
 # Arkhai Market Stack — Architecture Reference
 
-> **Purpose:** This system's cross-system description — what the system is and why its major boundaries exist. What it may contain is [`AGENTS.md`, "Documentation placement"](../../AGENTS.md#documentation-placement): a capability's own model, rationale and limits are in its documents under [`openspec/specs/`](../../openspec/specs/), which the [capability documentation index](../../openspec/specs/README.md) lists and this document links. The rules a change here satisfies across systems — its package layers, scope, and kinds among them — are [`docs/guidance/repository/`](../guidance/repository/README.md), and what the owner or an operator does is in the handbooks: the [operator handbook](../operator-handbook.md) and the [release handbook](../release-handbook.md). The tests are described in [`TESTING.md`](TESTING.md), and configuration and deployment in [`DEPLOYMENT_AND_CONFIG.md`](DEPLOYMENT_AND_CONFIG.md). Proposed transitions live in [`openspec/changes/`](../../openspec/changes/). It is not a backlog or changelog: the goals being pursued and the value each delivers belong to [`ROADMAP.md`](ROADMAP.md), and delivery readiness belongs to the changes' index, in [`openspec/changes/`](../../openspec/changes/).
+> **Purpose:** This system's cross-system description — what the system is and why its major boundaries exist. What belongs here, and where everything else goes, is "[What this document holds](#what-this-document-holds)" below: a capability's own model, rationale and limits are in its documents under [`openspec/specs/`](../../openspec/specs/), which the [capability documentation index](../../openspec/specs/README.md) lists and this document links. The rules a change here satisfies across systems — its package layers, scope, and kinds among them — are [`docs/guidance/repository/`](../guidance/repository/README.md), and what the owner or an operator does is in the handbooks: the [operator handbook](../operator-handbook.md) and the [release handbook](../release-handbook.md). The tests are described in [`TESTING.md`](TESTING.md), and configuration and deployment in [`DEPLOYMENT_AND_CONFIG.md`](DEPLOYMENT_AND_CONFIG.md). Proposed transitions live in [`openspec/changes/`](../../openspec/changes/). It is not a backlog or changelog: the goals being pursued and the value each delivers belong to [`ROADMAP.md`](ROADMAP.md), and delivery readiness belongs to the changes' index, in [`openspec/changes/`](../../openspec/changes/).
+
+## What this document holds
+
+A statement about this system has one home, found by two questions: whether it describes the system or rules on work on it, and how far it reaches.
+
+| | One capability | Several capabilities of this market | Any repository |
+|---|---|---|---|
+| **Describes** what the system is and why | The capability's companion: `openspec/specs/<capability>/architecture.md`, or its `README.md` where it has an `index.md` | **This document** | Nothing: a description is of this system |
+| **Rules** on what a change must produce or satisfy | A requirement in the capability's `spec.md`, or a guidance file beside it | A file under [`docs/guidance/repository/`](../guidance/repository/README.md) | A file under [`docs/guidance/engineering/`](../guidance/engineering/README.md) |
+
+A procedure, what a person does or types, is a handbook's whatever it reaches, and an endpoint, a field list, a state table, or a configuration key's meaning is a requirement or a capability's guidance however many capabilities read it.
+
+So this document holds a statement only when it describes, and what it describes spans capabilities: how two or more of them relate, which of them is the authority for a kind of state, the terms they share, the order of a flow across services, or the shape of the whole system.
+
+A capability's companion holds what describes that capability alone: its conceptual model and the flows inside it, why its authority and dependency boundaries are where they are, what its packages own and what they deliberately do not, the trade-offs still relevant to its design, and its operational consequences and current limits (`arkhai-change-workflow`'s guidance, "Capability documentation pattern"). This document says at most a sentence of that and links it.
+
+Where a rule that holds in any repository decides one of this market's boundaries, the rule stays in the engineering guidance. This document describes the boundary the rule produces here and cites it; what a change here must do to apply the rule is stated as this repository's rule, in the repository guidance.
 
 ## Document map
 
 | Section | Purpose |
 |---|---|
+| [What this document holds](#what-this-document-holds) | Where a statement about the system belongs: here, a capability's companion, or guidance |
 | [System overview](#system-overview) | Marketplace purpose and production shape |
 | [Composition from above and below](#composition-from-above-and-below) | Core, kit, domain, and composition-root ownership |
 | [Package and dependency layers](#package-and-dependency-layers) | The package layers, the family kits, the kit areas, and the cross-system capabilities they hold, events among them |
@@ -274,23 +292,7 @@ Service-to-service calls follow the engineering rules on messaging, [`messaging.
 
 Each signed hop checks the signer's timestamp against the verifier's own instant within a skew, 300 seconds by default, in both directions, so the two parties on a hop must agree on time within it ([`adversarial-design.md`, "Freshness is a tolerance, not an order"](../guidance/engineering/adversarial-design.md#freshness-is-a-tolerance-not-an-order)). Every signer and verifier reads its timestamps from its process's one time source ([injected time](../../openspec/specs/injected-time/architecture.md#one-source-per-process)), and an end-to-end lane runs every party on one lane time, since a party moved alone would break every signed exchange with a party that did not move ([lane time](../../openspec/specs/test-compatibility/architecture.md#lane-time-and-the-doubles-controls)).
 
-### The administrator's reach
-
-The administrator is the operator of the service it calls, and what it may reach
-follows from what that service holds. On a route that acts on resources the
-operator owns, the administrator is admitted beside any role the route names:
-every route of the provisioning service and of a site authority is such a route,
-since hosts, leases, capacity and the ledger are all the operator's, and a role
-that can administer the whole authority but not one named route only obstructs
-the person holding it. On a route whose authorization binds the caller to a deal
-as a party — a buyer's negotiation and settlement routes, a seller acting as
-counterparty, a service peer's callback — the administrator is never authorized
-as that party. It acts there only through administrator operations, which record
-it as the administrator, so a party's history holds only what that party sent. A
-storefront's own records of its deals, such as bare-metal lease-ready evidence,
-are the storefront operator's, and its administrator reads them.
-
-Each service states its form in its specification and holds it with a test: every route of the [provisioning service](../../openspec/specs/physical-provisioning/spec.md) and of a [site authority](../../openspec/specs/site-capacity/spec.md) admits the administrator, and a [storefront](../../openspec/specs/storefront-publication/spec.md) never authorizes its administrator as a party. How an administrator authenticates is separate from what it reaches.
+The administrator of a service is that service's operator, and reaches what the operator owns ([`adversarial-design.md`, "An administrator acts as its operator, never as another party"](../guidance/engineering/adversarial-design.md#an-administrator-acts-as-its-operator-never-as-another-party)). Every route of the provisioning service and of a site authority admits it, since hosts, leases, capacity, and the ledger are all the operator's; on a storefront's party routes — a buyer's negotiation and settlement routes, a seller acting as counterparty, a service peer's callback — it is never authorized as that party, and acts through administrator operations. Each service states its form in its specification and holds it with a test: the [provisioning service](../../openspec/specs/physical-provisioning/spec.md), a [site authority](../../openspec/specs/site-capacity/spec.md), and a [storefront](../../openspec/specs/storefront-publication/spec.md). How an administrator authenticates is separate from what it reaches.
 
 ### Terms
 

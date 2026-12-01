@@ -107,7 +107,7 @@ this table gives it and links everything else.
 
 | Document | Holds | Held elsewhere |
 |---|---|---|
-| [`ARCHITECTURE.md`](docs/development/ARCHITECTURE.md) | The description of the system across its capabilities: its shape and who operates it, its package layers and kit areas as a map, its runtime services, which party or component is the authority for each kind of state, the shared vocabulary and identifiers, each major flow as a short sequence across services, and the deployment topology | Whatever the test below turns away |
+| [`ARCHITECTURE.md`](docs/development/ARCHITECTURE.md) | The description of the system across its capabilities: its shape and who operates it, its package layers and kit areas as a map, its runtime services, which party or component is the authority for each kind of state, the shared vocabulary and identifiers, each major flow as a short sequence across services, and the deployment topology | One capability's description, rules, and procedures, as [`ARCHITECTURE.md`, "What this document holds"](docs/development/ARCHITECTURE.md#what-this-document-holds) places them |
 | [`TESTING.md`](docs/development/TESTING.md) | The description of the tests: where each level runs, the end-to-end lanes, the canonical deal, and the doubles | A rule for writing or placing a test, in the testing files under `docs/guidance/repository/`; one capability's tests, in its `testing.md`; the commands that run them, in the validation runbook |
 | [`DEPLOYMENT_AND_CONFIG.md`](docs/development/DEPLOYMENT_AND_CONFIG.md) | The description of how services resolve their configuration and are deployed: the stacks, the charts, the release topology, persistence, and migrations at startup | A rule for configuration, a stack, a chart or a migration, in its file under `docs/guidance/repository/`; one capability's configuration keys, in its `configuration.md`; what an operator does, in the operator handbook |
 | [`ROADMAP.md`](docs/development/ROADMAP.md) | The goals pursued and completed, the value each delivers, what is true of each today, what completes it, and which change owns each open gap | Readiness, sequencing and tasks, in the changes and their index; what the system is, in the description documents |
@@ -119,19 +119,6 @@ package rules with
 ([`package-layers.md`](docs/guidance/repository/package-layers.md)), and `diagrams/`
 holds the description documents' diagrams, each source beside its export
 ([`diagrams.md`](docs/guidance/repository/diagrams.md)).
-
-A statement belongs in `ARCHITECTURE.md` only when all four of these hold:
-
-1. **It spans capabilities.** It relates two or more capabilities or gives the whole
-   system's shape. What concerns one capability is in that capability's companion,
-   and `ARCHITECTURE.md` says at most a sentence of it and links it.
-2. **It describes.** A statement a change would be wrong not to follow is a rule, in
-   its file under `docs/guidance/repository/`, or a requirement, in a `spec.md`.
-3. **It names this market.** What holds in any repository is engineering guidance;
-   `ARCHITECTURE.md` keeps the market's instance of it and cites the rule.
-4. **It is neither a procedure nor a normative detail.** A procedure is a handbook's;
-   an endpoint, a field list, a state table and a configuration key's meaning are a
-   specification's or a capability's guidance.
 
 ## Exceptions to shared guidance
 

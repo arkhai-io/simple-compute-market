@@ -42,7 +42,7 @@ hold what the owner or an operator does, as the validation runbook and each proj
 the workflow's guidance names them, are those three description documents and
 `docs/guidance/repository/`: a change promotes cross-system knowledge of the system to
 the description, and guidance spanning several systems to the rule file for its
-subject. `ARCHITECTURE.md` is a current-state cross-system map, which links a capability's documents rather than repeating them; the test for what it holds is [`AGENTS.md`, "Documentation placement"](../AGENTS.md#documentation-placement). Neither it, `DEPLOYMENT_AND_CONFIG.md`, nor the operator handbook replaces a specification's normative requirements.
+subject. `ARCHITECTURE.md` is a current-state cross-system map, which links a capability's documents rather than repeating them; what it holds is its own ["What this document holds"](../docs/development/ARCHITECTURE.md#what-this-document-holds). Neither it, `DEPLOYMENT_AND_CONFIG.md`, nor the operator handbook replaces a specification's normative requirements.
 
 ## The index check
 
