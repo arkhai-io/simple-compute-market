@@ -24,11 +24,11 @@ before changing listing content or publisher state.
 - **WHEN** an authenticated publication violates the configured listing shape
 - **THEN** it fails with field-path errors and leaves prior listing content unchanged
 
-#### Scenario: Packaged compute vocabulary accepts the omitted canonical GPU models
+#### Scenario: Packaged compute vocabulary accepts canonical GPU models
 
 - **WHEN** an otherwise valid signed compute listing names B300, A30 or RTX PRO 6000 Blackwell
 - **THEN** the packaged compute schema accepts its model, the registry retains it unchanged, and exact-model discovery finds it
-- **AND** every previously accepted model remains accepted and an unknown model remains invalid
+- **AND** other model names in the packaged vocabulary are accepted and unknown names are invalid
 
 ### Requirement: Opaque market payload storage
 The registry MUST treat domain offer payloads as opaque data except for declarative filter paths and validation rules supplied by the filter-spec.

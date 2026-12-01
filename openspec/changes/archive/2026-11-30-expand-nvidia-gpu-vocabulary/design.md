@@ -79,6 +79,8 @@ None.
 | D1 — Accept the three canonical names | Permanent: archive merges the verified scenario into `openspec/specs/registry-discovery/spec.md`, Schema-driven listing validation. |
 | D2 — Preserve schema identity and prior acceptance | Follows the existing registry-discovery contract; no additional permanent rule or architecture edit. Withdrawal-before-rollback remains release readiness recorded in this change. |
 | D3 — Patch version and implementation cadence | Temporary change execution and existing package-version policy; no additional permanent destination. |
+| Roadmap currency | The bounded schema correction has no effect on existing roadmap goals or their gap mapping. |
+| Campaign index currency | Registry productionization in `openspec/changes/README.md` records the archived change and its acceptance boundary. No dependency edge changes. |
 
 The implementation changes the packaged vocabulary, its authenticated registry
 application-integration coverage, the distribution version and its own lock entry.
