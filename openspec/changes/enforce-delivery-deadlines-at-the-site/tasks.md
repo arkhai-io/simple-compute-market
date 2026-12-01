@@ -534,6 +534,34 @@ phase"). Touches `domains/compute/delivery`, `kit/capacity-publication` and
   exercised by a test of its own; their suites pass. `change-workflow run test-before`
   failed the classifier file at `a3febb9dd` as it was collected, on the `ClassifiedEnd`
   import.
+  Correction (made in section 8, outside its plan): a lapse whose instant is the deal's
+  own deadline is now the seller's `activation_lapse`, not pending; only a lapse after
+  the deadline waits for it (`deadline < event.effective_at` in `_activation_end`).
+  Pending at the tie, it never resolved: end service counts a deadline missed only after
+  its instant (`admit`, `now > record.deadline`), and once the pending report is the
+  selected end at that instant, `admit` answers `ended` without recording the missed
+  deadline, so the report waited for ever and nothing was filed. The tie is what lane
+  time makes of every lease starting after its commit (both deadlines run from the
+  agreed start on one clock), and of a lease approved and committed in the same second.
+  Unit (`test_end_classification.py`): a lapse at the deadline is the seller's, one a
+  second or more after it pending — passed (41). Application integration in the VM
+  storefront (`test_lifecycle_failures.py`,
+  `test_a_lapse_at_the_deals_own_deadline_is_its_one_end_and_is_filed_once`, over the
+  payment-settlement harness, whose option now takes a `delivery_deadline_seconds`;
+  settled through the buyer's typed client, the report pushed through the lifecycle's
+  ingress rather than its route and `admit` called directly, as the file's other test
+  does):
+  an undelivered once-only deal's lapse report at its own deadline, pushed through the
+  lifecycle's ingress, is its end classified `activation_lapse` with one filing intent,
+  and `admit` past the deadline answers `ended` at the deadline with no second request
+  or filing — passed. `change-workflow run test-before --at b619f2f2c` failed it only on
+  the harness's new argument, so the stuck state before the fix was read from the
+  journal's code, not shown failing; section 8's lane scenario shows the fixed path end
+  to end. A deal that is not once-only, whose lapse at its deadline waits for a
+  payment observation, is shown resolving by no test. That lane scenario runs the
+  lapse report alone, on a direct
+  release: end service's recording of the pair a release failure adds (`record_end`,
+  `_validate_controlling`) is still run by no test above unit level.
 - [x] 5.4 Verification point: `make -C domains/compute/delivery test`, `make -C
   kit/capacity-publication test` and `make -C domains/compute test` pass (unit, library
   integration). End-to-end: `e2e_vm_payment_deal`, `e2e_vm_payment_purchase`,
@@ -775,12 +803,22 @@ clock bound and rewritten procedure (D9, D1, D2, D5, D8; `physical-provisioning`
 lease watchdog releases a lease the site reports due"). Touches the bare-metal storefront,
 `e2e-tests` and `docs/operator-handbook.md`.
 
-- [ ] 8.1 Replace the `SELECT unixepoch()` read in
+- [x] 8.1 Replace the `SELECT unixepoch()` read in
   `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/sqlite_client.py` with the
   process's time source. Verify with a bare-metal storefront test under injected time that a
   deal not paid through payments confirms its commitment at the injected instant (D9;
   `docs/guidance/engineering/implementation.md`, "One time source per process").
-- [ ] 8.2 Add the VM lane scenario `e2e_vm_activation_lapse`
+  Done: `save_bare_metal_settlement_evidence` takes a deal's commitment instant, where
+  it is not paid through payments and none is recorded, from `injected_time.now()`.
+  Application integration (`test_http_settlement.py`,
+  `test_a_deal_not_paid_through_payments_commits_at_the_process_instant`, through the
+  buyer's typed storefront client over the in-process app, under the suite's
+  `injected_source` two minutes behind the wall clock): an Alkahest deal settled at a set
+  instant records that instant as its commitment — passed; `change-workflow run
+  test-before` failed it at `a3febb9dd` on the
+  assertion, the database's wall clock 90 seconds off. `make -C
+  domains/bare_metal/storefront test` (766 passed).
+- [x] 8.2 Add the VM lane scenario `e2e_vm_activation_lapse`
   (`e2e-tests/tests/e2e/roles/scenarios/vms/`), registered in `e2e-tests/pyproject.toml` and
   in the VM lane's `E2E_MODULE` in `e2e-tests/Makefile` with its ordering note: a deal
   bought and committed with the storefront's loops held before delivery, lane time set past
@@ -791,7 +829,49 @@ lease watchdog releases a lease the site reports due"). Touches the bare-metal s
   (`docs/development/VALIDATION_RUNBOOK.md`; `docs/guidance/repository/deal-scenarios.md`).
   Confirm no other VM or bare-metal lane scenario leaves an unactivated lease past a
   deadline with the watchdog running.
-- [ ] 8.3 In `docs/operator-handbook.md`: rewrite "Leases the storefront has not delivered"
+  Done, as `e2e-tests/tests/e2e/roles/scenarios/vms/test_vm_activation_lapse.py`, with its
+  own resource, host and pool (`E2E_ACTIVATION_LAPSE_HOST`, `E2E_ACTIVATION_LAPSE_POOL_ID`
+  in `host_registry.py`), its marker in `pyproject.toml`, and its place and ordering note
+  in the VM lane's `E2E_MODULE`. The deal is the hosted `arkhai.payments.v1` deal of
+  `payment_deal.py` through the typed clients, not a `market buy`, whose buy blocks on a
+  delivery this scenario never makes; its Agreement starts a minute later, so the commit
+  records its window and dispatches nothing, as the delivery-timing deal's does. Stages:
+  01 the listing publishes the clause's 300 seconds, the commit carries them, and the
+  lease view's `activation_deadline_utc` is exactly the Agreement start plus 300, the
+  lease leased, unactivated, with no fulfillment and no `job_submitted`; 02 lane time a
+  second short of that deadline and one stepped watchdog cycle leave the lease active
+  with no report; 03 at the deadline one cycle releases it (nothing dispatched, so at
+  once), the reservation released, and its one signed report, verified, states
+  `activation_lapsed`, phase `activation`, claimed deadline and effective instant the
+  deadline; 04, read once after that step, which relies on the lease lifecycle
+  delivering a cycle's events before it answers (`lease_lifecycle.py`; a retry by the
+  event delivery worker, not held, would satisfy the read too): exactly one storefront
+  `capacity_released` stage event for
+  the reservation, read page by page, then the buyer's lifecycle read: the exact report
+  kept, the recorded end the lapse (`activation_lapsed`, source `lease_ended`) at the
+  deadline, progress `released`, and one filing journaled, `pending`; 05 lane time a
+  second past the deadline and a deal-servicing step leave that end and show the same
+  filing with outcome `accepted`, the mediation double's answer as the storefront
+  recorded it (the double itself is not read), and a second step changes nothing. Stages
+  02, 03 and 05 are a blocked skip off injected lane time. Differs from the plan: the
+  report is classified on receipt, not once the storefront's loops resume, since its
+  instant is the deal's own deadline, which end service counts missed only after it;
+  that needed the classifier fix recorded under 5.3, and the deal-servicing step is what
+  sends the filing. Unit: `make -C e2e-tests test-unit` (1342
+  passed, the lane-hold, cleanup-order and hold-call source checks among them; the plan's
+  `make -C e2e-tests test` runs every scenario against no stack). System, the VM lane
+  locally (`make -C e2e-tests test-e2e-vm E2E_MODULE=e2e_vm_activation_lapse
+  E2E_VMS_PROJECT=edd-activation-lapse`, mock provisioning, lane time injected): 5 passed
+  on the module as committed, after a first run failed stage 04 on the test decoding an
+  already-decoded report body; the stack was taken down after each run. The other lane scenarios: every lease a VM or bare-metal lane
+  module commits is activated before lane time passes its activation deadline — the
+  delivery-timing deal is delivered at its start, the rate rows, watchdog cases and
+  disputes set lane time ahead only after delivery or release, and the watchdog is held in
+  every module and stepped only by expiry and release stages — so no other module leaves
+  an unactivated lease past its deadline at a stepped cycle; validation's full-lane
+  pipeline run is the evidence. `e2e-tests/README.md` and `TESTING.md`'s VM lane name the
+  scenario.
+- [x] 8.3 In `docs/operator-handbook.md`: rewrite "Leases the storefront has not delivered"
   (the site reclaims a lease with a recorded deadline; the manual procedure remains for a
   lease with none); state the tag in "Pool definitions" (a number, nothing, `none`; the
   providers' defaults); and add an upgrade note under "Upgrading a deployment" for the
@@ -803,10 +883,54 @@ lease watchdog releases a lease the site reports due"). Touches the bare-metal s
   follows its commit being the seller's risk (D1, D3, D8). Verify the handbook's commands
   and keys against the code (`make check-doc-citations
   CHANGE=enforce-delivery-deadlines-at-the-site`).
-- [ ] 8.4 Verification point: `make -C domains/bare_metal/storefront test`, `make -C
+  Done. "Pool definitions" states the tag: a number or `none`, nothing taking the
+  provider's default (`vm.ansible` 1800, `bare_metal.ansible` 7200, none under a provider
+  declaring none), what the resolved value bounds, refusal code
+  `invalid_delivery_deadline`, and a recorded deadline not moving. "Leases the storefront
+  has not delivered" states the site's reclaim (anchor, watchdog claim, guarded release,
+  the `activation_lapsed` report, an earlier activation winning), the clock bound (the
+  signing skew, 300 seconds by default, a delivery within it of the deadline on a lease
+  starting after its commit the seller's risk), and keeps the manual procedure for a lease
+  with a null `activation_deadline_utc`. The upgrade note is a bullet of "What the upgrade
+  from v0.3.0 changes", the section every upgrade from the migration floor reads: leases
+  committed before carry none, pools stating nothing resolve the default, a deal accepted
+  above it is refused at commit and how to state the tag first, and the clock bound. Keys
+  and values checked against the code: `activation_deadline_utc` on `LeaseView`, the
+  providers' ids and defaults in each adapter's `bundle.py`, the refusal code, and the
+  report's cause and phase as the lane read them. `make check-doc-citations
+  CHANGE=enforce-delivery-deadlines-at-the-site` passed.
+- [x] 8.4 Verification point: `make -C domains/bare_metal/storefront test`, `make -C
   e2e-tests test`, the VM lane's `e2e_vm_activation_lapse` run locally, and the citation
   check pass. End-to-end: `e2e_vm_activation_lapse` (added), and the full VM and
   bare-metal lanes, which every earlier section's behaviour runs under.
+  Done: `make -C domains/bare_metal/storefront test` (766 passed), `make -C e2e-tests
+  test-unit` (1342 passed; `make -C e2e-tests test` is every scenario, against no
+  stack), `make -C domains/compute test` (41 passed), `make -C domains/vms/storefront
+  test` (722 passed), the VM lane's `e2e_vm_activation_lapse` locally (5 passed), and
+  `make check-doc-citations CHANGE=enforce-delivery-deadlines-at-the-site`;
+  `change-workflow run pre-commit` passed every suite (`make test`). End-to-end as
+  planned: `e2e_vm_activation_lapse`, the scenario of the change's premise, and the
+  full VM and bare-metal lanes, which validation's pipeline run gathers; the local run
+  shows the one module on a fresh stack, not its place among the lane's other modules.
+
+Handoff (section 8):
+- The lane's lease watchdog delivers a cycle's events before `check-leases` answers, so
+  a scenario reads a report or a capacity-released event once after the step; the
+  lanes do not hold the event delivery worker, which only retries.
+- A lane module cannot run twice on one stack: a listing's binding to its resource
+  outlives the listing, so a rerun refuses at listing creation. Rerun on a fresh
+  stack, `make -C e2e-tests test-e2e-vm E2E_MODULE=<marker>
+  E2E_VMS_PROJECT=<project>`, about two minutes with the images cached.
+- Declined from the fresh-context check, for the round's review: stage 01 restates
+  most of `payment_deal.commit_hosted_deal`'s listing, negotiation and approval, which
+  delivers to `active` and takes no Agreement start, rather than widening that helper
+  every hosted VM scenario uses; `_dispatches` repeats `delivery_timing_deal.py`'s
+  private helper. Pre-existing and recorded as an unowned gap in
+  `openspec/changes/README.md`: the bare-metal storefront's `updated_at` stamps
+  (`sqlite_client.py`) still read SQLite's `'now'`, under the same "One time source
+  per process" rule.
+- Once closeout bumps `arkhai-compute-provisioning-contracts`, raise `e2e-tests`'s floor
+  on it: the harness reads `LeaseView.activation_deadline_utc`.
 
 ## 9. Closeout
 

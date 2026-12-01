@@ -80,13 +80,16 @@ def test_the_site_reclaims_a_lease_the_storefront_never_delivered():
     assert result == SiteClassification("activation_lapse", [LAPSE_REF])
 
 
-@pytest.mark.parametrize("deadline", [None, LAPSED_AT + 5])
-def test_a_lapse_before_the_deals_own_deadline_or_of_a_deal_with_none_is_the_sellers(deadline):
+@pytest.mark.parametrize("deadline", [None, LAPSED_AT + 5, LAPSED_AT])
+def test_a_lapse_at_or_before_the_deals_own_deadline_or_of_a_deal_with_none_is_the_sellers(deadline):
+    """A lapse at the deal's own deadline precedes it: end service counts a
+    deadline missed only after its instant, and never records it behind an end
+    already selected there, so a report waiting for it would wait for ever."""
     result = classify_site_end(site_report(), **lapse_args(deadline=deadline))
     assert result == SiteClassification("activation_lapse", [LAPSE_REF])
 
 
-@pytest.mark.parametrize("deadline", [LAPSED_AT - 300, LAPSED_AT])
+@pytest.mark.parametrize("deadline", [LAPSED_AT - 300, LAPSED_AT - 1])
 def test_a_lapse_after_the_deals_own_unrecorded_deadline_waits_for_it(deadline):
     """End service records the deal's own missed deadline, with its filing, at
     its next admission; the lapse then echoes it rather than file a second

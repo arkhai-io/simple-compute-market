@@ -119,9 +119,13 @@ BUYER_MODULE ?= e2e_deal_buyer_cli or e2e_buy
 # shipped `market buy` in the harness's process on a deal of its own; and
 # `e2e_vm_rate_dispute`'s two rows each file and rule a case on a rate deal of
 # their own, removing their rules from the lane's doubles when they end.
-# `e2e_pool_declared_modes` stops at the reservation boundary: its reserve is
-# refused before a reservation exists, so it leaves none for a later module.
+# `e2e_vm_activation_lapse` sets lane time past its deal's activation deadline,
+# a few minutes ahead, and releases the lease it leaves; every module after it
+# starts from that instant. `e2e_pool_declared_modes` stops at the reservation
+# boundary: its reserve is refused before a reservation exists, so it leaves
+# none for a later module.
 E2E_MODULE ?= e2e_vm_payment_deal or e2e_vm_payment_purchase or e2e_vm_recurring_purchase \
+              or e2e_vm_activation_lapse \
               or e2e_vm_rate_servicing or e2e_vm_rate_watchdog or e2e_vm_rate_dispute \
               or e2e_deal or e2e_deal_buyer_cli or e2e_buy or multi_registry \
               or e2e_vm_dispute_ruled_end or e2e_vm_dispute_discount or e2e_vm_dispute_lost_filing \

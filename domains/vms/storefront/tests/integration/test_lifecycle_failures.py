@@ -172,3 +172,60 @@ async def test_the_release_policy_adopts_the_failure_the_delivery_path_recorded(
         end = EndSession(conn)
         assert [request.source_ref for request in end.requests(NEGOTIATION)] == [source]
         assert len([intent for intent in end.intents(NEGOTIATION) if intent.kind == "filing"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_lapse_at_the_deals_own_deadline_is_its_one_end_and_is_filed_once(make):
+    """A lapse the site reports at the deal's own delivery deadline ends the deal.
+
+    The site's activation deadline and the storefront's run from one agreed
+    instant, so a lapse can fall exactly at the deal's own deadline, before end
+    service counts that deadline missed: it is classified on receipt as the
+    seller's activation lapse, with its filing, and admission past the deadline
+    records no second end and files nothing more.
+    """
+    h = await make(delivery_deadline_seconds=300)
+    try:
+        h.serve()
+        await h.settle()
+        await h.delivered()
+        await h.db.save_capacity_hold(
+            negotiation_id=NEGOTIATION, listing_id=LISTING, capacity_reservation_id=RESERVATION,
+        )
+        await h.db.update_vm_delivery(negotiation_id=NEGOTIATION, capacity_reservation_id=RESERVATION)
+        trust = ServicePeerTrust(h.db.db_path, {
+            "fixture-site": ("service", SITE_ID, TrustedIdentitySet(identities=(SITE.identity,))),
+        })
+        trust.seed()
+        container.resolved_service_peer_trust = trust
+        with transaction(h.db.db_path) as conn:
+            record = EndSession(conn).read(NEGOTIATION)
+        # Nothing was made available, and the report arrives before the deadline passes.
+        assert record.available_at is None and record.deadline is not None
+        assert h.lifecycle.clock() <= record.deadline
+        event = LeaseEndedEvent(
+            event_id="fixture-lapse", capacity_reservation_id=RESERVATION, site_id=SITE_ID,
+            effective_at=record.deadline, cause="activation_lapsed", source_state="leased",
+            claimed_deadline=record.deadline, deadline_phase="activation",
+        )
+        h.lifecycle.ingress.site_report(
+            NEGOTIATION, body=canonical_json(sign_lease_end(event, SITE)), headers={},
+        )
+        ref = "site-event:fixture-lapse"
+
+        def filings(end):
+            return [intent for intent in end.intents(NEGOTIATION) if intent.kind == "filing"]
+
+        with transaction(h.db.db_path) as conn:
+            end = EndSession(conn)
+            assert classification_for(end, NEGOTIATION, ref).kind == "activation_lapse"
+            assert end.view(NEGOTIATION).recorded_end.source == "lease_ended"
+            assert len(filings(end)) == 1
+            admission = end.admit(
+                NEGOTIATION, record.phase, end.read(NEGOTIATION).revision, now=record.deadline + 1,
+            )
+            assert admission.status == "ended" and admission.ended_at == record.deadline
+            assert [request.source_ref for request in end.requests(NEGOTIATION)] == [ref]
+            assert len(filings(end)) == 1
+    finally:
+        container.resolved_service_peer_trust = None

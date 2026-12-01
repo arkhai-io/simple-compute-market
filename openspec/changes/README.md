@@ -349,6 +349,12 @@ Deliberately outside the goal: postpaid monthly invoicing and on-chain open-ende
 | VM delivery tests older than `serve-running-rate-deals` drive the re-drive by calling `resume_incomplete_fulfillments_once` directly in `test_vm_delivery_path.py`'s payment rig, a bare app mounting only the settle routes, rather than stepping the `delivery-recovery` loop through the typed admin client, below the application integration `test-placement.md` asks of a service's integration tests: that file's forward-deal, lost-reserve-acknowledgement and settlement-wait cases, and `test_fulfillment_resume_runtime.py`'s four Alkahest recorded-fulfillment cases. The loop's re-drive reaches a test's site through the deal lifecycle's capacity runtime (`test_delivery_recovery_loop.py` steps it in the recurring world); moving them needs an Alkahest deal seeded in that world and, for the settlement wait, the admin settle routes mounted there | `serve-running-rate-deals` section 8, its compliance check; narrowed at round 1's triage (34 O1) |
 | The VM buyer's `buyer_lifecycle()` builds its mediation client inside `_MediationPort` with no transport seam, so no test reads a deal's dispute authority through the composition the buyer's commands use; `test_lifecycle_adoption.py` composes the kit's `BuyerLifecycle` over the port by hand. Giving `buyer_lifecycle()` a mediation transport, as the VM storefront's lifecycle takes `mediation_transport=`, is a production change to the VM buyer | `serve-running-rate-deals` section 9A, its compliance check |
 
+### Unowned work found by `enforce-delivery-deadlines-at-the-site`
+
+| Item | Origin |
+|---|---|
+| The bare-metal storefront stamps `updated_at` on its settlement, refund and lifecycle rows from SQLite's own clock, `STRFTIME('%Y-%m-%dT%H:%M:%fZ', 'now')`, in eight writes of `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/sqlite_client.py`, and one read orders by it; the process's time source governs none of them ([`implementation.md`, "One time source per process"](../../docs/guidance/engineering/implementation.md#one-time-source-per-process)) | `enforce-delivery-deadlines-at-the-site` implementation, found beside the commitment instant it moved to the time source |
+
 ## Roadmap goal — Let buyers request compute and be introduced to sellers who can supply it
 
 ```text

@@ -229,13 +229,16 @@ def _activation_end(
     Only the activation-lapse cause states a lapse. It echoes an end the journal
     recorded at or before its instant: the storefront's own missed delivery
     deadline, else the earliest lawful end. With neither, a deal whose own
-    deadline passed at or before the report's instant is pending, since end
-    service records that missed deadline, with its filing, at its next
-    admission, and the report then echoes it; classifying the report first would
-    file the one failure twice. Otherwise it is the seller's activation lapse
-    where nothing was available, once no payment observation is awaited that
-    could still record an earlier end: the site lapsed before the deal's own
-    deadline, or the deal accepted none. A missed deadline the
+    deadline passed before the report's instant is pending, since end service
+    records that missed deadline, with its filing, at its next admission, and the
+    report then echoes it; classifying the report first would file the one
+    failure twice. A deadline passes only after its instant, as end service
+    counts it, so a report at the deal's own deadline precedes it: end service
+    never records that deadline behind a report already ending the deal there,
+    and a pending report would wait for it for ever. Otherwise it is the seller's
+    activation lapse where nothing was available, once no payment observation is
+    awaited that could still record an earlier end: the site lapsed at or before
+    the deal's own deadline, or the deal accepted none. A missed deadline the
     storefront recorded at a later instant than the report's, as a site clock
     behind the storefront's can make it, is the same end but cannot control a
     report it follows, so the report stays pending rather than stand as a second
@@ -260,7 +263,7 @@ def _activation_end(
     lawful = sorted((end for end in earlier if end.lawful and end.at <= event.effective_at), key=lambda end: end.at)
     if lawful:
         return _echo(ref, lawful[0])
-    if deadline is not None and deadline <= event.effective_at:
+    if deadline is not None and deadline < event.effective_at:
         return SiteClassification(None, [ref])
     if not available and not payment_unobserved:
         return SiteClassification("activation_lapse", [ref])
