@@ -890,6 +890,76 @@ class TestValidPolicyHintsOnIndividualPoolWrites:
         assert pool.policy_tags == _declared({"sla": 99.9})
 
 
+class TestDeliveryDeadlineOnBothWriteSurfaces:
+    """Both write surfaces share one check, and a refusal changes nothing stored."""
+
+    STORED = _declared({"delivery_deadline_seconds": 1800})
+
+    def _document(self, value: str) -> str:
+        return f"""
+pools:
+  - id: deadline
+    label: Deadline
+    provider: ansible
+    policy_tags:
+      advertisable_modes: []
+      capacity_backing: backed
+      delivery_deadline_seconds: {value}
+    provider_config:
+      playbook_path: playbooks/vm-operations.yaml
+      inventory_group: kvm_hosts
+"""
+
+    def _stored(self, svc) -> None:
+        svc.create_pool(
+            PoolCreate(
+                id="deadline",
+                label="Deadline",
+                provider="ansible",
+                policy_tags=self.STORED,
+                provider_config=_ANSIBLE_CONFIG,
+            )
+        )
+
+    @pytest.mark.parametrize("value", [900, "none"])
+    def test_a_stated_value_persists_through_either_surface(self, svc, value):
+        self._stored(svc)
+        svc.update_pool(
+            "deadline",
+            PoolUpdate(policy_tags=_declared({"delivery_deadline_seconds": value})),
+        )
+        assert svc.get_pool("deadline").policy_tags["delivery_deadline_seconds"] == value
+
+        svc.import_pools(self._document("1200"))
+        svc.import_pools(self._document(str(value)))
+        assert svc.get_pool("deadline").policy_tags["delivery_deadline_seconds"] == value
+
+    def test_the_api_model_refuses_before_any_write_reaches_the_pool(self, svc):
+        # The model refuses as it is built (the contracts' unit tests sweep every
+        # refused form), so no update reaches the service or the stored pool.
+        self._stored(svc)
+
+        with pytest.raises(ValueError, match="delivery_deadline_seconds"):
+            PoolUpdate(policy_tags=_declared({"delivery_deadline_seconds": 0}))
+
+        assert svc.get_pool("deadline").policy_tags == self.STORED
+
+    @pytest.mark.parametrize("value", ["0", "-1", "1.5", "null"])
+    def test_a_refused_value_through_document_import_leaves_the_pool(self, svc, value):
+        self._stored(svc)
+
+        with pytest.raises(PoolValidationError):
+            svc.import_pools(self._document(value))
+        response = svc.validate_pools(self._document(value))
+
+        assert response.valid is False
+        assert {p.code for p in response.problems} == {"invalid_delivery_deadline"}
+        assert {p.path for p in response.problems} == {
+            "pools[0].policy_tags.delivery_deadline_seconds"
+        }
+        assert svc.get_pool("deadline").policy_tags == self.STORED
+
+
 class TestListingShapesPersistenceAndDocuments:
     """Shapes persist verbatim and raw documents retain structured refusals."""
 

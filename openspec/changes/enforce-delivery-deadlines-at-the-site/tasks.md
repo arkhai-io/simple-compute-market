@@ -16,7 +16,7 @@ the site's pool facts"). Touches `kit/resource-pools-contracts`, `kit/resource-p
 the VM and bare-metal provisioning adapters, the provisioning service's composition and
 the API-credits service's composition.
 
-- [ ] 1.1 Add the tag's shared validation beside the hold and SLA preferences in
+- [x] 1.1 Add the tag's shared validation beside the hold and SLA preferences in
   `kit/resource-pools-contracts/src/market_resource_pools_contracts/hints.py`: a positive
   whole number of seconds or the word `none`; zero, negatives, fractions, null, booleans
   and other strings refused. Call it from both write surfaces —
@@ -27,7 +27,22 @@ the API-credits service's composition.
   library-integration test in `kit/resource-pools` that a refused write through the API
   model and through document import leaves the stored pool unchanged (D3, "Validation";
   scenario "A malformed value is written").
-- [ ] 1.2 Add the resolution: `StoredPoolFacts` gains the pool's resolved delivery deadline
+  Done. `validate_delivery_deadline` and `stated_delivery_deadline` sit beside the hold
+  and SLA checks in `hints.py`, with `DELIVERY_DEADLINE_SECONDS_POLICY_TAG` and
+  `NO_DELIVERY_DEADLINE`; `_require_valid_policy_tags` and `_validate_document` (code
+  `invalid_delivery_deadline`) both call the one check. Unit (`test_hints.py`,
+  `test_pool_models.py`): both accepted forms and zero, negative, fraction, whole float,
+  null, booleans, numeric and other strings, list refused — passed; the API models refuse
+  as they are built, so no refused write reaches the service. Library integration
+  (`test_resource_pool_service.py`, `TestDeliveryDeadlineOnBothWriteSurfaces`): a refused
+  value through document import leaves the stored pool unchanged and reports
+  `invalid_delivery_deadline` at the tag's path; both stated forms persist through the
+  pool API and through import — passed; `change-workflow run test-before` showed the
+  refusals failing at `a3febb9dd`. Beyond the plan:
+  `stated_delivery_deadline` reads a stored value the check refuses as nothing stated, so a
+  pool stored before the tag was read (policy tags were free-form) resolves its provider's
+  default rather than failing a commit or the projection.
+- [x] 1.2 Add the resolution: `StoredPoolFacts` gains the pool's resolved delivery deadline
   (seconds or none), and `ResourcePoolFacts` takes the composition's provider defaults as
   data beside its host requirement and resolves a stated number, nothing (the provider's
   default, or none where the provider declares none) and `none`
@@ -38,7 +53,19 @@ the API-credits service's composition.
   pools of one site differ", "A pool of a provider with no default states a number", "A
   pool stating no delivery deadline, under a provider default" and "A composition
   supplying no provider default" (D3; `resource-pool-management` deltas).
-- [ ] 1.3 Declare each provider's default as adapter data beside `HOST_REQUIREMENT`: VM
+  Done, with the resolver in its own module beside `host_requirement.py`,
+  `kit/resource-pools/src/market_resource_pools/delivery_deadline.py`
+  (`resolve_delivery_deadline`, `ProviderDeliveryDeadlines`), exported from
+  `market_resource_pools` for section 4's projection; `ResourcePoolFacts` takes
+  `delivery_deadlines` beside `host_requirement` and `StoredPoolFacts` gains
+  `delivery_deadline_seconds` (a missing pool resolves none). Unit
+  (`kit/resource-pools/tests/unit/test_delivery_deadline.py`): every branch of the
+  resolver, a changed default, and a stored refused value resolving the default — passed.
+  Library integration (`test_pool_facts.py`): the listed scenarios through stored rows
+  read by `ResourcePoolFacts` — passed; "A pool of a provider with no default states a
+  number" is shown there for its resolution only, its write being 1.1's provider-neutral
+  check.
+- [x] 1.3 Declare each provider's default as adapter data beside `HOST_REQUIREMENT`: VM
   1800 seconds in `domains/vms/provisioning/adapter/src/vm_provisioning_adapter/bundle.py`,
   bare metal 7200 in
   `domains/bare_metal/provisioning/adapter/src/bare_metal_provisioning_adapter/bundle.py`,
@@ -51,12 +78,38 @@ the API-credits service's composition.
   provisioning service's unit suite that the merged declarations reach the reader
   (scenarios "The compute providers' defaults", "A quota provider declares none", "A
   provider's default changes").
-- [ ] 1.4 Verification point: `make -C kit/resource-pools-contracts test`, `make -C
+  Done. `DEFAULT_DELIVERY_DEADLINE` in each bundle (VM 1800, bare metal 7200), exported
+  through each `runtime.py`; the container merges them with `_merge_delivery_deadlines`
+  (the duplicate refusal shared with the host requirement as `_merge_provider_declarations`)
+  into a `delivery_deadlines` provider handed to `ResourcePoolFacts`. The API-credits
+  composition and the example already build `ResourcePoolFacts()` with none; the API-credits
+  docstring now says so. Unit: `test_bundle_declarations.py` in each adapter's
+  `tests/unit/` (the bare-metal adapter's other tests sit flat in `tests/`); the
+  provisioning service's `test_authority_composition.py` holds the ledger's reader to the
+  merged declarations; the API-credits `test_composition.py` holds its reader to none —
+  passed.
+- [x] 1.4 Verification point: `make -C kit/resource-pools-contracts test`, `make -C
   kit/resource-pools test`, both adapters' suites, `make -C provisioning/compute/service
   test` and `make -C domains/apicredits/service test` pass (unit and library integration).
   End-to-end: none exercises the tag directly; every VM and bare-metal lane pool states
   nothing and so resolves its provider's default from here on, which sections 2–4 make the
   site act on.
+  Done: `make -C kit/resource-pools-contracts test` (563 passed), `make -C
+  kit/resource-pools test` (147 passed), the VM adapter (302 passed) and bare-metal adapter
+  (146 passed) suites, `make -C provisioning/compute/service test` (704 passed) and `make -C
+  domains/apicredits/service test` (148 passed). End-to-end confirmed as planned: no lane
+  scenario states the tag, so every lane pool resolves its provider's default.
+
+Handoff (section 1):
+- The tag has no upper bound (D3 states none), so a value past what a `datetime` can add
+  overflows at commit; section 2 decides what the commit does with one.
+- The fresh-context check's comment findings on behaviour later sections add — the
+  ceiling, the projection, the API-credits ledger recording no deadline — were kept, as
+  the round's first session lands them together; the bundle comments naming publication's cap
+  (section 6) were reworded to what holds without it. `delivery_deadline.py` cites
+  `resource-pool-management`'s heading that the archive writes.
+- `make test` inside `change-workflow run pre-commit` ran about ten minutes; a background
+  run needs a timeout above the 10-minute default.
 
 ## 2. The site records the activation deadline at commit
 
