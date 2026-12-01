@@ -41,6 +41,9 @@ from market_identity.models import (
 from market_identity.wire import REQUEST_PROFILE, RESPONSE_PROFILE, RecordField
 
 MAX_RESOURCE_CHARACTERS = 1024
+#: The longest account certificate a request carries: a compact JWS of a few claims
+#: is some hundreds of characters, and a header holds no unbounded value.
+MAX_ACCOUNT_CHARACTERS = 8192
 
 # RFC 3986's query grammar after its ``?``: unreserved and sub-delimiter characters,
 # ``:``, ``@``, ``/``, ``?`` and percent escapes. The signature library parses every
@@ -142,6 +145,8 @@ class RequestRecord(ContractModel):
     timestamp: int = Field(ge=0)
     origin: int = Field(ge=0, le=999_999_999_999_999)
     audience: tuple[str, ...] = Field(min_length=1)
+    #: The covered ``Market-Account`` value, ``None`` where the request carried none.
+    account: str | None = Field(default=None, max_length=MAX_ACCOUNT_CHARACTERS)
     proof: str = Field(min_length=1, max_length=256)
 
     @field_validator("audience", mode="before")
@@ -197,16 +202,26 @@ class RequestRecord(ContractModel):
     def validate_request_id(cls, value: str) -> str:
         return _request_id(value)
 
+    @field_validator("account")
+    @classmethod
+    def validate_account(cls, value: str | None) -> str | None:
+        if value is not None and not resource_is_signable(value):
+            raise ValueError("account must be non-empty printable ASCII with no surrounding whitespace")
+        return value
+
     @model_validator(mode="after")
     def validate_proof(self) -> RequestRecord:
         _proof_for(self.principal, self.proof)
         return self
 
     @model_serializer(mode="wrap")
-    def omit_absent_resource(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+    def omit_absent_fields(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        # A record carries ``resource`` and ``account`` exactly when the request did.
         data: dict[str, Any] = handler(self)
         if self.resource is None:
             data.pop(RecordField.RESOURCE.value, None)
+        if self.account is None:
+            data.pop(RecordField.ACCOUNT.value, None)
         return data
 
     @property

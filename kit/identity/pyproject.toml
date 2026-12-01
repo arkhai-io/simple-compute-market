@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-kit-identity"
-version = "0.6.0"
+version = "0.7.0"
 license = "MIT"
 description = "Canonical marketplace identities and authenticated envelopes"
 requires-python = ">=3.10,<3.14"
@@ -10,6 +10,7 @@ dependencies = [
     "eth-account>=0.13.0",
     "http-message-signatures>=3.0",
     "http-sf>=1.5",
+    "joserfc>=1.7",
     "keyring>=25.5",
     "pydantic>=2",
     "rfc8785>=0.1.4",
@@ -26,6 +27,9 @@ packages = ["src/market_identity"]
 pythonpath = ["src"]
 asyncio_mode = "auto"
 testpaths = ["tests/unit"]
+# market_identity.accounts silences this one warning when it is imported, but pytest
+# restores its filters after collection, where the import happens.
+filterwarnings = ["ignore:EdDSA is deprecated:UserWarning"]
 
 [dependency-groups]
 dev = [
@@ -41,7 +45,7 @@ dev = [
 # beyond the standard library, because its lightness is part of its contract.
 # make check-architecture holds it; see docs/guidance/repository/package-layers.md, "Kind".
 [tool.arkhai.architecture]
-allowed-dependencies = ["arkhai-injected-time", "cryptography", "eth-account", "http-message-signatures", "http-sf", "keyring", "pydantic", "rfc8785"]
+allowed-dependencies = ["arkhai-injected-time", "cryptography", "eth-account", "http-message-signatures", "http-sf", "joserfc", "keyring", "pydantic", "rfc8785"]
 
 # The time component's import name differs from its distribution's.
 [tool.arkhai.architecture.import-roots]

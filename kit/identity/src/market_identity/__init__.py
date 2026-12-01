@@ -1,6 +1,15 @@
 """Canonical marketplace principals, signers, the version 3 signed-message profile,
-and the evidence verifiers that read a retained message of either version."""
+the evidence verifiers that read a retained message of either version, and the
+account certificates that bind a principal's key to an Arkhai account."""
 
+from market_identity.accounts import (
+    AccountCheck,
+    AccountIssuer,
+    AccountIssuerKey,
+    AccountView,
+    account_thumbprint,
+    verify_account_certificate,
+)
 from market_identity.canonical import (
     EMPTY_BODY,
     CanonicalizationError,
@@ -114,6 +123,11 @@ from market_identity.codes import VerificationCode
 from market_identity.verification import RotationVerificationResult, verify_rotation
 
 __all__ = [
+    "AccountCheck",
+    "AccountIssuer",
+    "AccountIssuerKey",
+    "account_thumbprint",
+    "AccountView",
     "CapturedEnvelope",
     "EnvelopeCapture",
     "capture_envelope",
@@ -209,6 +223,7 @@ __all__ = [
     "TrustedIdentitySet",
     "VerificationCode",
     "VerifiedRequest",
+    "verify_account_certificate",
     "verify_market_request",
     "verify_market_response",
     "verify_request_evidence",

@@ -1,7 +1,9 @@
-"""The producer fixture's messages verify, and its records verify as evidence.
+"""The producer fixtures' messages verify, and their records verify as evidence.
 
 Consumers' tests draw their signed version 3 messages from
-``market_identity.fixtures.messages``; this holds every one to the verifiers.
+``market_identity.fixtures.messages`` and their account certificates from
+``market_identity.fixtures.accounts``; this holds every one to the verifiers, and
+every published certificate vector to the verifier's answer.
 """
 
 from __future__ import annotations
@@ -12,11 +14,23 @@ from pathlib import Path
 import pytest
 
 from market_identity import (
+    AccountCheck,
+    AccountIssuer,
+    AccountView,
     TrustedIdentitySet,
+    verify_account_certificate,
     verify_market_request,
     verify_market_response,
     verify_request_evidence,
     verify_response_evidence,
+)
+from market_identity.fixtures.accounts import (
+    build_account_certificate,
+    build_account_certificate_vectors,
+    development_account_issuer,
+    development_issuer_key,
+    load_account_certificate_vectors,
+    validate_account_certificate,
 )
 from market_identity.fixtures.messages import (
     CREATED,
@@ -32,6 +46,7 @@ from market_identity.fixtures.messages import (
     validate_request_record,
     validate_response_record,
 )
+from market_identity.records import principal_identity, principal_text
 from conftest import ED25519_SEED, EIP191_KEY
 from market_identity import Ed25519Signer, Eip191Signer
 
@@ -132,3 +147,63 @@ def test_a_version_2_fixture_message_is_the_retained_message_its_vector_records(
     assert verify(
         message, body=b'{"accepted": true}', trusted=TrustedIdentitySet(identities=(message.principal,))
     ).verified
+
+
+ACCOUNT_VECTORS = load_account_certificate_vectors()
+
+
+@pytest.mark.parametrize("vector", ACCOUNT_VECTORS["vectors"], ids=lambda vector: vector["name"])
+def test_every_account_certificate_vector_expects_what_the_verifier_answers(vector: dict) -> None:
+    principal = principal_identity(vector["principal"])
+    result = verify_account_certificate(
+        vector["token"],
+        principal=principal,
+        issuers=[AccountIssuer.model_validate(entry) for entry in vector["issuers"]],
+        now=vector["now"],
+    )
+
+    if "check" in vector["expected"]:
+        assert isinstance(result, AccountCheck) and result.value == vector["expected"]["check"]
+    else:
+        assert isinstance(result, AccountView)
+        assert result.model_dump(mode="json") | {"principal": principal_text(result.principal)} == (
+            vector["expected"]["view"]
+        )
+
+
+def test_the_account_certificate_vectors_cover_every_check() -> None:
+    expected = {vector["expected"].get("check") for vector in ACCOUNT_VECTORS["vectors"]}
+
+    assert expected == {check.value for check in AccountCheck} | {None}
+
+
+def test_the_published_vectors_are_the_ones_the_fixture_builds() -> None:
+    """Every published vector, its expected result included, is rebuilt from the
+    fixture, so a certificate a consumer builds is one the vectors pin."""
+
+    assert ACCOUNT_VECTORS == build_account_certificate_vectors()
+
+
+def test_the_vectors_development_issuer_is_the_fixtures() -> None:
+    published = ACCOUNT_VECTORS["development_issuer"]
+
+    assert published["signing_key"] == development_issuer_key().as_dict(private=True)
+    assert published["issuer"] == development_account_issuer().issuer
+
+
+def test_the_fixture_certificate_is_the_valid_vector_and_keeps_its_shape() -> None:
+    """The builder frames the valid vector byte for byte, so a consumer's certificate
+    is one the published vectors pin, and the validator accepts it."""
+
+    valid = next(vector for vector in ACCOUNT_VECTORS["vectors"] if vector["name"] == "valid")
+    principal = principal_identity(valid["principal"])
+    token = build_account_certificate(principal, now=valid["now"])
+
+    assert token == valid["token"]
+    validate_account_certificate(token, principal=principal, issuer=valid["expected"]["view"]["issuer"])
+    with pytest.raises(AssertionError):
+        validate_account_certificate(
+            build_account_certificate(principal, now=valid["now"], expires_at=valid["now"] + 3600),
+            principal=principal,
+            issuer=valid["expected"]["view"]["issuer"],
+        )

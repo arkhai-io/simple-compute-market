@@ -1,0 +1,468 @@
+{
+  "description": "Account certificate vectors. Each vector gives a compact certificate, the principal that presents it, the issuers the verifier trusts (as REGISTRY_ACCOUNT_ISSUERS entries), the verifier's instant, and the expected result: the verified view, or the first check that fails, in the order malformed, principal_scheme, issuer_not_trusted, signature, audience, expired, lifetime, not_bound.",
+  "development_issuer": {
+    "note": "A well-known development key derived from the label below; never for a public network.",
+    "label": "arkhai.market development account issuer key development-2026-12-a",
+    "issuer": "https://accounts.example.net",
+    "signing_key": {
+      "kty": "OKP",
+      "crv": "Ed25519",
+      "kid": "development-2026-12-a",
+      "x": "KC3b4dm2N575QvchJOvTJlCX_RAwpMGXVXGsfKjsMcg",
+      "d": "dBgHBhsJwBbD3r-vt5qC9-ny68EHcGBQoUduFBa66Dk"
+    }
+  },
+  "vectors": [
+    {
+      "name": "valid",
+      "description": "A certificate from the trusted issuer, unexpired and bound to the signing principal.",
+      "token": "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJFZERTQSIsImtpZCI6ImRldmVsb3BtZW50LTIwMjYtMTItYSJ9.eyJpc3MiOiJodHRwczovL2FjY291bnRzLmV4YW1wbGUubmV0Iiwic3ViIjoiN2YzYzJiOWUtNGQxYS00YzhlLTlhNTItM2U4YjZkMGYxYTc3IiwiYXVkIjoidXJuOmFya2hhaTptYXJrZXQiLCJjbGllbnRfaWQiOiJhcmtoYWktbWFya2V0LWNsaSIsImlhdCI6MTc5NTAwMDAwMCwiZXhwIjoxNzk1MDAxODAwLCJqdGkiOiJlOTViYmU1ODlhYTcwY2UxODUzMTMyZTQ1YiIsImNuZiI6eyJqa3QiOiJsNmhVdVQ3MUhVNC1CX1d5cEgzWWNJYWh4MVVtQ1lmaDlTamE4LUlxZ0tBIn19.YSUSUG9Ye5Vo1jq5ycEDo6k3dgiJ6s5S334qCG14nIXAoIXP_QsOojdAk15ntVhWtju2Rsme4koNshXq_FMWCw",
+      "principal": "ed25519:TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+      "issuers": [
+        {
+          "issuer": "https://accounts.example.net",
+          "audience": "urn:arkhai:market",
+          "keys": [
+            {
+              "kty": "OKP",
+              "crv": "Ed25519",
+              "kid": "development-2026-12-a",
+              "x": "KC3b4dm2N575QvchJOvTJlCX_RAwpMGXVXGsfKjsMcg"
+            }
+          ],
+          "max_lifetime_seconds": 3600
+        }
+      ],
+      "now": 1795000000,
+      "expected": {
+        "view": {
+          "issuer": "https://accounts.example.net",
+          "subject": "7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77",
+          "principal": "ed25519:TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+          "expires_at": 1795001800
+        }
+      }
+    },
+    {
+      "name": "malformed_not_compact",
+      "description": "Not a compact JWS.",
+      "token": "not-a-certificate",
+      "principal": "ed25519:TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+      "issuers": [
+        {
+          "issuer": "https://accounts.example.net",
+          "audience": "urn:arkhai:market",
+          "keys": [
+            {
+              "kty": "OKP",
+              "crv": "Ed25519",
+              "kid": "development-2026-12-a",
+              "x": "KC3b4dm2N575QvchJOvTJlCX_RAwpMGXVXGsfKjsMcg"
+            }
+          ],
+          "max_lifetime_seconds": 3600
+        }
+      ],
+      "now": 1795000000,
+      "expected": {
+        "check": "malformed"
+      }
+    },
+    {
+      "name": "malformed_type",
+      "description": "A JWT whose typ is JWT rather than at+jwt.",
+      "token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJFZERTQSIsImtpZCI6ImRldmVsb3BtZW50LTIwMjYtMTItYSJ9.eyJpc3MiOiJodHRwczovL2FjY291bnRzLmV4YW1wbGUubmV0Iiwic3ViIjoiN2YzYzJiOWUtNGQxYS00YzhlLTlhNTItM2U4YjZkMGYxYTc3IiwiYXVkIjoidXJuOmFya2hhaTptYXJrZXQiLCJjbGllbnRfaWQiOiJhcmtoYWktbWFya2V0LWNsaSIsImlhdCI6MTc5NTAwMDAwMCwiZXhwIjoxNzk1MDAxODAwLCJqdGkiOiJlOTViYmU1ODlhYTcwY2UxODUzMTMyZTQ1YiIsImNuZiI6eyJqa3QiOiJsNmhVdVQ3MUhVNC1CX1d5cEgzWWNJYWh4MVVtQ1lmaDlTamE4LUlxZ0tBIn19.P6E1-cwsTmaqkDgj9xh-kSVCy63IkYvyB-Z-oQYXPz1mq0HH-3Y3gAaONx1elloqZELmTCgXE4BQXxgh4hXSCg",
+      "principal": "ed25519:TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+      "issuers": [
+        {
+          "issuer": "https://accounts.example.net",
+          "audience": "urn:arkhai:market",
+          "keys": [
+            {
+              "kty": "OKP",
+              "crv": "Ed25519",
+              "kid": "development-2026-12-a",
+              "x": "KC3b4dm2N575QvchJOvTJlCX_RAwpMGXVXGsfKjsMcg"
+            }
+          ],
+          "max_lifetime_seconds": 3600
+        }
+      ],
+      "now": 1795000000,
+      "expected": {
+        "check": "malformed"
+      }
+    },
+    {
+      "name": "malformed_algorithm",
+      "description": "A JWT whose alg is ES256 rather than EdDSA.",
+      "token": "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJFUzI1NiIsImtpZCI6ImRldmVsb3BtZW50LTIwMjYtMTItYSJ9.eyJpc3MiOiJodHRwczovL2FjY291bnRzLmV4YW1wbGUubmV0Iiwic3ViIjoiN2YzYzJiOWUtNGQxYS00YzhlLTlhNTItM2U4YjZkMGYxYTc3IiwiYXVkIjoidXJuOmFya2hhaTptYXJrZXQiLCJjbGllbnRfaWQiOiJhcmtoYWktbWFya2V0LWNsaSIsImlhdCI6MTc5NTAwMDAwMCwiZXhwIjoxNzk1MDAxODAwLCJqdGkiOiJlOTViYmU1ODlhYTcwY2UxODUzMTMyZTQ1YiIsImNuZiI6eyJqa3QiOiJsNmhVdVQ3MUhVNC1CX1d5cEgzWWNJYWh4MVVtQ1lmaDlTamE4LUlxZ0tBIn19.YSUSUG9Ye5Vo1jq5ycEDo6k3dgiJ6s5S334qCG14nIXAoIXP_QsOojdAk15ntVhWtju2Rsme4koNshXq_FMWCw",
+      "principal": "ed25519:TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+      "issuers": [
+        {
+          "issuer": "https://accounts.example.net",
+          "audience": "urn:arkhai:market",
+          "keys": [
+            {
+              "kty": "OKP",
+              "crv": "Ed25519",
+              "kid": "development-2026-12-a",
+              "x": "KC3b4dm2N575QvchJOvTJlCX_RAwpMGXVXGsfKjsMcg"
+            }
+          ],
+          "max_lifetime_seconds": 3600
+        }
+      ],
+      "now": 1795000000,
+      "expected": {
+        "check": "malformed"
+      }
+    },
+    {
+      "name": "malformed_missing_iat",
+      "description": "A certificate with no iat.",
+      "token": "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJFZERTQSIsImtpZCI6ImRldmVsb3BtZW50LTIwMjYtMTItYSJ9.eyJpc3MiOiJodHRwczovL2FjY291bnRzLmV4YW1wbGUubmV0Iiwic3ViIjoiN2YzYzJiOWUtNGQxYS00YzhlLTlhNTItM2U4YjZkMGYxYTc3IiwiYXVkIjoidXJuOmFya2hhaTptYXJrZXQiLCJjbGllbnRfaWQiOiJhcmtoYWktbWFya2V0LWNsaSIsImV4cCI6MTc5NTAwMTgwMCwianRpIjoiZTk1YmJlNTg5YWE3MGNlMTg1MzEzMmU0NWIiLCJjbmYiOnsiamt0IjoibDZoVXVUNzFIVTQtQl9XeXBIM1ljSWFoeDFVbUNZZmg5U2phOC1JcWdLQSJ9fQ.hZF9_6G6cHJ-1evDJLo5GietVFN7U4DYii9O4O1BkIldIAiGJhynkXmHBwgjkD5deyJKMIhcQkEjmOFNBtMpBg",
+      "principal": "ed25519:TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+      "issuers": [
+        {
+          "issuer": "https://accounts.example.net",
+          "audience": "urn:arkhai:market",
+          "keys": [
+            {
+              "kty": "OKP",
+              "crv": "Ed25519",
+              "kid": "development-2026-12-a",
+              "x": "KC3b4dm2N575QvchJOvTJlCX_RAwpMGXVXGsfKjsMcg"
+            }
+          ],
+          "max_lifetime_seconds": 3600
+        }
+      ],
+      "now": 1795000000,
+      "expected": {
+        "check": "malformed"
+      }
+    },
+    {
+      "name": "malformed_missing_cnf",
+      "description": "A certificate with no cnf.",
+      "token": "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJFZERTQSIsImtpZCI6ImRldmVsb3BtZW50LTIwMjYtMTItYSJ9.eyJpc3MiOiJodHRwczovL2FjY291bnRzLmV4YW1wbGUubmV0Iiwic3ViIjoiN2YzYzJiOWUtNGQxYS00YzhlLTlhNTItM2U4YjZkMGYxYTc3IiwiYXVkIjoidXJuOmFya2hhaTptYXJrZXQiLCJjbGllbnRfaWQiOiJhcmtoYWktbWFya2V0LWNsaSIsImlhdCI6MTc5NTAwMDAwMCwiZXhwIjoxNzk1MDAxODAwLCJqdGkiOiJlOTViYmU1ODlhYTcwY2UxODUzMTMyZTQ1YiJ9.jSvyOkqigWXjK_7Bp5Leu1e55s_FDBjBFZSLYnwF0d8xjw7-xv8OELvTNhj2DKD20IKwR8xbbdHUSKhojxSJAg",
+      "principal": "ed25519:TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+      "issuers": [
+        {
+          "issuer": "https://accounts.example.net",
+          "audience": "urn:arkhai:market",
+          "keys": [
+            {
+              "kty": "OKP",
+              "crv": "Ed25519",
+              "kid": "development-2026-12-a",
+              "x": "KC3b4dm2N575QvchJOvTJlCX_RAwpMGXVXGsfKjsMcg"
+            }
+          ],
+          "max_lifetime_seconds": 3600
+        }
+      ],
+      "now": 1795000000,
+      "expected": {
+        "check": "malformed"
+      }
+    },
+    {
+      "name": "principal_scheme",
+      "description": "A valid certificate presented by an EIP-191 signer, from whose address no thumbprint derives.",
+      "token": "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJFZERTQSIsImtpZCI6ImRldmVsb3BtZW50LTIwMjYtMTItYSJ9.eyJpc3MiOiJodHRwczovL2FjY291bnRzLmV4YW1wbGUubmV0Iiwic3ViIjoiN2YzYzJiOWUtNGQxYS00YzhlLTlhNTItM2U4YjZkMGYxYTc3IiwiYXVkIjoidXJuOmFya2hhaTptYXJrZXQiLCJjbGllbnRfaWQiOiJhcmtoYWktbWFya2V0LWNsaSIsImlhdCI6MTc5NTAwMDAwMCwiZXhwIjoxNzk1MDAxODAwLCJqdGkiOiJlOTViYmU1ODlhYTcwY2UxODUzMTMyZTQ1YiIsImNuZiI6eyJqa3QiOiJsNmhVdVQ3MUhVNC1CX1d5cEgzWWNJYWh4MVVtQ1lmaDlTamE4LUlxZ0tBIn19.YSUSUG9Ye5Vo1jq5ycEDo6k3dgiJ6s5S334qCG14nIXAoIXP_QsOojdAk15ntVhWtju2Rsme4koNshXq_FMWCw",
+      "principal": "eip191:0xce573d7a1a7118620f5579cbe79d6ddc52d722fe",
+      "issuers": [
+        {
+          "issuer": "https://accounts.example.net",
+          "audience": "urn:arkhai:market",
+          "keys": [
+            {
+              "kty": "OKP",
+              "crv": "Ed25519",
+              "kid": "development-2026-12-a",
+              "x": "KC3b4dm2N575QvchJOvTJlCX_RAwpMGXVXGsfKjsMcg"
+            }
+          ],
+          "max_lifetime_seconds": 3600
+        }
+      ],
+      "now": 1795000000,
+      "expected": {
+        "check": "principal_scheme"
+      }
+    },
+    {
+      "name": "issuer_not_trusted",
+      "description": "A certificate from an issuer the verifier does not trust.",
+      "token": "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJFZERTQSIsImtpZCI6ImRldmVsb3BtZW50LTIwMjYtMTItYSJ9.eyJpc3MiOiJodHRwczovL2FjY291bnRzLmV4YW1wbGUub3JnIiwic3ViIjoiN2YzYzJiOWUtNGQxYS00YzhlLTlhNTItM2U4YjZkMGYxYTc3IiwiYXVkIjoidXJuOmFya2hhaTptYXJrZXQiLCJjbGllbnRfaWQiOiJhcmtoYWktbWFya2V0LWNsaSIsImlhdCI6MTc5NTAwMDAwMCwiZXhwIjoxNzk1MDAxODAwLCJqdGkiOiJlOTViYmU1ODlhYTcwY2UxODUzMTMyZTQ1YiIsImNuZiI6eyJqa3QiOiJsNmhVdVQ3MUhVNC1CX1d5cEgzWWNJYWh4MVVtQ1lmaDlTamE4LUlxZ0tBIn19.73N1iWTVj8Nl9RUIMA--_4CbhHOml3W-_Qje1Xv3d-GWXIQW-hzT1n2-a6lWdUWhxVBc3UE_ISeh9dOfOtO9BQ",
+      "principal": "ed25519:TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+      "issuers": [
+        {
+          "issuer": "https://accounts.example.net",
+          "audience": "urn:arkhai:market",
+          "keys": [
+            {
+              "kty": "OKP",
+              "crv": "Ed25519",
+              "kid": "development-2026-12-a",
+              "x": "KC3b4dm2N575QvchJOvTJlCX_RAwpMGXVXGsfKjsMcg"
+            }
+          ],
+          "max_lifetime_seconds": 3600
+        }
+      ],
+      "now": 1795000000,
+      "expected": {
+        "check": "issuer_not_trusted"
+      }
+    },
+    {
+      "name": "issuer_not_trusted_no_issuers",
+      "description": "A valid certificate at a verifier trusting no issuer.",
+      "token": "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJFZERTQSIsImtpZCI6ImRldmVsb3BtZW50LTIwMjYtMTItYSJ9.eyJpc3MiOiJodHRwczovL2FjY291bnRzLmV4YW1wbGUubmV0Iiwic3ViIjoiN2YzYzJiOWUtNGQxYS00YzhlLTlhNTItM2U4YjZkMGYxYTc3IiwiYXVkIjoidXJuOmFya2hhaTptYXJrZXQiLCJjbGllbnRfaWQiOiJhcmtoYWktbWFya2V0LWNsaSIsImlhdCI6MTc5NTAwMDAwMCwiZXhwIjoxNzk1MDAxODAwLCJqdGkiOiJlOTViYmU1ODlhYTcwY2UxODUzMTMyZTQ1YiIsImNuZiI6eyJqa3QiOiJsNmhVdVQ3MUhVNC1CX1d5cEgzWWNJYWh4MVVtQ1lmaDlTamE4LUlxZ0tBIn19.YSUSUG9Ye5Vo1jq5ycEDo6k3dgiJ6s5S334qCG14nIXAoIXP_QsOojdAk15ntVhWtju2Rsme4koNshXq_FMWCw",
+      "principal": "ed25519:TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+      "issuers": [],
+      "now": 1795000000,
+      "expected": {
+        "check": "issuer_not_trusted"
+      }
+    },
+    {
+      "name": "signature_unlisted_kid",
+      "description": "A certificate signed by a key whose kid the trusted issuer's entry does not list.",
+      "token": "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJFZERTQSIsImtpZCI6ImRldmVsb3BtZW50LXVubGlzdGVkIn0.eyJpc3MiOiJodHRwczovL2FjY291bnRzLmV4YW1wbGUubmV0Iiwic3ViIjoiN2YzYzJiOWUtNGQxYS00YzhlLTlhNTItM2U4YjZkMGYxYTc3IiwiYXVkIjoidXJuOmFya2hhaTptYXJrZXQiLCJjbGllbnRfaWQiOiJhcmtoYWktbWFya2V0LWNsaSIsImlhdCI6MTc5NTAwMDAwMCwiZXhwIjoxNzk1MDAxODAwLCJqdGkiOiJlOTViYmU1ODlhYTcwY2UxODUzMTMyZTQ1YiIsImNuZiI6eyJqa3QiOiJsNmhVdVQ3MUhVNC1CX1d5cEgzWWNJYWh4MVVtQ1lmaDlTamE4LUlxZ0tBIn19.yueTyozQC_EmHpvAdaJGlT3WrnT90y7aBLd0DBLe3Uy3VFGjUijO_LrwEvADZ_sJKE8sWITbKXAYltbdJ3ikAA",
+      "principal": "ed25519:TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+      "issuers": [
+        {
+          "issuer": "https://accounts.example.net",
+          "audience": "urn:arkhai:market",
+          "keys": [
+            {
+              "kty": "OKP",
+              "crv": "Ed25519",
+              "kid": "development-2026-12-a",
+              "x": "KC3b4dm2N575QvchJOvTJlCX_RAwpMGXVXGsfKjsMcg"
+            }
+          ],
+          "max_lifetime_seconds": 3600
+        }
+      ],
+      "now": 1795000000,
+      "expected": {
+        "check": "signature"
+      }
+    },
+    {
+      "name": "signature_wrong_key",
+      "description": "A certificate naming the pinned kid but signed by another key.",
+      "token": "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJFZERTQSIsImtpZCI6ImRldmVsb3BtZW50LTIwMjYtMTItYSJ9.eyJpc3MiOiJodHRwczovL2FjY291bnRzLmV4YW1wbGUubmV0Iiwic3ViIjoiN2YzYzJiOWUtNGQxYS00YzhlLTlhNTItM2U4YjZkMGYxYTc3IiwiYXVkIjoidXJuOmFya2hhaTptYXJrZXQiLCJjbGllbnRfaWQiOiJhcmtoYWktbWFya2V0LWNsaSIsImlhdCI6MTc5NTAwMDAwMCwiZXhwIjoxNzk1MDAxODAwLCJqdGkiOiJlOTViYmU1ODlhYTcwY2UxODUzMTMyZTQ1YiIsImNuZiI6eyJqa3QiOiJsNmhVdVQ3MUhVNC1CX1d5cEgzWWNJYWh4MVVtQ1lmaDlTamE4LUlxZ0tBIn19.bPoRUjyyXofAh7lF6neCItJUMyjkw4lArbl4YWbu4FK2vSjHP43ivzJr389PK90khqOByBQdks2lqFs7dR2GCw",
+      "principal": "ed25519:TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+      "issuers": [
+        {
+          "issuer": "https://accounts.example.net",
+          "audience": "urn:arkhai:market",
+          "keys": [
+            {
+              "kty": "OKP",
+              "crv": "Ed25519",
+              "kid": "development-2026-12-a",
+              "x": "KC3b4dm2N575QvchJOvTJlCX_RAwpMGXVXGsfKjsMcg"
+            }
+          ],
+          "max_lifetime_seconds": 3600
+        }
+      ],
+      "now": 1795000000,
+      "expected": {
+        "check": "signature"
+      }
+    },
+    {
+      "name": "audience",
+      "description": "A certificate whose aud is not the issuer's configured audience.",
+      "token": "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJFZERTQSIsImtpZCI6ImRldmVsb3BtZW50LTIwMjYtMTItYSJ9.eyJpc3MiOiJodHRwczovL2FjY291bnRzLmV4YW1wbGUubmV0Iiwic3ViIjoiN2YzYzJiOWUtNGQxYS00YzhlLTlhNTItM2U4YjZkMGYxYTc3IiwiYXVkIjoidXJuOmV4YW1wbGU6b3RoZXIiLCJjbGllbnRfaWQiOiJhcmtoYWktbWFya2V0LWNsaSIsImlhdCI6MTc5NTAwMDAwMCwiZXhwIjoxNzk1MDAxODAwLCJqdGkiOiJlOTViYmU1ODlhYTcwY2UxODUzMTMyZTQ1YiIsImNuZiI6eyJqa3QiOiJsNmhVdVQ3MUhVNC1CX1d5cEgzWWNJYWh4MVVtQ1lmaDlTamE4LUlxZ0tBIn19.fSD-FmhCb3t1l7i0L4aR-JmKO6_qTnEw1RAFw61Gof-T8tb0KOhCnshLpNVOyhnkXMjTC_LEYIxHyZhHjMU8BQ",
+      "principal": "ed25519:TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+      "issuers": [
+        {
+          "issuer": "https://accounts.example.net",
+          "audience": "urn:arkhai:market",
+          "keys": [
+            {
+              "kty": "OKP",
+              "crv": "Ed25519",
+              "kid": "development-2026-12-a",
+              "x": "KC3b4dm2N575QvchJOvTJlCX_RAwpMGXVXGsfKjsMcg"
+            }
+          ],
+          "max_lifetime_seconds": 3600
+        }
+      ],
+      "now": 1795000000,
+      "expected": {
+        "check": "audience"
+      }
+    },
+    {
+      "name": "expired_at_now",
+      "description": "A certificate whose exp equals the verifier's instant.",
+      "token": "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJFZERTQSIsImtpZCI6ImRldmVsb3BtZW50LTIwMjYtMTItYSJ9.eyJpc3MiOiJodHRwczovL2FjY291bnRzLmV4YW1wbGUubmV0Iiwic3ViIjoiN2YzYzJiOWUtNGQxYS00YzhlLTlhNTItM2U4YjZkMGYxYTc3IiwiYXVkIjoidXJuOmFya2hhaTptYXJrZXQiLCJjbGllbnRfaWQiOiJhcmtoYWktbWFya2V0LWNsaSIsImlhdCI6MTc5NDk5ODIwMCwiZXhwIjoxNzk1MDAwMDAwLCJqdGkiOiJjNWFkMWYzYzcyOWRjMjkzOWQxYjg4MGY0MSIsImNuZiI6eyJqa3QiOiJsNmhVdVQ3MUhVNC1CX1d5cEgzWWNJYWh4MVVtQ1lmaDlTamE4LUlxZ0tBIn19.FKdqLul5maHAIbm2nL3alLSRlykhprFJAAdsjF06vUu1-fdMH-mti1dMb7eIiQRU8F6zKG2rQUe6MMFIWvCXBg",
+      "principal": "ed25519:TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+      "issuers": [
+        {
+          "issuer": "https://accounts.example.net",
+          "audience": "urn:arkhai:market",
+          "keys": [
+            {
+              "kty": "OKP",
+              "crv": "Ed25519",
+              "kid": "development-2026-12-a",
+              "x": "KC3b4dm2N575QvchJOvTJlCX_RAwpMGXVXGsfKjsMcg"
+            }
+          ],
+          "max_lifetime_seconds": 3600
+        }
+      ],
+      "now": 1795000000,
+      "expected": {
+        "check": "expired"
+      }
+    },
+    {
+      "name": "lifetime",
+      "description": "A certificate whose exp lies 7200 seconds after the verifier's instant, under a 3600-second bound.",
+      "token": "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJFZERTQSIsImtpZCI6ImRldmVsb3BtZW50LTIwMjYtMTItYSJ9.eyJpc3MiOiJodHRwczovL2FjY291bnRzLmV4YW1wbGUubmV0Iiwic3ViIjoiN2YzYzJiOWUtNGQxYS00YzhlLTlhNTItM2U4YjZkMGYxYTc3IiwiYXVkIjoidXJuOmFya2hhaTptYXJrZXQiLCJjbGllbnRfaWQiOiJhcmtoYWktbWFya2V0LWNsaSIsImlhdCI6MTc5NTAwMDAwMCwiZXhwIjoxNzk1MDA3MjAwLCJqdGkiOiJlOTViYmU1ODlhYTcwY2UxODUzMTMyZTQ1YiIsImNuZiI6eyJqa3QiOiJsNmhVdVQ3MUhVNC1CX1d5cEgzWWNJYWh4MVVtQ1lmaDlTamE4LUlxZ0tBIn19.-GeP02Dfd3-_RDMbA2P8xxTcLC9plbgytoooZVOvebfSBWzO77y6Eu6OfHBBAtGhbHhDtURPMut3dyHrt6czCQ",
+      "principal": "ed25519:TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+      "issuers": [
+        {
+          "issuer": "https://accounts.example.net",
+          "audience": "urn:arkhai:market",
+          "keys": [
+            {
+              "kty": "OKP",
+              "crv": "Ed25519",
+              "kid": "development-2026-12-a",
+              "x": "KC3b4dm2N575QvchJOvTJlCX_RAwpMGXVXGsfKjsMcg"
+            }
+          ],
+          "max_lifetime_seconds": 3600
+        }
+      ],
+      "now": 1795000000,
+      "expected": {
+        "check": "lifetime"
+      }
+    },
+    {
+      "name": "lifetime_future_iat",
+      "description": "A certificate whose iat lies a year after the verifier's instant and whose exp lies 30 minutes after that iat.",
+      "token": "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJFZERTQSIsImtpZCI6ImRldmVsb3BtZW50LTIwMjYtMTItYSJ9.eyJpc3MiOiJodHRwczovL2FjY291bnRzLmV4YW1wbGUubmV0Iiwic3ViIjoiN2YzYzJiOWUtNGQxYS00YzhlLTlhNTItM2U4YjZkMGYxYTc3IiwiYXVkIjoidXJuOmFya2hhaTptYXJrZXQiLCJjbGllbnRfaWQiOiJhcmtoYWktbWFya2V0LWNsaSIsImlhdCI6MTgyNjUzNjAwMCwiZXhwIjoxODI2NTM3ODAwLCJqdGkiOiJkZjYyNTQzZGUxYTdjMDYwOTBjMDdiOGNhMiIsImNuZiI6eyJqa3QiOiJsNmhVdVQ3MUhVNC1CX1d5cEgzWWNJYWh4MVVtQ1lmaDlTamE4LUlxZ0tBIn19.JFiJVJjdNbRbwqG4kjKazxUcGH5oqBYwoA5vwxZ2vJ8GPyFVOoHzo89_FSrHc2wxtIGTcAuhFY_Jxle9OPbcDg",
+      "principal": "ed25519:TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+      "issuers": [
+        {
+          "issuer": "https://accounts.example.net",
+          "audience": "urn:arkhai:market",
+          "keys": [
+            {
+              "kty": "OKP",
+              "crv": "Ed25519",
+              "kid": "development-2026-12-a",
+              "x": "KC3b4dm2N575QvchJOvTJlCX_RAwpMGXVXGsfKjsMcg"
+            }
+          ],
+          "max_lifetime_seconds": 3600
+        }
+      ],
+      "now": 1795000000,
+      "expected": {
+        "check": "lifetime"
+      }
+    },
+    {
+      "name": "issuer_clock_ahead",
+      "description": "A fresh certificate from an issuer whose clock runs 300 seconds ahead, accepted at the least bound of 2100 seconds.",
+      "token": "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJFZERTQSIsImtpZCI6ImRldmVsb3BtZW50LTIwMjYtMTItYSJ9.eyJpc3MiOiJodHRwczovL2FjY291bnRzLmV4YW1wbGUubmV0Iiwic3ViIjoiN2YzYzJiOWUtNGQxYS00YzhlLTlhNTItM2U4YjZkMGYxYTc3IiwiYXVkIjoidXJuOmFya2hhaTptYXJrZXQiLCJjbGllbnRfaWQiOiJhcmtoYWktbWFya2V0LWNsaSIsImlhdCI6MTc5NTAwMDMwMCwiZXhwIjoxNzk1MDAyMTAwLCJqdGkiOiJmOWZkOWVhYjc1YTU5NGRjZjYwYWU3ZjBiMyIsImNuZiI6eyJqa3QiOiJsNmhVdVQ3MUhVNC1CX1d5cEgzWWNJYWh4MVVtQ1lmaDlTamE4LUlxZ0tBIn19.XHevh6DgO3RgIaoVz57FIxyjP80CxfFUjmDoy4BL86fJXGPO2MDZ20qN31mDvZou8ETyzuAW89pQVa9-SWKOAg",
+      "principal": "ed25519:TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+      "issuers": [
+        {
+          "issuer": "https://accounts.example.net",
+          "audience": "urn:arkhai:market",
+          "keys": [
+            {
+              "kty": "OKP",
+              "crv": "Ed25519",
+              "kid": "development-2026-12-a",
+              "x": "KC3b4dm2N575QvchJOvTJlCX_RAwpMGXVXGsfKjsMcg"
+            }
+          ],
+          "max_lifetime_seconds": 2100
+        }
+      ],
+      "now": 1795000000,
+      "expected": {
+        "view": {
+          "issuer": "https://accounts.example.net",
+          "subject": "7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77",
+          "principal": "ed25519:TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+          "expires_at": 1795002100
+        }
+      }
+    },
+    {
+      "name": "unread_claim",
+      "description": "An otherwise valid certificate carrying a roles claim, which the verifier ignores.",
+      "token": "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJFZERTQSIsImtpZCI6ImRldmVsb3BtZW50LTIwMjYtMTItYSJ9.eyJpc3MiOiJodHRwczovL2FjY291bnRzLmV4YW1wbGUubmV0Iiwic3ViIjoiN2YzYzJiOWUtNGQxYS00YzhlLTlhNTItM2U4YjZkMGYxYTc3IiwiYXVkIjoidXJuOmFya2hhaTptYXJrZXQiLCJjbGllbnRfaWQiOiJhcmtoYWktbWFya2V0LWNsaSIsImlhdCI6MTc5NTAwMDAwMCwiZXhwIjoxNzk1MDAxODAwLCJqdGkiOiJlOTViYmU1ODlhYTcwY2UxODUzMTMyZTQ1YiIsImNuZiI6eyJqa3QiOiJsNmhVdVQ3MUhVNC1CX1d5cEgzWWNJYWh4MVVtQ1lmaDlTamE4LUlxZ0tBIn0sInJvbGVzIjpbImFkbWluIl19.Fgmx9hKCDvzfbRnLNyYCZIKu2ramnnpXYRevYerNevzXpGd9hHa9OAKMmpAXY_5-ff6N5ErHcT9TkSrjQiGgBA",
+      "principal": "ed25519:TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+      "issuers": [
+        {
+          "issuer": "https://accounts.example.net",
+          "audience": "urn:arkhai:market",
+          "keys": [
+            {
+              "kty": "OKP",
+              "crv": "Ed25519",
+              "kid": "development-2026-12-a",
+              "x": "KC3b4dm2N575QvchJOvTJlCX_RAwpMGXVXGsfKjsMcg"
+            }
+          ],
+          "max_lifetime_seconds": 3600
+        }
+      ],
+      "now": 1795000000,
+      "expected": {
+        "view": {
+          "issuer": "https://accounts.example.net",
+          "subject": "7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77",
+          "principal": "ed25519:TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+          "expires_at": 1795001800
+        }
+      }
+    },
+    {
+      "name": "not_bound",
+      "description": "A certificate bound to another principal's key.",
+      "token": "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJFZERTQSIsImtpZCI6ImRldmVsb3BtZW50LTIwMjYtMTItYSJ9.eyJpc3MiOiJodHRwczovL2FjY291bnRzLmV4YW1wbGUubmV0Iiwic3ViIjoiN2YzYzJiOWUtNGQxYS00YzhlLTlhNTItM2U4YjZkMGYxYTc3IiwiYXVkIjoidXJuOmFya2hhaTptYXJrZXQiLCJjbGllbnRfaWQiOiJhcmtoYWktbWFya2V0LWNsaSIsImlhdCI6MTc5NTAwMDAwMCwiZXhwIjoxNzk1MDAxODAwLCJqdGkiOiJlOTViYmU1ODlhYTcwY2UxODUzMTMyZTQ1YiIsImNuZiI6eyJqa3QiOiJMYWhFdUZkakJMVVNNNTlIV2lSaGNDUVJPblJZOXVTN2lVQ2JrbEo1WXlZIn19.Oes_NQTznRyW7icxV5-3hcR3HW87oVPyz5xKOPzETWlffLMt9r309Wvn2srAKiRI31jlsQBTCH1ZODJymZG1AQ",
+      "principal": "ed25519:TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+      "issuers": [
+        {
+          "issuer": "https://accounts.example.net",
+          "audience": "urn:arkhai:market",
+          "keys": [
+            {
+              "kty": "OKP",
+              "crv": "Ed25519",
+              "kid": "development-2026-12-a",
+              "x": "KC3b4dm2N575QvchJOvTJlCX_RAwpMGXVXGsfKjsMcg"
+            }
+          ],
+          "max_lifetime_seconds": 3600
+        }
+      ],
+      "now": 1795000000,
+      "expected": {
+        "check": "not_bound"
+      }
+    }
+  ]
+}

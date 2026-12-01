@@ -16,6 +16,7 @@ def test_the_wire_module_exports_exactly_the_profiles_names() -> None:
         "MARKET_AUDIENCE",
         "MARKET_REQUEST_ID",
         "MARKET_REQUEST_ORIGIN",
+        "MARKET_ACCOUNT",
         "CONTENT_DIGEST",
         "SIGNATURE_INPUT",
         "SIGNATURE",
@@ -36,6 +37,7 @@ def test_the_covered_fields_and_tags_are_the_profiles() -> None:
         wire.MARKET_AUDIENCE,
         wire.MARKET_REQUEST_ID,
         wire.MARKET_REQUEST_ORIGIN,
+        wire.MARKET_ACCOUNT,
         wire.CONTENT_DIGEST,
     } == {
         "Market-Role",
@@ -44,6 +46,7 @@ def test_the_covered_fields_and_tags_are_the_profiles() -> None:
         "Market-Audience",
         "Market-Request-ID",
         "Market-Request-Origin",
+        "Market-Account",
         "Content-Digest",
     }
 
@@ -58,6 +61,7 @@ def test_the_refusal_codes_are_exactly_the_profiles() -> None:
         "exact_retry_outcome_unknown",
         "request_in_progress",
         "admission_unavailable",
+        "account_certificate_refused",
     }
 
 
@@ -74,6 +78,7 @@ def test_the_record_field_names_are_exactly_the_records() -> None:
         "timestamp",
         "origin",
         "audience",
+        "account",
         "proof",
         "status",
     ]
@@ -83,6 +88,7 @@ def test_the_record_field_names_are_exactly_the_records() -> None:
         "query",
         "origin",
         "audience",
+        "account",
     }
 
 
