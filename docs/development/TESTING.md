@@ -591,9 +591,11 @@ and asserts on it through the lane twin's shared assertion in
 the observation, and no stage runs after it. VM's are `e2e_vm_live_rate_servicing`,
 twins of the recurring purchase's buyer end and the rate rows — the buyer's stop,
 funds running out, a spot preemption and the term end — and `e2e_vm_live_dispute`,
-twins of the rate-deal disputes — the seller's filing and the buyer's contested
-case, whose ruling only a topology's ruling policy makes. They run on mock
-provisioning, since they prove the payment and dispute authorities, not delivery.
+twins of the rate-deal disputes — the seller's filing, the buyer's contested
+case, whose ruling only a topology's ruling policy makes, and the payee's revision
+of a closed case, which only a dispute authority advertising mechanical revisions
+rules. They run on mock provisioning, since they prove the payment and dispute
+authorities, not delivery.
 
 Their markers are in no lane: the pipeline proves their lane twins, and a deployment
 runs them through `make -C e2e-tests test-module` against a topology it prepares.

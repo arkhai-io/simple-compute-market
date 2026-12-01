@@ -7,6 +7,8 @@ target blocks the stages unless it is the lane's own (LANE_OWNED), which fails
 them, naming it. A live verification scenario refuses a lane-owned target
 with a blocked skip naming it, and fails a run stating no buyer token; an
 Agreement pinning another authority than the run's target is named with both.
+The registry's recommendation of the run's authority is found whole, and its
+advertisement read as the buyer through the kit's client.
 The harness's buyer filing carries the evidence the buyer kept, each item as
 its exact bytes in the contract's envelope. The buyer's credential names its
 token's variable, and the harness hands the token over under it. A target
@@ -33,6 +35,7 @@ import pytest
 from market_arkhai_mediation.fixtures.authority import MediationContractFake
 from market_arkhai_mediation.records import RecordVerificationError
 from market_deal_lifecycle.configuration import AuthorityIdentity, dispute_config
+from market_deal_lifecycle.terms import DisputeAuthority
 from market_deal_lifecycle_contracts.models import EvidenceItem
 from market_identity import canonical_json
 
@@ -471,3 +474,53 @@ def test_the_buyer_s_filing_and_record_reads_go_through_the_proxy(tmp_path, monk
                           transaction=request["transaction"], agreement=request["agreement"])
     assert len(given) == 2
     assert all(isinstance(transport, httpx.AsyncHTTPTransport) for transport in given)
+
+
+def _describe(peer: MediationContractFake, body: dict[str, Any],
+              requests: list[httpx.Request]) -> dict[str, Any]:
+    """The pinned authority's description read through the harness's helper,
+    the authority serving ``body`` at its root."""
+    def answer(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json=body)
+
+    return mediation.describe_authority(
+        _peer_target(peer), DisputeAuthority.model_validate(peer.authority),
+        transport=httpx.MockTransport(answer))
+
+
+def test_the_pinned_authority_s_description_is_read_as_the_buyer_at_its_root() -> None:
+    """The vendored description, advertising mechanical revisions, is returned
+    as served, read once at the root with the buyer's token."""
+    peer = MediationContractFake()
+    requests: list[httpx.Request] = []
+
+    description = _describe(peer, peer.data["description"], requests)
+
+    assert description == peer.data["description"]
+    assert "revisions" in description["automatic_rulings"]["delivery_end"]
+    assert [(request.method, request.url.path) for request in requests] == [("GET", "/")]
+    assert requests[0].headers["authorization"] == "Bearer fixture-payer"
+
+
+
+def test_the_registry_s_recommendation_of_the_run_s_authority_is_found_whole() -> None:
+    """The recommendation naming the target's identity, among others, gives
+    the authority with its parameters, as an Agreement pins it."""
+    peer = MediationContractFake()
+    other = {**peer.authority, "account": "00000000-0000-4000-8000-0000000000d9"}
+    ours = {**peer.authority, "params": {"queue": "fixture"},
+            "advertisement": {"mechanisms": ["arkhai.payments.v1"]}}
+
+    found = mediation.recommended_authority(_peer_target(peer), [other, ours])
+
+    assert found == DisputeAuthority.model_validate(
+        {**peer.authority, "params": {"queue": "fixture"}})
+
+
+def test_recommendations_naming_another_authority_find_none() -> None:
+    peer = MediationContractFake()
+    other = {**peer.authority, "record_key": "ed25519:" + "A" * 43}
+
+    assert mediation.recommended_authority(_peer_target(peer), [other]) is None
+    assert mediation.recommended_authority(_peer_target(peer), []) is None

@@ -32,7 +32,9 @@ submits a filing, never a hand-built request. A filing may carry evidence the
 buyer kept, each item in the envelope the dispute authority's contract gives
 evidence (``market_evidence``). A scenario reads what the authority recorded the
 same way, as the buyer through that client (``read_record``), each entry
-verified against the record key the Agreement pins.
+verified against the record key the Agreement pins, and reads the advertisement
+of the authority the buyer's registry recommends through it too
+(``recommended_authority``, ``describe_authority``).
 """
 
 from __future__ import annotations
@@ -57,7 +59,7 @@ from market_arkhai_mediation.models import ReadAfter
 from market_deal_lifecycle.adapters import (
     DeliveryEndIntent, DisputeAdapterTable, DisputeBinding, submit_dispute,
 )
-from market_deal_lifecycle.terms import decode_terms
+from market_deal_lifecycle.terms import DisputeAuthority, decode_terms
 from market_deal_lifecycle_buyer import FileEvidenceStore
 from market_deal_lifecycle_contracts.models import (
     EvidenceItem, LifecycleCommand, LifecycleOutcome, Rejected,
@@ -302,6 +304,44 @@ def read_record(
                 after = page.next_after
 
     return asyncio.run(read())
+
+
+def recommended_authority(
+    target: MediationTarget, recommendations: Sequence[Mapping[str, Any]],
+) -> DisputeAuthority | None:
+    """The dispute authority a registry's recommendations name with the run's
+    target's identity, whole, its parameters included, as an Agreement made
+    from that recommendation pins it; None when they name none."""
+    ours = (INTERFACE, target.service_url, target.account, target.record_key)
+    for entry in recommendations:
+        if (entry.get("interface"), entry.get("origin"), entry.get("account"),
+                entry.get("record_key")) == ours:
+            return DisputeAuthority.model_validate(
+                {key: entry.get(key) for key in
+                 ("interface", "origin", "account", "record_key", "params")})
+    return None
+
+
+def describe_authority(
+    target: MediationTarget, authority: DisputeAuthority, *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> dict[str, Any]:
+    """The public description ``authority`` serves, its advertisement, read
+    through the mediation kit's public client with the buyer's credential, as
+    ``read_record`` reads the record.
+
+    The client returns it as the vendored contract's ``Description`` validates
+    it, and raises the kit's protocol error for a description that contract
+    refuses or one naming another authority than ``authority``.
+    ``transport`` replaces the network, for a test.
+    """
+    async def describe() -> dict[str, Any]:
+        async with MediationClient(authority, _buyer_credential(target),
+                                   transport=target_transport(target, transport),
+                                   ca_bundle=target.ca_bundle_path) as client:
+            return await client.describe()
+
+    return asyncio.run(describe())
 
 
 def market_evidence(item: EvidenceItem, producer: Mapping[str, Any]) -> dict[str, Any]:

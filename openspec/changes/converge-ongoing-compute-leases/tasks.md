@@ -1687,7 +1687,7 @@ scenarios "A revision is ruled live" and "The authority does not rule revisions"
 Touches `e2e-tests/tests/e2e/roles/scenarios/vms/live/`, its `stages.py`,
 `e2e-tests/pyproject.toml` and `e2e-tests/Makefile`. Follows section 5e.
 
-- [ ] 5f.1 Add the revision's live verification scenario under `e2e_vm_live_dispute`,
+- [x] 5f.1 Add the revision's live verification scenario under `e2e_vm_live_dispute`,
   extending the live seller-filing scenario on a deal of its own in the live
   verification form: after the seller's filing is ruled and closed, the storefront
   records an earlier seller failure and files the payee's revision, and the scenario
@@ -1702,10 +1702,145 @@ Touches `e2e-tests/tests/e2e/roles/scenarios/vms/live/`, its `stages.py`,
   `e2e_vm_live_dispute` in no lane, and update `e2e-tests/pyproject.toml`'s description
   of it. Verify it collects and skips with its blocked reason with no external target,
   and the shared assertion passes in the lane twin.
-- [ ] 5f.2 Verify the section: the e2e unit suite and `change-workflow run pre-commit
+  Done: `e2e-tests/tests/e2e/roles/scenarios/vms/live/test_earlier_evidence.py`, named
+  after its lane twin as every live module is, under `e2e_vm_live_dispute`, its one
+  observation `REVISION`, on the spot option (its own host, pool, resource and GPU model,
+  `RTX 5000 Ada`, in `host_registry.py`), holding event delivery beside the seller's
+  filing's holds. Its prerequisites gain `mechanical_revisions` (`vms/live/conftest.py`),
+  after `mediation_target` and before every hold: the dispute authority the buyer's
+  registry recommends with the run's target's identity, found whole, `params` included,
+  in the registry's descriptor (`helpers/mediation.recommended_authority`), its
+  advertisement read through `MediationClient.describe()` (`describe_authority`);
+  `revision_requirement_unmet` (`vms/live/stages.py`) names `REVISION_REQUIREMENT` when
+  `automatic_rulings.delivery_end` names no `revisions`, and with the schema's refusal
+  when the client's `MediationProtocolError` comes from the vendored schema's own error;
+  any other failure of the read is raised. A registry recommending no such authority is
+  a blocked skip too. Its stages, new in `vms/live/stages.py`: `LiveDispute07`,
+  `LiveRevision07` (the part's second-period end read from the snapshot's `started`; a
+  term ending before the seller can file, the second period's end plus the poll bound,
+  fails naming `LIVE.MAXIMUM_TERM_SECONDS`, and the harness's clock past the second
+  period's end fails naming `LIVE.POLL_BOUND_SECONDS` and `LIVE.PERIOD_SECONDS`; then the
+  lease terminated unheard), `LiveRevision08` (the snapshot polled until two periods are
+  earned and held, bounded by the second period's end plus the poll bound),
+  `LiveRevision09` and `LiveRevision10` (the seller's filing and its ruling, through the
+  bodies `LiveSellerFiling09`/`10` now share as `_the_storefront_files_as_payee` and
+  `_the_sellers_filing_ruled`), `LiveRevision11` (the site's end the storefront recorded
+  taken as the revision's claimed end, held earlier than the seller's and between the
+  second period's start and end) and `LiveRevision12` (the revision's case polled until
+  closed and held to `assert_payee_revision_ruled`). The lane twin's inputs became
+  functions both use: `rate_dispute_stages.terminate_the_lease_unheard` and
+  `file_the_revision`, which `Revision07` and `Revision12` now call.
+  `e2e-tests/pyproject.toml`'s marker description, `e2e-tests/README.md`'s "Live
+  verification" (the module's row, its one observation and its prerequisite, the
+  second wait and two record polls, the requirement of an authority advertising
+  mechanical revisions in the contract's terms, event delivery pausable and steppable,
+  two cases filed, the run settings' constraints, the cases the caller closes and the
+  module's cleanup), `TESTING.md`'s "Live verification" and `test-compatibility`'s
+  companion name the module; the Makefile's comment already keeps the marker in no lane
+  and needed no change. Unit (`make -C e2e-tests test-unit`):
+  `test_live_verification.py`, through `describe_authority` and the kit's client over a
+  mock transport (the vendored description meets the requirement; one with no
+  `revisions` or no `delivery_end` names it; the single-string advertisement names it
+  with the schema's refusal; a description naming another authority, a body that is no
+  JSON and an error status raise), and over the module's declared stages (every stage
+  skipped with the requirement leaves the revision unproven, naming it; made only when
+  every stage passed, failed when its last stage failed); `test_mediation_helper.py`
+  (the recommendation naming the run's identity found with its parameters among
+  others, none found otherwise; the description read once as the buyer at the root and
+  returned as served; the kit's own suite covers its refusals); the module registered in
+  `test_recurring_purchase_stages.py`'s orders (its shared stages' set and order, and
+  every stage's state handoff; the order of its own stages is checked by no test) and in
+  `test_scenario_cleanup_order.py`'s live gates (from pytest's setup plan, its
+  prerequisites, `mechanical_revisions` among them, before its holds). Not exercised by
+  any test: the fixture's own body against a registry, and `LiveRevision07`'s two
+  settings checks. test-before at `HEAD`: the `describe_authority` case fails and the
+  rest of `test_mediation_helper.py` passes; `test_live_verification.py` imports names
+  only this section adds, so it fails at collection there. System level, the VM lane
+  locally on a fresh stack under `E2E_VMS_PROJECT=coc-converge-vm`, taken down after,
+  `E2E_MODULE="e2e_vm_rate_dispute or e2e_vm_live_dispute"` over the two lane revision
+  modules and `vms/live/`: 79 passed, the lane twin's rows (`test_earlier_evidence.py`,
+  whose `Revision14` holds the shared assertion, and `test_site_end_unheard.py`, both
+  now through the extracted functions); 93 skipped, the three live dispute modules'
+  stages skipping at `payments_config` naming the lane-owned payments target (the
+  marker expression collects no `e2e_vm_live_rate_servicing` module), and the revision
+  module logging its observation unproven with that reason. That run preceded the
+  fresh-context checks' fixes, which changed only the live module's prerequisites and
+  stages, none reached in a lane before `payments_config` skips, and its unit tests.
+  Differs from the plan:
+  - The site's end is the storefront's record of it, read after the event-delivery
+    step, not an instant the harness reads, so no clock of the harness's is compared
+    with the site's; only the check before the termination reads the harness's.
+  - Where the hosted authority rules the seller's filing at once, its stop reverses
+    nothing and the revision returns the second period, what a stop at the seller's end
+    settled beyond what one at the site's end keeps; the assertion holds that as it
+    holds the lane twin's netted case (5e's handoff).
+
+  Fresh-context check of the section's diff, and what came of it:
+  - The run settings the revision needs were unstated and its failures named none: the
+    README states them, and `LiveRevision07` names `LIVE.PERIOD_SECONDS`,
+    `LIVE.POLL_BOUND_SECONDS` and `LIVE.MAXIMUM_TERM_SECONDS`.
+  - Every `MediationProtocolError` was taken for an unmet requirement, a description
+    naming another authority and a body that is no JSON among them: only the schema's
+    refusal is now, the rest raised, with unit cases through the real client.
+  - `test-compatibility`'s companion and the README's introduction to the dispute
+    modules still named two modules and one wait: both updated.
+  - The notes overstated the site's end's bounds, the unit evidence for the outcome, the
+    stage-order check and which live modules skipped: the lower bound is asserted, and
+    the notes say what each test covers. The helper's refusal test repeated the kit's,
+    and is dropped; `TESTING.md`'s paragraph reflowed.
+
+  The second fresh-context check, after those fixes:
+  - The advertisement was read after the purchase on the premise that only the
+    Agreement states the authority whole; the registry's descriptor recommends it whole,
+    so it is now the `mechanical_revisions` prerequisite, before the holds and anything
+    bought, and the stage that read it after the purchase is gone.
+  - The term check ignored the poll bound before the seller files: it now requires the
+    term to outlast the second period's end plus `LIVE.POLL_BOUND_SECONDS`.
+  - The README's mechanical-revision requirement now states the contract's terms (cause
+    `payee`, the latest earlier case, every earlier case closed or applied, netted
+    against the Agreement's rulings); it names the revision's filing beside the seller's
+    as revealing a missing credential, the token's third use, and the module's cleanup.
+  - Docstrings said the seller's end falls a period after the site's; it falls after
+    the second period's end.
+  - The unit outcome test fabricated a stage's skip; with the check a fixture, it
+    states what the setup skip gives every stage, and the untested fixture body and
+    settings checks are named above.
+
+- [x] 5f.2 Verify the section: the e2e unit suite and `change-workflow run pre-commit
   converge-ongoing-compute-leases`. End-to-end: `e2e_vm_live_dispute`'s revision
   scenario is live evidence the coordinator supplies (section 7); no pipeline lane runs
   it.
+  e2e unit suite (`make -C e2e-tests test-unit`): passed (1587, 1 skipped) before the
+  fresh-context checks; after them the focused modules, `test_live_verification.py`,
+  `test_mediation_helper.py`, `test_recurring_purchase_stages.py` and
+  `test_scenario_cleanup_order.py`, passed (371), and the whole suite again in the
+  pre-commit below. `change-workflow run pre-commit` on the final code:
+  after-functional-change passed, relocking nothing; pre-commit-functional passed
+  (check-packaging, and `test`, every suite, in 492s); pre-commit's only failure is the
+  expected citation of section 7's attachment,
+  `docs/attachments/converge-ongoing-compute-leases/live-verification.md`, which that
+  section creates. End-to-end scenarios confirmed as planned: no pipeline lane runs
+  `e2e_vm_live_dispute`; its revision module is the live evidence section 7's
+  coordinator supplies, and its lane twin, `e2e_vm_rate_dispute`'s
+  `test_earlier_evidence.py`, is what validation's pipeline run shows.
+
+  Handoff:
+  - For section 7: the coordinator runs `make -C e2e-tests test-module
+    MODULE=e2e_vm_live_dispute PYTEST_ARGS=tests/e2e/roles/scenarios/vms/live/test_earlier_evidence.py`
+    against a topology meeting `e2e-tests/README.md`'s "Live verification", the
+    dispute authority advertising `automatic_rulings.delivery_end.revisions`; the module
+    logs the revision's outcome at its end, made, failed or unproven with its reasons,
+    which the summary reports. On wall time it runs past the part's second period,
+    over half an hour with the lanes' default `LIVE` settings; a short period needs
+    `LIVE.POLL_BOUND_SECONDS` below it.
+  - The live module needs the provisioning service's event delivery held and stepped,
+    which only this repository's provisioning service offers, as the README states.
+  - The advertisement is read for the authority the registry recommends; the bought
+    Agreement's pin is checked again in `LiveDispute07`, as in the other dispute modules.
+  - `rate_dispute_stages.terminate_the_lease_unheard` and `file_the_revision` take the
+    deal through the purchase driver alone, so 6b's bare-metal twin can call them as the
+    VM rows do. The GPU model no e2e module names yet is `RTX 4500 Ada`; the bare-metal
+    rate rows select no GPU model.
 
 ## 6. The bare-metal lane's rows and twins
 

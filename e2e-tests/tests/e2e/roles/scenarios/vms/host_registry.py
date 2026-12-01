@@ -115,6 +115,7 @@ E2E_LIVE_PREEMPTION_HOST = "kvm-live-preemption"
 E2E_LIVE_TERM_END_HOST = "kvm-live-term-end"
 E2E_LIVE_SELLER_FILING_HOST = "kvm-live-seller-filing"
 E2E_LIVE_CONTESTED_CASE_HOST = "kvm-live-contested-case"
+E2E_LIVE_EARLIER_EVIDENCE_HOST = "kvm-live-earlier-evidence"
 
 #: One pool per scenario, for the same reason as one executor per scenario: a
 #: pool's `listing_mode` is resolved per pool, and its structural default flips to
@@ -166,6 +167,7 @@ E2E_LIVE_PREEMPTION_POOL_ID = "compute-e2e-live-preemption-pool"
 E2E_LIVE_TERM_END_POOL_ID = "compute-e2e-live-term-end-pool"
 E2E_LIVE_SELLER_FILING_POOL_ID = "compute-e2e-live-seller-filing-pool"
 E2E_LIVE_CONTESTED_CASE_POOL_ID = "compute-e2e-live-contested-case-pool"
+E2E_LIVE_EARLIER_EVIDENCE_POOL_ID = "compute-e2e-live-earlier-evidence-pool"
 
 #: The resource each VM dispute scenario lists. A listing's binding to its
 #: resource outlives the listing, so no two scenarios on one stack list the same.
@@ -241,6 +243,8 @@ E2E_LIVE_SELLER_FILING_RESOURCE_ID = "compute-e2e-live-seller-filing-001"
 E2E_LIVE_SELLER_FILING_GPU_MODEL = "RTX 3070 Ti"
 E2E_LIVE_CONTESTED_CASE_RESOURCE_ID = "compute-e2e-live-contested-case-001"
 E2E_LIVE_CONTESTED_CASE_GPU_MODEL = "RTX 3070"
+E2E_LIVE_EARLIER_EVIDENCE_RESOURCE_ID = "compute-e2e-live-earlier-evidence-001"
+E2E_LIVE_EARLIER_EVIDENCE_GPU_MODEL = "RTX 5000 Ada"
 
 
 def resource_gpus(resource: dict[str, Any]) -> tuple[int, str] | None:

@@ -195,10 +195,12 @@ inputs a row gives the dispute authority through this repository's own client
 code — the administrator's end and the storefront's filing
 (``end_delivery_as_a_failure``, held to its filing by ``filed_as_payee``), the
 buyer's filing and the evidence it carries (``file_the_buyers_claim``), the
-storefront's contest (``contest_as_respondent``) — are functions apart from the
-stages, which the live verification modules give a hosted authority the same
-way (``scenarios/vms/live/stages.py``); so is the buyer's surrender through its
-own command (``surrender_by_the_buyers_end``). These stages are not named
+storefront's contest (``contest_as_respondent``), the site's end the storefront
+has not heard of and the storefront's revision filed for it
+(``terminate_the_lease_unheard``, ``file_the_revision``) — are functions apart
+from the stages, which the live verification modules give a hosted authority
+the same way (``scenarios/vms/live/stages.py``); so is the buyer's surrender
+through its own command (``surrender_by_the_buyers_end``). These stages are not named
 ``Test*``: a module collects each by subclassing it with an empty body, in its
 run order.
 """
@@ -1829,28 +1831,59 @@ class ContestedEvidence13_StorefrontRecordsTheRuling:
 # had not heard of
 # ===========================================================================
 
+def terminate_the_lease_unheard(provisioning_client: Any, storefront_admin_client: Any,
+                                deal_driver: RecurringPurchaseDriver,
+                                deal_state: RateDisputeState) -> None:
+    """The site's operator terminates the deal's lease through the
+    provisioning service's administrator API: the site records the lease's
+    end, a withdrawal no storefront command asked for, and the lease is
+    releasing. Event delivery is held, so its report waits, and the
+    storefront's loops are held, so it reads no lease: it has heard nothing,
+    its delivery still active with no end recorded."""
+    assert_event_delivery_held(provisioning_client)
+    assert_storefront_loops_held(storefront_admin_client)
+    lease = provisioning_client.terminate_lease(
+        deal_state.deal_lease.lease_id, LeaseTermination(reason=SITE_TERMINATION_REASON))
+    assert lease.status == "releasing", lease
+    read = deal_driver.lifecycle_read(deal_state.negotiation_id)
+    assert (read.delivery.progress, read.delivery.recorded_end) == ("active", None), (
+        read.delivery)
+
+
+def file_the_revision(provisioning_client: Any, storefront_admin_client: Any,
+                      deal_driver: RecurringPurchaseDriver, deal_state: RateDisputeState,
+                      ) -> tuple[Any, str]:
+    """One event-delivery step sends the site's waiting report, then one
+    servicing step, which reads the deal's lease at the site in any case: the
+    site's end, a withdrawal no storefront command asked for, becomes the
+    deal's recorded end, with cause ``termination``, and the storefront files
+    the payee's ``delivery_end`` for it at once, its last filing, every one
+    accepted, a case other than the earlier one. The storefront's read, and
+    the revision's case."""
+    assert_event_delivery_held(provisioning_client)
+    deliver_site_events(provisioning_client)
+    advance_storefront(storefront_admin_client, deal_driver.servicing_loop)
+    read = deal_driver.lifecycle_read(deal_state.negotiation_id)
+    end = read.delivery.recorded_end
+    assert end is not None and end.cause == "termination", read.delivery
+    assert all(filing.outcome.status == "accepted" for filing in read.filings), read.filings
+    last = read.filings[-1].outcome.filing if read.filings else None
+    assert last is not None and last.case_ref != deal_state.earlier_case_ref, read.filings
+    return read, str(last.case_ref)
+
+
 class Revision07_SiteEndsTheLeaseUnheard:
     def test_v07_the_site_terminates_the_lease_and_its_report_waits(
         self, provisioning_client, storefront_admin_client, deal_driver: RecurringPurchaseDriver,
         deal_state: RateDisputeState,
     ):
         """At the instant ``RateDispute07`` left lane time, the site's operator
-        terminates the deal's lease through the provisioning service's
-        administrator API: the site records the lease's end, a withdrawal no
-        storefront command asked for, and the lease is releasing. Event
-        delivery is held, so its report waits,
-        and the storefront's loops are held, so it reads no lease: it has heard
-        nothing, its delivery still active with no end recorded."""
+        terminates the deal's lease, its report held and the storefront
+        hearing nothing (``terminate_the_lease_unheard``)."""
         require_state(deal_state, "delivery_end_at", "deal_lease", "negotiation_id",
                       "_teardown_gate_armed")
-        assert_event_delivery_held(provisioning_client)
-        assert_storefront_loops_held(storefront_admin_client)
-        lease = provisioning_client.terminate_lease(
-            deal_state.deal_lease.lease_id, LeaseTermination(reason=SITE_TERMINATION_REASON))
-        assert lease.status == "releasing", lease
-        read = deal_driver.lifecycle_read(deal_state.negotiation_id)
-        assert (read.delivery.progress, read.delivery.recorded_end) == ("active", None), (
-            read.delivery)
+        terminate_the_lease_unheard(provisioning_client, storefront_admin_client, deal_driver,
+                                    deal_state)
         deal_state.site_ended_at = deal_state.delivery_end_at
         log.info("[v07] The site terminated lease %s at %s, unheard by the storefront",
                  deal_state.deal_lease.lease_id, deal_state.site_ended_at)
@@ -2041,26 +2074,19 @@ class Revision12_StorefrontFilesTheRevision:
         lane_double_rules: LaneDoubleRules, deal_driver: RecurringPurchaseDriver,
         deal_state: RateDisputeState,
     ):
-        """One event-delivery step sends the site's waiting report, then one
-        servicing step, which reads the deal's lease at the site in any case:
-        the site's end, a withdrawal no storefront command asked for, at an
-        instant earlier than the end the storefront recorded, becomes the
-        deal's recorded end, with cause ``termination``, and the storefront
-        files the payee's ``delivery_end`` for it at once as a case of its
-        own, its last filing, every one accepted; ``Revision14`` holds its
-        claim to name no earlier case and its extension to be its own. The
-        mediation double accepts it, the rate part held by one open
-        extension, and its ruling waits at the gate; the earlier case stays
-        closed. The storefront sent payments nothing."""
+        """The site's report and a servicing step file the payee's
+        ``delivery_end`` for the site's end, at an instant earlier than the end
+        the storefront recorded, as a case of its own (``file_the_revision``);
+        ``Revision14`` holds its claim to name no earlier case and its
+        extension to be its own. The mediation double accepts it, the rate part
+        held by one open extension, and its ruling waits at the gate; the
+        earlier case stays closed. The storefront sent payments nothing."""
         require_state(deal_state, "_revision_installed", "site_ended_at", "earlier_case_ref",
                       "negotiation_id", "settlement_id", "payer_account")
-        assert_event_delivery_held(provisioning_client)
-        deliver_site_events(provisioning_client)
-        advance_storefront(storefront_admin_client, deal_driver.servicing_loop)
-        read = deal_driver.lifecycle_read(deal_state.negotiation_id)
+        read, filed = file_the_revision(provisioning_client, storefront_admin_client, deal_driver,
+                                        deal_state)
         end = read.delivery.recorded_end
-        assert end is not None and (end.cause, end.ended_at) == (
-            "termination", deal_state.site_ended_at), read.delivery
+        assert end.ended_at == deal_state.site_ended_at, read.delivery
         cases = lane_double_rules.controls["mediation"].cases(deal_state.settlement_id).cases
         assert [(case.case_ref, case.state) for case in cases][:1] == [
             (deal_state.earlier_case_ref, "closed")], cases
@@ -2069,9 +2095,7 @@ class Revision12_StorefrontFilesTheRevision:
         revision = cases[1].case_ref
         view = lane_double_rules.view("mediation", REVISION_RULE)
         assert (view.matched, view.waiting) == (1, 1), view
-        assert all(filing.outcome.status == "accepted" for filing in read.filings), read.filings
-        last = read.filings[-1].outcome.filing if read.filings else None
-        assert last is not None and last.case_ref == revision, read.filings
+        assert filed == revision, read.filings
         snapshot = transaction_snapshot(payments_config, deal_state.payer_account,
                                         deal_state.settlement_id)
         part = snapshot["parts"][deal_driver.rate_terms.rate_part]
