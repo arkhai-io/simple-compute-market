@@ -16,6 +16,8 @@ buyer discovery
 
 Centralizing filter meaning prevents every buyer and storefront from independently inventing discovery semantics. Domain packages still own interpretation of listing fields; the registry owns whether a document conforms and how declared filter operations are evaluated.
 
+Which registry a listing is published to is an operator curation decision, expressed by forking a filter specification, rather than a property of the listing. A registry deployment serves one filter specification and buyer commands match its declared schema identity, so listing shape is deployment-scoped. The compute family's form factors share one schema identity rather than needing a registry each; separate profiles exist for listings whose shape genuinely differs, such as the sparse option-only profile an introduction market ships (`core/registry/filter-spec.introductions.yaml`).
+
 ## Stable publisher and listing subjects
 
 Cryptographic principals are credentials; publishers and listings are durable registry subjects. A valid first publication can establish a publisher without a separate preregistration service or chain lookup, but later replacement and removal resolve the caller's complete canonical principal to that stable publisher. Possession of a listing identifier, an identifier text that matches under another scheme, or a body-level ownership claim is therefore insufficient.
@@ -61,8 +63,9 @@ carries only a request identity, the operation and a request ID, with no
 signature, and needs no read key, and the registry answers it with the version
 3 signed response bound over that identity. Nothing is reserved, since the read
 changes nothing. A client adding a registry by its URL knows no registry
-principal, so the bootstrap verifies the signed answer against the principals
-the descriptor names; that answer, bound to the client's fresh request ID,
+principal, so the bootstrap, `RegistryClient.bootstrap_registry_descriptor`,
+verifies the signed answer against the principals the descriptor names, which
+its caller then pins; that answer, bound to the client's fresh request ID,
 proves that whoever answered holds the named key at the time of the read and
 is no replay of an older descriptor. A client configured with the registry's principals verifies
 the same answer against them.
@@ -78,6 +81,12 @@ is kept for adding a registry by URL; after it, every read is verified against
 the learned principal. A directory may separately curate and sign the portable
 descriptor body; that offline assertion is a different trust layer from the
 registry's online response proof.
+
+The optional `recommendedDisputeAuthorities` list is operator-authored and
+signed with the rest of the descriptor. A role resolves its local preferences
+before the recommendations of the registry it read them from, and a buyer opts
+in to them explicitly. A recommendation is not an embedded authority or
+credential.
 
 ## Injected signer boundary
 

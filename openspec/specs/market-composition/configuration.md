@@ -36,7 +36,25 @@ next resolves it.
 The storefront builds its services for the `vm` registration. A row naming
 another installed contribution is validated at startup and reported in system
 status, and serves nothing
-([`ARCHITECTURE.md`, "Capacity publication and multi-domain storefront composition"](../../../docs/development/ARCHITECTURE.md#capacity-publication-and-multi-domain-storefront-composition)).
+([market composition architecture, "Frozen storefront registry and executable ownership"](architecture.md#frozen-storefront-registry-and-executable-ownership)).
+
+## What the storefronts share about configuration
+
+`kit/config`, a foundation kit, holds what the storefronts share about their own
+configuration, so neither compute storefront depends on the other for it. Its
+setting types are `PositiveSeconds`, a positive, finite number of seconds, at
+least a microsecond, that can be applied to an instant without leaving
+`datetime`'s range, and `SiteAuthorityUrl`, a site authority's HTTP(S) origin,
+parsed by the WHATWG URL standard through pydantic and carrying no credentials,
+path, query, or fragment. Each is a pydantic annotated type over a plain
+function, so an untyped read applies the same rule.
+
+Its values-schema generator turns a storefront's typed configuration models into
+the definition its chart's values schema carries. Each storefront passes in its
+own sections, settlement registrations, and discovered delivery sinks, so the
+kit depends on neither the delivery kit nor a storefront, and each storefront
+writes only its own chart's schema with its own drift test
+([`chart-render-tests.md`](../../../docs/guidance/repository/chart-render-tests.md)).
 
 ## The storefront's time source
 

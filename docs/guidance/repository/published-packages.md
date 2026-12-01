@@ -9,7 +9,13 @@ distributions are released, how they are named, what each depends on, and how a 
 is recorded. A marketplace release is the set of bytes a deployment validated, and
 nothing else reaches a public channel: this repository's continuous integration builds
 and tests and publishes nothing, merging to `dev` or `main` publishes nothing, and
-pushing a tag runs no publishing workflow. How a change versions its packages is
+pushing a tag runs no publishing workflow. A public version is permanent, and only the
+deployment knows which bytes passed, so no workflow holds a credential that could
+publish
+([the deployment and state specification, "Continuous integration publishes nothing"](../../../openspec/specs/deployment-state/spec.md#requirement-continuous-integration-publishes-nothing)).
+A release is a default-branch commit loaded under its revision as a release candidate,
+validated and promoted by the deployment, recorded by its bill of materials, and only
+then published. How a change versions its packages is
 [`package-versions.md`](package-versions.md); how the owner loads, cuts, and publishes a
 release is [the release handbook](../../release-handbook.md).
 
@@ -167,8 +173,8 @@ set arrived on PyPI.
 
 A marketplace release is recorded last, by one commit on `releases/<semver>` adding the
 deployment's bill of materials as `manifests/release-bom.cdx.json`, tagged
-`marketplace-v<semver>`; what the bill of materials holds is
-[`ARCHITECTURE.md`, "The bill of materials"](../../development/ARCHITECTURE.md#the-bill-of-materials).
+`marketplace-v<semver>`; what the document holds is
+["The bill of materials"](#the-bill-of-materials) below.
 `make check-release-record` (`scripts/check_release_record.py`) needs no wheelhouse and
 no Helm. It refuses unless:
 
@@ -189,3 +195,31 @@ no Helm. It refuses unless:
 A release branch never grows past its record: a fix lands on `main` and ships in the
 next release. There are no patch releases from a release branch: every marketplace
 release is cut from a default-branch commit.
+
+### The bill of materials
+
+The deployment builds each release's bill of materials and owns its format, since only
+it knows which digests passed. This repository reads it in the one layout it knows,
+layout 1 (`scripts/release_bom.py`), whose content identities, one per component kind,
+[the deployment and state specification](../../../openspec/specs/deployment-state/spec.md#requirement-the-release-bill-of-materials-holds-content-identities-only)
+requires:
+
+- the document is CycloneDX 1.6 with no serial number, timestamp or tools entry, so its
+  identity is the SHA-256 of its bytes as committed;
+- its subject, `marketplace`, carries the release semver, the public vcs link, and the
+  properties `arkhai:bom-layout` = `1` and `arkhai:source-revision`, the full commit
+  every component was built from;
+- each component has bom-ref `<kind>/<name>`, its kind one of `wheel`, `image`, `chart`,
+  `binary` and `npm`; the chart states its digest as the property
+  `arkhai:content-digest`, the other kinds theirs as a hash, and the binary also states
+  `arkhai:platform` = `linux/amd64`;
+- no registry host, project or path appears anywhere, purls included.
+
+Every identity the record holds is a content identity, because development tags,
+revision tags and a registry's contents are rewritten as developers and operators
+iterate and guarantee nothing. Holding content identities only is also why `AGENTS.md`'s
+exceptions admit the record to the public repository.
+
+A product version is distinct from a distribution version. Wheels and the chart keep
+the versions they were built with; images and the binary have no version of their own.
+The release semver appears once, on the subject.

@@ -447,6 +447,9 @@ of whose headers gives the command it belongs to:
 | `compose.vms-lane.yml`, `compose.apicredits-lane.yml` | each lane's own bindings: its payment storefront's lane configuration and the lane CA, and the registry profile recommending the double's pinned dispute authority; the API-credit lane also runs a compute-schema registry of its own, which the credits scenario routes discovery away from and the full local stack never runs, since VM's registry fills that role there |
 | the lanes' time settings | every party of a lane on injected time, in configuration only the lanes load: the registries' lane profile `dev-env/registry/config-payments-lane.env`; the provisioning services' `dev-env/provisioning/config-lane-time.yml`, layered as the `lane-time` profile through `ACTIVE_PROFILES` by `compose.vms-lane.yml` and `compose.bare-metal-local.yml`; each storefront's lane configuration (`storefront.bob.lane.toml`, `storefront.alice.lane.toml`, `storefront.credits.lane.toml`, and the bare-metal lane's `storefront.dev.toml`); and, in `compose.apicredits-lane.yml`, the credits service's `APICREDITS_TIME__SOURCE`, its lane `admin` principal, and the sample app's `APICREDITS_SAMPLE_APP_TIME_SOURCE` and control token. The full local stack stays on wall time |
 
+Each buyer service is a one-shot container in the `buyer` Compose profile, run by
+hand; no stack needs a long-running buyer.
+
 The committed sources are: `dev-env/identities/` for every identity and each
 storefront's secret overlay (`*.storefront.secrets.toml`, holding its wallet key;
 for each compute storefront, its introduction custody keyset, a Tink keyset
@@ -579,15 +582,20 @@ cluster follows from this
 Several storefronts per registry is the supported Kubernetes topology: each
 storefront runs in its own release of the umbrella chart with its own provisioning
 service, publishing to one release's registry. A provisioning service trusts one
-storefront principal and calls back one storefront, so a second storefront on the
-same provisioning service would have its signed requests refused and its
-capacity-released callbacks sent to the first. The umbrella therefore refuses a
+storefront principal and calls back one storefront, so several storefronts per site
+is unsupported: a second storefront on the same provisioning service would have its
+signed requests refused and its capacity-released callbacks sent to the first. The
+umbrella therefore refuses a
 release that enables both compute storefronts with the bare-metal storefront bound to
 the release's own provisioning service (its derived `default` site, or a stated site on
 that URL), naming the second release's overlay; bound only to sites of its own, it
 renders. In a release whose VM storefront is disabled and whose dedicated bare-metal
 storefront is enabled, the umbrella's `helm` profile checks that provisioning
 trusts the bare-metal storefront's `Identity.principal` in place of a VM agent's.
+
+Several sites per storefront are handled in code, by each storefront's per-site
+projection state, per-site trust and exact-site routing, and proven by integration
+tests; no deployment or lane runs that topology.
 
 Locally the topology is two releases in one namespace. Release 1 is the umbrella as
 `make -C helm deploy-local` installs it: the registry, Bob's VM storefront, its
@@ -803,7 +811,7 @@ The migrations after the v0.3.0 baseline, which an adopted database applies:
 - Compute provisioning then creates its event store, the eventing component's
   tables and its sequence counter at 0 (`eventing_0001`, the component's schema
   step for version 1, applied under the step's own name; see
-  [`ARCHITECTURE.md`, "Events"](ARCHITECTURE.md#events)).
+  [eventing, "Schema steps"](../../openspec/specs/eventing/architecture.md#schema-steps)).
 - Compute provisioning then carries its two storefront outboxes into the event
   store and drops them (`20261126_002_storefront_outboxes_to_event_store`). Every
   signed report of `lease_end_report_outbox` moves to `lease_end_reports`. Each

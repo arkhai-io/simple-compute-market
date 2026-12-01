@@ -142,7 +142,9 @@ definition the signer, the verifier and every reader share.
 
 Freshness is the caller's to judge: `created` must lie within the configured skew of
 the verifier's instant either way, and the origin no later than that instant plus the
-skew. Signers and verifiers read their timestamps and their freshness reference from
+skew. The skew is 300 seconds by default: the admission core's
+`DEFAULT_MAX_SKEW_SECONDS`, and the default of each typed client's check of a response.
+Signers and verifiers read their timestamps and their freshness reference from
 their process's one time source, so two parties set to one injected instant agree
 within the skew ([injected time](../injected-time/architecture.md#one-source-per-process)).
 One operation is exempt from freshness
@@ -187,7 +189,10 @@ service, the API-credits service, and the VM, bare-metal and API-credit storefro
 with the kits' route services they compose — builds one `AdmissionCore` over its
 signer, its trust in each role, a replay store bound to its own database, and its
 settings, and wraps its application with `install`. Each keeps its own wiring: which
-roles and principals each route admits, and where its trust comes from.
+roles and principals each route admits, and where its trust comes from. On a
+service-to-service call the keys a verifier trusts are the public service principals
+and roles its operator configured for that connection, and the authority bindings an
+owning authority keeps.
 
 The core has two forms over one implementation:
 
@@ -502,6 +507,8 @@ Ordinary configuration carries only public principals and trust pins. Private cr
 ## Local buyer profile boundary
 
 The XDG profile repository is public local metadata, not an identity authority or secret store. Its stable UUID groups canonical principal history, exact credential references, lifecycle, selection, and authority-scoped opaque payer bindings. Provider backends alone read or write signing material. Keyring, strict file, and environment references are explicit alternatives with no precedence chain.
+
+Two modules of `kit/identity` hold it. `market_identity.profiles` stores the versioned public XDG metadata: stable random profile UUIDs, canonical principal history, redacted provider references, selection and lifecycle, and opaque authority bindings. `market_identity.credentials` is the closed keyring, strict-file and environment provider registry. Neither depends upward into buyer core or a domain.
 
 Core buyer orchestration resolves a `ResolvedBuyerIdentity` once. Fresh work uses the selected profile's primary principal; recovery uses the profile UUID and canonical principal already reserved in run-log version 3. Rotation therefore changes the signer for new work without mutating accepted operation ownership. Retention blockers are computed across recoverable runs and retained authority bindings before retirement or deletion.
 

@@ -91,7 +91,7 @@ in it runs a scenario.
   service holds a single storefront URL and admin key — so a second seller can
   negotiate and can never fulfil. `domains/vms/storefront/storefront.alice.toml`
   records this already, and several storefronts on one site is not supported
-  (`docs/development/ARCHITECTURE.md`, "Production and staging"). That constraint is
+  (`docs/development/ARCHITECTURE.md`, "Deployment topology"). That constraint is
   unchanged by this change.
 - **"Seller service" is reinterpreted as the market a resource is listed on.**
   Approved by product authority 2026-08-13, on the grounds that the

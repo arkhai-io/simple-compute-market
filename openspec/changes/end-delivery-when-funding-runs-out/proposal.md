@@ -148,7 +148,7 @@ every form below as it stands on the development branch.
 
 ## Permanent documentation impact
 
-- [x] `docs/development/ARCHITECTURE.md`: "Settlement servicing".
+- [ ] `docs/development/ARCHITECTURE.md`
 - [x] Existing subsystem specification: the capabilities above.
 - [ ] New subsystem specification
 - [ ] No permanent documentation change
@@ -156,7 +156,6 @@ every form below as it stands on the development branch.
 ### Knowledge to promote
 
 - D1: `openspec/specs/deal-lifecycle/spec.md` and its companion;
-  `docs/development/ARCHITECTURE.md`, "Settlement servicing";
   `docs/operator-handbook.md`, "Serving rate deals".
 - D2: `openspec/specs/deal-lifecycle/architecture.md`, "External authorities".
 - D3: `openspec/specs/deal-lifecycle/spec.md`;
@@ -167,7 +166,6 @@ every form below as it stands on the development branch.
 - D5: `openspec/specs/deal-lifecycle/architecture.md`, "Parts and terms".
 - D6: `openspec/specs/deal-lifecycle/spec.md`;
   `openspec/specs/settlement-servicing/spec.md`.
-- D7: `openspec/specs/settlement-servicing/spec.md`;
-  `docs/development/ARCHITECTURE.md`, "Settlement servicing".
+- D7: `openspec/specs/settlement-servicing/spec.md` and its companion.
 - D8: `docs/development/ROADMAP.md`, Goal 8, whose open-gap row leaves the table and is
   absorbed into the goal's current state when this change closes out.

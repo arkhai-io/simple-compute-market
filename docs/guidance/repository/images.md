@@ -63,7 +63,9 @@ path.
 
 ## The `market` binary
 
-The release's `market` binary is built like an image and exported as a file.
+The release's `market` binary is built like an image and exported as a file. One
+program has one name: the binary freezes the same entry point, with the same buyer
+domains, as the `market` PyPI installs.
 `core/buyer/market-binary/` is a locked virtual project (`[tool.uv] package = false`)
 depending on the buyer CLI and every declared buyer domain, with PyInstaller in its
 `freeze` group and linux/amd64 as its only environment. Its Dockerfile, beside it,
