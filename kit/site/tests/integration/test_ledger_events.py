@@ -205,3 +205,71 @@ def test_a_recorder_that_fails_rolls_the_transition_back(store):
     assert ledger.get_reservation(LEASE)["state"] == "leased"
     assert ledger.lease_end_events(LEASE) == []
     assert _events(sessions) == []
+
+
+LAPSE = {"cause": "activation_lapsed", "claimed_deadline": 1794822000, "deadline_phase": "activation"}
+EXPIRY = {"cause": "expiry", "claimed_deadline": 1794908000, "deadline_phase": "lease"}
+
+
+@pytest.mark.parametrize("end", [LAPSE, EXPIRY], ids=["activation-lapse", "lease-end"])
+def test_a_failure_straight_from_leased_records_the_ends_report_first(store, end):
+    sessions, recorder = store
+    ledger = _ledger(sessions, recorder)
+
+    failed = ledger.record_release_failed(
+        LEASE, reason="release_unproven", message="nothing proves the capacity free",
+        end_context=dict(end),
+    )
+
+    assert failed["state"] == "release_failed"
+    ended = _events(sessions, "site.lease_ended")
+    assert [e.attributes["transition_key"] for e in ended] == ["end", "release_failure"]
+    first, failure = (e.details for e in ended)
+    assert (first["cause"], first["claimed_deadline"], first["deadline_phase"]) == (
+        end["cause"], end["claimed_deadline"], end["deadline_phase"],
+    )
+    assert (failure["cause"], failure["claimed_deadline"], failure["deadline_phase"]) == (
+        "release_failed", end["claimed_deadline"], end["deadline_phase"],
+    )
+    assert failure["reason"] == "nothing proves the capacity free"
+    assert first["source_state"] == failure["source_state"] == "leased"
+    assert len(ledger.lease_end_events(LEASE)) == 2
+
+
+def test_a_repeated_failure_records_no_further_report(store):
+    sessions, recorder = store
+    ledger = _ledger(sessions, recorder)
+    ledger.record_release_failed(LEASE, reason="release_unproven", end_context=dict(LAPSE))
+
+    assert ledger.record_release_failed(
+        LEASE, reason="release_unproven", end_context=dict(LAPSE)
+    ) is None
+
+    assert len(_events(sessions, "site.lease_ended")) == 2
+
+
+def test_a_failure_after_releasing_began_records_only_its_own_report(store):
+    sessions, recorder = store
+    ledger = _ledger(sessions, recorder)
+    ledger.begin_releasing(LEASE, release_job_id="fixture-release", end_context=dict(LAPSE))
+
+    ledger.record_release_failed(
+        LEASE, reason="teardown_failed", release_job_id="fixture-release",
+        end_context=dict(LAPSE),
+    )
+
+    ended = _events(sessions, "site.lease_ended")
+    assert [e.attributes["transition_key"] for e in ended] == ["end", "release_failure"]
+    assert [e.details["cause"] for e in ended] == ["activation_lapsed", "release_failed"]
+
+
+def test_a_failing_recorder_rolls_back_both_reports_of_a_failure_from_leased(store):
+    sessions, recorder = store
+    ledger = _ledger(sessions, _FailingRecorder(recorder))
+
+    with pytest.raises(RuntimeError):
+        ledger.record_release_failed(LEASE, reason="release_unproven", end_context=dict(LAPSE))
+
+    assert ledger.lease_end_events(LEASE) == []
+    assert _events(sessions) == []
+    assert ledger.get_reservation(LEASE)["state"] == "leased"

@@ -234,14 +234,23 @@ D5's first-report rule; `site-capacity`'s "An unactivated lease is due at its ac
 deadline" and "The lease lifecycle's writes are conditional transitions"). Touches
 `kit/site`.
 
-- [ ] 3.1 `list_lease_due` returns a lease with a deadline and no activation at or after the
+- [x] 3.1 `list_lease_due` returns a lease with a deadline and no activation at or after the
   earlier of its deadline and its end, and returns, for each due lease, its end, its
   deadline and whether an activation was recorded (`kit/site/src/market_site/ledger.py`).
   Verify with library-integration tests for the scenarios "A storefront stops before
   delivery", "A lease was activated before its deadline", "A lease with no deadline was
   never activated" and "A reservation overlaps a lease past its deadline" (admission still
   accounts it), and a lease due at exactly its deadline instant.
-- [ ] 3.2 `release(lease_lifecycle=True)`, `record_release_failed` and `begin_releasing`
+  Done. `list_lease_due` takes the earlier of the end and, for an unactivated lease, the
+  deadline; each view it returns already carries `lease_end_utc`,
+  `activation_deadline_utc` and `activated_at_utc`, from which
+  `market_site.LeaseObservation.of` builds the observed values. Library integration
+  (`kit/site/tests/integration/test_lease_due_claim.py`): due at exactly the deadline
+  instant and not a second before, a stopped storefront's lease due, an activated lease
+  and a lease with no deadline due only at their end, and an overlapping reserve refused
+  while a lease past its deadline is unreleased and admitted once it is released —
+  passed.
+- [x] 3.2 `release(lease_lifecycle=True)`, `record_release_failed` and `begin_releasing`
   each take the optional observed values; when given, any difference refuses the
   transition inside the serialized transaction with nothing written, no event, no outbox
   entry and no report. The `SiteAuthorityPort` wrappers in
@@ -252,7 +261,21 @@ deadline" and "The lease lifecycle's writes are conditional transitions"). Touch
   against activation", "A truncation falls between the due read and the claim", and a
   transition made without observed values conditioned on state alone (D2;
   `docs/guidance/engineering/concurrency-tests.md`).
-- [ ] 3.3 A failure that takes a reservation out of `leased` with an end context first
+  Done. `release`, `record_release_failed` and `begin_releasing` take `observed`
+  (`LeaseObservation`) and refuse, before any write, guard call or report, when the lease's
+  end, deadline or activation differs; the port's three wrappers and both protocols carry
+  it. Library integration (`test_lease_due_claim.py`: one ledger, as the provisioning
+  service composes one for its lifecycle and its activation route, over a file its chain
+  built, with the eventing recorder and a release guard recording its calls): for each of
+  the three transitions through `LedgerSiteAuthority`, activation before the claim refuses
+  it with the lease `leased`, no lease-end record, no capacity event, no site event and no
+  guard call; the claim before activation leaves activation refused and one lapse report;
+  a truncation between read and claim refuses it the same way and the lease stays due; a
+  transition without observed values proceeds on state alone; and an activation arriving
+  while the claim is paused between its read and its write, inside the ledger's
+  serialization, waits for it and is refused (each step signalled by an event, every
+  wait bounded) — passed.
+- [x] 3.3 A failure that takes a reservation out of `leased` with an end context first
   records, in the same transaction, the lease-end report the context names under the
   transition key a release and `begin_releasing` use, then its own `release_failure`
   report. Verify with library-integration tests in
@@ -260,9 +283,32 @@ deadline" and "The lease lifecycle's writes are conditional transitions"). Touch
   activation deadline", the same pair for a lease claimed at its end, and a repeated
   failure creating no further event (D5; `site-capacity`'s "Every ending transition
   records one event").
-- [ ] 3.4 Verification point: `make -C kit/site test` passes (library integration). End-to-end:
+  Done. `record_release_failed` records, from `leased` with an end context, the context's
+  report under key `end` first, then its `release_failure` report with cause
+  `release_failed`, the context's claimed deadline and phase, and the failure's reason;
+  the failure report's cause is now always `release_failed`, whatever cause the context
+  names. Library integration (`test_ledger_events.py`): the pair for an activation lapse
+  and for a lease end, both from `leased`; a repeated failure refused with no further
+  report; a failure after `begin_releasing` recording only its own; a failing recorder
+  rolling both back — passed; `change-workflow run test-before` showed the first three
+  failing at `a3febb9dd`.
+- [x] 3.4 Verification point: `make -C kit/site test` passes (library integration). End-to-end:
   none until section 4 has the lifecycle pass the observed values; the lapse itself is
   section 8's scenario.
+  Done: `make -C kit/site test` (478 passed); `make test-compute-provisioning` (629
+  passed) against the rebuilt site wheel, the lifecycle's code unchanged;
+  `change-workflow run pre-commit` passed every suite (`make test`) and refused only
+  docstrings saying "no longer", reworded after it, then `make -C kit/site test` and `make
+  check-repository` passed. End-to-end as planned: none until section 4.
+
+Handoff (section 3):
+- Until section 4, the lifecycle's `_mark_release_failed` passes an end context whose cause
+  it has already set to `release_failed`, so a direct failure out of `leased` now records
+  an `end` report carrying that cause before its own; section 4 passes the end context
+  unmodified, which the ledger now turns into the failure's report itself.
+- The claim is atomic against activation through the ledger's lock, which the provisioning
+  service's one ledger holds for its lifecycle and its routes alike; the transitions take
+  no SQLite writer slot of their own, so two ledgers over one file would not be.
 
 ## 4. The provisioning service acts on the deadline and projects it
 

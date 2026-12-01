@@ -62,6 +62,7 @@ from .events import (
     capacity_released_draft,
     lease_ended_draft,
 )
+from .lease_observation import LeaseObservation
 from .pool_facts import PoolFacts, PoolFactsReader
 from .db import (
     HELD_RESERVATION_STATES,
@@ -1774,6 +1775,14 @@ class CapacityLedgerService:
             db.commit()
             return self._reservation_payload(reservation)
 
+    def _observation_differs(
+        self, reservation: CapacityReservation, observed: LeaseObservation | None
+    ) -> bool:
+        """Whether ``observed`` is given and the lease differs from it."""
+        return observed is not None and observed != LeaseObservation.of(
+            self._reservation_payload(reservation)
+        )
+
     def _activation_deadline(
         self,
         db: Session,
@@ -1824,6 +1833,7 @@ class CapacityLedgerService:
         failure_message: str | None = None,
         end_context: Mapping[str, Any] | None = None,
         lease_lifecycle: bool = False,
+        observed: LeaseObservation | None = None,
     ) -> dict[str, Any] | None:
         """Return a held reservation's capacity to the pool, if the guard permits.
 
@@ -1831,9 +1841,10 @@ class CapacityLedgerService:
         ``forced``: an operator's override, which is not guarded and alone frees
         an ``unmanaged`` reservation, one an operator has taken over from the
         lease lifecycle. Returns ``None`` when no reservation matches, when it
-        is not held, and when the release guard refuses; a refusal changes
-        nothing. ``lease_lifecycle`` marks the release's ``site.capacity_released``
-        as the lease lifecycle's, made through the site authority port.
+        is not held, when the release guard refuses, and when ``observed`` is
+        given and the lease differs from it; a refusal changes nothing.
+        ``lease_lifecycle`` marks the release's ``site.capacity_released`` as
+        the lease lifecycle's, made through the site authority port.
         """
         state = (
             ReservationState.force_released.value
@@ -1844,7 +1855,7 @@ class CapacityLedgerService:
             reservation = self._find_reservation(
                 db, capacity_reservation_id=capacity_reservation_id
             )
-            if reservation is None:
+            if reservation is None or self._observation_differs(reservation, observed):
                 return None
             if reservation.state in {
                 ReservationState.released.value,
@@ -2151,7 +2162,18 @@ class CapacityLedgerService:
     # ------------------------------------------------------------------
 
     def list_lease_due(self, now: datetime) -> list[dict[str, Any]]:
-        """Leased reservations whose lease_end_utc has passed."""
+        """Leased reservations due at ``now``, as views stating what made each due.
+
+        A lease is due once its lease end has passed, or, with an activation
+        deadline and no recorded activation, once the earlier of the two has; an
+        instant equal to ``now`` counts. A lease with a recorded activation, or
+        with no deadline, is due only at its end, so a null ``activated_at_utc``
+        alone never makes a lease due. Each view carries the lease's end, its
+        deadline and its activation, which a caller may pass back, as a
+        :class:`LeaseObservation`, with the transition it makes, so the ledger
+        refuses it where the lease changed. Admission still accounts a due
+        lease's whole window until its release succeeds.
+        """
         if now.tzinfo is None:
             now = now.replace(tzinfo=timezone.utc)
         due: list[dict[str, Any]] = []
@@ -2165,8 +2187,15 @@ class CapacityLedgerService:
                 .all()
             )
             for reservation in rows:
-                lease_end = parse_utc(reservation.lease_end_utc)
-                if lease_end is not None and lease_end <= now:
+                due_at = parse_utc(reservation.lease_end_utc)
+                deadline = parse_utc(reservation.activation_deadline_utc)
+                if (
+                    due_at is not None
+                    and deadline is not None
+                    and reservation.activated_at_utc is None
+                ):
+                    due_at = min(due_at, deadline)
+                if due_at is not None and due_at <= now:
                     due.append(self._reservation_payload(reservation))
         return due
 
@@ -2176,6 +2205,7 @@ class CapacityLedgerService:
         *,
         release_job_id: str | None = None,
         end_context: Mapping[str, Any] | None = None,
+        observed: LeaseObservation | None = None,
     ) -> dict[str, Any] | None:
         """Move a reservation into ``releasing``, if its state still allows it.
 
@@ -2184,8 +2214,9 @@ class CapacityLedgerService:
         from ``reserved``, ``leased``, and ``release_failed`` (a retry); a
         reservation already ``releasing`` under the same handle is
         returned unchanged. ``None`` means the transition was refused (an
-        ``unmanaged`` or released reservation, or one releasing under another
-        handle) and nothing was written; the caller re-reads it.
+        ``unmanaged`` or released reservation, one releasing under another
+        handle, or a lease that differs from ``observed``) and nothing was
+        written; the caller re-reads it.
 
         Entering ``releasing`` records when this release attempt began. No
         capacity event: releasing still holds the units — the workload may not
@@ -2193,7 +2224,7 @@ class CapacityLedgerService:
         """
         with self.serialized(), self._session_factory() as db:
             reservation = db.get(CapacityReservation, capacity_reservation_id)
-            if reservation is None:
+            if reservation is None or self._observation_differs(reservation, observed):
                 return None
             if reservation.state == ReservationState.releasing.value:
                 if release_job_id is not None and reservation.release_job_id not in (
@@ -2222,6 +2253,7 @@ class CapacityLedgerService:
         release_job_id: str | None = None,
         end_context: Mapping[str, Any] | None = None,
         event: EventDraft | None = None,
+        observed: LeaseObservation | None = None,
     ) -> dict[str, Any] | None:
         """Record that a release failed, if the reservation is still releasable.
 
@@ -2229,8 +2261,18 @@ class CapacityLedgerService:
         ``releasing``; a ``releasing`` reservation must still be
         releasing under ``release_job_id`` when one is given. A stale failure
         cannot reach a reservation an operator took over or force-released, nor
-        one already released. ``None`` means refused, and nothing was written.
-        No capacity event: a failed release still holds the units.
+        one already released, nor a lease that differs from ``observed``.
+        ``None`` means refused, and nothing was written. No capacity event: a
+        failed release still holds the units.
+
+        ``end_context`` describes the end the failed release followed. Its
+        failure report states cause ``release_failed`` with that end's claimed
+        deadline and phase. A failure taking a lease straight out of ``leased``
+        first records, in this transaction, the end's own report under the key
+        a release and ``begin_releasing`` record it under, as entering
+        ``releasing`` would have: a failure never stands as the only report of
+        the end it follows, so a storefront reading the failure as an echo
+        always has the end it echoes.
 
         ``event`` is the caller's prepared event, recorded in this transaction
         when the transition is accepted, without the site reading its kind; a
@@ -2240,15 +2282,23 @@ class CapacityLedgerService:
             reservation = db.get(CapacityReservation, capacity_reservation_id)
             if reservation is None or reservation.state not in _RECORD_RELEASE_FAILED_FROM:
                 return None
+            if self._observation_differs(reservation, observed):
+                return None
             if (
                 reservation.state == ReservationState.releasing.value
                 and release_job_id is not None
                 and reservation.release_job_id != release_job_id
             ):
                 return None
+            if end_context is not None and reservation.state == ReservationState.leased.value:
+                self._record_lease_end(db, reservation, context=end_context)
             self._record_lease_end(
-                db, reservation, transition_key="release_failure", context=end_context,
-                cause="release_failed", reason=message or reason,
+                db, reservation, transition_key="release_failure",
+                context={
+                    **(end_context or {}),
+                    "cause": "release_failed",
+                    "reason": message or reason,
+                },
             )
             reservation.state = ReservationState.release_failed.value
             reservation.failure_reason = reason
