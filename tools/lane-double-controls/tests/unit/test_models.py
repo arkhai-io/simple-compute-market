@@ -8,6 +8,8 @@ import pytest
 from pydantic import ValidationError
 
 from lane_double_controls.models import (
+    AccountProgram,
+    AccountView,
     ControlError,
     FilingAnswer,
     Funding,
@@ -150,6 +152,50 @@ def test_a_payments_rule_cannot_rule() -> None:
     with pytest.raises(ControlError) as refused:
         rule.check_supported("payments")
     assert refused.value.code == "invalid_request"
+
+
+def test_an_account_rule_matches_only_its_route_and_refuses_or_faults() -> None:
+    _rule(match={"route": "revocation"},
+          refusal={"status": 503, "code": "temporarily_unavailable"}).check_supported("account")
+    _rule(match={"route": "revocation"}, drop_response_after_commit=True).check_supported("account")
+    _rule(match={}, unavailable=True).check_supported("account")
+    for rule in (_rule(match={"account": "a"}, refusal={"status": 503, "code": "x"}),
+                 _rule(match={}, filing_answer={"status": "pending"})):
+        with pytest.raises(ControlError) as refused:
+            rule.check_supported("account")
+        assert refused.value.code == "invalid_request"
+
+
+_SUBJECT = "7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77"
+_PRIVATE_KEY = {"kty": "OKP", "crv": "Ed25519", "x": "A" * 43, "d": "B" * 43}
+
+
+def test_an_account_is_programmed_with_or_without_its_key() -> None:
+    assert AccountProgram.model_validate({"subject": _SUBJECT}).key is None
+    programmed = AccountProgram.model_validate({"subject": _SUBJECT, "key": _PRIVATE_KEY})
+    assert programmed.key is not None and programmed.key.d == "B" * 43
+
+
+@pytest.mark.parametrize("body", [
+    {"subject": "7F3C2B9E-4D1A-4C8E-9A52-3E8B6D0F1A77"},
+    {"subject": "account"},
+    {"subject": _SUBJECT, "key": {**_PRIVATE_KEY, "crv": "X25519"}},
+    {"subject": _SUBJECT, "key": {**_PRIVATE_KEY, "kty": "EC"}},
+    {"subject": _SUBJECT, "key": {k: v for k, v in _PRIVATE_KEY.items() if k != "d"}},
+    {"subject": _SUBJECT, "key": {**_PRIVATE_KEY, "kid": "k1"}},
+    {"subject": _SUBJECT, "key": {**_PRIVATE_KEY, "x": "A" * 44}},
+    {"subject": _SUBJECT, "key": {**_PRIVATE_KEY, "d": "B+" * 21 + "B"}},
+    {"subject": _SUBJECT, "role": "buyer"},
+], ids=["upper-case", "not-a-uuid", "x25519", "ec", "no-d", "extra-member", "long-x",
+        "not-base64url", "extra"])
+def test_a_malformed_account_program_is_refused(body: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        AccountProgram.model_validate(body)
+
+
+def test_an_account_view_shows_no_private_key() -> None:
+    with pytest.raises(ValidationError):
+        AccountView.model_validate({"subject": _SUBJECT, "key": _PRIVATE_KEY})
 
 
 @pytest.mark.parametrize("view", [

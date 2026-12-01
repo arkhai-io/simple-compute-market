@@ -1,8 +1,8 @@
 [project]
 name = "lane-double-controls"
-version = "0.2.0"
+version = "0.3.0"
 license = "MIT"
-description = "The control contract of the end-to-end lanes' payments and mediation doubles and the API-credit sample app: models, routes, typed client, time control and transport-fault middleware"
+description = "The control contract of the end-to-end lanes' payments, mediation and account doubles and the API-credit sample app: models, routes, typed client, time control and transport-fault middleware"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
 dependencies = [

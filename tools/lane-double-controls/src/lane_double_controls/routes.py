@@ -23,10 +23,11 @@ CONTROL_PREFIX = "/test"
 #: Each double's unauthenticated liveness route, which an orchestrator probes.
 HEALTH_PATH = "/health"
 
-_EVERY: frozenset[ControlParty] = frozenset({"payments", "mediation", "sample-app"})
-_BOTH: frozenset[ControlParty] = frozenset({"payments", "mediation"})
+_EVERY: frozenset[ControlParty] = frozenset({"payments", "mediation", "account", "sample-app"})
+_DOUBLES: frozenset[ControlParty] = frozenset({"payments", "mediation", "account"})
 _PAYMENTS: frozenset[ControlParty] = frozenset({"payments"})
 _MEDIATION: frozenset[ControlParty] = frozenset({"mediation"})
+_ACCOUNT: frozenset[ControlParty] = frozenset({"account"})
 _PARAMETER = re.compile(r"\{([a-z_]+)\}")
 # The scheme name is case-insensitive (RFC 7235); a token holds no whitespace.
 _BEARER = re.compile(r"^bearer (\S+)$", re.IGNORECASE)
@@ -50,9 +51,9 @@ class ControlRoute:
                               self.path)
 
 
-RULES = ControlRoute("POST", "/test/rules", _BOTH)
-RULE_LIST = ControlRoute("GET", "/test/rules", _BOTH)
-RULE_DELETE = ControlRoute("DELETE", "/test/rules/{rule_id}", _BOTH)
+RULES = ControlRoute("POST", "/test/rules", _DOUBLES)
+RULE_LIST = ControlRoute("GET", "/test/rules", _DOUBLES)
+RULE_DELETE = ControlRoute("DELETE", "/test/rules/{rule_id}", _DOUBLES)
 RULE_RESUME = ControlRoute("POST", "/test/rules/{rule_id}/resume", _MEDIATION)
 TIME = ControlRoute("POST", "/test/time", _EVERY)
 STATUS = ControlRoute("GET", "/test/status", _EVERY)
@@ -62,10 +63,18 @@ RESERVE = ControlRoute("POST", "/test/transactions/{transaction}/reserve", _PAYM
 CASE_LIST = ControlRoute("GET", "/test/cases", _MEDIATION)
 CASE_DECIDE = ControlRoute("POST", "/test/cases/{case_ref}/decide", _MEDIATION)
 CASE_CLOSE = ControlRoute("POST", "/test/cases/{case_ref}/close", _MEDIATION)
+ACCOUNT_PROGRAM = ControlRoute("POST", "/test/accounts", _ACCOUNT)
+DEVICE_APPROVE = ControlRoute("POST", "/test/device-authorizations/{user_code}/approve",
+                              _ACCOUNT)
+REFRESH_EXPIRE = ControlRoute("POST", "/test/accounts/{subject}/refresh-tokens/expire",
+                              _ACCOUNT)
+REFRESH_REVOKE = ControlRoute("POST", "/test/accounts/{subject}/refresh-tokens/revoke",
+                              _ACCOUNT)
 
 ROUTES: tuple[ControlRoute, ...] = (
     RULES, RULE_LIST, RULE_DELETE, RULE_RESUME, TIME, STATUS,
     FUNDING, SIGNER_ROTATE, RESERVE, CASE_LIST, CASE_DECIDE, CASE_CLOSE,
+    ACCOUNT_PROGRAM, DEVICE_APPROVE, REFRESH_EXPIRE, REFRESH_REVOKE,
 )
 
 
@@ -104,13 +113,17 @@ def authorize(authorization: str | None, token: str) -> None:
 
 
 __all__ = [
+    "ACCOUNT_PROGRAM",
     "CASE_CLOSE",
     "CASE_DECIDE",
     "CASE_LIST",
     "CONTROL_PREFIX",
     "ControlRoute",
+    "DEVICE_APPROVE",
     "FUNDING",
     "HEALTH_PATH",
+    "REFRESH_EXPIRE",
+    "REFRESH_REVOKE",
     "RESERVE",
     "ROUTES",
     "RULES",

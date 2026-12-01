@@ -22,7 +22,13 @@ from loopback import serving
 
 from lane_double_controls import routes
 from lane_double_controls.client import ControlClient
-from lane_double_controls.models import ControlCode, ControlError, Rule, Ruling
+from lane_double_controls.models import (
+    AccountPrivateKey,
+    ControlCode,
+    ControlError,
+    Rule,
+    Ruling,
+)
 
 _TOKEN = "control-token-for-tests"
 _TRANSACTION = "a" * 64
@@ -32,6 +38,9 @@ _RULE = Rule(rule_id="r.1", match={}, unavailable=True)
 _RULE_VIEW = {"rule": _RULE.model_dump(mode="json", exclude_none=True),
               "matched": 0, "waiting": 0}
 _TIME = {"source": "injected", "now": 1_800_000_060}
+_SUBJECT = "7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77"
+_PUBLIC_KEY = {"kty": "OKP", "crv": "Ed25519", "x": "x" * 43}
+_KEY = AccountPrivateKey(kty="OKP", crv="Ed25519", x="x" * 43, d="d" * 43)
 _RULING = Ruling(basis="operator", delivery_end=False,
                  effects=[{"kind": "reverse", "part": 0, "amount": "100"}], close=True)
 
@@ -102,6 +111,18 @@ _CALLS: list[tuple[str, Callable[[ControlClient], Any], str, str, dict[str, str]
      _RULING.model_dump(mode="json"), (200, {**_CASE, "state": "closed"})),
     ("close_case", lambda c: c.close_case("case-1"), "POST", "/test/cases/case-1/close", {},
      None, (200, {**_CASE, "state": "closed"})),
+    ("program_account", lambda c: c.program_account(_SUBJECT, _KEY), "POST",
+     "/test/accounts", {}, {"subject": _SUBJECT, "key": _KEY.model_dump()},
+     (200, {"subject": _SUBJECT, "key": _PUBLIC_KEY})),
+    ("approve_device", lambda c: c.approve_device("WDJB-MJHT"), "POST",
+     "/test/device-authorizations/WDJB-MJHT/approve", {}, None,
+     (200, {"user_code": "WDJB-MJHT", "subject": _SUBJECT})),
+    ("expire_refresh_tokens", lambda c: c.expire_refresh_tokens(_SUBJECT), "POST",
+     f"/test/accounts/{_SUBJECT}/refresh-tokens/expire", {}, None,
+     (200, {"subject": _SUBJECT, "ended": 1})),
+    ("revoke_refresh_tokens", lambda c: c.revoke_refresh_tokens(_SUBJECT), "POST",
+     f"/test/accounts/{_SUBJECT}/refresh-tokens/revoke", {}, None,
+     (200, {"subject": _SUBJECT, "ended": 2})),
 ]
 
 
@@ -124,7 +145,7 @@ def test_each_client_method_sends_its_routes_request_with_the_control_token(
 
 
 def test_every_declared_route_has_a_client_method() -> None:
-    called = {(method, re.sub(rf"case-1|r\.1|{_TRANSACTION}", "{}", path))
+    called = {(method, re.sub(rf"case-1|r\.1|WDJB-MJHT|{_TRANSACTION}|{_SUBJECT}", "{}", path))
               for _, _, method, path, *_ in _CALLS}
     declared = {(route.method, re.sub(r"\{[a-z_]+\}", "{}", route.path))
                 for route in routes.ROUTES}

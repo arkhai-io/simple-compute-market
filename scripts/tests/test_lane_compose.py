@@ -252,6 +252,24 @@ def test_each_lane_runs_the_mediation_double_after_the_payments_double(stack: st
     assert probe[-1] == "https://localhost:8443/health"
 
 
+@pytest.mark.parametrize("stack", sorted(STACKS))
+def test_only_the_vm_lane_runs_the_account_double(stack: str) -> None:
+    """The VM lane runs the account double on the lane's injected time, with no
+    host port and healthy only on a probe that trusts the lane CA alone; no other
+    stack runs it."""
+    services = _render(stack)["services"]
+    if stack != "vm":
+        assert "account-double" not in services
+        return
+    double = services["account-double"]
+    assert double["image"] == "arkhai:account-lane-double"
+    assert not double.get("ports")
+    assert double["environment"]["ACCOUNT_LANE_DOUBLE_TIME_SOURCE"] == "injected"
+    probe = double["healthcheck"]["test"]
+    assert probe[probe.index("--cacert") + 1] == "/opt/account-lane-double/tls/lane-ca.pem"
+    assert probe[-1] == "https://localhost:8443/health"
+
+
 @pytest.mark.parametrize("stack", sorted(PAYMENT_LANES))
 def test_each_lane_settles_against_its_payments_double(stack: str) -> None:
     """The lane runs the double with no host port; its payment storefront mounts

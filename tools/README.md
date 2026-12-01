@@ -256,7 +256,7 @@ double takes its producer's decisions from rules a scenario installs, never from
 a copy of the producer's logic.
 
 The lane doubles' control contract is the one shared part: a library, not a
-collaborator, that both doubles and the end-to-end harness import, so a
+collaborator, that every double and the end-to-end harness import, so a
 scenario drives a double through a typed client without installing the double.
 `make dist` builds its wheel for the doubles' images and the harness; the
 release wheelhouse, `make dist-release`, does not carry it
@@ -301,13 +301,33 @@ from its producer, and what its results establish.
 - `make build-mediation-lane-double` in `tools/`, part of the root's
   `make build-tools`, builds `arkhai:mediation-lane-double`.
 
+### `account-lane-double/`
+
+An HTTPS double of the account service, run in the VM lane only, serving the
+account service contract the identity kit publishes — RFC 8414 metadata, the
+authorization code grant with PKCE and the device grant, refresh by resource
+indicator, key writeback, revocation, and account certificates signed with its
+fixture's key — and signing in only the account a scenario programs. Its fixture —
+the issuer `https://account-double:8443`, the client, the signing key and the
+control token — holds committed public development values, and it serves under
+the same lane CA. Its [README](account-lane-double/README.md) says what it serves
+and its deviation from a producer, of which there is none: it mirrors the
+published contract.
+
+- `make test` (in its directory) type-checks the package and runs its unit and
+  application-integration suites.
+- From the repository root, `make test-account-lane-double` runs its
+  `make test` and is part of `make test` and the Tests workflow's matrix.
+- `make build-account-lane-double` in `tools/`, part of the root's
+  `make build-tools`, builds `arkhai:account-lane-double`.
+
 ### `lane-double-controls/`
 
 The doubles' control contract (import `lane_double_controls`), which the
-API-credit sample app serves too: the rule, fault, time, funding, rotation and
-ruling models, the control route declarations, the typed `ControlClient`, the
-transport-fault middleware, the time control over a party's injected time, and
-the lane CA generator and certificates for both doubles. Its
+API-credit sample app serves too: the rule, fault, time, funding, rotation,
+ruling and account models, the control route declarations, the typed
+`ControlClient`, the transport-fault middleware, the time control over a party's
+injected time, and the lane CA generator and certificates for every double. Its
 [README](lane-double-controls/README.md) lists the controls and their refusals.
 
 - `make test` (in its directory) checks the committed certificates, type-checks

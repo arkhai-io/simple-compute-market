@@ -1,0 +1,223 @@
+{
+ "description": "Account service contract vectors. The metadata an account service publishes (RFC 8414, with arkhai_key_writeback_endpoint); the writeback exchange: its request, the one answer a client accepts, answers a client refuses (each naming the member refused), a request refused 400, and the RFC 6750 errors; and the reconciliation of a writeback answer with the market certificate the same login obtained, named among the account certificate vectors. Every key is a well-known development value, never for a public network.",
+ "issuer": "https://accounts.example.net",
+ "metadata": {
+  "issuer": "https://accounts.example.net",
+  "authorization_endpoint": "https://accounts.example.net/authorize",
+  "token_endpoint": "https://accounts.example.net/token",
+  "device_authorization_endpoint": "https://accounts.example.net/device_authorization",
+  "revocation_endpoint": "https://accounts.example.net/revoke",
+  "arkhai_key_writeback_endpoint": "https://accounts.example.net/writeback",
+  "response_types_supported": [
+   "code"
+  ],
+  "grant_types_supported": [
+   "authorization_code",
+   "refresh_token",
+   "urn:ietf:params:oauth:grant-type:device_code"
+  ],
+  "code_challenge_methods_supported": [
+   "S256"
+  ],
+  "token_endpoint_auth_methods_supported": [
+   "none"
+  ],
+  "revocation_endpoint_auth_methods_supported": [
+   "none"
+  ]
+ },
+ "resources": {
+  "market": "urn:arkhai:market",
+  "writeback": "https://accounts.example.net/writeback"
+ },
+ "writeback": {
+  "request": {
+   "method": "GET",
+   "url": "https://accounts.example.net/writeback",
+   "headers": {
+    "Authorization": "Bearer <an access token whose resource is the writeback endpoint>"
+   }
+  },
+  "answer": {
+   "status": 200,
+   "headers": {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store"
+   },
+   "body": {
+    "format": "arkhai.account-key-writeback.v1",
+    "sub": "7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77",
+    "key": {
+     "kty": "OKP",
+     "crv": "Ed25519",
+     "x": "TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+     "d": "5DkBGE81tV4tWWRTn-yuCCH_P90CmhnfOvpmZwlx4-I"
+    }
+   }
+  },
+  "refused_answers": [
+   {
+    "name": "missing_member",
+    "description": "The answer has no sub.",
+    "refused": "sub",
+    "body": {
+     "format": "arkhai.account-key-writeback.v1",
+     "key": {
+      "kty": "OKP",
+      "crv": "Ed25519",
+      "x": "TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+      "d": "5DkBGE81tV4tWWRTn-yuCCH_P90CmhnfOvpmZwlx4-I"
+     }
+    }
+   },
+   {
+    "name": "extra_member",
+    "description": "The answer carries a keys member beside key.",
+    "refused": "keys",
+    "body": {
+     "format": "arkhai.account-key-writeback.v1",
+     "sub": "7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77",
+     "key": {
+      "kty": "OKP",
+      "crv": "Ed25519",
+      "x": "TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+      "d": "5DkBGE81tV4tWWRTn-yuCCH_P90CmhnfOvpmZwlx4-I"
+     },
+     "keys": [
+      {
+       "kty": "OKP",
+       "crv": "Ed25519",
+       "x": "TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+       "d": "5DkBGE81tV4tWWRTn-yuCCH_P90CmhnfOvpmZwlx4-I"
+      }
+     ]
+    }
+   },
+   {
+    "name": "other_format",
+    "description": "The answer's format is another version's.",
+    "refused": "format",
+    "body": {
+     "format": "arkhai.account-key-writeback.v2",
+     "sub": "7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77",
+     "key": {
+      "kty": "OKP",
+      "crv": "Ed25519",
+      "x": "TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+      "d": "5DkBGE81tV4tWWRTn-yuCCH_P90CmhnfOvpmZwlx4-I"
+     }
+    }
+   },
+   {
+    "name": "not_ed25519",
+    "description": "The key is an X25519 key, not an Ed25519 key.",
+    "refused": "key.crv",
+    "body": {
+     "format": "arkhai.account-key-writeback.v1",
+     "sub": "7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77",
+     "key": {
+      "kty": "OKP",
+      "crv": "X25519",
+      "x": "9-1IW4hXUCNaFNZKH0zbynlOa2kVzO5CNdMPArltjR4",
+      "d": "oVC_5jDwOOSBRIR6qHA8EZFt8naIMniCxq7vwQtM8u0"
+     }
+    }
+   },
+   {
+    "name": "x_not_of_d",
+    "description": "The key's x is another key's public key, not the public key of its d.",
+    "refused": "key.x",
+    "body": {
+     "format": "arkhai.account-key-writeback.v1",
+     "sub": "7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77",
+     "key": {
+      "kty": "OKP",
+      "crv": "Ed25519",
+      "x": "_9Xe0k4psWXQzN9vYQrrmxV826fNvy_Y2ijzXFilcSk",
+      "d": "5DkBGE81tV4tWWRTn-yuCCH_P90CmhnfOvpmZwlx4-I"
+     }
+    }
+   }
+  ],
+  "refused_requests": [
+   {
+    "name": "query",
+    "description": "A writeback request carrying a query.",
+    "url": "https://accounts.example.net/writeback?account=7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77",
+    "status": 400
+   }
+  ],
+  "errors": [
+   {
+    "name": "invalid_token",
+    "description": "An access token the account service does not accept.",
+    "status": 401,
+    "headers": {
+     "WWW-Authenticate": "Bearer error=\"invalid_token\""
+    }
+   },
+   {
+    "name": "insufficient_scope",
+    "description": "An access token for another resource than the writeback endpoint.",
+    "status": 403,
+    "headers": {
+     "WWW-Authenticate": "Bearer error=\"insufficient_scope\""
+    }
+   }
+  ]
+ },
+ "reconciliation": {
+  "certificate_vector": "valid",
+  "cases": [
+   {
+    "name": "bound",
+    "description": "The answer's sub is the certificate's sub and its key's thumbprint the certificate's cnf.jkt.",
+    "answer": {
+     "format": "arkhai.account-key-writeback.v1",
+     "sub": "7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77",
+     "key": {
+      "kty": "OKP",
+      "crv": "Ed25519",
+      "x": "TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+      "d": "5DkBGE81tV4tWWRTn-yuCCH_P90CmhnfOvpmZwlx4-I"
+     }
+    },
+    "expected": "accepted"
+   },
+   {
+    "name": "key_not_bound",
+    "description": "The answer's key is not the key the certificate binds.",
+    "answer": {
+     "format": "arkhai.account-key-writeback.v1",
+     "sub": "7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77",
+     "key": {
+      "kty": "OKP",
+      "crv": "Ed25519",
+      "x": "_9Xe0k4psWXQzN9vYQrrmxV826fNvy_Y2ijzXFilcSk",
+      "d": "hEBqDzzl3Fub4AARco7FyxGPmL7mlDU135AR58Stmyg"
+     }
+    },
+    "expected": {
+     "refused": "cnf.jkt"
+    }
+   },
+   {
+    "name": "subject_differs",
+    "description": "The answer names another account than the certificate.",
+    "answer": {
+     "format": "arkhai.account-key-writeback.v1",
+     "sub": "0b8e2c4a-6f1d-4e3b-8a7c-5d9f1e2a3b4c",
+     "key": {
+      "kty": "OKP",
+      "crv": "Ed25519",
+      "x": "TGLR8NbS2QNDEpNHJ8ztXrvn32IhxoURBKa-dXhZeKE",
+      "d": "5DkBGE81tV4tWWRTn-yuCCH_P90CmhnfOvpmZwlx4-I"
+     }
+    },
+    "expected": {
+     "refused": "sub"
+    }
+   }
+  ]
+ }
+}

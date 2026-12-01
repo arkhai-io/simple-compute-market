@@ -2,8 +2,9 @@
 
 A scenario programs a double through when→then rules and moves it through a few
 direct controls: its injected time, funding, signer rotation and a rate part's
-further reservation at payments, and an operator's decision or close at
-mediation. The API-credits lane's sample app
+further reservation at payments, an operator's decision or close at mediation,
+and at the account service the account that signs in, a device code's approval
+and the end of an account's refresh tokens. The API-credits lane's sample app
 serves the time control and the status alone. Every refusal a control gives has
 one body, ``{"code", "message"}``, and is raised and carried as one error,
 ``ControlError``, on both sides of the wire.
@@ -31,27 +32,31 @@ from pydantic import (
 from injected_time import check_instant
 from market_arkhai_mediation import contract
 
-Double = Literal["payments", "mediation"]
-#: Every party serving control routes: the two doubles, and the API-credits lane's
-#: sample app, which serves only the time control and the status.
-ControlParty = Literal["payments", "mediation", "sample-app"]
+Double = Literal["payments", "mediation", "account"]
+#: Every party serving control routes: the three doubles, and the API-credits
+#: lane's sample app, which serves only the time control and the status.
+ControlParty = Literal["payments", "mediation", "account", "sample-app"]
 
 #: The request properties each double's rules may match on. Payments matches its
 #: API route (``transactions``, ``snapshot``, ``mandate``, ``attachments``,
 #: ``events``, ``balances``), the authenticated account, an event's kind and the
 #: transaction; mediation matches the operation, the filing party, the claim's
-#: kind and cause, and the transaction.
+#: kind and cause, and the transaction; the account service matches its endpoint
+#: (``metadata``, ``authorize``, ``device_authorization``, ``token``,
+#: ``writeback``, ``revocation``).
 MATCH_KEYS: dict[Double, frozenset[str]] = {
     "payments": frozenset({"route", "account", "event", "transaction"}),
     "mediation": frozenset({"operation", "filer", "kind", "cause", "transaction"}),
+    "account": frozenset({"route"}),
 }
 
 #: The actions a rule of each double may take. Filing overrides and rulings are
-#: mediation's decisions; refusals and transport faults apply to both.
+#: mediation's decisions; refusals and transport faults apply to every double.
 ACTIONS: dict[Double, frozenset[str]] = {
     "payments": frozenset({"refusal", "drop_response_after_commit", "unavailable"}),
     "mediation": frozenset({"refusal", "drop_response_after_commit", "unavailable",
                             "filing_answer", "ruling"}),
+    "account": frozenset({"refusal", "drop_response_after_commit", "unavailable"}),
 }
 
 ControlCode = Literal[
@@ -77,6 +82,12 @@ ControlCode = Literal[
     # does not hold, and one with no started, unstopped rate part to reserve.
     "transaction_not_found",
     "no_running_rate_part",
+    # The account double's device approval: a user code it never issued, or
+    # one past its expiry or already approved.
+    "device_code_not_found",
+    "device_code_not_pending",
+    # A device approval with no account programmed to sign in.
+    "no_account_programmed",
 ]
 
 # A rule id sits in a control route's path, so it is restricted to characters
@@ -309,6 +320,64 @@ class SignerIdentity(_Model):
     identifier: str
 
 
+#: An account's subject: a UUID, in its lower-case canonical spelling.
+Subject = Annotated[str, StringConstraints(
+    pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
+#: 32 bytes as unpadded base64url, the spelling of an Ed25519 key's ``x`` and ``d``:
+#: 43 characters are exactly 32 bytes.
+KeyBytes = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{43}$")]
+
+
+class AccountPublicKey(_Model):
+    """An account's Ed25519 public key as a JWK (RFC 8037)."""
+
+    kty: Literal["OKP"]
+    crv: Literal["Ed25519"]
+    x: KeyBytes
+
+
+class AccountPrivateKey(AccountPublicKey):
+    """An account's Ed25519 private key as a JWK (RFC 8037): the double checks
+    that ``x`` is the public key of ``d``."""
+
+    d: KeyBytes
+
+
+class AccountProgram(_Model):
+    """Program the account the account double signs in from now on.
+
+    ``key`` is the account's one key; without it the double derives one from the
+    subject, the same on every run. Programming a subject the double holds with
+    another key replaces its key, which an account service never does: it is how
+    a scenario has the account's key written back differ from the one written
+    back before.
+    """
+
+    subject: Subject
+    key: AccountPrivateKey | None = None
+
+
+class AccountView(_Model):
+    """A programmed account: its subject and its key's public half."""
+
+    subject: Subject
+    key: AccountPublicKey
+
+
+class DeviceApproved(_Model):
+    """A device code approved for the account then programmed to sign in."""
+
+    user_code: str
+    subject: Subject
+
+
+class RefreshTokensEnded(_Model):
+    """How many of an account's live refresh tokens a control expired or revoked."""
+
+    subject: Subject
+    ended: Annotated[int, Field(strict=True, ge=0)]
+
+
 class CaseView(_Model):
     """One mediation case, as the double holds it."""
 
@@ -346,18 +415,24 @@ def _contract(name: str, value: Any) -> None:
 
 __all__ = [
     "ACTIONS",
+    "AccountPrivateKey",
+    "AccountProgram",
+    "AccountPublicKey",
+    "AccountView",
     "CaseList",
     "CaseView",
     "ControlCode",
     "ControlError",
     "ControlErrorBody",
     "ControlParty",
+    "DeviceApproved",
     "Double",
     "FilingAnswer",
     "Funded",
     "Funding",
     "MATCH_KEYS",
     "Refusal",
+    "RefreshTokensEnded",
     "Reservation",
     "Reserved",
     "ReservedPart",
@@ -367,5 +442,6 @@ __all__ = [
     "Ruling",
     "SignerIdentity",
     "Status",
+    "Subject",
     "TimeView",
 ]

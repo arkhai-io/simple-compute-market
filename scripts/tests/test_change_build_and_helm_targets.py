@@ -60,7 +60,8 @@ ROOT_IMAGE_TARGETS = {
     "build-apicredits-storefront": ["arkhai:apicredits-storefront"],
     "build-apicredits-sample-app": ["arkhai:apicredits-sample-app"],
     # The lane doubles, built through tools/Makefile.
-    "build-tools": ["arkhai:payments-lane-double", "arkhai:mediation-lane-double"],
+    "build-tools": ["arkhai:payments-lane-double", "arkhai:mediation-lane-double",
+                    "arkhai:account-lane-double"],
 }
 # Each subproject's image target, and the root target that delegates to it.
 SUBPROJECT_IMAGE_TARGETS = {

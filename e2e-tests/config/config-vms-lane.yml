@@ -79,6 +79,11 @@ lane_time:
       url: "https://mediation-double:8443"
       token: mediation-lane-double-control-public-development-token
       ca_bundle_path: /run/lane-doubles/lane-ca.pem
+    - name: account-double
+      kind: control
+      url: "https://account-double:8443"
+      token: account-lane-double-control-public-development-token
+      ca_bundle_path: /run/lane-doubles/lane-ca.pem
     - name: anvil
       kind: chain
       url: "http://anvil:8545"
