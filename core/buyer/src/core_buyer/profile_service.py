@@ -493,6 +493,10 @@ class BuyerProfileService:
             deleted_credential_references=tuple(deleted),
         )
 
+    def selected_profile(self) -> BuyerProfile | None:
+        store = self.repository.load()
+        return None if store.selected_profile_id is None else store.selected()
+
     def account_profile(self, issuer: str, subject: str) -> BuyerProfile | None:
         """The profile bound to ``subject`` at ``issuer``, if any."""
 
@@ -621,6 +625,15 @@ class BuyerProfileService:
             selected=written.selected_profile_id == value.profile_id,
             created=False,
         )
+
+    def store_session_token(self, profile_id: uuid.UUID, refresh_token: bytes) -> None:
+        """Replace the live session's refresh token, as an issuer rotating refresh
+        tokens hands out a new one with each refresh."""
+
+        value = self.repository.load().profile(profile_id)
+        if value.account is None or value.account.session is None:
+            raise ProfileServiceError(f"buyer profile {value.name!r} has no live session")
+        self.providers.store(value.account.session, refresh_token, replace=True)
 
     def end_account_session(
         self, profile_id: uuid.UUID, *, certificate_cache: Path

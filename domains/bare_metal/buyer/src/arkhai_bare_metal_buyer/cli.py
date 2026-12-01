@@ -30,6 +30,7 @@ from core_buyer import (
     resolve_recovery_buyer_identity,
 )
 from core_buyer.negotiation_client import negotiate_with_seller
+from core_buyer.registry_config import RegistryAuthority, registry_account_certificates
 from market_contact_exchange import MECHANISM as CONTACT_MECHANISM
 from market_contact_exchange import (
     RecoveredIntroductionRun,
@@ -115,6 +116,15 @@ def registry_client(
         caller_role="buyer",
         expected_registries=config.registry_trust,
         registry_authority=config.registry_authority,
+        certificates=registry_account_certificates(
+            config.registry_url,
+            signer=identity.signer,
+            registry_authority=RegistryAuthority(
+                authority=config.registry_authority, principals=config.registry_trust
+            ),
+            timeout=config.timeout_seconds,
+            api_key=None,
+        ),
     )
 
 

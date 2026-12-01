@@ -1,17 +1,14 @@
 """`market login` and `market logout` against the account service's double, in process.
 
-The double's real application runs in process at its committed issuer, reached
-through a test transport that forwards each request the login client sends and
-records it, so a test can say what was sent before a refusal. Its controls program
-the account that signs in, approve a device code, and make revocation fail. The
-browser step follows the double's authorization redirect to the CLI's own loopback
-listener over real loopback HTTP, as a browser would. Profiles are written to a real
-store under a temporary directory, with the key and refresh token in a secret file
-or in an in-memory keyring backend installed through keyring's own configuration.
+The double runs as `account_double` gives it, behind a recording test transport.
+The browser step follows the double's authorization redirect to the CLI's own
+loopback listener over real loopback HTTP, as a browser would. Profiles are written
+to a real store under a temporary directory, with the key and refresh token in a
+secret file or in the in-memory keyring backend.
 
-The writeback answers the double never serves — the refused answers of the
-contract's vectors, and a key the certificate does not bind — are substituted for
-the double's answer at the transport.
+The writeback answers the double never serves — a refused answer of the contract's
+vectors, and a key the certificate does not bind — are substituted for the double's
+answer at the transport.
 """
 
 from __future__ import annotations
@@ -19,177 +16,51 @@ from __future__ import annotations
 import base64
 import json
 import stat
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from importlib.resources import files
 from pathlib import Path
 
 import httpx
 import injected_time
-import keyring
-import keyring.backend
-import keyring.errors
 import pytest
-from account_lane_double.app import create_app
-from account_lane_double.fixture import load_fixture
-from injected_time import InjectedTime
-from lane_double_controls import AccountPrivateKey, ControlClient, Rule
+from lane_double_controls import AccountPrivateKey, Rule
 from market_config.config_loader import set_user_config_path
-from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
 import core_buyer.cli as cli
+from account_double import (
+    FIXTURE,
+    SUBJECT,
+    AccountDouble,
+    MemoryKeyring,
+    account_settings_of,
+    login_client,
+    profile_service,
+    state_environ,
+)
 from core_buyer.account_login import (
     MARKET_RESOURCE,
     AccountLogin,
     AccountLoginError,
     AccountServiceClient,
-    AccountSettings,
     CredentialChoice,
     RevocationFailed,
     certificate_cache_path,
 )
-from core_buyer.profile_service import BuyerProfileService
 from market_identity import (
     CredentialProviderKind,
     CredentialReference,
     Ed25519Signer,
     IdentityScheme,
-    ProfileRepository,
     account_thumbprint,
     create_signer,
-    default_credential_registry,
 )
 
-REPOSITORY = Path(__file__).resolve().parents[4]
-FIXTURE = load_fixture(REPOSITORY / "tools" / "account-lane-double" / "fixtures" / "service.toml")
-SUBJECT = "7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77"
-T0 = 1_800_000_000
 runner = CliRunner()
 
 
-class MemoryKeyring(keyring.backend.KeyringBackend):
-    """An in-memory keyring backend, installed as keyring's backend for a test."""
-
-    priority = 1
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.entries: dict[tuple[str, str], str] = {}
-
-    def get_password(self, service: str, username: str) -> str | None:
-        return self.entries.get((service, username))
-
-    def set_password(self, service: str, username: str, password: str) -> None:
-        self.entries[(service, username)] = password
-
-    def delete_password(self, service: str, username: str) -> None:
-        if (service, username) not in self.entries:
-            raise keyring.errors.PasswordDeleteError("no such entry")
-        del self.entries[(service, username)]
-
-
-@pytest.fixture
-def memory_keyring() -> Iterator[MemoryKeyring]:
-    before = keyring.get_keyring()
-    backend = MemoryKeyring()
-    keyring.set_keyring(backend)
-    yield backend
-    keyring.set_keyring(before)
-
-
-class AccountDouble:
-    """The account service's double in process, and the transport the login
-    client reaches it through."""
-
-    def __init__(self) -> None:
-        self.time = InjectedTime(start=T0)
-        self.http = TestClient(create_app(FIXTURE, source=self.time), base_url=FIXTURE.issuer)
-        self.sent: list[httpx.Request] = []
-        self.substitutes: dict[str, Callable[[httpx.Request], httpx.Response]] = {}
-        with self.controls() as controls:
-            self.account = controls.program_account(SUBJECT)
-        self.sent.clear()
-
-    def transport(self) -> httpx.MockTransport:
-        def forward(request: httpx.Request) -> httpx.Response:
-            self.sent.append(request)
-            substitute = self.substitutes.get(request.url.path)
-            if substitute is not None:
-                return substitute(request)
-            answer = self.http.request(
-                request.method,
-                str(request.url),
-                headers=request.headers,
-                content=request.content,
-                follow_redirects=False,
-            )
-            return httpx.Response(answer.status_code, headers=answer.headers, content=answer.content)
-
-        return httpx.MockTransport(forward)
-
-    def controls(self) -> ControlClient:
-        return ControlClient(FIXTURE.issuer, token=FIXTURE.control_token, transport=self.transport())
-
-    def denying_browser(self, url: str) -> None:
-        """A browser step the person refuses: the authorization response carries
-        ``access_denied`` to the loopback listener."""
-
-        state = dict(httpx.URL(url).params)["state"]
-        redirect = dict(httpx.URL(url).params)["redirect_uri"]
-        httpx.get(redirect, params={"error": "access_denied", "state": state}, timeout=5)
-
-    def browser(self, url: str) -> None:
-        """The browser step: the double answers the signed-in account at once with a
-        redirect, which the browser follows to the CLI's loopback listener."""
-
-        redirected = self.http.get(url, follow_redirects=False)
-        assert redirected.status_code == 302, redirected.text
-        httpx.get(redirected.headers["location"], timeout=5)
-
-    def approve(self, message: str) -> None:
-        """The device step: approve the user code the CLI shows."""
-
-        if "enter the code" in message:
-            with self.controls() as controls:
-                controls.approve_device(message.rsplit(" ", 1)[1])
-
-    def paths(self) -> list[str]:
-        """The paths of the account service's API the login client called, the
-        test's own control calls left out."""
-
-        return [
-            request.url.path for request in self.sent if not request.url.path.startswith("/test/")
-        ]
-
-
-def _settings(issuer: str = FIXTURE.issuer) -> AccountSettings:
-    return AccountSettings(issuer=issuer, client_id=FIXTURE.client_id, ca_bundle_path=None)
-
-
-def _client(double: AccountDouble, settings: AccountSettings | None = None) -> AccountServiceClient:
-    return AccountServiceClient(
-        settings or _settings(),
-        transport=double.transport(),
-        open_browser=double.browser,
-        sleep=lambda _seconds: None,
-        browser_timeout=5,
-    )
-
-
-def _profiles(tmp_path: Path) -> BuyerProfileService:
-    return BuyerProfileService(
-        ProfileRepository((tmp_path / "data" / "profiles.json").absolute()),
-        default_credential_registry(environ={}),
-        run_logs_directory=(tmp_path / "runs").absolute(),
-    )
-
-
-def _environ(tmp_path: Path) -> dict[str, str]:
-    return {"XDG_STATE_HOME": str(tmp_path / "state")}
-
-
 def _login_service(double: AccountDouble, tmp_path: Path) -> AccountLogin:
-    return AccountLogin(_client(double), _profiles(tmp_path), environ=_environ(tmp_path))
+    return AccountLogin(login_client(double), profile_service(tmp_path), environ=state_environ(tmp_path))
 
 
 def _login(
@@ -245,7 +116,7 @@ def test_a_browser_login_by_the_code_grant_creates_a_selected_account_profile(
     seed = memory_keyring.entries[("arkhai-market", f"{profile.profile_id}/key")]
     assert create_signer(IdentityScheme.ED25519, seed.encode()).identity == profile.primary_principal
     refresh = memory_keyring.entries[("arkhai-market", f"{profile.profile_id}/session")]
-    client = _client(double)
+    client = login_client(double)
     assert client.access_token(client.metadata(), refresh, MARKET_RESOURCE).value
     assert any("in your browser" in message for message in shown)
     paths = double.paths()
@@ -436,7 +307,7 @@ def test_a_repeated_login_receiving_another_key_stores_nothing(
 def test_login_naming_a_profile_holding_another_key_refuses(
     tmp_path: Path, memory_keyring: MemoryKeyring
 ) -> None:
-    profiles = _profiles(tmp_path)
+    profiles = profile_service(tmp_path)
     local = Ed25519Signer(b"l" * 32)
     memory_keyring.entries[("arkhai-market", "local")] = _seed_text(b"l" * 32)
     profiles.create(
@@ -462,7 +333,7 @@ def test_login_into_a_new_profile_leaves_another_selection_and_says_so(
     tmp_path: Path, memory_keyring: MemoryKeyring
 ) -> None:
     memory_keyring.entries[("arkhai-market", "local")] = _seed_text(b"l" * 32)
-    _profiles(tmp_path).create(
+    profile_service(tmp_path).create(
         name="local",
         credential_reference=CredentialReference(
             provider=CredentialProviderKind.KEYRING, locator="arkhai-market/local"
@@ -486,13 +357,13 @@ def test_a_sign_in_the_person_refuses_is_refused_and_stores_nothing(
 ) -> None:
     double = AccountDouble()
     client = AccountServiceClient(
-        _settings(),
+        account_settings_of(),
         transport=double.transport(),
         open_browser=double.denying_browser,
         sleep=lambda _seconds: None,
         browser_timeout=5,
     )
-    login = AccountLogin(client, _profiles(tmp_path), environ=_environ(tmp_path))
+    login = AccountLogin(client, profile_service(tmp_path), environ=state_environ(tmp_path))
     with pytest.raises(AccountLoginError, match="refused the sign-in"):
         login.login(profile_name=None, device=False, credential=CredentialChoice.KEYRING,
                     credential_file=None, show=lambda _message: None)
@@ -527,7 +398,7 @@ def _logged_in(
 ) -> tuple[AccountDouble, object, Path]:
     double = AccountDouble()
     result, _ = _login(double, tmp_path)
-    cache = certificate_cache_path(result.profile.profile_id, _environ(tmp_path))
+    cache = certificate_cache_path(result.profile.profile_id, state_environ(tmp_path))
     cache.parent.mkdir(parents=True, mode=0o700)
     cache.write_text("cached-certificate", encoding="utf-8")
     return double, result.profile, cache
@@ -623,7 +494,7 @@ def command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Account
 
     before = injected_time.installed()
     double = AccountDouble()
-    monkeypatch.setattr(cli, "_profile_service", lambda: _profiles(tmp_path))
+    monkeypatch.setattr(cli, "_profile_service", lambda: profile_service(tmp_path))
     monkeypatch.setattr(
         cli,
         "_account_service_client",
@@ -635,7 +506,7 @@ def command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Account
             browser_timeout=5,
         ),
     )
-    monkeypatch.setattr(cli, "_state_environment", lambda: _environ(tmp_path))
+    monkeypatch.setattr(cli, "_state_environment", lambda: state_environ(tmp_path))
     yield double
     injected_time.install(before)
     set_user_config_path(None)
@@ -710,7 +581,7 @@ def test_market_login_beside_a_selected_profile_says_how_to_select_the_new_one(
     tmp_path: Path, memory_keyring: MemoryKeyring, command: AccountDouble
 ) -> None:
     memory_keyring.entries[("arkhai-market", "local")] = _seed_text(b"l" * 32)
-    _profiles(tmp_path).create(
+    profile_service(tmp_path).create(
         name="local",
         credential_reference=CredentialReference(
             provider=CredentialProviderKind.KEYRING, locator="arkhai-market/local"

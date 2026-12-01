@@ -508,6 +508,8 @@ def test_registry_query_compiles_resource_and_uses_exact_authority_pin() -> None
         "registry_authority": "registry",
         "timeout": 30.0,
         "api_key": "optional-bearer",
+        # No account-bound profile is selected, so the client carries no certificate.
+        "certificates": None,
     }
     assert calls[0] == expected_client
     assert calls[1] == expected_client

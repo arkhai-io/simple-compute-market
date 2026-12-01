@@ -21,10 +21,17 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
+import injected_time
 import typer
 from injected_time import InvalidTimeSource, TimeFileError
 from market_config.config_loader import load_user_config
 
+from core_buyer.account_certificates import (
+    AccountCertificateSource,
+    CertificateCache,
+    RegistryAttachment,
+    install_registry_attachment,
+)
 from core_buyer.account_login import (
     AccountLogin,
     AccountLoginError,
@@ -33,6 +40,7 @@ from core_buyer.account_login import (
     CredentialChoice,
     RevocationFailed,
     account_settings,
+    certificate_cache_path,
 )
 from core_buyer.orchestrator import (
     fetch_listing_dict_multi,
@@ -217,6 +225,30 @@ def _state_environment() -> Mapping[str, str] | None:
     ``None`` is the process's own."""
 
     return None
+
+
+def _registry_attachment() -> RegistryAttachment:
+    """The command's account attachment: the selected profile's certificate source,
+    where the profile is bound to an account, resolved at the first registry client."""
+
+    def source() -> AccountCertificateSource | None:
+        profiles = _profile_service()
+        profile = profiles.selected_profile()
+        if profile is None or profile.account is None:
+            return None
+        return AccountCertificateSource(
+            profile,
+            profile.account,
+            client=lambda: _account_service_client(account_settings(load_user_config())),
+            profiles=profiles,
+            cache=CertificateCache(certificate_cache_path(profile.profile_id, _state_environment())),
+            now=injected_time.now,
+            warn=lambda message: typer.secho(
+                f"[market] warning: {message}", err=True, fg=typer.colors.YELLOW
+            ),
+        )
+
+    return RegistryAttachment(source)
 
 
 _ACCOUNT_FAILURES = (
@@ -750,6 +782,7 @@ def build_app(domains: list[MarketDomainContract] | None = None) -> typer.Typer:
 
     @app.callback()
     def main(
+        ctx: typer.Context,
         version_flag: bool = typer.Option(
             None,
             "--version",
@@ -780,6 +813,11 @@ def build_app(domains: list[MarketDomainContract] | None = None) -> typer.Typer:
         notice = announcement(source)
         if notice is not None:
             typer.secho(f"[market] {notice}", err=True)
+        # Every registry client the command builds asks this whether to carry the
+        # account certificate; nothing of it outlives the command, after which the
+        # attachment it replaced is the process's again.
+        previous = install_registry_attachment(_registry_attachment())
+        ctx.call_on_close(lambda: install_registry_attachment(previous))
         for warning in live_warnings(source, config):
             typer.secho(f"[market] warning: {warning}", err=True, fg=typer.colors.YELLOW)
 
