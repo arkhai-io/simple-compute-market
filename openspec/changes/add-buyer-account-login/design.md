@@ -652,6 +652,17 @@ certificate succeeds at the lane's registry, which pins the double's issuer.
 `add-buyer-compute-rfqs` declares its write routes as granting to accounts, proves RFQ
 writes admitted and refused on them, and owns Goal 9's posting lane.
 
+The registry's typed client signs only the routes it knows, so it cannot reach the
+mounted route: the rows of D4's table for a route granting to accounts are proven on the server side, by
+requests signed through the identity kit and sent as raw HTTP, every answer verified as
+the client verifies one, while the typed client carries a certificate on the real write
+routes. Those raw calls are debt under
+[`integration-tests.md`, "No raw calls: the typed client is the contract"](../../../docs/guidance/engineering/integration-tests.md#no-raw-calls-the-typed-client-is-the-contract),
+owned by `add-buyer-compute-rfqs`, whose RFQ write routes are the first a typed client
+method reaches that grant to accounts; its design records the obligation. For the same
+reason the CLI's explanation of an `admission_required` refusal naming `account` is
+proven here at unit level only (review 40's F1).
+
 Rejected: merging this change into `add-buyer-compute-rfqs`, which joins two
 acceptance boundaries into one change; a production route used only by a lane; leaving
 the write rule to the RFQ change, which would make `deny-banned-buyer-accounts` wait on

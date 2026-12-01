@@ -10,9 +10,13 @@ publisher write routes show that they never count an account.
 
 The real write routes are driven through the typed client, which carries a
 certificate from its certificate source and explains an ``admission_required``
-refusal from it. It sends nothing to a route it does not know, so the requests to
-the mounted route are signed through the identity kit's profile, every answer
-verified as the typed client verifies one.
+refusal from it. It signs only the routes it knows, so the requests to the mounted
+route are signed through the identity kit's profile and sent as raw HTTP, every
+answer verified as the typed client verifies one. Those cases prove the registry's
+rule on the server side, not the typed client's contract for a write granted to an
+account: their raw calls are a gap under the integration-test rule that the typed
+client is the contract, to close once a registry route the client reaches grants to
+accounts.
 """
 
 from __future__ import annotations
@@ -147,7 +151,11 @@ async def _send(
     authorization: str | None = None,
 ) -> httpx.Response:
     """Send one signed request, and return its answer once it verifies as the
-    typed client verifies every answer."""
+    typed client verifies every answer.
+
+    A raw call, not a client method: the typed client cannot sign the mounted
+    route, and no route it reaches grants to accounts yet (see the module's
+    docstring); deferred, not exempt."""
 
     operation, resource = ACCOUNT_WRITE_OPERATION, None
     content = b"" if body is None else json.dumps(body, separators=(",", ":")).encode()
