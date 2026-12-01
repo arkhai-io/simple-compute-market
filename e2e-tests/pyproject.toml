@@ -59,8 +59,9 @@ dependencies = [
     "arkhai-bare-metal-buyer>=0.9.0",
     # The `market` app the in-process watchdog cases run through its own entry
     # (tests/e2e/roles/helpers/in_process_buyer.py); 0.8.0 first paces the
-    # settlement wait on its caller's clock.
-    "arkhai-core-buyer>=0.9.0",
+    # settlement wait on its caller's clock, and 0.10.0 adds `market login`, which
+    # the account-login scenario drives.
+    "arkhai-core-buyer>=0.10.0",
     # The buyer's `market` CLI, run as a subprocess by the buyer-machine
     # e2e (tests/e2e/roles/buyer_cli.py). Installed so the binary is on
     # PATH inside arkhai:e2e-tests when the suite runs in-network.
@@ -98,8 +99,9 @@ dependencies = [
     "arkhai-kit-arkhai-mediation>=0.3.0",
     # The lane doubles' typed control client, through which the payment
     # scenarios read the doubles' status and program their rules, and lane time
-    # sets the doubles' and the sample app's time.
-    "lane-double-controls>=0.2.0",
+    # sets the doubles' and the sample app's time; 0.3.0 adds the account double's
+    # controls, which program the account that signs in.
+    "lane-double-controls>=0.3.0",
     # The harness's own time source, injected in an injected run so its signing
     # clients and stages read lane time, and the buyer's lane-time file writer.
     "arkhai-injected-time>=0.1.0",
@@ -181,6 +183,7 @@ markers = [
     "e2e_bare_metal_rate_servicing: Lane-double evidence — bare-metal rate servicing rows, each its own whole-host deal bought by a default buyer's `market bare-metal buy` under a shipped preset and delivered on lane time: funds running out (a payer funded one period beyond the part's first reservation, the payments double's reservation control reserving through the Agreement's end as far as that balance pays, lane time set to the funded boundary, a terms stop recorded there, teardown, and the buyer's read saying a top-up cannot revive it), a spot seller's preemption (the seller's notice held as a pending stop until lane time reaches its effect, then the seller's stop recorded at that instant, teardown, and the period returned), and the maximum term (the part reserved through the Agreement's end and lane time set there, the part ending returned, the term end recorded, teardown, and no funding stop in the buyer's read); blocked where lane time is not injected or the payments double is not the lane's own",
     "e2e_bare_metal_rate_watchdog: Lane-double evidence — the bare-metal buyer's watchdog against a delivered rate deal: a default buyer's `market bare-metal buy --watchdog` of a recurring on-demand option on a whole host, run in the harness's process with its probe programmed and every wait it makes stepped at the harness's gate, enters its watchdog from available and reads monitored; interrupted, it reads unmonitored once lane time passes its last probe's staleness bound; `buy --from` reads monitored again; then, the storefront's loops held, the probe answering unreachable for the threshold of stepped intervals yields one payer stop and hint at the payments double, nothing from the storefront between, the payer's end recorded with no filing and the host released; blocked where lane time is not injected or the payments double is not the lane's own",
     "e2e_bare_metal_mock_deal: Bare-metal lane — the canonical compute deal on a mock-profile site, stage for stage with VM's typed-client deal, then a second deal on the freed machine",
+    "e2e_account_login: VM lane — a buyer logs in through the account lane double by the code grant, the written-back key lands in an account-bound profile, and a signed listing read through `market` carries the account certificate to a lane registry trusting the double",
     "e2e_vm_introduction: VM lane — backed and unbacked VM listings found by one rate-bounded query; an unbacked listing's introduction negotiated and revealed through the `market` CLI, delivered to the buyer's sink and mailed to the seller through Mailpit",
     "e2e_bare_metal_introduction: Bare-metal lane — an introduction offered by pool override, revealed with its retention disclosed, then deleted by an operator",
     "e2e_bare_metal_unbacked_introduction: Bare-metal lane — backed and unbacked whole machines found by one rate-bounded `market bare-metal list`, the unbacked one by the backing filter alone; its introduction revealed through the `market bare-metal` CLI, delivered to the buyer's sink and mailed to the seller through Mailpit, with no fulfillment",

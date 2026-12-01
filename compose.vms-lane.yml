@@ -26,13 +26,16 @@
 services:
   # Bob publishes to both registries, and a listing offers only the dispute
   # authorities every one of its destinations recommends, so both layer the
-  # lane's profile recommending its mediation double over their own.
+  # lane's profile recommending its mediation double over their own. Both also
+  # trust the account lane double as an account issuer
+  # (dev-env/registry/config-account-lane.env), so a buyer logged in through it
+  # authenticates its account at either.
   registry:
     environment:
-      - ACTIVE_PROFILES=registry-a,payments-lane
+      - ACTIVE_PROFILES=registry-a,account-lane,payments-lane
   registry-b:
     environment:
-      - ACTIVE_PROFILES=registry-b,payments-lane
+      - ACTIVE_PROFILES=registry-b,account-lane,payments-lane
   provisioning:
     environment:
       - ACTIVE_PROFILES=docker,vms-bob-site,lane-time,${PROVISIONING_MODE:-mock}

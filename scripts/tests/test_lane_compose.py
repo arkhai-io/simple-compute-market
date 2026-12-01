@@ -298,6 +298,17 @@ def test_each_lane_settles_against_its_payments_double(stack: str) -> None:
         assert _mounts(services[name])["/etc/arkhai/registry"] == str(REGISTRY_PROFILES), name
 
 
+@pytest.mark.parametrize("stack", sorted(STACKS))
+def test_only_the_vm_lane_registries_trust_the_account_double(stack: str) -> None:
+    """Both VM lane registries load the profile pinning the account double as an
+    account issuer; no other stack's registry does."""
+    services = _render(stack)["services"]
+    for name, service in services.items():
+        profiles = (service.get("environment") or {}).get("ACTIVE_PROFILES", "").split(",")
+        expected = stack == "vm" and name in ("registry", "registry-b")
+        assert ("account-lane" in profiles) == expected, (stack, name)
+
+
 def test_the_full_stack_runs_no_payments_double() -> None:
     services = _render("full")["services"]
     assert "payments-double" not in services
@@ -392,3 +403,20 @@ def test_the_runner_reads_its_profiles_and_the_lane_ca_where_they_name_it() -> N
     assert f"{LANE_CA}:{profile['payments']['ca_bundle_path']}:ro" in produced.stdout
     assert "--env-file" not in produced.stdout
     assert "-e ACTIVE_PROFILES=docker " in _dry_run("test-buyer-machine").stdout
+
+
+def test_the_vm_lane_buyer_trusts_the_account_double_under_the_lane_ca_the_runner_mounts() -> None:
+    """The VM lane runner's account section names the double's issuer and client,
+    and trusts it under the lane CA at the path test-buyer-machine mounts it."""
+    account = yaml.safe_load(
+        (REPO_ROOT / "e2e-tests/config/config-vms-lane.yml").read_text(encoding="utf-8")
+    )["account"]
+    fixture = tomllib.loads(
+        (REPO_ROOT / "tools/account-lane-double/fixtures/service.toml").read_text(encoding="utf-8")
+    )
+    assert (account["issuer"], account["client_id"], account["control_token"]) == (
+        fixture["issuer"], fixture["client_id"], fixture["control_token"],
+    )
+    produced = _dry_run("test-buyer-machine", RUNNER_PROFILES="docker,payments-lane,vms-lane")
+    assert produced.returncode == 0, produced.stderr
+    assert f"{LANE_CA}:{account['ca_bundle_path']}:ro" in produced.stdout
