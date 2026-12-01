@@ -1,9 +1,9 @@
 # Tasks
 
-The preserved functional draft is input to implementation, not accepted completed
-work. These tasks replace the unregistered external draft against the reviewed
-D1–D3 design; no completed task is removed. Runtime Helm readiness remains an
-external validation dependency and changes none of the source work below.
+Section 1 implements the preserved functional candidate against the reviewed
+D1–D3 design. Its completed source tasks retain their evidence; independent
+implementation review and normal validation remain acceptance gates. Runtime
+Helm remains a separate validation dependency.
 
 ## 1. Apply and verify the additive V2 registry vocabulary
 
@@ -11,12 +11,12 @@ Deliver schema-driven acceptance and exact discovery of the three omitted models
 implementing D1 and the modified Schema-driven listing validation requirement;
 retain D2 rollback limits and D3's branch-candidate verification boundary.
 
-- [ ] 1.1 Verify the preserved draft changes only `core/registry/src/core_registry/filter-spec.yaml`, `core/registry/tests/integration/test_filter_spec.py`, `core/registry/pyproject.toml` and `core/registry/uv.lock`; compare against the deployed V2 base and confirm runtime dependencies, protocol, migrations and API-credit schema are unchanged (D1, D3).
-- [ ] 1.2 Apply exactly B300, A30 and RTX PRO 6000 Blackwell to the packaged compute enum; parse the YAML and verify the prior 39 names and all other schema fields, identity/version and aliases remain unchanged (D1; Schema-driven listing validation).
-- [ ] 1.3 Retain the authenticated typed-client application-integration regression in `core/registry/tests/integration/test_filter_spec.py`; verify signed publication, unchanged readback and exact-model discovery for all three names plus H200, and unknown-model 422 rejection. Preserve causal failure against the earlier schema and run the affected registry suites through `make test-registry` (D1; Schema-driven listing validation).
-- [ ] 1.4 Retain registry distribution 0.6.2 and its normal self-lock refresh; verify package metadata availability, use the normal scoped `make lock PROJECTS=core/registry` procedure if a refresh is needed, and confirm no dependency version or other lock changes (D1; repository versioning and lock obligations).
-- [ ] 1.5 Verify the built wheel ships the exact source schema and retain the signed API-credit regression cases; run normal `change-workflow run pre-commit backport-nvidia-gpu-vocabulary-v2 --base <V2-base>` with the qualified toolchain and preserve its exact-tree local receipt and closing line. Do not relabel the earlier failed local attempts, focused tooling success or inconclusive Helm evidence as full qualification (D1, D3; repository functional-commit obligation).
-- [ ] 1.6 Confirm the D2 withdrawal-before-old-schema-rollback rule and D3 clean reviewed source, complete-set loading risk, unchanged OCI chart, immutable pins, backup/rollback and separate operator-action boundaries are recorded in the design-promotion record; verify every D1–D3 destination is covered by closeout below. Source acceptance authorizes no artifact loading or deployment.
+- [x] 1.1 Verify the preserved draft changes only `core/registry/src/core_registry/filter-spec.yaml`, `core/registry/tests/integration/test_filter_spec.py`, `core/registry/pyproject.toml` and `core/registry/uv.lock`; compare against the deployed V2 base and confirm runtime dependencies, protocol, migrations and API-credit schema are unchanged (D1, D3).
+- [x] 1.2 Apply exactly B300, A30 and RTX PRO 6000 Blackwell to the packaged compute enum; parse the YAML and verify the prior 39 names and all other schema fields, identity/version and aliases remain unchanged (D1; Schema-driven listing validation).
+- [x] 1.3 Retain the authenticated typed-client application-integration regression in `core/registry/tests/integration/test_filter_spec.py`; verify signed publication, unchanged readback and exact-model discovery for all three names plus H200, and unknown-model 422 rejection. Preserve causal failure against the earlier schema and run the affected registry suites through `make test-registry` (D1; Schema-driven listing validation).
+- [x] 1.4 Retain registry distribution 0.6.2 and its normal self-lock refresh; verify package metadata availability, use the normal scoped `make lock PROJECTS=core/registry` procedure if a refresh is needed, and confirm no dependency version or other lock changes (D1; repository versioning and lock obligations).
+- [x] 1.5 Verify the built wheel ships the exact source schema and retain the signed API-credit regression cases; run normal `change-workflow run pre-commit backport-nvidia-gpu-vocabulary-v2 --base <V2-base>` with the qualified toolchain and preserve its exact-tree local receipt and closing line. Do not relabel the earlier failed local attempts, focused tooling success or inconclusive Helm evidence as full qualification (D1, D3; repository functional-commit obligation).
+- [x] 1.6 Confirm the D2 withdrawal-before-old-schema-rollback rule and D3 clean reviewed source, complete-set loading risk, unchanged OCI chart, immutable pins, backup/rollback and separate operator-action boundaries are recorded in the design-promotion record; verify every D1–D3 destination is covered by closeout below. Source acceptance authorizes no artifact loading or deployment.
 
 Verification: application integration through the real typed registry client and
 in-process application, plus registry unit tests for schema loading/compilation;
@@ -37,6 +37,78 @@ contracts; every other failed job is diagnosed under the CI guide, with no missi
 baseline treated as an inherited pass. The required `pipeline` kind runs all
 three E2E lanes on that same branch commit. Capture automatic Public content
 results separately, including the initial-push baseline, before operator loading.
+
+### Section 1 implementation handoff
+
+The preserved functional candidate is unchanged from tree
+`e17cfe8c8a0f6815ff05ccb1b747717c1e622ab7` over planning commit
+`b42bc1718b3e4f9098fdb2feac7a6e873eae2f26`. Only the four named functional
+paths differ from the deployed V2 base; registry runtime dependencies, request
+protocol, migration chain and API-credit schema remain unchanged. A parsed YAML
+comparison finds exactly three added enum values, no removals from the prior 39,
+and no other parsed change. The distribution and its editable self-lock entry
+both read 0.6.2; no dependency or other lock entry changes. The preserved normal
+scoped lock rehearsal passed. Package metadata checks found 0.6.2 absent;
+availability must be rechecked at any separately authorized publication gate.
+
+The regression is application integration: signed publication through the real
+typed registry client, running application and fixture database, followed by
+unchanged readback, exact-model discovery for H200 and all three added names, and
+unknown-model 422 rejection and absence from open discovery. Historical causal evidence runs this
+same regression against the earlier 39-name schema: H200 succeeds and B300 is
+refused at publication with 422, rather than failing during collection. The
+preserved registry run passed 155 unit and 173 application-integration tests,
+including the five API-credit envelope cases. The built registry wheel's packaged
+schema equals source. These observations establish their stated source scope,
+not a deployed system result.
+
+Exact-tree normal local attempt `20261201T051629.400311Z` passed packaging and the
+complete test aggregate, with tree identity checked before and after. Its actual
+command is `make validate-local TREE=e17cfe8c8a0f6815ff05ccb1b747717c1e622ab7`.
+That receipt alone is not a full pre-commit pass. The later normal full hook
+ran `scripts/change-workflow run pre-commit backport-nvidia-gpu-vocabulary-v2
+--base 8ff704b8e85e11ceb7383adff8277007f3ecffe4` on the independently reviewed
+complete tree `42eead66060a94c53f8f3a6493e9b5a1d3a9d24e`, retaining the same
+four functional files. Normal lock, exact-tree local packaging and complete test
+aggregate, default checks, strict OpenSpec and repository closing checks passed.
+Local attempt `20261201T063347.382750Z` and the controller both ended with exit0;
+the protected index and source hashes were unchanged. Its receipt SHA256 is
+`a8db782caa8f7cfbba263e29c62eb79e25c70d6d2a18d89b739511bb41f2db27`.
+The log contains all three literal passing closing lines at plan HEAD
+`b42bc1718b3e4f9098fdb2feac7a6e873eae2f26`: `after-functional-change`,
+`pre-commit-functional` and `pre-commit`, each `passed, exit 0`. This completes
+1.5. The following completion-note edits are inert and receive affected cheap
+checks; they do not relabel that tested tree or change its functional bytes.
+
+Earlier local and Helm failures remain failures. Third Helm attempt
+`20261201T060905.998828Z` built and loaded the exact functional images and passed
+rendering, then failed deployment before served scenarios. Its owned log export,
+normal teardown and cluster deletion succeeded without warnings. The demonstrated
+build-context permission mismatch was corrected only in public build-input modes;
+the separately owned two-image entrypoint probe passed with unchanged source bytes
+and completed cleanup. That result is not a Helm pass. The remaining normal gate
+is `make validate-helm CHANGE=backport-nvidia-gpu-vocabulary-v2
+TREE=<final-commit-tree> HELM_CONTEXT=<new-owned-kind-context>` on the committed
+branch, with its runner and normal receipts bound to that final tree and the
+proven context modes. Preserve R3 and all prior attempts independently; its
+staged-tree runner is not reused as proof for the final committed branch.
+
+D2's withdrawal-before-old-schema-rollback rule and D3's clean reviewed source,
+complete-set load surface, immutable pins, retained OCI chart and backup/rollback
+limits remain in the design and its promotion record. Closeout tasks 2.9–2.12
+cover the three permanent destinations and archival. No operator action is
+performed or authorized by checking these source tasks.
+
+End-to-end and Owed by validation lines above remain accurate: the named pipeline
+markers exercise surrounding wiring; no GPU-specific system test is claimed;
+Helm serves only its three named scenarios. Exact hosted Tests, all three pipeline
+lanes and automatic Public content results are still owed after the reviewed
+commit is made available through the guarded branch push. Fresh-context
+compliance review accepted the four-file scope and corrected the earlier note's
+unknown-model claim to 422 rejection and absence from open discovery. Section 1
+source work is complete; normal post-implementation review, validation and owner
+round reading remain required. No guarded push, artifact loading or rollout is
+performed by completing these notes.
 
 ## 2. Closeout
 

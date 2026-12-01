@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import httpx
 import pytest
-from registry_client import ListingRequest
+from registry_client import ListingRequest, RegistryClientError
 
 
 @pytest.mark.asyncio
@@ -106,3 +106,24 @@ async def test_filter_spec_etag_stable_across_requests(registry_client) -> None:
         r2 = await raw.get("/filter-spec")
     assert r1.headers["etag"] == r2.headers["etag"]
     assert r1.json()["etag"] == r2.json()["etag"]
+
+
+@pytest.mark.asyncio
+async def test_packaged_gpu_vocabulary_retains_existing_models_and_exact_discovery(
+    registry_client,
+) -> None:
+    for index, model in enumerate(("H200", "B300", "A30", "RTX PRO 6000 Blackwell")):
+        listing_id = f"canonical-gpu-{index}"
+        await registry_client.publish_listing(
+            _listing(listing_id, gpu_model=model, gpu_count=1)
+        )
+        retained = await registry_client.get_listing(listing_id)
+        assert retained.listing_resource["gpu_model"] == model
+        assert await _ids(registry_client, gpu_model=model) == {listing_id}
+
+    with pytest.raises(RegistryClientError) as refused:
+        await registry_client.publish_listing(
+            _listing("unknown-gpu", gpu_model="unknown-model", gpu_count=1)
+        )
+    assert refused.value.status_code == 422
+    assert "unknown-gpu" not in await _ids(registry_client)
