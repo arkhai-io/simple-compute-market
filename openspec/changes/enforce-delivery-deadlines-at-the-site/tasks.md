@@ -1021,6 +1021,49 @@ Handoff (section 8):
 - Once closeout bumps `arkhai-compute-provisioning-contracts`, raise `e2e-tests`'s floor
   on it: the harness reads `LeaseView.activation_deadline_utc`.
 
+## 8a. The version bumps, pins and floors the change owes
+
+Added on closeout's return (9.7's note): delivers the package versions the change's edits
+owe against `marketplace-v0.4.0`'s release record, which no check caught, and the
+dependency bounds that follow from them (repository obligation:
+`docs/guidance/repository/package-versions.md`, "Before 1.0.0" and "Compatibility is
+owed to what a release has shipped"; `docs/guidance/engineering/versioning.md`, "One bump
+per unit of work" and "Before 1.0.0"). Touches `pyproject.toml` files and their locks
+only; no code changes.
+
+- [ ] 8a.1 Bump `arkhai-compute` (`domains/compute/pyproject.toml`) from 0.3.0 to 0.4.0,
+  the minor step its incompatible `end_classification.py` edits owe (`classify_site_end`
+  and `site_classification` gained required arguments; `ClassifiedEnd` added). Raise the
+  floor of the two consumers that rely on the new classification,
+  `domains/vms/storefront/pyproject.toml` and `domains/bare_metal/storefront/pyproject.toml`,
+  from `arkhai-compute>=0.3.0` to `>=0.4.0`. Verify `make check-version-bumps` passes (one
+  step from the merge base).
+- [ ] 8a.2 Bump `arkhai-kit-settlement-runtime` (`kit/settlement-runtime/pyproject.toml`)
+  from 0.8.2 to 0.9.0, the minor step its incompatible edit owes (`derive_rate_preset`'s
+  deadline argument replaced by `pool_deadline: PoolDeliveryDeadline`;
+  `PoolDeliveryDeadline` and `published_delivery_deadline` added). Move the exact pins
+  `arkhai-kit-settlement-runtime==0.8.2` to `==0.9.0` in `kit/arkhai-payments`,
+  `core/buyer`, `kit/config`, `kit/contact-exchange`, `domains/vms/buyer` and
+  `domains/bare_metal/buyer`, and raise the two storefronts' floors
+  (`domains/vms/storefront`, `domains/bare_metal/storefront`) from `>=0.8.0` to `>=0.9.0`,
+  since they publish through the cap that version introduces. Verify `make
+  check-version-bumps` passes.
+- [ ] 8a.3 Raise `arkhai-compute-delivery`'s floor on `arkhai-kit-deal-servicing`
+  (`domains/compute/delivery/pyproject.toml`) from `>=0.4.0` to `>=0.5.0`, the version whose
+  end selection excludes echoes, which the delivery path relies on.
+- [ ] 8a.4 Relock every project whose declarations changed or that resolves a bumped
+  package (`make lock`, narrowed with `PROJECTS` where that suffices), so each lock holds
+  the bumped wheels.
+- [ ] 8a.5 Verification point: `make check-version-bumps`, `make check-packaging` (locks,
+  environments, layers, scope, dependencies, kinds, release declaration) and `make
+  check-release-versions` pass; the suites of every package whose declarations changed pass
+  (`make -C domains/compute test`, `make -C kit/settlement-runtime test`, both storefronts',
+  both buyers', `make -C domains/compute/delivery test`, and `kit/arkhai-payments`',
+  `core/buyer`'s, `kit/config`'s and `kit/contact-exchange`'s); and `change-workflow run
+  pre-commit enforce-delivery-deadlines-at-the-site` passes. End-to-end: none adds coverage;
+  every VM, bare-metal and API-credits lane scenario installs the relocked wheels, so the
+  full lanes the next validation gathers are its evidence.
+
 ## 9. Closeout
 
 Order note (closeout, 2026-12-01): 9.7's checks ran before 9.3–9.6 so that a return to
