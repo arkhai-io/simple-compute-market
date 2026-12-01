@@ -5,9 +5,10 @@
 Exact deployed image source is 8ff704b8e85e11ceb7383adff8277007f3ecffe4;
 marketplace-v0.4.0 is the distinct release record a207d3dc6. The registry wheel is
 0.6.1. Schema identity is compute.market@3 with existing filter version 9.
-The source file is core/registry/src/core_registry/filter-spec.yaml; image
-packaging copies the installed package resource, so changing a legacy copy is
-insufficient. The additive vocabulary design is the same narrow fix reviewed in
+The source file is core/registry/src/core_registry/filter-spec.yaml. The Dockerfile
+copies this tracked YAML into the builder, then into the runtime at
+/app/filter-spec.yaml. The wheel separately carries the default package resource.
+Both packaging paths use this source; changing a legacy copy is insufficient. The additive vocabulary design is the same narrow fix reviewed in
 expand-nvidia-gpu-vocabulary; source and validation receipts remain separately bound.
 
 ## Decisions
