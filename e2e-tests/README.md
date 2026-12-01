@@ -568,27 +568,33 @@ steps the storefront's servicing while a ruling waits at its gate, and each
 module removes any rules it installed through `lane_double_rules`. Off a Compose
 lane's injected lane time and doubles the modules are blocked.
 
-`e2e_bare_metal_rate_dispute` runs five of those rows in the bare-metal lane, five
+`e2e_bare_metal_rate_dispute` runs six of those rows in the bare-metal lane, six
 modules under `tests/e2e/roles/scenarios/bare_metal/rate_dispute/`, each named as
 its VM twin and declaring its stages but for bare metal's listing stages:
 `test_seller_filing.py`, `test_buyer_contested_case.py`,
-`test_buyer_end_unreachable.py`, `test_seller_never_files.py` and
-`test_contested_evidence.py`. Each buys the lane's recurring on-demand option on
-a whole host its driver seeds through the default buyer's `market bare-metal buy`
-(`--watchdog`, in the harness's process, for the contested case carrying both
-parties' evidence), and completes the teardown by reclaiming the host's access.
-The seller's filing ends delivery through the bare-metal storefront's
-administrator end; the buyer's end with the payment authority unreachable and
-the seller that never files end it through the bare-metal buyer's `market
-bare-metal end`; the buyer's contested cases file through the mediation kit's
-dispute adapter in the harness, the one carrying both parties' evidence after its
-watchdog's stop. The bare-metal storefront carries out at once the payer's end it
-records on a stop's hint, where the VM storefront leaves it to the next servicing
-step; the stages read the teardown after a servicing step, the same way in both
-lanes (`begin_teardown`).
+`test_buyer_end_unreachable.py`, `test_seller_never_files.py`,
+`test_contested_evidence.py` and `test_site_end_unheard.py`. Each buys the lane's
+recurring on-demand option on a whole host its driver seeds through the default
+buyer's `market bare-metal buy` (`--watchdog`, in the harness's process, for the
+contested case carrying both parties' evidence), and completes the teardown by
+reclaiming the host's access. The seller's filing ends delivery through the
+bare-metal storefront's administrator end; the buyer's end with the payment
+authority unreachable and the seller that never files end it through the
+bare-metal buyer's `market bare-metal end`; the buyer's contested cases file
+through the mediation kit's dispute adapter in the harness, the one carrying both
+parties' evidence after its watchdog's stop. In the site's end before the buyer's
+case, the site's operator terminates the lease unheard through the provisioning
+service's administrator API, the buyer's `market bare-metal end` then ends the
+deal, and the bare-metal storefront files the payee's revision once a servicing
+step reads the site's end. The bare-metal storefront carries out at once the
+payer's end it records on a stop's hint, where the VM storefront leaves it to the
+next servicing step; the stages read the teardown after a servicing step, the
+same way in both lanes (`begin_teardown`).
 The buyer's end with the payment authority unreachable brings its VM twin's
-reversal of the period charged past the surrender, the double's and unqualified
-against the dispute authority, as there.
+reversal of the period charged past the surrender, and the site's end before the
+buyer's case its twin's revision reversal of the period the payer's stop charged
+beyond the site's end, each the double's and unqualified against the dispute
+authority, as there.
 
 ### Live verification
 

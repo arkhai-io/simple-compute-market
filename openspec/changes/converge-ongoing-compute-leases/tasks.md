@@ -2170,17 +2170,76 @@ arrives after the buyer's case". Touches
 `e2e-tests/tests/e2e/roles/scenarios/bare_metal/rate_dispute/`. Follows section 5e, whose
 vendored trace and stages it uses.
 
-- [ ] 6b.1 Add under `e2e_bare_metal_rate_dispute` the site's end of a lease the bare-metal
+- [x] 6b.1 Add under `e2e_bare_metal_rate_dispute` the site's end of a lease the bare-metal
   storefront has not heard of: event delivery and the storefront's loops held, the site
   terminating the lease, the bare-metal buyer's end filing its case with the
   storefront's concurrence, one event-delivery step delivering the report, then
   `deal-servicing` filing the payee's revision as a new case, its ruling programmed from
   the vendored revision trace, and the release proven apart (D6, D8, D9). Verify it
   locally against the bare-metal lane.
-- [ ] 6b.2 Verify the section: `e2e_bare_metal_rate_dispute` passing locally on a fresh
+  Done: `bare_metal/rate_dispute/test_site_end_unheard.py`, the twin of the VM row of
+  that name (row 2), on the same shared stages unchanged — `RateDispute07`,
+  `Revision07`, `Revision08b`, `Revision09b`, `Revision11` to `Revision15`, the
+  teardown, `RateDispute12`, `Revision16` — with bare metal's listing stages and the
+  rate-dispute conftest's whole host and pool override, so no host, pool or GPU model
+  is named; its buyer's end is `market bare-metal end --end-now-regardless`. Its
+  stage order joins the both-domain rate-dispute entries of
+  `tests/unit/test_recurring_purchase_stages.py` (`CONTESTED_CASE_ORDER`, as its twin),
+  and the twin check holds it to the VM row's stages. The marker's description in
+  `e2e-tests/pyproject.toml` (six rows, the new row's path and its double-derived
+  reversal named unqualified), the lane's Makefile comment and the e2e README's
+  bare-metal rate-dispute paragraph name it; the unowned-work row in
+  `openspec/changes/README.md` on a stop over the payer's own stop now names this twin
+  too. System level, the bare-metal lane locally on a fresh stack
+  (`E2E_BARE_METAL_MODULE=e2e_bare_metal_rate_dispute`,
+  `E2E_BARE_METAL_PROJECT=coc-converge-bm`, taken down after): passed (213), on the
+  first run, every stage of the six modules, the new one 38, none skipped. The lane
+  logged what the VM twin logged: 500000 reversed in all, the part keeping nothing,
+  the revision's penalty taking the first period; the site's end recorded
+  `termination` at the site's instant, then `ruling`. The bare-metal storefront's
+  carrying out the payer's end on a stop's hint at once changed nothing the stages
+  read: `Revision07` found delivery still active with no end after the termination,
+  `Revision09b` the surrender recorded with no filing after the buyer's end, and
+  `Revision12` the site's end recorded as `termination` after the event-delivery and
+  servicing steps, as in VM.
+- [x] 6b.2 Verify the section: `e2e_bare_metal_rate_dispute` passing locally on a fresh
   stack, the e2e unit suite, and `change-workflow run pre-commit
   converge-ongoing-compute-leases`. End-to-end: `e2e_bare_metal_rate_dispute`, which
   validation's pipeline run must show passing.
+  System level: 6b.1's run, `e2e_bare_metal_rate_dispute` passed in full on a fresh
+  bare-metal stack (213). e2e unit suite (`make -C e2e-tests test-unit`): passed
+  (1596, 1 skipped), among them the new module's stage order, state handoff and twin
+  check, `test_scenario_holds.py` and `test_scenario_cleanup_order.py` on it, and
+  `test_scenario_lane_holds.py` requiring the lane's holds of the marker's modules.
+  `change-workflow run pre-commit`, on the final code: after-functional-change passed;
+  pre-commit-functional passed (check-packaging, and `test`, every suite, in 503s);
+  pre-commit's only failure is the expected citation of section 7's attachment,
+  `docs/attachments/converge-ongoing-compute-leases/live-verification.md`, which that
+  section creates. A first run was refused its evidence because the notes changed
+  while it ran, its suites passing; the second ran on a still worktree, and only these
+  notes changed after it. End-to-end scenarios confirmed as planned:
+  `e2e_bare_metal_rate_dispute` runs this section's row. No `change-workflow run
+  test-before`: the new module runs only against a lane, and the unit check's change
+  only lists it. No owed lines: nothing here needs a push to show.
+
+  Fresh-context check of the section's diff, and what came of it:
+  - 6b.2 was checked with no pre-commit result recorded, the run still going: recorded
+    above.
+  - 6b.1 credited the whole 500000 to the revision, where its stop reversed the second
+    period and its penalty took the first, and credited `Revision12` with showing the
+    site's end unheard before the steps, which `Revision07` and `Revision09b` show:
+    both reworded.
+  - No breach of layering, comments, test level, documentation placement or
+    packaging found.
+
+  Handoff:
+  - The shared revision stages ran unchanged in bare metal; a bare-metal twin of
+    `test_earlier_evidence.py` (row 3, spot) would need a `rate_row` in the
+    rate-dispute conftest, as `bare_metal/rate_servicing/conftest.py` has, and none is
+    planned.
+  - Pre-commit refuses its local evidence if the worktree changes while it runs, the
+    task notes included: write them after it ends.
+  - `TESTING.md`'s rate-dispute rows by lane remain 8.9's.
 
 ## 7. The revision's live verification evidence
 

@@ -349,6 +349,7 @@ ORDERS = {
             ("test_buyer_end_unreachable.py", CONTESTED_CASE_ORDER),
             ("test_seller_never_files.py", NEVER_FILES_ORDER),
             ("test_contested_evidence.py", CONTESTED_EVIDENCE_ORDER),
+            ("test_site_end_unheard.py", CONTESTED_CASE_ORDER),
         )
     },
     SCENARIOS / "vms" / "rate_dispute" / "test_lost_filing_answer.py": CONTESTED_CASE_ORDER,
@@ -358,7 +359,6 @@ ORDERS = {
     SCENARIOS / "vms" / "rate_dispute" / "test_setup_alone_held.py": CONTESTED_CASE_ORDER,
     SCENARIOS / "vms" / "rate_dispute" / "test_paid_out_case.py": PAID_OUT_ORDER,
     SCENARIOS / "vms" / "rate_dispute" / "test_earlier_evidence.py": SELLER_FILING_ORDER,
-    SCENARIOS / "vms" / "rate_dispute" / "test_site_end_unheard.py": CONTESTED_CASE_ORDER,
     **{
         SCENARIOS / "vms" / "live" / module: LIVE_ORDER
         for module in ("test_buyer_stop.py", "test_funds_exhausted.py", "test_preemption.py",
