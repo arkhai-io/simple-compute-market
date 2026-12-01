@@ -13,7 +13,12 @@ A compute option whose mechanism has a lifecycle adapter MUST publish
 composition's pool port gives for the candidate's site and pool; where the clause configures
 none, the pool port's value. Both compute compositions MUST supply the port with the
 delivery deadline the site projects for the pool, and MUST apply this rule through one shared
-function on the once and the recurring path. Where a clause's value is lowered to the pool's,
+function on the once and the recurring path. The projected deadline's reader MUST distinguish
+a positive whole number of seconds, absence, and a present value it cannot read — zero, a
+negative, a string, a boolean or any other kind — which is not an omission: it MUST make the
+pool unresolvable as an unreadable pool declaration does, so the storefront holds what it
+derived for that pool, neither withdrawing nor refreshing it, and reports the problem through
+publication's diagnostics, while the site's other pools publish. Where a clause's value is lowered to the pool's,
 publication MUST report it through its diagnostics, naming the site, the pool, the mechanism,
 the configured value and the value published. A compute option with neither MUST publish
 without the term and with the diagnostic "a default buyer refuses this option: no delivery
@@ -41,6 +46,12 @@ diagnostic, while the candidate's other options publish.
 
 - **WHEN** the pool port returns 1800 and the clause configures no deadline
 - **THEN** the published option carries 1800
+
+#### Scenario: The projected deadline cannot be read
+
+- **WHEN** a site's projection carries `delivery_deadline_seconds` `"1800"`, a string, for one pool, and valid metadata for another
+- **THEN** the first pool is unresolvable: its listing is held as last derived, and the cycle's diagnostics name the pool and its unreadable deadline, never publishing the clause's deadline uncapped
+- **AND** the other pool's listing publishes
 
 #### Scenario: The dispute window ends before the deadline can be filed on
 

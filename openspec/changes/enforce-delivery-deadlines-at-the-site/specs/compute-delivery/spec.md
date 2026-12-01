@@ -25,7 +25,14 @@ Every commit and recovery MUST use the Agreement's `start_utc` and `start_utc + 
 - **WHEN** delivery commits a deal whose option carries no lifecycle terms
 - **THEN** the commit carries no accepted deadline
 
-#### Scenario: The site's deadline follows the deal's
+#### Scenario: The site's deadline follows the deal's when the start has passed
 
-- **WHEN** delivery commits a deal after its approval, with an accepted deadline of 1800 seconds
-- **THEN** the activation deadline the site records is no earlier than the deadline the delivery record holds for that deal
+- **GIVEN** a deal with an accepted deadline of 1800 seconds whose Agreement start has passed when delivery commits it, after its approval
+- **WHEN** the site's clock is offset from the clock the delivery record's deadline is read on, ahead or behind
+- **THEN** in real time the activation deadline the site records falls after the deadline the delivery record holds for that deal
+
+#### Scenario: A future start bounds the site's deadline by the clocks' offset
+
+- **GIVEN** a deal with an accepted deadline of 1800 seconds whose Agreement start follows the commit
+- **WHEN** the site's clock is ahead of the storefront's by an offset within the stated clock bound
+- **THEN** in real time the activation deadline the site records falls no more than that offset before the deadline the delivery record holds for that deal

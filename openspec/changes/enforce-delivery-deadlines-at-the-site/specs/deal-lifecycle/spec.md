@@ -49,3 +49,8 @@ The compute-family classification of a site's `lease_ended` report MUST treat a 
 
 - **WHEN** a site report with the activation-deadline phase and cause `release_failed` follows an activation-lapse report for the same lease
 - **THEN** it is retained as evidence and no second end is classified
+
+#### Scenario: A release fails at the site's claim
+
+- **WHEN** a once-only deal with nothing available and no earlier lawful end receives, from one site transaction, an activation-lapse report and then a report with the activation-deadline phase and cause `release_failed`
+- **THEN** end service classifies the first as a seller failure, an activation lapse, and retains the second as evidence of the same end

@@ -134,8 +134,10 @@ None.
   deadline rule).
 - `converge-ongoing-compute-leases` gave this change its late-anchor row (that change's
   design, D5). With the site anchoring at its own commit, what remains of it is one
-  property this change proves in the delivery path: for one deal, the site's recorded
-  deadline never precedes the delivery record's.
+  property this change proves in the delivery path under clock doubles: for one deal whose
+  start has passed at commit, the site's deadline falls after the delivery record's in
+  real time whatever the clocks' offset; for one whose start follows the commit, it falls
+  before by no more than the stated clock bound, which the storefront covers (design, D1).
 - `end-delivery-when-funding-runs-out` holds what D4 names. It does not depend on this
   change.
 - `complete-real-provisioning-qualification` holds a real-host teardown after an

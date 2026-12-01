@@ -2,7 +2,7 @@
 
 ### Requirement: Commit records an activation deadline on the site's own clock
 
-The first commit of a reservation MUST record an activation deadline where the commit names a lease end and either carries the deal's accepted `delivery_deadline_seconds` or the reservation's pool resolves a delivery deadline: the later of the site's own instant of that commit and the lease start, plus the accepted value where the commit carries one, on every pool, else plus the value the pool resolves. The commit MUST NOT carry, and the site MUST NOT read, a commitment instant from the committer. A commit that carries none, to a pool that resolves none, MUST record none, and a commit naming no lease end MUST record none whatever it carries or its pool resolves. The pool read MUST be that of the bucket the reservation is bound to at the commit. A recorded deadline MUST NOT be rewritten by a repeated commit, by activation, by truncation, by a rebinding of the reservation, or by a later change to the pool. A reservation committed before the site recorded deadlines MUST carry none. The site's reservation view, and the reservation a commit answers with through every client layer, MUST show the deadline as `activation_deadline_utc`, null where none is recorded.
+The first commit of a reservation MUST record an activation deadline where the commit names a lease end and either carries the deal's accepted `delivery_deadline_seconds` or the reservation's pool resolves a delivery deadline: the later of the site's own instant of that commit and the lease start, plus the accepted value where the commit carries one, on every pool, else plus the value the pool resolves. The commit MUST NOT carry, and the site MUST NOT read, a commitment instant from the committer. A commit that carries none, to a pool that resolves none, MUST record none, and a commit naming no lease end MUST record none whatever it carries or its pool resolves. The pool read MUST be that of the bucket the reservation is bound to at the commit. Where the lease start is later than the commit, the site's deadline and the storefront's run from the same agreed instant read on two clocks, so the site's clock and the storefront's MUST be kept synchronised within the clock bound the operator handbook states; the site MUST apply no leeway of its own, and a delivery recorded within that bound of the storefront's deadline on such a lease is the seller's risk (`docs/guidance/engineering/adversarial-design.md`, "Where two clocks must agree, the party that depends on it covers the difference"). A recorded deadline MUST NOT be rewritten by a repeated commit, by activation, by truncation, by a rebinding of the reservation, or by a later change to the pool. A reservation committed before the site recorded deadlines MUST carry none. The site's reservation view, and the reservation a commit answers with through every client layer, MUST show the deadline as `activation_deadline_utc`, null where none is recorded.
 
 #### Scenario: A commit carries the deal's accepted deadline
 
@@ -13,7 +13,6 @@ The first commit of a reservation MUST record an activation deadline where the c
 
 - **WHEN** a lease starting at 12:00 is first committed at 10:00 on the site's clock with an accepted deadline of 1800 seconds
 - **THEN** its activation deadline is 12:30, and its agreed window is unchanged
-
 #### Scenario: A late settlement commits a lease whose start has passed
 
 - **WHEN** a lease that started at 09:00 is first committed at 10:00 on the site's clock with an accepted deadline of 1800 seconds
@@ -100,7 +99,10 @@ recorded:
   makes, MUST be conditioned on the state alone.
 - Recording a release failure MUST be allowed from `reserved`, `leased`, and `releasing`. A
   `releasing` reservation MUST still be releasing under the handle the failure was
-  observed for.
+  observed for. A failure that takes a reservation out of `leased` with an end context
+  MUST first record, in the same transaction, the lease-end report that context names,
+  under the transition key a release and entering `releasing` use, and then its own
+  failure report, so a failure never stands as the only report of the end it follows.
 - Handing a reservation to an operator (`unmanaged`) MUST be allowed only from `leased`.
 - Only a forced release MAY free an `unmanaged` reservation.
 
@@ -144,6 +146,13 @@ release, expiry, and forced release.
   activation deadline, and the lease is activated before the direct release is recorded
 - **THEN** the release is refused with nothing written and no report, and the lease stays
   `leased`
+
+#### Scenario: A release fails directly at the activation deadline
+
+- **WHEN** a cycle claims an unactivated lease at its activation deadline and records a
+  release failure for it straight from `leased`
+- **THEN** the site records the activation-lapse report and then the failure's report
+  under cause `release_failed`, in one transaction, and the lease is `release_failed`
 
 #### Scenario: A truncation falls between the due read and the claim
 

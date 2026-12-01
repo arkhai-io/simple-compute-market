@@ -26,13 +26,18 @@ The lease watchdog MUST act on the site's due read. Every transition the lease l
 
 ### Requirement: An activation lapse is reported as an intended lease end
 
-The lease lifecycle MUST build the end context of a lease it claimed from what the due read observed: where the activation deadline made the lease due, the `lease_ended` report MUST state the activation-lapse cause, that deadline as its claimed deadline, and the phase naming the activation deadline; where the lease end made it due, it MUST state `expiry`, the end and phase `lease`. Where the deadline and the end are the same instant, the end MUST be reported. The report MUST state an intended end, as every `lease_ended` report does, and MUST NOT authorize a payment effect or be a prerequisite of the seller's `delivery_end` filing. A release failure recorded after a lapse claim MUST keep the lapse's phase under cause `release_failed`.
+The lease lifecycle MUST build the end context of a lease it claimed from what the due read observed: where the activation deadline made the lease due, the `lease_ended` report MUST state the activation-lapse cause, that deadline as its claimed deadline, and the phase naming the activation deadline; where the lease end made it due, it MUST state `expiry`, the end and phase `lease`. Where the deadline and the end are the same instant, the end MUST be reported. The report MUST state an intended end, as every `lease_ended` report does, and MUST NOT authorize a payment effect or be a prerequisite of the seller's `delivery_end` filing. A release failure recorded after a lapse claim MUST keep the lapse's phase under cause `release_failed`, and a failure recorded straight from `leased` MUST follow the lapse's own report, recorded in the same transaction, never stand in its place.
 
 #### Scenario: The watchdog claims an activation lapse
 
 - **WHEN** the watchdog's claim of an unactivated lease at its activation deadline succeeds
 - **THEN** the site records one `lease_ended` report carrying the lapse's cause, the deadline and its phase
 - **AND** capacity return is still reported separately, once release is proven
+
+#### Scenario: The release fails at the claim
+
+- **WHEN** the watchdog claims an unactivated lease at its activation deadline and the release decision is `UNRELEASABLE`
+- **THEN** the site records the lapse's report, then a report with the lapse's phase under cause `release_failed`, and the lease is `release_failed`
 
 #### Scenario: Deadline and end coincide
 
