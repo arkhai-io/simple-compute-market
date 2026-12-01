@@ -16,9 +16,29 @@ The lower authorities must not import fulfillment, including through type-only i
 
 Within fulfillment, carrier modules remain independent from operational schedulers. This keeps identifiers, requests, resources, envelopes, and provider protocols usable by adapters without importing service composition.
 
+One distribution, `arkhai-kit-fulfillment`, holds both scheduling and the provider-neutral fulfillment contracts. Keeping them together avoids a reverse dependency from resource-pool administration into provisioning execution, while the module-level separation keeps pure carriers apart from operational scheduling.
+
+A fulfillment runs in one order:
+
+```text
+Capacity Reservation
+        ↓
+PhysicalSettlementRequest
+        ↓
+PhysicalSettlementScheduler.schedule_resource(...)
+        ↓
+Capacity Settlement Assignment / SettlementResource
+        ↓
+FulfillmentProvider.create(...)
+        ↓
+Provider result + zero or more Provisioned Resources
+        ↓
+status / teardown / durable results
+```
+
 ## Scheduling boundary
 
-Scheduling starts from an admitted Capacity Reservation. It enumerates enabled pooled candidates, applies the same multidimensional fit semantics used by admission, and selects one Settlement Resource.
+Scheduling starts from an admitted Capacity Reservation. It enumerates enabled pooled candidates, applies the same multidimensional fit semantics used by admission, and selects one Settlement Resource. The fit checks every requested dimension, and a candidate missing one has zero availability for it.
 
 An explicit-resource request is an additional constraint, not an authorization bypass. The named resource must still exist, belong to an eligible enabled pool, and satisfy every requested dimension. Deterministic candidate ordering and policy state make the current two-level round-robin policy reproducible.
 
@@ -42,7 +62,7 @@ Provider-specific payloads cross persistence or package boundaries in versioned 
 
 One `SettlementRecord` aggregate exists per `capacity_reservation_id`, covering the entire physical settlement lifecycle: scheduling, fulfillment acceptance, provider dispatch, provider-status convergence, and teardown all read and write the same durable row, not separate process-local structures. `schedule_resource` and `begin_fulfillment` retries are idempotent against this row rather than in-memory state, and survive a process restart. The two-level round-robin scheduling cursor is likewise a durable row (`SchedulingCursor`), not process-local policy state.
 
-Recovery from a stuck or interrupted provider operation is provisioning-owned: a periodic convergence worker claims eligible rows under SQLite's single-writer contract (a short, self-contained write-reservation transaction, not portable row locking or a distributed multi-replica protocol), performs provider I/O outside any open transaction, and applies the outcome only while it still holds the claim. See [the fulfillment spec](spec.md#fulfillment-convergence-worker) and [durable settlement persistence](spec.md#durable-settlement-persistence) for the normative contract this section summarizes.
+Recovery from a stuck or interrupted provider operation is provisioning-owned: a periodic convergence worker claims eligible rows under SQLite's single-writer contract (a short, self-contained write-reservation transaction, not portable row locking or a distributed multi-replica protocol), performs provider I/O outside any open transaction, and applies the outcome only while it still holds the claim. The worker is the provisioning service's `FulfillmentConvergenceWatchdog`, which runs four handler passes each cycle — create-submission recovery, create-status convergence, teardown-submission recovery and teardown-status convergence — and a `teardown_failed` requeue step, on one timer rather than one watchdog per pass. See [the fulfillment spec](spec.md#fulfillment-convergence-worker) and [durable settlement persistence](spec.md#durable-settlement-persistence) for the normative contract this section summarizes.
 
 A claim spaces a row's next attempt by its run of consecutive unproductive claims: failed attempts back off exponentially, with jitter, while an applied outcome or a provider answering "still pending" starts the run again, and a pending poll keeps its claim only for the initial interval. Without that reset a healthy operation after a long one would be polled only after a backoff it never earned, longer than the lease lifecycle waits for a release.
 
@@ -77,6 +97,6 @@ The order in which a compute storefront calls the fulfillment contracts — comm
 
 A bare-metal storefront composes the public scheduler and fulfillment client rather than importing provisioning repositories or workers. The storefront reloads its accepted listing/site/domain binding, targets capacity reservation at that exact site, schedules the accepted Physical Resource, and calls begin with the returned settlement resource. It persists opaque lifecycle correlations so duplicate calls and process restart resume the same provisioning aggregate.
 
-Status and result delivery are pull-based. The storefront polls the recorded site and fulfillment identity, requires the durable outer state to be `active`, validates the nested bare-metal domain envelope, and records one buyer-safe receipt and access result. The receipt carries an opaque fulfillment reference, machine and physical-host accounting identities, and lease bounds; the access result carries the completed action and public SSH user. Storefront normalization removes adapter `details` wholesale and never copies provider metadata, authority URLs, private credentials, or raw execution output. Provider credential refresh remains behind the provisioning authority rather than turning storefront persistence into a credential store.
+Status and result delivery are pull-based. Provisioning pushes no fulfillment result: the lease-end report and the capacity-released callback are independent facts that carry none and replace neither read, and the durable aggregate does not depend on how a caller learns that its state changed. The storefront polls the recorded site and fulfillment identity, requires the durable outer state to be `active`, validates the nested bare-metal domain envelope, and records one buyer-safe receipt and access result. The receipt carries an opaque fulfillment reference, machine and physical-host accounting identities, and lease bounds; the access result carries the completed action and public SSH user. Storefront normalization removes adapter `details` wholesale and never copies provider metadata, authority URLs, private credentials, or raw execution output. Provider credential refresh remains behind the provisioning authority rather than turning storefront persistence into a credential store.
 
-Teardown remains split by authority. The storefront requests teardown for the recorded fulfillment and polls provisioning convergence; only authoritative teardown success permits release of the recorded Capacity Reservation. The durable reservation-to-site map keeps release routed to the same authority across restart, and idempotent terminal state prevents a duplicate capacity return.
+Teardown remains split by authority. A storefront ends a delivered deal by terminating its lease at the recorded site, the release path lease expiry takes; it neither begins the fulfillment's teardown nor frees a delivered reservation's capacity itself, and a repeated termination finds the same `releasing` or `released` lease. Provisioning converges the teardown, only its proven success returns the capacity, and the storefront marks its own lifecycle released only on the site's capacity-released callback ([physical provisioning](../physical-provisioning/spec.md), "Storefront teardown goes through lease termination"). The durable reservation-to-site map keeps the termination routed to the same authority across restart.

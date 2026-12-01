@@ -27,7 +27,7 @@ would be written three times.
 
 The product class itself is defined by billing where it is defined at all. The permanent
 documents and the buyer's display call an option billed once reserved
-(`docs/development/ARCHITECTURE.md`, "Discovery and negotiation";
+(`openspec/specs/storefront-publication/architecture.md`, "Compute terms of sale";
 `kit/settlement-runtime/src/market_settlement_runtime/buyer_terms.py`). What distinguishes
 the products is who may end the lease early, which the option's early-termination
 entitlements state for every mechanism.
@@ -99,16 +99,15 @@ compute lanes' purchase drivers. No wire format, registry schema or stored recor
 
 ## Permanent documentation impact
 
-- [x] `docs/development/ARCHITECTURE.md`
+- [ ] `docs/development/ARCHITECTURE.md`
 - [x] Existing subsystem specification
 - [ ] New subsystem specification
 - [ ] No permanent documentation change
 
 ### Knowledge to promote
 
-- D1: the class definition in `docs/development/ARCHITECTURE.md`, "Discovery and
-  negotiation"; `openspec/specs/storefront-publication/architecture.md`, "Compute terms of
-  sale"; `openspec/specs/buyer-orchestration/spec.md` and its companion.
+- D1: the class definition in `openspec/specs/storefront-publication/architecture.md`,
+  "Compute terms of sale"; `openspec/specs/buyer-orchestration/spec.md` and its companion.
 - D2: `openspec/specs/cli-query-language/spec.md`; the recipes in
   `docs/buyer-quickstart.md`.
 - D3: no permanent destination — the gap is a row of Goal 8's unowned work in

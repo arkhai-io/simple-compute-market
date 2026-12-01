@@ -22,6 +22,10 @@ The mark is a flag on the operation, added to `settlement_operations` by the run
 
 Awaiting delivery is not the deferred fulfillment *outcome*. A deferred outcome means the workload exists and the domain's own convergence finishes what remains, so servicing is not woken for it; awaiting delivery means fulfillment has not started, and servicing rechecks it every cycle. The two keep separate names so each word means one thing.
 
+Bare metal's settle path starts fulfillment: the buyer makes one settle call, as in every domain, and no separate begin route exists. An Alkahest deal starts through the storefront's one mechanism-neutral servicing worker. Settle verify adopts the escrow's obligation and steps it once through the worker's own path; the worker's ready hook resolves its continuation from the seller entry the obligation's accepted Agreement selected, comparing no mechanism ID, and starts or resumes the fulfillment. Each entry declares its own servicing or declines it, so the worker's hooks hold no mechanism switch, and only the worker retries a ready obligation whose fulfillment has not started. An Arkhai payments deal creates no obligation: its fulfillment starts from the settle path, or from the storefront's `payment-reconciliation` loop, once the signed receipt verifies.
+
+An Alkahest fulfillment publishes on chain only the digest of its lease-ready evidence, as a string obligation that references the escrow. The evidence body names the deal's parties, so it stays in the storefront behind an authenticated read. The chain does not deduplicate that submission, so the step records its intent before submitting and the attestation UID before completing, and a submission whose outcome is unknown is never repeated: it parks its obligation for an operator, and the storefront's status counts the parked obligations ([storefront publication](../storefront-publication/spec.md), "Complete bare-metal seller lifecycle").
+
 Every step scheduled for retry is logged at warning with its obligation, operation, and error, whether or not a storefront composed an event callback, so a failing step is never silent; each storefront that composes the worker also composes its callback, writing its `claims` stage events.
 
 The administrator's settle wait (`GET /api/v1/admin/settle/{ref}/wait`) is the settlement-runtime kit's `SettlementAdminRouteService`, and the kit decides what a reference names. At each poll it resolves the reference afresh (`SettlementLookup.resolve`): by the settlement evidence whose settlement reference it is — an Alkahest escrow, an Arkhai payments transaction — and otherwise by the evidence of the negotiation it names, whatever the mechanism, since evidence may be recorded, or its reference established, while the wait runs. A reference that resolves to nothing is a poll that found nothing terminal. The kit owns the terminal states, `ready`, `failed` and `ended` — delivered, or never to be. A storefront supplies only its two evidence lookups, by settlement reference and by negotiation, each returning `market_core.SettlementEvidence` or nothing, and its delivery status for a resolved settlement, which the wait returns to the administrator as reported. So every storefront answers a payments deal by its negotiation or its transaction, and an Alkahest deal by its escrow, in the same way; a domain-local resolution would let one storefront's wait miss a deal another's finds. The resolver is a public kit operation, so another caller can resolve a reference the same way without waiting.
@@ -53,6 +57,19 @@ repository combines a stable agreement reference, ordered obligation index,
 and canonical validated obligation snapshot to derive an immutable
 `obligation_ref`. This keeps legacy model dumps stable while giving every
 mechanism operation one durable idempotency boundary.
+
+An accepted deal's identity is its negotiation ID and exact Agreement, and each
+mechanism keeps its own correlation beside it. A mechanism using the obligation
+runtime correlates through `obligation_ref` in `settlement_obligations`, with
+its own reference — an escrow's UID, an introduction's reference — as that
+row's `mechanism_ref`. Arkhai payments keeps the mandate in
+`negotiation_threads.settlement_data` and derives its transaction ID from it,
+so payment progress never occupies an `escrows` row. Seller
+`SettlementEvidence` is keyed by negotiation and bound to the exact Agreement
+digest, an immutable established reference and versioned, validated delivery
+facts. An `escrows` row with no obligation record is given one
+(`core_storefront.escrow_identity`) only where its negotiation's persisted plan
+supplies the neutral obligation identity; a row without a plan is skipped.
 
 Materialization, condition evaluation, collection, and reclaim have separate
 state because their failure and recovery semantics differ. Mutation attempts
@@ -118,7 +135,7 @@ Wallet and chain configuration is mechanism-scoped. Arkhai payment calls use own
 
 ## Configuration and durable runtime state
 
-Typed registration controls readiness, publication, and selection. Alkahest and contact exchange use the obligation lifecycle and operation journal. Arkhai payments consumes accepted Agreement bytes and its persisted mandate directly and does not produce a plan or obligation.
+Typed registration controls readiness, publication, and selection. Alkahest and contact exchange use the obligation lifecycle and operation journal, and contact exchange may fuse settlement and delivery. Arkhai payments consumes accepted Agreement bytes and its persisted mandate directly and does not produce a plan or obligation: a charge-first stage implements no conditional-escrow client.
 
 Current priority and readiness govern new deals only. Recovery uses exact accepted state and the same transaction or obligation identity.
 
@@ -138,13 +155,22 @@ they do not consult current listings or payload kinds. Provisioning remains the
 executor authority and dispatches teardown from its durable offering mode, so
 the storefront never derives VM versus bare-metal teardown locally.
 
+The selected stage's source evidence is the seller's verified delivery gate,
+distinct from mutable delivery journals and private results. Recovery resolves
+the same Agreement-selected stage and revalidates its source before any
+protected effect. Common physical convergence and credit issuance read
+normalized facts only; attestation, claim binding, refunds and compensation
+return to the selected continuation. A journaled Alkahest materialization is
+adoption history, not current authority, so recovery also checks the active
+lifecycle and the chain evidence. None of these records is financial authority.
+
 
 
 ## Charge-first payment settlement
 
 The seller derives the mandate at acceptance from exact Agreement bytes, the selected option, and buyer `settlement_params.payer_account`. The mandate lives in shared `negotiation_threads.settlement_data` next to `agreement_bytes`, not a per-domain mandate table. Transaction identity is `sha256(JCS(mandate))`; deal identity is `sha256(JCS(agreement))`. Whole-second hold intervals round up and approval expiry rounds down, without changing accepted timestamps.
 
-Buyer approval validates both the mandate and local policy. Buyer and seller poll the same deterministic transaction ID; seller settlement reloads accepted state by negotiation ID and verifies the signed receipt against it. A pending transaction authorizes no domain effect. Retries return completed state or re-drive nonterminal provisioning/issuance with the same durable identity.
+Buyer approval validates both the mandate and local policy. After approval a compute buyer sends the canonical `commit`, and an API-credits buyer keeps `settle`. Buyer and seller poll the same deterministic transaction ID; seller settlement reloads accepted state by negotiation ID and verifies the signed receipt against it. A pending transaction authorizes no domain effect. Retries return completed state or re-drive nonterminal provisioning/issuance with the same durable identity.
 
 VM and bare metal retain selected-site physical authority and teardown; API credits
 retains its grant and credential authority. Those journals are not ledger state.

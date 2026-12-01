@@ -2,7 +2,7 @@
 
 The aggregator answers the design doc's "two machines in two
 datacenters, one listing, depletes only when both are depleted"
-(docs/development/ARCHITECTURE.md, "Capacity and the Site Authority"):
+(docs/development/ARCHITECTURE.md, "Site authority"):
 a soft-state view over N hard-state site ledgers, reached only through
 their ``SiteCapacityAuthority`` interfaces. It holds no capacity itself —
 availability is a union over member sites, a reserve is routed to one

@@ -13,7 +13,7 @@ composition root
     └── kit mechanisms and authorities
 ```
 
-Core is valuable as a stable control skeleton: signed transport, round sequencing, persistence mechanics, lifecycle transitions, and typed handoffs. It does not become a collection of interchangeable callbacks or acquire domain vocabulary merely because one shipped market needs it.
+Core is valuable as a stable control skeleton: signed transport, round sequencing, persistence mechanics, lifecycle transitions, and typed handoffs. It does not become a collection of interchangeable callbacks or acquire domain vocabulary merely because one shipped market needs it. A behavior belongs in core when it is invariant across listing schemas; behavior that varies by schema is supplied from below through injected domain or kit hooks.
 
 Domain packages define what is bought and sold: listing fields, provision intent, deterministic validation, terms interpretation, fulfillment requirements, and domain result vocabulary. Kit packages supply reusable mechanisms and authorities such as identity, policy middleware, obligation servicing and stateless payment clients, site capacity, resource pools, and fulfillment scheduling. Composition roots select concrete implementations and are therefore allowed to depend on all lower layers.
 
@@ -51,6 +51,12 @@ stage owns source revalidation and any post-delivery attestation, claim binding
 or compensation. Core does not serialize continuations or choose them from
 current priority.
 
+The protocol is discovery, negotiation and the selected mechanism's commitment
+act ([negotiation protocol](../negotiation-protocol/spec.md)); settle is the
+seller's handoff after commitment, not another protocol step. What belongs in
+the Agreement, and what stays each party's evidence, is
+[deal lifecycle, "Commitment and authority"](../deal-lifecycle/architecture.md#commitment-and-authority).
+
 ## Package ownership
 
 Dependency direction protects substitutability and testability:
@@ -70,6 +76,20 @@ and so does `core/storefront`, whose durable listing binding validates its
 label through the delegate's registry rather than a copy of the vocabulary; its
 SQL check on the column stays as a backstop, held equal to the registry's labels
 by a test.
+
+What stays in a core package is universal to every market.
+`market_core.identifier_encoding` is: it encodes operator-chosen identifiers
+unambiguously for any market that joins them into a key. So is
+`market_core.VersionedEnvelope`, the carrier for every provider-specific payload
+that crosses a domain or persistence boundary. `arkhai-core` ships it with only
+pydantic, so the fulfillment kit, the compute contracts, and the domains all
+take it from there.
+
+`kit/capacity-publication`, `kit/pool-overrides` and `kit/deal-servicing` are
+storefront-side kits beside `kit/storefront`: storefronts compose them, never a
+site or a buyer. `kit/deal-lifecycle-buyer` is the buyer-side kit, depending
+only on foundation libraries and contracts and consumed only by buyer
+compositions ([deal lifecycle](../deal-lifecycle/architecture.md#package-and-counterpart-boundaries)).
 
 The direction and knowledge rules are held mechanically: `make check-architecture` classifies every project by layer, kind, and scope from its path and name, treats every import and every declared internal dependency as an edge, and fails on any the rules forbid that no owned exception row excuses (`docs/guidance/repository/package-layers.md`). Ownership — whether a package holds the right responsibilities when every edge points a permitted way — remains review's.
 
@@ -104,8 +124,9 @@ Admissibility answers which capability shapes a seller will sell for a listing: 
 
 ## Settlement runtime composition
 
-`market_settlement_runtime` is a foundation kit because its obligation and
-operation lifecycle is reusable across storefront roles and market domains. It
+`market_settlement_runtime`, the distribution `arkhai-kit-settlement-runtime`,
+is a foundation kit because its obligation and operation lifecycle is reusable
+across storefront roles and market domains. It
 depends only on generic carriers and its own injected ports. A composition root
 provides the SQLite repository path, conditional-escrow clients, accepted-plan
 and fulfillment callables, status projection, and real failure actions.
@@ -174,6 +195,34 @@ convention consumed by non-escrow mechanisms. The first shared convention is the
 introduction refusal in `kit/storefront` (see "Storefront composition kit").
 Seller-first and fused stages need no adapter.
 
+## Negotiation runtime composition
+
+`market_negotiation_runtime`, the distribution `arkhai-kit-negotiation-runtime`,
+is the foundation kit every storefront's signed synchronous negotiation runs
+through: VM, bare metal and API credits use the one lifecycle. It owns signed
+round ordering, complete canonical principal checks, the durable transcript and
+terminal-state transitions, exact continuation recovery, and the acceptance
+chokepoint. A storefront domain injects authoritative opening and continuation
+resolvers, codecs, seller policy, agreement and artifact construction, and
+domain persistence and effect hooks. The runtime treats the selected domain
+binding and every payload as opaque; it never imports a domain or guesses one
+from a listing, terms, or proposal shape.
+
+Two administrative operations run through the same pipeline. `preview_opening`
+runs an opening's resolution, decoding, validation, checks, and round-zero
+policy, then stops before anything is written. `accept_administratively` accepts
+a recorded thread at an administrator's amount through the same commit a
+negotiated acceptance takes, so the domain's hold, if it places one, and its
+accepted artifacts are always recorded. `kit/storefront`'s evaluate-negotiate
+and force-accept route services call them, and no storefront records negotiation
+state any other way.
+
+Each domain contributes the check of a listing against the declaration it was
+published from, and a domain whose listings derive from no declaration, such as
+API credits, contributes none. The runtime applies the verdict after the policy
+chain, so the chain's guards still refuse a malformed request for its own reason
+first.
+
 ## Settlement configuration registration
 
 Composition roots register installed settlement mechanisms explicitly. Each registration contributes its canonical ID, typed configuration, role applicability, preflight, client factory, listing-option builder, buyer compatibility, and optional command group. Core roles consume only ordered registrations and common readiness; they neither branch on mechanism IDs nor import concrete configuration models.
@@ -204,10 +253,13 @@ Resource provenance; negotiation copies the immutable binding before storing a
 domain artifact. Durable bindings resolve only to their pre-registered exact
 objects, and schema-opaque payloads are validated only by the selected
 contract. Every executable uses these same carriers, and none has a default
-registration. Each builds its services for one registration, so a second
-registration changes neither persistence nor routing: it is validated and
-reported, and serves nothing
-([`ARCHITECTURE.md`, "Capacity publication and multi-domain storefront composition"](../../../docs/development/ARCHITECTURE.md#capacity-publication-and-multi-domain-storefront-composition)).
+registration. Each builds its services, routes, and migration chain for one
+registration, so a second registration changes neither persistence nor routing.
+The VM executable's image installs the bare-metal contribution too, so its
+selection may name both. A registration beyond the one an executable serves is
+validated at startup and reported in its system status, as `storefront_domains`,
+and serves nothing: the executable publishes, negotiates, and delivers only its
+own mode's listings, and refuses a record bound to another registration.
 
 ## Storefront composition kit
 
@@ -228,8 +280,11 @@ domains. Alkahest client construction receives an immutable tuple of chain
 name, RPC URL, address-config path, private-key readiness, and missing
 requirements, and yields the per-chain constructor the Alkahest chain probe in
 `kit/alkahest` builds each client with; scheduling the probe and rebuilding
-clients stay in `kit/alkahest`, so this kit gains no Alkahest behaviour. The
-negotiation watchdog receives an existing repository plus
+clients stay in `kit/alkahest`, so this kit gains no Alkahest behaviour; the
+construction still makes it depend on `kit/alkahest`, a divergence
+`docs/development/ARCHITECTURE.toml` records
+([`package-layers.md`, "Where the current tree diverges"](../../../docs/guidance/repository/package-layers.md#where-the-current-tree-diverges)).
+The negotiation watchdog receives an existing repository plus
 timeout, interval, terminal-state, and event hooks. These inputs preserve
 operator and domain configuration without copying the factory or sweep loop.
 Per-chain construction failures remain isolated, and stale-thread write or
@@ -307,7 +362,18 @@ configuration or publication errors, so no value an unexpected exception's text
 holds reaches status; the full exception stays in the log. A preview records
 nothing, and an exited or cancelled loop stays distinct from a running one
 whose last cycle failed. The controller's snapshot is what every storefront's
-system status reports as `lifecycle`.
+system status reports as `lifecycle`. Kits below `kit/storefront` take the
+controller's gate and wait as injected callables, so none imports it, and each
+storefront binds the controller's framework-free route service,
+`StorefrontLifecycleRouteService`, behind its own administrator authentication.
+
+Beside the loop controller the kit owns the trading pause, `TradingPause`, which
+refuses new negotiations and leaves the loops running. The negotiation runtime
+reads it, system status reports it, and each storefront binds its framework-free
+route service, `TradingPauseRouteService`, at its admin pause and resume routes.
+The two pauses are separate, and both are process-local: a restarted storefront
+trades and runs its loops again, which suits an operator who is actively
+correcting an issue.
 
 Both compute storefronts register the same four servicing loops through the
 controller, under the same names (`deal_servicing` in status, stepped at the route
@@ -393,7 +459,7 @@ Before a consumer, endpoint, or server change, verify rebuilt consumer responses
 
 ## Identity composition
 
-Marketplace identity is a foundation kit alongside the generic settlement lifecycle. It owns canonical principals, signer/verifier dispatch, authenticated request and response envelopes, replay handling, and rotation primitives. The dependency is deliberately one way: roles, domains, settlement adapters, and their composition roots may depend downward on these interfaces, while the identity kit imports no role, domain, settlement mechanism, hosted provider, or chain runtime.
+Marketplace identity is a foundation kit alongside the generic settlement lifecycle. It owns canonical principals, signer/verifier dispatch, the version 3 authenticated request and response profile, a profile of HTTP Message Signatures, with its wire names, the exact-retry declaration vocabulary, the evidence records and verifiers for retained signed messages, and rotation primitives. Replay handling is the admission core's: every authority admits its requests through `kit/authenticated-requests`, over the standalone replay component `tools/request-replay` ([marketplace identity](../marketplace-identity/architecture.md#the-admission-core)). The dependency is deliberately one way: roles, domains, settlement adapters, and their composition roots may depend downward on these interfaces, while the identity kit imports no role, domain, settlement mechanism, hosted provider, or chain runtime.
 
 Composition roots resolve public identity and secret credential material separately, construct one scheme-neutral signer, and inject it into registry, negotiation, service-peer, and settlement clients. Core orchestration carries the complete principal and signer ports opaquely; it neither branches on scheme or private-key shape nor treats an identifier as a wallet address, provider account, or mechanism setting. Scheme plugins own identifier interpretation, while provider account references remain resources rather than credentials. A domain can therefore compose Ed25519 marketplace identity without an EVM package.
 

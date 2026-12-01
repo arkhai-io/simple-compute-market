@@ -24,7 +24,7 @@ compute contributions. What the goal names is not built.
 - **No deployment sells one site's hardware in both form factors.** A provisioning
   service trusts one storefront principal and calls back one storefront, and the
   umbrella chart refuses a release that puts both compute storefronts on one
-  provisioning service (`docs/development/ARCHITECTURE.md`, "Production and staging").
+  provisioning service (`docs/development/ARCHITECTURE.md`, "Deployment topology").
   The site's cross-mode accounting, which refuses a whole machine while a VM slice
   holds it and the reverse, is therefore reached only by tests of the ledger.
 - **A storefront can register a mode it does not serve.** The VM lane's seller and the
@@ -170,7 +170,7 @@ Compatibility is owed to `marketplace-v0.4.0`, the newest release tag (D7).
 ## Permanent documentation impact
 
 - [x] `docs/development/ARCHITECTURE.md`: "Capacity publication and multi-domain
-  storefront composition", "Local development" and "Production and staging".
+  storefront composition" and "Deployment topology".
 - [x] Existing subsystem specification: the capabilities above.
 - [ ] New subsystem specification
 - [ ] No permanent documentation change
@@ -179,14 +179,14 @@ Compatibility is owed to `marketplace-v0.4.0`, the newest release tag (D7).
 
 - D1: `openspec/specs/market-composition/spec.md` and its companion;
   `docs/development/ARCHITECTURE.md`, "Capacity publication and multi-domain
-  storefront composition" and "Production and staging";
+  storefront composition" and "Deployment topology";
   `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Per-domain stack composition" and
   "Release topology".
 - D2: `docs/development/ROADMAP.md`, Goal 3, whose "Done when" it is;
   `openspec/specs/test-compatibility/spec.md`; `docs/development/TESTING.md`,
   "System Integration Tests (End-to-End)".
 - D3: `docs/development/ROADMAP.md`, Goal 3; `docs/development/ARCHITECTURE.md`,
-  "Site authority" and "Production and staging".
+  "Site authority" and "Deployment topology".
 - D4: no permanent destination — it says where an order between two open changes is
   decided, which the change index records while both are open.
 - D5: `openspec/specs/market-composition/testing.md`, "Multi-Domain Storefront
@@ -201,6 +201,6 @@ Compatibility is owed to `marketplace-v0.4.0`, the newest release tag (D7).
   storefront composition".
 - D10: `openspec/specs/market-composition/spec.md` and its companion;
   `openspec/specs/deployment-state/spec.md`; `docs/development/ARCHITECTURE.md`,
-  "Local development" and "Production and staging";
+  "Deployment topology";
   `docs/development/DEPLOYMENT_AND_CONFIG.md`.
 - D11: `docs/development/ROADMAP.md`, Goals 3 and 4.

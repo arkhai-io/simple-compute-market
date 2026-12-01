@@ -1462,7 +1462,7 @@ to pin is the one the release's bill of materials records for
 `frp-grant-admission`: the SHA-256 of the component `image/frp-grant-admission`
 in `manifests/release-bom.cdx.json` at the tag `marketplace-v<semver>`, on the
 branch `releases/<semver>`
-([`ARCHITECTURE.md`, "The bill of materials"](ARCHITECTURE.md#the-bill-of-materials)).
+([`published-packages.md`, "The bill of materials"](../guidance/repository/published-packages.md#the-bill-of-materials)).
 The record names no registry, so pin that digest wherever the image is pulled
 from. Run it as a sidecar in frps's network
 namespace: the same Kubernetes pod, Compose `network_mode: service:frps`, or

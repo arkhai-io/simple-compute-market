@@ -187,7 +187,7 @@ For a short while after the cut, production serves a release whose wheels are no
 on PyPI; nothing in production installs from PyPI.
 
 What the bill of materials holds is
-[`ARCHITECTURE.md`, "The bill of materials"](development/ARCHITECTURE.md#the-bill-of-materials).
+[`published-packages.md`, "The bill of materials"](guidance/repository/published-packages.md#the-bill-of-materials).
 
 ## Running the lanes on a release candidate's images
 

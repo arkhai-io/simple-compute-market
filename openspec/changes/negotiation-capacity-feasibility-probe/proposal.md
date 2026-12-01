@@ -140,8 +140,7 @@ every form below as it stands on the development branch.
 
 ## Permanent documentation impact
 
-- [x] `docs/development/ARCHITECTURE.md`: "Discovery and negotiation" and "Capacity
-      reservation".
+- [x] `docs/development/ARCHITECTURE.md`: "Capacity reservation".
 - [x] Existing subsystem specification: the capabilities above.
 - [ ] New subsystem specification
 - [ ] No permanent documentation change
@@ -149,16 +148,14 @@ every form below as it stands on the development branch.
 ### Knowledge to promote
 
 - D1: `openspec/specs/negotiation-protocol/spec.md` and its companion's "Evaluation
-  order" and "Current limits"; `docs/development/ARCHITECTURE.md`, "Discovery and
-  negotiation" and "Capacity reservation".
+  order" and "Current limits"; `docs/development/ARCHITECTURE.md`, "Capacity
+  reservation".
 - D2: `openspec/specs/storefront-publication/spec.md` and its companion;
-  `docs/development/ARCHITECTURE.md`, "Discovery and negotiation";
   `docs/configuration.md`, the row for `has_matching_inventory_guard`.
 - D3: `openspec/specs/negotiation-protocol/architecture.md`, "Evaluation order".
 - D4: `openspec/specs/negotiation-protocol/spec.md`, as a scenario.
 - D5: `openspec/specs/negotiation-protocol/architecture.md`, "Evaluation order".
-- D6: `openspec/specs/storefront-publication/spec.md`;
-  `docs/development/ARCHITECTURE.md`, "Storefront capacity boundary".
+- D6: `openspec/specs/storefront-publication/spec.md` and its companion.
 - D7: `openspec/specs/storefront-publication/spec.md`.
 - D8: no permanent destination — it records that nothing gates the change.
 - D9: `docs/development/ROADMAP.md`, Goal 2, whose open-gap row leaves the table and is

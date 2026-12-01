@@ -332,7 +332,7 @@ would read.
 On the storefronts both workers are loops of the storefront loop controller, registered as
 `introduction_retention` and `introduction_rekey` and stepped and previewed through the routes
 `introduction-retention` and `introduction-rekey`, while contact exchange is composed
-([`ARCHITECTURE.md`, "Operator lifecycle controls"](../../../docs/development/ARCHITECTURE.md#operator-lifecycle-controls)).
+([market composition, "Storefront composition kit"](../market-composition/architecture.md#storefront-composition-kit)).
 The controller owns its loops' timers, gates and locks, so a loop's step runs a worker's
 `run_cycle` and its preview the worker's `preview`, through `kit/contact-exchange-storefront`'s
 `custody_loops`, on a worker built when the step runs, under the window then configured; the

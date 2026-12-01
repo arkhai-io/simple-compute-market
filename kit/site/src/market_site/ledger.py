@@ -1,7 +1,7 @@
 """Site-authority capacity ledger.
 
 The authoritative resource ledger for this site
-(docs/development/ARCHITECTURE.md, "Capacity and the Site Authority"):
+(docs/development/ARCHITECTURE.md, "Site authority"):
 unit-counted resources, reservation holds with their lease tail, and the
 anonymous versioned capacity-event feed. Storefronts reach it through
 the ``/api/v1/capacity`` HTTP surface, which mirrors the

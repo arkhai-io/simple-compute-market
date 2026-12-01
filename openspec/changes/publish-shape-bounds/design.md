@@ -501,7 +501,7 @@ moved in the design session.
 - **Companion and reference text.** The `storefront-publication` companion's "Shape
   constraints" and "Bare-metal listing shapes"; the `market-composition` companion's
   "Capability shape admissibility"; the configuration reference's sentence that a range
-  is never published; `docs/development/ARCHITECTURE.md`, "Discovery and negotiation".
+  is never published.
 - **Test levels.** The render operation, its round trip and its neutrality are unit
   tests in the kit. Derivation, the refresh in place on a changed range, the listings
   that publish no term and registry repair are VM storefront application integration.

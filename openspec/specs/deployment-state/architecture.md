@@ -79,6 +79,18 @@ The floor is a release-time decision: whether a later release becomes a new floo
 
 Internal Python boundaries are exercised as distributions. Prerequisite packages are built into `.dist`, consumers install from that wheelhouse, and every environment, image, and lock refreshes its internal packages explicitly. Images include `.dist` in the builder stages that resolve internal packages; runtime stages receive only the finished environment.
 
+A change to an internal package reaches a consumer's tests, and then its image, in this order:
+
+```text
+make dist                      build every internal wheel
+        ↓
+make reinit (in the project)   sync, upgrading and reinstalling the lock's internal packages
+        ↓
+run focused tests
+        ↓
+image build                    install the committed lock unchanged, same internal packages
+```
+
 The refreshed set is derived from each project's lock when the operation runs, never listed. Hand-maintained lists drifted in every place they were kept, and one Makefile silently dropped a package because a help comment continued with a backslash swallowed the flag. A rebuilt wheel keeps its version, so two refreshes are needed: reinstalling replaces installed code, and upgrading re-reads the wheel's metadata so the lock records dependencies the wheel gained. `uv sync --locked` succeeds without the latter and leaves a dependency missing, so project environments upgrade and may rewrite their lock, which is then committed.
 
 Images install that committed lock unchanged, with `--locked`, from a layout that mirrors the project's depth below the repository root; the same derivation reinstalls internal packages so a persistent build cache cannot reuse a same-version build. An image therefore contains what the project's tests ran against. Because `--locked` cannot see a same-version wheel's changed requirements either, the guarantee rests on the lock-currency check comparing each lock's records with the wheels' metadata, not on the build.
@@ -99,9 +111,9 @@ The registry takes the same resolver variables without the shared bootstrap. Its
 
 The bare-metal storefront is a separately installable service distribution and dedicated image. The image installs only staged wheels, runs as an unprivileged user, persists seller state and reservation-to-site routing tables in one SQLite database of its own, and invokes the `bare-metal-storefront` command. It includes the bare-metal domain and shared storefront, identity, policy, site-client, settlement-runtime, and compute-provisioning client boundaries; it does not include or import the VM storefront implementation.
 
-The service accepts public seller identity and stable site identifiers independently from signer Secrets. Each site record contains an exact canonical authority principal and a private routing URL. Startup checks that `bare-metal-storefront-migrate` has migrated its database, then parses and validates the entire set before constructing clients or opening the API. The dedicated `helm/charts/bare-metal-storefront` chart references both signer material and the complete site-binding JSON from existing Secrets, mounts one persistent data boundary, and configures `/health` startup, liveness, and readiness probes. Health and operator diagnostics report the canonical seller principal plus each site ID and authority principal, but never a routing URL or signer material.
+The service accepts public seller identity and stable site identifiers independently from signer Secrets. Its sites, their service peers, and its public URL are public configuration: each site is bound to one exact authority URL and to exactly one service peer, whose principals that site's responses and callbacks are verified against. Startup checks that `bare-metal-storefront-migrate` has migrated its database, then parses and validates the entire set before constructing clients or opening the API. The dedicated `helm/charts/bare-metal-storefront` chart renders that configuration from its public `config` into `storefront.json`, takes the signer credential and an optional Secret overlay from existing Secrets, mounts one persistent data boundary, and configures `/health` startup, liveness, and readiness probes. Health and operator diagnostics report the canonical seller principal plus each site ID, its service peer, and the peer's principals, but never signer material, and their report of the site bindings never names a site's URL.
 
-VM-only, bare-metal-only, and combined deployments select storefront processes independently. A combined seller may connect both processes to the same provisioning authority, but each storefront owns its database, health, service URL, and migration boundary. Disabled services have no readiness dependency, volume, Secret mount, or service reference from enabled peers.
+VM-only, bare-metal-only, and combined deployments select storefront processes independently. A provisioning service trusts one storefront principal and calls back one storefront, so each storefront runs beside a provisioning service of its own, and the umbrella refuses a release that binds both compute storefronts to its own provisioning service ([`DEPLOYMENT_AND_CONFIG.md`, "Release topology"](../../../docs/development/DEPLOYMENT_AND_CONFIG.md#release-topology)). Each storefront owns its database, health, service URL, and migration boundary. Disabled services have no readiness dependency, volume, Secret mount, or service reference from enabled peers.
 
 ## Compatibility posture
 

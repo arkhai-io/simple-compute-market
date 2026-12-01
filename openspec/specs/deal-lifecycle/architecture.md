@@ -10,6 +10,13 @@ payments commits a mandate bound to the JCS hash of that Agreement; Alkahest
 commits arbiter and DemandData. The buyer derives and checks the form before
 committing. No universal cross-mechanism agreement digest exists.
 
+Settle is the post-commitment hand-off to the seller, not another protocol step.
+Information known and binding before agreement belongs in the Agreement; secrets
+and personal delivery information are exchanged after commitment. Later
+information is evidence, kept by each party rather than committed by core:
+authority-created facts stay in authority records, and fulfillment-created facts
+in delivery results.
+
 A deal's dispute authority is independent of its payment authority. The accepted
 option pins interface, origin, account, record key and interface-owned params.
 Configuration selects new offers, not authorities for running deals. Full identity
@@ -94,6 +101,15 @@ by the shared loop controller; the site has no payment dependency or credential.
 | Seller voluntary reverse and supported entitled payment commands | Payment authority |
 | Seller end physical delivery | Its own storefront/end service |
 | Dispute authority extend, lift and remedy effects | Payment authority, outside SCM |
+
+Each authority is trusted for its own records, never inferred from a peer's hint
+([`adversarial-design.md`, "An authority speaks for its own records and nothing else"](../../../docs/guidance/engineering/adversarial-design.md#an-authority-speaks-for-its-own-records-and-nothing-else)).
+The buyer's protection is its own action at an authority and the evidence and
+case it keeps, not the counterparty's cooperation or an assumption that the
+seller runs SCM
+([`adversarial-design.md`, "No party's protection depends on its counterparty"](../../../docs/guidance/engineering/adversarial-design.md#no-partys-protection-depends-on-its-counterparty)).
+Signed claim formats and a commitment each mechanism defines keep other dispute
+authorities possible.
 
 Commands have stable operation keys and accepted/rejected/pending/unknown outcomes.
 Unknown is not failure or success: read and same-key retry resolve it
@@ -444,6 +460,14 @@ The following is context from the published authority contracts, not requirement
 that SCM implements or a claim that a particular hosted deployment runs them.
 Only those authorities decide/apply money; SCM derives authorized inputs, verifies
 and reports their records, and ends delivery from a recorded delivery ruling.
+
+SCM's interface to the dispute authority ends where the authority's public client
+ends — filing, appends, the respondent listing and record reads — and SCM depends
+on no endpoint that client lacks, such as the authority's private operator API.
+The interface, credential, errors and policy are the authority's own: SCM files,
+appends and observes, and never decides or applies a case. An operator's ruling,
+and the interaction between mediation and payments, are qualified by the payments
+service's own live tests.
 
 Payments is a per-part ledger: reverse can partially/repeatedly return held money;
 release/fees are its own. A case protects only money for which payments accepted

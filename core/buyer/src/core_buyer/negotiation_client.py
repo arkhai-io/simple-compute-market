@@ -1140,7 +1140,9 @@ def negotiate_with_seller(
         )
 
         # Pin the buyer's first proposal: the policy chain owns the
-        # round-0 opening (ARCHITECTURE.md, "Buyer negotiation policy surface") — run it
+        # round-0 opening
+        # (openspec/specs/buyer-orchestration/architecture.md,
+        # "Ownership of buyer inputs") — run it
         # on an empty history and pin its proposal. Whether and where an
         # opening amount lands in the fields is the configured policy's
         # compatibility knowledge, not this loop's.

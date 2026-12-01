@@ -1,7 +1,8 @@
 """ListingService — quota-backed listing lifecycle.
 
 A credit listing derives from a quota resource in the credits service's
-ledger (ARCHITECTURE.md, "API-credits market domain — Market shape"): ``publish_from_quota``
+ledger
+(openspec/specs/api-credits/architecture.md, "Market shape"): ``publish_from_quota``
 reads the resource's availability, writes the local listing row with an
 ``api_credits.v1`` listing_resource naming that resource, and fans out to the
 registries. Closing goes through the shared publication path.

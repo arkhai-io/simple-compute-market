@@ -30,8 +30,7 @@ a buyer may write them in a resource query; no settlement clause is sent to a re
 projection is `total` reserved, and a per-period option spot when the payee is entitled
 and on-demand otherwise
 (`kit/settlement-runtime/src/market_settlement_runtime/buyer_terms.py`).
-`docs/development/ARCHITECTURE.md`, "Discovery and negotiation", and the
-`storefront-publication` and `buyer-orchestration` companions state the same reading.
+The `storefront-publication` and `buyer-orchestration` companions state the same reading.
 Several requirements say "reserved" where their rule depends on billing by a total, such
 as `buyer-orchestration`'s "Recurring purchase may omit a horizon".
 
@@ -316,7 +315,7 @@ its option by class, as the system-level proof.
 
 | Accepted decision | Permanent location |
 |---|---|
-| D1 class read from the entitlements | `docs/development/ARCHITECTURE.md`, "Discovery and negotiation"; `openspec/specs/storefront-publication/architecture.md`; `openspec/specs/buyer-orchestration/spec.md` and `architecture.md` |
+| D1 class read from the entitlements | `openspec/specs/storefront-publication/architecture.md`; `openspec/specs/buyer-orchestration/spec.md` and `architecture.md` |
 | D2 shorthand and its expansion | `openspec/specs/cli-query-language/spec.md`; `docs/buyer-quickstart.md` |
 | D3 interruptible Alkahest option | none — a row of `docs/development/ROADMAP.md` |
 | D4 shared selection | `openspec/specs/buyer-orchestration/spec.md` and `architecture.md` |

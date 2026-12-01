@@ -6,7 +6,7 @@ tags: [repository, packaging, uv]
 
 Where this repository's internal distributions are consumed from, and how a project
 reaches them. The build flow it serves is
-[`ARCHITECTURE.md`, "Build, packaging, and initialization"](../../development/ARCHITECTURE.md#build-packaging-and-initialization).
+[deployment state, "Artifact and package boundary"](../../../openspec/specs/deployment-state/architecture.md#artifact-and-package-boundary).
 
 ## The wheelhouse
 
