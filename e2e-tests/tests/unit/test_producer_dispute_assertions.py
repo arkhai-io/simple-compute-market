@@ -20,16 +20,19 @@ landing a period later, ruled as the authority rules a payee-signed claim;
 the storefront's filing for a deal never delivered, with and without a setup
 charge and a started rate part, ruled as the authority rules such a filing;
 the buyer's filing over a rate part already paid out, dismissed with
-nothing held; and the buyer's filing over its own stop, unanswered or
-contested, ruled by an operator's delivery end and reverse. A contested case's
+nothing held; the buyer's filing over its own stop, unanswered or
+contested, ruled by an operator's delivery end and reverse; and the seller's
+revision of an earlier case, after a payee's ruling with and without a penalty
+and after a payee-signed ruling of the buyer's surrender, netted against the
+earlier ruling as the authority's revision traces net it. A contested case's
 evidence — the buyer's watchdog's observation its filing carries, and the
 storefront's contest its answer appends — is held to each party's evidence
 class.
 Each assertion passes on its row's output, fails naming the field and both values
 when an exact or a related field is altered — the filed claim and the ruled end
 included, even where the ruling's own times move together — and ignores record
-references, payment payloads but for their effect ids, signatures and
-``observedAt``. Every account and key is a development fixture, never used on any
+references, payment payloads but for their effect ids, and the case references
+of a revision's, signatures and ``observedAt``. Every account and key is a development fixture, never used on any
 network.
 """
 
@@ -51,6 +54,7 @@ from tests.e2e.roles.helpers.producer_assertions import (
     assert_non_delivery_ruled,
     assert_paid_out_case_dismissed,
     assert_payee_filing_ruled,
+    assert_payee_revision_ruled,
     assert_payer_stopped_case_ruled,
     assert_payer_surrender_ruled,
 )
@@ -445,18 +449,19 @@ def test_a_case_with_no_contest_fails_naming_the_answers():
     assert f"case {CASE}: the answers before the ruling: expected [{PAYEE!r}], got []" in message
 
 
-def _renamed(output: Output) -> Output:
+def _renamed(output: Output, keep: tuple[str, ...] = ()) -> Output:
     """The output with its record references renamed, its payloads replaced but
-    for their effect ids, a signature altered and its ``observedAt`` a day later."""
+    for their effect ids and, with ``keep``, the other fields named, a signature
+    altered and its ``observedAt`` a day later."""
     record, snapshot = output
     record = [{**entry, "record_ref": f"renamed-{entry['record_ref']}"} for entry in record]
     snapshot = copy.deepcopy(snapshot)
     snapshot["observedAt"] = int(snapshot["observedAt"]) + 86_400
     snapshot["receipt"]["proof"]["value"] = "A" * 86
     for entry in snapshot["events"]:
-        effect = entry["event"].get("payload", {}).get("effect_id")
-        entry["event"]["payload"] = {"anything": "the authority's own",
-                                     **({"effect_id": effect} if effect else {})}
+        payload = entry["event"].get("payload", {})
+        entry["event"]["payload"] = {"anything": "the authority's own", **{
+            name: payload[name] for name in ("effect_id", *keep) if name in payload}}
     return record, snapshot
 
 
@@ -1235,3 +1240,326 @@ def test_an_envelope_of_another_kind_fails_naming_it():
     message = _message(_evidence, contested_evidence_record(filed_items=[envelope]))
     assert (f"case {CASE}: the filed envelopes' kinds: expected ['arkhai.market-evidence.v1'], "
             "got ['another.evidence.v1']") in message, message
+
+
+# ===========================================================================
+# A payee's revision of an earlier delivery_end case
+# ===========================================================================
+
+#: The revision, filed after the earlier case closed.
+REVISION = "case-unit-2"
+#: The earlier case's claimed end: a minute into the third period.
+EARLIER_END = T0 + 2 * PERIOD_SECONDS + 60
+#: The earlier case's ruling, applied a period later, past the third period's end.
+EARLIER_RULED_AT = EARLIER_END + PERIOD_SECONDS
+#: The revision's claimed end: a minute into the second period.
+REVISED_END = T0 + PERIOD_SECONDS + 60
+#: The buyer's surrender, two minutes into the second period, after the revised end.
+SURRENDER_END = T0 + PERIOD_SECONDS + 120
+
+
+def _case_send(engine: Engine, transaction: str, case: str, key: int | str,
+               event: dict[str, Any], effect: int) -> None:
+    """One payment event from the authority's account for ``case``'s first
+    ruling's ``effect``, keyed beneath it, carrying the payload the double sends."""
+    engine.submit(transaction, AUTHORITY, f"mediation:{case}:1:effect:{key}",
+                  {**event, "payload": {"case_ref": case, "effect_id": f"{case}:1:{effect}"}})
+
+
+def _case_extend(engine: Engine, transaction: str, case: str) -> int:
+    stored = engine.submit(transaction, AUTHORITY, f"{case}:0",
+                           {"kind": "extend", "part": 0, "payload": {"case_ref": case}})
+    return int(stored["sequence"])
+
+
+def _case_lift(engine: Engine, transaction: str, case: str, extension: int) -> None:
+    engine.submit(transaction, AUTHORITY, f"mediation:{case}:lift:0",
+                  {"kind": "lift", "part": 0, "ref": extension, "payload": {"case_ref": case}})
+
+
+def _case_entries_of(transaction: str, case: str, first: int, filer: str, filed_at: int,
+                     ruled_at: int, extension: int, basis: str, claim: dict[str, Any],
+                     effects: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A case's filed, ruled and closed entries from sequence ``first``, its
+    effects numbered as the double numbers a case's first ruling's."""
+    ids = [f"{case}:1:end", *(f"{case}:1:{number}" for number in range(1, len(effects)))]
+    def outcome(states: list[str]) -> list[dict[str, Any]]:
+        return [{"id": effect_id, "effect": effect, "state": state}
+                for effect_id, effect, state in zip(ids, effects, states)]
+    filed = _filed(transaction, filer, claim["cause"], extension)
+    filed["filing"]["request"] = dict(claim)
+    entries = [
+        {**filed, "sequence": first, "at": filed_at},
+        _entry(transaction, "ruled", first + 1, AUTHORITY, ruled_at, extension, basis=basis,
+               outcome=outcome(["prepared"] * len(effects))),
+        _entry(transaction, "closed", first + 2, AUTHORITY, ruled_at, extension,
+               reason="ruled", basis=basis, outcome=outcome(["applied"] * len(effects))),
+    ]
+    for entry in entries:
+        entry["case_ref"] = case
+        RecordEntry.model_validate(entry)
+    return entries
+
+
+def _revise(engine: Engine, transaction: str, *, owed_penalty: int, netted: bool = True,
+            penalty_netted: bool = False) -> tuple[int, list[dict[str, Any]]]:
+    """The payee's revision at the revised end, ruled at once: its stop, answered
+    with the stop the part already holds, then the reversal of what that stop
+    settled, less the earlier ruling's reversals but its penalty's, less what a
+    stop at the revised end keeps, as far as the part holds it; ``owed_penalty``
+    where no earlier ruling took one; the lift. Without ``netted`` the reversal
+    counts the earlier stop's reversal again; with ``penalty_netted`` it counts
+    the earlier penalty as a refund. The extension and the ruling's effects."""
+    extension = _case_extend(engine, transaction, REVISION)
+    _case_send(engine, transaction, REVISION, 1,
+               {"kind": "stop", "part": 0, "partialPeriod": "returned"}, effect=1)
+    part = engine.snapshot(transaction)["parts"][0]
+    events = engine.snapshot(transaction)["events"]
+    returned = sum(int(item["event"]["amount"]) for item in events
+                   if item["event"]["kind"] == "reverse"
+                   and (penalty_netted or ":part:" not in item["requestId"]))
+    owed = int(part["stop"]["settled"]["gross"]) - (returned if netted else 0) - PRICE
+    reversal = max(0, min(int(part["held"]), owed))
+    if reversal:
+        _case_send(engine, transaction, REVISION, "1:reverse",
+                   {"kind": "reverse", "part": 0, "amount": str(reversal)}, effect=1)
+    effects = [{"kind": "end_delivery", "at": REVISED_END},
+               {"kind": "stop", "part": 0, "at": REVISED_END, "partialPeriod": "returned"}]
+    if owed_penalty:
+        held = int(engine.snapshot(transaction)["parts"][0]["held"])
+        if held:
+            _case_send(engine, transaction, REVISION, "2:part:0",
+                       {"kind": "reverse", "part": 0, "amount": str(min(owed_penalty, held))},
+                       effect=2)
+        effects.append({"kind": "penalty", "amount": str(owed_penalty)})
+    _case_lift(engine, transaction, REVISION, extension)
+    return extension, effects
+
+
+def revision_after_payee_ruling_output(penalty: int, *, second_penalty: bool = False,
+                                       netted: bool = True, penalty_netted: bool = False,
+                                       at_once: bool = False) -> Output:
+    """The seller's filing at the earlier end, its mechanical ruling applied a
+    period later — a stop now, the reversal of the period earned since the end,
+    the penalty — or, with ``at_once``, at the end, as a hosted authority rules,
+    its stop then reversing nothing; then the seller's revision at the revised
+    end, a period earlier, ruled with no penalty, or with ``second_penalty`` a
+    second one."""
+    engine = Engine(funds=40 * PRICE)
+    transaction = engine.approve_and_start(payee_notice_seconds=None)
+    engine.authority.reserve(transaction, TERM_END)
+    engine.now = EARLIER_END
+    extension = _case_extend(engine, transaction, CASE)
+    ruled_at = EARLIER_END if at_once else EARLIER_RULED_AT
+    engine.now = ruled_at
+    if at_once:
+        _case_send(engine, transaction, CASE, 1, {"kind": "stop", "part": 0, "at": EARLIER_END,
+                                                  "partialPeriod": "returned"}, effect=1)
+    else:
+        _case_send(engine, transaction, CASE, 1,
+                   {"kind": "stop", "part": 0, "partialPeriod": "returned"}, effect=1)
+        _case_send(engine, transaction, CASE, "1:reverse",
+                   {"kind": "reverse", "part": 0, "amount": str(PRICE)}, effect=1)
+    effects = [{"kind": "end_delivery", "at": EARLIER_END},
+               {"kind": "stop", "part": 0, "at": EARLIER_END, "partialPeriod": "returned"}]
+    if penalty:
+        held = int(engine.snapshot(transaction)["parts"][0]["held"])
+        _case_send(engine, transaction, CASE, "2:part:0",
+                   {"kind": "reverse", "part": 0, "amount": str(min(penalty, held))}, effect=2)
+        effects.append({"kind": "penalty", "amount": str(penalty)})
+    _case_lift(engine, transaction, CASE, extension)
+    claim = {"kind": "delivery_end", "ended_at": EARLIER_END, "delivered": True, "cause": "payee"}
+    record = _case_entries_of(transaction, CASE, 1, PAYEE, EARLIER_END, ruled_at,
+                              extension, "payee_filed", claim, effects)
+    revision, revised = _revise(engine, transaction,
+                                owed_penalty=penalty if second_penalty else 0,
+                                netted=netted, penalty_netted=penalty_netted)
+    record += _case_entries_of(transaction, REVISION, 4, PAYEE, ruled_at, ruled_at, revision,
+                               "payee_filed", {**claim, "ended_at": REVISED_END}, revised)
+    return record, engine.snapshot(transaction)
+
+
+def revision_after_payee_signed_ruling_output(penalty: int, *, first_penalty: bool = True
+                                              ) -> Output:
+    """The buyer's surrender, its own stop landing at once, charging the second
+    period, and its claim carrying the seller's concurrence ruled as the
+    authority rules a payee-signed claim — a delivery end and a stop at the
+    surrender under the payer's treatment, answered with the payer's stop, no
+    reversal — then the seller's revision at the revised end, a minute earlier,
+    ruled with the Agreement's penalty, the first on the Agreement."""
+    engine = Engine(funds=10 * PRICE)
+    transaction = engine.approve_and_start(payee_notice_seconds=None)
+    engine.now = SURRENDER_END
+    extension = _case_extend(engine, transaction, CASE)
+    engine.stop(transaction, PAYER)
+    _case_send(engine, transaction, CASE, 1, {"kind": "stop", "part": 0, "at": SURRENDER_END,
+                                              "partialPeriod": "charged"}, effect=1)
+    _case_lift(engine, transaction, CASE, extension)
+    claim = {"kind": "delivery_end", "ended_at": SURRENDER_END, "delivered": True,
+             "cause": "payer"}
+    effects = [{"kind": "end_delivery", "at": SURRENDER_END},
+               {"kind": "stop", "part": 0, "at": SURRENDER_END, "partialPeriod": "charged"}]
+    record = _case_entries_of(transaction, CASE, 1, PAYER, SURRENDER_END, SURRENDER_END,
+                              extension, "payee_signed", claim, effects)
+    record[0]["filing"]["concurrence"] = {
+        "agreement": AGREEMENT, "claim": dict(claim), "signer": SELLER,
+        "proof": {"scheme": "ed25519", "value": "P" * 85 + "A"},
+    }
+    revision, revised = _revise(engine, transaction,
+                                owed_penalty=penalty if first_penalty else 0)
+    record += _case_entries_of(transaction, REVISION, 4, PAYEE, SURRENDER_END, SURRENDER_END,
+                               revision, "payee_filed",
+                               {**claim, "ended_at": REVISED_END, "cause": "payee"}, revised)
+    return record, engine.snapshot(transaction)
+
+
+def _revision(output: Output, penalty: int) -> None:
+    record, snapshot = output
+    assert_payee_revision_ruled(record, snapshot, case_ref=REVISION, earlier_case_ref=CASE,
+                                payee=PAYEE, claimed_end=REVISED_END, authority=AUTHORITY,
+                                penalty=penalty, period_price=PRICE,
+                                period_seconds=PERIOD_SECONDS)
+
+
+def _revision_reversals(snapshot: dict[str, Any]) -> list[int]:
+    return [int(item["event"]["amount"]) for item in snapshot["events"]
+            if item["event"]["kind"] == "reverse"
+            and item["event"]["payload"]["case_ref"] == REVISION]
+
+
+@pytest.mark.parametrize("penalty", [0, PRICE // 2], ids=["no penalty", "penalty below holdings"])
+def test_the_revision_assertion_holds_after_a_payee_ruling(penalty):
+    output = revision_after_payee_ruling_output(penalty)
+    _revision(output, penalty)
+    # Three periods settled, the third reversed by the earlier stop: the revision
+    # returns the second, earned between the two ends, and keeps the first.
+    assert _revision_reversals(output[1]) == [PRICE]
+
+
+def test_the_revision_assertion_holds_after_a_payee_ruling_applied_at_once():
+    output = revision_after_payee_ruling_output(PRICE // 2, at_once=True)
+    _revision(output, PRICE // 2)
+    # The earlier stop at its end settled two periods and reversed nothing: the
+    # revision returns the second.
+    assert _revision_reversals(output[1]) == [PRICE]
+
+
+def test_the_revision_assertion_holds_after_a_payee_signed_ruling_taking_the_first_penalty():
+    output = revision_after_payee_signed_ruling_output(PENALTIES[0])
+    _revision(output, PENALTIES[0])
+    # The payer's stop charged two periods: the revision returns the second and its
+    # penalty, the first on the Agreement, takes the first.
+    assert _revision_reversals(output[1]) == [PRICE, PRICE]
+
+
+def test_a_revision_counting_the_earlier_stops_reversal_again_fails_naming_the_relation():
+    message = _message(lambda output: _revision(output, 0),
+                       revision_after_payee_ruling_output(0, netted=False))
+    assert (f"the authority's reversals of part 0 for case {REVISION}'s stop: expected {PRICE}"
+            in message and f"got {2 * PRICE}" in message), message
+
+
+def test_a_revision_counting_the_earlier_penalty_as_a_refund_fails_naming_the_relation():
+    penalty = PRICE // 2
+    message = _message(lambda output: _revision(output, penalty),
+                       revision_after_payee_ruling_output(penalty, penalty_netted=True))
+    assert (f"the authority's reversals of part 0 for case {REVISION}'s stop: expected {PRICE}"
+            in message and f"got {PRICE - penalty}" in message), message
+
+
+def test_a_second_penalty_fails_naming_the_effects():
+    penalty = PRICE // 2
+    message = _message(lambda output: _revision(output, penalty),
+                       revision_after_payee_ruling_output(penalty, second_penalty=True))
+    assert (f"case {REVISION}: the closed entry's effects, by kind: expected ['end_delivery', "
+            "'stop'], got ['end_delivery', 'stop', 'penalty']") in message, message
+
+
+def test_a_revision_without_the_first_penalty_fails_naming_the_effects():
+    message = _message(lambda output: _revision(output, PENALTIES[0]),
+                       revision_after_payee_signed_ruling_output(PENALTIES[0],
+                                                                 first_penalty=False))
+    assert (f"case {REVISION}: the closed entry's effects, by kind: expected ['end_delivery', "
+            "'stop', 'penalty'], got ['end_delivery', 'stop']") in message, message
+
+
+def test_a_revision_ending_after_the_earlier_claim_fails_naming_it():
+    record, snapshot = revision_after_payee_ruling_output(0)
+    record = _altered(record, "0.filing.request.ended_at", REVISED_END - 1)
+    message = _message(lambda output: _revision(output, 0), (record, snapshot))
+    assert (f"case {REVISION}: the filed claim's end no later than case {CASE}'s: expected True "
+            f"(case {CASE}'s claimed end {REVISED_END - 1}), got False") in message, message
+
+
+def test_a_revision_filed_before_the_earlier_case_closed_fails_naming_it():
+    record, snapshot = revision_after_payee_ruling_output(0)
+    record = _altered(record, "3.sequence", 2)
+    message = _message(lambda output: _revision(output, 0), (record, snapshot))
+    assert (f"case {CASE} closed before case {REVISION} was filed: expected True, got False"
+            in message), message
+
+
+@pytest.mark.parametrize(("path", "value"), [
+    ("3.filing.request.cause", "payer"), ("3.filing.request.revises", CASE),
+], ids=["the payer's claim", "naming the earlier case"])
+def test_a_revision_claim_other_than_the_payees_plain_claim_fails_naming_it(path, value):
+    record, snapshot = revision_after_payee_ruling_output(0)
+    message = _message(lambda output: _revision(output, 0),
+                       (_altered(record, path, value), snapshot))
+    assert f"case {REVISION}: the filed claim: expected" in message, message
+
+
+def test_the_revision_assertion_ignores_references_payloads_signatures_and_observed_at():
+    """A revision's events are told apart by the case their payload names, which
+    the renaming keeps beside the effect ids."""
+    keep = ("case_ref",)
+    _revision(_renamed(revision_after_payee_ruling_output(PRICE // 2), keep), PRICE // 2)
+    _revision(_renamed(revision_after_payee_signed_ruling_output(PENALTIES[0]), keep),
+              PENALTIES[0])
+
+
+def _revision_snapshot_altered(output: Output, change) -> Output:
+    record, snapshot = output
+    snapshot = copy.deepcopy(snapshot)
+    change(snapshot)
+    return record, snapshot
+
+
+def _own_stop(snapshot: dict[str, Any]) -> None:
+    """A stop event of the revision's own, as though payments took a second stop."""
+    stop = next(item for item in snapshot["events"] if item["event"]["kind"] == "stop")
+    snapshot["events"].append({**copy.deepcopy(stop), "sequence": 999, "event": {
+        **stop["event"], "payload": {"case_ref": REVISION, "effect_id": f"{REVISION}:1:1"}}})
+
+
+def _unlifted(snapshot: dict[str, Any]) -> None:
+    snapshot["events"] = [item for item in snapshot["events"]
+                          if not (item["event"]["kind"] == "lift"
+                                  and item["event"]["payload"]["case_ref"] == REVISION)]
+
+
+@pytest.mark.parametrize(("change", "expected"), [
+    (_own_stop, f"the authority's stop events on part 0 for case {REVISION}: expected []"),
+    (_unlifted, f"the authority's lift events on part 0 for case {REVISION}: expected ["),
+], ids=["a stop of its own", "its extension left open"])
+def test_a_revision_moving_payments_otherwise_fails_naming_it(change, expected):
+    message = _message(lambda output: _revision(output, 0),
+                       _revision_snapshot_altered(revision_after_payee_ruling_output(0), change))
+    assert expected in message, message
+
+
+def test_a_revision_ruled_on_another_basis_fails_naming_both_values():
+    record, snapshot = revision_after_payee_ruling_output(0)
+    record = _altered(record, "4.basis", "operator")
+    message = _message(lambda output: _revision(output, 0), (record, snapshot))
+    assert (f"case {REVISION}: the ruled entry's basis: expected 'payee_filed', got 'operator'"
+            in message), message
+
+
+def test_a_revision_ruled_off_its_claimed_end_fails_naming_the_ruled_end():
+    record, snapshot = revision_after_payee_ruling_output(0)
+    for index in (4, 5):
+        record = _altered(record, f"{index}.outcome.0.effect.at", REVISED_END + 1)
+    message = _message(lambda output: _revision(output, 0), (record, snapshot))
+    assert (f"case {REVISION}: the ruling's delivery end: expected {REVISED_END}, got "
+            f"{REVISED_END + 1}") in message, message

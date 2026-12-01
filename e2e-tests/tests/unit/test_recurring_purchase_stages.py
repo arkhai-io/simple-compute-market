@@ -261,10 +261,11 @@ WATCHDOG_ORDER = [
 ]
 #: A rate-dispute row: the deal delivered, the teardown gate armed, its domain's
 #: dispute stages, then the teardown. The seller's filing, the spot seller's,
-#: the penalty above every holding and the held ruling's resend reserve the
-#: part before their rulings fall past the first reservation; the buyer's
-#: contested case, the lost filing answer, the buyer's end with payments
-#: unreachable and the setup charge alone held are ruled inside it.
+#: the penalty above every holding, the held ruling's resend and the earlier
+#: evidence after a filed end reserve the part before their rulings fall past
+#: the first reservation; the buyer's contested case, the lost filing answer,
+#: the buyer's end with payments unreachable, the setup charge alone held and
+#: the site's end before the buyer's case are ruled inside it.
 SELLER_FILING_ORDER = [*READINESS, *PURCHASE, *DELIVERY, RESERVATION, *TEARDOWN]
 CONTESTED_CASE_ORDER = [*READINESS, *PURCHASE, *DELIVERY, *TEARDOWN]
 #: The case over a paid-out part: the recurring purchase's buyer's end, the
@@ -307,7 +308,8 @@ LIVE_ORDER = [*READINESS, *PURCHASE, *DELIVERY]
 #: first reservation, which the reservation must precede in its module.
 SETS_PAST_THE_FIRST_RESERVATION = (
     "Exhaustion07_FundsRunOut", "MaximumTerm07_TermEnds", "SellerFiling10_RulingApplied",
-    "HeldRuling10_StopAnswerLost",
+    "HeldRuling10_StopAnswerLost", "Revision08_SellerFailsLater",
+    "Revision10_EarlierRulingApplied",
 )
 
 ORDERS = {
@@ -355,6 +357,8 @@ ORDERS = {
     SCENARIOS / "vms" / "rate_dispute" / "test_penalty_above_holdings.py": SELLER_FILING_ORDER,
     SCENARIOS / "vms" / "rate_dispute" / "test_setup_alone_held.py": CONTESTED_CASE_ORDER,
     SCENARIOS / "vms" / "rate_dispute" / "test_paid_out_case.py": PAID_OUT_ORDER,
+    SCENARIOS / "vms" / "rate_dispute" / "test_earlier_evidence.py": SELLER_FILING_ORDER,
+    SCENARIOS / "vms" / "rate_dispute" / "test_site_end_unheard.py": CONTESTED_CASE_ORDER,
     **{
         SCENARIOS / "vms" / "live" / module: LIVE_ORDER
         for module in ("test_buyer_stop.py", "test_funds_exhausted.py", "test_preemption.py",

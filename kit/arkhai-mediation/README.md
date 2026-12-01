@@ -80,7 +80,12 @@ env -u ALL_PROXY -u all_proxy NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,12
   since the caller's operation store records only that it was sent. Under a store
   marketplace 0.4.0's adapter wrote, whose one writer names no claim, a changed
   claim is pending until any delivery-end is on the record. `MediationClient.describe()` reads the authority's public
-  description at its root, validated as the published `Description`.
+  description at its root, validated as the published `Description`. Its
+  `automatic_rulings.delivery_end` says which delivery-end claims the authority
+  rules without a person: the first payee-endorsed claim, and, where `revisions`
+  is present, a payee's revision ending no later than the latest earlier claim,
+  ruled once every earlier case has closed or applied its effects; with
+  `revisions` absent every later claim goes to an operator.
   The authority has no record for an Agreement until its first filing, and
   answers a read of the first record page `404 invalid_request`. `read`, which
   the delivery-end filing also reads through, takes that answer as an accepted,
@@ -133,7 +138,7 @@ env -u ALL_PROXY -u all_proxy NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,12
 
 The published delivery-end revision is vendored (see [provenance](schema/SOURCE.md)),
 and the adapter maps delivery-end intents for either party. `RulingTraceFake`
-replays the 14 published automatic-ruling/manual-guard/recovery traces, delegating
+replays the 16 published automatic-ruling/manual-guard/recovery/revision traces, delegating
 payments execution to an injected peer rather than implementing mediation rules.
 The library integration suite compares canonical signed record, payment event,
 receipt and snapshot bytes with the shared payments authority. The payments kit

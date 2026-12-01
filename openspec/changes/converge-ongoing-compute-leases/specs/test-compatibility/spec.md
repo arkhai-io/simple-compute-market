@@ -165,6 +165,87 @@ observation made, failed or unproven.
 - **THEN** the revision observation is unproven, naming the requirement, and is never
   reported made
 
+### Requirement: Lanes run a mediation double that answers from programmed rules
+
+Every lane MUST run a mediation double, recommended by the lane's registries, that reproduces the dispute authority's API mechanics — authentication, idempotency, the filing's admission checks, signed per-agreement records and cursors, the respondent listing, the closed-case refusal, extensions at the payments double, execution of a ruling's per-part `reverse`, `stop` and `penalty` effects and the record of its delivery end — and takes every ruling from a scenario-programmed rule or operator decision. A `stop` MUST be applied as one stop event from the double's own account through the part's `chosen` stop entry, carrying the partial-period treatment the ruling names; when its time has passed, payments stops the part now, and once the stop is accepted the double MUST reverse to the payer the earnings beyond what a stop at that time would have earned under that treatment, less what earlier reversals of the part returned, a penalty's excepted, as far as the part still holds them, attributed to the stop, as the dispute authority documents a stop effect and nets a revision against earlier rulings, and MUST send no such reversal when there is none. A `penalty` MUST be applied as reversals of earned amounts still held, across the transaction's parts in mandate order, up to the penalty and no further than what is held. It MUST NOT compute a ruling, and with no matching rule it MUST rule nothing. It MUST refuse at install, and install nothing for, a rule or decision whose ruling carries an `award`, which the contract makes unexecutable on `arkhai.payments.v1`.
+
+#### Scenario: A case is filed with no rule installed
+
+- **WHEN** a party files a case and no rule matches it
+- **THEN** the double accepts the filing, sends `extend` for each part to the payments double as the authority's own account, and reports each part `held` with its reference, or, when payments refuses it as nothing held, `not_held` with a reason classified from the part's signed amounts: `paid_out` when any money was released, otherwise `reversed` when any was reversed or refunded, otherwise `nothing_held`
+- **AND** the case stays open and unruled, unless every part is `not_held`, when the contract's automatic dismissal closes it with nothing held
+
+#### Scenario: A filing's Agreement is not the payment's
+
+- **WHEN** a party files a case whose Agreement's JCS SHA-256 differs from the `deal` in the transaction's signed payment receipt
+- **THEN** the double rejects the filing with `agreement_hash_mismatch`, reserves no case, and extends no part
+
+#### Scenario: Protection cannot be established
+
+- **WHEN** the payments double refuses an extend for any reason but nothing held, or cannot be reached
+- **THEN** the filing is answered `error` with `protection_incomplete`, no part is reported `not_held`, and a retry under the same key completes the filing once payments answers
+
+#### Scenario: A programmed ruling is applied
+
+- **WHEN** a rule supplies a ruling's basis, delivery end and per-part effects for a matching case
+- **THEN** the double records the ruling in the signed per-agreement record, applies each effect at the payments double with a stable effect key and the case reference, and then lifts only that case's extensions
+
+#### Scenario: A programmed ruling stops a rate part
+
+- **WHEN** a rule or operator decision rules `stop` with `returned` on a running rate part
+- **THEN** the double sends one stop event as its own account through the part's `chosen` entry with `returned`, the payments double records the part stopped with cause `authority`, and a repeated application sends the same event
+
+#### Scenario: A programmed stop's time has passed
+
+- **WHEN** a rule or operator decision rules `stop` with `returned` at a time before the double's clock, on a rate part that has earned a period since that time
+- **THEN** the double sends the stop event with no time, and once payments accepts it sends one `reverse` of the earnings beyond what a stop at that time would have earned, as far as the part holds them, carrying the stop's effect id under a key beneath the stop's
+- **AND** a stop at a passed time with nothing earned since, or at a time not yet reached, is followed by no reversal
+
+#### Scenario: A later case's stop on a part an earlier ruling stopped
+
+- **WHEN** a ruling's `stop`, at a time before the part's stop, applies to a rate part an earlier case's ruling stopped, that ruling having reversed earnings past its own stop's time and taken a penalty
+- **THEN** payments answers the stop with the stop the part holds, and the double reverses what that stop settled beyond what a stop at the later ruling's time would have earned, less the earlier stop's reversal and not the penalty's, as far as the part holds it
+
+#### Scenario: A programmed penalty exceeds what is held
+
+- **WHEN** a ruling's `penalty` exceeds the earned amounts still held across the transaction's parts
+- **THEN** the double reverses what is held, part by part in mandate order, and nothing beyond it
+
+#### Scenario: A rule programs an award
+
+- **WHEN** a scenario installs a rule or decision whose ruling carries an `award`
+- **THEN** the double refuses it with a typed code and installs nothing
+
+#### Scenario: A ruling waits at its gate
+
+- **WHEN** a rule's ruling with a delivery end and a reverse is held at its gate
+- **THEN** the double records the ruled entry with the delivery end and the reverse `prepared`, sends nothing to payments, and applies both, lifts the case's extensions and closes the case only once the rule is resumed
+
+#### Scenario: Payments fails between two effects
+
+- **WHEN** the payments double refuses or drops a ruling's second effect after the first committed
+- **THEN** the ruling is recorded as incompletely applied, and resuming applies the remaining effect without applying the first twice
+
+#### Scenario: Closing a case still applying its ruling is refused
+
+- **WHEN** a scenario closes a case whose ruling has an effect payments has not applied
+- **THEN** the double refuses the close, lifts nothing, and the case stays applying with its effect prepared
+
+#### Scenario: Appends follow the contract
+
+- **WHEN** either party appends evidence to an open case, or the payer appends concurrence, or anyone appends to a closed case
+- **THEN** the evidence is recorded under its actor and idempotency key, the payer's concurrence is refused because only `mandate.to` may concur, and the closed case refuses the append
+
+#### Scenario: A party reads after an absence
+
+- **WHEN** a party reads an agreement's record from its retained cursor
+- **THEN** it receives the signed entries after that cursor in sequence, an authorized party reading an agreement with no cases receives an empty signed page, and an unknown agreement or unauthorized reader receives the contract's refusal
+
+#### Scenario: The double's deviation is stated
+
+- **WHEN** a payee files, or concurs in, a `delivery_end` claim that the dispute authority would rule mechanically
+- **THEN** the double rules it only when a rule says so, and its README and this specification state that deviation from its producer
+
 ## ADDED Requirements
 
 ### Requirement: The remaining rate rows are qualified on lane time

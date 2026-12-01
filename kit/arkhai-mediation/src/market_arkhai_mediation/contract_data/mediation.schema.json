@@ -202,6 +202,16 @@
       ],
       "additionalProperties": false
     },
+    "AutomaticRulings": {
+      "type": "object",
+      "properties": {
+        "delivery_end": {
+          "$ref": "#/$defs/DeliveryEndAutomaticRuling"
+        }
+      },
+      "additionalProperties": false,
+      "description": "The claim kinds ruled without a person, keyed by kind. A kind absent is ruled by an operator."
+    },
     "AwardEffect": {
       "type": "object",
       "properties": {
@@ -436,6 +446,33 @@
       "additionalProperties": false,
       "description": "Final decision after effects apply and this case’s extensions are lifted; operator dismissal has an empty outcome."
     },
+    "DeliveryEndAutomaticRuling": {
+      "type": "object",
+      "properties": {
+        "endorsement": {
+          "type": "string",
+          "const": "payee"
+        },
+        "first_claim": {
+          "type": "string",
+          "const": "mechanical"
+        },
+        "revisions": {
+          "$ref": "#/$defs/DeliveryEndRevisions"
+        },
+        "premature_stop_penalty": {
+          "type": "string",
+          "const": "once_per_agreement"
+        }
+      },
+      "required": [
+        "endorsement",
+        "first_claim",
+        "premature_stop_penalty"
+      ],
+      "additionalProperties": false,
+      "description": "The first delivery_end on an Agreement is ruled without a person when the payee endorsed it; later ones only as revisions, and none when revisions is absent. The premature-stop penalty is taken at most once per Agreement."
+    },
     "DeliveryEndClaim": {
       "type": "object",
       "properties": {
@@ -464,6 +501,30 @@
         "cause"
       ],
       "additionalProperties": false
+    },
+    "DeliveryEndRevisions": {
+      "type": "object",
+      "properties": {
+        "cause": {
+          "type": "string",
+          "const": "payee"
+        },
+        "ended_at": {
+          "type": "string",
+          "const": "no_later_than_latest_earlier_claim"
+        },
+        "ruled_after": {
+          "type": "string",
+          "const": "earlier_cases_closed_or_applied"
+        }
+      },
+      "required": [
+        "cause",
+        "ended_at",
+        "ruled_after"
+      ],
+      "additionalProperties": false,
+      "description": "A later delivery_end is ruled without a person only as a revision of the latest earlier delivery_end case: payee-endorsed, of this cause, ending no later than that case's claim, and ruled once every case filed before it has closed or applied all its effects. Its effects net against what the Agreement's rulings applied."
     },
     "Description": {
       "type": "object",
@@ -510,8 +571,7 @@
           "$ref": "#/$defs/RecordRetentionPolicy"
         },
         "automatic_rulings": {
-          "type": "string",
-          "const": "payee_endorsed_delivery_end_once_per_agreement"
+          "$ref": "#/$defs/AutomaticRulings"
         },
         "default_outcome": {
           "type": "null"
@@ -1983,7 +2043,7 @@
       "minLength": 1,
       "maxLength": 2048,
       "pattern": "^https?:\\/\\/[^\\s]+$",
-      "description": "HTTPS receiver URL; development permits HTTP loopback only."
+      "description": "HTTPS receiver URL; mock mode permits HTTP loopback only."
     },
     "WindowSeconds": {
       "type": "integer",

@@ -13,7 +13,7 @@ import pytest
 
 from lane_double_controls import ControlError, Rule, Ruling
 from market_arkhai_mediation.contract import wire
-from market_arkhai_mediation.models import ReadAfter
+from market_arkhai_mediation.models import Filing, ReadAfter
 from market_arkhai_payments.canonical import agreement_hash
 from market_arkhai_payments.errors import PaymentsAPIError, PaymentsTransportError
 
@@ -537,3 +537,45 @@ def test_a_passed_stops_reversal_is_derived_once_and_resent_as_it_was() -> None:
     assert failing.reads == reads
     assert lane.part(transaction)["held"] == str(earned_then)
     assert controls.cases(transaction).cases[0].state == "closed"
+
+
+def test_a_revisions_stop_on_a_part_an_earlier_case_stopped_reverses_only_the_earnings_between(
+) -> None:
+    # The first case's stop, prorated at ten minutes into the second hour, is applied
+    # half way through it: a stop now earning 150, its reversal returning the 34
+    # earned past the ruled time, then a penalty of 10. The revision's stop, at ten
+    # minutes into the first hour, is answered with that stop; it owes back what a
+    # stop then would not have earned, less the 34 already returned but not the
+    # penalty: the 100 earned between the two ends.
+    lane, sent, transaction = _rate_lane()
+    controls = lane.controls()
+    first_end, revised_end = T0 + HOUR + 600, T0 + 600
+    controls.install_rule(Rule.model_validate(RULE | {"ruling": _ruling(
+        {"kind": "stop", "part": 0, "at": first_end, "partialPeriod": "prorated"},
+        {"kind": "penalty", "amount": "10"})}))
+    first = _file(lane, transaction)["case"]["case_ref"]
+    controls.delete_rule("payee-end")
+    controls.install_rule(Rule.model_validate(RULE | {
+        "rule_id": "payee-revision",
+        "ruling": _ruling({"kind": "stop", "part": 0, "at": revised_end,
+                           "partialPeriod": "prorated"})}))
+
+    async def revise() -> dict:
+        claim = wire(filing(transaction))
+        claim["request"]["ended_at"] = revised_end
+        revision = Filing.model_validate(claim)
+        async with lane.client("seller") as client:
+            return wire(await client.file(revision, idempotency_key="filing-2"))
+    second = run(revise())["case"]["case_ref"]
+
+    earned_then = int(RATE_PRICE) * 600 // HOUR
+    reverses = lane.events(transaction, "reverse")
+    assert [(event["requestId"], event["event"]["amount"]) for event in reverses] == [
+        (f"mediation:{first}:1:effect:1:reverse", "34"),
+        (f"mediation:{first}:1:effect:2:part:0", "10"),
+        (f"mediation:{second}:1:effect:1:reverse", str(150 - earned_then - 34)),
+    ]
+    assert len(lane.events(transaction, "stop")) == 1
+    assert [key for key, _ in sent.sent("stop")] == [
+        f"mediation:{first}:1:effect:1", f"mediation:{second}:1:effect:1"]
+    assert [case.state for case in controls.cases(transaction).cases] == ["closed", "closed"]

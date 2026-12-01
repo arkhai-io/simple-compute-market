@@ -1412,7 +1412,16 @@ round's sessions 6 and 6a, which do not use the trace, and to leave 5e, 5f and 6
 the publication arrives. Whoever resumes 5e starts at 5e.1 with the publication's schema
 and vectors files and their content hashes.
 
-- [ ] 5e.1 Vendor the dispute authority's mediation publication that carries R4 — its
+Resumed, 2026-12-01: the publication carrying R4 exists, identified here by its content
+digests alone (below). The owner's word through the change's coordinator directed 5e to
+proceed as planned, with the producer's decisions that shape it: `automatic_rulings` is a
+structure, not a string, and its `delivery_end.revisions` is what advertises mechanical
+revisions; `payee-revision-after-payee-ruling` is row 3's trace and the one section 5f's
+shared assertion follows, and `payee-revision-after-payee-signed-ruling` row 2's; only
+`cause=payee` claims count as revisions; a revision waits behind any earlier case not
+closed or applied, with no timer; penalty reversals do not count as refunds when netting.
+
+- [x] 5e.1 Vendor the dispute authority's mediation publication that carries R4 — its
   `automatic_rulings` value for mechanical revisions and its trace of a payee revision
   ruled against an earlier mechanical ruling — as
   [`kit/arkhai-mediation/schema/SOURCE.md`](../../../kit/arkhai-mediation/schema/SOURCE.md)
@@ -1421,7 +1430,33 @@ and vectors files and their content hashes.
   `describe()` returns a description advertising mechanical revisions. While the
   producer has published no such revision, the session stops and reports it: the
   change waits on that capability.
-- [ ] 5e.2 Add under `e2e_vm_rate_dispute`, each on its own rate deal, rulings programmed
+  Done: both files copied together from one publication into
+  `kit/arkhai-mediation/src/market_arkhai_mediation/contract_data/` —
+  `mediation.schema.json`, SHA-256 `dc0c5617…503c`, and `mediation.vectors.json`,
+  `6e0d5340…8d38` — with `publication.json` naming both digests; `make generate-models`
+  changed nothing, `Description` not being a transport model. The schema's
+  `automatic_rulings` is now `{delivery_end: {endorsement: payee, first_claim: mechanical,
+  revisions: {cause: payee, ended_at: no_later_than_latest_earlier_claim, ruled_after:
+  earlier_cases_closed_or_applied}, premature_stop_penalty: once_per_agreement}}`, with
+  `revisions` absent for an authority that rules none; the single-string value is refused,
+  with no compatibility path, the producer having changed its v1 interface in place before
+  its 1.0.0. The vectors add the two revision traces; every earlier trace keeps its
+  records, effects and snapshots, its first filing making one payments call fewer. Library
+  integration, `make -C kit/arkhai-mediation test`: passed (141). `test_ruling_traces.py`,
+  parametrized over the vectors, replays both revision traces through the client and
+  through the adapter, which files each revision as a case of its own naming no earlier
+  one (four new cases). `test_describe.py`: `describe()` returns the published
+  description, its `automatic_rulings.delivery_end` advertising mechanical revisions and
+  `case_concurrency.rulings` `net_prior_effects`; a description without `revisions` is
+  returned without them. Unit, `test_advertisement.py`: the single-string form, revisions
+  of cause `payer`, and a `delivery_end` entry without `first_claim` are refused.
+  test-before at `3185b9f34`: the two new `describe` cases and three advertisement cases
+  fail. The kit's README names the advertisement and the sixteen traces. Differs from the
+  plan: no version bump, the kit being already a minor version past `dev`'s 0.3.2 for this
+  change (0.4.0, section 2.1), and one bump per change being what `make
+  check-version-bumps` holds. The publication matches what 5e.2 and 5f need; what 5f
+  must arrange for its deal is in the handoff below.
+- [x] 5e.2 Add under `e2e_vm_rate_dispute`, each on its own rate deal, rulings programmed
   from the vendored revision trace: the site's end of a lease the storefront has not
   heard of — event delivery and the storefront's loops held, the site terminating the
   lease, the buyer's `market end` filing its case with the storefront's concurrence, one
@@ -1433,10 +1468,216 @@ and vectors files and their content hashes.
   assertion is the one section 5f's live scenario shares (D6, D8, D9; the delta's
   scenario "The site's report arrives after the buyer's case"). Verify each locally
   against the VM lane.
-- [ ] 5e.3 Verify the section: `make -C kit/arkhai-mediation test`, `e2e_vm_rate_dispute`
+  Done: two modules under `e2e_vm_rate_dispute`, their stages a new revision section of
+  `rate_dispute_stages.py`, their hosts, pools, resources and GPU models (`GB10`, `RTX
+  4000 Ada`) in `host_registry.py`, their orders in
+  `tests/unit/test_recurring_purchase_stages.py`:
+  - `test_earlier_evidence.py`, row 3, on the spot option: `Reservation06`,
+    `RateDispute07` (a minute into the second period, t1), `Revision07` (with event
+    delivery and the storefront's loops held, the site's operator terminates the lease
+    through the provisioning client's `terminate_lease`; the lease `releasing`, the
+    storefront's delivery still active with no end), `Revision08` (a period on, t2, two
+    periods held), `SellerFiling08` and `SellerFiling09` (the administrator's end at t2,
+    filed as the payee), `Revision10` (a period on, the first ruling resumed: a stop now
+    and the period earned after t2 reversed, no penalty under spot, closed, asserted
+    through `assert_payee_filing_ruled`), `Revision11` (the first rule removed, a gated
+    rule ruling the next payee filing as `payee-revision-after-payee-ruling` rules a
+    revision: `payee_filed`, `delivery_end_at` t1, a `stop` there returning its period, no
+    penalty), `Revision12` (one event-delivery step, one servicing step: the recorded end
+    the site's, at t1, its cause `termination`; two cases at the double, the first closed
+    and the revision `applying`, waiting; every storefront filing accepted, the last
+    naming the revision; the rate part holding one open extension; payments holding no
+    event from the seller's account but its billing start), `Revision13` (one more step
+    while the ruling waits: listed `ending` with `case_open`, `open_cases` the revision,
+    no `filing_unanswered`, nothing more filed), `Revision14` (resumed: asserted through
+    the new `producer_assertions.assert_payee_revision_ruled`), `Revision15` (one step:
+    the recorded end `ruling` at t1, nothing more filed, `begin_teardown` from the lease
+    the site's own end left releasing), the teardown, `RateDispute12` and the new
+    `Revision16` (listed `ended`, the double holding both cases, closed). The lane run
+    logged the first ruling reversing 250000 and the revision another 250000, the part
+    keeping the first period.
+  - `test_site_end_unheard.py`, row 2, on-demand: `RateDispute07` and `Revision07` as
+    above at t_s, `Revision08b` (a minute on, an ungated rule ruling the buyer's filing as
+    a payee-signed claim: a stop at the claimed end under the payer's `charged`
+    treatment), `Revision09b` (the buyer's `market end --end-now-regardless`: its stop
+    accepted, charging the second period, `assert_payer_stop`; the storefront's receipt at
+    the lane instant, `buyer_surrender`, carrying its concurrence; the case ruled at once
+    and closed, `assert_payer_surrender_ruled`, nothing reversed; the storefront's end
+    `buyer_surrender`, no filing of its own), then `Revision11` to `Revision16` as above,
+    the revision's rule taking the Agreement's penalty, the first on the Agreement, as
+    `payee-revision-after-payee-signed-ruling` rules. The assertion held the revision's
+    stop reversal to the second period, and the lane logged 500000 reversed in all, the
+    part keeping nothing, its penalty taking the first period.
+    `assert_payee_revision_ruled` takes one earlier case and reads each case's own payment
+    events by the case its payload names: the revision filed once by the payee, its claim
+    exactly the plain `delivery_end` of a delivered deal at the claimed end with cause
+    `payee`, no later than the earlier claim, filed after the earlier case closed, held
+    and lifted by its own extension; ruled `payee_filed` with a delivery end and a `stop`
+    returning its period at the claimed end, and a `penalty` only where the earlier case's
+    ruling took none; no stop of its own at payments; the stop's reversals what the part's
+    stop settled, less the earlier case's reversals but its penalty's, less what a stop at
+    the claimed end keeps, capped at what the part held; the penalty capped at what the
+    part held after that. It holds a deal whose only part is the rate part: both traces
+    also reverse once parts' unserved shares, which it would refuse as a `reverse` effect.
+    Unit, `test_producer_dispute_assertions.py`, on the payments engine's output: holding
+    after a payee's ruling applied a period late with no penalty and with one below the
+    holdings, after one applied at once, and after a payee-signed ruling taking the first
+    penalty; failing, naming the field and both values, on a reversal counting the earlier
+    stop's reversal again, one counting the earlier penalty as a refund, a second penalty,
+    a missing first penalty, an end later than the earlier claim, a revision filed before
+    the earlier case closed, a payer's claim, a claim naming the earlier case, a stop of
+    the revision's own, its extension left open, another basis, a ruled end off the claim;
+    ignoring references, payloads but for their effect ids and case references, signatures
+    and `observedAt`: passed (99 in the module). The other assertions' ignore-cases keep
+    only the effect ids, as before. Outside the plan, the mediation lane double's stop
+    rule: a stop whose time had passed reversed what the part earned beyond a stop at the
+    ruling's time, capped at what it held, without netting earlier reversals, so a
+    revision's stop on a part an earlier ruling stopped returned the earlier stop's
+    reversal a second time (the producer's trace: 200 reversed where the double's rule
+    gives 300). `stop_reversal_amount` now subtracts every earlier reversal of the part
+    but a penalty's, which it tells by the double's own penalty key
+    (`…:effect:<n>:part:<i>`, the producer's traces' scheme too), netting by amount, not
+    by which earnings each returned. `test-compatibility`'s requirement "Lanes run a
+    mediation double that answers from programmed rules" states the stop's reversal, so
+    the change's delta gains it as MODIFIED, the netting in its text and a scenario for a
+    later case's stop on a part an earlier ruling stopped. Unit `test_stop_reversal.py`
+    (an earlier stop reversal and a reverse netted, a penalty's not, another part's not;
+    and, over both vendored revision traces, the reversal each trace's revision stop
+    brings, derived from the trace's snapshot after that stop) and application integration
+    `test_rulings.py`
+    (`test_a_revisions_stop_on_a_part_an_earlier_case_stopped_reverses_only_the_earnings_between`,
+    through the typed control client and the kit's client): passed, `make -C
+    tools/mediation-lane-double test` (117); test-before at `3185b9f34`: the three written
+    before the fresh-context check fail; the trace cases collect nothing there, the base's
+    vectors carrying no revision trace. The double's README and `test-compatibility`'s
+    companion describe the netting. No version bump: the double is already 0.3.0 against
+    `dev`'s 0.2.1 (5a.1). System level, the VM lane locally on fresh stacks under
+    `E2E_VMS_PROJECT=coc-converge-vm`: both modules passed on the first run (79); 5e.3
+    records the runs after the fresh-context check's fixes. Differs from the plan:
+  - Row 3's earlier seller failure is the site's termination before the seller's own
+    end, held unheard: a storefront records a failure at the lane's instant, which only
+    moves forward, so only the site's report can carry an instant earlier than a filed
+    end. Row 3 runs on the spot option: under the on-demand preset the first ruling's
+    penalty (24 periods) takes every holding, and payments then refuses to extend the
+    stopped part (`hold_not_extendable`), so the revision would be `not_held` and
+    dismissed, with no reversal to show; spot states no penalty, so "no second penalty"
+    is shown as the revision carrying no penalty effect.
+  - Row 2's revision takes the Agreement's penalty, the first on the Agreement, as the
+    trace the owner assigned it rules, and so returns the first period by the penalty
+    beside the earnings between the two ends. The delta's scenario "The site's report
+    arrives after the buyer's case" says the revision ruling "returns only the earnings
+    between the two ends with no second penalty": the stop's reversal is those earnings
+    and no second penalty is taken, but the payer gets back more; the delta is left as
+    written, for the round's triage.
+  - Row 2's part was stopped by the payer first, which no producer trace covers (the
+    signed trace's part was stopped by the first ruling's stop), so its revision's
+    reversal is the double's stop rule, named unqualified in its module docstring, README
+    row and the marker, and added to the existing unowned row in
+    `openspec/changes/README.md`.
+  - Each row lists the revision `case_open` from a second servicing step
+    (`Revision13`): the cycle's saved read of the authority precedes its filing
+    dispatch, so the step that files the revision lists it next time.
+  - Whether the event-delivery step's push or the servicing step's lease read brought
+    the site's end to the storefront is not observed: the step reads the lease in any
+    case, and a pushed report may park its destination (section 4's unowned row).
+- [x] 5e.3 Verify the section: `make -C kit/arkhai-mediation test`, `e2e_vm_rate_dispute`
   passing locally on a fresh stack, the e2e unit suite, and `change-workflow run
   pre-commit converge-ongoing-compute-leases`. End-to-end: `e2e_vm_rate_dispute`, which
   validation's pipeline run must show passing.
+  `make -C kit/arkhai-mediation test`: passed (141). `make -C tools/mediation-lane-double
+  test`: passed (117). e2e unit suite (`make -C e2e-tests test-unit`): passed (1566, 1
+  skipped) before the fresh-context checks; the focused modules after them,
+  `test_producer_dispute_assertions.py` (99) and `test_recurring_purchase_stages.py`, and
+  the whole suite again in the pre-commit below. System level, locally under the change's
+  own project names, each stack taken down after: on a fresh VM stack,
+  `e2e_vm_rate_dispute` in full passed (464), its thirteen rows; on a fresh bare-metal
+  stack (`E2E_BARE_METAL_PROJECT=coc-converge-bm`), `e2e_bare_metal_rate_dispute`, whose
+  rows share the closing stage this section split and the mediation double, passed (489);
+  both before the fresh-context checks, which added assertions to `Revision12` and the
+  rule's part to `Revision08b`; on a fresh VM stack after them, the two new modules
+  passed again (79). The changes after that run are docstrings, notes, the double's
+  docstring and a unit test of it. `change-workflow run pre-commit` on the final code:
+  after-functional-change passed; pre-commit-functional passed (check-packaging, which
+  `schema/SOURCE.md` asks after a refresh, and `test`, every suite, in 545s);
+  pre-commit's only failure is the expected citation of section 7's attachment,
+  `docs/attachments/converge-ongoing-compute-leases/live-verification.md`, which that
+  section creates. End-to-end scenarios confirmed as planned: `e2e_vm_rate_dispute` runs
+  both rows of this section.
+
+  Fresh-context check of the section's diff, and what came of it:
+  - `Revision12` did not assert the site's end's cause, which the notes stated: it now
+    holds `termination`, the last filing naming the revision and one open extension.
+  - The double's stop rule changed with no delta for the requirement that states it:
+    the change's `test-compatibility` delta gains "Lanes run a mediation double that
+    answers from programmed rules" as MODIFIED, with a scenario.
+  - The assertion's docstring claimed every earlier ruling where the code reads one
+    earlier case, and a hosted authority's at-once ruling was claimed without a test:
+    narrowed, and a unit case added; the filed claim's `delivered` now compared exactly;
+    failure cases name both values, with more of them; the other assertions'
+    ignore-cases keep payloads' effect ids alone again.
+  - Wording for row 2 said "the earnings between the two ends" where its reversal is
+    the period the payer's `charged` stop took: the stages, marker and docstrings now
+    say what the stop settled beyond what a stop at the site's end keeps.
+  - `Revision08b` hard-coded the rate part's index; blank lines and long lines; the
+    double's README restored that it nets by amount.
+  - Declined, for the round's triage: the delta scenario "The site's report arrives after
+    the buyer's case" says `market end`, where the row's buyer, as row 1's, runs `market
+    end --end-now-regardless`, the path with a receipt and a `delivery_end(cause=payer)`
+    filing (5b.1), and says the ruling "returns only the earnings between the two ends",
+    where the trace the owner assigned row 2 also takes the first penalty (5e.2); and
+    `design.md`'s R4, which says `automatic_rulings` "takes a new value", where it is now
+    a structure — both the design's and the owner's to word.
+
+  The second fresh-context check, after those fixes:
+  - Three places said the revision's live verification scenario shares the assertion,
+    which section 5f has not written: dropped from the README, `Revision14` and the
+    module docstring; 5f adds it.
+  - `Revision12` and `Revision07` docstrings claimed what the stages do not check (the
+    open extension's owner, the teardown held): trimmed. Row 2's docstring said the payer
+    pays nothing, which no stage asserts directly: it now says the payer pays only what
+    the part kept, which `RateDispute12` holds.
+  - The claim that the double nets as the producer's traces do had no test: the double's
+    unit suite now runs its rule on both vendored revision traces.
+  - The 5f handoff's "a hosted authority rules at once, so its stop reverses nothing"
+    was wrong as a general statement: qualified.
+  - Declined: a promotion-record row and a proposal clause for the double's netting,
+    which is a fix under D12's "effects executed", not a decision, and `design.md` and
+    `proposal.md` are planning's; editing the permanent companion before closeout, as
+    sections 5d, 6 and 6a did, the companion matching the code.
+
+  Handoff:
+  - For 5f: `assert_payee_revision_ruled` is the shared assertion; it takes the one
+    earlier case and reads each case's events by the case their payload names, which the
+    producer's traces carry too, and holds a deal whose only part is the rate part. Its
+    deal must leave the part holding money after the first ruling: once an earlier penalty
+    has taken every holding, payments refuses to extend the stopped part and the revision
+    is `not_held` and dismissed. The on-demand preset's penalty takes every holding; the
+    lane twin runs on the spot option. Where the first filing is ruled before the part
+    earns past its claimed end, its stop reverses nothing and the revision's reversal is
+    what the stop settled less what a stop at the revised end keeps; where it earns past
+    it first, as in the producer's `payee-revision-after-payee-ruling`, the earlier stop's
+    reversal is netted; the assertion holds both, as its unit cases show.
+  - For 5f: the earlier seller failure is the site's termination before the seller's
+    end, with the report unheard (`Revision07`): in a live topology the scenario needs
+    the site's event delivery and the storefront's servicing held, or the storefront
+    hears of the termination before its own end. `describe()`'s
+    `automatic_rulings.delivery_end.revisions` is what an authority ruling revisions
+    advertises; a description the vendored schema refuses raises
+    `MediationProtocolError`.
+  - For 6b: `Revision07`, `Revision08b`, `Revision09b` and `Revision11` to `Revision16`
+    reach the domain only through the purchase driver and the shared helpers;
+    `Revision07` terminates the lease `deal_state.deal_lease` resolved, through the
+    provisioning client. A twin lists them in
+    `test_site_end_unheard.py`'s order with bare metal's listing stages.
+  - A rule on the mediation double matches every filing on the transaction from its
+    filer, so a row filing a second payee claim removes the first rule before
+    installing the next (`Revision11`).
+  - The storefront records a site's termination it was not asked for with cause
+    `termination` until a ruling's end replaces it.
+  - `RateDispute13` holds the double to the row's one case, `Revision16` to both; both
+    are `_deal_listed_ended`.
+  - The GPU models no e2e module names yet, for 6b: `RTX 4500 Ada`, `RTX 5000 Ada`.
+    5d's list is superseded.
 
 ## 5f. The revision's live verification scenario
 

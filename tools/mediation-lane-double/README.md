@@ -81,11 +81,15 @@ effect's id, `<case_ref>:<ruling>:<n>`, under keys stable within the Agreement:
   payments has accepted and recorded that stop, the earnings beyond what a stop
   at the ruling's time would have earned under that treatment — the periods
   completed by then at the receipt's period price, and the started period's
-  share — are reversed to the payer, as far as the part still holds them, as one
-  reverse event carrying the stop's id, under a key beneath the stop's; none is
-  sent when nothing is beyond it. It is derived once and kept, and earnings an
-  earlier reversal took are not told apart from those it left, where the
-  authority reconstructs each reversal's offsets;
+  share — less what earlier reversals of the part returned, a penalty's
+  excepted, are reversed to the payer, as far as the part still holds them, as
+  one reverse event carrying the stop's id, under a key beneath the stop's; none
+  is sent when nothing is beyond it. It is derived once and kept. A part an
+  earlier case stopped answers a later case's stop with the stop it holds, so a
+  revision ending earlier reverses only the earnings between its end and what
+  the earlier rulings left, as the authority's published revision traces net
+  them. Earlier reversals are netted by amount, not by which earnings each
+  returned, where the authority reconstructs each reversal's offsets;
 - a `penalty` is reversals of the earned amounts the transaction's parts still
   hold, read once every earlier effect is applied: part by part in mandate order,
   up to the penalty and no further than what is held, each under a key beneath
