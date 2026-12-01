@@ -5,16 +5,15 @@ Application integration: the running registry, in process, through the typed
 client, its startup run where a test shows what startup derives; the public
 operation's refusals through raw requests carrying a public request's identity,
 which the typed client never sends to a wrong path or method nor with signature
-fields; a replayed answer through a transport that returns it; and a read carrying
-an account certificate signed through the identity kit's profile, since the typed
-client carries no certificate, its answer verified as the typed client verifies one.
+fields; a replayed answer through a transport that returns it.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
-import uuid
+import json
+from unittest.mock import MagicMock
 
 import httpx
 import injected_time
@@ -23,19 +22,17 @@ from market_authenticated_requests import REPLAY_TABLE
 from market_core import RegistryDescriptor
 from market_identity import (
     Ed25519Signer,
-    MarketRequest,
     RequestBinding,
     TrustedIdentitySet,
     VerificationCode,
     build_public_request,
-    sign_market_request,
     verify_market_response,
 )
 from market_deal_lifecycle.configuration import authorities_by_registry, dispute_config
 from market_identity.fixtures.accounts import build_account_certificate, development_account_issuer
 from sqlalchemy import text
 
-from registry_client import RegistryClient, RegistryClientError, SyncRegistryClient
+from registry_client import CertificateSource, RegistryClient, RegistryClientError, SyncRegistryClient
 from core_registry.api.descriptor_routes import DESCRIPTOR_OPERATION
 from core_registry.config import settings
 from core_registry.main import api, app, lifespan
@@ -103,28 +100,29 @@ async def _bootstrapped() -> RegistryDescriptor:
     )
 
 
-async def _signed_read_with_a_certificate(signer: Ed25519Signer) -> httpx.Response:
-    """A seller's signed listing read carrying a certificate bound to its key, its
-    answer verified as the typed client verifies one: the typed client carries no
-    certificate, so the request is signed through the identity kit's profile."""
+async def _read_with_a_certificate(signer: Ed25519Signer) -> int:
+    """A seller's listing read through the typed client, carrying a certificate
+    bound to its key; the status the registry answered, once verified."""
 
-    now = injected_time.now()
-    request = MarketRequest(
-        method="GET", role="seller", operation="listing.list", resource=None, request_id=uuid.uuid4().hex, origin=now
-    )
     caller = Ed25519Signer(bytes(range(32)))
-    signed = sign_market_request(
+    async with RegistryClient(
+        "http://test",
         signer=caller,
-        request=request,
-        body=b"",
-        created=now,
-        audience=TrustedIdentitySet(identities=(signer.identity,)),
-        account=build_account_certificate(caller.identity, now=now),
-    )
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
-        response = await http.get("/listings", headers=signed.headers)
-    assert _signed_by(response, request.binding, signer)
-    return response
+        caller_role="seller",
+        expected_registries=TrustedIdentitySet(identities=(signer.identity,)),
+        registry_authority="test-registry",
+        transport=httpx.ASGITransport(app=app),
+        certificates=MagicMock(
+            spec=CertificateSource,
+            **{"certificate.return_value": build_account_certificate(caller.identity, now=injected_time.now())},
+        ),
+    ) as client:
+        try:
+            await client.list_listings()
+        except RegistryClientError as refused:
+            assert json.loads(refused.body) == {"code": "account_certificate_refused", "check": "issuer_not_trusted"}
+            return refused.status_code
+    return 200
 
 
 # Each case's suite binding is the opposite of what it configures — the suite's
@@ -164,15 +162,11 @@ async def test_startup_binds_the_configured_issuers_and_states_them_and_the_gate
 
     async with lifespan(api):
         descriptor = await _bootstrapped()
-        read = await _signed_read_with_a_certificate(registry_authority)
+        read = await _read_with_a_certificate(registry_authority)
 
     assert descriptor.to_wire()["accountIssuers"] == [entry.issuer for entry in issuers]
     assert descriptor.to_wire()["writeAdmission"] == {"gated": gated}
-    if issuers:
-        assert read.status_code == 200
-    else:
-        assert read.status_code == 401
-        assert read.json() == {"code": "account_certificate_refused", "check": "issuer_not_trusted"}
+    assert read == (200 if issuers else 401)
 
 
 def _descriptor(signer, *, base_url: str = "http://test", **fields) -> RegistryDescriptor:

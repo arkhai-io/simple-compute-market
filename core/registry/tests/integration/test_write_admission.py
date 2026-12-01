@@ -8,10 +8,11 @@ tests alone; it admits a buyer through the registry's admission core and answers
 what :func:`~core_registry.api.admission.admit_write` decided. The real listing and
 publisher write routes show that they never count an account.
 
-The requests here carry account certificates, which no typed registry client sends
-on a route the client does not know, so this suite signs them through the identity
-kit's profile, and every answer is verified as the typed client verifies one. Certificates come from the identity kit's development issuer; every key and
-secret is a public development fixture, never for a public network.
+The real write routes are driven through the typed client, which carries a
+certificate from its certificate source and explains an ``admission_required``
+refusal from it. It sends nothing to a route it does not know, so the requests to
+the mounted route are signed through the identity kit's profile, every answer
+verified as the typed client verifies one.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import os
 import subprocess
 import sys
 import uuid
+from unittest.mock import MagicMock
 
 import httpx
 import injected_time
@@ -44,7 +46,14 @@ from market_identity.fixtures.accounts import (
     development_account_issuer,
     development_issuer_key,
 )
-from registry_client import request_route
+from registry_client import (
+    AdmissionRequiredError,
+    CertificateSource,
+    ListingRequest,
+    NoCertificate,
+    RegistryClient,
+    UpdateListingRequest,
+)
 from sqlalchemy.orm import Session
 
 from core_registry.api.admission import admit_write, registry_core
@@ -140,7 +149,7 @@ async def _send(
     """Send one signed request, and return its answer once it verifies as the
     typed client verifies every answer."""
 
-    operation, resource = request_route(method, path) if path != ACCOUNT_WRITE_PATH else (ACCOUNT_WRITE_OPERATION, None)
+    operation, resource = ACCOUNT_WRITE_OPERATION, None
     content = b"" if body is None else json.dumps(body, separators=(",", ":")).encode()
     request = MarketRequest(
         method=method, role=role, operation=operation, resource=resource, request_id=uuid.uuid4().hex, origin=T
@@ -248,24 +257,6 @@ async def test_a_gated_write_presenting_no_grant_is_refused_naming_both_grants(g
     assert response.json()["accepts"] == ["write_key", "account"]
 
 
-async def test_a_listing_publication_carrying_an_account_and_no_key_is_refused_and_publishes_nothing(
-    gated, registry_authority, db_session
-):
-    response = await _send(
-        registry_authority,
-        method="POST",
-        path="/listings",
-        role="seller",
-        body=_listing("account-only"),
-        account=_certificate(),
-    )
-
-    assert response.status_code == 403
-    assert response.json()["code"] == "admission_required"
-    assert response.json()["accepts"] == ["write_key"]
-    assert db_session.query(Listing).filter(Listing.listing_id == "account-only").count() == 0
-
-
 async def test_a_revoked_key_beside_an_account_is_refused_without_falling_back(gated, registry_authority):
     key, key_id = await _mint("write")
     await _revoke(key_id)
@@ -294,26 +285,6 @@ async def test_a_valid_key_and_an_account_are_admitted_by_the_key_with_the_accou
     assert response.json() == {"granted_by": "write_key", "account": ACCOUNT}
 
 
-async def test_a_listing_publication_with_a_write_key_and_an_account_is_published(
-    gated, registry_authority, db_session
-):
-    key, _ = await _mint("write")
-
-    response = await _send(
-        registry_authority,
-        method="POST",
-        path="/listings",
-        role="seller",
-        body=_listing("key-and-account"),
-        account=_certificate(),
-        key=key,
-    )
-
-    assert response.status_code == 201
-    listing = db_session.query(Listing).filter(Listing.listing_id == "key-and-account").one()
-    assert listing.publication["request"]["account"] == _certificate()
-
-
 async def test_an_authorization_header_of_another_scheme_sends_no_key(gated, registry_authority):
     response = await _account_write(registry_authority, account=_certificate(), authorization="Basic dXNlcjpwYXNz")
 
@@ -328,28 +299,93 @@ async def test_an_empty_bearer_key_is_refused_as_an_invalid_key(gated, registry_
     assert response.json() == {"detail": "Invalid or revoked API key"}
 
 
-# Every listing and publisher write route, each with the least body it parses: the
+# -- The real write routes, through the typed client --------------------------------------
+
+
+def _typed_client(registry_authority, answer: str | NoCertificate, *, api_key: str | None = None) -> RegistryClient:
+    source = MagicMock(spec=CertificateSource)
+    source.certificate.return_value = answer
+    return RegistryClient(
+        "http://test",
+        signer=CALLER,
+        caller_role="seller",
+        expected_registries=TrustedIdentitySet(identities=(registry_authority.identity,)),
+        registry_authority="test-registry",
+        transport=httpx.ASGITransport(app=app),
+        api_key=api_key,
+        certificates=source,
+    )
+
+
+def _typed_listing(listing_id: str) -> ListingRequest:
+    body = _listing(listing_id)
+    return ListingRequest(
+        listing_id=listing_id,
+        storefront_url=body["storefront_url"],
+        listing_resource=body["listing_resource"],
+        accepted_escrows=body["accepted_escrows"],
+        settlement_options=body["settlement_options"],
+    )
+
+
+async def test_a_publication_with_a_write_key_and_a_certificate_is_published_keeping_the_certificate(
+    gated, registry_authority
+):
+    key, _ = await _mint("write")
+
+    async with _typed_client(registry_authority, _certificate(), api_key=key) as client:
+        await client.publish_listing(_typed_listing("key-and-account"))
+        listing = await client.get_listing("key-and-account")
+
+    # The certificate verified before the route ran, the key granted the write, and
+    # the seller's evidence record keeps the certificate among its covered values.
+    assert listing.publication is not None
+    assert listing.publication["request"]["account"] == _certificate()
+
+
+async def test_a_publication_carrying_a_certificate_and_no_key_is_refused_and_publishes_nothing(
+    gated, registry_authority, db_session
+):
+    async with _typed_client(registry_authority, _certificate()) as client:
+        with pytest.raises(AdmissionRequiredError) as refused:
+            await client.publish_listing(_typed_listing("account-only"))
+
+    assert refused.value.accepts == ("write_key",)
+    assert (refused.value.certificate_sent, refused.value.no_certificate) == (True, None)
+    assert db_session.query(Listing).filter(Listing.listing_id == "account-only").count() == 0
+
+
+async def test_a_gated_publication_sent_without_a_certificate_is_explained_with_the_source_s_reason(
+    gated, registry_authority
+):
+    reason = NoCertificate("the issuer https://accounts.example.net did not answer; run market login")
+
+    async with _typed_client(registry_authority, reason) as client:
+        with pytest.raises(AdmissionRequiredError) as refused:
+            await client.publish_listing(_typed_listing("no-certificate"))
+
+    assert refused.value.accepts == ("write_key",)
+    assert (refused.value.certificate_sent, refused.value.no_certificate) == (False, reason)
+
+
+# The other listing and publisher write routes, each through its client method: the
 # write rule decides before the route reads its target, so none need exist.
-WRITE_ROUTES = {
-    "listing.publish": ("POST", "/listings", _listing("account-only")),
-    "listing.update": ("PUT", "/listings/account-only", {}),
-    "listing.delete": ("DELETE", "/listings/account-only", None),
-    "publisher.identity.rotate": ("POST", "/publishers/1/identity-rotations", {}),
-    "publisher.identity.retire": ("POST", "/publishers/1/identity-rotations/nonce-1/retire", None),
+OTHER_WRITES = {
+    "listing.update": lambda client: client.update_listing("account-only", UpdateListingRequest(updates={})),
+    "listing.delete": lambda client: client.delete_listing("account-only"),
+    "publisher.identity.rotate": lambda client: client.rotate_publisher_identity(1, Ed25519Signer(bytes(range(2, 34)))),
+    "publisher.identity.retire": lambda client: client.retire_publisher_identity(1, "nonce-1"),
 }
 
 
-@pytest.mark.parametrize("operation", list(WRITE_ROUTES))
-async def test_no_listing_or_publisher_write_grants_to_an_account(gated, registry_authority, operation):
-    method, path, body = WRITE_ROUTES[operation]
+@pytest.mark.parametrize("operation", list(OTHER_WRITES))
+async def test_no_other_listing_or_publisher_write_grants_to_an_account(gated, registry_authority, operation):
+    async with _typed_client(registry_authority, _certificate()) as client:
+        with pytest.raises(AdmissionRequiredError) as refused:
+            await OTHER_WRITES[operation](client)
 
-    response = await _send(
-        registry_authority, method=method, path=path, role="seller", body=body, account=_certificate()
-    )
-
-    assert response.status_code == 403
-    assert response.json()["code"] == "admission_required"
-    assert response.json()["accepts"] == ["write_key"]
+    assert refused.value.accepts == ("write_key",)
+    assert refused.value.certificate_sent is True
 
 
 # -- The issuers the registry pins --------------------------------------------------

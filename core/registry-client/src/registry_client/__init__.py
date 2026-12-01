@@ -11,6 +11,9 @@ Both accept a ``transport=`` kwarg for in-process test injection.
 from registry_client.client import FILTER_SPEC_ETAG_PARAM, RegistryClient, SyncRegistryClient
 from market_core import RegistryDescriptor
 from registry_client.auth import (
+    AdmissionRequiredError,
+    CertificateSource,
+    NoCertificate,
     RegistryClientError,
     SignedRegistryRequest,
     request_route,
@@ -45,6 +48,9 @@ __all__ = [
     "RegistryClient",
     "SyncRegistryClient",
     "RegistryClientError",
+    "AdmissionRequiredError",
+    "CertificateSource",
+    "NoCertificate",
     "RegistryDescriptor",
     "FILTER_SPEC_ETAG_PARAM",
     "SignedRegistryRequest",

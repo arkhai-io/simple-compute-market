@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import urllib.parse
 import uuid
+from dataclasses import dataclass
 from typing import Any, Optional, cast
 
 import httpx
@@ -30,8 +31,12 @@ from market_identity import (
 from market_core import RegistryDescriptor
 
 from registry_client.auth import (
+    ADMISSION_REQUIRED,
     DESCRIPTOR_OPERATION,
     DESCRIPTOR_PATH,
+    AdmissionRequiredError,
+    CertificateSource,
+    NoCertificate,
     RegistryClientError,
     SignedRegistryRequest,
     sign_registry_request,
@@ -79,12 +84,38 @@ def _admin_answer(response: httpx.Response) -> Any:
     return response.json()
 
 
+def _admission_required(response: httpx.Response) -> tuple[str, ...] | None:
+    """What a verified ``admission_required`` refusal names its route as granting
+    on, or ``None`` for any other answer."""
+    if response.status_code != 403:
+        return None
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    if not isinstance(body, dict) or body.get("code") != ADMISSION_REQUIRED:
+        return None
+    accepts = body.get("accepts")
+    if not isinstance(accepts, list) or not all(isinstance(grant, str) for grant in accepts):
+        return None
+    return tuple(accepts)
+
+
 def _json_body(value: Any) -> bytes:
     return b"" if value is None else json.dumps(value, separators=(",", ":")).encode("utf-8")
 
 
 def _query(params: dict[str, Any]) -> Query:
     return [(key, str(value)) for key, value in params.items()]
+
+
+@dataclass(frozen=True)
+class _Signed:
+    """A signed request, and whether it carries a certificate or why it does not."""
+
+    request: SignedRegistryRequest
+    certificate_sent: bool
+    no_certificate: NoCertificate | None
 
 
 class _RegistryClientBase:
@@ -98,6 +129,7 @@ class _RegistryClientBase:
         caller_role: str,
         expected_registries: TrustedIdentitySet,
         registry_authority: str,
+        certificates: CertificateSource | None,
     ) -> None:
         if caller_role not in {"buyer", "seller", "service"}:
             raise ValueError("caller_role must be buyer, seller, or service")
@@ -109,6 +141,7 @@ class _RegistryClientBase:
         self._caller_role = caller_role
         self._expected_registries = expected_registries
         self._registry_authority = registry_authority
+        self._certificates = certificates
 
     def _url(self, path: str) -> str:
         return f"{self._base}{path}"
@@ -122,8 +155,12 @@ class _RegistryClientBase:
         body: bytes = b"",
         request_id: str | None = None,
         origin: int | None = None,
-    ) -> SignedRegistryRequest:
-        return sign_registry_request(
+    ) -> _Signed:
+        # The source is asked for every signed request, an exact retry's included,
+        # so each carries the certificate the source holds as it is signed.
+        answer = None if self._certificates is None else self._certificates.certificate()
+        account = answer if isinstance(answer, str) else None
+        signed = sign_registry_request(
             signer=self._signer,
             role=self._caller_role,
             method=method,
@@ -133,6 +170,12 @@ class _RegistryClientBase:
             query=query or (),
             request_id=request_id,
             origin=origin,
+            account=account,
+        )
+        return _Signed(
+            request=signed,
+            certificate_sent=account is not None,
+            no_certificate=answer if isinstance(answer, NoCertificate) else None,
         )
 
     def _answer(
@@ -143,6 +186,7 @@ class _RegistryClientBase:
         expected: tuple[int, ...],
         *,
         expected_registries: TrustedIdentitySet | None = None,
+        signed: _Signed | None = None,
     ) -> Any:
         url = str(response.request.url)
         try:
@@ -158,6 +202,16 @@ class _RegistryClientBase:
         except ValueError as exc:
             raise RegistryClientError(method, url, 502, str(exc)) from exc
         if response.status_code not in expected:
+            accepts = _admission_required(response)
+            if accepts is not None:
+                raise AdmissionRequiredError(
+                    method,
+                    url,
+                    response.text,
+                    accepts=accepts,
+                    certificate_sent=signed is not None and signed.certificate_sent,
+                    no_certificate=None if signed is None else signed.no_certificate,
+                )
             raise RegistryClientError(method, url, response.status_code, response.text)
         if response.status_code == 204 or not response.content:
             return None
@@ -291,6 +345,7 @@ class RegistryClient(_RegistryClientBase):
         timeout: float = 30.0,
         transport: httpx.AsyncBaseTransport | None = None,
         api_key: str | None = None,
+        certificates: CertificateSource | None = None,
     ) -> None:
         super().__init__(
             base_url,
@@ -299,6 +354,7 @@ class RegistryClient(_RegistryClientBase):
             caller_role,
             expected_registries,
             registry_authority,
+            certificates,
         )
         headers = {"Accept": "application/json"}
         if api_key:
@@ -365,8 +421,9 @@ class RegistryClient(_RegistryClientBase):
     ) -> Any:
         body = _json_body(json)
         signed = self._sign(method, path, query=query, body=body, request_id=request_id, origin=origin)
-        response = await self._client.request(method, signed.target, content=body, headers=signed.headers)
-        return self._answer(method, response, signed.binding, expected)
+        request = signed.request
+        response = await self._client.request(method, request.target, content=body, headers=request.headers)
+        return self._answer(method, response, request.binding, expected, signed=signed)
 
     async def get_health(self) -> HealthResponse:
         return HealthResponse.from_dict(await self._send("GET", "/api/v1/system/health"))
@@ -605,6 +662,7 @@ class SyncRegistryClient(_RegistryClientBase):
         timeout: float = 30.0,
         transport: httpx.BaseTransport | None = None,
         api_key: str | None = None,
+        certificates: CertificateSource | None = None,
     ) -> None:
         super().__init__(
             base_url,
@@ -613,6 +671,7 @@ class SyncRegistryClient(_RegistryClientBase):
             caller_role,
             expected_registries,
             registry_authority,
+            certificates,
         )
         headers = {"Accept": "application/json"}
         if api_key:
@@ -679,8 +738,9 @@ class SyncRegistryClient(_RegistryClientBase):
     ) -> Any:
         body = _json_body(json)
         signed = self._sign(method, path, query=query, body=body, request_id=request_id, origin=origin)
-        response = self._client.request(method, signed.target, content=body, headers=signed.headers)
-        return self._answer(method, response, signed.binding, expected)
+        request = signed.request
+        response = self._client.request(method, request.target, content=body, headers=request.headers)
+        return self._answer(method, response, request.binding, expected, signed=signed)
 
     def get_health(self) -> HealthResponse:
         return HealthResponse.from_dict(self._send("GET", "/api/v1/system/health"))
