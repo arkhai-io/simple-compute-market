@@ -31,6 +31,19 @@ class CommandEnd:
 
 
 @dataclass(frozen=True)
+class ClassifiedEnd:
+    """An end the deal's journal has already classified, as a later site
+    report may echo it."""
+
+    source_ref: str
+    source: str
+    at: int
+    kind: str
+    lawful: bool
+    evidence_refs: list[str]
+
+
+@dataclass(frozen=True)
 class SiteClassification:
     kind: str | None
     evidence_refs: list[str]
@@ -52,6 +65,7 @@ class PhysicalCommand(Protocol):
 class ClassifiedEvidence(Protocol):
     kind: str
     evidence_refs: list[str]
+    lawful: bool
 
 
 class PaymentStop(Protocol):
@@ -64,12 +78,30 @@ ActorT = TypeVar("ActorT")
 
 
 def site_classification(
-    event: SiteEnd, *, seller: Any, term_end: int, available: bool,
+    event: SiteEnd, *, seller: Any, term_end: int, deadline: int | None, available: bool,
+    payment_unobserved: bool,
     intents: Iterable[PhysicalCommand], requests: Iterable[EndRequest],
     classifications: Mapping[str, ClassifiedEvidence | None], termination_ref: str,
 ) -> SiteClassification:
-    """Correlate supplied immutable journal facts without owning their storage."""
+    """Correlate supplied immutable journal facts without owning their storage.
+
+    ``deadline`` is the deal's own delivery deadline as end service's delivery
+    record holds it, or ``None`` where the deal has none. ``payment_unobserved`` is whether the deal still awaits a payment
+    observation made at or after the report's instant: true for a deal that is
+    not once-only, whose buyer may have ended it at the payment authority, until
+    such an observation has had the chance to record that earlier end; false
+    for a once-only deal, and for one with no seller projection, which has no
+    payment watch.
+    """
     requests = tuple(requests)
+    ends = [
+        ClassifiedEnd(
+            request.source_ref, request.source, request.ended_at, classification.kind,
+            classification.lawful, list(classification.evidence_refs),
+        )
+        for request in requests
+        if (classification := classifications.get(request.source_ref)) is not None
+    ]
     commands = []
     for intent in intents:
         if intent.kind not in {"terminate", "truncate"}:
@@ -82,8 +114,9 @@ def site_classification(
                     classification.kind, classification.evidence_refs,
                 ))
     return classify_site_end(
-        event, seller=seller, term_end=term_end, available=available,
-        commands=commands, termination_ref=termination_ref,
+        event, seller=seller, term_end=term_end, deadline=deadline, available=available,
+        payment_unobserved=payment_unobserved, commands=commands, ends=ends,
+        termination_ref=termination_ref,
     )
 
 
@@ -137,10 +170,15 @@ def classify_payment_stop(
 
 
 def classify_site_end(
-    event: SiteEnd, *, seller: Any, term_end: int, available: bool,
-    commands: list[CommandEnd], termination_ref: str,
+    event: SiteEnd, *, seller: Any, term_end: int, deadline: int | None, available: bool,
+    payment_unobserved: bool, commands: list[CommandEnd], ends: list[ClassifiedEnd],
+    termination_ref: str,
 ) -> SiteClassification:
-    """Correlate exact commands, preserving unresolved and independent sources."""
+    """Correlate exact commands, preserving unresolved and independent sources.
+
+    ``ends`` are the ends the journal has already classified, which a report
+    of the site's activation deadline may echo.
+    """
     ref = "site-event:" + event.event_id
     for command in commands:
         commanded = (
@@ -160,6 +198,11 @@ def classify_site_end(
                 command.classification, [ref, command.source_ref, *command.evidence_refs],
                 command.source_ref,
             )
+    if event.deadline_phase == "activation":
+        return _activation_end(
+            event, ref, deadline=deadline, available=available,
+            payment_unobserved=payment_unobserved, ends=ends,
+        )
     if event.deadline_phase == "lease" and event.claimed_deadline == event.effective_at == term_end:
         return SiteClassification("terms", [ref])
     if (event.deadline_phase == "reservation" and event.claimed_deadline == event.effective_at
@@ -170,4 +213,55 @@ def classify_site_end(
     if event.cause in {"termination", "force_release"}:
         return SiteClassification("unentitled_withdrawal", [ref])
     # Release/teardown failures can precede the authority end that caused them.
+    return SiteClassification(None, [ref])
+
+
+def _echo(ref: str, end: ClassifiedEnd) -> SiteClassification:
+    return SiteClassification(end.kind, [ref, end.source_ref, *end.evidence_refs], end.source_ref)
+
+
+def _activation_end(
+    event: SiteEnd, ref: str, *, deadline: int | None, available: bool, payment_unobserved: bool,
+    ends: list[ClassifiedEnd],
+) -> SiteClassification:
+    """Classify a report naming the site's activation deadline by its cause.
+
+    Only the activation-lapse cause states a lapse. It echoes an end the journal
+    recorded at or before its instant: the storefront's own missed delivery
+    deadline, else the earliest lawful end. With neither, a deal whose own
+    deadline passed at or before the report's instant is pending, since end
+    service records that missed deadline, with its filing, at its next
+    admission, and the report then echoes it; classifying the report first would
+    file the one failure twice. Otherwise it is the seller's activation lapse
+    where nothing was available, once no payment observation is awaited that
+    could still record an earlier end: the site lapsed before the deal's own
+    deadline, or the deal accepted none. A missed deadline the
+    storefront recorded at a later instant than the report's, as a site clock
+    behind the storefront's can make it, is the same end but cannot control a
+    report it follows, so the report stays pending rather than stand as a second
+    seller failure. A release failure carrying the activation phase is the site
+    failing to release a lapse it already reported in the same transaction, at
+    the same instant, so it echoes the end that report was classified as and is
+    never a second end; it stays pending until that report is classified. See
+    openspec/specs/deal-lifecycle/spec.md, "A site's activation-lapse report is
+    classified by its cause and its phase".
+    """
+    earlier = [end for end in ends if end.source_ref != ref]
+    if event.cause == "release_failed":
+        lapse = next((
+            end for end in earlier if end.source == "lease_ended" and end.at == event.effective_at
+        ), None)
+        return _echo(ref, lapse) if lapse is not None else SiteClassification(None, [ref])
+    if event.cause != "activation_lapsed":
+        return SiteClassification(None, [ref])
+    missed = next((end for end in earlier if end.source == "delivery_deadline"), None)
+    if missed is not None:
+        return _echo(ref, missed) if missed.at <= event.effective_at else SiteClassification(None, [ref])
+    lawful = sorted((end for end in earlier if end.lawful and end.at <= event.effective_at), key=lambda end: end.at)
+    if lawful:
+        return _echo(ref, lawful[0])
+    if deadline is not None and deadline <= event.effective_at:
+        return SiteClassification(None, [ref])
+    if not available and not payment_unobserved:
+        return SiteClassification("activation_lapse", [ref])
     return SiteClassification(None, [ref])

@@ -435,7 +435,7 @@ report (D1, D5, D6's commit; `compute-delivery`'s "Delivery commits the Agreemen
 phase"). Touches `domains/compute/delivery`, `kit/capacity-publication` and
 `domains/compute`.
 
-- [ ] 5.1 The delivery path's commit step sends the delivery record's accepted
+- [x] 5.1 The delivery path's commit step sends the delivery record's accepted
   `delivery_deadline_seconds`, omitted where it holds none and never a commitment instant,
   through `CapacityEffects.commit`
   (`kit/capacity-publication/src/market_capacity_publication/capacity.py`, and
@@ -446,24 +446,120 @@ phase"). Touches `domains/compute/delivery`, `kit/capacity-publication` and
   accepted no delivery deadline", and a commit the site refuses for exceeding its pool
   answering 409 and being recorded as seller failure before dispatch with the reservation
   released through the no-dispatch path.
-- [ ] 5.2 Under clock doubles in the delivery path's integration suite, prove "The site's
+  Done. `_site_commit` sends `deal.record.delivery_deadline_seconds` through
+  `CapacityEffects.commit`, which passes it to the aggregate client; `capacity_remote.py`
+  holds no commit, so nothing changed there. Beyond the plan's file list, the path's
+  aggregate client, `core_storefront.aggregation.AggregateCapacityClient.commit`, and the
+  `SiteCapacityAuthority` protocol in `core_storefront/capacity.py` carry the argument to
+  the site client, without which it never reached the site; the VM storefront's delivery
+  fake accepts it. Library integration (`test_drive_commit.py`, the path over the real
+  servicing journal and the suite's fake site, which now records each commit's deadline):
+  1800 seconds on the first attempt and on the retry after a lost acknowledgement, with no
+  commitment instant (the fake's signature admits none); none for a deal accepting none; a
+  3600-second deal whose commit the fake refuses with a 409, as the site refuses one above
+  its pool, ended as `start_failure` under `delivery:commit-refused:res-1` with the 409
+  retained, a terminate intent journaled, the reservation released and nothing dispatched
+  — passed. That case shows the path's handling of the refusal; the
+  ceiling itself is the site's, proven in section 2. Unit:
+  `kit/capacity-publication`'s `test_capacity.py` (the bound site receives the deadline)
+  and `core/storefront`'s `test_aggregation.py` (the owning site receives it) — passed.
+  The suite's `Rig.another_deal` gives a second deal its own payment adapter, which is
+  bound to one negotiation id.
+- [x] 5.2 Under clock doubles in the delivery path's integration suite, prove "The site's
   deadline follows the deal's when the start has passed" (the site's deadline after the
   record's in real time whatever the clocks' offset, ahead or behind) and "A future start
   bounds the site's deadline by the clocks' offset" (no more than the offset before), with
   the site served by its library composition (D1's Why; design review 15, F2).
-- [ ] 5.3 `classify_site_end` (`domains/compute/src/arkhai_compute/end_classification.py`)
+  Done (`domains/compute/delivery/tests/integration/test_commit_clocks.py`, library
+  integration): the path commits through the production `AggregateCapacityClient` and
+  `SiteCapacityClient` over `ASGITransport` to `kit/site`'s capacity router over a real
+  ledger on a file its migrations built, under the admission core with the site's route
+  contracts, as `domains/bare_metal/storefront/tests/integration/test_site_reservation.py`
+  composes it; a small reader double stands in for the pool authority. The storefront reads
+  the rig's clock and the site the process time source, installed at an offset from it
+  (-3600, -300, 0, 60 and 300 seconds); dispatch is scripted pending so the drive stops at
+  the commit. Start passed (approval 600 s after the start, commit 300 s later): the site's
+  deadline, moved back by the offset, falls after the delivery record's for every offset.
+  Future start (commit an hour before it): the record's deadline less the site's equals the
+  offset, so no more than it when the site is ahead and after it when behind — passed. The
+  offset lies between the storefront's journal and the site: the signed hop reads the
+  process source at both ends, so it never crosses that hop. The site's tables are built
+  through a chain of its baseline and migrations. The compute-delivery dev group gains
+  `arkhai-kit-site` and the distributions the test imports, schema migrations among them.
+- [x] 5.3 `classify_site_end` (`domains/compute/src/arkhai_compute/end_classification.py`)
   reads phase `activation` as an activation lapse only under cause `activation_lapsed`, and
   an `activation` report under `release_failed` as an echo of the end already classified.
   Verify with unit tests in `domains/compute` for "The site reclaims a lease the storefront
   never delivered", "A teardown fails after a lapse" and "A release fails at the site's
   claim", and the echo, pending and seller-failure branches D5 lists.
-- [ ] 5.4 Verification point: `make -C domains/compute/delivery test`, `make -C
+  Done. A report with phase `activation` is classified by its cause alone
+  (`_activation_end`): under `activation_lapsed` it echoes the storefront's own
+  `delivery_deadline` end recorded at or before its instant, else the earliest lawful end at
+  or before it; else stays pending where the deal's own deadline passed at or before its
+  instant, unrecorded; else is `activation_lapse` where nothing was available and no
+  payment observation is awaited, else stays pending; under `release_failed` it echoes the
+  `lease_ended` end classified at the same instant, and stays pending until that one is;
+  any other cause is pending. `classify_site_end` and `site_classification` take the
+  classified ends (`ClassifiedEnd`, built by `site_classification` from the requests and
+  their classifications, whose protocol now names `lawful`), the deal's own `deadline` and
+  `payment_unobserved`.
+  Beyond the plan's file list: the pending branch's wait is end service's own rule, so
+  `kit/deal-servicing`'s journal exports it as `payment_unobserved(session, record,
+  instant)` (a deal not once-only awaits an observation made at or after the instant; a
+  once-only deal, or one with no seller projection, never waits), which its deadline
+  barrier now calls at the deadline and both storefronts' callers (the VM
+  `end_classification.py` and the bare-metal `lifecycle.py`) call at the report's instant.
+  Beyond D5, for the round's review: a missed deadline the storefront recorded at a later
+  instant than the report's leaves the report pending, not echoed — the journal refuses a
+  controlling end later than the report it controls (`_validate_controlling`), and a site
+  clock behind the storefront's by more than the gap between approval and commit names
+  such an instant, while falling through would file a second seller failure. Likewise
+  beyond D5: a lapse reported after the deal's own deadline passed, before end service
+  recorded it, waits, since end service records that missed deadline with its filing at its
+  next admission whatever end is selected after it, and classifying the report first
+  would file the one failure twice; so `activation_lapse` arises only where the site lapsed
+  before the deal's own deadline or the deal accepted none. Unit
+  (`domains/compute`'s `test_end_classification.py`): the three scenarios, the echo of the
+  storefront's missed deadline and pending under a later one, the lapse of a deal with no
+  deadline or before its deadline, pending after its unrecorded deadline (at it and
+  before) and echoing it once recorded, an earlier lawful end echoed and a later one not,
+  pending while a payment observation is awaited and with something available, a release failure with no classified lapse or one at another instant pending,
+  and the phase under another cause stating no lapse; "A release fails at the site's
+  claim" runs through `site_classification` with the first report's classification fed
+  back by hand, so end service's own recording of the pair (`record_end`,
+  `_validate_controlling`) is not run here — section 8's lane scenario runs it — passed.
+  Library integration (`kit/deal-servicing`'s `test_deadline_barrier.py`):
+  `payment_unobserved` with no observation, then at and after a recorded one, and for a
+  once-only deal and one with no projection — passed. Neither storefront's call is
+  exercised by a test of its own; their suites pass. `change-workflow run test-before`
+  failed the classifier file at `a3febb9dd` as it was collected, on the `ClassifiedEnd`
+  import.
+- [x] 5.4 Verification point: `make -C domains/compute/delivery test`, `make -C
   kit/capacity-publication test` and `make -C domains/compute test` pass (unit, library
   integration). End-to-end: `e2e_vm_payment_deal`, `e2e_vm_payment_purchase`,
   `e2e_vm_recurring_purchase`, `e2e_bare_metal_payment_deal` and
   `e2e_bare_metal_recurring_purchase` commit the accepted deadline (the lanes' clauses state
   300 seconds, below every default); section 8's scenario covers the lapse's
   classification.
+  Done: `make -C domains/compute/delivery test` (147 passed), `make -C
+  kit/capacity-publication test` (138 passed), `make -C domains/compute test` (40 passed),
+  `make -C kit/deal-servicing test` (150 passed) and `make -C core/storefront test` (255
+  passed); `change-workflow run pre-commit` passed every suite (`make test`). End-to-end:
+  the scenarios are as planned, and no lane ran in this session; validation's pipeline run
+  is their evidence.
+
+Handoff (section 5):
+- A site report's instant is on the site's clock and the storefront's ends on its own, and
+  the journal orders and selects ends by those numbers together (`requests`,
+  `selected_end`): a lapse report left pending under a later missed deadline still sorts
+  first and becomes the deal's selected end. Nothing files twice, but which end the
+  journal selects under clock skew is not settled by D5; the round's review should judge
+  whether it needs a design of its own.
+- A report naming the activation phase with something available stays pending: the
+  storefront recorded availability the site never saw activated, which D5 does not
+  classify.
+- `Rig.another_deal` is how a test drives a second deal: the rig's payment adapter is bound
+  to one negotiation id, and a deal driven under another fails its commitment evidence.
 
 ## 6. Publication caps the clause's deadline at the pool's, on both paths
 

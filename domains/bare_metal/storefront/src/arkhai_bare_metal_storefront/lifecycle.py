@@ -34,7 +34,7 @@ from market_deal_servicing import (
     seller_retention,
 )
 from market_deal_servicing.evidence import EvidenceSession, in_transaction, transaction
-from market_deal_servicing.journal import stable_ref
+from market_deal_servicing.journal import payment_unobserved, stable_ref
 from market_identity import Identity, canonical_json
 
 from .lifecycle_records import commitment_ref, register_agreement
@@ -366,8 +366,10 @@ class BareMetalLifecycle:
         record = session.read(negotiation_id)
         requests = session.requests(negotiation_id)
         return classify_journal(
-            event, seller=record.seller, term_end=record.term_end,
-            available=record.available_at is not None, intents=session.intents(negotiation_id),
+            event, seller=record.seller, term_end=record.term_end, deadline=record.deadline,
+            available=record.available_at is not None,
+            payment_unobserved=payment_unobserved(session, record, event.effective_at),
+            intents=session.intents(negotiation_id),
             requests=requests,
             classifications={request.source_ref: self.classification_for(session, negotiation_id, request.source_ref)
                              for request in requests},

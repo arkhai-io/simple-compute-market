@@ -48,4 +48,15 @@ dev = [
     # hosted payments adapter over the kit's fake payments service.
     "arkhai-kit-alkahest>=0.13.0",
     "arkhai-kit-arkhai-payments>=0.8.0",
+    # The site's capacity router and ledger, mounted under the admission core
+    # and reached through the production aggregate and site clients, which the
+    # commit's clock tests run delivery against on a clock of the site's own.
+    "arkhai-kit-site>=0.15.0",
+    "arkhai-kit-authenticated-requests>=0.1.0",
+    "arkhai-kit-schema-migrations>=0.2.0",
+    "arkhai-core-storefront>=0.20.0",
+    "arkhai-injected-time>=0.1.0",
+    "fastapi>=0.115.0",
+    "httpx>=0.27",
+    "sqlalchemy>=2.0",
 ]

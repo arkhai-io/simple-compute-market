@@ -468,11 +468,7 @@ class EndSession:
         openspec/specs/deal-lifecycle/spec.md, "Delivery authorization
         delegates payment interpretation".
         """
-        deal = read_seller_deal(self.conn, record.negotiation_id)
-        if deal is None or deal.once_only:
-            return False
-        observed_at = self.payment_observed_at(record.negotiation_id, record.commitment_ref)
-        return observed_at is None or observed_at < record.deadline
+        return payment_unobserved(self, record, record.deadline)
 
     def admit(
         self, negotiation_id: str, phase: DeliveryPhase, expected_revision: int, *, now: int,
@@ -556,3 +552,19 @@ class EndSession:
             "SELECT digest FROM servicing_operations WHERE negotiation_id=? AND operation_key=?",
             (negotiation_id, operation_key),
         ).fetchone()[0] == digest
+
+
+def payment_unobserved(session: EndSession, record: DeliveryRecord, instant: int) -> bool:
+    """Whether the deal still awaits a payment observation made at or after ``instant``.
+
+    True for a deal that is not once-only until such an observation exists:
+    its buyer ends it at the payment authority, so only a later observation can
+    record that earlier end, and an end the storefront would record at
+    ``instant`` waits for it. A once-only deal, and one with no seller
+    projection, which has no payment watch, never waits.
+    """
+    deal = read_seller_deal(session.conn, record.negotiation_id)
+    if deal is None or deal.once_only:
+        return False
+    observed_at = session.payment_observed_at(record.negotiation_id, record.commitment_ref)
+    return observed_at is None or observed_at < instant
