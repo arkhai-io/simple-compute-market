@@ -9,7 +9,9 @@ instances of the chart render it — the `registry` instance and its
 `api-credits-registry` alias — and a disabled instance renders nothing. The
 admission core's retention and sweep interval render into the registry's profile
 only where a release states them, and the values schema refuses anything but a
-positive integer. Standard library only: values are written as JSON, which is YAML.
+positive integer. The account issuers, keyed by issuer so an overlay changes one,
+always render into the profile, the ConfigMap, as public configuration: an empty
+list by default, and in no other document. Standard library only: values are written as JSON, which is YAML.
 """
 
 from __future__ import annotations
@@ -221,6 +223,67 @@ def test_a_setting_that_is_not_a_positive_integer_is_refused_by_the_schema() -> 
             assert key in refused.stderr, refused.stderr
 
 
+# The identity kit's development account issuer, a public development fixture,
+# never for a public network.
+_ISSUER = {
+    "issuer": "https://accounts.example.net",
+    "audience": "urn:arkhai:market",
+    "keys": [
+        {"kty": "OKP", "crv": "Ed25519", "kid": "development-2026-12-a",
+         "x": "KC3b4dm2N575QvchJOvTJlCX_RAwpMGXVXGsfKjsMcg"},
+    ],
+    "max_lifetime_seconds": 2100,
+}
+
+
+def _issuers_line(profile: str) -> str:
+    (line,) = [line.strip() for line in profile.splitlines() if line.strip().startswith("REGISTRY_ACCOUNT_ISSUERS=")]
+    return line
+
+
+def test_no_account_issuer_renders_an_empty_list_by_default() -> None:
+    assert _issuers_line(_profile(_helm_template("registry-test", CHART, {}))) == "REGISTRY_ACCOUNT_ISSUERS='[]'"
+
+
+def _keyed(*entries: dict) -> dict:
+    """Issuer entries as the chart takes them, keyed by issuer."""
+    return {entry["issuer"]: {key: value for key, value in entry.items() if key != "issuer"} for entry in entries}
+
+
+def test_account_issuers_render_as_given_in_the_registry_configmap_alone() -> None:
+    """The issuers are public configuration: rendered as given into the registry's
+    profile, and in plain text into no other document of the release; the chart
+    renders no Secret. The registry's own loader reads a rendered list in the
+    umbrella's ``test_the_rendered_registry_profile_loads_with_the_registry_loader``."""
+    manifest = _helm_template(
+        "umbrella", UMBRELLA, {"registry": {"config": {"accountIssuers": _keyed(_ISSUER)}}}, UMBRELLA / "values.yaml"
+    )
+
+    carrying = [document for document in manifest.split("\n---") if _ISSUER["keys"][0]["x"] in document]
+    assert [_source(document)[-4:] for document in carrying] == [["charts", "registry", "templates", "configmap.yaml"]]
+    assert "\nkind: ConfigMap\n" in carrying[0]
+    line = _issuers_line(carrying[0].split("config-production.env: |", 1)[1])
+    assert json.loads(line.removeprefix("REGISTRY_ACCOUNT_ISSUERS='").removesuffix("'")) == [_ISSUER]
+
+
+def test_an_overlay_changes_one_issuer_and_null_removes_one() -> None:
+    other = {**_ISSUER, "issuer": "https://accounts.example.org"}
+    rotated = {"kty": "OKP", "crv": "Ed25519", "kid": "development-2026-12-b",
+               "x": "WLCcBaRaK8ot8aADIn5XjdGwIE8CHQW2EnSb28-zWQ8"}
+    with tempfile.NamedTemporaryFile("w", suffix=".json") as base:
+        json.dump({"config": {"accountIssuers": _keyed(_ISSUER, other)}}, base)
+        base.flush()
+        overlay = {"config": {"accountIssuers": {
+            _ISSUER["issuer"]: {"keys": [*_ISSUER["keys"], rotated]},
+            other["issuer"]: None,
+        }}}
+        line = _issuers_line(_profile(_helm_template("registry-test", CHART, overlay, Path(base.name))))
+
+    assert json.loads(line.removeprefix("REGISTRY_ACCOUNT_ISSUERS='").removesuffix("'")) == [
+        {**_ISSUER, "keys": [*_ISSUER["keys"], rotated]}
+    ]
+
+
 if __name__ == "__main__":
     test_the_migration_runs_first_from_the_application_image_over_its_database()
     test_the_migration_reads_the_secret_profile_the_application_reads()
@@ -228,4 +291,7 @@ if __name__ == "__main__":
     test_the_retention_and_sweep_interval_render_only_where_stated()
     test_a_stated_zero_renders_for_the_registry_to_refuse()
     test_a_setting_that_is_not_a_positive_integer_is_refused_by_the_schema()
+    test_no_account_issuer_renders_an_empty_list_by_default()
+    test_account_issuers_render_as_given_in_the_registry_configmap_alone()
+    test_an_overlay_changes_one_issuer_and_null_removes_one()
     print("registry chart render checks passed")

@@ -743,7 +743,7 @@ key.
 | Accepted decision | Permanent location |
 |---|---|
 | D1–D3, D7–D9, D13, D16 | `openspec/specs/marketplace-identity/spec.md`, `architecture.md` and `configuration.md`; `docs/buyer-quickstart.md` |
-| D4–D6, D10, D11 | `openspec/specs/registry-discovery/spec.md`, `architecture.md` and `configuration.md`; `docs/development/DEPLOYMENT_AND_CONFIG.md`; `docs/operator-handbook.md` |
+| D4–D6, D10, D11 | `openspec/specs/registry-discovery/spec.md`, `architecture.md` and `configuration.md`; `docs/development/DEPLOYMENT_AND_CONFIG.md`; `docs/operator-handbook.md`; `docs/guidance/repository/chart-render-tests.md` |
 | D12, D14 | `docs/development/TESTING.md`; `docs/guidance/repository/lane-doubles.md` |
 | D15 | `docs/development/ARCHITECTURE.md`, "Shared vocabulary and identities" |
 | Authentication apart from authorization | `docs/guidance/engineering/messaging.md`; `docs/development/ARCHITECTURE.md`, "Marketplace identity" |

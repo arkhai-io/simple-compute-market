@@ -118,6 +118,8 @@ def registry_authority(monkeypatch, registry_database: str, account_issuers):
             "displayName": "Test Registry",
             "operatorIdentity": "test-operator",
             "schema": {"id": "compute.market", "version": "1"},
+            "accountIssuers": [entry.issuer for entry in account_issuers],
+            "writeAdmission": {"gated": False},
         }
     )
     monkeypatch.setattr(

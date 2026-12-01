@@ -1,6 +1,7 @@
 import json
 from collections.abc import Mapping
 
+from market_core import MAX_ACCOUNT_ISSUERS
 from market_identity import AccountIssuer
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -70,6 +71,8 @@ def _parse_account_issuers(value: object) -> tuple[AccountIssuer, ...]:
     # settings validate too.
     if not isinstance(value, (list, tuple)):
         raise ValueError(f"{ACCOUNT_ISSUERS_SETTING} must be a JSON list of issuer entries")
+    if len(value) > MAX_ACCOUNT_ISSUERS:
+        raise ValueError(f"{ACCOUNT_ISSUERS_SETTING} names more than the {MAX_ACCOUNT_ISSUERS} issuers a descriptor states")
     issuers: list[AccountIssuer] = []
     for index, entry in enumerate(value):
         label = _entry_label(index, entry)

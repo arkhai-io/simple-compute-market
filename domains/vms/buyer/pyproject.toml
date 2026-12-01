@@ -45,7 +45,7 @@ dev = [
   "arkhai-vms-settlement>=0.3.0",
   # The pricing tests read a listing through the registry's typed client, which
   # the buyer reaches only through arkhai-core-buyer, over an httpx transport.
-  "arkhai-core-registry-client>=0.14.0",
+  "arkhai-core-registry-client>=0.15.0",
   "httpx>=0.27.0",
 ]
 

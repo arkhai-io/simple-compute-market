@@ -99,6 +99,8 @@ async def lifespan(app: FastAPI):
         filter_spec=get_loaded_spec(),
         require_read_api_key=settings.require_read_api_key,
         acquisition_pointer=(settings.registry_descriptor_access_acquisition_pointer),
+        account_issuers=settings.account_issuers,
+        require_write_api_key=settings.require_write_api_key,
         recommended_dispute_authorities=(
             settings.registry_descriptor_recommended_dispute_authorities
         ),

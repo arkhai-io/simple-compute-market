@@ -5,7 +5,7 @@ description = "Introduction-only settlement: contact exchange with no payment an
 requires-python = ">=3.12,<3.14"
 license = "MIT"
 dependencies = [
-  "arkhai-core==0.6.0",
+  "arkhai-core==0.7.0",
   "arkhai-core-storefront-client>=0.31.0",
   "arkhai-kit-introduction-custody-contracts>=0.1.0",
   "arkhai-kit-settlement-runtime==0.8.3",

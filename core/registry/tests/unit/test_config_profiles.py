@@ -261,3 +261,11 @@ def test_a_duplicate_issuer_refuses_startup_naming_the_later_entry(profiles):
 def test_a_value_that_is_not_a_list_refuses_startup(profiles):
     with pytest.raises(ValueError, match="REGISTRY_ACCOUNT_ISSUERS must be a JSON list"):
         _issuers(profiles, _entry())
+
+
+def test_more_issuers_than_a_descriptor_states_refuse_startup(profiles):
+    entries = [_entry(issuer=f"https://accounts-{index}.example.net", keys=[CURRENT_KEY]) for index in range(65)]
+
+    assert len(_issuers(profiles, entries[:64]).account_issuers) == 64
+    with pytest.raises(ValueError, match="REGISTRY_ACCOUNT_ISSUERS names more than the 64 issuers"):
+        _issuers(profiles, entries)
