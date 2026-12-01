@@ -1,0 +1,72 @@
+name: Helm validation for PR 416
+
+on:
+  push:
+    branches: [codex/helm-pr416-20261130]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SCM_CHANGE: expand-nvidia-gpu-vocabulary
+      SCM_COMMIT: 345cd1867e638ef22631d7b7de77147424558adf
+      SCM_TREE: 2ac58c699e515e272052a2cd1269e87bc9e57ae7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SCM_COMMIT }}
+          persist-credentials: false
+      - name: Verify the validation source
+        run: |
+          test "$(git rev-parse HEAD)" = "$SCM_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SCM_TREE"
+      - name: Make room for the images on the ephemeral runner
+        run: |
+          df -h / /var/lib/docker
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /usr/local/share/boost
+          df -h / /var/lib/docker
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@v3
+        with:
+          version: "0.12.22"
+      - uses: azure/setup-helm@v4
+        with:
+          version: v4.3.0
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.5.1
+      - name: Start an isolated kind cluster
+        run: |
+          curl -fsSL --retry 3 \
+            https://github.com/kubernetes-sigs/kind/releases/download/v0.31.0/kind-linux-amd64 \
+            -o "$RUNNER_TEMP/scm-kind"
+          echo "eb244cbafcc157dff60cf68693c14c9a75c4e6e6fedaf9cd71c58117cb93e3fa  $RUNNER_TEMP/scm-kind" | sha256sum --check
+          install -d "$RUNNER_TEMP/scm-bin"
+          install -m 755 "$RUNNER_TEMP/scm-kind" "$RUNNER_TEMP/scm-bin/kind"
+          echo "$RUNNER_TEMP/scm-bin" >> "$GITHUB_PATH"
+          export KUBECONFIG="$RUNNER_TEMP/scm-pr416.kubeconfig"
+          echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/scm-bin/kind" create cluster --name scm-pr416 --wait 120s \
+            --image kindest/node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
+      - name: Prepare storefront test environments
+        run: make init-storefront init-bare-metal-storefront
+      - name: Validate Helm deployment and scenarios
+        run: |
+          make validate-helm CHANGE="$SCM_CHANGE" TREE="$SCM_TREE" HELM_CONTEXT=kind-scm-pr416
+      - name: Capture Helm evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scm-pr416-helm-evidence
+          path: .snapshot/evidence/${{ env.SCM_TREE }}/helm/
+          include-hidden-files: true
+          if-no-files-found: warn
+      - name: Report runner disk usage
+        if: always()
+        run: df -h / /var/lib/docker
