@@ -159,8 +159,7 @@ lifecycle, the lease view, the service's composition and projection),
 site's end), both compute storefronts' listing sources and settlement compositions, the
 bare-metal storefront's commitment instant, `kit/settlement-runtime` and
 `kit/arkhai-payments` (the shared publication rule, its report and the once path's
-refusal), the VM lane, `docs/operator-handbook.md` and
-`docs/development/DEPLOYMENT_AND_CONFIG.md`.
+refusal), the VM lane and `docs/operator-handbook.md`.
 
 Compatibility is owed to `marketplace-v0.4.0`, the newest release tag, which carries
 every form below as it stands on the development branch. Sites and storefronts are
@@ -206,12 +205,12 @@ between them is owed; D8 records where it would matter.
   `configuration.md`, with the providers' defaults; the `site-capacity` companion,
   "Declared capacity and connection identity", which names the facts the port carries;
   `openspec/specs/site-capacity/testing.md`; `docs/development/ARCHITECTURE.md`,
-  "Resource pools"; `docs/development/DEPLOYMENT_AND_CONFIG.md`;
+  "Resource pools";
   `docs/operator-handbook.md`, "Pool definitions" and "Leases the storefront has not
   delivered".
 - D4: no permanent destination — a boundary between two changes.
 - D5: `openspec/specs/physical-provisioning/spec.md` and its companion, "Lease-end report
-  delivery"; `openspec/specs/compute-provisioning-contract/spec.md`;
+  delivery"; `openspec/specs/deal-lifecycle/architecture.md`, "Site evidence and retention"; `openspec/specs/compute-provisioning-contract/spec.md`;
   `openspec/specs/site-capacity/spec.md`, the commit's answer.
 - D6: `openspec/specs/compute-delivery/spec.md` and its companion;
   `openspec/specs/site-capacity/spec.md`, "Resource-pool projection metadata";

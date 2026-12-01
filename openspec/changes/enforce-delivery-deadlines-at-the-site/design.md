@@ -308,8 +308,9 @@ funded instant after it; waiting for that change.
 
 When expiry claims a lease at its activation deadline, the `lease_ended` record states the
 activation-lapse cause, the deadline as its claimed deadline, and the activation phase,
-beside the phases `lease` and `reservation`. The cause and the phase are open strings, so
-the record's version does not change.
+beside the phases `lease` and `reservation`. The cause is `activation_lapsed` and the phase
+`activation`, paired as `expiry` pairs with `lease` and `hold_expired` with `reservation`.
+The cause and the phase are open strings, so the record's version does not change.
 
 - The record is written with the claim, before teardown, and states an intended end.
   Proven release stays the separate fact the capacity-released callback carries.

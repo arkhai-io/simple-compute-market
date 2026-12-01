@@ -1,0 +1,425 @@
+# Tasks
+
+Each package suite named below runs through its own Makefile (`make -C <package> test`,
+or the root aggregate target that runs it), never a hand-written `uv run pytest`
+(`docs/guidance/repository/test-targets.md`). Every section ends with
+`change-workflow run pre-commit enforce-delivery-deadlines-at-the-site` passing, which
+runs the repository's functional checks for a commit outside the inert paths.
+
+## 1. The pool's delivery deadline and its resolution
+
+Delivers the `delivery_deadline_seconds` tag's three states, its validation on both write
+surfaces, the providers' declared defaults, and the resolved value `ResourcePoolFacts`
+reports (D3; `resource-pool-management`'s "A pool states its delivery deadline, nothing,
+or none", "Providers declare a default delivery deadline" and "The pool authority answers
+the site's pool facts"). Touches `kit/resource-pools-contracts`, `kit/resource-pools`,
+the VM and bare-metal provisioning adapters, the provisioning service's composition and
+the API-credits service's composition.
+
+- [ ] 1.1 Add the tag's shared validation beside the hold and SLA preferences in
+  `kit/resource-pools-contracts/src/market_resource_pools_contracts/hints.py`: a positive
+  whole number of seconds or the word `none`; zero, negatives, fractions, null, booleans
+  and other strings refused. Call it from both write surfaces —
+  `_require_valid_policy_tags` (`pools.py`, used by `PoolCreate`, `PoolReplace` and
+  `PoolUpdate`) and `_validate_document` in
+  `kit/resource-pools/src/market_resource_pools/service.py`. Verify with unit tests in
+  `kit/resource-pools-contracts` over every refused form and both accepted forms, and a
+  library-integration test in `kit/resource-pools` that a refused write through the API
+  model and through document import leaves the stored pool unchanged (D3, "Validation";
+  scenario "A malformed value is written").
+- [ ] 1.2 Add the resolution: `StoredPoolFacts` gains the pool's resolved delivery deadline
+  (seconds or none), and `ResourcePoolFacts` takes the composition's provider defaults as
+  data beside its host requirement and resolves a stated number, nothing (the provider's
+  default, or none where the provider declares none) and `none`
+  (`kit/resource-pools/src/market_resource_pools/pool_facts.py`). Export the resolver so
+  the projection (section 4) uses the same function. Verify by extending
+  `kit/resource-pools/tests/integration/test_pool_facts.py` (library integration) with the
+  scenarios "A pool states a number", "A pool states nothing", "A pool states none", "Two
+  pools of one site differ", "A pool of a provider with no default states a number", "A
+  pool stating no delivery deadline, under a provider default" and "A composition
+  supplying no provider default" (D3; `resource-pool-management` deltas).
+- [ ] 1.3 Declare each provider's default as adapter data beside `HOST_REQUIREMENT`: VM
+  1800 seconds in `domains/vms/provisioning/adapter/src/vm_provisioning_adapter/bundle.py`,
+  bare metal 7200 in
+  `domains/bare_metal/provisioning/adapter/src/bare_metal_provisioning_adapter/bundle.py`,
+  each exported through its `runtime.py`. Merge them in
+  `provisioning/compute/service/src/compute_provisioning_service/container.py` as the host
+  requirements are merged and hand the result to `ResourcePoolFacts`; the API-credits
+  composition (`domains/apicredits/service/src/apicredits_service/container.py`) and
+  `provisioning/compute/service/examples/lease_end_first_use.py` supply none. Verify with
+  a unit test in each adapter that its declaration states its value, and a test in the
+  provisioning service's unit suite that the merged declarations reach the reader
+  (scenarios "The compute providers' defaults", "A quota provider declares none", "A
+  provider's default changes").
+- [ ] 1.4 Verification point: `make -C kit/resource-pools-contracts test`, `make -C
+  kit/resource-pools test`, both adapters' suites, `make -C provisioning/compute/service
+  test` and `make -C domains/apicredits/service test` pass (unit and library integration).
+  End-to-end: none exercises the tag directly; every VM and bare-metal lane pool states
+  nothing and so resolves its provider's default from here on, which sections 2–4 make the
+  site act on.
+
+## 2. The site records the activation deadline at commit
+
+Delivers the nullable `activation_deadline_utc`, the pool fact the port gains, the commit's
+accepted deadline with its decision transaction, anchor, ceiling and repeat rule, and the
+deadline on the reservation view and the commit's answer (D1, D5's views; `site-capacity`'s
+"Commit records an activation deadline on the site's own clock", "Commit begins a lease
+once and never resurrects one" and "The site authority reads pool facts through an
+injected port"). Touches `kit/site` and both hosting services' migration chains.
+
+- [ ] 2.1 Append the nullable `activation_deadline_utc` column to the shared site schema
+  (`kit/site/src/market_site/migrations.py`, `kit/site/src/market_site/db.py`), applied by
+  the provisioning service's chain
+  (`provisioning/compute/service/src/compute_provisioning_service/db/migrations.py`) and the
+  API-credits service's (`domains/apicredits/service/src/apicredits_service/db/migrations.py`).
+  Coordinate the migration's order with `capacity-reservation-lifecycle-hardening` if it has
+  landed. Verify with each hosting service's migration chain test: a lease migrated from the
+  `marketplace-v0.4.0` schema carries none (scenario "A lease predates the deadline";
+  `docs/guidance/repository/migration-chain-tests.md`).
+- [ ] 2.2 Add the resolved delivery deadline to `PoolFacts` in
+  `kit/site/src/market_site/pool_facts.py` and to `kit/site/tests/pool_facts_double.py`, so
+  `provisioning/compute/service/tests/unit/test_authority_composition.py` holds
+  `StoredPoolFacts` to the new member. Verify that composition test passes (D3, "The
+  resolved value is a pool fact").
+- [ ] 2.3 Commit: `CommitRequest` (`kit/site/src/market_site/http_models.py`) gains the
+  optional `delivery_deadline_seconds`, passed through `router.py` to `ledger.commit`. A
+  first commit opens `_begin_decision_transaction`, reads the pool of the bucket the
+  reservation is bound to through the port in that session, refuses an accepted deadline
+  above the pool's resolved value with `CapacityConflictError` (409) and nothing written,
+  and records the later of its own instant (the process's time source) and the lease start
+  plus the accepted value, else the pool's; a commit naming no lease end records none. A
+  repeated commit returns the reservation unchanged without reading the pool's deadline
+  (D1). Verify with library-integration tests in `kit/site/tests/integration/test_ledger.py`
+  for every scenario of the commit requirement ("A commit carries the deal's accepted
+  deadline", "A lease starts after the commit", "A late settlement commits a lease whose
+  start has passed", "A commit carries no accepted deadline", "A commit carries a deadline
+  to a pool that resolves none", "A commit carries no deadline to a pool that resolves
+  none", "A quota commit names no lease end", "The pool was lengthened after the deal was
+  accepted", "A commit is repeated after the pool changes", "The pool was shortened below
+  the deal's accepted deadline"), "Commit reads the pool's resolved delivery deadline in its
+  own transaction", a rebinding to a bucket in another pool leaving the deadline unchanged,
+  and an application-integration case through the typed client in
+  `kit/site/tests/integration/test_capacity_routes.py` that the refused commit answers 409.
+- [ ] 2.4 The site's reservation view carries `activation_deadline_utc`, null where none is
+  recorded, so the commit's answer carries it; `kit/site-client`'s reservation model
+  (`kit/site-client/src/market_site_client/client.py`) passes it through. Verify with a
+  route test in `test_capacity_routes.py` that the commit's signed answer carries the
+  recorded deadline, and a `kit/site-client` test that the client's result keeps it (D5,
+  last bullet).
+- [ ] 2.5 Verification point: `make -C kit/site test`, `make -C kit/site-client test`, the
+  provisioning service's and the API-credits service's migration chain tests, and
+  `make -C provisioning/compute/service test` pass (library integration, application
+  integration through the typed client, migration chain). End-to-end: every VM and
+  bare-metal lane deal now commits with a recorded deadline (`e2e_deal`,
+  `e2e_vm_payment_deal`, `e2e_vm_payment_purchase`, `e2e_bare_metal_mock_deal`,
+  `e2e_bare_metal_payment_deal`); their passing shows the commit still succeeds for every
+  lane deal.
+
+## 3. The due read and the expiry claim on every path out of `leased`
+
+Delivers the deadline-due read, the observed values every transition out of `leased`
+checks, and the end report a failure out of `leased` records first (D1's due instant, D2,
+D5's first-report rule; `site-capacity`'s "An unactivated lease is due at its activation
+deadline" and "The lease lifecycle's writes are conditional transitions"). Touches
+`kit/site`.
+
+- [ ] 3.1 `list_lease_due` returns a lease with a deadline and no activation at or after the
+  earlier of its deadline and its end, and returns, for each due lease, its end, its
+  deadline and whether an activation was recorded (`kit/site/src/market_site/ledger.py`).
+  Verify with library-integration tests for the scenarios "A storefront stops before
+  delivery", "A lease was activated before its deadline", "A lease with no deadline was
+  never activated" and "A reservation overlaps a lease past its deadline" (admission still
+  accounts it), and a lease due at exactly its deadline instant.
+- [ ] 3.2 `release(lease_lifecycle=True)`, `record_release_failed` and `begin_releasing`
+  each take the optional observed values; when given, any difference refuses the
+  transition inside the serialized transaction with nothing written, no event, no outbox
+  entry and no report. The `SiteAuthorityPort` wrappers in
+  `kit/site/src/market_site/authority.py` (`record_release_success`,
+  `record_release_failure`, `begin_release`) carry them. Verify in `kit/site`'s library
+  integration suite, in both orders on each of the three transitions: "Activation wins
+  against a stale due read", "Activation wins against a stale direct release", "Expiry wins
+  against activation", "A truncation falls between the due read and the claim", and a
+  transition made without observed values conditioned on state alone (D2;
+  `docs/guidance/engineering/concurrency-tests.md`).
+- [ ] 3.3 A failure that takes a reservation out of `leased` with an end context first
+  records, in the same transaction, the lease-end report the context names under the
+  transition key a release and `begin_releasing` use, then its own `release_failure`
+  report. Verify with library-integration tests in
+  `kit/site/tests/integration/test_ledger_events.py`: "A release fails directly at the
+  activation deadline", the same pair for a lease claimed at its end, and a repeated
+  failure creating no further event (D5; `site-capacity`'s "Every ending transition
+  records one event").
+- [ ] 3.4 Verification point: `make -C kit/site test` passes (library integration). End-to-end:
+  none until section 4 has the lifecycle pass the observed values; the lapse itself is
+  section 8's scenario.
+
+## 4. The provisioning service acts on the deadline and projects it
+
+Delivers the lifecycle passing the due read's values and building the lapse's end context,
+the compute lease view's deadline, and the projected pool's resolved deadline (D2, D5,
+D6's projection; `physical-provisioning`'s "The lease watchdog releases a lease the site
+reports due" and "An activation lapse is reported as an intended lease end";
+`compute-provisioning-contract`'s "A lease view shows the lease's activation deadline";
+`site-capacity`'s "Resource-pool projection metadata"). Touches `provisioning/compute`,
+its contracts and service, and `kit/site`'s projection allowlist.
+
+- [ ] 4.1 The lease lifecycle passes the due read's observed values on the first move of a
+  due lease through each of the three wrappers, leaves a refused lease untouched for a
+  later cycle, and builds the end context from what made the lease due: cause
+  `activation_lapsed`, the deadline as `claimed_deadline` and phase `activation` for the
+  deadline; `expiry`/`lease` for the end, the end winning a tie; `_mark_release_failed`
+  keeps the phase under cause `release_failed`
+  (`provisioning/compute/src/compute_provisioning/lease_lifecycle.py`). Verify by
+  extending `provisioning/compute/tests/integration/test_release.py` (library integration)
+  with "A storefront stops before delivery", "A storefront stops after activation", "A
+  create is in flight at the deadline", "Activation lands between the due read and the
+  release", "The watchdog claims an activation lapse", "The release fails at the claim",
+  "Deadline and end coincide" and "No report has reached the storefront".
+- [ ] 4.2 The compute contract's lease view gains the optional `activation_deadline_utc`
+  (`provisioning/compute/contracts/src/compute_provisioning_contracts/contracts.py`), filled
+  from the reservation (`provisioning/compute/src/compute_provisioning/leases.py`), never
+  defaulted. Verify with a contracts unit test that a reader of the current major reads a
+  view without it, and a lease-route test in the provisioning service that both a lease with
+  a deadline and one without read correctly ("A lease with a deadline is read", "A lease
+  with no deadline is read").
+- [ ] 4.3 The provisioning service writes `delivery_deadline_seconds` into each pool's
+  projected metadata from the resolver section 1 exports, omitted where the pool resolves
+  none
+  (`provisioning/compute/service/src/compute_provisioning_service/services/capacity_inventory.py`,
+  `load_capacity_pool_metadata`), and `_POOL_METADATA_FIELDS` in
+  `kit/site/src/market_site/projections.py` allows it. Verify with a `kit/site` projection
+  test that the field passes the allowlist and a change advances the revision and digest,
+  and a provisioning-service test for "A pool's resolved delivery deadline is projected" and
+  "A pool resolving none projects no deadline".
+- [ ] 4.4 Verification point: `make test-compute-provisioning-contracts`, `make
+  test-compute-provisioning`, `make -C provisioning/compute/service test` and `make -C
+  kit/site test` pass (library integration, application integration of the lease routes).
+  End-to-end: the lane deals of section 2's list, now under a watchdog that reads deadlines;
+  `e2e_compute_dynamic_listings` and `e2e_listing_shapes` read the projection the field
+  joins. Their passing shows no delivered lease is reclaimed and the projection still
+  publishes.
+
+## 5. The storefront commits the accepted deadline and classifies the lapse
+
+Delivers the delivery path sending the accepted deadline, its handling of the ceiling's
+409, the clock-double properties of the two anchors, and the classification of the lapse
+report (D1, D5, D6's commit; `compute-delivery`'s "Delivery commits the Agreement window";
+`deal-lifecycle`'s "A site's activation-lapse report is classified by its cause and its
+phase"). Touches `domains/compute/delivery`, `kit/capacity-publication` and
+`domains/compute`.
+
+- [ ] 5.1 The delivery path's commit step sends the delivery record's accepted
+  `delivery_deadline_seconds`, omitted where it holds none and never a commitment instant,
+  through `CapacityEffects.commit`
+  (`kit/capacity-publication/src/market_capacity_publication/capacity.py`, and
+  `capacity_remote.py`) and the site client
+  (`domains/compute/delivery/src/compute_delivery/path.py`). Verify by extending
+  `domains/compute/delivery/tests/integration/test_drive_commit.py` (library integration):
+  "A deal accepted a delivery deadline" on the first attempt and every retry, "A deal
+  accepted no delivery deadline", and a commit the site refuses for exceeding its pool
+  answering 409 and being recorded as seller failure before dispatch with the reservation
+  released through the no-dispatch path.
+- [ ] 5.2 Under clock doubles in the delivery path's integration suite, prove "The site's
+  deadline follows the deal's when the start has passed" (the site's deadline after the
+  record's in real time whatever the clocks' offset, ahead or behind) and "A future start
+  bounds the site's deadline by the clocks' offset" (no more than the offset before), with
+  the site served by its library composition (D1's Why; design review 15, F2).
+- [ ] 5.3 `classify_site_end` (`domains/compute/src/arkhai_compute/end_classification.py`)
+  reads phase `activation` as an activation lapse only under cause `activation_lapsed`, and
+  an `activation` report under `release_failed` as an echo of the end already classified.
+  Verify with unit tests in `domains/compute` for "The site reclaims a lease the storefront
+  never delivered", "A teardown fails after a lapse" and "A release fails at the site's
+  claim", and the echo, pending and seller-failure branches D5 lists.
+- [ ] 5.4 Verification point: `make -C domains/compute/delivery test`, `make -C
+  kit/capacity-publication test` and `make -C domains/compute test` pass (unit, library
+  integration). End-to-end: `e2e_vm_payment_deal`, `e2e_vm_payment_purchase`,
+  `e2e_vm_recurring_purchase`, `e2e_bare_metal_payment_deal` and
+  `e2e_bare_metal_recurring_purchase` commit the accepted deadline (the lanes' clauses state
+  300 seconds, below every default); section 8's scenario covers the lapse's
+  classification.
+
+## 6. Publication caps the clause's deadline at the pool's, on both paths
+
+Delivers one shared publication rule, its capped-value report, and the once path's
+single-option refusal (D7; `storefront-publication`'s "A compute option's delivery deadline
+is its clause's, capped at its pool's"; `deal-lifecycle`'s "The delivery deadline is the
+availability term the clause sets within the site's ceiling" and "Lifecycle terms are part
+of the selected option"). Touches `kit/settlement-runtime`, `kit/arkhai-payments`,
+`kit/deal-lifecycle` and `kit/capacity-publication`.
+
+- [ ] 6.1 Add the shared function that, given the clause's configured deadline and the pool
+  port's value, returns the published value — the clause's, capped at the pool's; the
+  pool's where the clause states none; none with neither — and, where it lowered a clause's,
+  a `diagnose` report with reason `delivery_deadline_capped_by_pool` naming the site, pool,
+  mechanism, configured and published values. Run it in
+  `kit/settlement-runtime/src/market_settlement_runtime/rate_publication.py` on both the
+  recurring and the once path, and have the payments builder
+  (`kit/arkhai-payments/src/market_arkhai_payments/settlement_config.py`) receive the
+  resolved value instead of choosing between clause and pool. Verify with unit tests over
+  the decision table in D7 and the scenarios "A clause states a deadline and the pool port
+  gives none", "The pool's value is above the clause's", "The pool port gives a deadline"
+  and "The clause states no deadline".
+- [ ] 6.2 The once path refuses an option whose dispute window cannot cover the published
+  deadline plus the authority's minimum as one clause, with
+  `dispute_window_before_delivery_deadline` through `diagnose`, instead of raising out of
+  `validate_terms` (`kit/deal-lifecycle`'s `terms.py`) into a `payload_unbuildable` refusal
+  of the whole candidate (`kit/capacity-publication/src/market_capacity_publication/cycle.py`).
+  Verify with a library-integration test that the candidate's other mechanisms' options
+  still publish and the cycle's `PublicationCycleReport` records the refusal ("A once-only
+  option's window cannot cover the pool's deadline"; "The dispute window ends before the
+  deadline can be filed on" on both paths).
+- [ ] 6.3 Verification point: `make -C kit/settlement-runtime test`, `make -C
+  kit/arkhai-payments test`, `make -C kit/deal-lifecycle test` and `make -C
+  kit/capacity-publication test` pass (unit, library integration). End-to-end: none
+  until section 7 supplies the port; the lanes' publications are its evidence.
+
+## 7. Both compute storefronts supply the pool's projected deadline
+
+Delivers the projection's reader with its three results, each listing source carrying the
+pool's value onto its candidates, both compositions supplying `delivery_deadline_for_pool`,
+and a pool with an unreadable value held (D6, D7; `storefront-publication`'s requirement as
+in section 6). Touches `kit/resource-pools-contracts` and the VM and bare-metal storefronts.
+
+- [ ] 7.1 Add the reader of a projected pool's `delivery_deadline_seconds` beside the
+  declaration readers
+  (`kit/resource-pools-contracts/src/market_resource_pools_contracts/site_declarations.py`),
+  returning a value, absence, or unreadable for zero, a negative, a string, a boolean or any
+  other kind. Verify with unit tests over each form (D6; design review 15, F3).
+- [ ] 7.2 The VM listing source carries the read value on each candidate's resources as it
+  carries `max_duration_seconds`
+  (`domains/vms/storefront/src/market_storefront/listing_service.py`), and the bare-metal
+  storefront carries it on its candidate
+  (`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/settlement_composition.py`
+  and its publication composition); each composition supplies `delivery_deadline_for_pool`
+  returning it, through the shared function of section 6. An unreadable value makes the pool
+  unresolvable as an unreadable declaration does: its listing held as last derived and the
+  problem reported through `diagnose`, the site's other pools publishing. Verify with each
+  storefront's integration suite: a pool resolving 900 against a clause of 1200 publishes
+  900 with the report, a pool resolving none publishes the clause's value, and "The
+  projected deadline cannot be read" holds one pool and publishes the other, never
+  publishing an uncapped clause value; and an application-integration case per storefront
+  that a published listing's option carries the capped value.
+- [ ] 7.3 Verification point: `make -C kit/resource-pools-contracts test`, `make -C
+  domains/vms/storefront test` and `make -C domains/bare_metal/storefront test` pass (unit,
+  library integration, application integration). End-to-end: `e2e_vm_payment_purchase`,
+  `e2e_vm_recurring_purchase`, `e2e_bare_metal_payment_deal` and
+  `e2e_bare_metal_recurring_purchase`, whose drivers assert the published deadline equals
+  the lanes' 300 seconds, which D7 publishes as the clause's value under each pool's
+  default; `e2e_compute_dynamic_listings`, `e2e_listing_shapes` and
+  `e2e_bare_metal_publication` publish under the port.
+
+## 8. The bare-metal commitment instant, the lane's activation lapse, and the handbook
+
+Delivers the bare-metal storefront's commitment instant from its time source, one VM lane
+scenario of the change's premise end to end, and the operator handbook's upgrade note,
+clock bound and rewritten procedure (D9, D1, D2, D5, D8; `physical-provisioning`'s "The
+lease watchdog releases a lease the site reports due"). Touches the bare-metal storefront,
+`e2e-tests` and `docs/operator-handbook.md`.
+
+- [ ] 8.1 Replace the `SELECT unixepoch()` read in
+  `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/sqlite_client.py` with the
+  process's time source. Verify with a bare-metal storefront test under injected time that a
+  deal not paid through payments confirms its commitment at the injected instant (D9;
+  `docs/guidance/engineering/implementation.md`, "One time source per process").
+- [ ] 8.2 Add the VM lane scenario `e2e_vm_activation_lapse`
+  (`e2e-tests/tests/e2e/roles/scenarios/vms/`), registered in `e2e-tests/pyproject.toml` and
+  in the VM lane's `E2E_MODULE` in `e2e-tests/Makefile` with its ordering note: a deal
+  bought and committed with the storefront's loops held before delivery, lane time set past
+  its activation deadline, the lease watchdog stepped, the site reclaiming the lease with an
+  `activation_lapsed` report, and the report reaching the storefront and being classified
+  once its loops resume; capacity returned only after proven release. Verify with `make -C
+  e2e-tests` unit tests for any helper it adds and a local run of the VM lane's scenario
+  (`docs/development/VALIDATION_RUNBOOK.md`; `docs/guidance/repository/deal-scenarios.md`).
+  Confirm no other VM or bare-metal lane scenario leaves an unactivated lease past a
+  deadline with the watchdog running.
+- [ ] 8.3 In `docs/operator-handbook.md`: rewrite "Leases the storefront has not delivered"
+  (the site reclaims a lease with a recorded deadline; the manual procedure remains for a
+  lease with none); state the tag in "Pool definitions" (a number, nothing, `none`; the
+  providers' defaults); and add an upgrade note under "Upgrading a deployment" for the
+  release that carries this change: existing leases carry no deadline, pools that state
+  nothing take their provider's default, a deal accepted above it is refused at commit, and
+  the site's clock and the storefront's are kept synchronised within a stated bound, which
+  can be no looser than the signed hop's skew every exchange between them already requires
+  (300 s by default), a delivery within that bound of the deadline on a lease whose start
+  follows its commit being the seller's risk (D1, D3, D8). Verify the handbook's commands
+  and keys against the code (`make check-doc-citations
+  CHANGE=enforce-delivery-deadlines-at-the-site`).
+- [ ] 8.4 Verification point: `make -C domains/bare_metal/storefront test`, `make -C
+  e2e-tests test`, the VM lane's `e2e_vm_activation_lapse` run locally, and the citation
+  check pass. End-to-end: `e2e_vm_activation_lapse` (added), and the full VM and
+  bare-metal lanes, which every earlier section's behaviour runs under.
+
+## 9. Closeout
+
+- [ ] 9.1 Comment hygiene: run `make check-comment-hygiene`; any finding, or a comment the
+  change added that names the change, a task or a review, returns the change to
+  implementation.
+- [ ] 9.2 Import placement: check the imports the change added against the engineering
+  guidance's "Imports go at module level"; one that should move returns the change to
+  implementation.
+- [ ] 9.3 Documentation compliance: re-check D1–D9 against `openspec/README.md`,
+  "Documentation placement", and `AGENTS.md`'s placement table, and confirm each permanent
+  document written describes the current state with no wording relative to the change.
+- [ ] 9.4 Narrative compression: shorten completed-task notes to final behaviour, material
+  validation evidence, deferred work and destinations, moving any rationale into
+  `design.md` first.
+- [ ] 9.5 Roadmap currency: in `docs/development/ROADMAP.md`, Goal 8, update the gap row
+  "No site enforces a delivery deadline" to its closed state and the accepted limitations'
+  sentences on the delivery deadline (the site's deadline runs from its own commit; the
+  published term is the clause's capped at the pool's; a lease whose deal accepted no
+  deadline in a pool that states none has none), and name the update in the
+  design-promotion record.
+- [ ] 9.6 Campaign index currency: update this change's row in `openspec/changes/README.md`
+  (status, notes, deliverable) and its campaign's graph; run `make check-change-index`;
+  name the update in the design-promotion record.
+- [ ] 9.7 Packaging: run `make check-packaging`, then `make check-architecture-change
+  CHANGE=enforce-delivery-deadlines-at-the-site`, and resolve every failure (`openspec/README.md`,
+  "Packaging").
+- [ ] 9.8 End-to-end pipeline: record the pipeline run the latest passing validation
+  gathered, its result, and the scenarios that exercise the change — `e2e_vm_activation_lapse`
+  and those named on sections 2–7's `End-to-end:` lines — from that validation's record
+  (`openspec/README.md`, "End-to-end pipeline").
+- [ ] 9.9 Promotion: write the permanent documents and complete the design-promotion
+  record:
+  - D1: `openspec/specs/site-capacity/architecture.md`, "Reservation lifecycle" (the deadline,
+    its anchor, the ceiling and the clock bound); an exception row for the commit's repeat
+    rule against `docs/guidance/engineering/adversarial-design.md`, "A retry is the same
+    request", in a new guidance file, `exceptions.md`, created in `openspec/specs/site-capacity/`;
+    `docs/development/ARCHITECTURE.md`, "Site authority".
+  - D2: `openspec/specs/site-capacity/architecture.md`, "Reservation lifecycle";
+    `openspec/specs/physical-provisioning/architecture.md`, "Proof-driven release";
+    `docs/development/ARCHITECTURE.md`, "Recovery workers".
+  - D3: `openspec/specs/resource-pool-management/architecture.md`, "Capacity bounds and
+    listing terms"; `openspec/specs/resource-pool-management/configuration.md`, "Pool
+    definitions" (the tag and the providers' defaults); `openspec/specs/site-capacity/architecture.md`,
+    "Declared capacity and connection identity" (the facts the port carries);
+    `openspec/specs/site-capacity/testing.md`; `docs/development/ARCHITECTURE.md`,
+    "Resource pools"; `docs/operator-handbook.md`, "Pool definitions" (written in 8.3).
+  - D4: no permanent destination — a boundary between two changes.
+  - D5: `openspec/specs/physical-provisioning/architecture.md`, "Lease-end report delivery";
+    `openspec/specs/site-capacity/architecture.md`, "Intended-end evidence"; the lapse's
+    classification in `openspec/specs/deal-lifecycle/architecture.md`, "Site evidence and
+    retention".
+  - D6: `openspec/specs/compute-delivery/architecture.md`, "Commit and hold adoption";
+    `openspec/specs/storefront-publication/architecture.md`, "Compute terms of sale" (the
+    projected value and the held pool).
+  - D7: `openspec/specs/storefront-publication/architecture.md`, "One per-clause step for both
+    compute domains"; `openspec/specs/settlement-configuration/configuration.md`, "Settlement
+    consumer configuration and cutover", the paragraph on a recurring option's delivery
+    deadline; `docs/seller-quickstart.md`, "Offering on-demand and spot", the delivery
+    deadline and dispute window bullets; `docs/development/ROADMAP.md` (9.5).
+  - D8: `docs/operator-handbook.md`, "Upgrading a deployment" (written in 8.3); the release
+    handbook's notes for the release that carries this change.
+  - D9: no permanent destination — a defect fix under an existing rule.
+  - The `spec.md` of `site-capacity`, `resource-pool-management`, `physical-provisioning`,
+    `compute-delivery`, `compute-provisioning-contract`, `storefront-publication` and
+    `deal-lifecycle` are written by the archive; run `make check-spec-index
+    CHANGE=enforce-delivery-deadlines-at-the-site`.
+- [ ] 9.10 Guidance placement: read the guidance the change added — the exception row in
+  the new `exceptions.md` in `openspec/specs/site-capacity/` — against the layer test and exception
+  placement; run `make check-guidance`.
+- [ ] 9.11 Documentation citations: run `make check-doc-citations
+  CHANGE=enforce-delivery-deadlines-at-the-site` and resolve every match; then
+  `change-workflow openspec validate enforce-delivery-deadlines-at-the-site --strict`.
+- [ ] 9.12 Archival: `change-workflow openspec archive enforce-delivery-deadlines-at-the-site
+  -y`, merging the deltas into the seven capabilities' `spec.md`.
