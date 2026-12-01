@@ -82,5 +82,5 @@ None.
 
 The implementation changes the packaged vocabulary, its authenticated registry
 application-integration coverage, the distribution version and its own lock entry.
-It changes no database, wire carrier, schema identity or deployment. Closeout
-confirms the promotion and the archive performs the specification merge once.
+It changes no database, wire carrier, schema identity or deployment. The archive carries the D1 scenario into the permanent registry specification.
+The existing registry contract and package versioning policy cover D2 and D3.
