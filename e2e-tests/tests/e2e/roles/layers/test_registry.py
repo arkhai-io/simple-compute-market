@@ -9,12 +9,14 @@ Produces the ``registry_layer`` fixture for downstream tests.
 
 from __future__ import annotations
 
-import json
 import logging
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
 
 import pytest
+from market_identity import Identity, TrustedIdentitySet, create_signer
+from registry_client import ListingListResponse, PublisherListResponse, SyncRegistryClient
 
 from e2e_harness.settings import settings
 
@@ -47,6 +49,33 @@ def registry_layer(external_world: dict) -> dict:
     }
 
 
+@pytest.fixture(scope="session")
+def registry_reader(
+    registry_layer: dict, registry_settings: dict, buyer_settings: dict,
+) -> Iterator[SyncRegistryClient]:
+    """Sign buyer reads and verify the configured registry's response identity."""
+    for name in ("authority_id", "identifier"):
+        value = registry_settings[name]
+        assert isinstance(value, str) and value.strip(), f"REGISTRY.{name.upper()} required"
+    credential = buyer_settings["marketplace_credential"]
+    assert isinstance(credential, str) and credential.strip(), (
+        "BUYER.MARKETPLACE_CREDENTIAL required"
+    )
+    registry_identity = Identity(
+        scheme=settings.get("REGISTRY.AUTHORITY_SCHEME", "eip191"),
+        identifier=registry_settings["identifier"],
+    )
+    with SyncRegistryClient(
+        registry_layer["url"],
+        signer=create_signer(settings.get("BUYER.MARKETPLACE_SCHEME", "eip191"), credential),
+        caller_role="buyer",
+        expected_registries=TrustedIdentitySet(identities=(registry_identity,)),
+        registry_authority=registry_settings["authority_id"],
+        timeout=5.0,
+    ) as client:
+        yield client
+
+
 @pytest.mark.roles_layer_registry
 class TestRegistryLayer:
     """Verify the marketplace operator's registry service is up."""
@@ -59,19 +88,10 @@ class TestRegistryLayer:
             f"status={status} body={body[:200]}"
         )
 
-    def test_registry_has_orders_endpoint(self, registry_layer: dict):
+    def test_registry_has_orders_endpoint(self, registry_reader: SyncRegistryClient):
         """Registry exposes /listings for querying."""
-        status, body = _http_get(f"{registry_layer['url']}/listings")
-        assert status == 200, (
-            f"GET {registry_layer['url']}/listings failed: status={status}"
-        )
-        data = json.loads(body)
-        # Response shape: {"items": [...], "count": N} or similar
-        assert isinstance(data, dict), f"Unexpected /listings response: {data!r}"
+        assert isinstance(registry_reader.list_listings(), ListingListResponse)
 
-    def test_registry_has_publishers_endpoint(self, registry_layer: dict):
+    def test_registry_has_publishers_endpoint(self, registry_reader: SyncRegistryClient):
         """Registry exposes /publishers for querying."""
-        status, body = _http_get(f"{registry_layer['url']}/publishers")
-        assert status == 200, (
-            f"GET {registry_layer['url']}/publishers failed: status={status}"
-        )
+        assert isinstance(registry_reader.list_publishers(), PublisherListResponse)

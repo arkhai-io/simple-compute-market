@@ -18,7 +18,38 @@ retain D2 rollback limits and D3's branch-candidate verification boundary.
 - [x] 1.5 Verify the built wheel ships the exact source schema and retain the signed API-credit regression cases; run normal `change-workflow run pre-commit backport-nvidia-gpu-vocabulary-v2 --base <V2-base>` with the qualified toolchain and preserve its exact-tree local receipt and closing line. Do not relabel the earlier failed local attempts, focused tooling success or inconclusive Helm evidence as full qualification (D1, D3; repository functional-commit obligation).
 - [x] 1.6 Confirm the D2 withdrawal-before-old-schema-rollback rule and D3 clean reviewed source, complete-set loading risk, unchanged OCI chart, immutable pins, backup/rollback and separate operator-action boundaries are recorded in the design-promotion record; verify every D1–D3 destination is covered by closeout below. Source acceptance authorizes no artifact loading or deployment.
 
-- [ ] 1.7 Qualify the existing `roles_layer_registry` marker on the isolated normal test topology, with all three tests executed and passed without skips; preserve any actual failure and review a bounded canonical-client test repair if unsigned reads conflict with the current authenticated routes. Retain this named obligation without waiver or authentication relaxation.
+- [x] 1.7 Qualify the existing `roles_layer_registry` marker on the isolated normal test topology, with all three tests executed and passed without skips; preserve any actual failure and review a bounded canonical-client test repair if unsigned reads conflict with the current authenticated routes. Retain this named obligation without waiver or authentication relaxation.
+
+Task 1.7 implementation handoff: the registry-layer fixture uses the existing
+`SyncRegistryClient` for signed buyer reads, with the configured registry authority
+and trusted response identity. Both discovery checks retain their original test
+names and use typed listing/publisher responses; the public health check is
+unchanged. No production authentication or protocol changes.
+
+The normal isolated VM topology ran the exact `roles_layer_registry` marker and
+file on staged tree `03f78cfabdb61b0312876f3101a1849969a013a8` over
+`6541f07a1a776012fa56262bac8338c040bdfb86`. The second attempt passed all three
+original nodes: `test_registry_reachable`, `test_registry_has_orders_endpoint`
+and `test_registry_has_publishers_endpoint`, with 3 passed, 3 warnings, no skips
+or failures, in 8.68 seconds. The native command exited 0 and the owned Compose
+project was confirmed absent. The retained `attempt2-results.log` has SHA256
+`4d3c2d4a9afb933543e2c3bd03e3c9076f5962bdb546ef752e14f0431e30671a`.
+This is a targeted system test of public health and signed registry reads, not a
+GPU-specific system scenario or deployed catalog acceptance.
+
+The first attempt failed before pytest: public tracked bind-mount profiles had
+owner-only reconstruction modes and were unreadable to the container user. Only
+case-owned public fixture modes were corrected; source bytes and authentication
+were unchanged. The failed attempt remains failed. An optional postprocessing
+transport error occurred after the second attempt's recorded test results; it
+does not change those results or prove any missing postprocessing completed.
+
+The test file is byte-identical to the tested freeze. Only completion notes changed
+after the run; that evidence is not relabelled as testing the later complete tree.
+The new functional test edit still requires the normal full pre-commit hook and
+fresh-context compliance check before the section commit, then normal exact-source
+post-implementation review, validation and owner reading. No hook, commit, push,
+artifact loading or rollout is claimed by checking 1.7.
 
 Verification: application integration through the real typed registry client and
 in-process application, plus registry unit tests for schema loading/compilation;
@@ -26,12 +57,11 @@ normal packaging and complete functional checks prove the exact staged tree.
 Implementation review and normal validation remain required before acceptance.
 
 End-to-end: `multi_registry` exercises surrounding publication/discovery wiring
-in the standard pipeline. The named `roles_layer_registry` obligation remains
-unmet: the standard pipeline does not select it, and no passing targeted run is
-recorded. Qualify that existing marker separately on the isolated test topology;
-do not erase its bound or count deselection as a pass. The three new names are
-proven by the application-integration regression, not a claimed GPU-specific
-system test.
+in the standard pipeline. That pipeline does not select `roles_layer_registry`;
+its named obligation is separately satisfied by the exact three-test targeted
+system run recorded above, without skips. Keep these evidence scopes distinct.
+The three new names are proven by the application-integration regression, not a
+claimed GPU-specific system test.
 The required Helm kind runs its served `contracts`, `e2e_alkahest_escrow_codecs`
 and `e2e_alkahest_trusted_oracle` scenarios; report other markers as not served,
 never as a Helm pass. No additional GPU-specific system scenario is owed.
@@ -110,21 +140,24 @@ dd8126afdc73cf1cc0ecbda1ef6b7d3553ce5d86, subsequently passed all four normal
 evidence kinds, as recorded in reviews/02-validation.md: local, Helm, hosted
 Tests and all three pipeline lanes. Those later passes do not rewrite the earlier
 failed attempts above. The pipeline ran `multi_registry`; it did not run
-`roles_layer_registry`. That named obligation remains open. Its existing tests
-use unsigned reads of listings and publishers, while the current routes require
-signed requests, so a targeted run may expose a test-contract mismatch. Preserve
-any such failure and resolve it through review rather than weakening authentication.
+`roles_layer_registry`. At that reviewed commit its tests still used unsigned
+reads of listings and publishers. The subsequent test-only repair and passing
+three-test targeted run are recorded above; no production authentication was
+weakened and the passing pipeline is not presented as having selected this marker.
 
 Automatic Public content run 46596008642 remains failed. The first-push zero-before
 fallback scanned pre-existing binary changes in the deployed V2 ancestors.
 Separate passing native scans from the deployed V2 base cover only the three
-authored commits. The substantive documentation correction must receive its own
-normal successor automatic check; neither comparison evidence nor the four
-normal evidence-kind passes waive that failed result. No dummy push or workflow
+authored commits. The substantive documentation successor 6541f07a1 passed automatic Public content
+run 46607631353 on its actual push range, as recorded in reviews/05-validation.md.
+That success and the comparison evidence do not rewrite the original failure.
+The next implementation commit still needs its actual normal automatic check. No dummy push or workflow
 change is required or authorized by these notes. Operator loading remains held
 pending release qualification of the actual successor, including its applicable
-normal validation and review. The original four-file source work remains complete; section 1 remains open
-for task 1.7 and actual successor qualification.
+normal validation and review. All section 1 tasks have their stated evidence; the new test-only section work
+still awaits normal full-hook acceptance, compliance review and commitment, then
+exact-source review, validation and owner reading. Actual successor qualification
+remains required before operator loading.
 
 ## 2. Closeout
 
