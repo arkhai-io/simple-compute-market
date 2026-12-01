@@ -2264,7 +2264,7 @@ deals and dispute filings are verified live against a prepared topology". Touche
 `docs/attachments/converge-ongoing-compute-leases/live-verification.md`, which the
 coordinator writes.
 
-- [ ] 7.1 The coordinator deploys the change's branch and a dispute authority meeting
+- [x] 7.1 The coordinator deploys the change's branch and a dispute authority meeting
   R1–R4 to a prepared topology, runs section 5f's revision scenario, and writes
   `docs/attachments/converge-ongoing-compute-leases/live-verification.md`: a sanitized,
   free-form summary naming no host, project or path, the commit it ran, and the
@@ -2275,10 +2275,71 @@ coordinator writes.
   and commits it if the coordinator left it uncommitted. Without the summary the
   session stops, the change waiting on it. A failed or unproven observation goes to
   the round's triage.
-- [ ] 7.2 Verify the section: `make check-doc-citations CHANGE=converge-ongoing-compute-leases`
+  Done: the coordinator left the summary uncommitted, and this section commits it as
+  written, in the form of `switch-on-hosted-per-period-vm`'s summary. It reports
+  `e2e_vm_live_dispute`'s `test_earlier_evidence.py` run on 2026-12-01 against
+  `3075b4251` (the round's triage commit) on the dev topology, a fresh ledger and
+  mediation namespace, mock provisioning, both authorities from one build named by an
+  opaque label, run settings period 72 s, payee notice 120 s, maximum term 720 s and
+  poll bound 120 s; every stage passing in under four minutes (the coordinator reports
+  33 passed in 214.6 s); the one observation, the payee's revision, **made**. It
+  states two limits: the spot option owes no penalty, so "no second penalty" held only
+  because none was owed; and only the earlier-evidence form ran live, not row two's, as
+  D14 scopes it. Confirmed here: the file is present; it names the observation's
+  outcome; it names no host, project, deployment path, private repository or account (a
+  target alias and an opaque build label only; the commit is this branch's; the paths
+  it names are this repository's); `make check-public-content`, run on it staged, found
+  no private content and gitleaks no secret; the names it cites, the module, the
+  advertisement `automatic_rulings.delivery_end.revisions`,
+  `assert_payee_revision_ruled` (`helpers/producer_assertions.py`) and the trace (in
+  `kit/arkhai-mediation`'s vendored vectors), exist. Its account agrees with 5f's
+  handoff: the seller's ruled stop reversed nothing, and the revision's stop returned
+  the second period. No observation failed or went unproven; its two limits are the
+  evidence's scope, which 8.8 records with it.
+  For the round's triage, two places the coordinator's text says more than the evidence
+  shows. This section commits the summary as written and edits none of it:
+  - Its first limit says the at-most-once penalty "is shown by the producer's
+    `payee-revision-after-payee-ruling` trace and by the lane twin". The lane twin,
+    `vms/rate_dispute/test_earlier_evidence.py`, is also on the spot option and owes no
+    penalty. That rule rests on the trace and on the shared assertion's unit cases,
+    `tests/unit/test_producer_dispute_assertions.py::test_the_revision_assertion_holds_after_a_payee_ruling`,
+    parametrized on a penalty.
+  - "One event-delivery step and one servicing step delivered the site's report"
+    claims more than `LiveRevision11` observes. The stage asserts that the end was
+    recorded after both steps, not which path brought it. That is review 60 F1's
+    point, which the design now words "by the pushed report or its lease read".
+- [x] 7.2 Verify the section: `make check-doc-citations CHANGE=converge-ongoing-compute-leases`
   and `change-workflow run pre-commit converge-ongoing-compute-leases` passing.
   End-to-end: `e2e_vm_live_dispute`'s revision scenario, run by the coordinator; no
   pipeline lane runs it.
+  `make check-doc-citations CHANGE=converge-ongoing-compute-leases`: passed. The
+  attachment that sections 5f to 6b's pre-commit runs reported missing is now present.
+  `make check-public-content` on the staged summary: passed. `change-workflow run
+  pre-commit`, with the section's paths all inert, ran `pre-commit` alone and passed:
+  the index, tasks, skills, spec-index and decisions checks, the strict validation,
+  and `check-repository`. It was run again after the final note, with the same result.
+  No suite runs, since the section changes no code. End-to-end scenarios confirmed as
+  planned: `e2e_vm_live_dispute`'s `test_earlier_evidence.py` is the coordinator's live
+  evidence, and no pipeline lane runs it. No owed lines, since nothing here needs a
+  push to show.
+
+  Fresh-context check of the section's diff, and what came of it:
+  - The note said the summary names no path. It names this repository's paths, which
+    is allowed, so the note now says "no deployment path".
+  - The note credited the lane twin with the at-most-once penalty, and called the
+    seller's ruling immediate where the summary says only that it reversed nothing.
+    Both are corrected.
+  - The two places the coordinator's text overstates are recorded above for the
+    triage. The text was left as written because the section takes the summary in good
+    faith.
+  - No breach of the public-repository rule, the live verification form, placement or
+    the precedent's form was found.
+
+  Handoff:
+  - Closeout's 8.8 records this evidence and its two limits. 8.9's `TESTING.md` "Live
+    verification" names the revision's live scenario and its coordinator-supplied
+    evidence.
+  - The coordinator reports that the dev stack is torn down.
 
 ## 8. Closeout
 
