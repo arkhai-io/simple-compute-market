@@ -8,6 +8,7 @@ from market_identity.accounts import (
     AccountIssuerKey,
     AccountView,
     account_thumbprint,
+    require_https_issuer,
     verify_account_certificate,
 )
 from market_identity.canonical import (
@@ -74,6 +75,7 @@ from market_identity.models import (
 from market_identity.profiles import (
     PROFILE_ROTATION_AUTHORITY,
     PROFILE_STORE_VERSION,
+    AccountBinding,
     AuthorityBindingState,
     AuthorityPayerBinding,
     BuyerProfile,
@@ -96,6 +98,7 @@ from market_identity.profiles import (
     retire_profile,
     rotate_profile,
     select_profile,
+    set_account_session,
     set_authority_binding,
 )
 from market_identity.records import RequestRecord, ResponseRecord, principal_text
@@ -127,6 +130,7 @@ __all__ = [
     "AccountIssuer",
     "AccountIssuerKey",
     "account_thumbprint",
+    "require_https_issuer",
     "AccountView",
     "CapturedEnvelope",
     "EnvelopeCapture",
@@ -134,6 +138,7 @@ __all__ = [
     "add_profile",
     "AuthenticatedRequest",
     "AuthenticatedResponse",
+    "AccountBinding",
     "AuthorityBindingState",
     "AuthorityPayerBinding",
     "build_public_request",
@@ -210,6 +215,7 @@ __all__ = [
     "RotationVerificationResult",
     "SecretFileCredentialProvider",
     "select_profile",
+    "set_account_session",
     "set_authority_binding",
     "sign_market_request",
     "sign_market_response",

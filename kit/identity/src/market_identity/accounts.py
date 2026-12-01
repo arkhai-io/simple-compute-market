@@ -79,6 +79,16 @@ class AccountCheck(str, Enum):
     NOT_BOUND = "not_bound"
 
 
+def require_https_issuer(value: str) -> str:
+    """``value`` when it is an ``https`` URL naming a host, the one form an account
+    issuer takes wherever the market names one."""
+
+    parts = urllib.parse.urlsplit(value)
+    if parts.scheme != "https" or not parts.netloc:
+        raise ValueError("issuer must be an https URL")
+    return value
+
+
 class AccountIssuerKey(ContractModel):
     """One pinned Ed25519 public key of an issuer, as an RFC 8037 JWK with its ``kid``."""
 
@@ -117,10 +127,7 @@ class AccountIssuer(ContractModel):
     @field_validator("issuer")
     @classmethod
     def validate_issuer(cls, value: str) -> str:
-        parts = urllib.parse.urlsplit(value)
-        if parts.scheme != "https" or not parts.netloc:
-            raise ValueError("issuer must be an https URL")
-        return value
+        return require_https_issuer(value)
 
     @model_validator(mode="after")
     def validate_distinct_kids(self) -> AccountIssuer:

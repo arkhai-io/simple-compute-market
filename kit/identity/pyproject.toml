@@ -26,7 +26,7 @@ packages = ["src/market_identity"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 asyncio_mode = "auto"
-testpaths = ["tests/unit"]
+testpaths = ["tests/unit", "tests/integration"]
 # market_identity.accounts silences this one warning when it is imported, but pytest
 # restores its filters after collection, where the import happens.
 filterwarnings = ["ignore:EdDSA is deprecated:UserWarning"]
