@@ -2241,6 +2241,22 @@ vendored trace and stages it uses.
     task notes included: write them after it ends.
   - `TESTING.md`'s rate-dispute rows by lane remain 8.9's.
 
+  Round 3's triage (review 60), documents only, no code:
+  - 60 F1: the row does not observe whether the event-delivery step's push or the
+    servicing step's lease read brought the site's end (5e.2's notes), so the delta's
+    requirement "The remaining rate rows are qualified on lane time", its scenario "The
+    site's report arrives after the buyer's case", D8's Row 2 and row 2 of the design's
+    scenario table now say the storefront records the site's earlier end "by the pushed
+    report or its lease read"; the unowned parked-destination row in
+    `openspec/changes/README.md` names both lanes' `test_site_end_unheard.py`, whose
+    revision stage should assert this deal's report delivered once reports no longer
+    park. The owner chose this over keeping the delivery claim and returning to design.
+  - 60 F2: the same requirement, scenario, D8 row and table row name the buyer's
+    `market end --end-now-regardless`, and the scenario's THEN states the revision's
+    stop returning what the payer's stop charged beyond the site's end and the
+    Agreement's premature-stop penalty, the first on the Agreement, taking what the part
+    still holds, with no second penalty, as the assigned trace rules and the rows assert.
+
 ## 7. The revision's live verification evidence
 
 Records D14's evidence. Implements the live half of `test-compatibility`'s modified "Rate

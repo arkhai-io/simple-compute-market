@@ -259,7 +259,9 @@ and labelled lane-double evidence:
   its stop journaled and retried under one key, its `end_delivery` receipt kept and its
   `delivery_end(cause=payer)` filed with it, billing running until the stop lands; the
   site's end of a lease the storefront has not heard of, the site's report held by
-  event delivery while the buyer's `market end` files its case, then delivered, the
+  event delivery while the buyer's `market end --end-now-regardless` files its case,
+  then event delivery and servicing stepped and the site's earlier end recorded by the
+  storefront, by the pushed report or its lease read, the
   storefront's payee revision ruled mechanically and netted, and the release proven
   apart; the buyer's earlier stop during a spot notice; the storefront's refusal of the
   on-demand notice `deals preempt` sends, naming `delivery_end`; a seller that never
@@ -289,12 +291,15 @@ rather than as taken from a trace.
 #### Scenario: The site's report arrives after the buyer's case
 
 - **GIVEN** a delivered rate deal, its storefront's loops and event delivery held
-- **WHEN** the site terminates the lease, the buyer runs `market end`, the scenario steps
-  one event-delivery cycle and then `deal-servicing`
+- **WHEN** the site terminates the lease, the buyer runs `market end
+  --end-now-regardless`, the scenario steps one event-delivery cycle and then
+  `deal-servicing`
 - **THEN** the buyer's `delivery_end(cause=payer)` case is filed with the storefront's
-  concurrence, the storefront records the site's earlier end and files the payee's
-  `delivery_end` for it as a new case, and the programmed revision ruling returns only
-  the earnings between the two ends with no second penalty
+  concurrence, the storefront records the site's earlier end, by the pushed report or
+  its lease read, and files the payee's `delivery_end` for it as a new case, and the
+  programmed revision ruling's stop returns what the payer's stop charged beyond the
+  site's end, the Agreement's premature-stop penalty, the first on the Agreement, takes
+  what the part still holds, and no second penalty is taken
 
 #### Scenario: The seller never files
 

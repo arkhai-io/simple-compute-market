@@ -302,10 +302,14 @@ meets one fixes it under the written rule.
 The rows then hold a storefront back with held loops and held event delivery:
 
 - **Row 2** runs in production's order: the site terminates the lease and its report
-  waits; the buyer's `market end` is answered by the storefront, which has not heard
-  from the site, and the buyer kit files its case with the storefront's concurrence;
-  event delivery is stepped and the report arrives with its earlier instant; servicing
-  is stepped and the storefront files the payee's revision (D6). The storefront's return
+  waits; the buyer's `market end --end-now-regardless` is answered by the storefront,
+  which has not heard from the site, and the buyer kit files its case with the
+  storefront's concurrence; event delivery and servicing are stepped, the storefront
+  records the site's earlier end, by the pushed report or its lease read, and files the
+  payee's revision (D6). The row does not observe which of the two brought the end: a
+  report for a reservation no storefront holds parks the site's lease-end destination
+  (an unowned row in `openspec/changes/README.md`), and the typed lease-end callback is
+  proven at application integration (60 F1). The storefront's return
   from a real outage — rebuilt over its database, reading the site's lease — is proven
   at application integration.
 - **Row 12** holds the storefront's loops throughout. The buyer stops at the payments
@@ -478,7 +482,7 @@ evidence; D14's scenario is live evidence the coordinator supplies.
 |---|---|---|---|---|
 | 0 | On-demand baseline, ended by the buyer's stop | Both lanes | A setup part beside the rate (D10) | VM |
 | 1 | The buyer ends while the payment authority is unreachable | — | The buyer journals its stop and retries it under one key, sends `end_delivery`, keeps the signed receipt and files `delivery_end(cause=payer)` with it; billing runs until the stop lands | Both |
-| 2 | The site ends a lease the storefront has not heard of | — | The site's report held; the buyer's `market end` and case; the report delivered late; the storefront's payee revision ruled mechanically and netted (D6, D8); release proven apart | Both |
+| 2 | The site ends a lease the storefront has not heard of | — | The site's report held; the buyer's `market end --end-now-regardless` and case; the site's earlier end recorded late, by the pushed report or the storefront's lease read; the storefront's payee revision ruled mechanically and netted, its stop and the Agreement's first penalty (D6, D8); release proven apart | Both |
 | 3 | Authority effects interrupted | A lost filing answer and a held ruling's resend, on once-only deals in the VM lane | The same on a rate deal; earlier evidence after a filed end, the revision ruled as the producer's trace shows (D6) | VM; live twin (D14) |
 | 5 | An undelivered rate deal passes its delivery deadline | At integration, with the payment read the deadline waits for | The filing at the Agreement's start and the ruled return, setup included (D10) | VM |
 | 7 | Spot preemption with notice | Both lanes | The buyer's earlier stop during the notice | Both |
