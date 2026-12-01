@@ -120,7 +120,7 @@ deadline on the reservation view and the commit's answer (D1, D5's views; `site-
 once and never resurrects one" and "The site authority reads pool facts through an
 injected port"). Touches `kit/site` and both hosting services' migration chains.
 
-- [ ] 2.1 Append the nullable `activation_deadline_utc` column to the shared site schema
+- [x] 2.1 Append the nullable `activation_deadline_utc` column to the shared site schema
   (`kit/site/src/market_site/migrations.py`, `kit/site/src/market_site/db.py`), applied by
   the provisioning service's chain
   (`provisioning/compute/service/src/compute_provisioning_service/db/migrations.py`) and the
@@ -129,12 +129,26 @@ injected port"). Touches `kit/site` and both hosting services' migration chains.
   landed. Verify with each hosting service's migration chain test: a lease migrated from the
   `marketplace-v0.4.0` schema carries none (scenario "A lease predates the deadline";
   `docs/guidance/repository/migration-chain-tests.md`).
-- [ ] 2.2 Add the resolved delivery deadline to `PoolFacts` in
+  Done. `RESERVATION_ACTIVATION_DEADLINE` (`20261201_001_reservation_activation_deadline`)
+  appended to `market_site.migrations.MIGRATIONS`, which both chains compose in place;
+  `capacity-reservation-lifecycle-hardening` has not landed, so no ordering arose. The
+  engine applies pending migrations by ID, so its place among the provisioning chain's
+  site migrations reaches a database at 0.4.0. Library integration (migration chain):
+  `test_a_0_4_0_lease_carries_no_activation_deadline` in the provisioning service (a
+  0.4.0 database's leased row reads null, and ends as a fresh database's schema;
+  `_THROUGH_0_4_0` now excludes the new migration) and `TestTheActivationDeadline` in the
+  API-credits service (its floor `ddl.sql` database adopted and brought forward by every
+  other migration) — passed. `DEPLOYMENT_AND_CONFIG.md`'s list of migrations after the
+  baseline gains the migration.
+- [x] 2.2 Add the resolved delivery deadline to `PoolFacts` in
   `kit/site/src/market_site/pool_facts.py` and to `kit/site/tests/pool_facts_double.py`, so
   `provisioning/compute/service/tests/unit/test_authority_composition.py` holds
   `StoredPoolFacts` to the new member. Verify that composition test passes (D3, "The
   resolved value is a pool fact").
-- [ ] 2.3 Commit: `CommitRequest` (`kit/site/src/market_site/http_models.py`) gains the
+  Done: `PoolFacts.delivery_deadline_seconds` and the double's `PoolRecord` field (default
+  none). The provisioning service's `test_the_pool_authoritys_reader_answers_the_sites_pool_facts_port`
+  (unit) passes with the member on both.
+- [x] 2.3 Commit: `CommitRequest` (`kit/site/src/market_site/http_models.py`) gains the
   optional `delivery_deadline_seconds`, passed through `router.py` to `ledger.commit`. A
   first commit opens `_begin_decision_transaction`, reads the pool of the bucket the
   reservation is bound to through the port in that session, refuses an accepted deadline
@@ -153,13 +167,38 @@ injected port"). Touches `kit/site` and both hosting services' migration chains.
   own transaction", a rebinding to a bucket in another pool leaving the deadline unchanged,
   and an application-integration case through the typed client in
   `kit/site/tests/integration/test_capacity_routes.py` that the refused commit answers 409.
-- [ ] 2.4 The site's reservation view carries `activation_deadline_utc`, null where none is
+  Done. `CommitRequest.delivery_deadline_seconds` is a `StrictInt` greater than zero;
+  `ledger.commit` opens `_begin_decision_transaction`, and for a first commit naming a
+  lease end `_activation_deadline` reads the bound bucket's pool through the port, refuses
+  above the pool's value, and returns the later of the commit instant and the lease start
+  plus the accepted value, else the pool's. Library integration (`test_ledger.py`): each
+  listed scenario, a lease with no negotiated start, activation and truncation leaving the
+  deadline, a rebinding to a bucket in another pool leaving it, the pool read made while
+  no other connection to the database file can begin writing (a reader over a file
+  database trying `BEGIN IMMEDIATE` with no wait), and a repeat reading no pool — passed.
+  Library integration through the typed client under the admission core
+  (`test_capacity_routes.py`): the refused commit answers 409 with the reservation
+  `reserved` and no deadline; zero and a negative answer 422 through the client, and a
+  fraction, a string and a boolean, which the client's argument does not admit, answer
+  422 raw — passed. Beyond the plan: a deadline, accepted or the pool's, past what a
+  `datetime` can hold is refused as a conflict with nothing written rather than raising
+  out of the commit (section 1's handoff), which neither D1 nor the delta states — for the
+  round's review; `SiteCapacityClient.commit` gained the `delivery_deadline_seconds`
+  argument now, which the 409 case needs, leaving section 5 the delivery path's use of
+  it. The recorded instant is written in UTC whatever offset the lease start named.
+- [x] 2.4 The site's reservation view carries `activation_deadline_utc`, null where none is
   recorded, so the commit's answer carries it; `kit/site-client`'s reservation model
   (`kit/site-client/src/market_site_client/client.py`) passes it through. Verify with a
   route test in `test_capacity_routes.py` that the commit's signed answer carries the
   recorded deadline, and a `kit/site-client` test that the client's result keeps it (D5,
   last bullet).
-- [ ] 2.5 Verification point: `make -C kit/site test`, `make -C kit/site-client test`, the
+  Done: `_reservation_payload` carries `activation_deadline_utc`, so every reservation view
+  and the commit's answer show it. Library integration through the typed client
+  (`test_capacity_routes.py`): the commit's verified answer carries the recorded deadline —
+  passed. Unit (`kit/site-client` `test_opacity.py`, over its fake site): the client sends
+  the accepted deadline, omits it when none, and returns the answer's
+  `activation_deadline_utc` — passed.
+- [x] 2.5 Verification point: `make -C kit/site test`, `make -C kit/site-client test`, the
   provisioning service's and the API-credits service's migration chain tests, and
   `make -C provisioning/compute/service test` pass (library integration, application
   integration through the typed client, migration chain). End-to-end: every VM and
@@ -167,6 +206,25 @@ injected port"). Touches `kit/site` and both hosting services' migration chains.
   `e2e_vm_payment_deal`, `e2e_vm_payment_purchase`, `e2e_bare_metal_mock_deal`,
   `e2e_bare_metal_payment_deal`); their passing shows the commit still succeeds for every
   lane deal.
+  Done: `make -C kit/site test` (452 passed), `make -C kit/site-client test` (70 passed),
+  `make -C domains/apicredits/service test` (149 passed, its chain test among them) and
+  `make -C provisioning/compute/service test` (705 passed, its chain test among them).
+  End-to-end: the scenarios are as planned, and no lane ran in this session; validation's
+  pipeline run is their evidence. Until section 5 no storefront sends the accepted
+  deadline, so each lane commit records its pool's provider default (VM 1800 s, bare metal
+  7200 s) from its own commit.
+
+Handoff (section 2):
+- The commit refuses, as a conflict, a deadline past what a `datetime` can hold, whether
+  accepted or the pool's (`_activation_deadline`); neither D1 nor the delta states it, so
+  the round's review may move it to a bound on the wire model and the tag instead.
+- The commit route is declared to run again on an exact retry; a repeat answers the
+  recorded deadline without reading the pool, which `test_a_repeated_commit_returns_the_recorded_deadline_judged_against_nothing`
+  holds after a pool change and a clock step.
+- The route tests reach the pool double as `authority.ledger._pool_facts`, as
+  `test_ledger.py`'s `_pools` does; `kit/site-client`'s deadline test sits in
+  `test_opacity.py` beside the other commit-body test, over its fake site, whose
+  `activation_deadline_utc` attribute states what the site would record.
 
 ## 3. The due read and the expiry claim on every path out of `leased`
 

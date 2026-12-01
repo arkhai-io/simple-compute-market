@@ -1658,6 +1658,7 @@ class CapacityLedgerService:
         lease_end_utc: str | None = None,
         idempotency_ref: str | None = None,
         deal_ref: Mapping[str, Any] | None = None,
+        delivery_deadline_seconds: int | None = None,
     ) -> dict[str, Any] | None:
         """Confirm a reservation into an active lease, once.
 
@@ -1672,6 +1673,24 @@ class CapacityLedgerService:
         failed to release, or has handed to an operator is refused, so a commit
         cannot undo what the lifecycle recorded. ``lease_end_utc=None`` commits
         an open-ended hold (no lease tail — the watchdog never sees it).
+
+        The first commit of a lease, one naming a lease end, records its
+        activation deadline on the site's own clock: the later of the commit's
+        instant and the lease start, plus ``delivery_deadline_seconds``, the
+        deal's accepted deadline, where the commit carries one, else plus the
+        delivery deadline the reservation's pool resolves. The committer
+        supplies no commitment instant: the anchor is the site's own commit or
+        the lease start the commit records, so a storefront can only shorten
+        its own deal's deadline, never move the site's. The pool
+        read is that of the bucket the reservation is bound to, in this
+        decision's transaction; an accepted deadline above what the pool
+        resolves is refused as a conflict with nothing written, and a pool
+        that resolves none bounds nothing. A commit naming no lease end records
+        no deadline, since a deadline is a lease's. A repeat returns the
+        recorded deadline, judged against nothing: refusing it would answer a
+        deal already dispatched as though its commit had failed. See
+        openspec/specs/site-capacity/spec.md, "Commit records an activation
+        deadline on the site's own clock".
 
         ``deal_ref`` correlates the reservation with the deal it now serves:
         an escrow it names is recorded where the reservation has none, as
@@ -1695,6 +1714,7 @@ class CapacityLedgerService:
             lease_end_utc=lease_end_utc,
         )
         with self.serialized(), self._session_factory() as db:
+            _begin_decision_transaction(db)
             reservation = self._find_reservation(
                 db,
                 capacity_reservation_id=capacity_reservation_id,
@@ -1716,6 +1736,21 @@ class CapacityLedgerService:
             if reservation.state == ReservationState.leased.value:
                 db.commit()
                 return self._reservation_payload(reservation)
+            committed_at = injected_time.now_datetime()
+            if window_start is not None:
+                lease_start = window_start
+            else:
+                lease_start = parse_utc(reservation.lease_start_utc) or committed_at
+            activation_deadline = (
+                self._activation_deadline(
+                    db,
+                    reservation,
+                    anchor=max(committed_at, lease_start),
+                    accepted_seconds=delivery_deadline_seconds,
+                )
+                if window_end is not None
+                else None
+            )
             reservation.state = ReservationState.leased.value
             if window_end is not None:
                 reservation.lease_end_utc = str(lease_end_utc)
@@ -1723,7 +1758,11 @@ class CapacityLedgerService:
             if window_start is not None:
                 reservation.lease_start_utc = window_start.isoformat()
             elif not reservation.lease_start_utc:
-                reservation.lease_start_utc = injected_time.now_datetime().isoformat()
+                reservation.lease_start_utc = committed_at.isoformat()
+            if activation_deadline is not None:
+                reservation.activation_deadline_utc = activation_deadline.astimezone(
+                    timezone.utc
+                ).isoformat()
             db.add(
                 CapacityEvent(
                     kind="committed",
@@ -1734,6 +1773,47 @@ class CapacityLedgerService:
             )
             db.commit()
             return self._reservation_payload(reservation)
+
+    def _activation_deadline(
+        self,
+        db: Session,
+        reservation: CapacityReservation,
+        *,
+        anchor: datetime,
+        accepted_seconds: int | None,
+    ) -> datetime | None:
+        """The activation deadline a first commit records, or None for none.
+
+        Raises :class:`CapacityConflictError` before anything is written when
+        the accepted deadline exceeds the one the reservation's pool resolves,
+        or when the deadline lies past any instant the site can record.
+        """
+        bucket = self._bucket_for_reservation(db, reservation.capacity_reservation_id)
+        pool_seconds = (
+            self._pool_facts.pool_facts(db, bucket.pool_id).delivery_deadline_seconds
+            if bucket is not None and bucket.pool_id is not None
+            else None
+        )
+        if (
+            accepted_seconds is not None
+            and pool_seconds is not None
+            and accepted_seconds > pool_seconds
+        ):
+            raise CapacityConflictError(
+                f"reservation {reservation.capacity_reservation_id}: accepted "
+                f"delivery deadline {accepted_seconds}s exceeds the "
+                f"{pool_seconds}s its pool resolves"
+            )
+        seconds = accepted_seconds if accepted_seconds is not None else pool_seconds
+        if seconds is None:
+            return None
+        try:
+            return anchor + timedelta(seconds=seconds)
+        except OverflowError:
+            raise CapacityConflictError(
+                f"reservation {reservation.capacity_reservation_id}: a delivery "
+                f"deadline of {seconds}s ends past any instant the site records"
+            ) from None
 
     def release(
         self,
@@ -2898,6 +2978,7 @@ class CapacityLedgerService:
             "released_at": reservation.released_at,
             "release_requested_at": reservation.release_requested_at,
             "activated_at_utc": reservation.activated_at_utc,
+            "activation_deadline_utc": reservation.activation_deadline_utc,
         }
 
     def _reservation_payload_for_reserve(
