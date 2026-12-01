@@ -320,7 +320,7 @@ reports due" and "An activation lapse is reported as an intended lease end";
 `site-capacity`'s "Resource-pool projection metadata"). Touches `provisioning/compute`,
 its contracts and service, and `kit/site`'s projection allowlist.
 
-- [ ] 4.1 The lease lifecycle passes the due read's observed values on the first move of a
+- [x] 4.1 The lease lifecycle passes the due read's observed values on the first move of a
   due lease through each of the three wrappers, leaves a refused lease untouched for a
   later cycle, and builds the end context from what made the lease due: cause
   `activation_lapsed`, the deadline as `claimed_deadline` and phase `activation` for the
@@ -332,14 +332,47 @@ its contracts and service, and `kit/site`'s projection allowlist.
   create is in flight at the deadline", "Activation lands between the due read and the
   release", "The watchdog claims an activation lapse", "The release fails at the claim",
   "Deadline and end coincide" and "No report has reached the storefront".
-- [ ] 4.2 The compute contract's lease view gains the optional `activation_deadline_utc`
+  Done. `_run_cycle` builds a `LeaseObservation` and the end context (`_due_end_context`:
+  `activation_lapsed`/`activation` with the deadline as claimed deadline and effective
+  instant where an unactivated lease's deadline came strictly before its end;
+  `expiry`/`lease` at the end otherwise, so the end wins a tie) for each due lease, and
+  passes the observation on the direct release (both attempts), `begin_release` and
+  every `_mark_release_failed` of that first move, the submit-error path included, which
+  now also passes the due end context; `_mark_release_failed` passes the end context
+  unmodified, the ledger setting cause `release_failed`. A refused transition yields to
+  the current state as before, writing nothing. Library integration (`test_release.py`,
+  the lifecycle over the real ledger through `LedgerSiteAuthority`, the real release
+  executor and status port, the time source injected): "A storefront stops before
+  delivery" and "The watchdog claims an activation lapse" (released with one lapse
+  report, capacity returned with its own `released` capacity event), "A storefront stops
+  after activation", "A create is in flight at the deadline" (claimed into `releasing`
+  under the fulfillment with capacity held; once the create lands the releasing pass
+  begins its teardown, capacity still held; once torn down, released), "Activation lands
+  between the due read and the release" (a site port activating after its due read; on
+  the direct-release, teardown and unreleasable paths: nothing written, no report, no
+  teardown begun), "The release fails at the claim" (both reports, the `release_failed`
+  one with the lapse's deadline and phase; their order is `kit/site`'s
+  `test_ledger_events.py`'s to show, as this suite's ledger records no events), "Deadline
+  and end coincide" (`expiry`/`lease`) and "No report has reached the storefront" (an
+  unreachable storefront leaves the claim and release standing) — passed. Unit
+  (`test_lease_lifecycle.py`, its fake site recording each end context): the lapse, an
+  activated lease past its end, a deadline after the end, a deadline at the end, and a
+  lease neither passed — passed.
+- [x] 4.2 The compute contract's lease view gains the optional `activation_deadline_utc`
   (`provisioning/compute/contracts/src/compute_provisioning_contracts/contracts.py`), filled
   from the reservation (`provisioning/compute/src/compute_provisioning/leases.py`), never
   defaulted. Verify with a contracts unit test that a reader of the current major reads a
   view without it, and a lease-route test in the provisioning service that both a lease with
   a deadline and one without read correctly ("A lease with a deadline is read", "A lease
   with no deadline is read").
-- [ ] 4.3 The provisioning service writes `delivery_deadline_seconds` into each pool's
+  Done: `LeaseView.activation_deadline_utc`, optional, filled by `lease_view` from the
+  reservation without a default. Unit (contracts): it crosses the wire, and a view without
+  it reads none on the current major — passed. Application integration (the provisioning
+  service's `test_leases_api.py`, through its typed clients): a lease committed with 900
+  seconds reads the site's recorded instant through the seller's get and the operator's
+  list; a lease whose column is null, as one committed before the column, reads none —
+  passed.
+- [x] 4.3 The provisioning service writes `delivery_deadline_seconds` into each pool's
   projected metadata from the resolver section 1 exports, omitted where the pool resolves
   none
   (`provisioning/compute/service/src/compute_provisioning_service/services/capacity_inventory.py`,
@@ -348,13 +381,50 @@ its contracts and service, and `kit/site`'s projection allowlist.
   test that the field passes the allowlist and a change advances the revision and digest,
   and a provisioning-service test for "A pool's resolved delivery deadline is projected" and
   "A pool resolving none projects no deadline".
-- [ ] 4.4 Verification point: `make test-compute-provisioning-contracts`, `make
+  Done. `load_capacity_pool_metadata` takes the providers' defaults (`main.py` passes the
+  container's `delivery_deadlines`) and writes each pool's resolved value through
+  `resolve_delivery_deadline`, omitted when none; `_POOL_METADATA_FIELDS` allows it.
+  Unit (`kit/site` `test_projections.py`): the field passes the allowlist and a change to
+  it alone advances the revision and digest. Unit (the provisioning service's
+  `test_capacity_inventory.py`, over its mocked session; the defaults are a required
+  argument): a pool stating nothing projects its provider's default, a stated number
+  projects that number, and a pool stating `none` or of a provider with no default
+  projects no key — passed. Application integration (the provisioning service's
+  `test_capacity_api.py`, through its typed clients): a VM pool stating nothing projects
+  1800 and one stating `none` no key, the projection passing
+  `validate_resource_pool_projection`, which now checks a present value is positive
+  seconds; a commit one second above the projected value answers 409 and one at it records
+  a deadline — passed. `kit/site-client`'s `build_resource_pool_row` takes the field for
+  section 7's consumers, and its fixture tests (unit) show the validator refusing zero, a
+  negative, a boolean and a string there — passed. The service's integration conftest composes its ledger's reader
+  with the container's provider defaults, as production does.
+- [x] 4.4 Verification point: `make test-compute-provisioning-contracts`, `make
   test-compute-provisioning`, `make -C provisioning/compute/service test` and `make -C
   kit/site test` pass (library integration, application integration of the lease routes).
   End-to-end: the lane deals of section 2's list, now under a watchdog that reads deadlines;
   `e2e_compute_dynamic_listings` and `e2e_listing_shapes` read the projection the field
   joins. Their passing shows no delivered lease is reclaimed and the projection still
   publishes.
+  Done: `make test-compute-provisioning-contracts` (196 passed), `make
+  test-compute-provisioning` (643 passed), `make -C provisioning/compute/service test`
+  (729 unit and 707 integration passed), `make -C kit/site test` (479 passed) and `make -C
+  kit/site-client test`. End-to-end: the scenarios are as planned, and no lane
+  ran in this session; validation's pipeline run is their evidence. `change-workflow run
+  pre-commit` passed; the fixture tests and the fixture's docstring line were added after
+  it, then `make -C kit/site-client test` (74 passed) and `make check-repository`
+  passed. The expectation it tests: a lane lease activated before its deadline is due only at its end, and no lane
+  deal leaves an unactivated lease past its deadline while the watchdog runs, which 8.2
+  checks across the lanes.
+
+Handoff (section 4):
+- A retried release (`retry_release`) of an unactivated lease past its deadline, with no
+  end context of its own, now builds an `activation_lapsed` context through
+  `_due_end_context`; its `end` report exists already wherever the claim recorded one, so
+  only a lease failed before this change could gain one.
+- `kit/site-client`'s projection fixture builds and validates `delivery_deadline_seconds`;
+  section 7's reader of it lives in `kit/resource-pools-contracts`.
+- The provisioning service's integration conftest builds its own ledger beside the
+  container's; a fact the container's reader gains must be added there too.
 
 ## 5. The storefront commits the accepted deadline and classifies the lapse
 
