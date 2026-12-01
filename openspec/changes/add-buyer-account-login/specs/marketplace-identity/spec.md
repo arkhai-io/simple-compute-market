@@ -55,7 +55,7 @@ The account service contract MUST define key writeback as obligations of the acc
 
 ### Requirement: Login writes the account key into an account-bound profile
 
-`market login` MUST keep the written-back key as the primary key of a profile bound to the issuer and account subject, storing the key and the refresh token through the profile's credential provider as two references and never in profile metadata. With no profile bound to that issuer and subject it MUST create one, named by `--profile` or `account`, and select it only when no profile is selected. With a profile already bound to them it MUST check the key's principal against the profile's primary and store the new refresh token at the same session reference, changing nothing else, and MUST refuse, naming both principals and storing nothing, when the key differs from the primary. It MUST refuse, naming both principals and the remedy, when `--profile` names a profile whose primary is another key, and MUST NOT replace a profile's key. It MUST refuse the environment provider, which cannot store. `market logout` MUST revoke the profile's refresh token at the issuer (RFC 7009), delete the stored token and set the session reference to `null`, and MUST keep the account binding and the key. `market profile delete` MUST delete the session secret beside the key.
+`market login` MUST keep the written-back key as the primary key of a profile bound to the issuer and account subject, storing the key and the refresh token through the profile's credential provider as two references and never in profile metadata. With no profile bound to that issuer and subject it MUST create one, named by `--profile` or `account`, and select it only when no profile is selected. With a profile already bound to them it MUST check the key's principal against the profile's primary and store the new refresh token at the same session reference, changing nothing else, and MUST refuse, naming both principals and storing nothing, when the key differs from the primary. It MUST refuse, naming both principals and the remedy, when `--profile` names a profile whose primary is another key, and MUST NOT replace a profile's key. It MUST refuse the environment provider, which cannot store. `market logout` MUST first revoke the profile's refresh token at the issuer (RFC 7009), and only once the issuer answers `200` MUST delete the stored token and the cached certificate and set the session reference to `null`; it MUST keep the account binding and the key. When revocation fails — the issuer unreachable or any other status — logout MUST change nothing locally and MUST exit non-zero, naming the issuer and the failure, with the remedies of running it again or `market logout --local`. `market logout --local` MUST make the same local deletion without revoking and MUST warn that the issuer has not confirmed revocation. `market profile delete` MUST delete the session secret beside the key.
 
 #### Scenario: A first login creates a profile
 
@@ -80,7 +80,17 @@ The account service contract MUST define key writeback as obligations of the acc
 #### Scenario: A buyer logs out
 
 - **WHEN** a buyer runs `market logout`
-- **THEN** the refresh token is revoked at the issuer and deleted, the profile's session reference becomes `null`, and the profile, its account binding and its key remain
+- **THEN** the refresh token is revoked at the issuer and deleted, the cached certificate is deleted, the profile's session reference becomes `null`, and the profile, its account binding and its key remain
+
+#### Scenario: Logout cannot reach the issuer
+
+- **WHEN** a buyer runs `market logout` and the issuer is unreachable or answers its revocation with `503`
+- **THEN** the command exits non-zero naming the issuer and the failure and the remedies, and the refresh token, the cached certificate and the session reference are unchanged
+
+#### Scenario: A buyer logs out locally
+
+- **WHEN** a buyer runs `market logout --local`
+- **THEN** the command sends no revocation, deletes the refresh token and the cached certificate, sets the session reference to `null`, and warns that the issuer has not confirmed revocation
 
 ### Requirement: An account certificate binds an Ed25519 key to an Arkhai account
 

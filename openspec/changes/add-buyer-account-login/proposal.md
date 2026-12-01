@@ -45,7 +45,8 @@ the login.
   when it cannot obtain a fresh one it signs without it and explains any refusal (D8).
 - **Login writes an account-bound profile** and never replaces another profile's key; the
   credential providers gain a `store` operation for what login delivers, `market logout`
-  revokes the session, and the profile store migrates forward to version 2 (D9).
+  revokes the session before deleting it, or with `--local` ends it on this machine
+  alone, and the profile store migrates forward to version 2 (D9).
 - **A double of the account service** sits beside the lane doubles and mirrors the
   contract this repository publishes for it (D12).
 - **This change proves account authentication and the write rule;

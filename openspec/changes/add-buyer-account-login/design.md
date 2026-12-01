@@ -317,7 +317,7 @@ Rejected:
 
 Each `REGISTRY_ACCOUNT_ISSUERS` entry names an `https` issuer, the audience its
 certificates carry, its Ed25519 public keys as JWKs with their `kid`, and an optional
-`max_lifetime_seconds` (D8):
+`max_lifetime_seconds` of at least 2100 (D8):
 
 ```
 REGISTRY_ACCOUNT_ISSUERS=[{
@@ -442,9 +442,16 @@ covers their difference and the checker allows none
 ([`adversarial-design.md`, "Where two clocks must agree, the party that depends on it covers the difference"](../../../docs/guidance/engineering/adversarial-design.md#where-two-clocks-must-agree-the-party-that-depends-on-it-covers-the-difference)).
 It refuses a certificate whose `exp` lies more than its issuer's
 `max_lifetime_seconds` — 3600 when unstated — after its own instant, since the delay
-before a revocation takes effect is a cost the authority bears and so bounds itself; an
-issuer whose clock runs a little fast leaves a 30-minute certificate a few seconds
-more, well inside the bound.
+before a revocation takes effect is a cost the authority bears and so bounds itself.
+The bound is at least 2100, which startup enforces (D11): the 30-minute issuance plus
+300 seconds, the market's default request skew, for an issuer whose clock runs ahead of
+the authority's. A bound below that would refuse every fresh certificate, and below the
+CLI's 600-second refresh margin every certificate the CLI sends, while the descriptor
+still lists the issuer as trusted (review 30's F1). The bound cannot bring a revocation
+in sooner than issuance does — a revoked account's last certificate lasts its 30
+minutes whatever the authority allows — so it serves as a ceiling against an issuer, or
+a stolen issuer key, minting longer certificates. A cap tighter than 30 minutes is
+shorter issuance, designed together with the CLI's refresh margin when one is needed.
 
 The CLI reads each registry's descriptor once per command, before its first signed
 request there, and caches nothing across commands, since a copy of the authority's
@@ -503,10 +510,18 @@ signed route-specific.
 The key and the refresh token are stored through the profile's provider, as two
 references, never in metadata. The keyring and owner-only file providers gain a
 `store` operation for exactly a key or a refresh token the configured account service
-delivered at login. `market logout [--profile NAME]` revokes the refresh token at the
-issuer (RFC 7009), deletes it, and sets the session reference to `null`; the account
-binding and the key stay, since the key is the profile's identity and `market profile
-delete` governs it. `market profile delete` deletes the session secret beside the key.
+delivered at login. `market logout [--profile NAME] [--local]` first revokes the
+refresh token at the issuer (RFC 7009); once the issuer answers `200`, it deletes the
+token and the cached certificate (D8) and sets the session reference to `null`. The
+account binding and the key stay, since the key is the profile's identity and `market
+profile delete` governs it. When revocation fails — the issuer unreachable, or any
+other status — logout changes nothing locally and exits non-zero, naming the issuer and
+the failure, with two remedies: run it again, or `market logout --local`. Revoking is
+safe to repeat, since RFC 7009 answers `200` for a token already invalid. `--local`
+makes the same local deletion without revoking and warns that the issuer has not
+confirmed revocation, so the refresh token stays usable there until it expires; a buyer
+whose issuer is down can still end the session on this machine without deleting the
+profile (review 30's F2). `market profile delete` deletes the session secret beside the key.
 `market profile rotate` refuses an account-bound profile: rotating would move it to a
 key no certificate binds, and the account service does not rotate an account's key
 before the device-key cutover (D2). A command whose request would carry a certificate,
@@ -574,7 +589,7 @@ The registry reads `REGISTRY_ACCOUNT_ISSUERS`, a JSON list (D5), from its profil
 the registry chart renders it from `config.accountIssuers`. Startup refuses, naming
 the entry, a malformed entry, a duplicate issuer, an issuer whose scheme is not
 `https`, a key that is not Ed25519 or repeats a `kid` within its entry, and a lifetime
-bound that is not a positive integer. `REGISTRY_REQUIRE_WRITE_API_KEY` is unchanged.
+bound that is not an integer of at least 2100 (D8). `REGISTRY_REQUIRE_WRITE_API_KEY` is unchanged.
 No other authority gains a setting: each passes no issuers to its admission core. The
 buyer's TOML gains `[Account]` (D1). The lanes' registry profiles pin the double's key,
 and their buyer configuration names the double as issuer and the lane CA as its
@@ -619,8 +634,9 @@ of SCM's own.
 
 No production route grants to an account until `add-buyer-compute-rfqs` adds RFQ
 writes. This change proves certificate verification at unit level with vectors — each
-refusal check, an `exp` beyond the authority's bound, a future `iat` with a 30-minute
-`exp` after it, and an EIP-191 signer — and the profile's four covered lists. It proves
+refusal check, an `exp` beyond the authority's bound, a fresh certificate from an issuer
+300 seconds ahead accepted at the minimum bound, a future `iat` with a 30-minute `exp`
+after it, and an EIP-191 signer — and the profile's four covered lists. It proves
 at integration level, on composed authorities: the registry's admission core admitting
 a trusted, bound certificate and refusing each failure with its check; a storefront,
 which trusts no issuer, refusing a certificate with `issuer_not_trusted`; `admit_write`
@@ -628,7 +644,8 @@ over every row of D4's table, through a route its tests mount that grants to acc
 with the real listing routes not counting an account; and an exact retry re-signed with
 a refreshed certificate answered from its recorded outcome. It proves `market login`,
 writeback into a keyring and a secret file, the reconciliation refusals, refresh,
-logout, an unreachable issuer and best-effort attachment against the double at
+logout with its failed revocation and `--local`, an unreachable issuer and best-effort
+attachment against the double at
 integration level, and its lane proves the login end to end: a buyer logs in through
 the double, the written-back key lands in its profile, and a signed read carrying the
 certificate succeeds at the lane's registry, which pins the double's issuer.
@@ -702,18 +719,21 @@ when the lanes run against it as the payments helper runs against an external ta
 ## Verification
 
 Unit tests prove certificate verification against vectors — every refusal check, an
-`exp` beyond the bound, a future `iat`, an EIP-191 signer — the key thumbprint, the
+`exp` beyond the bound, a fresh certificate from an issuer 300 seconds ahead at the
+minimum bound, a future `iat`, an EIP-191 signer — the key thumbprint, the
 version 3 profile's four covered lists with `Market-Account` and a public request
 carrying it refused, evidence records keeping an account, the request hash leaving the
 account out, the writeback answer's refusals, and the profile store's version 2
 validation. Integration tests prove the registry's admission core verifying and
 refusing certificates, a storefront refusing one, `admit_write` over every row of
-D4's table, the issuer configuration's startup refusals, the descriptor's
+D4's table, the issuer configuration's startup refusals with a lifetime bound below
+2100, the descriptor's
 `accountIssuers` and `writeAdmission`, an exact retry with a refreshed certificate, and,
 against the double, `market login` by both grants over verified TLS with its plain-HTTP
 and issuer-mismatch refusals, writeback into a keyring and a secret file, the
 reconciliation refusals, an existing profile's refusal, `market profile rotate`
-refused, refresh, logout, an unreachable issuer with best-effort attachment, and the
+refused, refresh, logout with a failed revocation and with `--local`, an unreachable
+issuer with best-effort attachment, and the
 profile store's migration. A lane logs a buyer in through the double and makes a
 signed read carrying the certificate at the lane's registry under the written-back
 key.

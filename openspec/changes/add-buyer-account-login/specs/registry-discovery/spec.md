@@ -36,7 +36,7 @@ The registry MUST admit every signed write by one rule, `admit_write`, with no a
 
 ### Requirement: A registry pins the keys of the account issuers it trusts
 
-The registry MUST read `REGISTRY_ACCOUNT_ISSUERS` as a JSON list of entries, each naming an `issuer` whose URL scheme is `https`, the `audience` its certificates carry, its Ed25519 public `keys` as JWKs each with a `kid`, and an optional positive integer `max_lifetime_seconds`, 3600 when absent, and MUST pass them to its admission core as its account issuers. It MUST verify certificates only against those configured keys, never against keys fetched from the issuer, and MUST treat the list as public configuration carried in its profile and chart values, never in a Secret. Startup MUST refuse, naming the entry, a malformed entry, a duplicate issuer, an issuer whose scheme is not `https`, a key that is not Ed25519, a repeated `kid` within an entry, and a lifetime that is not a positive integer.
+The registry MUST read `REGISTRY_ACCOUNT_ISSUERS` as a JSON list of entries, each naming an `issuer` whose URL scheme is `https`, the `audience` its certificates carry, its Ed25519 public `keys` as JWKs each with a `kid`, and an optional integer `max_lifetime_seconds` of at least 2100 — the 30-minute issuance plus 300 seconds for an issuer whose clock runs ahead — 3600 when absent, and MUST pass them to its admission core as its account issuers. It MUST verify certificates only against those configured keys, never against keys fetched from the issuer, and MUST treat the list as public configuration carried in its profile and chart values, never in a Secret. Startup MUST refuse, naming the entry, a malformed entry, a duplicate issuer, an issuer whose scheme is not `https`, a key that is not Ed25519, a repeated `kid` within an entry, and a lifetime that is not an integer of at least 2100.
 
 #### Scenario: An issuer rotates its key by overlap
 
@@ -47,6 +47,16 @@ The registry MUST read `REGISTRY_ACCOUNT_ISSUERS` as a JSON list of entries, eac
 
 - **WHEN** `REGISTRY_ACCOUNT_ISSUERS` names an issuer `http://accounts.example.net`
 - **THEN** the registry refuses to start, naming that entry
+
+#### Scenario: An issuer's lifetime bound is below the minimum
+
+- **WHEN** `REGISTRY_ACCOUNT_ISSUERS` names an issuer with `max_lifetime_seconds` 2099
+- **THEN** the registry refuses to start, naming that entry
+
+#### Scenario: A fresh certificate verifies at the minimum bound
+
+- **WHEN** an issuer's `max_lifetime_seconds` is 2100 and its clock runs 300 seconds ahead of the registry's, and a request carries a 30-minute certificate it has just issued
+- **THEN** the registry's admission core accepts the certificate
 
 #### Scenario: An issuer serves a new key the registry does not list
 
