@@ -2,7 +2,7 @@
 
 ### Requirement: Delivery commits the Agreement window
 
-Every commit and recovery MUST use the Agreement's `start_utc` and `start_utc + duration_seconds` under the same reservation identity. Delivery MUST NOT substitute the current time for a start or a default for a duration; missing or conflicting timing MUST be repair-required without replacing an existing resource. Late settlement MUST shorten service and MUST NOT move the end. Every commit MUST also carry the deal's accepted `delivery_deadline_seconds` and its commitment instant as end service's delivery record holds them, in both domains through the one commit step, and MUST omit whichever of the two the record does not hold.
+Every commit and recovery MUST use the Agreement's `start_utc` and `start_utc + duration_seconds` under the same reservation identity. Delivery MUST NOT substitute the current time for a start or a default for a duration; missing or conflicting timing MUST be repair-required without replacing an existing resource. Late settlement MUST shorten service and MUST NOT move the end. Every commit MUST also carry the deal's accepted `delivery_deadline_seconds` as end service's delivery record holds it, in both domains through the one commit step, and MUST omit it where the record holds none. A commit MUST NOT carry the deal's commitment instant.
 
 #### Scenario: Settlement completes late
 
@@ -17,10 +17,15 @@ Every commit and recovery MUST use the Agreement's `start_utc` and `start_utc + 
 
 #### Scenario: A deal accepted a delivery deadline
 
-- **WHEN** delivery commits a deal whose delivery record holds an accepted deadline of 1800 seconds and a commitment instant
-- **THEN** the commit carries both, on the first attempt and on every retry
+- **WHEN** delivery commits a deal whose delivery record holds an accepted deadline of 1800 seconds
+- **THEN** the commit carries 1800 seconds and no commitment instant, on the first attempt and on every retry
 
 #### Scenario: A deal accepted no delivery deadline
 
 - **WHEN** delivery commits a deal whose option carries no lifecycle terms
 - **THEN** the commit carries no accepted deadline
+
+#### Scenario: The site's deadline follows the deal's
+
+- **WHEN** delivery commits a deal after its approval, with an accepted deadline of 1800 seconds
+- **THEN** the activation deadline the site records is no earlier than the deadline the delivery record holds for that deal

@@ -3,537 +3,537 @@
 ## Context
 
 **What the site does today.** `kit/site` owns the reservation and the agreed lease
-window. Commit is idempotent and records only the window
-(`kit/site/src/market_site/ledger.py`, `commit`). The due read selects a `leased`
-reservation by its `lease_end_utc` alone (`list_lease_due`), and entering `releasing` is
-conditioned on the reservation's state, not on what the watchdog read
-(`begin_releasing`). Activation writes `activated_at_utc` once and changes nothing else;
-whether a lease is activated is derived from it. The compute lease lifecycle begins
-release and does provider work outside the ledger's transaction
-(`provisioning/compute/src/compute_provisioning/lease_lifecycle.py`). The API-credits
-service hosts the same ledger and commits quota holds with no lease end.
+window. Commit is idempotent, records only the window, and reads no pool fact
+(`kit/site/src/market_site/ledger.py`, `commit`). It runs under the ledger's
+`serialized()` alone and opens no decision transaction, which the offered read, probe,
+reserve, assign and resize each open (`_begin_decision_transaction`). The due read
+selects a `leased` reservation by its `lease_end_utc` alone (`list_lease_due`).
+Activation writes `activated_at_utc` once, is admissible on any `leased` reservation with
+a lease end, and changes nothing else (`activate_lease`). The API-credits service hosts
+the same ledger and commits quota holds with no lease end; only the compute
+provisioning service runs the lease watchdog.
+
+**How a due lease leaves `leased`.** The lease lifecycle reads the fulfillment's release
+decision before it writes
+(`provisioning/compute/src/compute_provisioning/lease_lifecycle.py`, `_request_release`),
+and calls the ledger through the `SiteAuthorityPort` wrappers
+(`kit/site/src/market_site/authority.py`):
+
+```
+due read ─▶ release decision (read only)
+             ├─ FREE (nothing dispatched)        ─▶ record_release_success → release(lease_lifecycle=True)  leased → released
+             ├─ TEARDOWN / CREATE_IN_FLIGHT      ─▶ begin_release → begin_releasing                         leased → releasing
+             └─ UNRELEASABLE, or FREE refused     ─▶ record_release_failure → record_release_failed          leased → release_failed
+                twice by the release guard
+```
+
+The undelivered lease this change exists for usually takes the first path and never
+enters `releasing`. The lifecycle, not the ledger, builds the end context each report
+carries: `expiry`, `claimed_deadline` and phase `lease` when the lease end has passed,
+else a plain `release`. The ledger stores what it is handed and writes a phase of its own
+only for hold expiry (`hold_expired`/`reservation`). A failed release keeps the
+context's phase and sets cause `release_failed` (`_mark_release_failed`), so it emits a
+second report carrying the first one's phase.
 
 **What the storefront enforces.** End service's delivery record holds the deal's
-commitment instant and accepted `delivery_deadline_seconds`, and its deadline is the
-earlier of the term end and that many seconds after the later of the commitment instant
-and the start (`kit/deal-servicing/src/market_deal_servicing/journal.py`,
-`DeliveryRecord`). A missed deadline is recorded as the seller's non-delivery, with its
-`delivery_end` filing. For a deal that is not once-only it is recorded only after a
-payment read made at or after the deadline; until then admission answers
-`awaiting_observation` and nothing is recorded or filed. The deadline is met by the
-storefront's durable `available` record, not by the site's activation (`deal-lifecycle`'s
-"Non-delivery is established at the delivery deadline").
+commitment instant and accepted `delivery_deadline_seconds`; its deadline is the earlier
+of the term end and that many seconds after the later of the commitment instant and the
+start (`kit/deal-servicing/src/market_deal_servicing/journal.py`, `DeliveryRecord`). A
+missed deadline is recorded as the seller's non-delivery with its `delivery_end` filing.
+For a deal that is not once-only and has a seller projection it is recorded only after a
+payment read made at or after the deadline. The deadline is met by the storefront's
+durable `available` record, not by the site's activation (`deal-lifecycle`'s
+"Non-delivery is established at the delivery deadline"). The commitment instant is the
+receipt's `approvedAt` on a payments deal; otherwise the VM storefront takes the
+Agreement's acceptance instant and the bare-metal storefront reads its database's clock
+(`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/sqlite_client.py`, a
+`SELECT unixepoch()` for a mechanism other than payments whose record holds none).
 
 **What is published.** A compute option whose mechanism has a lifecycle adapter carries
-the value the composition's `delivery_deadline_for_pool` port gives, else the value the
-payments clause configures
-(`kit/settlement-runtime/src/market_settlement_runtime/rate_publication.py`;
-`kit/arkhai-payments/src/market_arkhai_payments/settlement_config.py`). The port
-defaults to none in both compute compositions. A default buyer refuses such an option
-with no deadline. Two checks read the published value: derivation refuses an option
-whose dispute window is shorter than the deadline plus the authority's minimum window,
-and acceptance requires a recurring horizon to leave the deadline plus one whole period
-(`kit/settlement-runtime/src/market_settlement_runtime/horizon.py`).
+the value the composition's `delivery_deadline_for_pool(origin, pool_id)` port gives,
+else the payments clause's `delivery_deadline_seconds`. The port is synchronous, defaults
+to none, and no composition supplies it
+(`domains/vms/storefront/src/market_storefront/settlement_composition.py`;
+`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/settlement_composition.py`).
+On the recurring path a deadline the dispute window or the horizon cannot cover refuses
+that clause through `diagnose`
+(`kit/settlement-runtime/src/market_settlement_runtime/rate_publication.py`). On the once
+path the payments builder replaces the clause's deadline with the port's
+(`kit/arkhai-payments/src/market_arkhai_payments/settlement_config.py`) and
+`validate_terms` raises, which nothing catches, so the whole candidate is refused as
+`payload_unbuildable`
+(`kit/capacity-publication/src/market_capacity_publication/cycle.py`). Each cycle's
+`diagnose` entries reach its `PublicationCycleReport`. No storefront startup report
+exists.
 
 **What a storefront can read of a pool.** The site's pool projection carries a pool's
 `label`, `enabled`, `mechanism`, `policy_tags` and `pool_views`
-(`kit/site/src/market_site/projections.py`), and storefronts read `policy_tags` from it
-verbatim. A provider's defaults are the provisioning service's composition data and are
-projected nowhere.
+(`kit/site/src/market_site/projections.py`), which the provisioning service builds
+(`provisioning/compute/service/src/compute_provisioning_service/services/capacity_inventory.py`,
+`load_capacity_pool_metadata`). The VM listing source already carries projected values
+onto a candidate's resources, `max_duration_seconds` and `available_until_utc`
+(`domains/vms/storefront/src/market_storefront/listing_service.py`). A provider's
+defaults are composition data, projected nowhere.
 
-**The lease-end report.** The signed `lease_ended` record carries `claimed_deadline` and
-`deadline_phase`, required together
-(`provisioning/compute/contracts/src/compute_provisioning_contracts/lease_ends.py`). The
-site writes phase `lease` at a term end and `reservation` at a hold's expiry. The
-storefront's classifier reads the phase: `lease` at the term end is the terms' end,
-`reservation` with nothing available is a provisioning failure, and a phase it does not
-know stays unclassified
+**Pool facts.** The site ledger reads pool facts through the `PoolFactsReader` its
+composition injects (`kit/site/src/market_site/pool_facts.py`), which the pool
+authority's `ResourcePoolFacts` answers with a `StoredPoolFacts`
+(`kit/resource-pools/src/market_resource_pools/pool_facts.py`); `kit/site` imports
+neither pool distribution. The provisioning service's composition test fails a member of
+`PoolFacts` that `StoredPoolFacts` lacks
+(`provisioning/compute/service/tests/unit/test_authority_composition.py`). Admission
+reads the pool of each candidate bucket it considers; a held reservation can later be
+rebound to a bucket in another pool (`assign_settlement_resource_in_session`).
+
+**One commit step.** Both compute domains commit at the delivery path's commit step
+(`domains/compute/delivery/src/compute_delivery/path.py`), through
+`CapacityEffects.commit` and the site client. A refused commit is classified only on a
+signed 404 or 409; any other status is retried as unanswered.
+
+**Classification.** The storefront's classifier reads a site report's phase, then its
+`termination_ref`, then its cause
 (`domains/compute/src/arkhai_compute/end_classification.py`, `classify_site_end`).
 
-**One commit step.** Both compute domains commit at one place, the delivery path's
-commit step, which also adopts a live hold
-(`domains/compute/delivery/src/compute_delivery/path.py`), through
-`CapacityEffects.commit` and the site client to the site's capacity route. The compute
-contract writes no lease. The path already holds the delivery record. On a payments
-deal the commitment instant is the receipt's approval instant, the payment service's
-clock. Otherwise the VM storefront records the Agreement's acceptance instant
-(`domains/vms/storefront/src/market_storefront/delivery_records.py`) and the bare-metal
-storefront records its database's clock at evidence verification
-(`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/sqlite_client.py`).
-
-**Pool facts.** The site ledger reads none of a pool's storage. It requires a
-`PoolFactsReader` at construction (`kit/site/src/market_site/pool_facts.py`), whose one
-operation, `pool_facts(db, pool_id)`, returns a pool's `PoolFacts` in the caller's
-session: whether the pool exists, whether it is enabled, the offering modes it
-delivers, and whether its declarations need a host. Both are structural protocols, and
-`kit/site` imports neither pool distribution, which its boundary test holds
-(`kit/site/tests/unit/test_import_boundaries.py`), so the site cannot parse a pool's
-tags itself. The pool authority answers the port with `ResourcePoolFacts`, which
-returns a `StoredPoolFacts` read from the stored pool and takes the composition's host
-requirement (`kit/resource-pools/src/market_resource_pools/pool_facts.py`). The
-provisioning service composes it with the merged requirement; the API-credits service
-composes it with none. The provisioning service's composition test fails a member of
-`PoolFacts` that `StoredPoolFacts` lacks
-(`provisioning/compute/service/tests/unit/test_authority_composition.py`), and
-`kit/site`'s tests read pool facts from their own double
-(`kit/site/tests/pool_facts_double.py`). Commit reads no pool fact today.
-
-**Readers of the projection.** The readers of a site's projected pool declarations are
-in `kit/resource-pools-contracts`
-(`kit/resource-pools-contracts/src/market_resource_pools_contracts/site_declarations.py`),
-which both compute storefronts import without the pool authority.
-
-**Released.** `marketplace-v0.4.0` carries all of the above. Its supported VM
-configuration sets the clause's `delivery_deadline_seconds`, and its operator handbook
-has an operator end an undelivered lease by hand.
+**Released and deployed.** `marketplace-v0.4.0`, the newest release tag, carries all of
+the above. Its production example's clause states a 1800-second deadline, and its
+operator handbook has an operator end an undelivered lease by hand. Sites and storefronts
+are deployed and upgraded together by one business (`docs/development/ARCHITECTURE.md`,
+"Operators"; `docs/guidance/repository/package-versions.md`, "Before 1.0.0").
 
 ## Decisions
 
-### D1 — The deadline is written at commit, from the deal's accepted value
+### D1 — The site records an activation deadline at commit, on its own clock
 
-A reservation gains one nullable activation deadline, in the shared site schema both
+A reservation gains one nullable `activation_deadline_utc`, in the shared site schema both
 ledger-hosting services apply. Existing rows have none. No phase is stored: an
 unactivated lease is one whose `activated_at_utc` is null.
 
-- **What is written.** On the first commit that carries the deal's accepted
-  `delivery_deadline_seconds`, the site records the later of the deal's commitment
-  instant and the lease start, plus that many seconds, on every pool. The commit carries
-  the accepted value as a fact of the deal, like its window. A commit that carries none
-  takes the value its pool resolves (D3), as the site's own safeguard: an option whose
-  mechanism has no lifecycle adapter, a buyer who waived the term, and a storefront that
-  predates this change all commit so. A commit that carries none, to a pool that
-  resolves none, records none.
-- **A value the pool resolves is a ceiling.** A commit whose accepted deadline exceeds
-  what the pool now resolves is refused with nothing written: a seller cannot ask its
-  site for more time than the site gives. A pool that resolves none sets no ceiling.
-  Delivery records a refused commit of a reservation it holds as seller failure before
-  dispatch and releases the reservation through end service's no-dispatch path
-  (`compute-delivery`'s "An undelivered deal is handed to the end operation with
-  classified evidence"). A pool lengthened after acceptance changes nothing for the
-  deal; a pool shortened below the accepted value refuses the deal instead of
-  reclaiming it early.
-- **The site enforces the deadline it is told, on every pool.** A pool that resolves
-  none contributes no value of the site's own (D3). It does not stop the site reclaiming
-  a lease at the deadline the deal accepted. The storefront makes the delivery promise
-  and enforces it; once the site is told the deadline, leaving an operator to end the
-  lease by hand would protect nothing.
-- **The record does not move.** A repeated commit leaves it unchanged, whatever the pool
-  now resolves. Activation writes only `activated_at_utc`. Truncation moves only the
-  agreed end.
-- **The due instant.** A lease with a deadline and no recorded activation is due at the
-  earlier of the deadline and its agreed end. Every other lease is due at its agreed
-  end. Admission accounts the agreed window throughout: an elapsed deadline frees no
+- **The anchor is the site's own commit.** The first commit records the later of the
+  site's commit instant and the lease start, plus the deal's accepted
+  `delivery_deadline_seconds` where the commit carries it, else the value the pool
+  resolves (D3). The commit carries no commitment instant.
+- **A commit with no lease end records none**, whatever it carries or the pool resolves.
+  A deadline is a lease's: a lease is due at the earlier of its deadline and its end, and
+  a quota hold has neither an end nor a watchdog.
+- **The pool's value is a ceiling.** A first commit whose accepted deadline exceeds what
+  the pool resolves is refused with nothing written and answers 409, so the delivery path
+  records seller failure before dispatch and releases the reservation through end
+  service's no-dispatch path. A pool that resolves none sets no ceiling. The pool read is
+  the one the reservation is bound to at commit, read in a decision transaction the commit
+  now opens.
+- **The site enforces the deadline on every pool.** A pool that resolves none contributes
+  nothing of its own (D3) and does not stop the site reclaiming a lease at the deadline
+  the deal accepted.
+- **The record does not move.** A repeated commit returns the reservation unchanged,
+  whatever deadline it names and whatever the pool now resolves, and is not judged again
+  against the ceiling. Activation writes only `activated_at_utc`; truncation moves only
+  the agreed end. A rebinding to a bucket in another pool leaves it unchanged.
+- **The due instant.** A lease with a deadline and no recorded activation is due at or
+  after the earlier of its deadline and its agreed end (`instant <= now`); every other
+  lease is due at its agreed end. When the two instants are equal, the end is what is
+  reported. Admission accounts the agreed window throughout: an elapsed deadline frees no
   capacity until release succeeds.
 
-The site's deadline is the seller's capacity safeguard, not the buyer's guarantee. The
-site knows no payment mechanism, so the commitment instant is the storefront's word. The
-buyer's deadline is judged by the dispute authority from the payment authority's
-approval record and the Agreement, and the storefront's journaled commit is evidence
-where the two disagree.
+Why. The site is the authority on reclaiming its own capacity, so its deadline is an
+instant on its own clock, run from an anchor it recorded
+(`docs/guidance/engineering/adversarial-design.md`, "A deadline runs from an instant its
+authority recorded"). It can derive that anchor, so it accepts none from the storefront
+("An interface leaves its sender few choices"). The commit follows the approval it serves,
+so in real time the site's deadline falls after the buyer's, whatever any clock reads: an
+honest storefront that would meet its own deadline has activated before the site's. The
+accepted value is one the site can neither derive nor verify. A shorter value costs only
+the seller, whose deal fails first ("Accept it where a lie costs only the sender"). A
+longer one is bounded by the pool's value, the limit the site sets for itself ("Bound
+it"). Where the pool states none, the agreed end the site already admitted is the bound.
+The site's deadline is the seller's capacity safeguard, not the buyer's guarantee: the
+buyer's deadline is the dispute authority's to judge from the payment authority's approval
+record. The repeated commit follows the commit's existing repeat rule rather than the
+guidance's "refuses a repeat that changes the request": a 409 there would hand an
+already-dispatched deal to the refused-commit path, as it would for the window, and the
+departure is named beside that rule, in `site-capacity`'s guidance.
 
 Rejected:
 
-- A site-wide deadline, or reuse of the hold's time to live. Providers differ in how
-  long delivery takes.
-- A stored phase beside `activated_at_utc`. Activation derives it and stores it nowhere.
-- The deadline as a movable agreed end. It changes what admission accounts.
-- Reclaiming a lease early when its pool is shortened. The deal was accepted at the
-  longer value.
-- A commercial flag on the commit. The site stays independent of how a deal is billed
-  and of its class, which is read from its early-termination entitlements.
+- The commitment instant on the commit, clamped to the site's clock when ahead and
+  replaced by the site's commit when missing. The site cannot verify it, and it could only
+  ever shorten the site's safeguard by as much as the storefront chose.
+- The commitment instant with a payment-authority proof the site verifies. The site would
+  learn a payment mechanism and its keys.
+- A site-wide deadline, or reuse of the hold's time to live. Providers differ.
+- A stored phase beside `activated_at_utc`, or the deadline as a movable agreed end.
+- Reclaiming early when a pool is shortened. The deal was accepted at the longer value.
+- A commit with no lease end refused when a deadline would be recorded. A number stated on
+  a credits pool by mistake would stop every quota commit.
+- A commit flag naming the deal's class or billing. The site stays independent of both.
 
-### D2 — Expiry claims the lease as it read it
+### D2 — Expiry claims the lease as it read it, on every path out of `leased`
 
-The due read returns, for each due lease, what made it due: its agreed end, any
-deadline, and whether an activation was recorded. Before any teardown effect, expiry's
-transition into `releasing` is conditioned on the reservation still being `leased` and
-on those values being unchanged, inside the ledger's serialized transaction. If
-activation or truncation changed them, the claim fails with no write, no event, no
-outbox entry and no provider call, and the next pass reads again. A claim that matches
-begins `releasing`, which activation cannot undo.
+The due read returns, for each due lease, what made it due: its agreed end, any deadline,
+and whether an activation was recorded. Every transition the lease lifecycle makes out of
+`leased` for a lease it read as due — the direct `release`, `record_release_failed` and
+`begin_releasing` — takes those observed values, through the `SiteAuthorityPort`
+wrappers as well as the ledger. When they are given, any difference refuses the
+transition inside the ledger's serialized transaction with no write, no event, no outbox
+entry, no report and no provider call, and the next pass reads again. The releasing pass,
+which acts on leases already `releasing`, passes none.
 
-The deadline is enforced by the claim, not by the clock. Activation stays admissible on
-any `leased` reservation with a lease end, so a lease whose deadline has elapsed and
-that expiry has not claimed can still be activated. Refusing it would turn the
-watchdog's polling interval into an eviction. Such an activation is a capacity fact:
-the storefront's own deadline rule decides whether the deal was delivered.
+The lifecycle builds the end context from the due read: the activation-lapse cause, the
+deadline as `claimed_deadline` and the activation phase where the deadline made the lease
+due; `expiry`, the end and phase `lease` where the end did.
 
-The claim supplements the release guard. It does not free capacity while a create is in
-flight or teardown is unproven, and no database lock spans a provider call.
+The deadline is enforced by the claim, not by the clock. Activation stays admissible on a
+`leased` reservation with a lease end, so an activation the site records before the claim
+wins, whatever the clock read: the ledger's own sequence orders the two. Refusing it by
+the clock would turn the watchdog's interval into an eviction. Such an activation is a
+capacity fact; the storefront's own deadline rule decides whether the deal was delivered.
+The claim supplements the release guard: it frees no capacity while a create is in flight
+or teardown is unproven, and no database lock spans a provider call.
 
-The rule is stated over what made the lease due, not over the activation deadline by
-name, so another deadline a site enforces joins the same claim (D4).
+The rule is stated over what made the lease due, not over the activation deadline by name,
+so another deadline a site enforces joins the same claim (D4).
 
-Rejected: provider calls under a row lock; refusing activation by the clock alone.
+Why. A write that follows from a read takes effect only if what it read still holds
+(`docs/guidance/engineering/adversarial-design.md`, "A write is conditioned on the state
+it read"). An activation race reaches only `begin_releasing` in practice, but a truncation
+can meet all three paths, and a lease cut back before its deadline must not be reported as
+a lapse. Conditioning all three lets `kit/site`'s suite prove the rule in both orders on
+each path without leaning on the fulfillment's state machine.
+
+Rejected:
+
+- Claiming first: always entering `releasing` before reading the fulfillment. It reverses
+  an order the lifecycle chose on purpose and adds a step to every undelivered trace.
+- A row version bumped by every write. Broader than the rule, a column in both hosting
+  services, and every later writer must remember it.
+- Conditioning `begin_releasing` alone. It rests on an argument about the fulfillment's
+  state machine the site's suite cannot hold.
+- Provider calls under a row lock; refusing activation by the clock alone; the ledger
+  writing the lapse phase, which would split the end context between two writers.
 
 ### D3 — A pool states a deadline, nothing, or none
 
-`delivery_deadline_seconds` is a Resource Pool policy tag with three states. The pool
-resolves one value from it, and that value is what the site contributes. It does not
-decide whether a deadline a deal accepted is enforced (D1).
+`delivery_deadline_seconds` is a Resource Pool policy tag with three states, which a
+site's admin sets per pool through the pool API or a pool document. The pool resolves one
+value from it, which is what the site contributes. It does not decide whether a deadline
+a deal accepted is enforced (D1).
 
-| The pool states | Hint to the listing | Ceiling on a commit | Deadline for a commit that carries none |
+| The pool states | What publication does with it (D7) | Ceiling on a commit | Deadline for a commit that carries none |
 |---|---|---|---|
-| A number of seconds | That number | That number | That number |
-| Nothing | Its provider's declared default, or none where the provider declares none | The same | The same |
-| None | No hint | No ceiling | No deadline |
+| A number of seconds | Caps the clause's value; published where the clause states none | That number | That number |
+| Nothing | The same, with its provider's declared default, or nothing where the provider declares none | The same | The same |
+| `none` | Nothing | No ceiling | No deadline |
 
-- **What the site contributes varies by pool; enforcement does not.** A site may give
-  its VM pools a deadline and its bare-metal pools none. On those bare-metal pools a
-  seller's clause deadline is still enforced by the site once committed, and a deal that
-  accepted no deadline gets none. No service-level or site-wide setting exists, and
-  nothing is shipped off to be turned on.
+- **What the site contributes varies by pool; enforcement does not.** A site may give its
+  VM pools a deadline and its bare-metal pools none. No service-level or site-wide setting
+  exists, and nothing is shipped off to be turned on.
 - **Per lease, the deadline is the one the deal accepted**, never above a value the pool
-  resolves (D1). A committer cannot opt a lease out: the commit carries what the deal
-  accepted (D6), and the pool's value applies where the deal accepted none.
-- **None is the site's omission.** Under `docs/development/ARCHITECTURE.md`, "Omission
-  states no commitment", a pool that states none commits the site to nothing of its own:
-  publication gets no hint, a commit meets no ceiling, and a commit that carries no
-  deadline gets none. The option then carries the clause's deadline where the seller
-  configures one, and that is the only delivery promise the buyer reads. The storefront
-  enforces it, and so does the site once the commit carries it. Stating none costs only
-  the site, which gives up its safeguard for commits that carry no deadline.
-- **The resolved value is a pool fact.** `PoolFacts` gains the pool's resolved delivery
-  deadline, `StoredPoolFacts` carries it, and `ResourcePoolFacts` resolves it from the
-  stored pool's tag and provider. Commit reads it through the port in its own
-  transaction, so the site learns the resolved value and nothing of the tag or the
-  default.
+  resolves (D1). A committer cannot opt a lease out.
+- **`none` is the site's omission**
+  (`docs/guidance/engineering/adversarial-design.md`, "Omission states no commitment"): the
+  site commits to nothing of its own. Across the boundary the projection carries the
+  resolved value explicitly and omits it for `none`, and a commit that omits a deadline
+  leaves the site to decide by its own policy. The provider default is the site
+  operator's own composition data, not a reading of another party's silence.
 - **Providers declare their default as data.** Each provisioning adapter exports its
-  declaration, and the composition merges them and hands the result to
-  `ResourcePoolFacts`, as it does the host requirement. The VM and bare-metal providers
-  declare one. The API-credits service composes the reader with no declaration and its
-  commits carry no deadline, so its quota holds get none by the same rule, with no
-  exemption in the site.
-- **A pool edit changes no recorded deadline** (D1).
-- **Upgrading.** A pool written before this change states nothing, so it resolves its
-  provider's default for new commits once the provisioning service is upgraded. A 0.4.0
-  storefront commits with no accepted deadline and no commitment instant and published
-  its clause's value. Where the pool's value is shorter, the site reclaims the lease
-  before the storefront's own deadline, and the storefront's activation attempt is
-  handed to end service as an activation lapse. The operator handbook's upgrade step
-  covers it: upgrade the storefronts first, or state none, or a value at least the
-  clause's, on the pools they sell until they are upgraded. A 0.4.0 storefront's commit
-  carries no deadline, so on a pool that states none its leases record none.
+  declaration; the composition merges them and hands the result to `ResourcePoolFacts`, as
+  it does the host requirement. VM declares 1800 seconds and bare metal 7200. Neither is
+  measured: VM equals 0.4.0's example clause, so no VM clause a deployment configured is
+  capped on upgrade, and bare metal is given room, since a default too short reclaims an
+  honest slow delivery and caps sellers' clauses, while one too long only holds idle
+  capacity for longer. The values are revised beyond this change, in Goal 8's release
+  qualification, and a site's admin adjusts any pool through its tag meanwhile. The
+  API-credits service composes the reader with no declaration.
+- **Any provider's pool may state a number.** The tag is provider-neutral; on a pool whose
+  commits carry no lease end it is inert (D1).
+- **The resolved value is a pool fact.** `PoolFacts` gains it, `StoredPoolFacts` carries
+  it, and `ResourcePoolFacts` resolves it from the stored pool's tag and provider, so the
+  site learns the resolved value and nothing of the tag or the default.
+- **Validation.** A stated value is a positive whole number of seconds or the word `none`.
+  The shared functions beside the hold and SLA preferences
+  (`kit/resource-pools-contracts/src/market_resource_pools_contracts/hints.py`) are called
+  from both write surfaces, the API models and document import. Zero would read as
+  "immediately" and an explicit null is hard to tell from absence.
 
 Rejected:
 
-- A composition switch shipped off and turned on after qualification. Every compute
-  commit passes one step, so there are no callers left to wait for.
-- A permanent site-wide setting. What a site contributes differs by pool, and enforcing
-  a deadline a deal accepted needs no setting.
-- The tag's presence as the opt-in. A pool that states nothing takes its provider's
-  default, so a compute commit that carries no deadline still gets one.
-- A per-lease opt-out. The party the deadline protects is not the committer.
-- A pool stating none recording the deal's deadline for an operator to act on by hand.
-  Nothing is protected by holding capacity past a deadline at which the storefront's own
-  rule already counts the deal as not delivered.
-- A pool stating none discarding the deadline the commit carries. The site would hold
-  capacity for a deal it was told how long to wait for.
+- A composition switch shipped off, or a permanent site-wide setting. What a site
+  contributes differs by pool, and enforcing a deadline a deal accepted needs no setting.
+- Each provider's default as a provisioning-service setting. A second place to set per
+  site what the tag sets per pool.
+- The tag's presence as the opt-in, or a per-lease opt-out. The party the deadline
+  protects is not the committer.
+- A pool stating `none` recording the deal's deadline for an operator to act on, or
+  discarding it. Nothing is protected by holding capacity past a deadline the storefront's
+  own rule already counts as missed.
+- Refusing a number on a pool whose provider declares no default. It ties "has no default"
+  to "cannot take a deadline" and needs composition data at both write surfaces.
+- One default for both providers until bare metal is measured. It errs short where a short
+  default costs most. Bare metal declaring none. Its pools would keep the gap this change
+  closes.
 
 ### D4 — An end calculated from what a deal has funded is `end-delivery-when-funding-runs-out`'s
 
-This change's deadline reads no money. It answers when a lease that was never activated
-is reclaimed, from the time since the deal's commitment. When a running deal's delivery
-ends, calculated from what the deal has funded, is one calculation for every class of
-deal, and `end-delivery-when-funding-runs-out` holds it.
+This change's deadline reads no money. It answers when a lease that was never activated is
+reclaimed, from the time since the site's commit. When a running deal's delivery ends,
+calculated from what the deal has funded, is one calculation for every class of deal, and
+`end-delivery-when-funding-runs-out` holds it; that change has the storefront end delivery
+itself and leaves the site untouched. This change stays built so that a deadline on an
+active lease could follow it: one activation deadline written at commit and never
+rewritten, an expiry claim over what made the lease due (D2), and a lease-end report that
+names which deadline was claimed (D5). No change renews a deadline on an active lease or
+sets a site policy for one that lapses.
 
-That change has the storefront end delivery itself and leaves the site untouched, so it
-uses nothing built here. It rejects a deadline on an active lease that a storefront
-renews and the site enforces, to be revisited when a site's operator is not its
-storefront's. This change stays built so that such a deadline can follow it:
+Rejected: one neutral due instant holding the delivery deadline before activation and a
+funded instant after it; waiting for that change.
 
-- one activation deadline, written at commit and never rewritten;
-- an expiry claim over what made the lease due (D2);
-- a lease-end report that names which deadline was claimed (D5).
+### D5 — An activation lapse is lease-end evidence, and the deadline is shown
 
-No renewal of a deadline on an active lease, and no site policy for one that lapses,
-is built by any change.
+When expiry claims a lease at its activation deadline, the `lease_ended` record states the
+activation-lapse cause, the deadline as its claimed deadline, and the activation phase,
+beside the phases `lease` and `reservation`. The cause and the phase are open strings, so
+the record's version does not change.
+
+- The record is written with the claim, before teardown, and states an intended end.
+  Proven release stays the separate fact the capacity-released callback carries.
+- It authorizes nothing about money and is no prerequisite: the storefront's own deadline
+  rule and its `delivery_end` filing do not wait for it.
+- The storefront's classification reads the cause beside the phase. A report with the
+  activation phase and the lapse cause is an echo where the storefront recorded its own
+  deadline failure, a seller failure where nothing was available and no earlier lawful end
+  exists, and unclassified while a deal that is not once-only waits for its payment read.
+  A report carrying the activation phase under cause `release_failed` echoes the end
+  already classified.
+- The commit's answer carries the recorded deadline through every client layer — the
+  site's reservation view, `kit/site-client`'s model and `CapacityEffects.commit`'s result
+  — and the compute contract's lease view shows it beside `activated_at_utc`, optional on
+  its current major.
+
+Why. A signed record is its signer's claim and authorizes nothing by itself, and intent
+and outcome are separate records (`docs/guidance/engineering/adversarial-design.md`,
+"Evidence"). An authority that commits to act later states what it will do and by when in
+its signed answer ("An authority's promise to act later is signed"); the commit's answer,
+signed under the version 3 profile, is that statement.
+
+Rejected: a refund triggered by the site's event; a second event format; classifying by
+phase alone.
+
+### D6 — The storefront sends the accepted deadline, and reads the pool's value from the projection
+
+- **The commit.** The delivery path's commit step sends the deal's accepted
+  `delivery_deadline_seconds` as end service's delivery record holds it, through
+  `CapacityEffects.commit` and the site client, and omits it where the record holds none.
+  Both domains commit through that step.
+- **The projection.** The projected pool's metadata gains a neutral, allowlisted
+  `delivery_deadline_seconds`: the provisioning service writes it from the same resolver
+  `ResourcePoolFacts` uses, and omits it where the pool resolves none, which is also what
+  a 0.4.0 site serves. `kit/resource-pools-contracts` gains its reader.
+
+  ```json
+  {"pool_id": "vm-default",
+   "pool_metadata": {"label": "VM default", "enabled": true, "mechanism": "vm.ansible",
+     "policy_tags": {"deliverable_modes": ["vm"], "advertisable_modes": ["vm"],
+                     "capacity_backing": "backed"},
+     "pool_views": {"vm.ansible_pool_defaults.v1": {"…": "…"}},
+     "delivery_deadline_seconds": 1800}}
+  ```
+
+- **The port.** Each listing source reads the projected value through that reader and
+  carries it on the candidate — on its resources in VM, as `max_duration_seconds` already
+  is, and on the candidate in bare metal — and `delivery_deadline_for_pool` returns it. The
+  port's signature is unchanged.
+
+Why. The ceiling and the published value come from one resolution over one stored pool,
+so they cannot disagree. The storefront's copy only avoids a refusal; the commit's read
+decides (`docs/guidance/engineering/adversarial-design.md`, "A copy of another party's
+rule only avoids a refusal").
 
 Rejected:
 
-- One neutral due instant, holding the delivery deadline before activation and a funded
-  instant after it. It has the site enforce a funded instant, which that change
-  rejects, and it needs activation to write more than `site-capacity`'s "Activation
-  records its instant once and changes nothing else" allows.
-- Waiting for that change. The gap this change closes is released and reads no funding.
+- A versioned `pool_views` key. `pool_views` holds content a domain shapes, and the service
+  never names a domain's view.
+- The storefront reading the tag and holding the providers' defaults. Each default would
+  live in two services, and a drift would refuse a seller's commits.
+- Widening the synchronous port to take the projection.
+- Each domain deriving what its commit carries.
 
-### D5 — An activation lapse is lease-end evidence
+### D7 — A compute option publishes its clause's deadline, capped at its pool's
 
-When expiry claims a lease at its activation deadline, the `lease_ended` record states a
-cause for the lapse, the deadline as its claimed deadline, and a phase naming that
-deadline, beside the phases `lease` and `reservation`. The cause and the phase are open
-strings, so the record's version does not change (`site-capacity`'s "Every ending
-transition records one event").
+A compute option whose mechanism has a lifecycle adapter publishes the payments clause's
+`delivery_deadline_seconds`, however the clause was resolved, never above the value the
+candidate's pool resolves; where the clause states none, it publishes the pool's value;
+with neither, it publishes without the term, with the existing diagnostic.
 
-- The record is written with the claim, before teardown. It states an intended end.
-  Proven release stays the separate fact the capacity-released callback carries.
-- It authorizes nothing about money and is no prerequisite. The storefront's own
-  deadline rule and its `delivery_end` filing do not wait for it.
-- The storefront's classification of a site's end gains this phase.
-- The site's reservation view and the compute contract's lease view show the deadline
-  beside `activated_at_utc`.
+| Clause | Pool | Published |
+|---|---|---|
+| 1200 | 1800 | 1200 |
+| 1200 | 900 | 900, and the cap is reported |
+| none | 1800 | 1800 |
+| 1200 | none | 1200 |
 
-Rejected: a refund triggered by the site's event; a second event format.
+- **One function.** Both compositions and both paths apply this rule through one shared
+  function, run where publication's `diagnose` is reachable. It returns the published
+  value and, where it lowered a clause's, a report naming the site, the pool, the
+  mechanism, the configured and the published values (reason
+  `delivery_deadline_capped_by_pool`). The payments builder receives the resolved value and
+  no longer chooses between the clause and the pool.
+- **One refusal on both paths.** An option whose dispute window cannot cover the published
+  deadline plus the authority's minimum is refused alone, with
+  `dispute_window_before_delivery_deadline`, through `diagnose` and the cycle's report, on
+  the once path as on the recurring path; the candidate's other mechanisms still publish.
+  Capping only eases the window and horizon checks, so the refusal arises where the pool's
+  value stands alone.
+- **The clause key is kept.** Marketplace 0.4.0 ships it as the supported configuration,
+  and a pool that states `none` publishes the clause's deadline alone.
 
-### D6 — The storefront supplies the deal's facts and publishes the pool's value
+Why. The storefront is the authority on its listing's terms, so a value the site declares
+about them is advisory: the storefront may adopt it, replace it or ignore it, and its own
+resolution decides (`docs/guidance/engineering/adversarial-design.md`, "A value declared
+to the deciding party can only ever be advisory"). Its copy of the site's ceiling only
+avoids promising what the commit would refuse ("A copy of another party's rule only avoids
+a refusal"). So the pool's value caps the term and fills one the storefront left open, and
+never raises a promise the seller chose. The once path's refusal unifies one concern
+handled two ways (`docs/guidance/engineering/implementation.md`, "Composition from one
+component").
 
-- **The commit.** The delivery path's commit step sends the deal's accepted
-  `delivery_deadline_seconds` and its commitment instant, as end service's delivery
-  record holds them, through `CapacityEffects.commit` and the site client. Both domains
-  commit through that step, so neither derives the values for itself.
-- **Publication.** Each compute composition supplies `delivery_deadline_for_pool`,
-  returning the pool's resolved deadline, or none where the pool resolves none.
+Rejected:
 
-Rejected: each domain deriving what its commit carries.
+- The pool's value replacing the clause's, reported. It has the site's value decide the
+  storefront's term; it was settled while the site was to enforce exactly what was
+  published.
+- The pool's value as a tier between the storefront's override and its configuration. A
+  seller's configured promise would rise without its choosing, and a pool value would be
+  merged into a clause resolved from another tier.
+- The clause's value alone, capped, with the pool's never adopted. A seller with no clause
+  deadline would publish options a default buyer refuses, though the site enforces its
+  default.
+- No cap. It publishes terms every commit refuses.
+- Leaving the once path as it is. A pool's value would take a candidate's whole listing
+  down.
 
-### D7 — The clause-configured deadline is kept
+### D8 — What `marketplace-v0.4.0` is owed, and the ordering left for the first major release
 
-Publication takes the pool's value where the port gives one, else the payments clause's
-`delivery_deadline_seconds`. `deal-lifecycle`'s "The delivery deadline is the
-availability term the site or the clause sets" and `storefront-publication`'s "A compute
-option's delivery deadline is its pool's, else its clause's" already state that, and
-this change modifies neither. A pool that states none (D3) gives publication no value,
-so the clause's deadline is what its options promise. The storefront enforces it, and
-the site does too once the commit carries it (D1).
+Read against `marketplace-v0.4.0`. Sites and storefronts are upgraded together by one
+business, so no upgrade-order step is owed between them; what is owed is the persisted
+state and configuration that release carried.
 
-Where a pool's value replaces a different value a clause configures, publication reports
-it, naming the clause and both values, so a seller's configured promise is never
-silently changed.
+- **Leases.** A lease a 0.4.0 site committed carries no deadline and is due only at its
+  end; the operator handbook's manual procedure still covers it.
+- **Pools.** A pool stored under 0.4.0 states nothing, so on upgrade it resolves its
+  provider's default for new commits. A deal accepted under 0.4.0 with a clause value
+  above that default, and committed after the upgrade, is refused at commit. The operator
+  handbook's upgrade note says so: an operator with such clauses states a value at least
+  as large, or `none`, on those pools before upgrading.
+- **Configuration.** The payments clause's `delivery_deadline_seconds` keeps its meaning;
+  no setting is added.
+- **Wire.** The commit field, the projection field and the lease view's field are
+  optional additions; the `lease_ended` record's cause and phase are open strings.
 
-Rejected: retiring the clause key in stages. Marketplace 0.4.0 ships it as the supported
-configuration, and it would be safe only once no pool could state none.
+Where an ordering between independently operated parties would matter, recorded for the
+first major release (`docs/development/ARCHITECTURE.md`, "Operators"): a storefront that
+predates this change commits no deadline, so a site that has it enforces the pool's
+default, which may be shorter than the clause that storefront published.
+
+Rejected: an operator handbook step to upgrade storefronts before sites, and
+compatibility paragraphs for a 0.4.0 storefront against a new site. Neither is a supported
+deployment.
+
+### D9 — The bare-metal storefront's commitment instant comes from its time source
+
+The bare-metal storefront's `SELECT unixepoch()` for a deal not paid through payments
+reads the database's wall clock, which the process's one time source does not govern
+(`docs/guidance/engineering/implementation.md`, "One time source per process"). The
+instant comes from the process's time source instead. It no longer reaches the site
+(D1); it is fixed here as a small, understood defect found while working the change.
+
+Rejected: an unowned gap in the change index; deriving the instant alike in both domains,
+which needs a decision on which instant commits such a deal.
+
+## Questions a design answers
+
+The site's activation deadline crosses the boundary between the storefront and the site
+(`docs/guidance/engineering/adversarial-design.md`, "Questions a design answers").
+
+1. **Authority.** The site decides when it reclaims an unactivated lease; it makes that
+   stick because it holds the capacity and runs the watchdog. The storefront decides the
+   published term and whether its deal was delivered; the dispute authority rules on the
+   buyer's deadline.
+2. **What the others hold.** The storefront holds a copy of the pool's resolved value
+   (advisory, D6) and the site's signed commit answer stating the recorded deadline
+   (evidence, D5). The buyer holds the published term and its own approval record.
+3. **Inputs.** The anchor is derived (the site's commit). The accepted deadline is
+   accepted where shorter, since a lie costs only the seller, and bounded by the pool's
+   value where longer. The commitment instant is not accepted at all.
+4. **Time.** The site's clock decides. The site records the anchor and the deadline at the
+   first commit; a retry returns the recorded deadline.
+5. **Order.** Only the site's own sequence: activation and the claim are writes to one
+   ledger, and the claim is conditioned on what the due read saw (D2). The approval
+   preceding the commit is causal and the site's decision does not need it proven.
+6. **Records.** The site keeps the deadline and signs the `lease_ended` report, which
+   proves the site's stated intent to its storefront; the capacity-released callback
+   proves return. The storefront keeps its delivery record, its `available` record and the
+   site's answers.
+7. **Lies and stops.** A storefront that sends a longer deadline is bounded by the pool;
+   one that sends a shorter one fails its own deal. A storefront that stops before
+   delivery loses the lease at the deadline; one that stops after activation leaves the
+   lease to its end, the accepted limitation Goal 8 states. A site that stops reclaims
+   nothing until it runs again, and the storefront's own deadline rule still files.
+8. **Deadlines.** The anchor is the later of the site's commit and the lease start, which
+   the site recorded. The lease is due at or after the deadline; an activation recorded
+   first wins. The site reacts later than the buyer's deadline by at least the gap between
+   approval and commit, with no margin of its own: the storefront, whose delivery depends
+   on the site not reclaiming early, covers the difference by delivering on time.
+9. **What no ruling restores.** The capacity a lost storefront would have held to the
+   agreed end; this change bounds it to the deadline.
+10. **Invoking the dispute authority.** Unchanged: the buyer files on its own evidence; the
+    site's report is not needed for it.
+11. **Disputes.** A buyer's non-delivery case turns on whether `available` was recorded by
+    the buyer's deadline, decided from the payment authority's approval record and the
+    storefront's records, as `deal-lifecycle` states; the site's report is evidence beside
+    them.
+12. **Silence.** A storefront's silence past the deadline ends in the reclaim and the lapse
+    report, stated in the commit's answer in advance; stalling gains the seller nothing it
+    could not have had by delivering.
+13. **What a ruling can enforce.** Unchanged by this change: the payment authority's held
+    funds.
+
+## Implementation cadence
+
+One round, two sessions, before the round's review:
+
+1. **The site and provisioning side.** The tag, its validation and its resolution; the
+   provider declarations; the port's new fact; the column and both hosting services'
+   migrations; the commit's field, its decision transaction, the ceiling's 409 and the
+   no-lease-end rule; the due read and the claim on all three transitions, through the
+   port's wrappers; the lifecycle's lapse context; the projection field and its reader;
+   the reservation and lease views and the client's pass-through.
+2. **The storefront side.** Delivery sending the accepted deadline and its refused-commit
+   handling; the shared publication function, its capped-value report and the once path's
+   single-option refusal; the candidates carrying the pool's value; the classification of
+   the lapse; the bare-metal time read; the lane scenario; the operator handbook's upgrade
+   note and its rewritten "Leases the storefront has not delivered".
+
+Provisional test levels, for planning and review to confirm or move: the claim in both
+orders on each of the three transitions, the ceiling, the anchor, a pool edit and a commit
+with no lease end are library integration in `kit/site`, whose reader double gains the
+fact; the tag is unit in `kit/resource-pools-contracts` and library integration in
+`kit/resource-pools`; the provisioning service's composition test holds the reader to the
+port's new member; the migration is each hosting service's chain test; the commit's field,
+its 409 and the property that the site's recorded deadline never precedes the delivery
+record's for one deal are the delivery path's integration suite; publication's rule, its
+report and the once path's refusal are storefront unit and integration tests; and one VM
+lane scenario holds the storefront's loops before delivery, sets lane time past the
+deadline, steps the watchdog, and sees the site reclaim and the report reach the storefront
+once its loops resume. A real-host teardown after an interrupted create is
+`complete-real-provisioning-qualification`'s to hold, as its row records.
 
 ## Open Questions
 
-Each is decided in this change's design session.
+### A digest binding on the lease-end report
 
-### Q1 — The late-anchor row, and a lane scenario of this change's own
-
-`converge-ongoing-compute-leases` gives this change the row in which a storefront
-commits with a later anchor than the payment authority's approval, the site enforces the
-longer deadline, and the buyer's case is ruled non-delivery at the accepted one. Three
-facts bear on its form. The commit reads the delivery record's commitment instant, so a
-storefront never sends another. No buyer command files a case on a running deal. A
-lane's dispute authority rules only as the scenario programs it.
-
-- (a) A lane row. It needs a way to make the storefront send a later anchor, either a
-  control in the storefront or the harness committing in its place; a case the harness
-  files through the mediation kit; and a programmed ruling.
-- (b) Two integration proofs. At the site, a later anchor that is not in the future
-  yields the later deadline. In the delivery path, the site's deadline never precedes
-  the delivery record's for one deal. The ruling stays the accepted limitation Goal 8
-  states.
-
-Separately, whether this change adds a lane scenario of its own: the storefront's loops
-held before delivery, lane time set past the deadline, the lease watchdog stepped, the
-site reclaiming, and the report reaching the storefront once its loops resume.
-
-- (c) In both compute lanes.
-- (d) In the VM lane only, the path being the compute family's.
-- (e) None; the site's integration suite and a first-use trace through the typed
-  clients.
-
-Recommended: (b) and (d). (b) proves what this repository's code decides, at the lowest
-level that can. (d) is the change's premise end to end, once. It would move to (c) if
-convergence's design settles that such rows run in both lanes.
-
-### Q2 — How the resolved deadline reaches publication
-
-D6 has each composition return the pool's resolved deadline. A storefront reads the
-tag from the projection but not the provider's default. `kit/site` builds the
-projection from a pool directory its hosting service supplies
-(`provisioning/compute/service/src/compute_provisioning_service/services/capacity_inventory.py`,
-`load_capacity_pool_metadata`) and cannot resolve the tag itself, so under (a) or (b)
-the hosting service supplies the number and the site allowlists it. Today's projected
-pool:
-
-```json
-{"pool_id": "vm-default",
- "pool_metadata": {"label": "VM default", "enabled": true, "mechanism": "vm.ansible",
-                   "policy_tags": {"deliverable_modes": ["vm"], "capacity_backing": "backed"}}}
-```
-
-- (a) An allowlisted pool-metadata field carrying the resolved number, absent where the
-  pool resolves none:
-
-  ```json
-  {"pool_id": "vm-default",
-   "pool_metadata": {"label": "VM default", "enabled": true, "mechanism": "vm.ansible",
-                     "policy_tags": {"deliverable_modes": ["vm"], "capacity_backing": "backed"},
-                     "delivery_deadline_seconds": 1800}}
-  ```
-
-- (b) A versioned `pool_views` key:
-
-  ```json
-  {"pool_id": "vm-default",
-   "pool_metadata": {"label": "VM default", "enabled": true, "mechanism": "vm.ansible",
-                     "policy_tags": {"deliverable_modes": ["vm"], "capacity_backing": "backed"},
-                     "pool_views": {"delivery_deadline.v1": {"seconds": 1800}}}}
-  ```
-
-- (c) No new field. The storefront reads the tag from `policy_tags` and holds the
-  providers' defaults itself. A default then lives in two services, and a storefront
-  publishes a term the site may not enforce.
-
-Under (a) and (b) a 0.4.0 storefront ignores the addition, and a 0.4.0 site omits it, so
-the port gives none and the clause's value is published. Either changes
-`site-capacity`'s "Resource-pool projection metadata".
-
-Recommended: (a). The value is one neutral number any provider may have; `pool_views`
-holds content a domain shapes. The projected number and the one the site's commit reads
-come from one resolution.
-
-### Q3 — A future, late or missing commitment instant
-
-On a payments deal the commitment instant is the payment service's clock, and the site
-compares it with its own process's time source. A commit that follows approval quickly,
-from a payment service a few seconds ahead, carries an instant the site reads as future.
-An instant later than the true approval lengthens only the seller's own safeguard (D1).
-A commit from a 0.4.0 storefront, and a deal whose delivery record holds none, carry no
-instant. That matters only where a deadline is recorded: the pool resolves a value, or
-the commit carries a deadline with no instant.
-
-For an instant after the site's clock:
-
-- (a) Refuse the commit. Clock skew then becomes a seller-failure filing.
-- (b) Use the site's clock in its place. The safeguard shortens by the skew.
-
-For no instant:
-
-- (c) The later of the site's commit instant and the lease start.
-- (d) Refuse the commit.
-
-Recommended: (b) and (c). Neither turns a clock difference or an older storefront into a
-failed deal.
-
-### Q4 — A pool value a clause's window or horizon cannot cover
-
-Once a pool's value is published in place of a clause's, a larger value can fail the
-two checks that read it. An option that publishes today is then omitted, with the
-diagnostic `dispute_window_before_delivery_deadline`, or its shortest horizons are
-refused at acceptance.
-
-- (a) The existing per-option diagnostic alone.
-- (b) The storefront refuses to start.
-- (c) The existing diagnostic, and a line in the storefront's startup report.
-
-Recommended: (c). The cause is another service's pool, so a refusal to start would make
-the storefront's availability depend on it.
-
-### Q5 — The providers' default values
-
-- (a) 1800 seconds for VM and 7200 for bare metal. Neither is measured; 1800 is the
-  value 0.4.0's VM example configures in its clause.
-- (b) One value for both until bare-metal delivery is measured.
-
-Two things follow whichever is chosen. The packaged seed pools state nothing, so they
-follow a default that changes later. The lanes' listings compose their deadline from
-`PAYMENTS.VM_DELIVERY_DEADLINE_SECONDS`, which `test-compatibility`'s "VM payment
-scenarios declare their configured delivery allowance" requires; the lanes' pools state
-that same value, or none, so the requirement stays true. Either way the site enforces
-the value the deal accepted.
-
-Whichever is chosen, a default is a statement of how long a provider's delivery takes.
-The records of the real-host runs made for earlier releases may hold delivery
-durations for both providers; where they do, the values are taken from them and not
-from the VM example's clause.
-
-Recommended: (a), with the lanes' pools stating the lanes' value, replaced by measured
-durations where the run records hold them.
-
-### Q6 — The bare-metal commitment instant read from the database clock
-
-For a deal not paid through Arkhai payments, the bare-metal storefront records
-`SELECT unixepoch()` as the commitment instant. That reads the database's wall clock,
-which the time-read check does not see, and under injected time it differs from every
-other party's. D6 makes that instant an input to the site.
-
-- (a) Fix it here: the instant comes from the process's time source.
-- (b) Fix it here and derive the instant alike in both domains. The VM storefront
-  records the Agreement's acceptance instant for the same case.
-- (c) Table it as unowned work in the campaign index.
-
-Recommended: (a). It is small and understood, and this change is what makes the instant
-matter outside the storefront. (b) needs a decision on which instant commits such a
-deal.
-
-### Q7 — Provisional answers
-
-Each follows from something settled or from the nearest precedent, and is confirmed or
-moved in the design session.
-
-- **Classifying the lapse report.** `deal-lifecycle`'s "Cause classification is owned by
-  end service" already names an activation lapse a seller failure. The report is an echo
-  where the storefront recorded its own deadline failure, a seller failure where nothing
-  was available and no earlier lawful end exists, and unclassified while a deal that is
-  not once-only waits for its payment read.
-- **The cause and the phase.** A cause of its own and a phase naming the activation
-  deadline, as `expiry` pairs with `lease` and `hold_expired` with `reservation`.
-- **The column's name.** `activation_deadline_utc`: `deal-lifecycle` already calls it
-  "the site's activation deadline", and the site's instants end in `_utc`.
-- **How none is spelled.** The word `none`. An explicit null is hard to tell from
-  absence in a patch and in a pool document, and zero reads as "immediately".
-- **Validation.** One shared check on every pool write surface, as the hold and SLA
-  preferences have: a stated value is a positive whole number of seconds or none.
-- **A number stated for a provider that declares no default.** Doubtful, and the least
-  settled item here. It was to be refused while a provider with no default meant one
-  whose leases take no deadline. The site now enforces a carried deadline on every pool,
-  so declaring no default says only that the provider contributes none, and a pool of
-  its own stating a number is not obviously wrong. Against accepting it: the one such
-  provider's commits have no lease end, which a recorded deadline needs.
-- **Which specification states what.** `resource-pool-management` states the tag and
-  what a pool resolves; `site-capacity` states what the ledger does with the resolved
-  value. Each also names the facts the port carries, in "The pool authority answers the
-  site's pool facts" and "The site authority reads pool facts through an injected
-  port", and each gains this one. The tag is documented with the pool document's
-  format, in the operator handbook and `docs/development/DEPLOYMENT_AND_CONFIG.md`.
-- **One publication function.** Both compositions pass the same function, which reads
-  the pool through the readers of the pool projection in `kit/resource-pools-contracts`.
-- **The handbook.** "Leases the storefront has not delivered" is rewritten: the site
-  reclaims a lease that has a recorded deadline. The manual procedure remains for a
-  lease with none: one committed before the site recorded deadlines, and one whose
-  commit carried no deadline to a pool that resolves none.
-- **A tie.** A lease due at its deadline and its agreed end at one instant reports the
-  ordinary term end.
-- **A finite end.** A commit that would record a deadline requires a lease end. The only
-  commits with no end are API credits' quota holds, which carry no deadline to a pool
-  that resolves none.
-- **The anchor.** The later of the commitment instant and the lease start, as
-  `deal-lifecycle` defines the term; delivery dispatches nothing before the start.
-- **Test levels.** The claim in both orders and the pool-edit and anchor cases are
-  library integration in `kit/site`, whose reader double gains the fact; the tag is unit
-  in `kit/resource-pools-contracts` and library integration in `kit/resource-pools`,
-  where the reader's resolution joins
-  `kit/resource-pools/tests/integration/test_pool_facts.py`; the provisioning service's
-  composition test holds the reader to the port's new member; the migration is each
-  hosting service's chain test; the commit's fields and the refused commit are the
-  delivery path's integration suite.
-
-### Q8 — Implementation cadence
-
-Recommended: two rounds. First the site: the
-tag and its resolution, the column, the commit, the due read, the claim, the report and
-the views, one session. Then the storefront: the commit's fields, publication, the
-classification, the handbook and whatever Q1 settles, one session.
-
-### Q9 — Reclaiming a lease whose create is still running
-
-A lease can end while its create is in flight today, and the release guard holds its
-capacity until the create settles and teardown is proven. With a deadline recorded at
-commit, that stops being rare: every delivery slower than its deadline is reclaimed
-mid-create. The site's part, the claim and the guard, is proven in `kit/site` and in a
-lane, where a provisioning job is held at a gate under lane time. What a lane cannot
-show is that a real host is left clean when teardown follows an interrupted create.
-That behaviour is the provisioning roles', which this change does not touch, and the
-observations the validation runbook owes cover teardown of delivered machines only.
-
-- (a) Nothing here. The path is unchanged, and a real-host run is owed when a change
-  touches the provisioning roles or how an adapter runs them.
-- (b) One real-host observation of a reclaim during a create, made with this change,
-  because this change is what makes the case routine.
-- (c) Table it with `complete-real-provisioning-qualification`, as an observation the
-  runbook lacks. That change's design holds it as its Q4.
-
-Recommended: (c). The gap is in the provisioning roles' evidence and exists without
-this change; (b) would make this change wait on a host for behaviour it does not alter.
+The site's `lease_ended` report could carry a digest of the deal's commitment, so that a
+third party could check that the lapse followed the approval. Nothing needs it now: the
+site's decision rests on its own commit, and the dispute authority rules on the buyer's
+deadline from the payment authority's record. Revisit when a site's operator is not its
+storefront's — the trigger D8 names — since the site's report would then be evidence
+between separate businesses, and a commercial identity crossing the provisioning boundary
+would need its own design.

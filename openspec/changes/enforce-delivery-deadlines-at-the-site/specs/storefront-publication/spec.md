@@ -1,15 +1,53 @@
-## ADDED Requirements
+## RENAMED Requirements
 
-### Requirement: A clause deadline a pool's value replaces is reported
+- FROM: `### Requirement: A compute option's delivery deadline is its pool's, else its clause's`
+- TO: `### Requirement: A compute option's delivery deadline is its clause's, capped at its pool's`
 
-Where the composition's pool port gives a delivery deadline for a candidate and the candidate's payments clause configures a different `delivery_deadline_seconds`, publication MUST report it through its diagnostics, naming the clause, the value it configures and the value published. The option MUST publish with the pool's value, as "A compute option's delivery deadline is its pool's, else its clause's" states.
+## MODIFIED Requirements
 
-#### Scenario: A clause and its pool differ
+### Requirement: A compute option's delivery deadline is its clause's, capped at its pool's
+
+A compute option whose mechanism has a lifecycle adapter MUST publish
+`lifecycle.delivery_deadline_seconds`: the payments clause's configured
+`delivery_deadline_seconds`, however the clause was resolved, never above the value the
+composition's pool port gives for the candidate's site and pool; where the clause configures
+none, the pool port's value. Both compute compositions MUST supply the port with the
+delivery deadline the site projects for the pool, and MUST apply this rule through one shared
+function on the once and the recurring path. Where a clause's value is lowered to the pool's,
+publication MUST report it through its diagnostics, naming the site, the pool, the mechanism,
+the configured value and the value published. A compute option with neither MUST publish
+without the term and with the diagnostic "a default buyer refuses this option: no delivery
+deadline". On such an option the adjudication's `dispute_window_seconds` MUST be at least the
+delivery deadline plus the authority's advertised minimum window, and derivation MUST refuse
+an option whose window is shorter on either path by omitting that option alone, with a
+diagnostic, while the candidate's other options publish.
+
+#### Scenario: A clause states a deadline and the pool port gives none
+
+- **WHEN** a payments clause configures `delivery_deadline_seconds` 1200 and the composition's pool port returns none
+- **THEN** the published compute option carries `lifecycle.delivery_deadline_seconds` 1200
+
+#### Scenario: The pool's value is above the clause's
+
+- **WHEN** the pool port returns 1800 and the clause configures 1200
+- **THEN** the published option carries 1200 and nothing is reported
+
+#### Scenario: The pool port gives a deadline
 
 - **WHEN** the pool port returns 900 and the clause configures 1200
-- **THEN** the option publishes 900 and publication reports that the clause's 1200 was replaced
+- **THEN** the published option carries 900, so no commit is refused for asking more than the pool gives, and publication reports that the clause's 1200 was lowered to 900
 
-#### Scenario: A pool gives none
+#### Scenario: The clause states no deadline
 
-- **WHEN** the pool port returns none and the clause configures 1200
-- **THEN** the option publishes 1200 and nothing is reported
+- **WHEN** the pool port returns 1800 and the clause configures no deadline
+- **THEN** the published option carries 1800
+
+#### Scenario: The dispute window ends before the deadline can be filed on
+
+- **WHEN** a compute option's deadline is 1200 seconds, the authority's minimum window 3600 and its `dispute_window_seconds` 4000
+- **THEN** derivation refuses the option with "the dispute window ends before the delivery deadline can be filed on"
+
+#### Scenario: A once-only option's window cannot cover the pool's deadline
+
+- **WHEN** a candidate's once-only payments clause configures no deadline, the pool port returns 7200 and the clause's dispute window is shorter than 7200 seconds plus the authority's minimum
+- **THEN** that option is omitted with `dispute_window_before_delivery_deadline` in the cycle's report, and the candidate's options under its other mechanisms still publish
