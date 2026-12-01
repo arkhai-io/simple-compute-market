@@ -54,8 +54,10 @@ jobs:
           echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
           "$RUNNER_TEMP/scm-bin/kind" create cluster --name scm-pr416 --wait 120s \
             --image kindest/node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
-      - name: Prepare storefront test environments
-        run: make init-storefront init-bare-metal-storefront
+      - name: Prepare chart loader environments
+        run: |
+          make init-storefront init-bare-metal-storefront
+          make -C provisioning/compute/service reinit
       - name: Validate Helm deployment and scenarios
         run: |
           make validate-helm CHANGE="$SCM_CHANGE" TREE="$SCM_TREE" HELM_CONTEXT=kind-scm-pr416
