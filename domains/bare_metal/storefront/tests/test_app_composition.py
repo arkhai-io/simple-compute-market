@@ -427,6 +427,20 @@ def test_the_runtime_takes_its_principal_and_administrators_from_configuration(
     assert runtime.pool_override_service() is not None
 
 
+def test_the_runtime_s_composition_reads_pool_deadlines_from_its_projection_state(monkeypatch, tmp_path):
+    """The composition's pool port is the runtime's one projection state, so
+    publication caps a compute option at the deadline that state holds."""
+    runtime = _configured_runtime(monkeypatch, tmp_path)
+    asked: list[tuple[str, str | None]] = []
+    monkeypatch.setattr(
+        runtime.site_projections, "pool_delivery_deadline",
+        lambda site_id, pool_id: asked.append((site_id, pool_id)) or 900,
+    )
+
+    assert runtime.settlement_composition.delivery_deadline_for_pool(SITE_ID, "pool-1") == 900
+    assert asked == [(SITE_ID, "pool-1")]
+
+
 def _started_app(monkeypatch, tmp_path, document=None, *, migrated=True):
     """The app over a runtime composed from the configuration files, only the
     site's transport replaced and its loops held, so starting it seeds the peers

@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import dataclasses
+import json
 from pathlib import Path
 
 import httpx
@@ -499,6 +500,41 @@ async def test_a_clause_s_deadline_publishes_where_the_pool_supplies_none(
     refusals = [item for item in report["actions"] if item.get("reason") == "default_buyer_refusal"]
     assert len(refusals) == refused
     assert all(item["detail"].endswith("no delivery deadline") for item in refusals)
+
+
+@pytest.mark.parametrize(("projected", "published", "capped"), [(900, 900, 3), (None, 1200, 0)],
+                         ids=["pool-caps", "pool-projects-none"])
+async def test_the_site_s_projected_pool_deadline_caps_the_clause_s(tmp_path, projected, published, capped):
+    """The port reads the deadline the site projects for the pool from the
+    runtime's projection state: 900 caps each payment clause's 1200, which the
+    cycle reports, and a pool projecting none publishes the clause's own; the
+    listing read through the app carries it."""
+    async with recurring_world(tmp_path, projected={"pool-1": projected}, clause_deadline=1200) as world:
+        report = await world.publish()
+        options = (await world.admin.get_listing(_listing_id(report))).extra["settlement_options"]
+
+    payments = [option for option in options if option["settlement"]["schema"] == RECURRING_MECHANISM]
+    assert {option["lifecycle"]["delivery_deadline_seconds"] for option in payments} == {published}
+    reports = [item for item in report["actions"] if item.get("reason") == "delivery_deadline_capped_by_pool"]
+    assert len(reports) == capped
+    assert all(item["pool_id"] == "pool-1" for item in reports)
+
+
+async def test_a_pool_whose_projected_deadline_cannot_be_read_is_held_and_the_other_publishes(tmp_path):
+    """A string where the deadline's seconds belong makes that pool
+    unresolvable: nothing is derived for its machine and the cycle names it, so
+    its clauses' 1200 is never published uncapped; the other pool's machine
+    publishes its capped 900."""
+    async with recurring_world(
+        tmp_path, projected={"pool-1": 900, "pool-2": "1800"}, clause_deadline=1200,
+    ) as world:
+        report = await world.publish()
+        options = (await world.admin.get_listing(_listing_id(report))).extra["settlement_options"]
+
+    payments = [option for option in options if option["settlement"]["schema"] == RECURRING_MECHANISM]
+    assert {option["lifecycle"]["delivery_deadline_seconds"] for option in payments} == {900}
+    held = [item for item in report["actions"] if item.get("pool_id") == "pool-2"]
+    assert held and all("pool_delivery_deadline_unreadable" in json.dumps(item) for item in held)
 
 
 async def test_an_on_demand_option_stating_no_penalty_publishes_the_configured_multiple(tmp_path):

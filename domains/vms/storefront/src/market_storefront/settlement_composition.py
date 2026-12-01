@@ -116,6 +116,10 @@ class VmSettlementComposition:
     # mapping, empty included, replaces them.
     rate_preset_helpers: Mapping[str, RatePresetHelper] | None = field(default=None, repr=False)
     rate_term_projections: RateTermProjections | None = field(default=None, repr=False)
+    # The delivery deadline a site projects for a pool, which caps the deadline
+    # every compute option of that pool's listings publishes. The storefront's
+    # runtime supplies its site projection state's reader; a composition built
+    # without one publishes each clause's own.
     delivery_deadline_for_pool: Callable[[str, str | None], int | None] = field(
         default=lambda _site, _pool: None, repr=False,
     )
@@ -776,13 +780,15 @@ def build_vm_settlement_composition(
     alkahest_clients: Mapping[str, Any],
     marketplace_signer: Signer,
     chain_probe: AlkahestChainProbe | None = None,
+    delivery_deadline_for_pool: Callable[[str, str | None], int | None] | None = None,
 ) -> VmSettlementComposition:
     """Construct the VM runtime from explicit settlement mechanisms.
 
     ``alkahest_clients`` is the live map the chain probe updates in place, so
     every consumer here holds it rather than a copy and reaches a client the
     probe builds; ``chain_probe`` is the probe whose results Alkahest
-    readiness reads.
+    readiness reads. ``delivery_deadline_for_pool`` is the composition's port
+    for the delivery deadline a site projects for a pool, ``None`` for none.
     """
     registry_owner = getattr(sqlite_client, "domain_registry", None)
     if registry_owner is None:
@@ -947,6 +953,8 @@ def build_vm_settlement_composition(
         disputes=disputes,
         rate_servicing=settlement_config.rate_servicing,
         default_penalty_periods=storefront_config.default_premature_stop_penalty_periods(),
+        **({"delivery_deadline_for_pool": delivery_deadline_for_pool}
+           if delivery_deadline_for_pool is not None else {}),
     )
     stage = composition.arkhai_payments_stage
     coordinator = (

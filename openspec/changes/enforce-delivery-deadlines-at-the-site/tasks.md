@@ -677,12 +677,20 @@ pool's value onto its candidates, both compositions supplying `delivery_deadline
 and a pool with an unreadable value held (D6, D7; `storefront-publication`'s requirement as
 in section 6). Touches `kit/resource-pools-contracts` and the VM and bare-metal storefronts.
 
-- [ ] 7.1 Add the reader of a projected pool's `delivery_deadline_seconds` beside the
+- [x] 7.1 Add the reader of a projected pool's `delivery_deadline_seconds` beside the
   declaration readers
   (`kit/resource-pools-contracts/src/market_resource_pools_contracts/site_declarations.py`),
   returning a value, absence, or unreadable for zero, a negative, a string, a boolean or any
   other kind. Verify with unit tests over each form (D6; design review 15, F3).
-- [ ] 7.2 The VM listing source carries the read value on each candidate's resources as it
+  Done. `projected_delivery_deadline(pool)` in `site_declarations.py` returns the seconds
+  or `None` when the metadata carries no `delivery_deadline_seconds`, and raises
+  `UnreadableDeliveryDeadline` for anything else present; `read_site_declarations` reads it
+  for every pool, marking one it cannot read unresolvable with
+  `pool_delivery_deadline_unreadable`. Unit (`test_site_declarations.py`): a value,
+  absence, and zero, a negative, a fraction, a whole float, a string, both booleans, null, a
+  list and a mapping unreadable; an unreadable pool unresolvable beside resolved pools with
+  and without a deadline, under a current and an older producer — passed.
+- [x] 7.2 The VM listing source carries the read value on each candidate's resources as it
   carries `max_duration_seconds`
   (`domains/vms/storefront/src/market_storefront/listing_service.py`), and the bare-metal
   storefront carries it on its candidate
@@ -696,7 +704,44 @@ in section 6). Touches `kit/resource-pools-contracts` and the VM and bare-metal 
   projected deadline cannot be read" holds one pool and publishes the other, never
   publishing an uncapped clause value; and an application-integration case per storefront
   that a published listing's option carries the capped value.
-- [ ] 7.3 Verification point: `make -C kit/resource-pools-contracts test`, `make -C
+  Done, by a different route from the plan's, for the round's review. The listing sources
+  do not carry the value on their candidates: the VM create path builds its settlement
+  resources from the listing request rather than the candidate, and a listing rebuilt from
+  its stored record has none, while one reader at the port serves both storefronts on
+  every path. `kit/capacity-publication`'s `SiteProjectionState`, which both storefronts'
+  listing sources read, gains `pool_delivery_deadline(site_id, pool_id)`: the value from
+  the site's held generation through `projected_delivery_deadline`, `None` for a pool that
+  generation does not carry or no pool id, `CapacityBindingError` for a site holding no
+  generation (unknown, not empty), and the reader's refusal for an unreadable value. Each
+  storefront's runtime builds its settlement composition with `delivery_deadline_for_pool`
+  calling that method (the VM `server.py` through `build_vm_settlement_composition`, the
+  bare-metal `runtime.py` through `from_raw_config`); the port's signature is unchanged.
+  The value is read when an option is derived, not from the generation that cleared the
+  pool, so a poll landing between the two that makes it unreadable refuses that candidate
+  as `payload_unbuildable` for one cycle rather than as the pool's hold. An unreadable value
+  holds its pool through the existing rule: both listing sources read
+  `read_site_declarations`, which now marks that pool unresolvable. Unit
+  (`kit/capacity-publication`'s `test_site_projection_state.py`): the method over a polled
+  state — a value, none, an absent pool, no pool id, the unreadable refusal, and the refusal
+  for an unloaded and an unconfigured site — passed. Unit (bare metal
+  `test_app_composition.py`): the runtime built from configuration hands its composition a
+  port that asks the runtime's projection state — passed. Storefront
+  integration, each storefront's publication cycle in process with the composition's port
+  set to the harness's own projection state's method, listings read back through the
+  app's typed client (VM `test_publication_loop.py`, bare metal
+  `test_http_publication_rates.py`): a pool projecting 900 under clauses configuring 1200
+  publishes 900 on all three payment options with three `delivery_deadline_capped_by_pool`
+  entries under that pool; a pool projecting none publishes 1200 with none; on a first
+  cycle, a pool projecting `"1800"` beside one projecting 900 publishes nothing, its
+  report entries naming `pool_delivery_deadline_unreadable`, while the other publishes 900
+  — passed. Holding a listing already published is the existing unresolvable-pool rule,
+  which these tests do not repeat. The VM runtime's wiring in `server.py` is exercised by
+  no test, and no lane can show either wiring: the lanes' pools project 1800 and 7200, above
+  their clauses' 300, so an unwired port publishes the same terms.
+  Not done, for the round's review: a VM listing a seller creates naming only a resource
+  carries no pool id to the port, so it publishes its clause's deadline uncapped, though
+  its source resolves to a pool whose deadline the site enforces at commit.
+- [x] 7.3 Verification point: `make -C kit/resource-pools-contracts test`, `make -C
   domains/vms/storefront test` and `make -C domains/bare_metal/storefront test` pass (unit,
   library integration, application integration). End-to-end: `e2e_vm_payment_purchase`,
   `e2e_vm_recurring_purchase`, `e2e_bare_metal_payment_deal` and
@@ -704,6 +749,23 @@ in section 6). Touches `kit/resource-pools-contracts` and the VM and bare-metal 
   the lanes' 300 seconds, which D7 publishes as the clause's value under each pool's
   default; `e2e_compute_dynamic_listings`, `e2e_listing_shapes` and
   `e2e_bare_metal_publication` publish under the port.
+  Done: `make -C kit/resource-pools-contracts test` (576 passed), `make -C
+  kit/capacity-publication test` (139 passed); both storefronts' suites ran in
+  `change-workflow run pre-commit`'s `make test`. End-to-end: as planned; no lane ran in this
+  session, and validation's pipeline run is their evidence. The lanes' pools state no tag,
+  so each projects its provider's default (VM 1800, bare metal 7200), above the lanes'
+  clauses' 300, which publish uncapped.
+
+Handoff (section 7):
+- The pool's deadline reaches publication through `SiteProjectionState.pool_delivery_deadline`,
+  not through candidates; a new derivation path needs nothing more than the composition it
+  already uses, so long as it knows the listing's pool.
+- No package's version is bumped by this change so far; `make check-repository`'s
+  version-bump check passes against its base, and closeout's packaging checks judge it.
+- A test composing its own settlement composition sets `delivery_deadline_for_pool` itself:
+  the VM and bare-metal `recurring_world` take `projected`, a mapping of pool to the
+  metadata value each projected pool carries, and then wire the port to the harness's
+  projection state.
 
 ## 8. The bare-metal commitment instant, the lane's activation lapse, and the handbook
 

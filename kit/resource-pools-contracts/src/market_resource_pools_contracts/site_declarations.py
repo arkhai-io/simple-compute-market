@@ -23,6 +23,12 @@ Each pool resolves through :func:`resolve_pool_declarations`, the one reader of
 these tags, so the site that writes a declaration and every consumer that reads
 one agree on what a valid declaration is. Nothing here is specific to an
 offering mode; a consumer asks :meth:`ResolvedPool.advertises` for its own.
+
+A pool also carries the delivery deadline its site resolves for it, which
+:func:`projected_delivery_deadline` reads: a positive whole number of seconds,
+or nothing where the pool resolves none. A value present but unreadable is not
+an omission, so it makes the pool unresolvable like any unreadable declaration,
+rather than letting a consumer publish as though the site set no deadline.
 """
 
 from __future__ import annotations
@@ -45,6 +51,16 @@ from .hints import (
 
 # Problem codes this module adds to the pool resolver's own.
 POOL_ENABLEMENT_UNDECLARED = "pool_enablement_undeclared"
+POOL_DELIVERY_DEADLINE_UNREADABLE = "pool_delivery_deadline_unreadable"
+
+#: The projected pool metadata field carrying the pool's resolved delivery
+#: deadline, omitted where the pool resolves none.
+DELIVERY_DEADLINE_FIELD = "delivery_deadline_seconds"
+
+
+class UnreadableDeliveryDeadline(ValueError):
+    """A projected pool carries a delivery deadline that is not a positive whole
+    number of seconds."""
 
 
 @dataclass(frozen=True)
@@ -101,6 +117,24 @@ def _enablement(
     return True if compatibility_rule else None
 
 
+def projected_delivery_deadline(pool: Mapping[str, Any]) -> int | None:
+    """The delivery deadline a projected pool carries, or ``None`` when absent.
+
+    Raises :class:`UnreadableDeliveryDeadline` for a value present but not a
+    positive whole number of seconds: zero, a negative, a fraction, a string, a
+    boolean or any other kind.
+    """
+    metadata = pool.get("pool_metadata")
+    if not isinstance(metadata, Mapping) or DELIVERY_DEADLINE_FIELD not in metadata:
+        return None
+    value = metadata[DELIVERY_DEADLINE_FIELD]
+    if type(value) is not int or value <= 0:
+        raise UnreadableDeliveryDeadline(
+            f"{DELIVERY_DEADLINE_FIELD} must be a positive whole number of seconds, not {value!r}"
+        )
+    return value
+
+
 def read_site_declarations(pools: Sequence[Mapping[str, Any]]) -> SiteDeclarations:
     """Resolve every pool in one site's projection generation."""
     named = [pool for pool in pools if _pool_id(pool)]
@@ -113,6 +147,11 @@ def read_site_declarations(pools: Sequence[Mapping[str, Any]]) -> SiteDeclaratio
         enabled = _enablement(pool, compatibility_rule=compatibility_rule)
         if enabled is None:
             unresolvable[pool_id] = (POOL_ENABLEMENT_UNDECLARED,)
+            continue
+        try:
+            projected_delivery_deadline(pool)
+        except UnreadableDeliveryDeadline:
+            unresolvable[pool_id] = (POOL_DELIVERY_DEADLINE_UNREADABLE,)
             continue
         if compatibility_rule:
             try:
@@ -138,8 +177,12 @@ def read_site_declarations(pools: Sequence[Mapping[str, Any]]) -> SiteDeclaratio
 
 
 __all__ = [
+    "DELIVERY_DEADLINE_FIELD",
+    "POOL_DELIVERY_DEADLINE_UNREADABLE",
     "POOL_ENABLEMENT_UNDECLARED",
     "ResolvedPool",
     "SiteDeclarations",
+    "UnreadableDeliveryDeadline",
+    "projected_delivery_deadline",
     "read_site_declarations",
 ]

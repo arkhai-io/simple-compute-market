@@ -85,9 +85,13 @@ from .pools import (
 )
 from .routes import RESOURCE_POOL_ROUTES, pool_route
 from .site_declarations import (
+    DELIVERY_DEADLINE_FIELD,
+    POOL_DELIVERY_DEADLINE_UNREADABLE,
     POOL_ENABLEMENT_UNDECLARED,
     ResolvedPool,
     SiteDeclarations,
+    UnreadableDeliveryDeadline,
+    projected_delivery_deadline,
     read_site_declarations,
 )
 
@@ -167,4 +171,8 @@ __all__ = [
     "ResolvedPool",
     "SiteDeclarations",
     "read_site_declarations",
+    "projected_delivery_deadline",
+    "DELIVERY_DEADLINE_FIELD",
+    "POOL_DELIVERY_DEADLINE_UNREADABLE",
+    "UnreadableDeliveryDeadline",
 ]

@@ -2518,6 +2518,52 @@ async def test_a_pool_deadline_below_the_clause_s_caps_every_payment_option_and_
     assert all(item["site_id"] and item["pool_id"] for item in capped)
 
 
+def _payment_deadlines(listing: dict) -> set:
+    return {option["lifecycle"].get("delivery_deadline_seconds") for option in listing["settlement_options"]
+            if option["settlement"]["schema"] == RECURRING_MECHANISM}
+
+
+@pytest.mark.parametrize(("projected", "published", "capped"), [(900, 900, 3), (None, 1200, 0)],
+                         ids=["pool-caps", "pool-projects-none"])
+async def test_the_site_s_projected_pool_deadline_caps_the_clause_s(tmp_path, projected, published, capped):
+    """The port reads the deadline the site projects for the pool from the
+    storefront's projection state: 900 caps each payment clause's 1200, which
+    the cycle reports, and a pool projecting none publishes the clause's own."""
+    async with recurring_world(
+        tmp_path, projected={"bounded": projected},
+        published=recurring_clauses(delivery_deadline_seconds=1200),
+    ) as world:
+        report = await world.publish()
+        validate_cycle_report(report)
+        ((_listing_id, listing),) = (await _listings(world.app)).items()
+
+    assert _payment_deadlines(listing) == {published}
+    reports = [item for item in report["actions"] if item.get("reason") == "delivery_deadline_capped_by_pool"]
+    assert len(reports) == capped
+    assert all(item["pool_id"] == "bounded" for item in reports)
+
+
+async def test_a_pool_whose_projected_deadline_cannot_be_read_is_held_and_the_other_publishes(tmp_path):
+    """A string where the deadline's seconds belong is not an omission: that
+    pool is unresolvable, so nothing is derived for it and the cycle names it,
+    and its clauses' 1200 is never published uncapped; the site's other pool
+    publishes its capped 900."""
+    async with recurring_world(
+        tmp_path, projected={"bounded": 900, "unreadable": "1800"},
+        published=recurring_clauses(delivery_deadline_seconds=1200),
+    ) as world:
+        report = await world.publish()
+        validate_cycle_report(report)
+        listings = await _listings(world.app)
+
+    assert len(listings) == 1
+    ((_listing_id, listing),) = listings.items()
+    assert listing["listing_resource"]["pool_id"] == "bounded"
+    assert _payment_deadlines(listing) == {900}
+    held = [item for item in report["actions"] if item.get("pool_id") == "unreadable"]
+    assert held and all("pool_delivery_deadline_unreadable" in json.dumps(item) for item in held)
+
+
 def _short_window(clause: dict) -> dict:
     """``clause`` with a dispute window of 3000 seconds, short of a 3000-second
     deadline plus the authority's 60-second minimum."""

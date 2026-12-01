@@ -26,6 +26,7 @@ from market_capacity_publication import (
     SiteProjectionState,
     freshly_confirmed,
 )
+from market_resource_pools_contracts import UnreadableDeliveryDeadline
 
 _ROWS_KEY = {RESOURCE_POOL: "resource_pools", CAPACITY_BUCKET: "capacity_buckets"}
 
@@ -111,6 +112,34 @@ async def test_both_families_load_for_every_site():
         "west": [{"bucket": "b1"}],
         "east": [{"bucket": "b1"}],
     }
+
+
+async def test_a_pool_s_delivery_deadline_is_read_from_its_site_s_held_generation():
+    """The deadline the site projects for a pool, nothing for a pool its held
+    generation carries none for, and a refusal for a value it cannot read or a
+    site holding no generation."""
+    west = _FakeSite(pools=[
+        {"pool_id": "timed", "pool_metadata": {"delivery_deadline_seconds": 900}},
+        {"pool_id": "open", "pool_metadata": {}},
+        {"pool_id": "held", "pool_metadata": {"delivery_deadline_seconds": "900"}},
+    ])
+    unreachable = _FakeSite()
+    unreachable.failing = {RESOURCE_POOL}
+    state, _ = _state(west=west, unreachable=unreachable)
+
+    await state.poll_once()
+
+    assert state.pool_delivery_deadline("west", "timed") == 900
+    assert state.pool_delivery_deadline("west", "open") is None
+    assert state.pool_delivery_deadline("west", "absent") is None
+    assert state.pool_delivery_deadline("west", None) is None
+    with pytest.raises(UnreadableDeliveryDeadline):
+        state.pool_delivery_deadline("west", "held")
+    # A site holding no generation is unknown, not a site projecting none.
+    with pytest.raises(CapacityBindingError):
+        state.pool_delivery_deadline("unreachable", "p1")
+    with pytest.raises(CapacityBindingError):
+        state.pool_delivery_deadline("unconfigured", "p1")
 
 
 async def test_values_omit_a_site_holding_nothing_and_keep_a_loaded_empty_site():

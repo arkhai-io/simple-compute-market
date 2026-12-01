@@ -283,6 +283,7 @@ def _build_settlement_composition(
     alkahest_clients,
     marketplace_signer,
     chain_probe=None,
+    delivery_deadline_for_pool=None,
 ):
     from market_storefront.domain_runtime import build_settlement_runtime
 
@@ -292,6 +293,7 @@ def _build_settlement_composition(
         alkahest_clients=alkahest_clients,
         marketplace_signer=marketplace_signer,
         chain_probe=chain_probe,
+        delivery_deadline_for_pool=delivery_deadline_for_pool,
     )
 
 
@@ -413,6 +415,11 @@ def _build_vm_services(
         alkahest_clients=alkahest_clients,
         marketplace_signer=marketplace_signer,
         chain_probe=alkahest_chain_probe,
+        # Publication caps each compute option's delivery deadline at the one
+        # its pool's site projects, as the projection state holds it.
+        delivery_deadline_for_pool=lambda site_id, pool_id: site_projections.pool_delivery_deadline(
+            site_id, pool_id,
+        ),
     )
     negotiation_runtime = build_vm_negotiation_runtime(
         domain,
