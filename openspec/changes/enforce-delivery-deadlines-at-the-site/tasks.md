@@ -570,7 +570,7 @@ availability term the clause sets within the site's ceiling" and "Lifecycle term
 of the selected option"). Touches `kit/settlement-runtime`, `kit/arkhai-payments`,
 `kit/deal-lifecycle` and `kit/capacity-publication`.
 
-- [ ] 6.1 Add the shared function that, given the clause's configured deadline and the pool
+- [x] 6.1 Add the shared function that, given the clause's configured deadline and the pool
   port's value, returns the published value — the clause's, capped at the pool's; the
   pool's where the clause states none; none with neither — and, where it lowered a clause's,
   a `diagnose` report with reason `delivery_deadline_capped_by_pool` naming the site, pool,
@@ -582,7 +582,39 @@ of the selected option"). Touches `kit/settlement-runtime`, `kit/arkhai-payments
   the decision table in D7 and the scenarios "A clause states a deadline and the pool port
   gives none", "The pool's value is above the clause's", "The pool port gives a deadline"
   and "The clause states no deadline".
-- [ ] 6.2 The once path refuses an option whose dispute window cannot cover the published
+  Done. `published_delivery_deadline(configured, pool)` in `rate_publication.py` is the
+  rule; `PoolDeliveryDeadline(seconds, capped)` carries a candidate's pool value and applies
+  it through `cap(configured)`, telling `capped` the configured and published values when it
+  lowered a clause's. `ClausePublication.publish` builds one per clause (the pool's value
+  only for a compute composition) whose `capped` reports through `diagnose`, once the
+  clause's option is built, with code `delivery_deadline_capped_by_pool`, the mechanism,
+  `configured_seconds` and `published_seconds`; the storefronts' report recorders add the site and pool, so the
+  entry names neither itself (a `site_id` key would collide with theirs). The recurring
+  path passes it to `derive_rate_preset` as `pool_deadline`, which caps its helper's
+  pricing; the once path hands it to the option builder as the `pool_delivery_deadline`
+  resource, and the payments builder resolves its clause's own deadline through it. The
+  form differs from the plan's "receive the resolved value": only a clause's mechanism
+  reads its clause's input, so the builder is handed the rule to resolve its own value
+  through rather than a value publication could not compute. `derive_rate_preset`'s
+  callers (the payments fixtures and examples, the deal-servicing example, the tests) pass
+  `PoolDeliveryDeadline(n)`. Unit (`kit/settlement-runtime`'s `test_rate_publication.py`):
+  the D7 table through `published_delivery_deadline`, malformed values refused, `cap`
+  reporting only a lowered clause, the recurring path's option and report for each
+  scenario, a stand-in builder resolving through the resource with the report, no report
+  for an option refused after its cap, and a non-compute composition handing the builder
+  no pool value — passed. Unit (`kit/arkhai-payments`'s `test_settlement_config.py`): the
+  real builder's published deadline for each row of the table, its cap told to a
+  test-local callback, and its clause's own with no resource — passed. Storefront
+  integration (the VM storefront's `test_publication_loop.py`, its publication cycle in
+  process with a pool port of 900 seconds and clauses configuring 1200): the once option,
+  through the payments builder, and both recurring ones, through the preset helper,
+  publish 900, and the cycle's report holds three `delivery_deadline_capped_by_pool`
+  entries with the configured and published values under the candidate's site and pool —
+  passed. The VM and bare-metal composition tests now read the resource's `seconds`.
+  Not done, for the round's review: on the paths that only log a diagnostic (the VM
+  stored-listing rebuild, `derive_listing` with no recorder) the cap's detail names
+  neither site nor pool, which `publish` does not know.
+- [x] 6.2 The once path refuses an option whose dispute window cannot cover the published
   deadline plus the authority's minimum as one clause, with
   `dispute_window_before_delivery_deadline` through `diagnose`, instead of raising out of
   `validate_terms` (`kit/deal-lifecycle`'s `terms.py`) into a `payload_unbuildable` refusal
@@ -591,10 +623,52 @@ of the selected option"). Touches `kit/settlement-runtime`, `kit/arkhai-payments
   still publish and the cycle's `PublicationCycleReport` records the refusal ("A once-only
   option's window cannot cover the pool's deadline"; "The dispute window ends before the
   deadline can be filed on" on both paths).
-- [ ] 6.3 Verification point: `make -C kit/settlement-runtime test`, `make -C
+  Done. `validate_terms` raises `DisputeWindowBeforeDeadline`, a `ValueError`, where a
+  compute option's window is short of its deadline plus the authority's minimum, keeping
+  its message, which the VM buyer prints; any other short window raises a plain
+  `ValueError`. `ClausePublication.publish` catches it from the option builder and reports
+  `dispute_window_before_delivery_deadline` with the detail the recurring path gives
+  (`DISPUTE_WINDOW_BEFORE_DELIVERY_DEADLINE`, now shared), returning nothing for that
+  clause. Unit (`kit/deal-lifecycle`'s `test_terms.py`): the typed refusal for a compute
+  deadline the window misses, a plain one without a deadline or for a non-compute option —
+  passed. Unit (`kit/settlement-runtime`): the once path's refusal reported for its clause
+  alone, and the recurring path refusing a 4000-second window under a 7200-second pool
+  deadline it covers under the clause's 1200 — passed. Unit (`kit/arkhai-payments`): a
+  once clause stating none under a 7200-second pool with a 3600-second window raises the
+  typed refusal — passed. Storefront integration (the VM storefront's
+  `test_publication_loop.py`, its publication cycle in process with a pool port of 3000
+  seconds): the once and on-demand clauses with 3000-second windows are each omitted with
+  `dispute_window_before_delivery_deadline` in the cycle's report, while the Alkahest and
+  spot options publish on the same listing and nothing is `payload_unbuildable` — passed.
+- [x] 6.3 Verification point: `make -C kit/settlement-runtime test`, `make -C
   kit/arkhai-payments test`, `make -C kit/deal-lifecycle test` and `make -C
   kit/capacity-publication test` pass (unit, library integration). End-to-end: none
   until section 7 supplies the port; the lanes' publications are its evidence.
+  Done: `make -C kit/settlement-runtime test` (320 passed), `make -C kit/arkhai-payments
+  test` (363 passed), `make -C kit/deal-lifecycle test` (89 passed); `make -C
+  kit/capacity-publication test` and both storefronts' suites ran in `change-workflow run
+  pre-commit`'s `make test`, which rebuilds every wheel and environment first. Its first
+  run failed one VM test unrelated to publication,
+  `test_negotiate_controller.py::test_an_exact_retry_is_answered_from_the_recorded_round`
+  (the client refused its own retry as changed content); it passed three times alone and
+  in the next full run, so it is recorded as an intermittent failure, not investigated
+  further. `kit/capacity-publication`'s `cycle.py` needed no change: the
+  refusal no longer reaches it. End-to-end as planned: none until section 7.
+
+Handoff (section 6):
+- A composition supplies the pool's value through `delivery_deadline_for_pool`, which
+  `ClausePublication.publish` reads once per clause; section 7 only has to make both
+  compositions return the projected value, and to hold a pool whose value is unreadable
+  before publication reaches the port.
+- The cap's report reaches the cycle's report through each storefront's existing
+  `publication_diagnostic`, which adds `site_id`, `pool_id` and `source`; an entry carrying
+  either key itself would raise there.
+- D7 says the payments builder receives the resolved value; it receives the pool's
+  `PoolDeliveryDeadline` and resolves its clause's own through it (6.1's note), which the
+  round's review may judge against D7's wording.
+- A compute once option with no deadline whose window is short of the authority's minimum
+  alone still raises a plain refusal, so its whole candidate is `payload_unbuildable`,
+  while the recurring path refuses that option alone; D7 asks only for the deadline case.
 
 ## 7. Both compute storefronts supply the pool's projected deadline
 

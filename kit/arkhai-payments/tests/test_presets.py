@@ -10,7 +10,7 @@ import pytest
 from market_core.schemas import SettlementOption, derive_settlement_option_id
 from market_deal_lifecycle.configuration import DisputeEntry
 from market_settlement_runtime import SettlementPublicationClause
-from market_settlement_runtime.rate_publication import RatePresetRefusal, derive_rate_preset
+from market_settlement_runtime.rate_publication import PoolDeliveryDeadline, RatePresetRefusal, derive_rate_preset
 from market_settlement_runtime.rate_servicing import RateServicing, RateServicingDeclaration
 
 from market_arkhai_payments.fixtures import dispute_lifecycle, recurring_options
@@ -41,8 +41,8 @@ def _clause(*, rate: str = "60", asset: str = "USD/2", **mechanism_input: Any) -
 
 @pytest.mark.parametrize("deadline", [None, 600])
 def test_pricing_returns_the_clauses_own_delivery_deadline(deadline):
-    # The pool's effective deadline, when the composition has one, wins over this
-    # value; without one, the clause's own is what the published term promises.
+    # The clause's own deadline, which publication caps at the candidate's pool
+    # and fills from it where the clause states none.
     clause = _clause(**({"delivery_deadline_seconds": deadline} if deadline is not None else {}))
     pricing = PaymentsRatePresetHelper().pricing(clause, (_authority(),))
     assert pricing.delivery_deadline_seconds == deadline
@@ -87,7 +87,7 @@ def _encoded(*, setup: str | None, **mechanism_input: Any) -> SettlementOption:
     )})
     option = derive_rate_preset(
         clause, helper=PaymentsRatePresetHelper(), servicing=servicing, authorities=(_authority(),),
-        max_duration_seconds=3600, available_until_utc=None, delivery_deadline_seconds=30,
+        max_duration_seconds=3600, available_until_utc=None, pool_deadline=PoolDeliveryDeadline(30),
         now=datetime(2027, 1, 1, tzinfo=timezone.utc), default_penalty_periods=24,
     )
     assert not isinstance(option, RatePresetRefusal), option
