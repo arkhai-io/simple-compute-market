@@ -6,8 +6,8 @@ DIST_DIR ?= ../../.dist
 
 .PHONY: build init reinit test test-unit typecheck
 
-build: ## Build the double's wheel into dist/; its image is built by tools/Makefile (make build-account-lane-double there)
-	uv build --wheel --out-dir dist
+build: ## Build the double's wheel into the repository wheelhouse; its image is built by tools/Makefile (make build-account-lane-double there)
+	uv build --wheel --out-dir $(DIST_DIR)
 
 init: reinit ## Create or update the environment
 

@@ -6,8 +6,9 @@ contract the identity specification publishes — standard OAuth 2.0 flows, key
 writeback, and account certificates — over fresh in-memory state, and takes which
 account signs in, a device code's approval and the end of a refresh token from
 controls a scenario calls. It is a lane collaborator: its own code imports the
-lane doubles' control contract and the time component and no market package, and
-nothing imports it. The control contract validates the mediation double's rulings
+lane doubles' control contract and the time component and no market package. The
+buyer CLI's login tests (`core/buyer`) run its application in process, from its wheel
+in the repository wheelhouse. The control contract validates the mediation double's rulings
 against the mediation kit, so that kit and the kits it builds on, the identity kit
 among them, are in the double's environment, though nothing of the double's calls
 them.

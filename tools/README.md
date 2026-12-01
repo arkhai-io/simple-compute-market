@@ -318,6 +318,9 @@ published contract.
   application-integration suites.
 - From the repository root, `make test-account-lane-double` runs its
   `make test` and is part of `make test` and the Tests workflow's matrix.
+- From the repository root, `make dist-account-lane-double`, part of `make dist`
+  and `make dist-ci`, builds its wheel into `.dist`, from which the buyer CLI's
+  login tests install it to run its application in process.
 - `make build-account-lane-double` in `tools/`, part of the root's
   `make build-tools`, builds `arkhai:account-lane-double`.
 
