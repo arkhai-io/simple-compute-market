@@ -148,8 +148,8 @@ The bare-metal storefront MUST be buildable as a wheel from the repository `.dis
 - **THEN** the service starts with its own persistence and trusted-site configuration without waiting for or referencing a VM storefront
 
 #### Scenario: Operator enables both compute storefronts
-- **WHEN** VM and bare-metal storefront services use one provisioning service
-- **THEN** they remain separate processes with separate writable storefront databases and explicit public service URLs or gateway paths
+- **WHEN** an operator runs both the VM and the bare-metal storefront services
+- **THEN** they are separate processes with separate writable storefront databases and explicit public service URLs or gateway paths, each beside a provisioning service of its own, and the umbrella chart refuses to render a release that binds the bare-metal storefront to the provisioning service its VM storefront uses
 
 #### Scenario: Site configuration is diagnosed
 - **WHEN** health or operator status reports configured bare-metal site bindings

@@ -220,7 +220,8 @@ def escrow_shape_uses_scalar_amount(proposal: dict[str, Any] | None) -> bool:
     """Whether this escrow shape is negotiated through a scalar ``amount``.
 
     The scalar policies' own compatibility knowledge
-    (ARCHITECTURE.md, "Buyer negotiation policy surface"): payment escrows carry
+    (openspec/specs/buyer-orchestration/architecture.md, "Ownership of buyer inputs"):
+    payment escrows carry
     ``fields.amount`` (or a fungible token without a tokenId, or a rate
     on the ``amount`` field); exact escrows (a specific NFT) do not, and
     a scalar policy leaves their fields untouched — take-it-or-leave.
@@ -373,8 +374,8 @@ def listed_price_middleware(
 ) -> NegotiationStep:
     """Pay the published price: accept within the bound, never haggle.
 
-    The buyer-side default decider (ARCHITECTURE.md, "Buyer negotiation
-    policy surface").
+    The buyer-side default decider (openspec/specs/buyer-orchestration/architecture.md,
+    "Ownership of buyer inputs").
     Haggling rounds carry no information today — neither side exchanges
     *reasons* for a new number, so counter-rounds against a seller whose
     floor is already published are wasted traffic. The buyer opens at

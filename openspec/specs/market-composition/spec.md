@@ -268,8 +268,8 @@ A storefront composition root MUST discover and validate a non-empty configured 
 
 #### Scenario: VM and bare-metal contributions start together
 
-- **WHEN** the common compute-family storefront starts with installed `vms`/`vm`/`compute.v1`/`1.0` and `bare_metal`/`bare_metal`/`bare_metal.v1`/`1.0` contributions
-- **THEN** one frozen registry retains the exact validated objects and the common application, persistence, publication, negotiation, settlement, fulfillment, recovery, and teardown boundaries receive that same registry
+- **WHEN** the VM storefront executable starts with installed `vms`/`vm`/`compute.v1`/`1.0` and `bare_metal`/`bare_metal`/`bare_metal.v1`/`1.0` contributions selected
+- **THEN** one frozen registry retains the exact validated objects, the executable builds its application, persistence, publication, negotiation, settlement, fulfillment, recovery, and teardown boundaries for its own `vm` registration from that registry, and the `bare_metal` registration is reported in system status and serves nothing
 
 #### Scenario: One explicit contribution starts
 

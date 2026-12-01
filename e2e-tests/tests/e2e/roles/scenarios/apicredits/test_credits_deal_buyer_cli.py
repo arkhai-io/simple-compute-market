@@ -1,6 +1,6 @@
 """Full API-credits deal, driven by `market credits buy`.
 
-The domain's end-to-end (ARCHITECTURE.md, "API-credits market domain"):
+The domain's end-to-end (openspec/specs/api-credits/architecture.md, "Market shape"):
 
     discover → negotiate (new key) → settle → consume to 402
              → buy again into the existing key → consume succeeds

@@ -8,11 +8,11 @@ supplies settings resolution, aggregation, and the listing-reconcile
 reaction (``full_reconcile``) -- see the VM storefront's
 ``services/capacity_client.py`` for the composed shape.
 
-Lives beside its only caller. ARCHITECTURE.md gives this kit "the
-storefront-side multi-site capacity source, exact site projections,
-capacity-event reconciliation loop, registry fan-out, durable publication
-result recording, and close-before-reopen lifecycle" -- this module is that
-reconciliation loop, and it sat in ``core_storefront`` instead, where a
+Lives beside its only caller. The capacity kit owns "exact site projection,
+event reconciliation, registry fan-out, durable publication results, and
+close-before-reopen ordering"
+(openspec/specs/market-composition/architecture.md, "Storefront composition
+kit") -- this module is that reconciliation loop, and it sat in ``core_storefront`` instead, where a
 market with no capacity authority still carried it. The site *coordinate*
 stays in core deliberately: core persists and compares ``site_id`` on a
 listing's durable binding without interpreting it, and ``CapacityDelta`` is

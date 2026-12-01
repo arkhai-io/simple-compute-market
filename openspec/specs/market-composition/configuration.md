@@ -17,8 +17,10 @@ each enabled domain contribution from staged `.dist` wheels. Public
 configuration contains a non-empty `storefront_domains` list; every row names
 one contribution, exact offering mode, domain identity, and contract version.
 Trusted provisioning authorities remain separately configured site bindings.
-The Helm chart and Compose profile run one storefront process against one
-single-writer SQLite volume; they do not start one container per domain. Under
+The umbrella chart's storefront agent and the VM Compose stack run that image
+as one storefront process against one single-writer SQLite volume, however many
+rows the list holds; the bare-metal and API-credit storefronts are images,
+charts, and stacks of their own. Under
 Helm the list is each agent's `config.storefront_domains`, passed through as
 written (see
 [`DEPLOYMENT_AND_CONFIG.md`, "Storefront agents: pass-through configuration"](../../../docs/development/DEPLOYMENT_AND_CONFIG.md#storefront-agents-pass-through-configuration)).

@@ -97,7 +97,8 @@ class BuyConstraints:
     initial_price: Optional[float] = None
     # Opaque --policy-param key=value pairs for the configured
     # negotiation policy; delivered verbatim to the policy chain's
-    # context (ARCHITECTURE.md, "Buyer negotiation policy surface").
+    # context
+    # (openspec/specs/buyer-orchestration/architecture.md, "Ownership of buyer inputs").
     policy_params: dict[str, Any] = field(default_factory=dict)
 
 
