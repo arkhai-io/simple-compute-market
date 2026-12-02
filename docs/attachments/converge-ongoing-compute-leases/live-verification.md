@@ -46,9 +46,10 @@ up for the whole run.
   mechanically, basis `payee_filed`, with `end_delivery` and a `returned` stop at that end.
   It reversed nothing, since no period was earned after that end. It took no penalty, since
   the spot option states none, and closed the case.
-- **The revision.** One event-delivery step and one servicing step delivered the site's
-  report. The storefront recorded the site's earlier end, 67 s before the seller's, and
-  filed the payee's `delivery_end` for it at once, as a case of its own. The authority
+- **The revision.** After one event-delivery step and one servicing step, the storefront
+  had recorded the site's earlier end, 67 s before the seller's, and filed the payee's
+  `delivery_end` for it at once, as a case of its own. The run asserts that the end was
+  recorded once both steps had run, not which of them brought it. The authority
   ruled it mechanically: basis `payee_filed`, `end_delivery` at the site's end, and a
   `returned` stop there. The stop's reversal returned the second period's earnings, the
   earnings between the two ends, and left the first period's held. The authority took no
@@ -59,8 +60,10 @@ up for the whole run.
 
 - **The penalty half was not exercised live.** The spot option states no premature-stop
   penalty, so "no second penalty" held only because no penalty was owed. That the
-  authority takes the penalty at most once per Agreement is shown by the producer's
-  `payee-revision-after-payee-ruling` trace and by the lane twin, not by this run.
+  authority takes the penalty at most once per Agreement is not observed live. It rests
+  on the producer's `payee-revision-after-payee-ruling` trace, which the shared
+  assertion's unit cases replay with a penalty. The lane twin also runs on a spot option,
+  so it shows this no more than this run does.
 - **Row two's form was not run live.** In that form the buyer's case comes first and the
   revision follows a payee-signed ruling. Only the earlier-evidence form was run, as D14
   scopes the scenario.
