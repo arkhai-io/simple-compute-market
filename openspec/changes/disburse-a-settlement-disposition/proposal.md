@@ -1,6 +1,6 @@
 ## Re-scope (2026-10-08)
 
-Hosted Stripe settlement was removed (`fiat.stripe.v1`, `kit/hosted-settlement`, the hosted client, and the real-Stripe lanes), so this change covers Alkahest and `contact-exchange.v1`; Arkhai payments does not use the settlement runtime. The hosted adapter conversion, hosted capability gating, the hosted release-pin delta, and the real-Stripe lanes were removed with it.
+Hosted Stripe settlement was removed (`fiat.stripe.v1`, `c22086fa3^:kit/hosted-settlement`, the hosted client, and the real-Stripe lanes), so this change covers Alkahest and `contact-exchange.v1`; Arkhai payments does not use the settlement runtime. The hosted adapter conversion, hosted capability gating, the hosted release-pin delta, and the real-Stripe lanes were removed with it.
 
 Open for the owners: the early-reclaim relaxation was motivated by fiat obligations whose funds are held. Decide whether it still has a user; if it stays, its requirement needs a home in the `settlement-servicing` delta.
 

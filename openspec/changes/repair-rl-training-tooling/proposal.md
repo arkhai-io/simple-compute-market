@@ -13,8 +13,8 @@ What that change found:
   `domains/vms/training/train_arkhai.py` and `eval_arkhai.py` as subprocesses, and
   `export` copies a checkpoint into a models directory. It could not run.
   `REPO_ROOT = Path(__file__).resolve().parents[3]` resolved to `kit/`, so every script
-  path pointed under `kit/domains/…`; its default models directory,
-  `domains/vms/agent/app/policy/models`, does not exist (the models live under
+  path resolved under `kit/` instead of the root; its default models directory does
+  not exist, being the one the models left, `81bba52a2^:domains/vms/agent/app/policy/models` (they live under
   `domains/vms/negotiation/src/arkhai_vms_negotiation/rl/models/`); and installed from a
   wheel, no repository path resolves. Nothing in a Makefile, CI, or image called it.
 - `kit/policy`'s `pyproject.toml` carried the training environment: a `training`

@@ -872,7 +872,7 @@ include $(CHANGE_WORKFLOW_FRAGMENT)
 
 # Declared phony here only: a phony target with no rule is one make has, so declared
 # outside the conditional it would do nothing and succeed where the workflow is absent.
-.PHONY: check-change check-spec-index check-decision-destinations design-review
+.PHONY: check-change check-spec-index check-decision-destinations check-citations design-review
 
 # The owner's complete closing check is the workflow's whole `pre-commit`: its
 # default checks, then this repository's `check-repository`, each once. Run as the
@@ -890,6 +890,16 @@ check-spec-index: ## Fail if an indexed capability's spec.md and index.md disagr
 
 check-decision-destinations: ## Fail if a `### D<n>` decision of a change's design has no bullet starting `D<n>` in its proposal's "Knowledge to promote", the change workflow's default check (CHANGE=<change>)
 	@$(CHANGE_WORKFLOW) check decisions "$(CHANGE)"
+
+# The workflow's default citation check, turned off in .agents/workflow.toml, as
+# scripts/check_citations.py keeps it: every document but the attachments, run
+# under the engine's interpreter, which the command's own first line names, since
+# it imports the engine's modules. Named with a change, it reports what the change
+# wrote or broke since the merge-base with the branch it lands on.
+CHANGE_WORKFLOW_PYTHON = $(shell sed -n '1s/^#!//p' "$$(command -v change-workflow)")
+
+check-citations: ## Fail if a citation does not resolve — a path, a link and its anchor, a test's node id, a requirement id, or a workflow guidance section — the workflow's default citation check, reading every document but the attachments (CHANGE=<change> [CHANGE_BASE=<branch>] to scope)
+	@$(CHANGE_WORKFLOW_PYTHON) scripts/check_citations.py$(if $(strip $(CHANGE)), "$(CHANGE)")$(if $(strip $(CHANGE_BASE)), --base "$(CHANGE_BASE)")
 
 design-review: ## Design review of an OpenSpec change in Codex, continuing the last design reviewer (CHANGE=<change> [FRESH=1])
 	@$(MAKE) --no-print-directory review CHANGE="$(CHANGE)" KIND=design

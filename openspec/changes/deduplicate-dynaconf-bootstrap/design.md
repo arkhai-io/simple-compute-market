@@ -105,7 +105,7 @@ The accepted disposition is behavior preservation rather than feature expansion:
 
 - **[Abstraction erases meaningful differences]** → Parameterize only shared mechanics and reject options that cannot express current behavior.
 - **[Merge precedence changes subtly]** → Compare nested values and source order across profile/env/secrets/include fixtures.
-- **[Dependency inversion]** → Kit remains lower-level and imports no provisioning/e2e modules.
+- **[Dependency inversion]** → Kit remains lower-level and imports no provisioning or e2e modules.
 
 ## Open question: `kit/config`'s upward edge
 

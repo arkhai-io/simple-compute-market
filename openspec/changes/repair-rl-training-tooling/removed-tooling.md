@@ -4,7 +4,7 @@ What `resolve-compute-family-findings` removes, copied verbatim from `dev` at `4
 so this change's design starts from the code. Kept as Markdown so no tool that walks the
 tree for projects or tests picks it up.
 
-## `kit/policy/src/market_policy/cli.py` (deleted)
+## `3c0edcc40^:kit/policy/src/market_policy/cli.py` (deleted)
 
 ````python
 """`market-policy` — RL negotiation policy lifecycle: train, eval, export.

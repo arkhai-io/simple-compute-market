@@ -55,6 +55,12 @@ None.
 - Do not change any wire contract; the shared routes serve the same paths, models,
   and authentication as the copies they replace.
 
+## New paths
+
+The paths this change creates, each marked possible where its design decides whether it does:
+
+- `domains/compute/storefront` (possible)
+
 ## Impact
 
 - Code: every domain storefront's `controllers/`, `server.py`, `startup.py`,

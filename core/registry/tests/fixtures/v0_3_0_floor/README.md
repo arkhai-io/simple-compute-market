@@ -12,7 +12,7 @@ baseline revision reproduces.
   build a v0.3.0 database from it to prove adoption; the baseline is written from it.
 
 The release's service code is dev `9fffe41e9`; its `core/registry/src/core_registry/db/`,
-`core/registry/alembic/` and `core/registry/pyproject.toml` are unchanged since. The
+`9fffe41e9:core/registry/alembic/` and `core/registry/pyproject.toml` are unchanged since. The
 database was built from the release's published wheel rather than from a build of that
 commit, since a rebuild may resolve different dependencies than the release shipped. In
 an isolated environment on Python 3.13:
@@ -24,9 +24,9 @@ an isolated environment on Python 3.13:
    installed package's `db/database.py`, `db/models.py`, and `config.py` are the
    commit's.
 2. The published wheel carries no Alembic scripts: the release image copied
-   `core/registry/alembic` beside the package's source, where `db/database.py` looks
-   for it, three directories above the package. Place `9fffe41e9`'s
-   `core/registry/alembic` there, at the environment's `lib/python3.13/alembic`.
+   `9fffe41e9:core/registry/alembic` beside the package's source, where `db/database.py` looks
+   for it, three directories above the package. Place
+   `9fffe41e9:core/registry/alembic` there, at the environment's `lib/python3.13/alembic`.
 3. In an empty working directory, with only `DATABASE_URL=sqlite:///<a fresh file>`
    set, run the release's `core_registry.db.database.init_db()`. On a database with
    no tables it runs `Base.metadata.create_all` and then stamps the script head.

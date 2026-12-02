@@ -1,8 +1,5 @@
 # Compute Domain Policy Notes
 
-Core-generic policy authoring and evaluation guidance:
-- `domains/vms/negotiation/src/arkhai_vms_negotiation/rl/policy-making.md`
-
 ## Compute-specific modules
 
 | File | Role |
@@ -12,7 +9,6 @@ Core-generic policy authoring and evaluation guidance:
 | `domains/vms/negotiation/src/arkhai_vms_negotiation/rl/torch_arkhai_strategy.py` | Active negotiation callable — puffer bilateral model inference |
 | `domains/vms/negotiation/src/arkhai_vms_negotiation/storefront_round.py` | Compute default policy seeding by trigger type |
 | `domains/vms/listings/src/arkhai_vms_listings/models.py` | Compute event/resource enums and models |
-| `domains/vms/storefront/src/market_storefront/utils/action_executor.py` | Compute-domain action execution |
 
 ## Active policy chains
 
@@ -50,11 +46,3 @@ Eval models: `market policy eval --episodes 20`
 - `ao.action.fulfill_after_accept` (accept offer)
 - `rcf.action.trust_fulfillment` (receive fulfillment)
 - `arb.action.collect_escrow_after_arbitration` (arbitration)
-
-## Compute policy checklist
-1. Register callable with `@policy_callable("<name>")` in `store.py` or a dedicated module.
-2. Guard by trigger/event type early — return `None` when not applicable.
-3. Return `None` to pass through to the next callable in the chain.
-4. Keep action payloads serializable (`model_dump(mode="json")`).
-5. Seed in `seeding.py` via `save_policy_composite(components=[...])`.
-6. Add/update tests in `domains/vms/tests/`.

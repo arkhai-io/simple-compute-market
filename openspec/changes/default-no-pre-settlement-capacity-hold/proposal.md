@@ -65,9 +65,10 @@ None.
   need a refund. This is the accepted cost — it affects one deal at a time and has a
   recovery path, against a vector that denies every buyer at once.
 - Affected tests: any suite asserting a hold exists after acceptance under default
-  configuration. `domains/vms/storefront/tests/unit/test_two_phase_reserve.py`
-  parameterizes the TTL and should be unaffected, but this needs checking rather than
-  assuming.
+  configuration. `7091c186c^:domains/vms/storefront/tests/unit/test_two_phase_reserve.py`
+  parameterized the TTL and is removed since; what covers the hold path now, the
+  likeliest being `domains/vms/storefront/tests/unit/test_capacity_holds.py`, needs
+  finding and checking rather than assuming.
 - Not affected: the two-phase reserve code, settlement's commit-or-reserve-fresh
   fallback, admission semantics.
 
