@@ -61,9 +61,12 @@ TEST transaction is started during design.
 ### D3 — Stage supply under a process-local publication pause
 
 Both storefronts automatically publish eligible capacity. A dry run previews
-one cycle; it neither pauses the periodic loop nor prevents publication caused
-by its timer or a site-projection change. Use the existing lifecycle pause to
-hold loops, then confirm lifecycle status before making supply eligible.
+one cycle over the storefront's held projections; it neither pauses the periodic
+loop nor ingests a changed site projection. The lifecycle pause holds both the
+publication and site-projection loops. Therefore the sequence must explicitly
+step projection ingestion while held before previewing; otherwise the preview
+can report an earlier empty or stale generation and resuming can publish supply
+that the preview did not contain.
 
 The lifecycle pause is process-local. The publication capability specifies
 that a restarted storefront resumes its loops (`openspec/specs/market-composition/spec.md`,
@@ -75,24 +78,59 @@ sequence is:
 2. Pause lifecycle loops through the authenticated
    `POST /api/v1/admin/lifecycle/pause` route and verify the paused loop state
    in `GET /api/v1/system/status`.
-3. Stage the intended capacity/offer, run the documented `publish --dry-run`,
-   and inspect its report while the loop is held.
-4. Resume lifecycle loops deliberately to expose the offer, then use the
+3. Stage the intended capacity/offer at the selected site. Read its current
+   source identity from the configured site authority after the change:
+   `GET /api/v1/capacity/site-resource-pools/version`, and for a VM source that
+   uses capacity buckets also `GET /api/v1/capacity/site-capacity-buckets/version`.
+   The configured site ID and trusted service peer identify which authority to
+   read; do not substitute another site or a similarly named host.
+4. While still paused, ingest the changed projection through the storefront
+   administrator: VM's
+   convenience route is `POST /api/v1/admin/capacity/projections/refresh`; bare
+   metal uses the existing `POST /api/v1/admin/lifecycle/site-projections/run-cycle`
+   step. Both operations report per-site projection status. Confirm the response
+   names the site's configured ID and the relevant family (`resource_pool`, and
+   `capacity_bucket` where the VM path uses it), with `state: loaded`, a present
+   `revision` and `digest` matching the post-change source version, and
+   `fetched_at` after the site change. A missing site/family, mismatched
+   generation, failed route, `not_loaded`, `stale`, `invalid`, or `unavailable`
+   is not an empty inventory result: keep the storefront paused and do not treat
+   it as a successful read.
+5. Before preview, check the intended effective resource and commercial terms
+   against the selected site's pool declaration, storefront pricing settings,
+   and any per-pool override. Existing commands include
+   `market-storefront pool-override get` and
+   `bare-metal-storefront pool-override get`. The publication preview's `publish`
+   action identifies its source but does not serialize the complete settlement
+   options; do not claim it does.
+6. Run `market-storefront publish --dry-run` or
+   `bare-metal-storefront publish --dry-run` while paused. Its report must include
+   the intended candidate/source. Read the configured registry before resuming:
+   the new candidate must still be absent, and existing records must be
+   unchanged. This confirms a projection change's pending wake did not publish
+   while loops were held. If preview omits the candidate or source, remain
+   paused.
+7. Resume lifecycle loops deliberately to expose the offer, then use the
    intended registry's signed, authenticated listing read to verify publisher,
    listing identity, resource, and settlement options.
 
 The matching resume route is `POST /api/v1/admin/lifecycle/resume`. After every
-restart, repeat steps 1–3 before staging new eligible supply. A previous pause
+restart, repeat these steps in order before resuming. A previous pause
 does not survive the restart; the guides must not promise that it does. The VM
 guide already distinguishes lifecycle pause from trading pause:
 holding publication does not stop buyer negotiations. Bare-metal lifecycle
 pause has the same separation.
 
-The alternatives of relying on `--dry-run` to stop automatic publication or
-assuming the pause survives a restart are rejected by current behavior and the
-`market-composition` lifecycle requirement. Start/restart without eligible
-supply, then pause and verify before staging. Do not advertise the pause as a
-trading stop.
+The alternatives of relying on `--dry-run` to stop automatic publication,
+previewing an unrefreshed projection, or assuming the pause survives a restart
+are rejected by current behavior and the `market-composition` lifecycle
+requirement. The existing preview report does not include complete settlement
+options, so the seller verifies intended terms from the effective configuration
+and pool override before preview, then verifies the signed published listing's
+options from the registry after resuming. Start/restart without eligible supply,
+pause, stage, read the intended source generation, explicitly refresh while
+held, validate terms, and confirm candidate presence and no publication before
+resuming. Do not advertise the pause as a trading stop.
 
 ### D4 — Retire one captured listing through the seller API
 
