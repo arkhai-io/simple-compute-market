@@ -124,11 +124,14 @@ payments in test mode and, where they file, a hosted mediation authority:
 - a revision: after the seller's filing is ruled and closed, the storefront records an
   earlier seller failure and files the payee's revision, and the authority's ruling is
   read — basis `payee_filed`, a delivery end at the earlier instant, a stop whose
-  reversal covers only the earnings between the two ends, no second penalty, its
-  extensions lifted and the case closed — compared with row 3's lane twin through one
-  shared assertion. Its topology MUST provide a dispute authority whose advertisement,
-  read through the mediation client, rules a payee's revision mechanically; without it
-  the observation is unproven, naming that requirement.
+  reversal covers only the earnings between the two ends, no penalty under an option
+  stating none, its extensions lifted and the case closed — compared with row 3's lane
+  twin through one shared assertion. That a premature-stop penalty is taken at most
+  once across two payee rulings is not observed live: it rests on the dispute
+  authority's `payee-revision-after-payee-ruling` trace and on the shared assertion's
+  unit cases with a penalty. Its topology MUST provide a dispute authority whose
+  advertisement, read through the mediation client, rules a payee's revision
+  mechanically; without it the observation is unproven, naming that requirement.
 
 Each MUST be labelled live evidence with public-safe provenance. The revision's evidence
 MUST be supplied by the coordinator that deploys the change and the dispute authority
@@ -156,7 +159,8 @@ observation made, failed or unproven.
   authority advertising mechanical revisions
 - **THEN** it reads the authority's ruled entry and the payment snapshot through the
   public clients and compares the basis, the delivery end, the stop's reversal, the
-  absence of a second penalty and the closed case with row 3's lane twin's assertion
+  absence of a penalty under an option stating none and the closed case with row 3's
+  lane twin's assertion
 
 #### Scenario: The authority does not rule revisions
 

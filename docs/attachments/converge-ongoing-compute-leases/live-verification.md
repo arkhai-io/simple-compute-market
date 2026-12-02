@@ -14,7 +14,7 @@ form section 7.1 states. Raw logs and records stay in the deployment's own stora
 | Mediation authority revision | `authority-build-2026-12-01a` |
 | Provisioning mode | `mock` |
 | Run settings | period 72 s, payee notice 120 s, maximum term 720 s, poll bound 120 s |
-| Module | `e2e_vm_live_dispute`, `tests/e2e/roles/scenarios/vms/live/test_earlier_evidence.py` |
+| Module | `e2e_vm_live_dispute`, `e2e-tests/tests/e2e/roles/scenarios/vms/live/test_earlier_evidence.py` |
 
 Both authorities ran from one build of the hosted services, a different build from the
 one `switch-on-hosted-per-period-vm`'s run used. Its label is opaque; the deployment holds

@@ -623,7 +623,7 @@ deals and dispute filings are verified live against a prepared topology". Touche
     `delivered: false`), and both orders of an activated deal never available (the setup
     variant among them). Each needs a ruling programmed from the producer's traces
     (`payee-filed-undelivered-capped-penalty`, `payee-filed-delivered-keeps-setup` in
-    `kit/arkhai-mediation/.../mediation.vectors.json`), and the never-available orders a
+    `kit/arkhai-mediation/src/market_arkhai_mediation/contract_data/mediation.vectors.json`), and the never-available orders a
     lane mechanism holding `available` back after activation, which no stage has yet:
     the create gate (`Stage07a`) held past the deadline gives the undelivered row, not an
     activated one.
@@ -2116,7 +2116,8 @@ stages it shares.
     `test_buyer_end_unreachable.py`), their README rows and the two markers'
     descriptions now do, and the delta names those three places.
   - 44 F2: library integration,
-    `kit/deal-lifecycle-buyer/tests/integration/test_end_recovery.py::test_rate_surrender_resends_its_one_journaled_stop_until_payments_answers`:
+    `kit/deal-lifecycle-buyer/tests/integration/test_end_recovery.py`,
+    `test_rate_surrender_resends_its_one_journaled_stop_until_payments_answers`:
     the immediate surrender with the payment authority unreachable, then its answer
     lost, then accepted, submits one identical journaled stop each run, keeps the
     receipt and the case from the first run, and sends nothing more once accepted.
@@ -2128,7 +2129,8 @@ stages it shares.
     repair required. The delta's "Filing identities and revised requests are safe
     across callers" now states it, with the scenario "A changed claim follows an
     original the authority refused", proven by library integration
-    `kit/arkhai-mediation/tests/integration/test_semantic_filing.py::test_a_changed_claim_behind_an_original_the_authority_refused_stays_pending`
+    `kit/arkhai-mediation/tests/integration/test_semantic_filing.py`,
+    `test_a_changed_claim_behind_an_original_the_authority_refused_stays_pending`
     (passing on `32a12b725` too). The `OperationStore` read that would release the slot
     is an unowned-work row in `openspec/changes/README.md`.
   - Sections 5a and 6's open item (5a-note), the owner choosing to reword the claim and
@@ -2136,7 +2138,8 @@ stages it shares.
     the typed client `deals preempt` calls, since the harness holds no storefront
     signer. The delta, D9 and the scenario table now say the storefront refuses the
     notice `deals preempt` sends; application integration
-    `domains/vms/storefront/tests/integration/test_spot_notice.py::test_preempt_cli_on_demand_refusal_exits_naming_delivery_end`,
+    `domains/vms/storefront/tests/integration/test_spot_notice.py`,
+    `test_preempt_cli_on_demand_refusal_exits_naming_delivery_end`,
     for both domains' CLIs, shows the command exiting 1 with the rejection naming
     `delivery_end` and nothing sent to payments (passing on `32a12b725` too).
   - Section 5d's open item (5d-note): the delta's scenario "The seller never files" now says neither double
@@ -2341,6 +2344,35 @@ coordinator writes.
     evidence.
   - The coordinator reports that the dev stack is torn down.
 
+  Round 4's triage (review 70, validations 67 and 72, owner's notes 73):
+  - 70 F1, on the owner's word, narrows the live claim: the live requirement's
+    revision bullet and its scenario "A revision is ruled live" in
+    `specs/test-compatibility/spec.md`, and D14, now say the run observes no penalty
+    under an option stating none, and that the penalty taken at most once across two
+    payee rulings rests on the producer's `payee-revision-after-payee-ruling` trace and
+    on the shared assertion's unit cases with a penalty; 8.8 records that
+    scope. The two overstatements recorded above for the triage were corrected by the
+    coordinator in its own summary at the owner's direction (`eec339ff7`), so this
+    triage edits neither.
+  - 70 F2: the summary's provenance cell names the module from the repository root,
+    `e2e-tests/tests/e2e/roles/scenarios/vms/live/test_earlier_evidence.py`; it named
+    it from inside `e2e-tests`, which `make check-doc-citations` does not read in an
+    attachment's table cell.
+  - Outside the plan: the change workflow 0.2's citations check, which `pre-commit`
+    runs since `.agents/workflow.toml` accepted 0.2, reads neither a pytest node id
+    (`path::test`) nor an elided path (`.../`) as a citation that resolves. Four earlier
+    notes (task 5.2 and section 6a's round-2 triage note) are rewritten to name the file in full and the test
+    beside it; every target exists, and no claim changes.
+  - Checks: no code changed, so no suite ran. `change-workflow run pre-commit`, with
+    the fixes all under inert paths, ran `pre-commit` alone: its first run failed only
+    on the four citations above; after their rewrite it closed "pre-commit at
+    9393608492ac: passed, exit 0", and again after the fresh-context check's
+    corrections. The fresh-context check of the diff against `939360849` found the
+    spec's sentence crediting the replay to the assertion rather than its unit cases,
+    D14's lane-double reason attached to the live run, and this note's section range
+    loose; all three are corrected. It found every rewritten citation's target, the
+    attachment's path, and no remaining live "no second penalty" claim.
+
 ## 8. Closeout
 
 - [ ] 8.1 Comment hygiene: run `make check-comment-hygiene`; any finding, or a comment
@@ -2373,7 +2405,11 @@ coordinator writes.
 - [ ] 8.8 End-to-end pipeline: record the pipeline run the latest passing validation
   gathered, its result, and the scenarios that exercise this change — the markers named
   in sections 1 to 6b — from that validation's record, and the coordinator's live evidence
-  (section 7); a run that could not be made is recorded as unrun with its cause.
+  (section 7) with its scope: the revision observed live on a spot option owing no
+  penalty, and the penalty taken at most once across two payee rulings resting on the
+  producer's `payee-revision-after-payee-ruling` trace and the shared assertion's unit
+  cases, not on a system-level run (70 F1); a run that could not be made is recorded as
+  unrun with its cause.
 - [ ] 8.9 Promotion: write the permanent documents and complete the design promotion
   record:
   - `openspec/specs/deal-lifecycle/architecture.md`, "External authorities": what SCM

@@ -442,7 +442,11 @@ This change writes the revision's live verification scenario in the VM live
 verification, extending the live seller-filing scenario on a deal of its own and
 sharing one assertion with row 3's lane twin: basis `payee_filed`, `end_delivery` at the
 earlier instant, a stop whose reversal covers only the earnings between the two ends,
-no second penalty, the case closed. Its topology requirement is a dispute authority
+no penalty under an option stating none, the case closed. The run cannot show that a
+premature-stop penalty is taken at most once across two payee rulings, since its option
+owes none, and no lane can, since the lane double computes no ruling; that rests on the
+producer's `payee-revision-after-payee-ruling` trace and on the shared assertion's unit
+cases with a penalty (70 F1). Its topology requirement is a dispute authority
 advertising R4's `automatic_rulings` value; it reads the advertisement through a new
 `describe` method on the mediation client, over the authority's public description
 route, and leaves the observation unproven without it.
