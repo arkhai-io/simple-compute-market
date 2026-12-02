@@ -1,0 +1,170 @@
+# Design
+
+## Decisions
+
+### D1 — Keep this as a procedural documentation change
+
+Keep the seller setup and lifecycle instructions in the existing public guides:
+`docs/seller-quickstart.md` and `docs/bare-metal-seller-quickstart.md`. The
+proposal changes no runtime interface and adds no runner. Arkhai-specific
+deployment configuration, credentials, and sample inventory remain outside this
+public repository.
+
+This is a procedural documentation change. Per `openspec/config.yaml`, durable
+runtime behavior and normative requirements belong in OpenSpec; this change
+documents existing behavior only. It adds no capability requirement and needs
+no delta-spec files. Its two target documents are the permanent procedures named
+in the proposal; the design rationale and historical evidence remain here until
+the change closes.
+
+The alternative, adding or changing an OpenSpec requirement, is rejected because
+the proposed work changes no runtime behavior, ownership boundary, or supported
+interface. The selected destination is the seller procedures themselves.
+
+### D2 — Separate VM real KVM and mock evidence from bare-metal real-host acceptance
+
+The public VM quickstart's `compose/seller.yml` is a real provisioning stack:
+it uses the real SSH/Ansible runner against a KVM host. Its documented host
+smoke check is an Ansible ping through `seller-provisioning`; it is not a
+simulated-delivery command. Full quickstart acceptance therefore follows this
+flow on a clean KVM-capable Linux VM with TEST settlement.
+
+The separate, supported VM mock environment is the development topology:
+
+```bash
+PROVISIONING_MODE=mock docker compose -p simple-market-service \
+  -f compose.vms.yml -f compose.vms-local.yml up -d
+```
+
+It uses committed dev-only identities that must never be used on a
+public network. Its mock-delivery evidence is useful and should be retained,
+but it is a separate scoped check; it does not prove the quickstart's real
+KVM/Ansible path or an actual VM rental. Reuse an already qualified or scheduled
+venue where its commands and criteria match; this design starts no host or
+TEST transaction.
+
+The bare-metal guide cannot use simulated provisioning. It requires a real
+whole-host SSH target, dedicated provisioning key, pinned host key, and a pool
+that explicitly delivers `bare_metal`. Its end-to-end acceptance therefore
+uses a clean setup on an operator-owned disposable physical host, the real
+SSH-based provisioning path, and TEST settlement. Clean preparation and
+documentation checks can happen without the host; live publication, buyer
+access, teardown, and access revocation remain unaccepted until the host is
+available. No mock or direct executor substitutes for this evidence.
+
+The alternative of treating mock evidence as full acceptance for either public
+quickstart is rejected: `compose/seller.yml` uses real SSH/Ansible, and the
+bare-metal guide's public flow requires actual host access and revocation. The
+isolated mock path remains useful evidence at its narrower scope. No new host or
+TEST transaction is started during design.
+
+### D3 — Stage supply under a process-local publication pause
+
+Both storefronts automatically publish eligible capacity. A dry run previews
+one cycle; it neither pauses the periodic loop nor prevents publication caused
+by its timer or a site-projection change. Use the existing lifecycle pause to
+hold loops, then confirm lifecycle status before making supply eligible.
+
+The lifecycle pause is process-local. The publication capability specifies
+that a restarted storefront resumes its loops (`openspec/specs/market-composition/spec.md`,
+"The loop pause MUST be process-local"). Therefore the documented safe
+sequence is:
+
+1. Start or restart with no eligible inventory: no VM capacity declared for
+   publication; for bare metal, no enabled `bare_metal_publication` declaration.
+2. Pause lifecycle loops through the authenticated
+   `POST /api/v1/admin/lifecycle/pause` route and verify the paused loop state
+   in `GET /api/v1/system/status`.
+3. Stage the intended capacity/offer, run the documented `publish --dry-run`,
+   and inspect its report while the loop is held.
+4. Resume lifecycle loops deliberately to expose the offer, then use the
+   intended registry's signed, authenticated listing read to verify publisher,
+   listing identity, resource, and settlement options.
+
+The matching resume route is `POST /api/v1/admin/lifecycle/resume`. After every
+restart, repeat steps 1–3 before staging new eligible supply. A previous pause
+does not survive the restart; the guides must not promise that it does. The VM
+guide already distinguishes lifecycle pause from trading pause:
+holding publication does not stop buyer negotiations. Bare-metal lifecycle
+pause has the same separation.
+
+The alternatives of relying on `--dry-run` to stop automatic publication or
+assuming the pause survives a restart are rejected by current behavior and the
+`market-composition` lifecycle requirement. Start/restart without eligible
+supply, then pause and verify before staging. Do not advertise the pause as a
+trading stop.
+
+### D4 — Retire one captured listing through the seller API
+
+For VM, use `market-storefront publish --dry-run` / `market-storefront publish`;
+for bare metal, use `bare-metal-storefront publish --dry-run` /
+`bare-metal-storefront publish`. Both commands call the running storefront's
+admin API and use its held projections; neither opens the storefront database.
+Use `market listing show <listing-id>` for VM and
+`market bare-metal show <listing-id>` for bare metal to read the listing from
+the configured registry with the buyer's authenticated registry client.
+
+Retire exactly one captured ID through the seller-authenticated
+`POST /api/v1/listings/{listing_id}/close` route, then verify the same ID's
+closed state in the authoritative configured registry. The VM route is declared
+in `domains/vms/storefront/src/market_storefront/controllers/listings_controller.py`;
+the bare-metal route is declared in
+`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/api.py`. The
+`publish --abort-all` option is explicitly unsuitable because it closes every
+open seller listing. Re-read remaining listings and existing deal records to
+confirm they did not change. After a timeout, perform the authoritative read
+before deciding whether to retry the same close request.
+
+The alternative of `publish --abort-all` is rejected because its scope is every
+open listing. Removing capacity and relying on reconciliation is also unsuitable
+for this walkthrough: it tests a different closure reason and does not identify
+the seller's targeted close operation.
+
+### D5 — Implement both guides in one round and one session
+
+1. Update the VM quickstart's clean real-KVM path, safely staged introduction
+   and reserved TEST example, signed registry read-back, restart, and targeted
+   retirement. Keep the separate local mock-mode evidence labelled with its
+   scope.
+2. Update the bare-metal quickstart's clean real-host preparation, publication
+   staging, introduction and reserved TEST example, buyer access, teardown,
+   revocation, restart, and targeted retirement. Preserve a clear external-host
+   prerequisite for live acceptance.
+3. Reconcile shared terms, troubleshooting, credential ownership, rerun IDs,
+   and links across both guides. Run the repository's documentation citation
+   and change-index checks; complete only those guided rehearsals supported by
+   the already qualified or scheduled venues and exact acceptance criteria.
+
+This is one documentation-only round: one implementation session updates both
+guides, followed by one independent review before closeout work. The two guide
+edits are related and must agree on the shared pause, publication, read-back,
+and close procedures; splitting them across rounds would add review overhead
+without creating an independently useful release. Planning may order its
+sections by the three listed slices while preserving their acceptance boundary.
+
+## Verification evidence
+
+The VM and bare-metal guide checks are separate. VM acceptance covers the
+quickstart's real KVM/Ansible clean setup, staged preview, signed
+publication/read-back, introduction and reserved TEST paths, buyer discovery,
+restart, and targeted close. Existing VM mock-mode evidence is retained
+separately with its mock-delivery scope. Bare-metal acceptance covers the same
+publication and buyer steps plus actual SSH access, teardown, and access
+revocation on the disposable physical host. If no such host is available, record
+that live acceptance as open rather than treating the VM simulation, host
+preparation, or a helper test as equivalent evidence.
+
+Documentation checks should confirm every shell command and endpoint against
+the corresponding guide, CLI, or route. No product code or deployment changes
+are part of this change.
+
+## Outstanding acceptance prerequisite
+
+No owner decision is needed to permit simulation to stand in for bare metal:
+the existing bare-metal contract expressly rules that out. The accepted design
+keeps preparation independent and leaves live bare-metal acceptance open until
+an operator-owned disposable host is available. Host availability is an
+external acceptance prerequisite, not a design choice. If the owner intended
+the bare-metal guide to be accepted without the real host, that would conflict
+with its stated support boundary and would require a separate explicit scope
+change.
