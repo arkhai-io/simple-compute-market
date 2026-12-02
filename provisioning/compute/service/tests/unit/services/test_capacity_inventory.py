@@ -500,7 +500,7 @@ def test_a_third_domains_resource_view_is_attached_and_its_attribute_consumed():
 def test_a_third_domains_pool_view_is_attached():
     session = _pool_session(pools=[_pool(id="third-pool", provider="third")])
 
-    result = load_capacity_pool_metadata(lambda: session, THIRD_DOMAIN_VIEWS)
+    result = load_capacity_pool_metadata(lambda: session, THIRD_DOMAIN_VIEWS, None)
 
     assert result["third-pool"]["pool_views"] == {"third.pool.v1": {"provider": "third"}}
 
@@ -546,7 +546,7 @@ def _pool(**overrides):
 def test_load_capacity_pool_metadata_projects_allowlisted_pool_fields():
     session = _pool_session(pools=[_pool()])
 
-    result = load_capacity_pool_metadata(lambda: session, VIEWS)
+    result = load_capacity_pool_metadata(lambda: session, VIEWS, None)
 
     assert result == {
         "gpu-pool": {
@@ -571,7 +571,7 @@ def test_load_capacity_pool_metadata_attaches_the_contributed_pool_view():
         ],
     )
 
-    result = load_capacity_pool_metadata(lambda: session, VIEWS)
+    result = load_capacity_pool_metadata(lambda: session, VIEWS, None)
 
     assert result["gpu-pool"]["pool_views"] == {
         "vm.ansible_pool_defaults.v1": {
@@ -587,7 +587,7 @@ def test_load_capacity_pool_metadata_never_projects_provider_config():
     assert not hasattr(pool, "provider_config")
     session = _pool_session(pools=[pool])
 
-    result = load_capacity_pool_metadata(lambda: session, VIEWS)
+    result = load_capacity_pool_metadata(lambda: session, VIEWS, None)
 
     assert "provider_config" not in result["gpu-pool"]
     assert "extra_vars" not in result["gpu-pool"]
@@ -597,7 +597,7 @@ def test_load_capacity_pool_metadata_never_projects_provider_config():
 def test_load_capacity_pool_metadata_disabled_pool_reported_as_disabled():
     session = _pool_session(pools=[_pool(enabled=False)])
 
-    result = load_capacity_pool_metadata(lambda: session, VIEWS)
+    result = load_capacity_pool_metadata(lambda: session, VIEWS, None)
 
     assert result["gpu-pool"]["enabled"] is False
 
@@ -613,9 +613,42 @@ def test_load_capacity_pool_metadata_handles_several_pools_independently():
         ],
     )
 
-    result = load_capacity_pool_metadata(lambda: session, VIEWS)
+    result = load_capacity_pool_metadata(lambda: session, VIEWS, None)
 
     assert set(result) == {"gpu-pool", "cpu-pool"}
     assert "pool_views" in result["gpu-pool"]
     assert "pool_views" not in result["cpu-pool"]
     assert result["cpu-pool"]["mechanism"] == "k8s"
+
+
+def test_a_pools_resolved_delivery_deadline_is_projected():
+    session = _pool_session(pools=[_pool(provider="vm.ansible", policy_tags={})])
+
+    result = load_capacity_pool_metadata(lambda: session, VIEWS, {"vm.ansible": 1800})
+
+    assert result["gpu-pool"]["delivery_deadline_seconds"] == 1800
+
+
+def test_a_pool_stating_a_number_projects_it_whatever_the_default():
+    session = _pool_session(
+        pools=[_pool(provider="vm.ansible", policy_tags={"delivery_deadline_seconds": 900})]
+    )
+
+    result = load_capacity_pool_metadata(lambda: session, VIEWS, {"vm.ansible": 1800})
+
+    assert result["gpu-pool"]["delivery_deadline_seconds"] == 900
+
+
+def test_a_pool_resolving_none_projects_no_deadline():
+    session = _pool_session(
+        pools=[
+            _pool(id="stated-none", provider="vm.ansible",
+                  policy_tags={"delivery_deadline_seconds": "none"}),
+            _pool(id="no-default", provider="api.quota", policy_tags={}),
+        ]
+    )
+
+    result = load_capacity_pool_metadata(lambda: session, VIEWS, {"vm.ansible": 1800})
+
+    assert "delivery_deadline_seconds" not in result["stated-none"]
+    assert "delivery_deadline_seconds" not in result["no-default"]

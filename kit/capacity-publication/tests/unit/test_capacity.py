@@ -86,6 +86,7 @@ async def test_bound_effects_never_fan_out_or_use_reservation_cache(runtime):
         binding,
         resource_id="gpu-1",
         capacity_reservation_id="r-after-restart",
+        delivery_deadline_seconds=1800,
     )
     released = await composed.release(
         binding,
@@ -102,6 +103,8 @@ async def test_bound_effects_never_fan_out_or_use_reservation_cache(runtime):
     remotes["site-b"].commit.assert_awaited_once()
     remotes["site-b"].release.assert_awaited_once()
     assert remotes["site-b"].reserve.await_args.kwargs["placement_key"] == "neg-1:hold"
+    # The deal's accepted delivery deadline reaches the bound site.
+    assert remotes["site-b"].commit.await_args.kwargs["delivery_deadline_seconds"] == 1800
 
 
 @pytest.mark.asyncio

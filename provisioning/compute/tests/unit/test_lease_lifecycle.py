@@ -44,6 +44,8 @@ class FakeSiteAuthority:
         }
         self.permit_release = True
         self.due = []
+        #: The end context each transition was handed, in order.
+        self.end_contexts = []
 
     def get_reservation(self, capacity_reservation_id):
         return self.reservations.get(capacity_reservation_id)
@@ -60,8 +62,9 @@ class FakeSiteAuthority:
     # The ledger's conditional transitions: each write is refused, returning
     # None and writing nothing, from a state it may not leave.
 
-    def begin_release(self, capacity_reservation_id, *, release_job_id, end_context=None):
+    def begin_release(self, capacity_reservation_id, *, release_job_id, end_context=None, observed=None):
         """Entering ``releasing`` records when it began."""
+        self.end_contexts.append(end_context)
         reservation = self.reservations[capacity_reservation_id]
         if reservation["state"] == "releasing":
             if reservation.get("release_job_id") not in (None, release_job_id):
@@ -75,8 +78,9 @@ class FakeSiteAuthority:
 
     def record_release_failure(
         self, capacity_reservation_id, *, reason, message=None, release_job_id=None, end_context=None,
-        event=None,
+        event=None, observed=None,
     ):
+        self.end_contexts.append(end_context)
         reservation = self.reservations[capacity_reservation_id]
         if reservation["state"] not in {"reserved", "leased", "releasing"}:
             return None
@@ -89,7 +93,11 @@ class FakeSiteAuthority:
         reservation.update(state="release_failed", failure_reason=reason, failure_message=message)
         return reservation
 
-    def record_release_success(self, capacity_reservation_id, *, forced=False, reason=None, message=None, end_context=None):
+    def record_release_success(
+        self, capacity_reservation_id, *, forced=False, reason=None, message=None, end_context=None,
+        observed=None,
+    ):
+        self.end_contexts.append(end_context)
         if not forced and (
             not self.permit_release
             or self.reservations[capacity_reservation_id]["state"] == "unmanaged"
@@ -739,3 +747,61 @@ async def test_a_pause_straight_after_a_resume_holds_the_cycle_the_resume_woke()
     await asyncio.wait_for(executor.waiting.wait(), timeout=1)
     executor.release.set()
     await asyncio.wait_for(cycle, timeout=1)
+
+
+_NOW = datetime.now(timezone.utc)
+
+
+def _instant(seconds_from_now: int) -> str:
+    return (_NOW + timedelta(seconds=seconds_from_now)).isoformat()
+
+
+def _stamp(seconds_from_now: int) -> int:
+    return int((_NOW + timedelta(seconds=seconds_from_now)).timestamp())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        pytest.param(
+            {"lease_end_utc": _instant(3600), "activation_deadline_utc": _instant(-60)},
+            {"cause": "activation_lapsed", "effective_at": _stamp(-60),
+             "claimed_deadline": _stamp(-60), "deadline_phase": "activation"},
+            id="unactivated-past-its-deadline",
+        ),
+        pytest.param(
+            {"lease_end_utc": _instant(-60), "activation_deadline_utc": _instant(-600),
+             "activated_at_utc": _instant(-900)},
+            {"cause": "expiry", "effective_at": _stamp(-60),
+             "claimed_deadline": _stamp(-60), "deadline_phase": "lease"},
+            id="activated-past-its-end",
+        ),
+        pytest.param(
+            {"lease_end_utc": _instant(-600), "activation_deadline_utc": _instant(-60)},
+            {"cause": "expiry", "effective_at": _stamp(-600),
+             "claimed_deadline": _stamp(-600), "deadline_phase": "lease"},
+            id="deadline-after-its-end",
+        ),
+        pytest.param(
+            {"lease_end_utc": _instant(-60), "activation_deadline_utc": _instant(-60)},
+            {"cause": "expiry", "effective_at": _stamp(-60),
+             "claimed_deadline": _stamp(-60), "deadline_phase": "lease"},
+            id="deadline-at-its-end",
+        ),
+        pytest.param(
+            {"lease_end_utc": _instant(3600)},
+            {"cause": "release"},
+            id="neither-passed",
+        ),
+    ],
+)
+async def test_the_end_context_names_what_made_the_lease_due(fields, expected):
+    site = FakeSiteAuthority()
+    site.reservations["alloc-1"].update(fields)
+    site.due = [dict(site.reservations["alloc-1"])]
+    lifecycle = _lifecycle(site, ScriptedExecutor(_decision(ReleaseAction.FREE)))
+
+    await lifecycle.force_check_leases()
+
+    assert site.end_contexts == [expected]

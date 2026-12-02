@@ -70,6 +70,9 @@ class FakeSite:
         self.events: list[dict[str, Any]] = []
         self.seen_requests: list[dict[str, Any]] = []
         self.dispatch_count = 0
+        #: The activation deadline a first commit answers with; the site derives
+        #: it, so the fake states what the site would have recorded.
+        self.activation_deadline_utc: str | None = None
         self._versions = itertools.count(1)
         self._ids = itertools.count(1)
         # Each reserved request ID's request hash, and a recorded route's outcome.
@@ -373,6 +376,7 @@ class FakeSite:
             reservation["state"] = "leased"
             reservation["lease_start_utc"] = body.get("lease_start_utc")
             reservation["lease_end_utc"] = body.get("lease_end_utc")
+            reservation["activation_deadline_utc"] = self.activation_deadline_utc
             self._emit("committed", reservation["resource_id"])
             return 200, {"reservation": reservation}
 

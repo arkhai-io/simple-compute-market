@@ -1,8 +1,9 @@
 """The pool facts the site authority decides on, read through a port.
 
-The site ledger decides admission, registration and its offered read on four
-facts about a Resource Pool: whether it exists, whether it is enabled, the
-offering modes it delivers, and whether its declarations need a host. The pool
+The site ledger decides admission, registration, its offered read and a
+lease's activation deadline on five facts about a Resource Pool: whether it
+exists, whether it is enabled, the offering modes it delivers, whether its
+declarations need a host, and the delivery deadline it resolves. The pool
 is another authority's record, so the ledger reads none of its storage: the
 composition root supplies a ``PoolFactsReader``, and the ledger asks it for one
 pool's facts in the session of the transaction making the decision.
@@ -26,9 +27,10 @@ class PoolFacts(Protocol):
     the session of the transaction making the decision.
 
     A pool the reader does not find is reported as not existing, not enabled,
-    with unreadable deliverable modes, and as needing a host exactly when its
-    composition supplies a host requirement, so every decision refuses it and
-    the offered read applies the host rule to its declarations.
+    with unreadable deliverable modes, resolving no delivery deadline, and as
+    needing a host exactly when its composition supplies a host requirement, so
+    every decision refuses it and the offered read applies the host rule to its
+    declarations.
     """
 
     @property
@@ -51,6 +53,14 @@ class PoolFacts(Protocol):
     def needs_host(self) -> bool:
         """Whether a declaration in the pool must name a host to be delivered,
         as the composition's host requirement resolves the pool's provider."""
+        ...
+
+    @property
+    def delivery_deadline_seconds(self) -> int | None:
+        """The delivery deadline, in seconds, the pool resolves, or ``None``
+        when it resolves none. The site learns only this value, never the
+        pool's tag or a provider's default: it bounds the deadline a first
+        commit accepts and is the deadline of a commit that carries none."""
         ...
 
 

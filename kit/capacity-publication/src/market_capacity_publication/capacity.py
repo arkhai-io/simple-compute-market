@@ -255,12 +255,16 @@ class CapacityEffects:
         lease_end_utc: str | None = None,
         idempotency_ref: str | None = None,
         deal_ref: Mapping[str, Any] | None = None,
+        delivery_deadline_seconds: int | None = None,
     ) -> dict[str, Any] | None:
         """Commit directly at the recorded site, including after restart.
 
         Returns the reservation as the site recorded it; a repeat commit
-        returns the window the first one recorded. ``deal_ref`` correlates the
-        reservation with its deal.
+        returns the window and the ``activation_deadline_utc`` the first one
+        recorded. ``deal_ref`` correlates the reservation with its deal.
+        ``delivery_deadline_seconds`` is the deal's accepted delivery deadline,
+        omitted where the deal accepted none; the site anchors it at its own
+        commit, so no commitment instant is sent.
         """
         self.require_binding(binding, "commit")
         committed = await self._client.commit(
@@ -270,6 +274,7 @@ class CapacityEffects:
             lease_end_utc=lease_end_utc,
             idempotency_ref=idempotency_ref,
             deal_ref=deal_ref,
+            delivery_deadline_seconds=delivery_deadline_seconds,
             site_id=binding.site_id,
         )
         return _at_site(committed, binding)

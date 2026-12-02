@@ -18,8 +18,8 @@ from market_core.schemas import (
 )
 from market_deal_lifecycle.configuration import DisputeEntry
 from market_deal_lifecycle.terms import (
-    PARTIAL_PERIOD, Adjudication, EarlyTermination, Entitlement, LifecycleTerms,
-    SettlesThrough, TermContext, encode_terms, validate_terms,
+    PARTIAL_PERIOD, Adjudication, DisputeWindowBeforeDeadline, EarlyTermination, Entitlement,
+    LifecycleTerms, SettlesThrough, TermContext, encode_terms, validate_terms,
 )
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -59,8 +59,8 @@ class RatePresetPricing:
     """Mechanism-owned pricing and enforcement facts for a proposed preset.
 
     ``delivery_deadline_seconds`` is the deadline the clause itself configures,
-    read by the mechanism that owns the clause's input; the pool's effective
-    deadline, when the composition supplies one, takes precedence over it.
+    read by the mechanism that owns the clause's input; the candidate's pool
+    caps it (:class:`PoolDeliveryDeadline`).
     """
 
     quote: AgreedPrice
@@ -109,6 +109,61 @@ def effective_delivery_deadline(value: Any) -> int | None:
     if value is not None and (type(value) is not int or value <= 0):
         raise ValueError("delivery_deadline_seconds must be a positive integer")
     return value
+
+
+#: Why publication reports a clause's delivery deadline lowered to its pool's.
+DELIVERY_DEADLINE_CAPPED_BY_POOL = "delivery_deadline_capped_by_pool"
+#: Why an option whose dispute window cannot cover its delivery deadline plus the
+#: authority's minimum is refused, alone, on either path.
+DISPUTE_WINDOW_BEFORE_DELIVERY_DEADLINE = RatePresetRefusal(
+    "dispute_window_before_delivery_deadline",
+    "the dispute window ends before the delivery deadline can be filed on",
+)
+
+
+def published_delivery_deadline(configured: int | None, pool: int | None) -> int | None:
+    """The delivery deadline a compute option publishes: its clause's, capped at
+    its pool's; the pool's where the clause configures none; none with neither.
+
+    The storefront decides its listing's terms, so the pool's value never raises
+    a promise the seller chose; it only keeps the option from promising more than
+    the site's commit would accept, and fills a term the seller left open. See
+    openspec/specs/storefront-publication/spec.md, "A compute option's delivery
+    deadline is its clause's, capped at its pool's".
+    """
+    configured = effective_delivery_deadline(configured)
+    pool = effective_delivery_deadline(pool)
+    if configured is None:
+        return pool
+    if pool is None:
+        return configured
+    return min(configured, pool)
+
+
+@dataclass(frozen=True)
+class PoolDeliveryDeadline:
+    """The delivery deadline a candidate's pool resolves, as the clause's cap.
+
+    Both publication paths resolve their clause's configured deadline through
+    :meth:`cap`, the recurring path's preset derivation and the once path's
+    option builder alike, so one rule decides the published term. ``capped`` is
+    told the configured and published values whenever the pool lowered a
+    clause's, which publication reports.
+    """
+
+    seconds: int | None = None
+    capped: Callable[[int, int], None] = field(default=lambda _configured, _published: None)
+
+    def __post_init__(self) -> None:
+        effective_delivery_deadline(self.seconds)
+
+    def cap(self, configured: int | None) -> int | None:
+        """The deadline to publish for a clause configuring ``configured``."""
+        published = published_delivery_deadline(configured, self.seconds)
+        if configured is not None and published != configured:
+            assert published is not None
+            self.capped(configured, published)
+        return published
 
 
 #: The terms a default buyer refuses an option for lacking, each named so a
@@ -170,11 +225,15 @@ def derive_rate_preset(
     authorities: Sequence[DisputeEntry],
     max_duration_seconds: int | None,
     available_until_utc: datetime | str | None,
-    delivery_deadline_seconds: int | None,
+    pool_deadline: PoolDeliveryDeadline,
     now: datetime,
     default_penalty_periods: int,
 ) -> SettlementOption | RatePresetRefusal:
-    """Derive one candidate without suppressing any independently priced peer."""
+    """Derive one candidate without suppressing any independently priced peer.
+
+    The published delivery deadline is the clause's own, as the helper reads it,
+    capped at ``pool_deadline``.
+    """
     preset = clause.recurring
     if preset is None:
         raise ValueError("a recurring publication clause is required")
@@ -193,13 +252,9 @@ def derive_rate_preset(
         return RatePresetRefusal("rate_servicing_undeclared", str(exc))
     if helper is None:
         return RatePresetRefusal("rate_helper_missing", "no hosted recurring preset helper")
-    deadline = effective_delivery_deadline(delivery_deadline_seconds)
     try:
         pricing = helper.pricing(clause, authorities)
-        # The pool's effective deadline, when supplied, wins over the clause's
-        # own, so the published term never disagrees with what the site enforces.
-        if deadline is None:
-            deadline = pricing.delivery_deadline_seconds
+        deadline = pool_deadline.cap(pricing.delivery_deadline_seconds)
         selected_authority = next((entry for entry in authorities if entry.authority == pricing.adjudication.dispute), None)
         if selected_authority is None or selected_authority.requirements != pricing.context.authority:
             raise ValueError("preset helper selected an unoffered dispute authority or different advertisement")
@@ -245,7 +300,7 @@ def derive_rate_preset(
         })
         authority = pricing.context.authority
         if authority is not None and lifecycle.adjudication.dispute_window_seconds < (deadline or 0) + authority.minimum_dispute_window_seconds:
-            return RatePresetRefusal("dispute_window_before_delivery_deadline", "the dispute window ends before the delivery deadline can be filed on")
+            return DISPUTE_WINDOW_BEFORE_DELIVERY_DEADLINE
         validate_terms(encode_terms(lifecycle), replace(
             pricing.context, has_stoppable_part=True, compute=True, buyer=False,
         ))
@@ -317,23 +372,42 @@ class ClausePublication:
         builds is then admitted against the servicing declaration and judged
         against the default buyer's policy, every refusal reported through
         ``diagnose`` while the clause's other options and the candidate's other
-        clauses publish. ``delivery_deadline`` looks up the pool's effective
-        deadline the composition supplies for the candidate, or ``None``. A
-        supplied value takes precedence over the deadline a clause configures,
-        which only the clause's mechanism reads from the clause's input: the
-        option builder receives the pool's value as its
-        ``delivery_deadline_seconds`` resource and falls back to its clause's
-        own, and a preset helper returns its clause's own through
-        ``RatePresetPricing``.
+        clauses publish. ``delivery_deadline`` looks up the delivery deadline
+        the composition supplies for the candidate's pool, or ``None``. A
+        compute option publishes its clause's configured deadline capped at it,
+        or it where the clause configures none
+        (:func:`published_delivery_deadline`); only the clause's mechanism reads
+        the clause's input, so each path resolves its clause's deadline through
+        one :class:`PoolDeliveryDeadline`: a preset helper's pricing through
+        :func:`derive_rate_preset`, and the option builder as its
+        ``pool_delivery_deadline`` resource. A lowered clause's deadline is
+        reported once its option is built, and an option whose dispute window cannot cover its deadline
+        plus the authority's minimum is refused alone, on either path.
         """
-        deadline = effective_delivery_deadline(delivery_deadline())
+        mechanism = clause.mechanism if clause is not None else status.mechanism
+        # A cap is reported only for an option that was built, so a report never
+        # names a deadline no option published.
+        caps: list[dict[str, Any]] = []
+        pool = PoolDeliveryDeadline(
+            effective_delivery_deadline(delivery_deadline()) if self.compute else None,
+            capped=lambda configured, published: caps.append({
+                "code": DELIVERY_DEADLINE_CAPPED_BY_POOL,
+                "detail": (
+                    f"the clause's delivery deadline of {configured} seconds is lowered to "
+                    f"its pool's {published}"
+                ),
+                "mechanism": mechanism,
+                "configured_seconds": configured,
+                "published_seconds": published,
+            }),
+        )
         if clause is not None and clause.recurring is not None:
             result = derive_rate_preset(
                 clause, helper=self.helpers.get(clause.mechanism),
                 servicing=self.servicing, authorities=self.authorities,
                 max_duration_seconds=max_duration_seconds,
                 available_until_utc=available_until_utc,
-                delivery_deadline_seconds=deadline, now=self.clock(),
+                pool_deadline=pool, now=self.clock(),
                 default_penalty_periods=self.default_penalty_periods,
             )
             if isinstance(result, RatePresetRefusal):
@@ -341,19 +415,26 @@ class ClausePublication:
                 return ClauseArtifacts()
             envelope: Any = {"settlement_options": [result.model_dump(mode="json")]}
         else:
-            envelope = self.registry.build_option(
-                status, self.config, role="seller",
-                resources={
-                    **resources,
-                    "dispute_authorities": self.authorities,
-                    "dispute_interfaces": self.dispute_interfaces,
-                    "compute": self.compute,
-                    "delivery_deadline_seconds": deadline,
-                    **({"publication_clause": clause} if clause is not None else {}),
-                },
-            )
+            try:
+                envelope = self.registry.build_option(
+                    status, self.config, role="seller",
+                    resources={
+                        **resources,
+                        "dispute_authorities": self.authorities,
+                        "dispute_interfaces": self.dispute_interfaces,
+                        "compute": self.compute,
+                        "pool_delivery_deadline": pool,
+                        **({"publication_clause": clause} if clause is not None else {}),
+                    },
+                )
+            except DisputeWindowBeforeDeadline:
+                refusal = DISPUTE_WINDOW_BEFORE_DELIVERY_DEADLINE
+                diagnose({"code": refusal.code, "detail": refusal.detail, "mechanism": mechanism})
+                return ClauseArtifacts()
         if not isinstance(envelope, Mapping):
             raise ValueError(f"settlement option builder {status.mechanism} returned no envelope")
+        for entry in caps:
+            diagnose(entry)
         built_escrows = envelope.get("accepted_escrows", ())
         built_options = envelope.get("settlement_options", ())
         if not isinstance(built_escrows, (list, tuple)) or not isinstance(built_options, (list, tuple)):

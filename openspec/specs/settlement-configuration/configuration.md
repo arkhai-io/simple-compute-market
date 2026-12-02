@@ -211,15 +211,22 @@ period with the capped penalty; an operator's ruling of a buyer's contested case
 unproven there, since no topology applied a ruling policy
 ([live verification summary](../../../docs/attachments/switch-on-hosted-per-period-vm/live-verification.md)).
 
-A recurring option's delivery deadline is the payments clause's
-`delivery_deadline_seconds` while no composition supplies a pool's deadline, which
-none does, and publication refuses a clause whose `dispute_window_seconds` does not
-cover that deadline plus the dispute authority's advertised minimum window
-(`dispute_window_before_delivery_deadline`). A default buyer refuses an option
-promising no deadline. The storefront enforces the deadline, recording a deal
-undelivered by then as the seller's non-delivery; the site does not, so a lease
-whose storefront stops servicing it keeps its capacity until an operator ends it or
-the term ends
+A compute option's delivery deadline, once or recurring, is the payments clause's
+`delivery_deadline_seconds` capped at the delivery deadline the candidate's pool
+resolves, and the pool's value where the clause states none; with neither, the
+option carries no deadline, and a default buyer refuses it
+([storefront publication, "One per-clause step for both compute domains"](../storefront-publication/architecture.md#one-per-clause-step-for-both-compute-domains)).
+A lowered clause value is reported in the storefront's derivation log as
+`delivery_deadline_capped_by_pool`. Publication refuses an option whose
+`dispute_window_seconds` does not cover its published deadline plus the dispute
+authority's advertised minimum window (`dispute_window_before_delivery_deadline`),
+that option alone. The storefront enforces the deadline, recording a deal undelivered
+by then as the seller's non-delivery; the site reclaims a lease never activated by the
+deadline the deal accepted, from its own commit, so a lease whose storefront stops
+before delivery frees its capacity at that deadline
+([operator handbook, "Leases the storefront has not delivered"](../../../docs/operator-handbook.md#leases-the-storefront-has-not-delivered)).
+A lease whose storefront stops after activation keeps its capacity until an operator
+ends it or the term ends
 ([operator handbook, "Serving rate deals"](../../../docs/operator-handbook.md#serving-rate-deals)).
 
 A buyer's root refuses `rate_servicing`, and a

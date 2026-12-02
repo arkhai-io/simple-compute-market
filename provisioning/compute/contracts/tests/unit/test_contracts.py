@@ -317,6 +317,23 @@ def test_a_lease_view_without_the_field_reads_as_no_activation_recorded():
     assert contracts.LeaseView.model_validate(wire).activated_at_utc is None
 
 
+def test_a_lease_view_carries_its_activation_deadline_across_the_wire():
+    view = _lease_view(activation_deadline_utc="2026-11-10T12:30:00Z")
+
+    wire = view.model_dump(mode="json")
+
+    assert wire["activation_deadline_utc"] == "2026-11-10T12:30:00Z"
+    assert contracts.LeaseView.model_validate(wire) == view
+
+
+def test_a_reader_of_the_current_major_reads_a_view_without_the_deadline():
+    wire = _lease_view().model_dump(mode="json")
+    del wire["activation_deadline_utc"]
+
+    assert wire["contract_version"] == "3.0"
+    assert contracts.LeaseView.model_validate(wire).activation_deadline_utc is None
+
+
 _GPU_FIELDS = {"gpu_count": 8, "gpu_model": "H200"}
 _CONNECTION = {"kind": "ssh", "version": 3, "public": {"ssh_host": "192.0.2.1"}}
 

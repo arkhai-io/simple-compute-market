@@ -160,6 +160,63 @@ than guessing, and refusing the write is cheaper than a held pool. The reading, 
 validation and the tier selection storefronts apply live in `capacity_bounds` in the
 contracts package, so the pool service and every storefront judge a bound by one rule.
 
+A pool may also state the delivery deadline a deal on it may accept, its
+`delivery_deadline_seconds` policy tag, in one of three states: a positive whole
+number of seconds, nothing, or the word `none`
+([spec](spec.md#requirement-a-pool-states-its-delivery-deadline-nothing-or-none)). The
+pool resolves one value from it — the number it states; where it states nothing, its
+provider's declared default, or none where the provider declares none; and none where
+it states `none` — and that value is everything the site contributes to a deal's
+delivery deadline: the ceiling on a commit's accepted deadline, the deadline of a
+commit that carries none, and the value publication caps an option's clause deadline
+at and publishes where the clause states none
+([site capacity, "Reservation lifecycle"](../site-capacity/architecture.md#reservation-lifecycle);
+[storefront publication, "Compute terms of sale"](../storefront-publication/architecture.md#compute-terms-of-sale)).
+Whether a deadline a deal accepted is enforced does not vary by pool: a pool resolving
+none sets no ceiling and fills nothing in, and the site still reclaims a lease at the
+deadline its commit carried. `none` is the site's omission — it commits to nothing of
+its own ([`adversarial-design.md`, "Omission states no commitment"](../../../docs/guidance/engineering/adversarial-design.md#omission-states-no-commitment))
+— and no service-level or site-wide setting turns a pool's value on or off, since what
+a site contributes differs by pool and enforcing what a deal accepted needs no
+setting. The tag is provider-neutral: any provider's pool may state a number, and on a
+pool whose commits name no lease end, as API credits' do, it bounds nothing.
+
+A provider's default is the site operator's own composition data, not a reading of
+another party's silence. Each provisioning adapter exports its declaration beside its
+host requirement, `DEFAULT_DELIVERY_DEADLINE` in its `bundle.py` — `vm.ansible` 1800
+seconds, `bare_metal.ansible` 7200 — and the provisioning service's composition merges
+them, refusing a provider declared twice as it does for host requirements, and hands
+the result to `ResourcePoolFacts` as `delivery_deadlines`
+([spec](spec.md#requirement-providers-declare-a-default-delivery-deadline)). Neither
+value is measured: VM's matches the clause deadline the shipped production example
+states, so no VM clause a deployment configured is capped on upgrade, and bare metal is
+given room, since a default too short reclaims an honest slow delivery and caps
+sellers' clauses, while one too long only holds idle capacity longer. A site's
+administrator adjusts any pool through its tag. A provider-default service setting was
+rejected as a second place to set per site what the tag sets per pool. The API-credits
+service composes the reader with no declaration, so only a pool stating a number
+resolves a deadline there.
+
+One function resolves the value, `resolve_delivery_deadline` in
+`market_resource_pools.delivery_deadline`, and both of its readers call it:
+`ResourcePoolFacts`, which answers the site's pool-facts port with the resolved value
+alone, so the site learns nothing of the tag or a default, and each hosting service's
+pool projection, which writes it as the pool metadata's `delivery_deadline_seconds`
+and omits it where the pool resolves none (the provisioning service's
+`load_capacity_pool_metadata`, with the merged defaults; the API-credits service's
+`load_pool_directory`, with none). The ceiling a commit is judged against and the
+value a storefront caps its term at therefore come from one resolution over one stored
+pool and cannot disagree. The tag is validated by one shared check in the contracts
+package, `validate_delivery_deadline` beside the hold and SLA hints in
+`market_resource_pools_contracts.hints`, which the typed pool models and document
+import both call, refusing zero, negatives, fractions, null, booleans and any other
+string, the models as they are built and import with code `invalid_delivery_deadline`
+at the tag's path: zero would read as "immediately", and an explicit null is hard to
+tell from absence. The resolver reads a
+stored value the check refuses as nothing stated, so a pool stored while policy tags
+were free-form resolves its provider's default rather than failing a commit or a
+projection.
+
 The contracts package also holds `listing_terms`, the resolver both compute
 storefronts read a listing's settlement clauses through, from their override down the
 pool's `pricing` hint for a model and for the whole pool to their configuration. It is a

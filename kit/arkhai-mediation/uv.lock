@@ -104,7 +104,7 @@ dev = [
 
 [[package]]
 name = "arkhai-kit-arkhai-payments"
-version = "0.9.2"
+version = "0.10.1"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -118,7 +118,7 @@ dependencies = [
     { name = "rfc8785" },
 ]
 wheels = [
-    { path = "arkhai_kit_arkhai_payments-0.9.2-py3-none-any.whl" },
+    { path = "arkhai_kit_arkhai_payments-0.10.1-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -175,7 +175,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-settlement-runtime"
-version = "0.8.3"
+version = "0.9.1"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -186,7 +186,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_settlement_runtime-0.8.3-py3-none-any.whl" },
+    { path = "arkhai_kit_settlement_runtime-0.9.1-py3-none-any.whl" },
 ]
 
 [[package]]

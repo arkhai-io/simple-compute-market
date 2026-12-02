@@ -331,7 +331,7 @@ The site authority publishes two independent pull projections:
 Each projection family has its own monotonic revision and canonical snapshot digest. Storefront caches replace complete generations atomically and retain the last complete generation when a refresh fails; unavailable projection state is distinct from an authoritative empty projection.
 
 ### Requirement: Resource-pool projection metadata
-The `site_resource_pools` projection MAY carry allowlisted, additive pool-level metadata alongside per-resource inventory: `label`, `enabled`, `mechanism` (the pool's configured provider kind, e.g. `"vm.ansible"` -- never provider credentials or connection configuration), opaque `policy_tags`, and a generic `pool_views` map. A projection producer omitting pool metadata, or a pool absent from a supplied metadata source, MUST yield a resource-pool row with no `pool_metadata` key at all, not an empty one -- older producers and consumers observe no behavioral change. Any change to projected pool metadata MUST advance that projection's existing revision and digest identically to a resource-level change.
+The `site_resource_pools` projection MAY carry allowlisted, additive pool-level metadata alongside per-resource inventory: `label`, `enabled`, `mechanism` (the pool's configured provider kind, e.g. `"vm.ansible"` -- never provider credentials or connection configuration), opaque `policy_tags`, a generic `pool_views` map, and `delivery_deadline_seconds`, the delivery deadline the pool resolves, which the hosting service writes from the resolver its pool-facts reader uses and omits where the pool resolves none. A projection producer omitting pool metadata, or a pool absent from a supplied metadata source, MUST yield a resource-pool row with no `pool_metadata` key at all, not an empty one -- older producers and consumers observe no behavioral change. Any change to projected pool metadata MUST advance that projection's existing revision and digest identically to a resource-level change.
 
 `pool_views` is domain-neutral at this layer: the site-capacity projection carries it as an opaque `dict[str, Any]` and MUST NOT interpret its contents or require any provider-specific key names. Domain-owned content lives under a versioned key inside it (mirroring the existing per-resource `publication_views` convention) -- for example, an Ansible-provider pool's configured VM size defaults are published as `pool_views["vm.ansible_pool_defaults.v1"]`, a mapping shaped and populated entirely by the VM provisioning domain, never by the generic site-capacity or resource-pool packages. A view keyed by a domain/mechanism name (for example `vm.*`) MUST only be published for a pool whose `mechanism` actually matches that domain -- a stale or orphaned provider-specific configuration row for a pool that no longer uses that provider MUST NOT surface that provider's view.
 
@@ -366,6 +366,16 @@ Every per-resource member MUST carry a non-empty `resource_type`: the resource k
 #### Scenario: A VM declaration without GPUs keeps the VM kind
 - **WHEN** a VM declaration states vCPU and memory and no GPU
 - **THEN** it is projected as `compute.gpu`, and a VM claim for a shape stating no GPUs can be admitted against it
+
+#### Scenario: A pool's resolved delivery deadline is projected
+
+- **WHEN** a pool states no delivery deadline and its provider declares 1800 seconds
+- **THEN** its projected `pool_metadata` carries `delivery_deadline_seconds` 1800, the value a commit to it is bounded by
+
+#### Scenario: A pool resolving none projects no deadline
+
+- **WHEN** a pool states `none`
+- **THEN** its projected `pool_metadata` carries no `delivery_deadline_seconds` key
 
 ### Requirement: Projection rows name their pool `pool_id`
 
@@ -690,14 +700,25 @@ are lifecycle evidence, and a recorded create handle MUST NOT be replaced.
 Each write the lease lifecycle makes to a reservation MUST be a transition conditioned on
 the reservation's current state, refused, with nothing written, from any other state, so
 that a lifecycle acting on a stale read cannot undo what an operator or a completed release
-recorded ([`adversarial-design.md`, "A write is conditioned on the state it read"](../../../docs/guidance/engineering/adversarial-design.md#a-write-is-conditioned-on-the-state-it-read)):
+recorded:
 
 - Entering `releasing` MUST be allowed from `reserved`, `leased`, and `release_failed` (a
   retry). A reservation already `releasing` under the same release handle MUST be returned
   unchanged; one releasing under another handle MUST be refused.
+- Every transition the lease lifecycle makes out of `leased` for a lease it read as due —
+  a direct release where nothing was dispatched, recording a release failure, and entering
+  `releasing` — MUST also be conditioned on what the due read observed of the lease: its
+  lease end, any deadline the site enforces on it, and whether an activation was recorded.
+  The site authority port MUST carry those observed values to the ledger. Where any of them
+  has changed, the transition MUST be refused, with nothing written, no event, no report
+  and no provider call. A transition made without observed values, as the releasing pass
+  makes, MUST be conditioned on the state alone.
 - Recording a release failure MUST be allowed from `reserved`, `leased`, and `releasing`. A
   `releasing` reservation MUST still be releasing under the handle the failure was
-  observed for.
+  observed for. A failure that takes a reservation out of `leased` with an end context
+  MUST first record, in the same transaction, the lease-end report that context names,
+  under the transition key a release and entering `releasing` use, and then its own
+  failure report, so a failure never stands as the only report of the end it follows.
 - Handing a reservation to an operator (`unmanaged`) MUST be allowed only from `leased`.
 - Only a forced release MAY free an `unmanaged` reservation.
 
@@ -722,6 +743,40 @@ release, expiry, and forced release.
 - **THEN** no ledger operation writes a state it names; the reservation reaches the state
   only through the lifecycle's transitions
 
+#### Scenario: Activation wins against a stale due read
+
+- **WHEN** a cycle reads a lease due at its activation deadline, and the lease is activated
+  before the cycle asks to begin releasing it
+- **THEN** the transition is refused with nothing written, and the lease stays `leased`
+  until its lease end
+
+#### Scenario: Expiry wins against activation
+
+- **WHEN** a cycle begins releasing a lease it read as due and unactivated, and activation
+  is requested afterwards
+- **THEN** the lease is `releasing` once, and the activation is refused
+
+#### Scenario: Activation wins against a stale direct release
+
+- **WHEN** a cycle reads an unactivated lease with nothing dispatched as due at its
+  activation deadline, and the lease is activated before the direct release is recorded
+- **THEN** the release is refused with nothing written and no report, and the lease stays
+  `leased`
+
+#### Scenario: A release fails directly at the activation deadline
+
+- **WHEN** a cycle claims an unactivated lease at its activation deadline and records a
+  release failure for it straight from `leased`
+- **THEN** the site records the activation-lapse report and then the failure's report
+  under cause `release_failed`, in one transaction, and the lease is `release_failed`
+
+#### Scenario: A truncation falls between the due read and the claim
+
+- **WHEN** a lease's end is truncated after a cycle read it as due and before the cycle asks
+  to begin releasing it
+- **THEN** the transition is refused with nothing written, and a later cycle reads the lease
+  again
+
 ### Requirement: Commit begins a lease once and never resurrects one
 
 The first commit of a reservation MUST leave it `leased` with its window: the start named,
@@ -731,7 +786,13 @@ MUST NOT move its lease start or end, whatever window it names. Committing a res
 MUST be refused when the reservation is `releasing`, `release_failed`, or `unmanaged`, and
 MUST NOT change its state. A commit MAY name the deal it serves; an escrow it names MUST be
 recorded where the reservation records none, on a repeated commit too, and MUST NOT replace
-a recorded one. A commit MUST answer with the reservation as the authority recorded it,
+a recorded one. A commit MAY carry the deal's accepted `delivery_deadline_seconds`. A first commit
+SHALL make its decision in a decision transaction, reading its pool's facts in that
+transaction's session. A first commit whose accepted deadline exceeds the delivery deadline
+its pool resolves MUST be refused as a conflict, leaving the reservation's state unchanged
+and recording nothing; a pool that resolves none MUST refuse no commit on the deadline's
+account. A repeated commit MUST NOT be judged against its pool's delivery deadline. A
+commit MUST answer with the reservation as the authority recorded it,
 through every client layer between the caller and the authority.
 
 #### Scenario: A resume pass commits a lease again
@@ -756,6 +817,13 @@ through every client layer between the caller and the authority.
 
 - **WHEN** a commit names a reservation whose release is in flight
 - **THEN** it is refused, and the reservation stays `releasing` with its release handle
+
+#### Scenario: The pool was shortened below the deal's accepted deadline
+
+- **WHEN** a deal accepted with 1800 seconds is first committed after its pool's delivery
+  deadline was lowered to 900
+- **THEN** the commit is refused as a conflict, and the reservation stays `reserved` with
+  no deadline recorded
 
 ### Requirement: Lease truncation neither resurrects nor extends a lease
 
@@ -1200,12 +1268,13 @@ A site authority MUST admit the `admin` role on every route contract it serves, 
 ### Requirement: The site authority reads pool facts through an injected port
 
 A site authority SHALL obtain every Resource Pool fact it decides on — whether the pool
-exists, whether it is enabled, the offering modes it delivers, and whether its
-declarations need a host — through a pool-facts reader its composition root supplies,
-and SHALL NOT read the pool authority's persistence or import the pool capability. The
-reader SHALL be required: no site authority is constructed without one. Every read SHALL
-take the session of the transaction making the decision, so a decision is judged against
-the pool state that transaction sees.
+exists, whether it is enabled, the offering modes it delivers, whether its
+declarations need a host, and the delivery deadline it resolves — through a pool-facts
+reader its composition root supplies, and SHALL NOT read the pool authority's
+persistence or import the pool capability. The reader SHALL be required: no site
+authority is constructed without one. Every read SHALL take the session of the
+transaction making the decision, so a decision is judged against the pool state that
+transaction sees.
 
 The port's values SHALL be structural, so a reader satisfies it without importing the
 site authority. A pool the reader does not find SHALL be reported as not existing, not
@@ -1236,6 +1305,12 @@ composition supplies a host requirement.
 - **WHEN** the site authority's package is inspected
 - **THEN** it neither imports nor declares the pool authority or its contracts
   distribution
+
+#### Scenario: Commit reads the pool's resolved delivery deadline in its own transaction
+
+- **WHEN** a reservation is first committed
+- **THEN** the delivery deadline its pool resolves is read through the composition's
+  reader in the session that records the commit
 
 ### Requirement: The site's ending and release transitions record their events
 
@@ -1274,3 +1349,80 @@ The site's release-failure transition MUST accept an optional prepared event fro
 
 - **WHEN** the lease lifecycle records a release failure with a prepared event for a reservation an operator has since force-released
 - **THEN** the site refuses the transition and no event is recorded
+
+### Requirement: Commit records an activation deadline on the site's own clock
+
+The first commit of a reservation MUST record an activation deadline where the commit names a lease end and either carries the deal's accepted `delivery_deadline_seconds` or the reservation's pool resolves a delivery deadline: the later of the site's own instant of that commit and the lease start, plus the accepted value where the commit carries one, on every pool, else plus the value the pool resolves. The commit MUST NOT carry, and the site MUST NOT read, a commitment instant from the committer. A commit that carries none, to a pool that resolves none, MUST record none, and a commit naming no lease end MUST record none whatever it carries or its pool resolves. The pool read MUST be that of the bucket the reservation is bound to at the commit. Where the lease start is later than the commit, the site's deadline and the storefront's run from the same agreed instant read on two clocks, so the site's clock and the storefront's MUST be kept synchronised within the clock bound the operator handbook states; the site MUST apply no leeway of its own, and a delivery recorded within that bound of the storefront's deadline on such a lease is the seller's risk (`docs/guidance/engineering/adversarial-design.md`, "Where two clocks must agree, the party that depends on it covers the difference"). A recorded deadline MUST NOT be rewritten by a repeated commit, by activation, by truncation, by a rebinding of the reservation, or by a later change to the pool. A reservation committed before the site recorded deadlines MUST carry none. The site's reservation view, and the reservation a commit answers with through every client layer, MUST show the deadline as `activation_deadline_utc`, null where none is recorded.
+
+#### Scenario: A commit carries the deal's accepted deadline
+
+- **WHEN** a reservation in a pool resolving 1800 seconds is first committed at 10:00 on the site's clock with an accepted deadline of 1800 seconds and a lease starting at 10:00
+- **THEN** the site records an activation deadline of 10:30, and the commit's answer carries it
+
+#### Scenario: A lease starts after the commit
+
+- **WHEN** a lease starting at 12:00 is first committed at 10:00 on the site's clock with an accepted deadline of 1800 seconds
+- **THEN** its activation deadline is 12:30, and its agreed window is unchanged
+#### Scenario: A late settlement commits a lease whose start has passed
+
+- **WHEN** a lease that started at 09:00 is first committed at 10:00 on the site's clock with an accepted deadline of 1800 seconds
+- **THEN** its activation deadline is 10:30, not 09:30
+
+#### Scenario: A commit carries no accepted deadline
+
+- **WHEN** a commit carrying no accepted deadline names a reservation in a pool resolving 1800 seconds
+- **THEN** the site records a deadline from the pool's 1800 seconds
+
+#### Scenario: A commit carries a deadline to a pool that resolves none
+
+- **WHEN** a commit carrying an accepted deadline of 1200 seconds names a reservation in a pool that resolves none
+- **THEN** the site records the deadline from 1200 seconds
+
+#### Scenario: A commit carries no deadline to a pool that resolves none
+
+- **WHEN** a commit carrying no accepted deadline names a reservation in a pool that resolves none
+- **THEN** the reservation is committed with no activation deadline
+
+#### Scenario: A quota commit names no lease end
+
+- **WHEN** a commit naming no lease end names a reservation in a pool resolving 1800 seconds
+- **THEN** the reservation is committed with no activation deadline
+
+#### Scenario: The pool was lengthened after the deal was accepted
+
+- **WHEN** a deal accepted with 1800 seconds is committed after its pool's deadline was raised to 3600
+- **THEN** the site records the deadline from 1800 seconds
+
+#### Scenario: A commit is repeated after the pool changes
+
+- **WHEN** a committed reservation is committed again, naming another accepted deadline, after its pool's delivery deadline changed
+- **THEN** it is returned unchanged with its recorded deadline, and is not judged again against the pool
+
+#### Scenario: A lease predates the deadline
+
+- **WHEN** the site's schema is migrated over a lease committed before it recorded deadlines
+- **THEN** the lease carries no activation deadline
+
+### Requirement: An unactivated lease is due at its activation deadline
+
+A lease with an activation deadline and no recorded activation MUST be due at or after the earlier of that deadline and its lease end, an instant equal to the reading counting as due. A lease with a recorded activation, and a lease with no activation deadline, MUST be due only at its lease end; a null `activated_at_utc` MUST NOT by itself make a lease due. Admission MUST account a lease's agreed window whatever its deadline, and its capacity MUST stay held until release succeeds.
+
+#### Scenario: A storefront stops before delivery
+
+- **WHEN** a lease's activation deadline passes with no activation recorded and its lease end still ahead
+- **THEN** the lease is due
+
+#### Scenario: A lease was activated before its deadline
+
+- **WHEN** an activated lease's activation deadline passes with its lease end still ahead
+- **THEN** the lease is not due
+
+#### Scenario: A lease with no deadline was never activated
+
+- **WHEN** a lease with no activation deadline and no recorded activation is read before its lease end
+- **THEN** the lease is not due
+
+#### Scenario: A reservation overlaps a lease past its deadline
+
+- **WHEN** a new reservation overlaps the agreed window of a lease whose activation deadline has passed and whose release has not succeeded
+- **THEN** admission still accounts the lease against capacity

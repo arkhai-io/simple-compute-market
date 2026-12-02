@@ -9,6 +9,7 @@ from market_resource_pools_contracts.hints import (
     ADVERTISABLE_MODES_POLICY_TAG,
     CAPACITY_BACKING_POLICY_TAG,
     DELIVERABLE_MODES_POLICY_TAG,
+    DELIVERY_DEADLINE_SECONDS_POLICY_TAG,
     DEPRECATED_LISTING_MODE_POLICY_TAG,
     INVALID_ADVERTISABLE_MODES,
     INVALID_CAPACITY_BACKING,
@@ -16,6 +17,7 @@ from market_resource_pools_contracts.hints import (
     LISTING_CARDINALITY_MODE_POLICY_TAG,
     MAX_RESERVATION_HOLD_SECONDS_POLICY_TAG,
     MISSING_DECLARATION,
+    NO_DELIVERY_DEADLINE,
     PRICING_POLICY_TAG,
     REGION_POLICY_TAG,
     SLA_POLICY_TAG,
@@ -34,7 +36,9 @@ from market_resource_pools_contracts.hints import (
     raw_region,
     resolve_pool_declarations,
     sla_value,
+    stated_delivery_deadline,
     validate_deliverable_modes,
+    validate_delivery_deadline,
     validate_hold_preference,
     validate_pool_declarations,
     validate_sla_preference,
@@ -308,6 +312,55 @@ class TestValidateSlaPreference:
         assert validate_sla_preference(
             {LISTING_CARDINALITY_MODE_POLICY_TAG: "whatever-a-domain-wants"},
         ) == []
+
+
+_REFUSED_DELIVERY_DEADLINES = [
+    pytest.param(0, id="zero"),
+    pytest.param(-60, id="negative"),
+    pytest.param(1.5, id="fraction"),
+    pytest.param(1800.0, id="whole-float"),
+    pytest.param(None, id="null"),
+    pytest.param(True, id="true"),
+    pytest.param(False, id="false"),
+    pytest.param("1800", id="numeric-string"),
+    pytest.param("None", id="other-string"),
+    pytest.param("", id="empty-string"),
+    pytest.param([1800], id="list"),
+]
+
+
+class TestDeliveryDeadline:
+    def test_absent_is_valid_and_states_nothing(self):
+        assert validate_delivery_deadline({}) == []
+        assert stated_delivery_deadline({}) is None
+
+    @pytest.mark.parametrize("value", [1, 1800, 7200])
+    def test_a_positive_whole_number_of_seconds_is_stated(self, value):
+        tags = {DELIVERY_DEADLINE_SECONDS_POLICY_TAG: value}
+
+        assert validate_delivery_deadline(tags) == []
+        assert stated_delivery_deadline(tags) == value
+
+    def test_none_is_stated(self):
+        tags = {DELIVERY_DEADLINE_SECONDS_POLICY_TAG: NO_DELIVERY_DEADLINE}
+
+        assert validate_delivery_deadline(tags) == []
+        assert stated_delivery_deadline(tags) == "none"
+
+    @pytest.mark.parametrize("value", _REFUSED_DELIVERY_DEADLINES)
+    def test_every_other_value_is_refused(self, value):
+        problems = validate_delivery_deadline(
+            {DELIVERY_DEADLINE_SECONDS_POLICY_TAG: value}
+        )
+
+        assert len(problems) == 1
+        assert DELIVERY_DEADLINE_SECONDS_POLICY_TAG in problems[0]
+
+    @pytest.mark.parametrize("value", _REFUSED_DELIVERY_DEADLINES)
+    def test_a_stored_refused_value_states_nothing(self, value):
+        assert stated_delivery_deadline(
+            {DELIVERY_DEADLINE_SECONDS_POLICY_TAG: value}
+        ) is None
 
 
 # ---------------------------------------------------------------------------

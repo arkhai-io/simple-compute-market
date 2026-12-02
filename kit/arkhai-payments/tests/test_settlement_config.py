@@ -24,10 +24,12 @@ from market_arkhai_payments.settlement_config import (
 from market_identity import Ed25519Signer, Eip191Signer
 from market_deal_lifecycle.configuration import DisputeEntry
 from market_arkhai_payments.fixtures import dispute_lifecycle
+from market_deal_lifecycle.terms import DisputeWindowBeforeDeadline
 from market_settlement_runtime import (
     SettlementConfigurationRegistry,
     SettlementPublicationClause,
 )
+from market_settlement_runtime.rate_publication import PoolDeliveryDeadline
 
 import payment_terms
 
@@ -317,37 +319,63 @@ def test_publication_builder_preserves_option_identity_and_rate_units(
     }
 
 
-@pytest.mark.parametrize(("compute", "pool", "configured", "published"), [
-    (True, None, 900, 900),
-    (True, 1200, 900, 1200),
-    (True, 1200, None, 1200),
-    (True, None, None, None),
-    # Only a compute option takes the pool's deadline.
-    (False, 1200, 900, 900),
-    (False, 1200, None, None),
-], ids=["compute-clause", "compute-pool-wins", "compute-pool", "compute-neither",
-        "non-compute-clause", "non-compute-none"])
-def test_publication_builder_publishes_the_pool_deadline_else_the_clause_s(
-    monkeypatch: pytest.MonkeyPatch, compute, pool, configured, published,
+@pytest.mark.parametrize(("pool", "configured", "published"), [
+    (None, 900, 900),
+    (1200, 900, 900),
+    (900, 1200, 900),
+    (1200, None, 1200),
+    (None, None, None),
+], ids=["no-pool", "pool-above", "pool-caps", "pool-fills", "neither"])
+def test_publication_builder_publishes_its_clause_s_deadline_capped_at_the_pool_s(
+    monkeypatch: pytest.MonkeyPatch, pool, configured, published,
 ) -> None:
+    """The builder reads its clause's own deadline and resolves it through the
+    pool's deadline publication hands it, so the one rule both paths share
+    decides the term; with no pool given, the clause's own publishes."""
     monkeypatch.setenv(API_KEY_ENV, "test-secret")
     config = _config()
     readiness = asyncio.run(arkhai_payments_preflight(config, {}, "seller"))
-    clause = SettlementPublicationClause.model_validate({
-        "mechanism": ARKHAI_PAYMENTS_MECHANISM, "asset": "USD/2", "rate": "1.25", "per": "hour",
-        "mechanism_input": {
-            "payee_account": PAYEE, "asset": "USD/2", "window": "P7D",
-            "dispute_window_seconds": 604800,
-            **({"delivery_deadline_seconds": configured} if configured is not None else {}),
-        },
-    })
-    resources = {**_resources(clause), "compute": compute, "delivery_deadline_seconds": pool}
+    clause = _deadline_clause(configured)
+    capped: list[tuple[int, int]] = []
+    resources = {**_resources(clause), "compute": True, "pool_delivery_deadline": PoolDeliveryDeadline(
+        pool, capped=lambda configured, published: capped.append((configured, published)),
+    )}
 
     (option,) = arkhai_payments_option_builder(config, readiness, resources, "seller")["settlement_options"]
 
     assert option["lifecycle"].get("delivery_deadline_seconds") == published
+    assert capped == ([(configured, published)] if configured is not None and published != configured else [])
     # The deadline is a lifecycle term, never a settlement parameter.
     assert "delivery_deadline_seconds" not in option["settlement"]
+    without_pool = {key: value for key, value in resources.items() if key != "pool_delivery_deadline"}
+    (own,) = arkhai_payments_option_builder(config, readiness, without_pool, "seller")["settlement_options"]
+    assert own["lifecycle"].get("delivery_deadline_seconds") == configured
+
+
+def test_publication_builder_refuses_a_window_short_of_the_pool_s_deadline_as_its_own_kind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A once clause stating no deadline publishes its pool's 7200 seconds,
+    which its window of 3600 cannot cover: the refusal is the type publication
+    turns into the refusal of that option alone."""
+    monkeypatch.setenv(API_KEY_ENV, "test-secret")
+    config = _config()
+    readiness = asyncio.run(arkhai_payments_preflight(config, {}, "seller"))
+    clause = _deadline_clause(None, dispute_window_seconds=3600)
+    resources = {**_resources(clause), "compute": True, "pool_delivery_deadline": PoolDeliveryDeadline(7200)}
+    with pytest.raises(DisputeWindowBeforeDeadline):
+        arkhai_payments_option_builder(config, readiness, resources, "seller")
+
+
+def _deadline_clause(configured: int | None, *, dispute_window_seconds: int = 604800) -> SettlementPublicationClause:
+    return SettlementPublicationClause.model_validate({
+        "mechanism": ARKHAI_PAYMENTS_MECHANISM, "asset": "USD/2", "rate": "1.25", "per": "hour",
+        "mechanism_input": {
+            "payee_account": PAYEE, "asset": "USD/2", "window": "P7D",
+            "dispute_window_seconds": dispute_window_seconds,
+            **({"delivery_deadline_seconds": configured} if configured is not None else {}),
+        },
+    })
 
 
 def test_publication_builder_rejects_precision_loss_and_fractional_base_units(

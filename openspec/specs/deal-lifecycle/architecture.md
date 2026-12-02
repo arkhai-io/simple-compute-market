@@ -158,7 +158,7 @@ and one stopped mid-page services that page again.
 
 End service retains every final request: stable source identity, actor, cause,
 instant, evidence and controlling source, including equal-time/superseded requests.
-Earliest instant wins; stable identity orders ties (buyer-surrender/payment-stop
+The earliest instant among the requests that echo no other wins; stable identity orders ties (buyer-surrender/payment-stop
 sources sort before site-event echoes)
 ([`adversarial-design.md`, "Ties are broken by a stated rule"](../../../docs/guidance/engineering/adversarial-design.md#ties-are-broken-by-a-stated-rule)). There is one delivery end, not separate
 local financial and physical end decisions. Ruling attribution uses the pinned
@@ -182,6 +182,25 @@ second fault. `resolve_correction` validates and adopts that controller in the s
 journal without rewriting the immutable report. A later source is only evidence
 once the selected end is classified; a pending selected report cannot discharge an
 independently established seller failure's filing.
+
+**An echo is never the deal's end.** The deal's end is the earliest request that
+echoes no other: `EndSession.selected_end` (`kit/deal-servicing`'s `journal.py`) skips
+every request naming a controlling end, whatever its instant, and the lifecycle read,
+the delivery path's end hand-off and admission all read the end through it. A
+controlling end precedes the report it controls, which `_validate_controlling`
+enforces, with one exception: the journal's own missed delivery deadline may control
+a site report naming an earlier instant. A site report's instant is on the site's
+clock and the storefront's ends on its own, and the journal orders them by those
+numbers together, so a site clock behind the storefront's by more than the gap
+between approval and commit names an earlier instant for an activation lapse the
+storefront's missed deadline preceded in real time. The report still echoes that
+failure, so the echo neither moves the end nor files again. No other echo precedes
+its controlling end; where one shares its controlling end's instant and its source
+identity sorts first, as a site's release-failure report beside its lapse report
+does, the rule moves only the attribution to the controlling end, never the end's
+instant. Leaving such a report pending instead would make an unclassified report
+the deal's end at the site's instant, since the journal selects the earliest
+request.
 
 **One compute-family classifier for every payment stop.** `classify_payment_stop`
 (`arkhai_compute.end_classification`), beside the site classifier and `payment_actor`,
@@ -438,6 +457,51 @@ so buyer protection cannot depend on receiving it
 ([`adversarial-design.md`, "The party a record protects keeps it"](../../../docs/guidance/engineering/adversarial-design.md#the-party-a-record-protects-keeps-it)).
 See [site capacity](../site-capacity/architecture.md#intended-end-evidence) and
 [physical provisioning](../physical-provisioning/architecture.md#lease-end-report-delivery).
+
+**An activation lapse is classified by its cause and its phase.** A site that claims
+an unactivated lease at its activation deadline reports cause `activation_lapsed`,
+phase `activation` and the deadline as its claimed deadline, beside the phases `lease`
+and `reservation`. The site's deadline is its capacity safeguard, recorded from its
+own commit, not the buyer's: the deadline is met by the storefront's durable
+`available` record, and the storefront's own deadline rule and its `delivery_end`
+filing never wait for the report. `classify_site_end`
+(`arkhai_compute.end_classification`) reads an activation-phase report by its cause
+alone, from the deal's classified ends (`ClassifiedEnd`, which `site_classification`
+builds from the journal's requests and their classifications), its own `deadline`,
+and whether a payment observation is still awaited:
+
+| Report | Classification |
+|---|---|
+| `activation_lapsed`, the storefront's own missed `delivery_deadline` end recorded | an echo of it, whichever instant is earlier |
+| `activation_lapsed`, a lawful end recorded at or before its instant | an echo of the earliest such end |
+| `activation_lapsed`, the deal's own deadline passed strictly before its instant and not yet recorded | pending: end service records that missed deadline with its filing at its next admission, and the report then echoes it, so classifying it first would file one failure twice |
+| `activation_lapsed`, nothing available and no payment observation awaited | `activation_lapse`, the seller's failure, with its never-delivered filing |
+| `activation_lapsed`, otherwise | pending |
+| `release_failed` with phase `activation` | an echo of the `lease_ended` end classified at the same instant; pending until that end is classified |
+| any other cause with phase `activation` | pending |
+
+A deadline passes only after its instant, as end service counts it, so a lapse at the
+deal's own deadline is the seller's: pending there, it would wait for a missed
+deadline end service never records behind a report already ending the deal at that
+instant. A report naming the activation phase while something is available stays
+pending, since the storefront recorded availability the site never saw activated.
+Whether a payment observation is awaited is end service's own rule, which its
+deadline barrier applies: `payment_unobserved(session, record, instant)`, exported by
+`kit/deal-servicing`'s journal, answers true for a deal that is not once-only until a
+payment observation is made at or after the instant, and false for a once-only deal or
+one with no seller projection. Both storefronts' callers of the classifier — the VM
+storefront's `end_classification.py` and the bare-metal storefront's `lifecycle.py` —
+ask it at the report's instant. A site failing a direct release out of `leased`
+records the end report its claim names first, in the same transaction, so a release
+failure never stands as a lapse's only report ([site capacity](../site-capacity/architecture.md#intended-end-evidence)).
+
+**A report outside every deal is acknowledged.** The site records a lease-end report
+for every release, an administrator's reservation's included, and parks a destination
+that answers 404 as one that takes no reports. Both compute storefronts therefore
+answer a report pushed by the reporting site's own service peer for a reservation none
+of their deals holds with `{"status": "no_deal"}` and record nothing, after checking the
+caller and that the path names the report's reservation, so one administrative release
+never stops the site's later reports to the storefront.
 
 Evidence is keyed by negotiation because acceptance precedes commitment. Both
 parties keep the counterparty's signed acceptance-path message, peer envelopes,

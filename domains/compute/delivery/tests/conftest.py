@@ -73,6 +73,8 @@ class FakeSite:
         self.calls: list[str] = []
         #: Each commit's requested window, as sent.
         self.commits: list[tuple[str, str | None, str | None]] = []
+        #: Each commit's accepted delivery deadline, as sent.
+        self.commit_deadlines: list[int | None] = []
         #: An answer raised before an operation takes effect.
         self.refuse_first: dict[str, SiteCapacityClientError] = {}
         #: Called as an operation arrives, before it takes effect.
@@ -120,8 +122,10 @@ class FakeSite:
         self.rows[reservation_id].update(state="released", failure_reason="hold_expired")
 
     async def commit(self, *, resource_id, capacity_reservation_id, lease_start_utc=None,
-                     lease_end_utc=None, idempotency_ref=None, deal_ref=None, site_id=None):
+                     lease_end_utc=None, idempotency_ref=None, deal_ref=None,
+                     delivery_deadline_seconds=None, site_id=None):
         self.commits.append((capacity_reservation_id, lease_start_utc, lease_end_utc))
+        self.commit_deadlines.append(delivery_deadline_seconds)
         self._arrive("commit")
         row = self.rows.get(capacity_reservation_id)
         if row is None:
@@ -424,6 +428,22 @@ class Rig:
     def record(self) -> DeliveryRecord:
         with transaction(self.path) as conn:
             return EndSession(conn).read(self.negotiation_id)
+
+    def another_deal(self, negotiation_id: str, **register: Any) -> None:
+        """Make the rig drive ``negotiation_id``, registered with ``register``.
+
+        The rig's payment adapter is bound to one deal, so the new deal gets
+        its own, whose commitment validator answers as the rig's does.
+        """
+        async def validate(evidence):
+            self.validations.append(self.commitment_valid[0])
+            return self.commitment_valid[0]
+
+        self.negotiation_id = negotiation_id
+        self.adapter.inner = AlkahestOnceAdapter(
+            negotiation_id=negotiation_id, commitment_ref="commitment", validate_commitment=validate,
+        )
+        self.register(**register)
 
     def register(self, *, start: int = START, term_end: int | None = None, committed_at: int | None = None,
                  delivery_deadline_seconds: int | None = None, once_only: bool = True) -> None:

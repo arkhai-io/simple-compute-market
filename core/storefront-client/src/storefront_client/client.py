@@ -1375,6 +1375,45 @@ class StorefrontClient(_StorefrontClientBase):
             origin=origin,
         )
 
+    async def report_lease_ended(
+        self,
+        capacity_reservation_id: str,
+        report: dict[str, Any],
+        *,
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> dict[str, Any]:
+        """Post a site's signed lease-end report to the storefront's
+        lease-ended callback, ``POST
+        /api/v1/capacity/reservations/{capacity_reservation_id}/lease-ended``.
+
+        ``report`` is the signed report as the site signed it — its JSON
+        object of ``payload``, ``signer`` and ``proof`` — sent exactly as
+        given. The storefront binds the reported reservation and site to
+        ``capacity_reservation_id`` and the calling service peer, and verifies
+        the site's proof over the payload before it records the report against
+        a deal. The answer is the storefront's verified JSON object, whose
+        shape its domain declares for a recorded report, and ``{"status":
+        "no_deal"}`` for a reservation no deal holds; a storefront that does
+        not take reports answers 404, 405 or 501, or ``{"status":
+        "unsupported"}``.
+
+        The route re-runs on an exact retry, and a report is recognised by its
+        event, so a report resent under the same ``request_id`` and ``origin``
+        after an uncertain acknowledgement converges on the end already
+        recorded. A changed reuse of a remembered ``request_id`` is refused
+        locally.
+        """
+        return await self._authenticated_post(
+            f"/api/v1/capacity/reservations/{capacity_reservation_id}/lease-ended",
+            report,
+            role="service",
+            operation="lease_ended",
+            resource=capacity_reservation_id,
+            request_id=request_id,
+            origin=origin,
+        )
+
     async def evaluate_negotiate(
         self,
         listing_id: str,
@@ -2662,6 +2701,45 @@ class SyncStorefrontClient(_StorefrontClientBase):
             body,
             role="service",
             operation="fulfillment_capacity_released",
+            resource=capacity_reservation_id,
+            request_id=request_id,
+            origin=origin,
+        )
+
+    def report_lease_ended(
+        self,
+        capacity_reservation_id: str,
+        report: dict[str, Any],
+        *,
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> dict[str, Any]:
+        """Post a site's signed lease-end report to the storefront's
+        lease-ended callback, ``POST
+        /api/v1/capacity/reservations/{capacity_reservation_id}/lease-ended``.
+
+        ``report`` is the signed report as the site signed it — its JSON
+        object of ``payload``, ``signer`` and ``proof`` — sent exactly as
+        given. The storefront binds the reported reservation and site to
+        ``capacity_reservation_id`` and the calling service peer, and verifies
+        the site's proof over the payload before it records the report against
+        a deal. The answer is the storefront's verified JSON object, whose
+        shape its domain declares for a recorded report, and ``{"status":
+        "no_deal"}`` for a reservation no deal holds; a storefront that does
+        not take reports answers 404, 405 or 501, or ``{"status":
+        "unsupported"}``.
+
+        The route re-runs on an exact retry, and a report is recognised by its
+        event, so a report resent under the same ``request_id`` and ``origin``
+        after an uncertain acknowledgement converges on the end already
+        recorded. A changed reuse of a remembered ``request_id`` is refused
+        locally.
+        """
+        return self._authenticated_post(
+            f"/api/v1/capacity/reservations/{capacity_reservation_id}/lease-ended",
+            report,
+            role="service",
+            operation="lease_ended",
             resource=capacity_reservation_id,
             request_id=request_id,
             origin=origin,
