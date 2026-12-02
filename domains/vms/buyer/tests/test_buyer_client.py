@@ -31,6 +31,7 @@ from market_core.schemas import (
     SettlementSelection,
     derive_settlement_option_id,
 )
+from market_identity import principal_text
 from arkhai_vms_buyer.buyer_client import NegotiationOutcome, negotiate_with_seller
 from arkhai_vms import VmProvisionTerms, make_vm_provision_terms
 from identity_helpers import (
@@ -900,7 +901,7 @@ def test_buyer_exits_when_seller_unreasonable(mock_urlopen):
 
 
 @patch("core_buyer.negotiation_client.urllib.request.urlopen")
-def test_signed_requests_include_signature_and_timestamp(mock_urlopen):
+def test_signed_requests_carry_the_version_3_signature(mock_urlopen):
     seen_headers = []
 
     def _capture(req, timeout=None):
@@ -931,15 +932,14 @@ def test_signed_requests_include_signature_and_timestamp(mock_urlopen):
     hdrs = seen_headers[0]
     # urllib capitalizes — normalize.
     hdrs_lower = {k.lower(): v for k, v in hdrs.items()}
-    assert hdrs_lower["x-market-signature-version"] == (
-        "arkhai.market-request-signature.v2"
-    )
-    assert hdrs_lower["x-market-identity-scheme"] == "ed25519"
-    assert hdrs_lower["x-market-identity-identifier"] == (
-        BUYER_SIGNER.identity.identifier
-    )
-    assert hdrs_lower["x-market-signature"]
-    assert hdrs_lower["x-market-timestamp"].isdigit()
+    assert hdrs_lower["market-role"] == "buyer"
+    assert hdrs_lower["market-operation"] == "negotiate_new"
+    assert hdrs_lower["market-resource"] == "seller-1"
+    signature_input = hdrs_lower["signature-input"]
+    assert 'tag="arkhai.market-request-signature.v3"' in signature_input
+    assert f'keyid="{principal_text(BUYER_SIGNER.identity)}"' in signature_input
+    assert "created=" in signature_input
+    assert hdrs_lower["signature"]
 
 
 @patch("core_buyer.negotiation_client.urllib.request.urlopen")

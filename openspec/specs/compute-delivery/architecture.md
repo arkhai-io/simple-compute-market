@@ -258,6 +258,8 @@ fetch and at the current one if it changed — and discards the fetched material
 end won. A truncation still in the future discloses. No payment adapter is called, so
 a credential read reaches no payment authority. Physical teardown revokes material
 already disclosed; nothing claims to retract a response already in flight.
+Neither compute storefront stores a credential: a storefront records only how to
+reach a delivery, never the secret that admits a client to it.
 
 Each compute storefront declares its credential-capable routes beside their operation
 names — VM's `settle` and `settle-status`, bare metal's `access` and `status` — as a

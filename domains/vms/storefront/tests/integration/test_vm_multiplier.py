@@ -193,7 +193,7 @@ async def test_smaller_agreed_shape_reaches_the_committed_reservation(db, site_a
         reservation_id = accepted_hold.capacity_reservation_id
     else:
         reserved = await capacity.reserve(
-            binding, claim=claim.claim, deal_ref=claim.deal_ref,
+            binding, placement_key="neg-1:hold", claim=claim.claim, deal_ref=claim.deal_ref,
             lease_start_utc=window.start_utc, lease_duration_seconds=window.duration_seconds,
         )
         reservation_id = reserved["capacity_reservation_id"]

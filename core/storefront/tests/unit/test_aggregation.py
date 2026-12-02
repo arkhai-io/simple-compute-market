@@ -37,6 +37,7 @@ class FakeSite:
         self.committed_deals: list[dict | None] = []
         self.activations: list[str] = []
         self.reserve_call_count = 0
+        self.placement_keys: list[str] = []
         self._seq = 0
 
     def _check(self) -> None:
@@ -73,6 +74,7 @@ class FakeSite:
     async def reserve(
         self,
         *,
+        placement_key,
         claim=None,
         deal_ref=None,
         ttl_seconds=None,
@@ -80,6 +82,7 @@ class FakeSite:
         lease_duration_seconds=None,
     ):
         self.reserve_call_count += 1
+        self.placement_keys.append(placement_key)
         self._check()
         requested = int((claim or {}).get("gpu_count") or 1)
         if self.available < requested:
@@ -107,7 +110,7 @@ class FakeSite:
             "lease_end_utc": lease_end_utc,
         }
 
-    async def release(self, *, capacity_reservation_id=None, deal_ref=None, **extra):
+    async def release(self, *, capacity_reservation_id, **extra):
         self._check()
         if capacity_reservation_id not in self.reservations:
             return None
@@ -182,12 +185,14 @@ async def test_reserve_fill_first_packs_then_falls_back():
     # dc-a (4 units) fills first…
     for _ in range(4):
         reserved = await client.reserve(
+            placement_key="neg-1:hold",
             claim={"offering_mode": "vm", "gpu_count": 1},
             deal_ref={},
         )
         assert reserved["site"] == "dc-a"
     # …then dc-b takes the overflow.
     reserved = await client.reserve(
+        placement_key="neg-2:hold",
         claim={"offering_mode": "vm", "gpu_count": 1},
         deal_ref={},
     )
@@ -199,10 +204,12 @@ async def test_reserve_fill_first_packs_then_falls_back():
 async def test_reserve_returns_none_only_when_every_site_refuses():
     client, a, b = _aggregate()
     assert await client.reserve(
+        placement_key="neg-3:hold",
         claim={"offering_mode": "vm", "gpu_count": 6},
         deal_ref={},
     ) is not None  # b fits
     assert await client.reserve(
+        placement_key="neg-4:hold",
         claim={"offering_mode": "vm", "gpu_count": 6},
         deal_ref={},
     ) is None
@@ -213,6 +220,7 @@ async def test_reserve_falls_back_past_a_broken_site():
     client, a, b = _aggregate(placement=fill_first)
     a.broken = True
     reserved = await client.reserve(
+        placement_key="neg-5:hold",
         claim={"offering_mode": "vm", "gpu_count": 1},
         deal_ref={},
     )
@@ -225,6 +233,7 @@ async def test_most_available_spreads():
     # b (8 free) beats a (4 free).
     assert (
         await client.reserve(
+            placement_key="neg-6:hold",
             claim={"offering_mode": "vm", "gpu_count": 1},
             deal_ref={},
         )
@@ -235,6 +244,7 @@ async def test_most_available_spreads():
 async def test_writes_route_to_the_owning_site():
     client, a, b = _aggregate(placement=fill_first)
     reserved = await client.reserve(
+        placement_key="neg-7:hold",
         claim={"offering_mode": "vm", "gpu_count": 2},
         deal_ref={},
     )
@@ -267,6 +277,7 @@ async def test_writes_route_to_the_owning_site():
 async def test_an_activation_naming_its_site_reaches_only_that_site():
     client, a, b = _aggregate(placement=fill_first)
     reserved = await client.reserve(
+        placement_key="neg-8:hold",
         claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={},
     )
 
@@ -364,6 +375,7 @@ async def test_reserve_with_no_site_still_uses_placement_fan_out():
     mapping."""
     client, a, b = _aggregate(placement=fill_first)
     reserved = await client.reserve(
+        placement_key="neg-9:hold",
         claim={"offering_mode": "vm", "gpu_count": 1},
         deal_ref={},
         site=None,
@@ -375,6 +387,7 @@ async def test_reserve_with_no_site_still_uses_placement_fan_out():
 async def test_reserve_pinned_to_a_site_reserves_there():
     client, a, b = _aggregate()
     reserved = await client.reserve(
+        placement_key="neg-10:hold",
         claim={"offering_mode": "vm", "gpu_count": 1},
         deal_ref={},
         site="dc-b",
@@ -393,12 +406,14 @@ async def test_reserve_pinned_to_a_site_ignores_placement_preference():
     # Confirm placement really would pick the other site if left to
     # choose -- otherwise this test wouldn't actually exercise anything.
     unpinned = await client.reserve(
+        placement_key="neg-11:hold",
         claim={"offering_mode": "vm", "gpu_count": 1},
         deal_ref={},
     )
     assert unpinned["site"] == "dc-b"
 
     pinned = await client.reserve(
+        placement_key="neg-12:hold",
         claim={"offering_mode": "vm", "gpu_count": 1},
         deal_ref={},
         site="dc-a",
@@ -411,6 +426,7 @@ async def test_reserve_pinned_to_an_unknown_site_raises():
     client, a, b = _aggregate()
     with pytest.raises(KeyError):
         await client.reserve(
+            placement_key="neg-13:hold",
             claim={"offering_mode": "vm", "gpu_count": 1},
             deal_ref={},
             site="dc-ghost",
@@ -426,6 +442,7 @@ async def test_reserve_pinned_to_a_broken_site_propagates_not_falls_back():
     a.broken = True
     with pytest.raises(ConnectionError):
         await client.reserve(
+            placement_key="neg-14:hold",
             claim={"offering_mode": "vm", "gpu_count": 1},
             deal_ref={},
             site="dc-a",
@@ -440,6 +457,7 @@ async def test_reserve_pinned_returns_none_on_refusal_not_an_exception():
     still returns None, same as the placement path's per-site refusal."""
     client, a, b = _aggregate()
     reserved = await client.reserve(
+        placement_key="neg-15:hold",
         claim={"offering_mode": "vm", "gpu_count": 99},
         deal_ref={},
         site="dc-a",
@@ -451,6 +469,7 @@ async def test_reserve_pinned_returns_none_on_refusal_not_an_exception():
 async def test_reserve_pinned_records_the_reservation_site():
     client, a, b = _aggregate()
     reserved = await client.reserve(
+        placement_key="neg-16:hold",
         claim={"offering_mode": "vm", "gpu_count": 1},
         deal_ref={},
         site="dc-b",
@@ -473,6 +492,7 @@ async def test_reserve_by_placement_actually_calls_the_winning_sites_reserve():
     client, a, b = _aggregate(placement=fill_first)
     assert a.reserve_call_count == 0
     reserved = await client.reserve(
+        placement_key="neg-17:hold",
         claim={"offering_mode": "vm", "gpu_count": 1},
         deal_ref={},
     )
@@ -488,12 +508,15 @@ async def test_reserve_by_placement_calls_every_site_it_actually_falls_back_thro
     client, a, b = _aggregate(placement=fill_first)
     a.units = 0  # a refuses immediately, no capacity
     reserved = await client.reserve(
+        placement_key="neg-18:hold",
         claim={"offering_mode": "vm", "gpu_count": 1},
         deal_ref={},
     )
     assert reserved["site"] == "dc-b"
     assert a.reserve_call_count == 1  # visited and asked, not skipped
     assert b.reserve_call_count == 1
+    # Each site visited is asked for the same placement.
+    assert a.placement_keys == b.placement_keys == ["neg-18:hold"]
 
 
 @pytest.mark.asyncio
@@ -501,11 +524,13 @@ async def test_reserve_pinned_to_a_site_actually_calls_that_sites_reserve():
     client, a, b = _aggregate()
     assert b.reserve_call_count == 0
     await client.reserve(
+        placement_key="neg-19:hold",
         claim={"offering_mode": "vm", "gpu_count": 1},
         deal_ref={},
         site="dc-b",
     )
     assert b.reserve_call_count == 1
+    assert b.placement_keys == ["neg-19:hold"]
     assert a.reserve_call_count == 0  # not pinned, never touched
 
 
@@ -516,6 +541,7 @@ async def test_reserve_pinned_call_count_is_exactly_one_even_on_refusal():
     answering "no" without a live round trip."""
     client, a, b = _aggregate()
     reserved = await client.reserve(
+        placement_key="neg-20:hold",
         claim={"offering_mode": "vm", "gpu_count": 99},
         deal_ref={},
         site="dc-a",
@@ -530,6 +556,7 @@ async def test_cold_cache_fans_out_to_find_the_owner():
     every site and the holder answers."""
     client, a, b = _aggregate()
     reserved = await client.reserve(
+        placement_key="neg-21:hold",
         claim={"offering_mode": "vm", "gpu_count": 5},
         deal_ref={},
     )  # lands on b

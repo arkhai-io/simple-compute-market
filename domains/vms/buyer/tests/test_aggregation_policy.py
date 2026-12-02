@@ -269,7 +269,7 @@ def _route_by_url(routes: dict[str, list]):
                     signed_response_headers(req, nxt)
                     if not isinstance(nxt, str)
                     and any(
-                        name.lower() == "x-market-request-id"
+                        name.lower() == "market-request-id"
                         for name, _value in req.header_items()
                     )
                     else {}

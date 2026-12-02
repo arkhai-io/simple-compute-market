@@ -85,6 +85,16 @@ async def _default_settlement_provider() -> list[dict[str, Any]] | None:
     return [status.safe_projection() for status in await composition.readiness()]
 
 
+async def _default_introduction_custody_provider() -> dict[str, Any] | None:
+    """Introduction custody's live status: the retention window and how far past
+    it the oldest unredacted introduction is, and the primary key with what each
+    key holds; ``None`` while contact exchange is not composed."""
+    contact_exchange = _container.resolved_contact_exchange
+    if contact_exchange is None:
+        return None
+    return await contact_exchange.custody_status()
+
+
 async def _default_unserviceable_deals_provider() -> list[dict[str, str]] | None:
     """Each open deal the configuration composes no adapter for, with the
     configuration that would; ``None`` when no deal lifecycle is composed."""
@@ -139,6 +149,9 @@ class SystemService:
         unserviceable_deals_provider: (
             Callable[[], Awaitable[list[dict[str, str]] | None]] | None
         ) = None,
+        introduction_custody_provider: (
+            Callable[[], Awaitable[dict[str, Any] | None]] | None
+        ) = None,
         registry_probe_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._db = sqlite_client
@@ -170,6 +183,9 @@ class SystemService:
         self._settlement_provider = settlement_provider or _default_settlement_provider
         self._unserviceable_deals_provider = (
             unserviceable_deals_provider or _default_unserviceable_deals_provider
+        )
+        self._introduction_custody_provider = (
+            introduction_custody_provider or _default_introduction_custody_provider
         )
 
     # ------------------------------------------------------------------
@@ -315,6 +331,10 @@ class SystemService:
                 result["unserviceable_deals"] = await self._unserviceable_deals_provider()
             except Exception:
                 result["unserviceable_deals"] = None
+            try:
+                result["introduction_custody"] = await self._introduction_custody_provider()
+            except Exception:
+                result["introduction_custody"] = None
 
         return result
 

@@ -1,7 +1,7 @@
 """Site-authority capacity ledger.
 
 The authoritative resource ledger for this site
-(docs/development/ARCHITECTURE.md, "Capacity and the Site Authority"):
+(docs/development/ARCHITECTURE.md, "Site authority"):
 unit-counted resources, reservation holds with their lease tail, and the
 anonymous versioned capacity-event feed. Storefronts reach it through
 the ``/api/v1/capacity`` HTTP surface, which mirrors the
@@ -247,18 +247,14 @@ def _requested_offering_mode(
     return raw
 
 
-def _placement_key(deal_ref: Mapping[str, Any]) -> str | None:
-    """The placement key a reserve's ``deal_ref`` carries, if any.
+def _placement_key(raw: Any) -> str:
+    """A reserve's placement key, refused unless a non-empty string.
 
-    The key is opaque to the site: it names a deal and the purpose of one
-    placement for it, and the site uses it only to find the reservation that
-    placement recorded.
+    The key is opaque to the site: it names one placement, and the site uses
+    it only to find the reservation that placement recorded.
     """
-    raw = deal_ref.get("placement_key")
-    if raw is None:
-        return None
     if not isinstance(raw, str) or not raw.strip():
-        raise ValueError("deal_ref.placement_key must be a non-empty string")
+        raise ValueError("placement_key must be a non-empty string")
     return raw
 
 
@@ -1255,6 +1251,7 @@ class CapacityLedgerService:
     def reserve(
         self,
         *,
+        placement_key: str,
         claim: Mapping[str, Any] | None = None,
         deal_ref: Mapping[str, Any] | None = None,
         ttl_seconds: float | None = None,
@@ -1263,32 +1260,20 @@ class CapacityLedgerService:
     ) -> dict[str, Any] | None:
         """Atomically check-and-reserve capacity matching ``claim``.
 
-        Idempotent by ``deal_ref["placement_key"]`` when present: a replay
+        Idempotent by ``placement_key``, which names one placement: a replay
         under a recorded key returns that reservation in whatever state it
         has reached -- held, committed, released, or lapsed -- and admits
         nothing, and a replay that asks for anything the recorded
         reservation was not admitted for is refused with
-        :class:`CapacityConflictError` and nothing written. Unlike the
-        escrow lookup below, a released reservation still answers its key:
-        a caller whose acknowledgement was lost must learn that its own
-        placement lapsed, not receive a fresh hold in its place, and a new
-        placement for the same deal names a new key. A keyed reserve whose
-        escrow already holds a reservation placed without a key adopts that
-        reservation under its key; one held under another key is refused.
-
-        Otherwise idempotent by ``deal_ref["escrow_uid"]`` when present: a repeat
-        call for the same escrow_uid returns the existing held reservation
-        (``reserved``/``provisioning``/``leased``/etc. -- anything in
-        ``HELD_RESERVATION_STATES``) rather than minting a second one. This
-        closes the gap a caller retrying ``reserve()`` after a crash would
-        otherwise hit -- without it, a retry before the first reservation's
-        identity was durably recorded elsewhere would reserve a second,
-        orphaned unit of capacity for the same deal. An escrow_uid whose
-        prior reservation already expired or was released is not found
-        here (``_expire_stale_holds`` above already moved it out of
-        ``HELD_RESERVATION_STATES``), so a genuinely new attempt after
-        expiry still reserves fresh, correctly.
+        :class:`CapacityConflictError` and nothing written. A released
+        reservation still answers its key: a caller whose acknowledgement was
+        lost must learn that its own placement lapsed, not receive a fresh
+        hold in its place, and a new placement for the same deal names a new
+        key. ``deal_ref`` is bookkeeping recorded on the reservation; a
+        reserve whose ``escrow_uid`` another held reservation already holds
+        is refused.
         """
+        placement_key = _placement_key(placement_key)
         requested = _requested_dimensions(
             claim,
             unit_claim_keys=self._unit_claim_keys,
@@ -1310,18 +1295,13 @@ class CapacityLedgerService:
         )
         deal = dict(deal_ref or {})
         escrow_uid = deal.get("escrow_uid")
-        placement_key = _placement_key(deal)
-        placement_request = (
-            _placement_request(
-                resource_kind=resource_kind,
-                claim_attributes=claim_attributes,
-                requested=requested,
-                requested_mode=requested_mode,
-                lease_start_utc=lease_start_utc,
-                lease_duration_seconds=lease_duration_seconds,
-            )
-            if placement_key is not None
-            else None
+        placement_request = _placement_request(
+            resource_kind=resource_kind,
+            claim_attributes=claim_attributes,
+            requested=requested,
+            requested_mode=requested_mode,
+            lease_start_utc=lease_start_utc,
+            lease_duration_seconds=lease_duration_seconds,
         )
         window_start, window_end = _lease_window(
             lease_start_utc=lease_start_utc,
@@ -1330,41 +1310,28 @@ class CapacityLedgerService:
         with self.serialized(), self._session_factory() as db:
             self._expire_stale_holds(db)
             _begin_decision_transaction(db)
-            if placement_key is not None:
-                recorded = (
-                    db.query(CapacityReservation)
-                    .filter(CapacityReservation.placement_key == placement_key)
-                    .one_or_none()
-                )
-                if recorded is not None:
-                    if recorded.placement_request != placement_request:
-                        raise CapacityConflictError(
-                            f"placement {placement_key!r} was reserved for a "
-                            "different claim, offering mode or lease window"
-                        )
-                    return self._reservation_payload_for_reserve(db, recorded)
+            recorded = (
+                db.query(CapacityReservation)
+                .filter(CapacityReservation.placement_key == placement_key)
+                .one_or_none()
+            )
+            if recorded is not None:
+                if recorded.placement_request != placement_request:
+                    raise CapacityConflictError(
+                        f"placement {placement_key!r} was reserved for a "
+                        "different claim, offering mode or lease window"
+                    )
+                return self._reservation_payload_for_reserve(db, recorded)
             if escrow_uid:
+                # The escrow's held reservation belongs to another placement:
+                # it is not this one's to answer with, nor to hold beside.
                 existing = self._find_reservation(db, escrow_uid=escrow_uid)
                 if existing is not None:
-                    if existing.offering_mode != requested_mode:
-                        raise CapacityConflictError(
-                            "offering_mode does not match the existing reservation"
-                        )
-                    if placement_key is not None:
-                        # The escrow's held reservation belongs to another
-                        # placement, or to none. Another placement's row is not
-                        # this one's to answer with; a row placed without a key
-                        # is adopted under this one, so its replay finds the row
-                        # once it is released rather than admitting a fresh one.
-                        if existing.placement_key is not None:
-                            raise CapacityConflictError(
-                                f"escrow {escrow_uid!r} is held by placement "
-                                f"{existing.placement_key!r}, not {placement_key!r}"
-                            )
-                        existing.placement_key = placement_key
-                        existing.placement_request = placement_request
-                        db.commit()
-                    return self._reservation_payload_for_reserve(db, existing)
+                    raise CapacityConflictError(
+                        f"escrow {escrow_uid!r} is held by reservation "
+                        f"{existing.capacity_reservation_id!r}, not by "
+                        f"placement {placement_key!r}"
+                    )
             match = self._find_candidate(db, claim, requested, window_start, window_end)
             if match is None:
                 return None
@@ -1771,8 +1738,7 @@ class CapacityLedgerService:
     def release(
         self,
         *,
-        capacity_reservation_id: str | None = None,
-        deal_ref: Mapping[str, Any] | None = None,
+        capacity_reservation_id: str,
         forced: bool = False,
         failure_reason: str | None = None,
         failure_message: str | None = None,
@@ -1794,12 +1760,9 @@ class CapacityLedgerService:
             if forced
             else ReservationState.released.value
         )
-        escrow_uid = dict(deal_ref or {}).get("escrow_uid")
         with self.serialized(), self._session_factory() as db:
             reservation = self._find_reservation(
-                db,
-                capacity_reservation_id=capacity_reservation_id,
-                escrow_uid=None if capacity_reservation_id else escrow_uid,
+                db, capacity_reservation_id=capacity_reservation_id
             )
             if reservation is None:
                 return None

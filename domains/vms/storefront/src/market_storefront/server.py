@@ -4,9 +4,8 @@ Mirrors provisioning/compute/service/src/compute_provisioning_service/main.py:
 
 * ``FastAPI(lifespan=lifespan)`` — resolves singletons, starts background tasks.
 * ``app.include_router()`` for every controller router.
-* Admin auth via FastAPI Security() on individual routers — no middleware.
-* X-Admin-Key OpenAPI security scheme registered so Swagger renders the
-  Authorize button.
+* Every signed route admits through the storefront's admission core
+  (``market_storefront.admission``), which wraps the whole application.
 
 Global pause state is read through the VM hook set injected into the shared
 negotiation runtime.
@@ -36,7 +35,6 @@ from market_capacity_publication import (
 )
 from market_core import MarketDomainContract
 from market_deal_servicing import create_lifecycle_router
-from market_identity import TrustedIdentitySet
 from market_capability_admissibility import Declaration
 from market_negotiation_runtime import NegotiationRuntime
 from market_pool_overrides import PoolOverrideService, SQLitePoolOverrideStore
@@ -69,15 +67,9 @@ from market_storefront.contact_exchange import (
 )
 from market_storefront.controllers.lease_reports import router as lease_reports_router
 from market_storefront.domain_runtime import validate_vm_storefront_domain
-from market_storefront.middleware.admin_identity import (
-    administrator_identity_middleware,
-    initialize_administrator_identities,
-    _active_administrators,
-)
-from market_storefront.middleware.seller_auth import listing_lifecycle_middleware
-from market_storefront.middleware.service_peer_auth import (
-    service_peer_callback_middleware,
-)
+from market_storefront.admission import PUBLIC_PATHS
+from market_storefront.admission import core as admission_core
+from market_storefront.admission import initialize_administrator_identities
 from market_storefront.negotiation_runtime import build_vm_negotiation_runtime
 from market_storefront.utils.config import (
     AGENT_ID,
@@ -562,6 +554,8 @@ async def _stop_vm_services(services: VmStorefrontServices) -> None:
         await services.settlement_composition.lifecycle.close()
     if services.settlement_composition.payments_coordinator is not None:
         await services.settlement_composition.payments_coordinator.stop()
+    if services.contact_exchange.custody is not None:
+        services.contact_exchange.custody.dispose()
     _container.clear_lifespan_state(registry=services.registry)
     logger.info("[SHUTDOWN] Storefront shutting down")
 
@@ -684,18 +678,13 @@ def build_vm_storefront_app(
                     introductions_router,
                     lease_reports_router,
                     *((time_router,) if StorefrontTimeRouteService().mounted else ()),
-                    create_lifecycle_router(lambda _: _container.resolved_settlement_composition.lifecycle.routes(
-                        TrustedIdentitySet(identities=tuple(_active_administrators(
-                            _container.resolved_sqlite_client.db_path,
-                            now=_container.resolved_settlement_composition.lifecycle.clock(),
-                        )))
-                    )),
+                    create_lifecycle_router(
+                        lambda: _container.resolved_settlement_composition.lifecycle.routes(),
+                        core=admission_core,
+                    ),
                 ),
-                middleware=(
-                    listing_lifecycle_middleware,
-                    service_peer_callback_middleware,
-                    administrator_identity_middleware,
-                ),
+                admission=admission_core,
+                unauthenticated=PUBLIC_PATHS,
             ),
         )
     )

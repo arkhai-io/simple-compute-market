@@ -26,7 +26,9 @@
 #                                           private_key = "<account 8's key>" and
 #                                           [Settlement.arkhai_payments] api_key =
 #                                           "<the payments lane double's seller
-#                                           token>", from its committed fixtures
+#                                           token>", from its committed fixtures,
+#                                           and [introduction_custody] keyset,
+#                                           from the committed Compose overlay
 #   arkhai-bare-metal-provisioning-identity `credential`: Anvil account 9's key
 # Its storefront shares release 1's CA bundle ConfigMap, which the same target
 # creates from the lane doubles' committed lane CA:

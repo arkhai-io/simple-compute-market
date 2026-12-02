@@ -153,10 +153,12 @@ async def settle_payment(
 
     Idempotent, so the buyer's retries and the seller's reconciliation pass
     take the same path: a recorded receipt is re-checked rather than fetched,
-    and a refund left ``refunding`` is completed instead of delivering.
+    and a refund left ``refunding`` is completed instead of delivering. A
+    settlement already recorded is answered from its record before the
+    listing's physical terms are checked, which govern only verifying a new
+    payment: a listing changed or removed since does not refuse its retry.
     """
 
-    await service.physical_terms(thread, negotiation_id)
     record = await service.db.load_bare_metal_settlement_record(
         negotiation_id=negotiation_id
     )
@@ -200,6 +202,7 @@ async def settle_payment(
             logger.error("stored payment receipt for %s no longer verifies", negotiation_id)
             raise SettlementRequestError("stored payment receipt does not prove this Agreement")
     else:
+        await service.physical_terms(thread, negotiation_id)
         outcome = await stage.check_receipt(agreement, data)
         if isinstance(outcome, ReceiptPending):
             return result(202, "pending", retryable=True)
@@ -350,9 +353,6 @@ async def verify_alkahest(
             "Alkahest settlement is not configured", status_code=503
         )
     existing = await service.db.load_escrow(escrow_uid=escrow_uid)
-    # The machine the deal delivers must still be the one its listing names;
-    # what the escrow must fund is the committed plan's, checked below.
-    await service.physical_terms(thread, request.negotiation_id)
     if request.buyer_evm_address is None:
         raise SettlementRequestError("Alkahest settlement requires buyer_evm_address")
     proposal = EscrowProposal.model_validate(thread.get("buyer_escrow_proposal"))
@@ -411,13 +411,21 @@ async def verify_alkahest(
             and record.materialization_state == "materialized"
         ]
         if len(adopted) == 1:
-            await service.persist_verified(
-                negotiation_id=request.negotiation_id,
-                settlement_ref=escrow_uid,
-                mechanism=ALKAHEST_MECHANISM,
-                thread=thread,
-                source={"obligation_ref": adopted[0].obligation_ref},
+            recorded = await service.db.load_bare_metal_settlement_record(
+                negotiation_id=request.negotiation_id
             )
+            if not (
+                recorded is not None
+                and recorded.get("status") == "settlement_verified"
+                and recorded.get("settlement_ref") == escrow_uid
+            ):
+                await service.persist_verified(
+                    negotiation_id=request.negotiation_id,
+                    settlement_ref=escrow_uid,
+                    mechanism=ALKAHEST_MECHANISM,
+                    thread=thread,
+                    source={"obligation_ref": adopted[0].obligation_ref},
+                )
             await service._step(adopted[0].obligation_ref)
             return service._response(
                 escrow_uid=escrow_uid,
@@ -431,6 +439,10 @@ async def verify_alkahest(
         if any(record.mechanism_ref == escrow_uid for record in records):
             raise SettlementRequestError("verified settlement adoption is incomplete")
 
+    # A settlement already adopted is answered above, from its record; verifying
+    # a new escrow needs the machine the deal delivers to still be the one its
+    # listing names, and what the escrow must fund is the committed plan's.
+    await service.physical_terms(thread, request.negotiation_id)
     client = service.chain_clients.get(proposal.chain_name)
     if client is None:
         raise SettlementRequestError(

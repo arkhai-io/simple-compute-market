@@ -19,15 +19,15 @@ from pathlib import Path
 
 import pytest
 from market_deal_lifecycle_buyer import FileEvidenceStore
+from market_deal_lifecycle_buyer.fixtures.evidence import build_v2_evidence_item
 from market_identity import (
     CapturedEnvelope,
-    RequestEnvelope,
-    ResponseEnvelope,
+    MarketRequest,
     TrustedIdentitySet,
-    canonical_body_hash,
-    sign_request,
-    sign_response,
+    sign_market_request,
+    sign_market_response,
 )
+from market_identity.fixtures.messages import build_v2_request, build_v2_response
 
 from arkhai_vms_buyer.pricing_record import (
     verified_pricing_publication,
@@ -65,7 +65,7 @@ def test_a_record_input_differing_from_the_signed_publication_is_refused(key):
 
 def test_a_publication_proof_for_another_operation_or_publisher_is_refused():
     record = _signed_record()
-    record["publisher_publication"]["request"]["operation"] = "listing.update"
+    record["publication"]["request"]["operation"] = "listing.update"
     with pytest.raises(ValueError, match="seller publication verification failed"):
         verified_pricing_publication(record)
     record = _signed_record()
@@ -74,9 +74,50 @@ def test_a_publication_proof_for_another_operation_or_publisher_is_refused():
         verified_pricing_publication(record)
 
 
-def test_a_record_that_kept_no_publication_proof_fails_closed():
-    record = {key: value for key, value in _signed_record().items()
-              if key not in {"publisher_publication", "publisher_principals"}}
+def _altered_body(publication: dict) -> None:
+    body = json.loads(base64.b64decode(publication["body_base64"]))
+    body["pricing"]["rate_structure"] = {"altered": True}
+    publication["body_base64"] = base64.b64encode(json.dumps(body).encode()).decode()
+
+
+def _altered_signing_time(publication: dict) -> None:
+    publication["request"]["timestamp"] += 1
+
+
+def _altered_audience(publication: dict) -> None:
+    publication["request"]["audience"] = [publication["request"]["principal"]]
+
+
+@pytest.mark.parametrize("alter", [_altered_body, _altered_signing_time, _altered_audience])
+def test_a_publication_record_altered_after_signing_is_refused(alter):
+    """The record keeps every value the seller's signature covers beside the exact
+    body, so changing any of them, or the body, fails its proof."""
+    record = _signed_record()
+    alter(record["publication"])
+    body = json.loads(base64.b64decode(record["publication"]["body_base64"]))
+    record["pricing"] = body["pricing"]
+    with pytest.raises(ValueError, match="seller publication verification failed: "):
+        verified_pricing_publication(record)
+
+
+def test_a_version_2_publication_retained_under_its_old_key_verifies():
+    record = _signed_record(version=2)
+    assert "publication" not in record
+    assert verified_pricing_publication(record)["listing_id"] == record["listing_id"]
+
+
+def test_a_version_2_publication_the_registry_carried_under_publication_verifies():
+    """A registry migrated from 0.4.0 serves a listing published then with its
+    version 2 publication under ``publication``."""
+    record = _signed_record(version=2)
+    record["publication"] = record.pop("publisher_publication")
+    assert verified_pricing_publication(record)["listing_id"] == record["listing_id"]
+
+
+@pytest.mark.parametrize("version", [3, 2])
+def test_a_record_that_kept_no_publication_proof_fails_closed(version):
+    record = {key: value for key, value in _signed_record(version=version).items()
+              if key not in {"publication", "publisher_publication", "publisher_principals"}}
     with pytest.raises(ValueError, match="requires retained seller publication proof and trust"):
         verified_pricing_publication(record)
 
@@ -99,9 +140,11 @@ def test_an_acceptance_pinning_another_multiplier_or_structure_is_refused(pin, r
 
 class _Exchange:
     """The signed requests and responses of one negotiation, archived as the
-    buyer's evidence store keeps them."""
+    buyer's evidence store keeps them: version 3 records, or version 2 envelopes as
+    a negotiation before the cutover left them."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, version: int = 3) -> None:
+        self.version = version
         self.store = FileEvidenceStore(path)
         self.record = _signed_record()
         self.agreement = _agreement(self.record, PERIOD_PRICE)
@@ -130,24 +173,43 @@ class _Exchange:
     def exchange(self, operation: str, request_body: dict, reply: dict, *, archive_request: bool = True) -> None:
         resource = self.agreement.listing_id if operation == "negotiate_new" else self.agreement.negotiation_id
         request_id = f"exchange-{self._timestamp}"
-        request = sign_request(signer=BUYER_SIGNER, envelope=RequestEnvelope(
-            principal=BUYER_SIGNER.identity, role="buyer", method="POST", operation=operation,
-            resource=resource, request_id=request_id, timestamp=self._timestamp,
-            body_hash=canonical_body_hash(request_body),
-        ))
-        response = sign_response(signer=SELLER_SIGNER, envelope=ResponseEnvelope(
-            principal=SELLER_SIGNER.identity, role="seller", method="POST", operation=operation,
-            resource=resource, request_id=request_id, timestamp=self._timestamp + 1, status=200,
-            body_hash=canonical_body_hash(reply),
-        ))
+        request_bytes, reply_bytes = json.dumps(request_body).encode(), json.dumps(reply).encode()
+        if self.version == 3:
+            sent = MarketRequest(
+                method="POST", role="buyer", operation=operation, resource=resource,
+                request_id=request_id, origin=self._timestamp,
+            )
+            request = sign_market_request(
+                signer=BUYER_SIGNER, request=sent, body=request_bytes, created=self._timestamp,
+                audience=SELLER_TRUST,
+            ).record
+            response = sign_market_response(
+                signer=SELLER_SIGNER, status=200, body=reply_bytes, request=sent.binding,
+                created=self._timestamp + 1,
+            ).record
+            assert request is not None
+            self.store.capture(CapturedEnvelope(response, reply_bytes, response.timestamp, SELLER_TRUST))
+            if archive_request:
+                self.store.capture(CapturedEnvelope(request, request_bytes, request.timestamp, _BUYER_TRUST))
+        else:
+            # A negotiation before the cutover left version 2 items, as the store
+            # kept them then.
+            fields = dict(method="POST", operation=operation, resource=resource, request_id=request_id)
+            v2_request = build_v2_request(
+                signer=BUYER_SIGNER, body=request_body, role="buyer", timestamp=self._timestamp, **fields,
+            )
+            v2_response = build_v2_response(
+                signer=SELLER_SIGNER, body=reply, role="seller", timestamp=self._timestamp + 1, **fields,
+            )
+            negotiation_id = self.agreement.negotiation_id
+            asyncio.run(self.store.put(negotiation_id, build_v2_evidence_item(
+                v2_response, body=reply_bytes, expected_principals=SELLER_TRUST,
+            )))
+            if archive_request:
+                asyncio.run(self.store.put(negotiation_id, build_v2_evidence_item(
+                    v2_request, body=request_bytes, expected_principals=_BUYER_TRUST,
+                )))
         self._timestamp += 2
-        self.store.capture(CapturedEnvelope(
-            response, json.dumps(reply).encode(), {}, response.timestamp, SELLER_TRUST,
-        ))
-        if archive_request:
-            self.store.capture(CapturedEnvelope(
-                request, json.dumps(request_body).encode(), {}, request.timestamp, _BUYER_TRUST,
-            ))
 
     def opening(self, multiplier: str = "10000") -> dict:
         return {
@@ -165,18 +227,20 @@ class _Exchange:
         return asyncio.run(self.store.read(self.agreement.negotiation_id))
 
 
-def test_an_immediate_acceptance_verifies_from_its_archived_exchange(tmp_path):
-    archive = _Exchange(tmp_path)
+@pytest.mark.parametrize("version", [3, 2])
+def test_an_immediate_acceptance_verifies_from_its_archived_exchange(tmp_path, version):
+    archive = _Exchange(tmp_path, version)
     archive.exchange("negotiate_new", archive.opening(), archive.acceptance(
         proposal={"fields": {"amount": "10000"}},
     ))
     archive.verify()
 
 
-def test_an_accepted_counter_verifies_at_the_multiplier_the_seller_countered(tmp_path):
+@pytest.mark.parametrize("version", [3, 2])
+def test_an_accepted_counter_verifies_at_the_multiplier_the_seller_countered(tmp_path, version):
     """The seller's acceptance of the buyer's accept carries no proposal: the
     multiplier it pins is the one the seller's signed counter offered."""
-    archive = _Exchange(tmp_path)
+    archive = _Exchange(tmp_path, version)
     archive.exchange("negotiate_new", archive.opening("9000"), archive.counter())
     archive.exchange(
         "negotiate_continue", {"action": "accept", "buyer_principal": archive.agreement.buyer},
@@ -185,8 +249,9 @@ def test_an_accepted_counter_verifies_at_the_multiplier_the_seller_countered(tmp
     archive.verify()
 
 
-def test_an_archived_acceptance_altered_after_signing_is_refused(tmp_path):
-    archive = _Exchange(tmp_path)
+@pytest.mark.parametrize("version", [3, 2])
+def test_an_archived_acceptance_altered_after_signing_is_refused(tmp_path, version):
+    archive = _Exchange(tmp_path, version)
     archive.exchange("negotiate_new", archive.opening(), archive.acceptance(
         proposal={"fields": {"amount": "10000"}},
     ))

@@ -1,9 +1,10 @@
-"""The grant-key stage route refuses a malformed body without quoting it.
+"""The relay route service's refusals.
 
 Unit level, per `docs/guidance/engineering/test-levels.md`: the framework-free
-route service over a mocked relay service. The body may carry a private key, so
-a refusal locates each problem and never repeats what was sent, a field name
-included.
+route service over a mocked relay service. The stage body may carry a private
+key, so a refusal locates each problem and never repeats what was sent, a field
+name included. A create repeated under a recorded identifier, and an activation
+naming a key that is not staged, are conflicts.
 """
 
 from __future__ import annotations
@@ -12,8 +13,15 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from compute_provisioning.relays import GrantKey, RelayRouteService, StagedGrantKeyView
+from compute_provisioning.relays import (
+    GrantKey,
+    RelayExistsError,
+    RelayGrantKeyNotStagedError,
+    RelayRouteService,
+    StagedGrantKeyView,
+)
 from compute_provisioning.route_errors import ProvisioningRouteError
+from compute_provisioning_contracts import RelayCreate, RelayGrantKeyActivate
 
 _KEY = GrantKey.generate().profile_form()
 
@@ -54,3 +62,34 @@ def test_no_key_asks_the_service_to_generate_one(payload):
     RelayRouteService(relays).stage_grant_key("site-a", payload)
 
     relays.stage_grant_key.assert_called_once_with("site-a", None)
+
+
+def test_a_create_under_a_recorded_id_is_a_conflict():
+    relays = MagicMock()
+    relays.create_relay.side_effect = RelayExistsError("Relay 'site-a' already exists")
+    body = RelayCreate(
+        id="site-a",
+        relay_addr="203.0.113.9",
+        relay_port=7000,
+        vm_port_range_start=6100,
+        vm_port_range_count=10,
+    )
+
+    with pytest.raises(ProvisioningRouteError) as refused:
+        RelayRouteService(relays).create_relay(body)
+
+    assert refused.value.status_code == 409
+    assert relays.create_relay.call_args.kwargs["relay_id"] == "site-a"
+
+
+def test_an_activation_names_its_key_and_a_key_not_staged_is_a_conflict():
+    relays = MagicMock()
+    relays.activate_grant_key.side_effect = RelayGrantKeyNotStagedError("not staged")
+
+    with pytest.raises(ProvisioningRouteError) as refused:
+        RelayRouteService(relays).activate_grant_key(
+            "site-a", RelayGrantKeyActivate(kid="k1")
+        )
+
+    assert refused.value.status_code == 409
+    relays.activate_grant_key.assert_called_once_with("site-a", "k1")

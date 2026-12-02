@@ -26,7 +26,8 @@ pushed to are read from Git.
 This repository adopts the workflow as any tool it installs: by its distribution,
 `arkhai-change-workflow`, within the versions its committed configuration accepts
 (`[workflow] version`), which every engine command reading the configuration checks,
-naming the installed version and the range when they disagree (MCW-9k0c). It holds no
+naming the installed version and the range when they disagree (MCW-9k0c). One version
+of the workflow is installed per machine. This repository holds no
 copy of the workflow — engine, skills, outcome schema, guidance, specification, or
 handbook — and cites it in prose, by requirement id and section, since an id and a
 section mean the same in every version the range admits, where a link pinned to a
@@ -592,7 +593,9 @@ repository's committed workflow configuration, `.agents/workflow.toml`, of each
 checkout's local configuration, or what neither holds. This repository keeps no test
 of the statement (MCW-5tgp): review holds it complete when a change edits `[workflow]
 version`, `.agents/workflow.toml`, this statement, or a make target it names, and a
-provision broken between those shows when the step running it fails. The workflow's
+provision broken between those shows when the step running it fails. It keeps no test
+of its configuration of the workflow either: the engine checks both configuration
+files whenever it reads them. The workflow's
 own test holds its companion's roles to `roles`, which keeps the workflow consistent
 with itself but reads no adopter's statement, and that its skills name no adopting
 repository's targets or paths is the workflow's to verify (CW-n8tr). This repository

@@ -427,8 +427,7 @@ moved in the design session.
 - **Companion text.** The `negotiation-protocol` companion's "Evaluation order" and
   "Current limits" stop saying feasibility is not composed. The `storefront-publication`
   companion says what availability asks. `docs/development/ARCHITECTURE.md`, "Capacity
-  reservation", gains the probe between reading snapshots and the settlement reserve,
-  and "Discovery and negotiation" loses the cap as a stand-in.
+  reservation", gains the probe between reading snapshots and the settlement reserve.
 - **Test levels.** The runtime's handling of the hook is proven once, in
   `kit/negotiation-runtime`'s unit suite with opaque hooks
   (`openspec/specs/negotiation-protocol/testing.md`). Each storefront proves its check
@@ -455,12 +454,12 @@ Provisional levels are in Q6. Every lane row is mock-provisioning evidence.
 
 | Accepted decision | Permanent location |
 |---|---|
-| D1 the seller asks the site about the claim a round would reserve | `openspec/specs/negotiation-protocol/spec.md` and `architecture.md`; `docs/development/ARCHITECTURE.md`, "Discovery and negotiation" and "Capacity reservation" |
+| D1 the seller asks the site about the claim a round would reserve | `openspec/specs/negotiation-protocol/spec.md` and `architecture.md`; `docs/development/ARCHITECTURE.md`, "Capacity reservation" |
 | D2 the availability half of the listing-source check | `openspec/specs/storefront-publication/spec.md` and `architecture.md`; `docs/configuration.md` |
 | D3 a probe, not a hold | `openspec/specs/negotiation-protocol/architecture.md`, "Evaluation order" |
 | D4 advisory, the race accepted | `openspec/specs/negotiation-protocol/spec.md` |
 | D5 admissibility before the site | `openspec/specs/negotiation-protocol/architecture.md`, "Evaluation order" |
-| D6 the site unchanged, only the listing's own site asked | `openspec/specs/storefront-publication/spec.md`; `docs/development/ARCHITECTURE.md`, "Storefront capacity boundary" |
+| D6 the site unchanged, only the listing's own site asked | `openspec/specs/storefront-publication/spec.md` and `architecture.md` |
 | D7 the source check's outcomes | `openspec/specs/storefront-publication/spec.md` |
 | D8 nothing gates the change | None |
 | D9 the change is Goal 2's | `docs/development/ROADMAP.md`, Goal 2 |

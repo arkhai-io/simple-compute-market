@@ -18,6 +18,8 @@ Putting the ledger outside storefronts allows several sellers or processes to sh
 
 What a storefront asks the ledger to probe or reserve is a capacity claim, one mapping read in two ways. Its `dimensions` are quantities, each matched by sufficiency: the resource must have at least that much of the dimension free, and a dimension the resource does not declare has none. A claim carrying no `dimensions` map asks a unit count under one of the composition's unit keys, which is read as its mirror dimension. Every remaining key but the `offering_mode`, which the resource's pool must deliver, is matched by equality against the declaration's attributes and its own facts, in one namespace: the pool or resource a claim names, its `resource_type`, and each attribute such as a GPU model. A claim that names no `resource_type` matches any.
 
+The ledger records the claim's offering mode on the reservation and reads it from there afterwards. A reservation row that records none is never executed: settlement assignment refuses it, and no executor target or reference is written to it.
+
 ## Declared capacity and connection identity
 
 What a site sells is declared by capacity declarations: a Physical Resource's shape
@@ -195,7 +197,9 @@ Admission and scheduling use the same fit semantics. Every requested dimension m
 
 A hold protects negotiation-time intent for a bounded period. Commit makes capacity durable for execution. Release returns capacity only through the owning lifecycle. Expiry and early termination may initiate release, but physical capacity remains held until executor or provider teardown succeeds or an operator explicitly force-releases it.
 
-A lease's activation is one instant, `activated_at_utc`, which the site records once from its own clock when the lease begins running against a provisioned resource. It is admissible only on a lease, a `leased` reservation with a lease end: activation cannot commit a hold, resurrect a lease, or undo a release an expiry or an operator claimed first, and an open-ended hold, which has no lease tail, is never activated, so every activated reservation is one the compute contract's `LeaseView` can show. Whether a lease is activated is derived from the instant and stored nowhere else, so no second field can disagree with it and truncation needs no capping of a copy. Activation changes neither the state, nor the window an earlier truncation may have shortened, nor admission, which accounts the full agreed window before and after it. Null means only that no activation is recorded: a reservation stored before the column existed records none, and that says nothing about whether its resource was delivered. The instant is a fact of the lease's lifecycle, not delivery evidence, which the deal lifecycle judges from the storefront's own records. Activation records no capacity event, because availability does not move, and pushes nothing, because the storefront that asked holds the answer; capacity release remains the one transition a site pushes to a storefront. A request carries the reservation identity alone and no instant, so the recorded instant is the site's whatever time the caller acted. The site's clock is the time source of the process hosting it, the provisioning service or the API-credits service: every instant the site records or compares — hold expiry, lease due, activation, release requests and lease-ended reports — and every stored time its logic reads come from that source, so under injected time a hold lapses and a lease falls due when that process is set past it, not when wall time passes ([injected time](../injected-time/architecture.md#database-times)).
+Capacity is freed only behind a release guard. The ledger consults a `CapacityReleaseGuard` inside every transaction that reclaims capacity — a release, a lapsed TTL hold, and a resize's supersede step — and a refused reclaim changes nothing. The site cannot see what was delivered, so it defines the guard as a protocol and the composition that hosts it supplies the implementation: the provisioning composition's `FulfillmentReleaseGuard` permits a reclaim only once teardown is proven or nothing was dispatched ([physical provisioning](../physical-provisioning/architecture.md#proof-driven-release)). Capacity therefore never returns to scheduling, whoever asks, until then or until an operator force-releases after verifying the host, and the reservation's state distinguishes a forced release from a proven one.
+
+A lease's activation is one instant, `activated_at_utc`, which the site records once from its own clock when the lease begins running against a provisioned resource. It is admissible only on a lease, a `leased` reservation with a lease end: activation cannot commit a hold, resurrect a lease, or undo a release an expiry or an operator claimed first, and an open-ended hold, which has no lease tail, is never activated, so every activated reservation is one the compute contract's `LeaseView` can show. Whether a lease is activated is derived from the instant and stored nowhere else, so no second field can disagree with it and truncation needs no capping of a copy. Activation changes neither the state, nor the window an earlier truncation may have shortened, nor admission, which accounts the full agreed window before and after it. Null means only that no activation is recorded: a reservation stored before the column existed records none, and that says nothing about whether its resource was delivered. The instant is a fact of the lease's lifecycle, not delivery evidence, which the deal lifecycle judges from the storefront's own records. Activation records no capacity event, because availability does not move, and pushes nothing, because the storefront that asked holds the answer; capacity release remains the one transition a site pushes to a storefront. A request carries the reservation identity alone and no instant, so the recorded instant is the site's whatever time the caller acted ([`adversarial-design.md`, "A decision about time is made on its authority's clock"](../../../docs/guidance/engineering/adversarial-design.md#a-decision-about-time-is-made-on-its-authoritys-clock)). The site's clock is the time source of the process hosting it, the provisioning service or the API-credits service: every instant the site records or compares — hold expiry, lease due, activation, release requests and lease-ended reports — and every stored time its logic reads come from that source, so under injected time a hold lapses and a lease falls due when that process is set past it, not when wall time passes ([injected time](../injected-time/architecture.md#database-times)).
 
 A reserve may name its placement in `deal_ref.placement_key`, `<negotiation_id>:<placement>`, which the ledger lifts into a unique `placement_key` column and keys replay by, beside `escrow_uid`. With the key it records the request it admitted — resource type, claim attributes (the pool among them), offering mode, dimensions, and the window as asked, its start and duration — and judges a replay against that record rather than the row, because commit and truncation move the row's window after admission and the exact replay of a truncated lease must still find it. An exact replay returns the recorded reservation in whatever state it has reached, held, committed or released, admitting nothing; a changed replay raises the ledger's conflict error, which the reserve route answers 409, and a malformed key is refused 422. The hold's TTL is not compared: a replay returns the hold whose expiry admission fixed. The site is the ledger itself, so a replay at another site finds no key. A keyed reserve whose `escrow_uid` already holds a reservation placed without a key adopts it under the key, so a deal reserved before keys existed is found by its key once released; one held under another key refuses the reserve. A resize lifts no key onto its new row, which would put two rows under one key. Keying the placement's purpose, not only the deal, lets a deal replace a lapsed hold under a different placement while a lost settlement acknowledgement replays its own. A storefront lookup before reserving again was rejected: it reads every reservation at the site, cannot refuse a changed request, and races a dying process's request.
 
@@ -241,7 +245,8 @@ configured peer's destination, transient failures retry, and old events are neve
 redirected on peer reconfiguration. Explicit resumption follows receiver upgrade.
 See [report delivery](../physical-provisioning/architecture.md#lease-end-report-delivery).
 
-This report states intended end, not successful teardown or financial state.
+This report states intended end, not successful teardown or financial state
+([`adversarial-design.md`, "Intent and outcome are separate records"](../../../docs/guidance/engineering/adversarial-design.md#intent-and-outcome-are-separate-records)).
 A due end terminates immediately; a future end truncates the lease without
 extending its immutable horizon, using second precision. Storefront end service
 keeps actor/cause/source and translates physical intent without importing payment
@@ -270,6 +275,16 @@ A change of a host's state — enabling, disabling, or registering it — change
 
 `site_id` is selected and trusted at the storefront aggregation boundary, where it is bound to a configured provisioning connection. Provisioning-local rows are already scoped by their database authority and do not encode routing endpoints or credentials into reservation identifiers.
 
+## Typed site clients
+
+A site authority's client-facing surface is two separately typed clients, both in `kit/site-client`. `SiteCapacityClient` is the storefront's client for projections, probe, reserve, commit, release, lease truncation and activation, reservation reads, and the event feed, and is never used for operator writes. `SiteCapacityAdminClient` is the capacity-administration client: resource registration and listing, and capacity-definitions import. Each is built on the same authenticated transport, and neither depends on the other.
+
+## Site ranking
+
+Which site a reserve or probe that names no site is routed to is the storefront's choice, the second of the placement decisions [`ARCHITECTURE.md`, "Layered placement ownership"](../../../docs/development/ARCHITECTURE.md#layered-placement-ownership) maps: its `AggregateCapacityClient` ranks the storefront's sites by the `fill_first` or `most_available` policy.
+
+The ranking policies read a live capacity snapshot taken for the request, never the projections the storefront holds for publication. A held projection may go stale because it serves listing and display; routing a reservation attempt through it would make a display cache an admission input.
+
 ## Projected feasibility matching
 
 Ranking multiple sites for a claim (`most_available` placement) and
@@ -288,11 +303,21 @@ default remains available to any domain whose backing site doesn't
 warrant the exact match, and the same package-layering rule that keeps
 core backend-agnostic still applies.
 
+The default matcher is a coarse, best-effort hint and deliberately shares
+no code with the enforcement predicates `kit/site` and fulfillment
+scheduling apply. A wrong rank costs one extra round trip, when the
+aggregator falls through to the next site, never an incorrect admission,
+so the two matchers may diverge where an eligibility gate could not.
+
 ## Current limits
 
 The current ledger is not a distributed consensus system for active-active replicas. Generic deal-event ownership across arbitrary storefront topologies and universal aggregation across every physical resource type are not established by the capacity contract.
 
 A compute lease's tail shares the reservation row with API credits' quota grants, because the API-credits service hosts the whole site ledger as its quota ledger. A column the ledger maps for leases therefore lands in that service's migration chain too, though nothing there reads or writes it and no quota grant, an open-ended hold, is ever activated. Separating the lease tail from the reservation is unowned work recorded in the [change index](../../changes/README.md).
+
+`resize_reservation` has no negotiation-side caller, and no site route serves it. No storefront holds capacity before a negotiation's shape is final: an acceptance hold, where configured, claims the agreed shape, and otherwise the claim built at settlement from the agreed shape is reserved fresh, so there is nothing to resize. A hold placed while the shape is still being negotiated would be its first caller.
+
+A storefront's code aggregates several sites, routing each record to the site that admitted it. That is proven at integration level and is not a deployed topology: every deployment and lane runs one storefront beside one site.
 
 ## Related contracts
 

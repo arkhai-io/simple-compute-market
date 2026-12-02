@@ -30,11 +30,9 @@ from storefront_client import StorefrontClientError
 
 import market_storefront.server  # noqa: F401 - controller composition order
 import tests.conftest  # noqa: F401 - explicit public storefront domain selection
+from market_storefront.admission import install_admission
 from market_storefront.controllers.admin_controller import router
-from market_storefront.middleware.admin_identity import (
-    administrator_identity_middleware,
-    initialize_administrator_identities,
-)
+from market_storefront.admission import initialize_administrator_identities
 from tests.integration.test_payment_settlement import (
     NEGOTIATION,
     PAYEE,
@@ -159,10 +157,10 @@ async def test_admin_interrupt_obeys_entitlement_and_retries_filing_independentl
         ])
     app = FastAPI()
     app.include_router(router)
-    app.middleware("http")(administrator_identity_middleware)
+    app = install_admission(app)
     with patch(
-        "market_storefront.middleware.admin_identity.get_administrator_configs",
-        return_value={"operator": TrustedIdentitySet(identities=(SELLER.identity,))},
+        "market_storefront.admission.administrator_configs",
+        return_value={"payment-admin": TrustedIdentitySet(identities=(SELLER.identity,))},
     ):
         initialize_administrator_identities(h.db.db_path)
         async with _client(SELLER, "admin", httpx.ASGITransport(app=app)) as client:
@@ -230,9 +228,9 @@ async def test_admin_refuses_unentitled_preemption_and_unclassified_rate_before_
         await h.settle()
     app = FastAPI()
     app.include_router(router)
-    app.middleware("http")(administrator_identity_middleware)
-    with patch("market_storefront.middleware.admin_identity.get_administrator_configs",
-               return_value={"operator": TrustedIdentitySet(identities=(SELLER.identity,))}):
+    app = install_admission(app)
+    with patch("market_storefront.admission.administrator_configs",
+               return_value={"payment-admin": TrustedIdentitySet(identities=(SELLER.identity,))}):
         initialize_administrator_identities(h.db.db_path)
         async with _client(SELLER, "admin", httpx.ASGITransport(app=app)) as client:
             with pytest.raises(StorefrontClientError) as refused:

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import typer
+from market_contact_exchange_storefront import IntroductionPayloadsDeletedError
 
 contact_app = typer.Typer(
     no_args_is_help=True, help="Introduction-only settlement (contact exchange)."
@@ -77,8 +78,6 @@ def redeliver(
     ),
 ) -> None:
     """Send an already-revealed introduction to its origin's sinks again."""
-
-    from market_contact_exchange import IntroductionPayloadsDeletedError
 
     composition, delivery = _contact_exchange()
     if delivery is None:

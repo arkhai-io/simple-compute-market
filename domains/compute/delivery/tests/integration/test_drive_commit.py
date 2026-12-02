@@ -42,10 +42,12 @@ def end_requests(rig):
 async def place_hold(rig, *, keyed=True, ttl=600):
     claim = dict(rig.domain.claim.claim)
     placement = HoldPlacement(claim=claim, ttl_seconds=ttl, lease_duration_seconds=7200)
-    deal_ref = {"negotiation_id": "deal"}
-    if keyed:
-        deal_ref["placement_key"] = "deal:hold"
-    held = await rig.site.reserve(claim=claim, deal_ref=deal_ref, ttl_seconds=ttl, lease_duration_seconds=7200)
+    # A hold recorded without its placement is placed under a key the path
+    # never learns, so only its recorded expiry can show it lapsed.
+    held = await rig.site.reserve(
+        placement_key="deal:hold" if keyed else "deal:unrecorded",
+        claim=claim, deal_ref={"negotiation_id": "deal"}, ttl_seconds=ttl, lease_duration_seconds=7200,
+    )
     rig.site.calls.clear()
     rig.domain.hold = AcceptedHold(
         capacity_reservation_id=held["capacity_reservation_id"],
@@ -118,7 +120,8 @@ async def test_a_lost_reserve_acknowledgement_replays_the_same_reservation(rig):
     recovered = await rig.drive()
     assert recovered.capacity_reservation_id == "res-1" and recovered.fulfillment_id == "ful-1"
     assert len(rig.site.rows) == 1
-    assert rig.site.rows["res-1"]["deal_ref"]["placement_key"] == "deal:settlement"
+    assert rig.site.rows["res-1"]["placement_key"] == "deal:settlement"
+    assert "placement_key" not in rig.site.rows["res-1"]["deal_ref"]
 
 
 async def test_a_recovered_reservation_that_was_released_is_never_replaced(rig):
@@ -158,7 +161,7 @@ async def test_a_hold_verified_lapsed_by_its_replay_is_replaced_under_settlement
     rig.site.expire(hold)
     outcome = await rig.drive()
     assert outcome.capacity_reservation_id == "res-2" and outcome.fulfillment_id == "ful-1"
-    assert rig.site.rows["res-2"]["deal_ref"]["placement_key"] == "deal:settlement"
+    assert rig.site.rows["res-2"]["placement_key"] == "deal:settlement"
     assert rig.site.rows[hold]["state"] == "released"
 
 

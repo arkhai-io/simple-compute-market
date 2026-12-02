@@ -2,8 +2,8 @@
 
 Domain storefronts still own their routers, lifespan setup, and domain-specific
 startup tasks. This module owns the generic FastAPI shell shared by storefront
-executables: title/description/version/root path, Swagger settings, marketplace
-v2 OpenAPI installation, and router registration.
+executables: title/description/version/root path, Swagger settings, the
+marketplace identity OpenAPI installation, and router registration.
 """
 
 from __future__ import annotations
@@ -41,14 +41,14 @@ class StorefrontAppConfig:
 
 DEFAULT_STOREFRONT_DESCRIPTION = (
     "Seller-side storefront for the Arkhai compute marketplace.\n\n"
-    "Authenticated routes require the complete "
-    "`arkhai.market-request-signature.v2` header envelope: "
-    "`X-Market-Signature-Version`, `X-Market-Identity-Scheme`, "
-    "`X-Market-Identity-Identifier`, `X-Market-Role`, `X-Market-Request-ID`, "
-    "`X-Market-Timestamp`, and `X-Market-Signature`. Administrator routes "
-    "require the exact configured scheme-tagged principal and "
-    "`X-Market-Role: admin`; provisioning callbacks require an explicitly "
-    "trusted service principal and `X-Market-Role: service`."
+    "Authenticated routes require an `arkhai.market-request-signature.v3` HTTP "
+    "message signature (RFC 9421): `Signature-Input`, `Signature` and "
+    "`Content-Digest`, covering `Market-Role`, `Market-Operation`, "
+    "`Market-Resource` where the operation acts on one object, `Market-Audience`, "
+    "`Market-Request-ID` and `Market-Request-Origin`; every answer to a request "
+    "naming itself is signed. Administrator routes require a configured "
+    "administrator principal and `Market-Role: admin`; provisioning callbacks "
+    "require an explicitly trusted service principal and `Market-Role: service`."
 )
 
 

@@ -195,6 +195,7 @@ async def test_the_capacity_reservation_watchdog_is_held(clients, source):
     the gate's hold of a running timer is the watchdog's unit evidence."""
     ledger = _seeded()
     held = ledger.reserve(
+        placement_key="placement-held-hold",
         claim={"offering_mode": "vm", "gpu_count": 1, "host_id": "kvm1"},
         deal_ref={"escrow_uid": "fixture-held-hold"},
         ttl_seconds=60,

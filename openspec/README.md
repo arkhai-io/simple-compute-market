@@ -21,13 +21,11 @@ change's documents. This repository's documents beside them:
 
 | Knowledge | Permanent home |
 |---|---|
-| That this repository works its changes through the change workflow, what every session reads, where each layer of the guidance lives and where its tags are, its exceptions to shared guidance across several systems, and its rules for any agent's actions here | `AGENTS.md` |
+| That this repository works its changes through the change workflow, what every session reads, where each layer of the guidance lives and where its tags are, what each document under `docs/development/` may contain, its exceptions to shared guidance across several systems, and its rules for any agent's actions here | `AGENTS.md` |
 | Guidance that holds in any repository | `docs/guidance/engineering/` |
 | This repository's rules spanning its systems — package layers, tests, configuration and deployment, packaging and publication — and its tag table: where a change promotes such a rule | `docs/guidance/repository/`, a file per subject |
 | Guidance pertaining to one capability, and an exception to shared guidance that applies to it alone | a guidance file in `openspec/specs/<capability>/`, beside its `spec.md`, carrying `tags` frontmatter |
-| The description of the system: its shape, package and dependency layers, authority boundaries, common vocabulary, major flows, and deployment topology | `docs/development/ARCHITECTURE.md` |
-| The description of this repository's tests: where each level runs, its end-to-end lanes, its canonical deal, and its doubles | `docs/development/TESTING.md` |
-| The description of how this repository's services are configured and deployed: its stacks, charts, release topology, persistence, and migrations | `docs/development/DEPLOYMENT_AND_CONFIG.md` |
+| The description of the system, of its tests, and of how its services are configured and deployed | `docs/development/ARCHITECTURE.md`, `TESTING.md`, and `DEPLOYMENT_AND_CONFIG.md`; what each may contain is [`AGENTS.md`, "Documentation placement"](../AGENTS.md#documentation-placement) |
 | Operating a deployment: document formats, procedures, upgrade and recovery steps | `docs/operator-handbook.md` |
 | Releasing this repository's packages and artifacts: loading a release candidate, the deployment's part, running the lanes on its images, cutting a release, the migration floor, and troubleshooting | `docs/release-handbook.md` |
 | A developer's procedures: running the lanes and the full validation, rendering the charts, qualifying a purchase; and running one project's own tests | `docs/development/VALIDATION_RUNBOOK.md`; that project's `README.md` |
@@ -44,7 +42,7 @@ hold what the owner or an operator does, as the validation runbook and each proj
 the workflow's guidance names them, are those three description documents and
 `docs/guidance/repository/`: a change promotes cross-system knowledge of the system to
 the description, and guidance spanning several systems to the rule file for its
-subject. `ARCHITECTURE.md` is a current-state cross-system map. It should link to detailed subsystem specifications rather than duplicate every endpoint and state transition. Neither it, `DEPLOYMENT_AND_CONFIG.md`, nor the operator handbook replaces a specification's normative requirements.
+subject. `ARCHITECTURE.md` is a current-state cross-system map, which links a capability's documents rather than repeating them; what it holds is its own ["What this document holds"](../docs/development/ARCHITECTURE.md#what-this-document-holds). Neither it, `DEPLOYMENT_AND_CONFIG.md`, nor the operator handbook replaces a specification's normative requirements.
 
 ## The index check
 

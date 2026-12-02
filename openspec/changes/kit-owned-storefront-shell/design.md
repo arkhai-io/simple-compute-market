@@ -56,7 +56,11 @@ Design phase; not planned.
   fulfillment in the bare-metal domain package. Buyers then import those clients
   rather than owning them. This belongs here rather than earlier because the shell
   decides where those routes live; moving the clients first would move them twice.
-  Planning retires the interim test dependency.
+  Planning retires the interim test dependency. The introduction routes are
+  settled by `unify-introduction-custody` (its D31): they already live in
+  `kit/contact-exchange`'s route service, which every storefront binds, so their
+  buyer and seller clients move into contact exchange's own client package
+  without waiting for this change; the bare-metal fulfillment routes remain.
 - **Deal controls arrive as kit route services.** `bare-metal-mock-provisioned-deal`
   moves the stage-event read, evaluate-negotiate, force-accept, settle verify,
   evaluate-settle (with a per-domain fulfillment-preview hook), settle wait, admin

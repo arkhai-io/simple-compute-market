@@ -427,6 +427,8 @@ class SellerServicing:
         self, command: LifecycleCommand, *, actor: Identity, reason: str | None = None,
     ) -> LifecycleOutcome:
         deal = await asyncio.to_thread(self._deal, command.negotiation_id)
+        if command.kind != "delivery_end" and await asyncio.to_thread(self._recorded, command):
+            return await self._resubmit(deal, command)
         if command.kind == "notice" and "payee" not in deal.entitlements:
             return Rejected(reason="accepted option has no payee entitlement; actual seller non-delivery uses delivery_end")
         if command.kind == "delivery_end":
@@ -439,6 +441,39 @@ class SellerServicing:
                 return Rejected(reason=f"{deal.payment.mechanism} has no Agreement dispute authority")
             if not self.credential_available(binding.authority):
                 return Rejected(reason="repair required: Agreement authority credential is missing")
+            return await submit_dispute(command, binding, self.disputes, self.operations)
+        return await submit_payment(
+            command, PaymentBinding(deal.negotiation_id, deal.payment), self.payments, self.operations,
+        )
+
+    def _recorded(self, command: LifecycleCommand) -> bool:
+        """Whether this exact command is already recorded under its operation key."""
+        digest = hashlib.sha256(canonical_json(command)).hexdigest()
+        with transaction(self.path) as conn:
+            row = conn.execute(
+                "SELECT digest FROM servicing_operations WHERE negotiation_id=? AND operation_key=?",
+                (command.negotiation_id, command.operation_key),
+            ).fetchone()
+        return row is not None and row[0] == digest
+
+    async def _resubmit(self, deal: SellerDeal, command: LifecycleCommand) -> LifecycleOutcome:
+        """Answer a command already recorded under its operation key.
+
+        The checks that govern whether a new submission may be made -- the
+        payee entitlement, the Agreement authority's credential -- passed when it
+        was recorded, and none of them can undo it, so a repeat is answered as the
+        submission it repeats: through its adapter's same-key resolution, or, while
+        the authority's credential is missing and nothing can read its answer, as
+        recorded and pending.
+        """
+        if command.kind in {"dispute", "append"}:
+            binding = deal.dispute_binding
+            assert binding is not None
+            if not self.credential_available(binding.authority):
+                return Pending(reason=(
+                    "this operation key's submission is recorded; its outcome is read once the "
+                    "Agreement authority credential is restored"
+                ))
             return await submit_dispute(command, binding, self.disputes, self.operations)
         return await submit_payment(
             command, PaymentBinding(deal.negotiation_id, deal.payment), self.payments, self.operations,

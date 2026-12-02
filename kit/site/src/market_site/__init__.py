@@ -1,7 +1,7 @@
 """Site-authority scaffold: capacity ledger, tables, and HTTP surface.
 
 The shared half of a site-authority service
-(docs/development/ARCHITECTURE.md, "Capacity and the Site Authority"):
+(docs/development/ARCHITECTURE.md, "Site authority"):
 the unit-counted resource ledger, reservation holds with their lease
 tail, the anonymous versioned capacity-event feed, and the
 ``/capacity`` router mirroring the ``SiteCapacityAuthority`` contract. A

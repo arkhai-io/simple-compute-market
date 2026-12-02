@@ -181,19 +181,19 @@ A capacity reservation MUST expose its identity, lifecycle state, hold expiry, r
 ### Requirement: Reservation lifecycle
 Capacity reservation MUST use a hold/commit/release lifecycle keyed by durable allocation identity, support expiry of uncommitted holds, and be idempotent for retries.
 
-`reserve()` itself is idempotent by `deal_ref`'s `escrow_uid` when present: a repeat call for an escrow_uid with an existing reservation in any held state (`reserved`, `leased`, `releasing`, `release_failed`, `unmanaged`) returns that reservation rather than admitting a second one. This closes the retry gap `commit`/`release` already closed for their own calls: a caller retrying `reserve()` itself after a crash — before it durably recorded the first reservation's identity elsewhere — does not double-reserve capacity for the same deal. An escrow_uid whose prior reservation already expired or was released is not matched (it has moved out of the held states), so a genuinely new attempt after expiry still admits fresh.
+`reserve()` is idempotent by its required `placement_key` (see "Reserve replay is keyed by the deal's placement"), not by `deal_ref`'s `escrow_uid`: a caller retrying `reserve()` after a crash — before it durably recorded the first reservation's identity elsewhere — repeats the placement key and does not double-reserve capacity. `escrow_uid` remains bookkeeping recorded on the reservation, and a reserve whose escrow is held by another placement is refused.
 
 #### Scenario: Two buyers reserve the same final unit
 - **WHEN** concurrent requests race at one site
 - **THEN** the authoritative ledger commits at most one reservation
 
 #### Scenario: Reserve is retried for the same deal before its identity is durably recorded elsewhere
-- **WHEN** `reserve()` is called again with the same `deal_ref.escrow_uid` while the first reservation is still in a held state
+- **WHEN** `reserve()` is called again with the same `placement_key` while the first reservation is still in a held state
 - **THEN** the existing reservation is returned and no additional capacity is admitted
 
 #### Scenario: Reserve is retried after the prior hold expired
-- **WHEN** `reserve()` is called again with an `escrow_uid` whose only prior reservation has already expired or been released
-- **THEN** a new reservation is admitted, exactly as if no prior attempt had occurred
+- **WHEN** `reserve()` is called again with the `placement_key` of a reservation that has since expired or been released
+- **THEN** that reservation is returned in its current state and no new capacity is admitted; a new attempt names a new placement key and is admitted as if no prior attempt had occurred
 
 ### Requirement: Multi-site aggregation
 A storefront MAY aggregate multiple site clients as soft state but MUST route each reserve to one authority and MUST NOT create cross-site hard-state capacity of its own.
@@ -249,11 +249,15 @@ The site authority MUST own Physical Resources, settlement-relevant Resource Poo
 - **THEN** resource, reservation, allocation, and event behavior remains available without concrete executor imports
 
 ### Requirement: Idempotent release recording
-The site authority MUST record release exactly once for an allocation and advance capacity version only when the authoritative allocation transition commits.
+The site authority MUST record release exactly once for an allocation and advance capacity version only when the authoritative allocation transition commits. A release MUST name the `capacity_reservation_id` it releases; a release naming only an escrow MUST be refused as malformed with nothing released.
 
 #### Scenario: Release command is repeated
 - **WHEN** the compute lifecycle repeats a successful release command with the same allocation identity
 - **THEN** the site authority returns the released state without duplicating capacity or event transitions
+
+#### Scenario: A release names only an escrow
+- **WHEN** a release request carries an escrow and no reservation identity
+- **THEN** the site refuses it and releases nothing
 
 ### Requirement: Separate capacity and deal event semantics
 Capacity projection events MUST remain anonymous and versioned, while deal-scoped lifecycle events MUST retain the owning deal/storefront reference recorded on the allocation.
@@ -686,7 +690,7 @@ are lifecycle evidence, and a recorded create handle MUST NOT be replaced.
 Each write the lease lifecycle makes to a reservation MUST be a transition conditioned on
 the reservation's current state, refused, with nothing written, from any other state, so
 that a lifecycle acting on a stale read cannot undo what an operator or a completed release
-recorded:
+recorded ([`adversarial-design.md`, "A write is conditioned on the state it read"](../../../docs/guidance/engineering/adversarial-design.md#a-write-is-conditioned-on-the-state-it-read)):
 
 - Entering `releasing` MUST be allowed from `reserved`, `leased`, and `release_failed` (a
   retry). A reservation already `releasing` under the same release handle MUST be returned
@@ -869,7 +873,7 @@ no part of the response body, no header value, and no credential.
 
 ### Requirement: Lease end intent is recorded with its transition
 
-The site MUST record an immutable `lease_ended` event atomically with every transition establishing a lease's intended end, before teardown. It MUST carry stable event identity, reservation and site identities, effective instant, cause, source state, caller or failure reason when applicable, and the claimed deadline and its phase when a site deadline caused the end.
+The site MUST record an immutable `lease_ended` event atomically with every transition establishing a lease's intended end, before teardown ([`adversarial-design.md`, "Intent and outcome are separate records"](../../../docs/guidance/engineering/adversarial-design.md#intent-and-outcome-are-separate-records)). It MUST carry stable event identity, reservation and site identities, effective instant, cause, source state, caller or failure reason when applicable, and the claimed deadline and its phase when a site deadline caused the end.
 
 #### Scenario: An undelivered reservation ends directly
 
@@ -1073,7 +1077,7 @@ An activation request MUST name only the reservation, by its `capacity_reservati
 
 ### Requirement: Reserve replay is keyed by the deal's placement
 
-A reserve MAY carry `deal_ref.placement_key`, naming the deal and the purpose of the placement as `<negotiation_id>:<placement>`. The site MUST treat it as an idempotency key beside `escrow_uid`: an exact replay under a recorded key MUST return the recorded reservation in its current state, held, committed or released, and MUST NOT admit new capacity; a replay under the key that changes the claim, pool, site, offering mode or lease window MUST be refused with nothing written. A reserve without the key MUST behave as before.
+Every reserve MUST carry `placement_key`, a required field of the reserve request beside `claim` and `deal_ref`, naming one placement: `<negotiation_id>:<placement>` for a deal's placements, and a key derived from the administrator's own request for an administrator reserve. A reserve without it MUST be refused as malformed with nothing written. An exact replay under a recorded key MUST return the recorded reservation in its current state, held, committed or released, and MUST NOT admit new capacity; a replay under the key that changes the claim, pool, site, offering mode or lease window MUST be refused with nothing written ([`adversarial-design.md`, "A retry is the same request"](../../../docs/guidance/engineering/adversarial-design.md#a-retry-is-the-same-request)).
 
 #### Scenario: A lost reserve acknowledgement is replayed
 
@@ -1089,6 +1093,11 @@ A reserve MAY carry `deal_ref.placement_key`, naming the deal and the purpose of
 
 - **WHEN** the reservation recorded under `neg-4c1e:hold` has expired and a reserve under `neg-4c1e:settlement` arrives
 - **THEN** the site admits the settlement placement as a new reservation, and a replay under `neg-4c1e:hold` still returns the expired one
+
+#### Scenario: A reserve names no placement
+
+- **WHEN** a reserve request carries no `placement_key`
+- **THEN** the site refuses it as malformed and admits nothing
 
 ### Requirement: A capacity reservation is stored apart from its host, pool, and assignment
 
@@ -1158,7 +1167,7 @@ offering mode that shares the reservation table.
 
 ### Requirement: A lease records its activation instant
 
-A reservation MUST carry a nullable `activated_at_utc`, written only by activation as an ISO-8601 UTC instant from the site's clock. Whether the site has recorded a lease's activation MUST be derived from it and stored nowhere else. Null MUST mean only that no activation is recorded: on a reservation that predates the column it says nothing about whether the resource was delivered, and no consumer may treat it as evidence that it was not.
+A reservation MUST carry a nullable `activated_at_utc`, written only by activation as an ISO-8601 UTC instant from the site's clock ([`adversarial-design.md`, "A decision about time is made on its authority's clock"](../../../docs/guidance/engineering/adversarial-design.md#a-decision-about-time-is-made-on-its-authoritys-clock)). Whether the site has recorded a lease's activation MUST be derived from it and stored nowhere else. Null MUST mean only that no activation is recorded: on a reservation that predates the column it says nothing about whether the resource was delivered, and no consumer may treat it as evidence that it was not.
 
 #### Scenario: The instant is read
 

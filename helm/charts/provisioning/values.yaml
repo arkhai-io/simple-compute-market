@@ -248,6 +248,14 @@ config:
   # Logging
   log_level: "info"
 
+  # Signed request admission: how long a recorded outcome answers its request's
+  # exact retry, and how often expired replay rows are swept, in seconds; each
+  # a positive integer, a day when unset. Rendered into the profile only where
+  # stated.
+  # authenticated_requests:
+  #   recorded_outcome_retention_seconds: 86400
+  #   replay_prune_interval_seconds: 86400
+
 # Resource requests/limits — tune per environment
 resources: {}
 #  requests:

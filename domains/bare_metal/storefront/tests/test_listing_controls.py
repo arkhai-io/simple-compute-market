@@ -129,7 +129,7 @@ async def test_only_the_seller_closes_a_listing(tmp_path, monkeypatch):
 
     # Rejection path: an unsigned request is refused before anything changes.
     with TestClient(app) as client:
-        assert client.post(f"/api/v1/listings/{listing_id}/close").status_code == 401
+        assert client.post(f"/api/v1/listings/{listing_id}/close").status_code == 400
 
 
 async def test_closing_an_unknown_listing_is_not_found(tmp_path, monkeypatch):

@@ -81,3 +81,21 @@ async def test_diagnose_requires_a_registered_host():
     with pytest.raises(HostNotFoundError):
         await service.diagnose(host="ghost", body=HostDiagnosticsRequest())
     engine.submit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_check_capacity_submits_under_the_request_operation():
+    service, engine = _service("kvm1")
+
+    await service.check_capacity(host="kvm1", body=VmActionRequest(), operation_id="op-1")
+
+    assert engine.submit.await_args.kwargs["operation_id"] == "op-1"
+
+
+@pytest.mark.asyncio
+async def test_diagnose_submits_under_the_request_operation():
+    service, engine = _service("kvm1")
+
+    await service.diagnose(host="kvm1", body=HostDiagnosticsRequest(), operation_id="op-1")
+
+    assert engine.submit.await_args.kwargs["operation_id"] == "op-1"

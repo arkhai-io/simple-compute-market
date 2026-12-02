@@ -150,7 +150,9 @@ def register_policy_verb(
     """Bind a policy-bearing verb (``buy``/``negotiate``) onto the app.
 
     Materializes the configured negotiation policy's CLI flags onto the
-    verb (ARCHITECTURE.md, "Buyer negotiation policy surface") and
+    verb
+    (openspec/specs/buyer-orchestration/architecture.md, "Ownership of buyer inputs")
+    and
     registers it under ``name``. Core owns the inject-then-register
     pairing so every schema plugin's buy/negotiate surfaces the policy
     flags identically — the plugin only supplies the verb function and

@@ -16,7 +16,8 @@ import pytest
 from arkhai_vms import make_vm_provision_terms
 from arkhai_vms_negotiation.amounts import rate_structure_digest
 from market_core.schemas import AgreedPrice, Agreement, PriceBasis, SettlementOption, derive_settlement_option_id
-from market_identity import RequestEnvelope, canonical_body_hash, sign_request
+from market_identity import Ed25519Signer, MarketRequest, TrustedIdentitySet, sign_market_request
+from market_identity.fixtures.messages import build_v2_request
 from rich.console import Console
 from typer.testing import CliRunner
 
@@ -32,6 +33,10 @@ PERIOD_PRICE = 250
 #: Two days: a reader taking the period price for an hourly rate, or scaling it
 #: by the horizon's periods, would ask for 192 times as much.
 HORIZON = 172_800
+#: The registry the seller published to, the audience of its signed publish.
+REGISTRY_SIGNER = Ed25519Signer(b"\x33" * 32)
+REGISTRY_TRUST = TrustedIdentitySet(identities=(REGISTRY_SIGNER.identity,))
+PUBLISHED_AT = 1_793_966_340
 
 
 def _rate_option() -> dict:
@@ -42,26 +47,54 @@ def _rate_option() -> dict:
     return {"option_id": derive_settlement_option_id(**body), **body}
 
 
-def _signed_record() -> dict:
-    """The record a VM buyer retains: the listing beside its seller-signed publication."""
+def publication_body(listing: dict) -> bytes:
+    """The document a seller publishes for ``listing``, as the bytes it signs."""
+    return json.dumps({key: listing[key] for key in (
+        "listing_id", "storefront_url", "listing_resource", "pricing", "settlement_options",
+    )}).encode()
+
+
+def signed_publication(body: bytes, *, version: int = 3) -> dict:
+    """The seller's signed publish of ``body`` as a registry keeps it: the exact
+    body beside the record of the seller's version 3 request, or, for a
+    publication kept before the cutover, its version 2 envelope."""
+    if version == 3:
+        request = sign_market_request(
+            signer=SELLER_SIGNER,
+            request=MarketRequest(
+                method="POST", role="seller", operation="listing.publish", resource=None,
+                request_id="per-period-publication", origin=PUBLISHED_AT,
+            ),
+            body=body, created=PUBLISHED_AT, audience=REGISTRY_TRUST,
+        ).record
+    else:
+        request = build_v2_request(
+            signer=SELLER_SIGNER, body=json.loads(body), role="seller", method="POST",
+            operation="listing.publish", resource="listings", request_id="per-period-publication",
+            timestamp=PUBLISHED_AT,
+        )
+    assert request is not None
+    return {"body_base64": base64.b64encode(body).decode(), "request": request.model_dump(mode="json")}
+
+
+def priced_listing() -> dict:
+    """A shape-priced listing with one per-period rate option."""
     listing = shape_priced_listing()
     listing["settlement_options"] = [_rate_option()]
     listing["pricing"] = {"rate_structure": RATE_STRUCTURE}
-    publication = {key: listing[key] for key in (
-        "listing_id", "storefront_url", "listing_resource", "pricing", "settlement_options",
-    )}
-    request = sign_request(signer=SELLER_SIGNER, envelope=RequestEnvelope(
-        principal=SELLER_SIGNER.identity, role="seller", method="POST", operation="listing.publish",
-        resource="listings", request_id="per-period-publication", timestamp=1_793_966_340,
-        body_hash=canonical_body_hash(publication),
-    ))
+    return listing
+
+
+def _signed_record(*, version: int = 3) -> dict:
+    """The record a VM buyer retains: the listing beside its seller-signed
+    publication. A version 2 publication sits under the key a registry served it
+    as before the cutover, ``publisher_publication``."""
+    listing = priced_listing()
+    key = "publication" if version == 3 else "publisher_publication"
     return {
         **listing,
         "publisher_principals": SELLER_TRUST.model_dump(mode="json"),
-        "publisher_publication": {
-            "body_base64": base64.b64encode(json.dumps(publication).encode()).decode(),
-            "request": request.model_dump(mode="json"),
-        },
+        key: signed_publication(publication_body(listing), version=version),
     }
 
 
@@ -88,8 +121,11 @@ def _accepting_reply(record: dict) -> dict:
     }
 
 
-def test_accepted_per_period_money_matches_one_signed_period_quote():
-    record = _signed_record()
+@pytest.mark.parametrize("version", [3, 2])
+def test_accepted_per_period_money_matches_one_signed_period_quote(version):
+    """A version 2 publication is one a pricing record retained before the
+    cutover, under its old key."""
+    record = _signed_record(version=version)
     verify_pricing_acceptance(
         record, _agreement(record, PERIOD_PRICE), _accepting_reply(record),
         multiplier=10_000, project_billing=lambda _option: QUARTER_HOUR,

@@ -28,6 +28,7 @@ from unittest.mock import patch
 
 import pytest
 
+from market_identity import principal_text
 from market_core.schemas import Agreement
 from identity_helpers import alkahest_option
 from market_policy.negotiation_middleware import (
@@ -201,7 +202,7 @@ def test_resume_buyer_accepts_recovered_seller_price(mock_urlopen):
 
 @patch("core_buyer.negotiation_client.urllib.request.urlopen")
 def test_resume_signed_message_uses_continue_not_new(mock_urlopen):
-    """Resume uses the v2 Ed25519 request contract on the existing thread."""
+    """Resume signs the version 3 request profile on the existing thread."""
 
     fake, seen = _urlopen_capture([
         {"action": "accept", "proposal": {"fields": {"amount": 80}}},
@@ -222,13 +223,10 @@ def test_resume_signed_message_uses_continue_not_new(mock_urlopen):
     ),)
 
     hdrs = {k.lower(): v for k, v in seen[0]["headers"].items()}
-    assert hdrs["x-market-signature-version"] == "arkhai.market-request-signature.v2"
-    assert hdrs["x-market-identity-scheme"] == "ed25519"
-    assert (
-        hdrs["x-market-identity-identifier"]
-        == BUYER_SIGNER.identity.identifier
-    )
-    assert hdrs["x-market-signature"]
+    assert hdrs["market-operation"] == "negotiate_continue"
+    assert hdrs["market-resource"] == "neg-xyz"
+    assert 'tag="arkhai.market-request-signature.v3"' in hdrs["signature-input"]
+    assert f'keyid="{principal_text(BUYER_SIGNER.identity)}"' in hdrs["signature-input"]
     assert seen[0]["url"].endswith("/api/v1/negotiate/neg-xyz")
 
 

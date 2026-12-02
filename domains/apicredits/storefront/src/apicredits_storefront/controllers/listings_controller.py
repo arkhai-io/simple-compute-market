@@ -12,6 +12,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi_utils.cbv import cbv
+from market_authenticated_requests import Admitted
 
 import apicredits_storefront.container as _container
 from apicredits_storefront.listing_publication import (
@@ -20,8 +21,7 @@ from apicredits_storefront.listing_publication import (
     PublishFromQuotaRequest,
     PublishFromQuotaResponse,
 )
-from apicredits_storefront.middleware.admin_auth import require_admin_principal
-from apicredits_storefront.middleware.seller_auth import make_seller_auth_dep
+from apicredits_storefront.admission import admission
 from apicredits_storefront.services.listing_service import SettlementMechanismUnreachable
 from core_storefront.models.listing_models import (
     CloseListingResponse,
@@ -90,9 +90,10 @@ class ListingsController:
         "/listings/{listing_id}/pause",
         response_model=PauseListingResponse,
         summary="Pause a listing (admin)",
-        dependencies=[Depends(require_admin_principal)],
     )
-    async def pause_listing(self, listing_id: str) -> PauseListingResponse:
+    async def pause_listing(
+        self, listing_id: str, admitted: Admitted = admission("admin_pause_listing")
+    ) -> PauseListingResponse:
         row = await self._db.load_listing(listing_id=listing_id)
         if not row:
             raise HTTPException(
@@ -110,9 +111,10 @@ class ListingsController:
         "/listings/{listing_id}/resume",
         response_model=PauseListingResponse,
         summary="Resume a listing and publish to registry (admin)",
-        dependencies=[Depends(require_admin_principal)],
     )
-    async def resume_listing(self, listing_id: str) -> PauseListingResponse:
+    async def resume_listing(
+        self, listing_id: str, admitted: Admitted = admission("admin_resume_listing")
+    ) -> PauseListingResponse:
         row = await self._db.load_listing(listing_id=listing_id)
         if not row:
             raise HTTPException(
@@ -137,11 +139,11 @@ class ListingsController:
         PUBLISH_FROM_QUOTA_PATH.removeprefix(router.prefix),
         response_model=PublishFromQuotaResponse,
         summary="Create + publish a listing backed by a quota resource (seller auth)",
-        dependencies=[Depends(make_seller_auth_dep(PUBLISH_FROM_QUOTA_OPERATION))],
     )
     async def publish_from_quota(
         self,
         body: PublishFromQuotaRequest,
+        admitted: Admitted = admission(PUBLISH_FROM_QUOTA_OPERATION),
     ) -> PublishFromQuotaResponse:
         try:
             result = await self._listing_svc.publish_from_quota(
@@ -169,9 +171,10 @@ class ListingsController:
         "/listings/{listing_id}/close",
         response_model=CloseListingResponse,
         summary="Close a listing (seller auth)",
-        dependencies=[Depends(make_seller_auth_dep("close_listing"))],
     )
-    async def close_listing(self, listing_id: str) -> CloseListingResponse:
+    async def close_listing(
+        self, listing_id: str, admitted: Admitted = admission("close_listing")
+    ) -> CloseListingResponse:
         try:
             result = await self._listing_svc.close_listing(listing_id)
         except ValueError as exc:

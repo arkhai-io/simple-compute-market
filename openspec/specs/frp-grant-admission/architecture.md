@@ -100,7 +100,8 @@ unused.
 ## No leeway on time
 
 Expiry is checked on the relay's clock in whole seconds with no leeway: a grant is
-refused from the second the clock reaches its `exp`. An allocator reuses a port once its
+refused from the second the clock reaches its `exp`
+([`adversarial-design.md`, "Where two clocks must agree, the party that depends on it covers the difference"](../../../docs/guidance/engineering/adversarial-design.md#where-two-clocks-must-agree-the-party-that-depends-on-it-covers-the-difference); [`adversarial-design.md`, "A deadline states which side its boundary falls on"](../../../docs/guidance/engineering/adversarial-design.md#a-deadline-states-which-side-its-boundary-falls-on)). An allocator reuses a port once its
 grant has expired, and any leeway would let a copy of the old grant claim the port
 again in the window after; a leeway published as a constant would also become something
 every allocator must know. The residual skew between the relay's and a signer's clocks

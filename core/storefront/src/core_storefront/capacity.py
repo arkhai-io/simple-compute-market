@@ -1,7 +1,7 @@
 """Site-authority capacity client contract.
 
 In the target topology
-(docs/development/ARCHITECTURE.md, "Capacity and the Site Authority")
+(docs/development/ARCHITECTURE.md, "Site authority")
 the storefront does not own capacity: a per-site *site authority* keeps
 the authoritative resource ledger (hosts, reservations, lease timing) and
 the storefront reaches it only through this client interface —
@@ -133,6 +133,7 @@ class SiteCapacityAuthority(Protocol):
     async def reserve(
         self,
         *,
+        placement_key: str,
         claim: Mapping[str, Any] | None = None,
         deal_ref: Mapping[str, Any] | None = None,
         ttl_seconds: float | None = None,
@@ -141,7 +142,10 @@ class SiteCapacityAuthority(Protocol):
     ) -> dict[str, Any] | None:
         """Atomically check-and-reserve capacity matching ``claim``.
 
-        Returns the reservation payload, or None when nothing matches.
+        ``placement_key`` names the one placement this reserve makes: a repeat
+        under it returns the reservation the authority recorded for it, in its
+        current state. Returns the reservation payload, or None when nothing
+        matches.
         ``ttl_seconds`` requests a soft hold that auto-expires unless
         committed (two-phase reserve). ``lease_start_utc`` omitted means
         "now"; when ``lease_duration_seconds`` is supplied, matching is
@@ -177,8 +181,7 @@ class SiteCapacityAuthority(Protocol):
     async def release(
         self,
         *,
-        capacity_reservation_id: str | None = None,
-        deal_ref: Mapping[str, Any] | None = None,
+        capacity_reservation_id: str,
     ) -> dict[str, Any] | None:
         """Return a held/leased reservation's capacity to the pool."""
         ...

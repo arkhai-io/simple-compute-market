@@ -12,6 +12,8 @@ The authority is provider-neutral, so it is a repository-wide kit rather than co
 
 The site authority decides on a pool's facts but reads none of its storage: it defines a pool-facts port, and this authority answers it with `ResourcePoolFacts` in `market_resource_pools.pool_facts`, which reads the stored pool in the caller's session and resolves its provider against the composition's host requirement into whether its declarations need a host (`pool_needs_host` in `market_resource_pools.host_requirement`, the one host rule this kit keeps). The port is structural, the values it returns included, so the reader returns its own `StoredPoolFacts` and imports nothing from the site authority: each composition root builds the reader and hands it to the ledger, and the edge runs from the root to both authorities, never between them ([site capacity, "Declared capacity and connection identity"](../site-capacity/architecture.md#declared-capacity-and-connection-identity)). `kit/resource-pools/tests/unit/test_import_boundaries.py` forbids `market_site` in this kit, every import form included, since nothing else would catch a reverse edge: the layer and scope rules cannot see the kit-area order, and acyclicity fails only once both directions exist.
 
+The capability ships two thin distributions beside the authority. `kit/resource-pools-contracts` holds the pool wire models, which validate every domain-neutral hint's structure; the declaration hints and their shared resolver; the capacity-bound hints and their tier selection (`capacity_bounds`); the listing-terms resolver (`listing_terms`); the asking-rate structural checks and resolution (`asking_rates`); the reader of a site's projected pool declarations (`site_declarations`); the capacity backing delegate; and the pool route declarations as plain data (`RESOURCE_POOL_ROUTES`). It depends only on pydantic, the admissibility kit, which splits a pool's stated shapes from their constraints, and the shape kit, which the asking-rate checks use directly. `kit/resource-pools-client` holds typed sync and async pool methods over any transport exposing `authenticated_request`. The authority, its persistence, and its framework-free service stay in `kit/resource-pools`, and the hosting service owns the HTTP binding and adds the route declarations to its route table. A caller that only reads or administers pools therefore installs neither the authority nor the compute family's client.
+
 ## Provider configuration
 
 The generic pool package stores opaque provider configuration only after a provider-owned handler validates and normalizes it. This allows an adapter to enforce its own schema without teaching the pool authority about Ansible, Kubernetes, bare metal, or a future executor.
@@ -54,7 +56,10 @@ A pool makes three separate declarations about offering modes and admission.
 
 `deliverable_modes` is an execution claim: the modes the pool's provider
 configuration can deliver. Every execution layer rechecks it, and an initial set is
-derived only from configuration that proves delivery. `advertisable_modes` is a
+derived only from configuration that proves delivery. The declaration belongs to the
+pool rather than to each host because what delivers a mode — the provider, its
+playbook, and its requirement delegate — is the pool's configuration, and a missing
+or empty declaration delivers nothing. `advertisable_modes` is a
 publication claim: the modes the pool's listings may name. They are separate
 because a seller who trades by private arrangement can prove no delivery and must
 still be able to list. Reading advertisement out of the deliverable set would give
@@ -115,7 +120,10 @@ to every market whose listings are admitted against capacity an authority holds 
 and bare metal against physical capacity, API credits against quota — and to no
 market without such an authority. It sits beside the label because both sides of the
 provisioning boundary consult it: the site's declaration rules, and the storefronts'
-bindings, reconciliation, negotiation, and settlement. Two questions are answered by
+bindings, reconciliation, negotiation, and settlement. Storefront-side packages
+depend downward on it: `kit/capacity-publication` for its bindings, `core/storefront`
+to validate a durable binding's label, and the VM and bare-metal domain packages for
+their listing models. Two questions are answered by
 the registry without the caller naming a category: `legacy_producer_backing()`, what a
 pool from a producer predating the declarations resolves to, and `admitted_backing()`,
 the backing of a reservation a site admitted with no listing behind it.

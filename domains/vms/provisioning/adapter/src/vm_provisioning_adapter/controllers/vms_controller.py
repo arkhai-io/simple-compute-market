@@ -26,8 +26,6 @@ service, so each request resolves the service through the accessor.
 
 from __future__ import annotations
 
-import hashlib
-
 from collections.abc import Callable
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -36,7 +34,11 @@ from fastapi_utils.cbv import cbv
 from compute_provisioning.hosts.service import HostNotFoundError
 from vm_provisioning_operator.models import CreateVmRequest, VmActionRequest
 from compute_provisioning_contracts import JobSubmitResponse
-from vm_provisioning_adapter.controllers.route_binding import dependency, routed_async
+from vm_provisioning_adapter.controllers.route_binding import (
+    dependency,
+    request_operation_id,
+    routed_async,
+)
 from vm_provisioning_adapter.services.vm_operations_service import VmOperationsService
 
 _POLL_NOTE = (
@@ -57,29 +59,6 @@ async def _submitted(submission):
     except HostNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
-
-def _request_operation_id(
-    request: Request,
-    *,
-    action: str,
-    host: str,
-    vm_name: str | None = None,
-) -> str | None:
-    principal = getattr(request.state, "marketplace_principal", None)
-    request_id = getattr(request.state, "marketplace_request_id", None)
-    if principal is None or not isinstance(request_id, str) or not request_id:
-        return None
-    material = "\0".join(
-        (
-            principal.scheme.value,
-            principal.identifier,
-            request_id,
-            action,
-            host,
-            vm_name or "",
-        )
-    )
-    return "market-request:" + hashlib.sha256(material.encode()).hexdigest()
 
 def make_vms_router(
     vm_operations: Callable[[], VmOperationsService | None],
@@ -127,7 +106,7 @@ def make_vms_router(
             return await _submitted(self._vm_operations.create_vm(
                 host=host,
                 body=body,
-                operation_id=_request_operation_id(
+                operation_id=request_operation_id(
                     request,
                     action="create",
                     host=host,
@@ -155,7 +134,7 @@ def make_vms_router(
             return await _submitted(self._vm_operations.list_vms(
                 host=host,
                 body=body,
-                operation_id=_request_operation_id(
+                operation_id=request_operation_id(
                     request,
                     action="list",
                     host=host,
@@ -187,7 +166,7 @@ def make_vms_router(
                 host=host,
                 vm_name=vm_name,
                 body=body,
-                operation_id=_request_operation_id(
+                operation_id=request_operation_id(
                     request,
                     action="start",
                     host=host,
@@ -218,7 +197,7 @@ def make_vms_router(
                 host=host,
                 vm_name=vm_name,
                 body=body,
-                operation_id=_request_operation_id(
+                operation_id=request_operation_id(
                     request,
                     action="shutdown",
                     host=host,
@@ -247,7 +226,7 @@ def make_vms_router(
                 host=host,
                 vm_name=vm_name,
                 body=body,
-                operation_id=_request_operation_id(
+                operation_id=request_operation_id(
                     request,
                     action="reboot",
                     host=host,
@@ -281,7 +260,7 @@ def make_vms_router(
                 host=host,
                 vm_name=vm_name,
                 body=body,
-                operation_id=_request_operation_id(
+                operation_id=request_operation_id(
                     request,
                     action="destroy",
                     host=host,
@@ -314,7 +293,7 @@ def make_vms_router(
                 host=host,
                 vm_name=vm_name,
                 body=body,
-                operation_id=_request_operation_id(
+                operation_id=request_operation_id(
                     request,
                     action="undefine",
                     host=host,
@@ -348,7 +327,7 @@ def make_vms_router(
                 host=host,
                 vm_name=vm_name,
                 body=body,
-                operation_id=_request_operation_id(
+                operation_id=request_operation_id(
                     request,
                     action="monitor",
                     host=host,
@@ -379,7 +358,7 @@ def make_vms_router(
                 host=host,
                 vm_name=vm_name,
                 body=body,
-                operation_id=_request_operation_id(
+                operation_id=request_operation_id(
                     request,
                     action="reset_password",
                     host=host,

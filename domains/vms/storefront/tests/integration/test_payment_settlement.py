@@ -17,6 +17,8 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import httpx
+from unittest.mock import patch
+
 import pytest
 import pytest_asyncio
 from arkhai_vms import make_vm_provision_terms
@@ -36,6 +38,9 @@ from market_identity import Ed25519Signer, TrustedIdentitySet
 from storefront_client import StorefrontClient, StorefrontClientError
 
 import market_storefront.container as _container
+import market_storefront.admission as admission
+from market_authenticated_requests import REPLAY_TABLE
+from request_replay.harness import DoubleDispatchCase, run_double_dispatch, sqlite_snapshot
 from market_storefront.controllers.settle_controller import router, settlements_router
 from market_storefront.domain_runtime import (
     build_vm_storefront_domain,
@@ -46,7 +51,6 @@ from market_storefront.failure_actions import (
     FulfillmentFailureContext,
     apply_fulfillment_failure_policy,
 )
-from market_storefront.middleware.seller_auth import listing_lifecycle_middleware
 from market_storefront.payment_settlement import VmPaymentsCoordinator
 from market_storefront.deal_lifecycle import VmDealLifecycle
 from market_deal_servicing import create_lifecycle_router, PhysicalResult
@@ -301,10 +305,8 @@ async def _harness(
     app = FastAPI()
     app.include_router(router)
     app.include_router(settlements_router)
-    app.include_router(create_lifecycle_router(lambda _: lifecycle.routes(
-        TrustedIdentitySet(identities=(SELLER.identity,))
-    )))
-    app.middleware("http")(listing_lifecycle_middleware)
+    app.include_router(create_lifecycle_router(lifecycle.routes, core=admission.core))
+    app = admission.install_admission(app)
     transport = httpx.ASGITransport(app=app)
     return Harness(
         db=db,
@@ -331,6 +333,15 @@ async def make(tmp_path):
         overrides = settings_overrides(**{"fulfillment.failure_policy.actions": harness.actions})
         overrides.__enter__()
         harness.overrides = overrides
+        # The storefront's own seller principal is the harness's administrator.
+        administrators = patch.object(
+            admission,
+            "administrator_configs",
+            lambda: {"payment-admin": TrustedIdentitySet(identities=(SELLER.identity,))},
+        )
+        administrators.start()
+        harness.administrators = administrators
+        admission.initialize_administrator_identities(harness.db.db_path)
         return harness
 
     yield build
@@ -341,6 +352,7 @@ async def make(tmp_path):
         await harness.administrator.close()
         await harness.lifecycle.close()
         harness.overrides.__exit__(None, None, None)
+        harness.administrators.stop()
     _container.resolved_sqlite_client = None
     _container.resolved_domain_registry = None
     _container.resolved_marketplace_signer = None
@@ -383,7 +395,7 @@ async def test_settlement_is_pending_until_a_verified_receipt_then_delivers_once
     assert repeated.status == "ready"
     assert h.delivery.starts == [NEGOTIATION]
     page = await h.administrator.authenticated_request(
-        "GET", "/api/v1/admin/lifecycle", role="admin", operation="lifecycle_list", resource=""
+        "GET", "/api/v1/admin/lifecycle", role="admin", operation="lifecycle_list"
     )
     assert [deal["negotiation_id"] for deal in page["deals"]] == [NEGOTIATION]
     assert page["deals"][0]["commitment_ref"] == h.data.transaction_id
@@ -786,3 +798,61 @@ async def test_a_malformed_agreement_never_stops_reconciliation(make):
     assert (done.attempted, done.failed) == (1, 0)
     await h.delivered()
     assert h.delivery.starts == [NEGOTIATION]
+
+
+def _servicing_snapshot(h) -> dict:
+    """The deal's state, but the replay table, whose rows a retry touches, and
+    the stage log, which records each request."""
+    with sqlite3.connect(h.db.db_path) as conn:
+        return sqlite_snapshot(conn, exclude={REPLAY_TABLE, "stage_events"})
+
+
+@pytest.mark.asyncio
+async def test_a_settle_retried_after_its_deal_moved_on_changes_nothing(make):
+    """The settle's double-dispatch case: retried after the receipt arrived and
+    another settle started delivery, its exact retry starts nothing more and is
+    answered as a settle is answered now."""
+    h = await make()
+
+    async def later_write():
+        h.serve()
+        await h.settle()
+        await h.delivered()
+
+    async def settle(request_id):
+        return (await h.buyer.settle_agreement(NEGOTIATION, request_id=request_id)).status
+
+    await run_double_dispatch(
+        DoubleDispatchCase(
+            operation="settle_escrow",
+            request=lambda: settle("settle-once"),
+            later_write=later_write,
+            exact_retry=lambda: settle("settle-once"),
+            current_answer=lambda: settle(None),
+        ),
+        snapshot=lambda: _servicing_snapshot(h),
+    )
+    assert h.delivery.starts == [NEGOTIATION]
+
+
+@pytest.mark.asyncio
+async def test_a_refund_retried_after_a_later_settle_changes_nothing(make):
+    """The refund's double-dispatch case: a refunded deal is answered first, so
+    its exact retry after a later settle reverses nothing more."""
+    h = await make()
+    h.serve()
+
+    async def refund(request_id):
+        return (await h.seller.refund_settlement(NEGOTIATION, request_id=request_id)).status
+
+    await run_double_dispatch(
+        DoubleDispatchCase(
+            operation="refund_settlement",
+            request=lambda: refund("refund-once"),
+            later_write=h.settle,
+            exact_retry=lambda: refund("refund-once"),
+            current_answer=lambda: refund(None),
+        ),
+        snapshot=lambda: _servicing_snapshot(h),
+    )
+    assert h.payments.count("reverse") == 1

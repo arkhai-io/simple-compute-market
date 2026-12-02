@@ -61,6 +61,18 @@ function toInt(value: unknown): number {
  * to drive a pooled or mocked transport; defaults to the global
  * `fetch`.
  */
+/**
+ * A fresh idempotency key: the credits service requires one on every
+ * consumption, and recognises a repeat of the consumption by it.
+ */
+export function randomIdempotencyKey(): string {
+  // Hex, like Python's uuid4().hex — only needs to be unique per charge.
+  return (
+    Math.trunc(performance.now() * 1000).toString(16) +
+    Math.trunc(Math.random() * 0xffffffff).toString(16)
+  );
+}
+
 export class TokensClient implements TokensApi {
   private readonly base: string;
   private readonly headers: Record<string, string>;
@@ -127,8 +139,10 @@ export class TokensClient implements TokensApi {
     amount: number,
     idempotencyKey?: string,
   ): Promise<ConsumeResult> {
-    const body: Record<string, unknown> = { amount: Math.trunc(amount) };
-    if (idempotencyKey !== undefined) body.idempotency_key = idempotencyKey;
+    const body: Record<string, unknown> = {
+      amount: Math.trunc(amount),
+      idempotency_key: idempotencyKey ?? randomIdempotencyKey(),
+    };
     const resp = await this.post(`/api/v1/keys/${keyId}/consume`, body);
     const data = await TokensClient.json(resp);
     if (resp.status === 200 && data.ok) {

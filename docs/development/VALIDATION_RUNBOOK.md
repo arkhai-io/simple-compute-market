@@ -1462,7 +1462,7 @@ to pin is the one the release's bill of materials records for
 `frp-grant-admission`: the SHA-256 of the component `image/frp-grant-admission`
 in `manifests/release-bom.cdx.json` at the tag `marketplace-v<semver>`, on the
 branch `releases/<semver>`
-([`ARCHITECTURE.md`, "The bill of materials"](ARCHITECTURE.md#the-bill-of-materials)).
+([`published-packages.md`, "The bill of materials"](../guidance/repository/published-packages.md#the-bill-of-materials)).
 The record names no registry, so pin that digest wherever the image is pulled
 from. Run it as a sidecar in frps's network
 namespace: the same Kubernetes pod, Compose `network_mode: service:frps`, or
@@ -1549,7 +1549,9 @@ entry's `grant_key_secret_key` at that retained value. Send it as `private_key`
 to signed `POST /api/v1/relays/{relay_id}/grant-keys/stage`. Read the staged
 public key, add it alongside the active key in the issuer's TOML, check/reload
 and verify admission, then call signed
-`POST /api/v1/relays/{relay_id}/grant-keys/activate`. If staging omits the
+`POST /api/v1/relays/{relay_id}/grant-keys/activate` naming, as `kid`, the
+`kid` the staging answered; an activation naming any key but the one staged is
+refused and activates nothing. If staging omits the
 private key the service generates one, which survives only with its database;
 do not imply that the profile now contains it.
 When an empty-database reinstall must retain the plugin's trust, keep the

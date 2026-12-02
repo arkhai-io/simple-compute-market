@@ -264,6 +264,19 @@ def _domain_order(row: Any) -> dict[str, Any]:
     return {key: value for key, value in dict(row).items() if key in fields}
 
 
+async def _verified_obligation_index(
+    sqlite_client: Any, *, negotiation_id: str, escrow_uid: str
+) -> int | None:
+    """The obligation an earlier settlement of ``escrow_uid`` verified on chain,
+    from the settlement evidence it recorded, or None when none was recorded."""
+    recorded = await sqlite_client.load_settlement_evidence(negotiation_id=negotiation_id)
+    source = recorded.evidence.get("source") if recorded is not None else None
+    if not isinstance(source, Mapping) or source.get("escrow_uid") != escrow_uid:
+        return None
+    index = source.get("obligation_index")
+    return index if isinstance(index, int) and not isinstance(index, bool) else None
+
+
 async def _prepare_alkahest_settlement(
     *,
     sqlite_client: Any,
@@ -341,14 +354,21 @@ async def _prepare_alkahest_settlement(
             raise ValueError("settlement obligation payer principal mismatch")
         if obligation.get("claimant_principal") != expected_claimant:
             raise ValueError("settlement obligation claimant principal mismatch")
-    matched_index = await verify_escrow_against_plan(
-        escrow_uid=escrow_uid,
-        settlement_plan=plan,
-        alkahest_client=mechanism_client,
-        chain_name=chain_name,
-        escrow_address=proposal.escrow_address,
-        address_book=chain_address_books().get(chain_name),
+    # A settlement already verified for this escrow is answered from the
+    # obligation its verification matched: the escrow may have expired or been
+    # claimed since, which governs only whether a new settlement may start.
+    matched_index = await _verified_obligation_index(
+        sqlite_client, negotiation_id=negotiation_id, escrow_uid=escrow_uid
     )
+    if matched_index is None:
+        matched_index = await verify_escrow_against_plan(
+            escrow_uid=escrow_uid,
+            settlement_plan=plan,
+            alkahest_client=mechanism_client,
+            chain_name=chain_name,
+            escrow_address=proposal.escrow_address,
+            address_book=chain_address_books().get(chain_name),
+        )
     if not isinstance(matched_index, int) or not 0 <= matched_index < len(obligations):
         raise ValueError(
             f"Verified obligation index {matched_index!r} is outside the accepted plan"
@@ -443,6 +463,7 @@ class ArkhaiPaymentsSellerStage:
             async def reserve() -> Any:
                 return await capacity.reserve(
                     binding,
+                    placement_key=f"{acceptance.negotiation_id}:hold",
                     claim=claim,
                     deal_ref={
                         "listing_id": acceptance.listing_id,

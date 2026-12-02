@@ -16,7 +16,7 @@ from market_deal_lifecycle.terms import DisputeAuthority
 from market_deal_lifecycle_contracts.models import (
     Accepted, AuthorityView, EndDeliveryMessage, LifecycleCommand, Rejected,
 )
-from market_identity import Ed25519Signer, RequestEnvelope, canonical_body_hash, canonical_json, sign_request
+from market_identity import Ed25519Signer, MarketRequest, TrustedIdentitySet, canonical_json, sign_market_request
 from pydantic import SecretStr
 from market_deal_servicing import (
     DealWatch, DeliveryIngress, DeliveryRecord, EndSession, SellerDeal, SellerServicing, SellerSession,
@@ -154,6 +154,15 @@ def test_late_recorded_prestart_failure_keeps_agreement_start_basis(tmp_path):
         assert filings[0].not_before >= 100
 
 
+def surrender_record(message, *, request_id, at):
+    """The record of the buyer's surrender, as the storefront's admission core hands it over."""
+    return sign_market_request(
+        signer=BUYER, request=MarketRequest(
+            method="POST", role="buyer", operation="lifecycle_peer", resource="deal", request_id=request_id, origin=at,
+        ), body=canonical_json(message), created=at, audience=TrustedIdentitySet(identities=(SELLER.identity,)),
+    ).record
+
+
 def test_receipt_does_not_sign_over_an_earlier_seller_end(tmp_path):
     path = tmp_path / "servicing.sqlite"
     service(path)
@@ -165,10 +174,8 @@ def test_receipt_does_not_sign_over_an_earlier_seller_end(tmp_path):
     with transaction(path) as conn:
         failure(EndSession(conn), observed=110)
     message = EndDeliveryMessage(negotiation_id="deal", operation_key="surrender")
-    request = sign_request(signer=BUYER, envelope=RequestEnvelope(
-        role="buyer", principal=BUYER.identity, method="POST", operation="lifecycle_peer", resource="deal",
-        request_id="request", timestamp=120, body_hash=canonical_body_hash(message)))
-    receipt = ingress.end_delivery(request, body=canonical_json(message), headers={})
+    request = surrender_record(message, request_id="request", at=120)
+    receipt = ingress.end_delivery(request, body=canonical_json(message))
     assert receipt.selected_end.cause == "operator_end"
     assert receipt.signed_delivery_end_claim is None and claims == []
 
@@ -183,10 +190,8 @@ def test_receipt_retry_keeps_first_instant_and_signed_claim(tmp_path):
     ingress = DeliveryIngress(path, clock=lambda: now[0], verify_site=lambda *_: None, receipt_claim=claim)
     message = EndDeliveryMessage(negotiation_id="deal", operation_key="surrender")
     def surrender():
-        request = sign_request(signer=BUYER, envelope=RequestEnvelope(
-            role="buyer", principal=BUYER.identity, method="POST", operation="lifecycle_peer", resource="deal",
-            request_id="request:" + str(now[0]), timestamp=now[0], body_hash=canonical_body_hash(message)))
-        return ingress.end_delivery(request, body=canonical_json(message), headers={})
+        request = surrender_record(message, request_id="request:" + str(now[0]), at=now[0])
+        return ingress.end_delivery(request, body=canonical_json(message))
     first = surrender()
     now[0] += 10
     second = surrender()

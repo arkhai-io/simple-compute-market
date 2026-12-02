@@ -88,6 +88,7 @@ class Rules:
     exceptions: tuple[dict, ...]
     plugin_group_rows: tuple[dict, ...] = ()
     dispute_rows: tuple[dict, ...] = ()
+    mechanism_rows: tuple[dict, ...] = ()
 
     def element_kind(self, element: str) -> str:
         if element in self.families:
@@ -103,10 +104,21 @@ class Rules:
         return None
 
     def mechanism_of_kit(self, distribution: str) -> str | None:
+        # A mechanism may be more than one distribution, a light half its
+        # callers install and a runtime its host composes; each kit its row
+        # lists holds the mechanism's scope, and no other kit does.
         for name, mechanism in self.mechanisms.items():
-            if normalize(mechanism["kit"]) == distribution:
+            if distribution in {normalize(kit) for kit in mechanism_kits(mechanism)}:
                 return name
         return None
+
+
+def mechanism_kits(row: dict) -> tuple[str, ...]:
+    """The distributions a ``[[mechanisms]]`` row lists, as written; none when malformed."""
+    kits = row.get("kits")
+    if not isinstance(kits, list) or not all(isinstance(kit, str) for kit in kits):
+        return ()
+    return tuple(kits)
 
 
 def load_rules(root: Path) -> Rules:
@@ -132,6 +144,7 @@ def load_rules(root: Path) -> Rules:
         exceptions=tuple(data.get("exceptions", ())),
         plugin_group_rows=tuple(data.get("plugin_groups", ())),
         dispute_rows=tuple(data.get("disputes", ())),
+        mechanism_rows=tuple(data.get("mechanisms", ())),
     )
 
 
@@ -803,9 +816,25 @@ def configuration(model: Model) -> list[Finding]:
     for name, domain in rules.domains.items():
         if domain.get("family") and domain["family"] not in rules.families:
             problems.append(("domain", name, f"domain {name} names family {domain['family']}, which is not one"))
-    for name, mechanism in rules.mechanisms.items():
-        if normalize(mechanism["kit"]) not in model.projects:
-            problems.append(("mechanism", name, f"mechanism {name} names kit {mechanism['kit']}, which is not a project"))
+    unique(rules.mechanism_rows, lambda r: r.get("name"), "mechanism")
+    listed_by: dict[str, list[str]] = defaultdict(list)
+    for row in rules.mechanism_rows:
+        name = row.get("name")
+        kits = mechanism_kits(row)
+        if not kits or "kit" in row:
+            problems.append(("mechanism", name, f"mechanism {name} must list its kits as kits = [...], "
+                                                "naming at least one distribution"))
+        for kit in dict.fromkeys(map(normalize, kits)):
+            listed_by[kit].append(name)
+        missing = [kit for kit in kits if normalize(kit) not in model.projects]
+        if missing:
+            what = f"kit {missing[0]}, which is not a project" if len(missing) == 1 else \
+                f"kits {', '.join(missing)}, which are not projects"
+            problems.append(("mechanism", name, f"mechanism {name} names {what}"))
+    for kit, names in listed_by.items():
+        if len(names) > 1:
+            problems.append(("mechanism-kit", kit, f"kit {kit} is listed by more than one mechanism row: "
+                                                   f"{', '.join(map(str, names))}"))
     for name, dispute in rules.disputes.items():
         if normalize(dispute["kit"]) not in model.projects:
             problems.append(("dispute", name, f"dispute interface {name} names kit {dispute['kit']}, which is not a project"))

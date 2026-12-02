@@ -37,17 +37,8 @@ from typing import Any, Optional
 
 import pytest
 
-import uuid
-
-import injected_time
-from market_identity import (
-    Identity,
-    RequestEnvelope,
-    TrustedIdentitySet,
-    canonical_body_hash,
-    create_signer,
-    sign_request,
-)
+from market_identity import Identity, TrustedIdentitySet, create_signer
+from registry_client.auth import sign_registry_request
 from compute_provisioning_client import ComputeProvisioningError, SyncComputeProvisioningClient
 from compute_provisioning_contracts import ConnectionSubmission, HostCreate
 from market_resource_pools_client import SyncResourcePoolClient
@@ -131,41 +122,24 @@ def _require_setting(value: Any, name: str) -> str:
 
 
 def signed_listing_read_headers(listing_id: str) -> dict[str, str]:
-    """v2 headers for a registry `GET /listings/{id}` as the buyer.
+    """Version 3 headers for a registry `GET /listings/{id}` as the buyer.
 
-    The route authenticates and admits `buyer`, `seller`, or `service`; an
-    unsigned read is refused with `context_mismatch` rather than answered. The
-    reads below stay raw rather than going through the typed client because
-    they assert on the status code itself — 200 against 404 is what
-    distinguishes "published here" from "not published here", and the client
-    raises instead of reporting it.
-
-    The signed body must match what the route hashes, which for a query-less
-    GET is an empty query list rather than an empty body.
+    The route authenticates and admits `buyer`, `seller`, or `service`. The reads
+    below stay raw rather than going through the typed client because they assert
+    on the status code itself — 200 against 404 is what distinguishes "published
+    here" from "not published here", and the client raises instead of reporting
+    it. The request is signed as the registry's typed client signs it, addressed
+    to the configured registry, with no query.
     """
-    signer = _buyer_signer()
-    authenticated = sign_request(
-        signer=signer,
-        envelope=RequestEnvelope(
-            role="buyer",
-            principal=signer.identity,
-            method="GET",
-            operation="listing.get",
-            resource=listing_id,
-            request_id=uuid.uuid4().hex,
-            timestamp=injected_time.now(),
-            body_hash=canonical_body_hash({"query": []}),
-        ),
-    )
-    return {
-        "X-Market-Signature-Version": authenticated.protocol,
-        "X-Market-Identity-Scheme": authenticated.principal.scheme.value,
-        "X-Market-Identity-Identifier": authenticated.principal.identifier,
-        "X-Market-Role": authenticated.role,
-        "X-Market-Request-ID": authenticated.request_id,
-        "X-Market-Timestamp": str(authenticated.timestamp),
-        "X-Market-Signature": authenticated.proof.value,
-    }
+    return sign_registry_request(
+        signer=_buyer_signer(),
+        role="buyer",
+        method="GET",
+        path=f"/listings/{listing_id}",
+        body=b"",
+        audience=_registry_trust(),
+    ).headers
+
 
 def capacity_site_id() -> str:
     """The site the storefront publishes capacity against.

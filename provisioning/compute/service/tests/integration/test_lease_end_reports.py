@@ -99,6 +99,7 @@ def _ledger(session_factory, signer=SERVICE_SIGNER) -> CapacityLedgerService:
 
 def _leased(ledger: CapacityLedgerService, escrow: str) -> str:
     reserved = ledger.reserve(
+        placement_key=f"placement-{escrow}",
         claim={"offering_mode": "vm", "gpu_count": 1, "host_id": "kvm1"},
         deal_ref={"escrow_uid": escrow},
     )

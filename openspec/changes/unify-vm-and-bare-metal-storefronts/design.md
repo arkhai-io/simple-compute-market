@@ -866,14 +866,14 @@ nothing is proven over two sites (D3).
 
 | Accepted decision | Permanent location |
 |---|---|
-| D1 one storefront process sells VM and bare metal | `openspec/specs/market-composition/spec.md` and `architecture.md`; `docs/development/ARCHITECTURE.md`, "Capacity publication and multi-domain storefront composition" and "Production and staging"; `docs/development/DEPLOYMENT_AND_CONFIG.md` |
+| D1 one storefront process sells VM and bare metal | `openspec/specs/market-composition/spec.md` and `architecture.md`; `docs/development/ARCHITECTURE.md`, "Capacity publication and multi-domain storefront composition" and "Deployment topology"; `docs/development/DEPLOYMENT_AND_CONFIG.md` |
 | D2 what completes Goal 3 | `docs/development/ROADMAP.md`, Goal 3; `openspec/specs/test-compatibility/spec.md`; `docs/development/TESTING.md` |
-| D3 several sites per storefront is another goal's | `docs/development/ROADMAP.md`, Goal 3; `docs/development/ARCHITECTURE.md`, "Site authority" and "Production and staging" |
+| D3 several sites per storefront is another goal's | `docs/development/ROADMAP.md`, Goal 3; `docs/development/ARCHITECTURE.md`, "Site authority" and "Deployment topology" |
 | D4 the order against Goal 4's extractions is this design session's | None: the change index records the default while both changes are open |
 | D5 restart and unavailability at integration level | `openspec/specs/market-composition/testing.md` |
 | D6 no real GPU or real-host run | None: stated with the scenario under D2 |
 | D7 a path from marketplace 0.4.0 | `docs/operator-handbook.md`, "Upgrading a deployment"; `openspec/specs/deployment-state/spec.md` |
 | D8 offering mode | None: `docs/development/ARCHITECTURE.md`, "One name per concept", states it |
 | D9 API credits keeps its own storefront | `docs/development/ARCHITECTURE.md`, "Capacity publication and multi-domain storefront composition" |
-| D10 one compute storefront executable | `openspec/specs/market-composition/spec.md` and `architecture.md`; `openspec/specs/deployment-state/spec.md`; `docs/development/ARCHITECTURE.md`, "Local development" and "Production and staging"; `docs/development/DEPLOYMENT_AND_CONFIG.md` |
+| D10 one compute storefront executable | `openspec/specs/market-composition/spec.md` and `architecture.md`; `openspec/specs/deployment-state/spec.md`; `docs/development/ARCHITECTURE.md`, "Deployment topology"; `docs/development/DEPLOYMENT_AND_CONFIG.md` |
 | D11 bare metal's own routes, runtime and server are deleted here | `docs/development/ROADMAP.md`, Goals 3 and 4 |
