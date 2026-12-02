@@ -378,6 +378,12 @@ limitations, as the roadmap states.
 |---|---|
 | Private notes revealed with an RFQ introduction | Unowned — recorded under Goal 9 in the roadmap |
 
+### Unowned work found by `add-buyer-account-login`
+
+| Item | Origin |
+|---|---|
+| A `market logout` whose deletion of the refresh token fails leaves the token stored with no command to delete it: `end_account_session` nulls the session reference before it deletes the token, the command exits non-zero, and a repeated logout returns early on the `null` session, while `market profile delete` deletes the session secret only while the profile names it. After `--local` the token stays usable at the issuer; the CLI never sends it. The session reference is the entry beside the key's, so a logout of a profile with no session, or `market profile delete`, could find and end a secret there. Until then the identity specification's `--local` deletion and its `market profile delete` sentence do not hold when a deletion fails | Pre-closeout review, F1 |
+
 ### Unowned work found by `unify-introduction-custody`
 
 | Item | Origin |
