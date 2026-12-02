@@ -131,7 +131,9 @@ def _config(**overrides) -> ArkhaiPaymentsConfig:
     return ArkhaiPaymentsConfig(**values)
 
 
-def _option(*, deposit: bool, authority: dict | None = None) -> SettlementOption:
+def _option(
+    *, deposit: bool, authority: dict | None = None, delivery_deadline_seconds: int | None = None,
+) -> SettlementOption:
     params = {"payee_account": PAYEE, "window": "P7D", "deposit_agreement": deposit}
     body = {
         "price": {"asset": "USD/2", "rates": []},
@@ -141,12 +143,14 @@ def _option(*, deposit: bool, authority: dict | None = None) -> SettlementOption
     body["lifecycle"]["adjudication"]["dispute"] = (
         MediationContractFake().authority if authority is None else authority
     )
+    if delivery_deadline_seconds is not None:
+        body["lifecycle"]["delivery_deadline_seconds"] = delivery_deadline_seconds
     return SettlementOption(option_id=derive_settlement_option_id(**body), **body)
 
 
 async def _seed(
     db: SQLiteClient, stage: PaymentSellerStage, *, deposit: bool, authority: dict | None = None,
-    start: datetime | None = None,
+    start: datetime | None = None, delivery_deadline_seconds: int | None = None,
 ):
     """``start`` is the Agreement start, by default the acceptance instant; an
     earlier start is also when the deal was accepted, which settles late."""
@@ -164,7 +168,9 @@ async def _seed(
         listing_hash="0" * 64,
         buyer=BUYER.identity.model_dump(mode="json"),
         seller=SELLER.identity.model_dump(mode="json"),
-        settlement=_option(deposit=deposit, authority=authority),
+        settlement=_option(
+            deposit=deposit, authority=authority, delivery_deadline_seconds=delivery_deadline_seconds,
+        ),
         settlement_params={"payer_account": PAYER},
         amount=100,
         asset="USD/2",
@@ -267,13 +273,15 @@ class Harness(SimpleNamespace):
 async def _harness(
     tmp_path, *, deposit=False, actions=("emit_event",), authority=None, disputes=None,
     mediation_transport=None, payments=None, physical=None, start=None,
+    delivery_deadline_seconds=None,
 ):
     """``authority`` replaces the Agreement's dispute authority, ``disputes`` is
     the storefront's dispute configuration document, ``mediation_transport``
     the network under every mediation client, ``physical`` builds the end
     service's physical end from the database and the harness's delivery, the
-    delivery itself by default, and ``start`` is the Agreement's start, as
-    ``_seed`` takes it."""
+    delivery itself by default, ``start`` is the Agreement's start, as
+    ``_seed`` takes it, and ``delivery_deadline_seconds`` is the delivery
+    deadline the accepted option carries, none by default."""
     delivery = Delivery()
     domain = replace(
         build_vm_storefront_domain(),
@@ -284,7 +292,10 @@ async def _harness(
     db = SQLiteClient(str(tmp_path / "storefront.db"), registry=registry)
     payments = payments or FakePaymentsClient()
     stage = PaymentSellerStage(_config(), client_for_owner=payments)
-    data = await _seed(db, stage, deposit=deposit, authority=authority, start=start)
+    data = await _seed(
+        db, stage, deposit=deposit, authority=authority, start=start,
+        delivery_deadline_seconds=delivery_deadline_seconds,
+    )
     coordinator = VmPaymentsCoordinator(domain=domain, db=db, stage=stage)
     lifecycle = VmDealLifecycle(
         db, SELLER, coordinator, RegistryDisputePolicy.from_document(disputes or {}),

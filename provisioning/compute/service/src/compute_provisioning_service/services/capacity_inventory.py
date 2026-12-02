@@ -29,7 +29,11 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from compute_provisioning import InventoryPoolContext, InventoryViews
-from market_resource_pools import ResourcePool
+from market_resource_pools import (
+    ProviderDeliveryDeadlines,
+    ResourcePool,
+    resolve_delivery_deadline,
+)
 from market_resource_pools_contracts.hints import (
     PoolDeclarationError,
     resolve_pool_declarations,
@@ -148,6 +152,7 @@ def _project_declaration(
 def load_capacity_pool_metadata(
     session_factory: SessionFactory,
     views: InventoryViews,
+    delivery_deadlines: ProviderDeliveryDeadlines | None,
 ) -> dict[str, dict[str, Any]]:
     """Return allowlisted per-pool metadata for the resource-pool projection.
 
@@ -155,6 +160,12 @@ def load_capacity_pool_metadata(
     composed projections contribute for each pool. `provider_config` (which
     may carry credentials) is never read here; a projection reads what its
     view needs from its own provider's configuration, in this session.
+
+    Each pool's `delivery_deadline_seconds` is the value it resolves from its
+    tag and `delivery_deadlines`, the providers' defaults, through the resolver
+    the ledger's pool-facts reader uses, so the projected value and the ceiling
+    a commit is judged against cannot disagree. It is omitted where the pool
+    resolves none, which states no deadline of the site's own.
     """
     with session_factory() as db:
         metadata: dict[str, dict[str, Any]] = {}
@@ -168,5 +179,10 @@ def load_capacity_pool_metadata(
             pool_views = views.pool_views(db, pool_id=pool.id, provider=pool.provider)
             if pool_views:
                 projected["pool_views"] = pool_views
+            deadline = resolve_delivery_deadline(
+                pool.policy_tags or {}, pool.provider, delivery_deadlines
+            )
+            if deadline is not None:
+                projected["delivery_deadline_seconds"] = deadline
             metadata[pool.id] = projected
         return metadata

@@ -588,7 +588,7 @@ async def test_owner_refusal_repeated_teardown_exact_report_and_callback_only_re
         async def send(signer):
             async with StorefrontClient("http://test", signer=signer, caller_role="service",
                                         expected_publishers=trust, transport=transport) as site:
-                return await site.notify_lease_ended("reservation-pay", report.model_dump(mode="json"))
+                return await site.report_lease_ended("reservation-pay", report.model_dump(mode="json"))
         with pytest.raises(StorefrontClientError) as refused:
             await send(ADMIN)
         assert refused.value.status_code == 403

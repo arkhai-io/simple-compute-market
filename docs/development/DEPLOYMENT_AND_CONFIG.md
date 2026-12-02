@@ -779,6 +779,10 @@ The migrations after the v0.3.0 baseline, which an adopted database applies:
   and its recorded request (`20261106_002_reservation_placement_key`, which
   `kit/site` exports to both chains), with no backfill, since no earlier reserve
   carried a key.
+- Both services hosting the site ledger then add a reservation's
+  `activation_deadline_utc` (`20261201_001_reservation_activation_deadline`, which
+  `kit/site` exports to both chains), nullable and not backfilled: a lease committed
+  before it carries no activation deadline and is due only at its lease end.
 - The API-credit service then creates the site ledger's `uq_capacity_buckets_host_id`
   (`20261126_001_capacity_bucket_host_index`). Its v0.3.0 release left the index out,
   though the table's `UNIQUE (host_id)` already enforced the same rule. `kit/site`

@@ -78,7 +78,8 @@ class DeliverySite:
         return self._answer("reserve", self.rows[reservation_id])
 
     async def commit(self, *, resource_id, capacity_reservation_id, lease_start_utc=None,
-                     lease_end_utc=None, idempotency_ref=None, deal_ref=None, site_id=None):
+                     lease_end_utc=None, idempotency_ref=None, deal_ref=None,
+                     delivery_deadline_seconds=None, site_id=None):
         self.commits.append((capacity_reservation_id, lease_start_utc, lease_end_utc))
         row = self.rows.get(capacity_reservation_id)
         if row is None:

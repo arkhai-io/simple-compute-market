@@ -117,7 +117,7 @@ async def main():
                 async with StorefrontClient("http://test", signer=site, caller_role="service",
                                             expected_publishers=trust, transport=transport) as sender:
                     for _ in range(2):
-                        assert await sender.notify_lease_ended(
+                        assert await sender.report_lease_ended(
                             "reservation-pay", report.model_dump(mode="json"),
                         ) == {"status": "recorded"}
                 before = await client.read(state.negotiation_id)
@@ -134,7 +134,7 @@ async def main():
                 async with StorefrontClient("http://test", signer=ADMIN, caller_role="service",
                                             expected_publishers=trust, transport=transport) as wrong_site:
                     try:
-                        await wrong_site.notify_lease_ended("reservation-pay", report.model_dump(mode="json"))
+                        await wrong_site.report_lease_ended("reservation-pay", report.model_dump(mode="json"))
                     except StorefrontClientError as exc:
                         assert exc.status_code == 403
                     else:

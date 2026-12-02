@@ -7,6 +7,7 @@ from market_deal_servicing import EndSession
 from market_deal_servicing.evidence import in_transaction
 from compute_provisioning_contracts import LEASE_ENDED_CALLBACK, LeaseEndedEvent, SignedLeaseEndedReport
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 from market_authenticated_requests import Admitted
 from market_deal_lifecycle_contracts.models import DeliveryView
 from market_identity import ExactRetry
@@ -16,6 +17,9 @@ from market_storefront.admission import SERVICE_ROLE, admission, path_resource, 
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["lifecycle"])
+
+#: The status answering a report of a reservation outside any committed deal.
+NO_DEAL = "no_deal"
 
 
 @router.post(LEASE_ENDED_CALLBACK["path"], response_model=DeliveryView)
@@ -42,7 +46,16 @@ async def lease_ended(
             # Any configured site's peer is admitted; only the reporting
             # site's own peer may report its leases.
             raise HTTPException(status_code=403, detail="caller is not the reporting site's service peer")
-        negotiation_id = await asyncio.to_thread(lifecycle.reservation_deal, capacity_reservation_id, event.site_id)
+        try:
+            negotiation_id = await asyncio.to_thread(
+                lifecycle.reservation_deal, capacity_reservation_id, event.site_id,
+            )
+        except KeyError:
+            # Capacity can be reserved administratively, outside a committed
+            # deal. Its lease's end is acknowledged with nothing recorded: a
+            # 404 would read to the site as a storefront that takes no reports,
+            # and park every later report to this storefront with it.
+            return JSONResponse({"status": NO_DEAL})
         await asyncio.to_thread(lifecycle.ingress.site_report, negotiation_id, body=body, headers={})
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Unknown committed reservation") from exc

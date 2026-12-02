@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import pytest
+
 from market_resource_pools_contracts import (
+    POOL_DELIVERY_DEADLINE_UNREADABLE,
     POOL_ENABLEMENT_UNDECLARED,
+    UnreadableDeliveryDeadline,
+    projected_delivery_deadline,
     read_site_declarations,
 )
 from market_resource_pools_contracts.backing import (
@@ -126,3 +131,42 @@ def test_a_generation_whose_only_pool_has_no_id_has_no_pools_to_read():
 
     assert reading.compatibility_rule is False
     assert dict(reading.resolved) == {}
+
+
+def _with_deadline(pool: dict, value) -> dict:
+    return {**pool, "pool_metadata": {**pool["pool_metadata"], "delivery_deadline_seconds": value}}
+
+
+def test_a_projected_delivery_deadline_reads_as_its_seconds_or_nothing():
+    assert projected_delivery_deadline(_with_deadline(_pool("p1"), 1800)) == 1800
+    assert projected_delivery_deadline(_pool("p1")) is None
+    assert projected_delivery_deadline({"pool_id": "p1"}) is None
+
+
+@pytest.mark.parametrize("value", [0, -1, 1.5, 1800.0, "1800", True, False, None, [1800], {"seconds": 1800}])
+def test_a_projected_delivery_deadline_that_is_not_positive_whole_seconds_is_unreadable(value):
+    with pytest.raises(UnreadableDeliveryDeadline):
+        projected_delivery_deadline(_with_deadline(_pool("p1"), value))
+
+
+def test_an_unreadable_delivery_deadline_holds_its_pool_alone():
+    """A present value it cannot read is not an omission: the pool is
+    unresolvable, as for an unreadable declaration, and the site's other pools
+    resolve."""
+    reading = read_site_declarations([
+        _with_deadline(_pool("held", **_DECLARED), "1800"),
+        _with_deadline(_pool("timed", **_DECLARED), 900),
+        _pool("open", **_DECLARED),
+    ])
+
+    assert reading.unresolvable == {"held": (POOL_DELIVERY_DEADLINE_UNREADABLE,)}
+    assert set(reading.resolved) == {"timed", "open"}
+
+
+def test_an_older_producer_s_unreadable_deadline_holds_its_pool_too():
+    reading = read_site_declarations([_with_deadline(_pool("p1"), 7200), _with_deadline(_pool("p2"), 0)])
+
+    assert reading.compatibility_rule is True
+    assert set(reading.resolved) == {"p1"}
+    assert reading.unresolvable == {"p2": (POOL_DELIVERY_DEADLINE_UNREADABLE,)}
+

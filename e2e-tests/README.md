@@ -59,7 +59,7 @@ ACTIVE_PROFILES=staging,staging-secrets
 ### Shared payment-scenario configuration
 
 The payment scenarios — `e2e_credits_payment_deal`, `e2e_bare_metal_payment_deal`,
-`e2e_vm_payment_deal`, `e2e_vm_payment_purchase`, `e2e_vm_recurring_purchase`,
+`e2e_vm_payment_deal`, `e2e_vm_activation_lapse`, `e2e_vm_payment_purchase`, `e2e_vm_recurring_purchase`,
 `e2e_bare_metal_recurring_purchase`, `e2e_vm_rate_servicing`,
 `e2e_bare_metal_rate_servicing`, `e2e_vm_rate_watchdog`,
 `e2e_bare_metal_rate_watchdog`, `e2e_vm_rate_dispute`, `e2e_bare_metal_rate_dispute`
@@ -309,6 +309,24 @@ provide the direct entry point and observed stages; the gate reads the mediation
 origin it checks as `PAYMENTS.MEDIATION_URL`, apart from the scenario's
 MEDIATION.SERVICE_URL, so an external run sets both. Without a configured payment
 target all four stages report blocked skips; no Alkahest fallback is used.
+
+### The site's activation lapse
+
+`e2e_vm_activation_lapse` runs in the VM lane, on lane time. A hosted VM deal
+whose Agreement starts a minute later is approved and committed through
+`LifecycleClient`; the commit carries the deal's accepted delivery deadline, and
+the site's lease view shows the activation deadline it recorded, the Agreement's
+start plus that deadline. The storefront's loops stay held, so nothing is
+dispatched. With lane time a second short of the activation deadline a stepped
+lease-watchdog cycle leaves the lease; at the deadline one reclaims it, released at
+once since nothing was dispatched, and the site's signed report states cause
+`activation_lapsed`, the deadline and phase `activation`. Event delivery is held
+with the lane's other timers, so one stepped event-delivery cycle then delivers the
+report and the capacity-released callback to the storefront, whose lifecycle read
+shows the report kept and recorded as the deal's end, its filing journaled and not
+yet sent; a deal-servicing step past the deadline sends that filing, which the
+mediation double accepts, and records no second end. Off injected lane time the
+stages after the commit are a blocked skip.
 
 ### VM dispute controls
 

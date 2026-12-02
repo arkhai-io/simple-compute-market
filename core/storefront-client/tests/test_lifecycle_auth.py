@@ -82,49 +82,6 @@ def test_a_resent_capacity_release_carries_its_recorded_origin(held_time):
     assert verified.record.timestamp == 1_000
 
 
-def test_lease_end_report_sync_async_contract_is_byte_equivalent(held_time):
-    """The site's signed report is sent as given, to the lease-end route, under
-    the ``lease_ended`` operation and the reservation as its resource."""
-    async_transport = AsyncStorefront(_PUBLISHER, _RESPONSE)
-    sync_transport = SyncStorefront(_PUBLISHER, _RESPONSE)
-    report = {"event": {"event_id": "ended-1", "capacity_reservation_id": "reservation-1"}, "proof": "signed"}
-
-    async def _run():
-        async with StorefrontClient(
-            "http://test",
-            signer=_SIGNER,
-            caller_role="service",
-            expected_publishers=TrustedIdentitySet(identities=(_PUBLISHER.identity,)),
-            transport=async_transport,
-        ) as client:
-            await client.notify_lease_ended("reservation-1", report, request_id="report-1")
-
-    asyncio.run(_run())
-    with SyncStorefrontClient(
-        "http://test",
-        signer=_SIGNER,
-        caller_role="service",
-        expected_publishers=TrustedIdentitySet(identities=(_PUBLISHER.identity,)),
-        transport=sync_transport,
-    ) as client:
-        client.notify_lease_ended("reservation-1", report, request_id="report-1")
-
-    async_request = async_transport.requests[0]
-    sync_request = sync_transport.requests[0]
-    assert async_request.method == "POST"
-    assert async_request.url.path == "/api/v1/capacity/reservations/reservation-1/lease-ended"
-    assert json.loads(async_request.content) == report
-    assert async_request.content == sync_request.content
-    assert async_request.url == sync_request.url
-    for name in SIGNED_HEADERS:
-        assert async_request.headers.get(name) == sync_request.headers.get(name)
-    verified = verify(async_request)
-    assert verified.principal == _SIGNER.identity
-    assert (verified.role, verified.operation, verified.resource, verified.request_id) == (
-        "service", "lease_ended", "reservation-1", "report-1",
-    )
-
-
 def test_create_listing_settlement_config_sync_async_contract_is_byte_equivalent(
     held_time,
 ):
@@ -191,3 +148,56 @@ def test_create_listing_settlement_config_sync_async_contract_is_byte_equivalent
     verified = verify(async_request)
     assert (verified.role, verified.operation, verified.resource) == ("seller", "create_listing", None)
     assert "Market-Resource" not in async_request.headers
+
+
+def test_lease_end_report_sync_async_contract_sends_the_report_as_signed(held_time):
+    """The lease-ended callback carries the site's signed report exactly as
+    given, under the reservation it names, as the service's ``lease_ended``
+    operation on that reservation."""
+    answer = {"status": "no_deal"}
+    async_transport = AsyncStorefront(_PUBLISHER, answer)
+    sync_transport = SyncStorefront(_PUBLISHER, answer)
+    report = {
+        "payload": '{"event_id":"end-1","capacity_reservation_id":"reservation-1"}',
+        "signer": {"scheme": "ed25519", "identifier": "site-key"},
+        "proof": {"scheme": "ed25519", "value": "c2lnbmF0dXJl"},
+    }
+
+    async def _run():
+        async with StorefrontClient(
+            "http://test",
+            signer=_SIGNER,
+            caller_role="service",
+            expected_publishers=TrustedIdentitySet(identities=(_PUBLISHER.identity,)),
+            transport=async_transport,
+        ) as client:
+            return await client.report_lease_ended(
+                "reservation-1", report, request_id="lease-end-1", origin=400,
+            )
+
+    assert asyncio.run(_run()) == answer
+    with SyncStorefrontClient(
+        "http://test",
+        signer=_SIGNER,
+        caller_role="service",
+        expected_publishers=TrustedIdentitySet(identities=(_PUBLISHER.identity,)),
+        transport=sync_transport,
+    ) as client:
+        assert client.report_lease_ended(
+            "reservation-1", report, request_id="lease-end-1", origin=400,
+        ) == answer
+
+    async_request = async_transport.requests[0]
+    sync_request = sync_transport.requests[0]
+    assert async_request.method == "POST"
+    assert async_request.url.path == "/api/v1/capacity/reservations/reservation-1/lease-ended"
+    assert json.loads(async_request.content) == report
+    assert async_request.content == sync_request.content
+    for name in SIGNED_HEADERS:
+        assert async_request.headers.get(name) == sync_request.headers.get(name)
+    verified = verify(async_request)
+    assert verified.principal == _SIGNER.identity
+    assert verified.origin == 400
+    assert (verified.role, verified.operation, verified.resource, verified.request_id) == (
+        "service", "lease_ended", "reservation-1", "lease-end-1",
+    )

@@ -948,6 +948,11 @@ def build_runtime_from_configuration(
         settlement_config,
         disputes=RegistryDisputePolicy.from_document(active.model_dump()),
         default_penalty_periods=active.pricing.default_premature_stop_penalty_periods,
+        # Publication caps each compute option's delivery deadline at the one
+        # its pool's site projects, as the projection state built below holds it.
+        delivery_deadline_for_pool=lambda site_id, pool_id: site_projections.pool_delivery_deadline(
+            site_id, pool_id,
+        ),
         resources={
             "marketplace_signer": signer,
             "claimant_principal": principal,

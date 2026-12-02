@@ -103,7 +103,7 @@ async def test_a_payee_revision_after_the_buyer_s_case_is_filed_and_its_ruling_r
     ), SITE)
     async with StorefrontClient("http://test", signer=SITE, caller_role="service",
                                 expected_publishers=trust, transport=transport) as site:
-        await site.notify_lease_ended("reservation-pay", report.model_dump(mode="json"))
+        await site.report_lease_ended("reservation-pay", report.model_dump(mode="json"))
     injected_source.set(started + 90)
     payment_writes = [name for name, _ in h.payments.calls if name in {"submit", "submit_event", "reverse"}]
     async with StorefrontClient("http://test", signer=ADMIN, caller_role="admin",

@@ -235,7 +235,9 @@ def _capacity_resource_inventory() -> list[dict[str, object]]:
 
 
 def _capacity_pool_directory() -> dict[str, dict[str, object]]:
-    return load_capacity_pool_metadata(container.session_factory(), _inventory_views())
+    return load_capacity_pool_metadata(
+        container.session_factory(), _inventory_views(), container.delivery_deadlines()
+    )
 
 
 # The service's own system routes, and each adapter's routes, are mounted when

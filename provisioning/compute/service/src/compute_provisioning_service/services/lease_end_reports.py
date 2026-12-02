@@ -114,7 +114,7 @@ class LeaseEndReportDestination:
             report = SignedLeaseEndedReport.model_validate_json(row.report)
             capacity_reservation_id = str(row.capacity_reservation_id)
         try:
-            answer = self._peer.client().notify_lease_ended(
+            answer = self._peer.client().report_lease_ended(
                 capacity_reservation_id,
                 report.model_dump(mode="json"),
                 request_id="lease-end-" + hashlib.sha256(event_id.encode()).hexdigest(),

@@ -125,6 +125,21 @@ The contract is
   the VM pool's configured defaults (`default_vm_ram`, `default_vm_vcpus`,
   `default_vm_disk_size`) supply it where set, and otherwise the provisioning
   playbook does. Keep capacity for every dimension a pool's shapes omit.
+- **A pool states its delivery deadline**, as `delivery_deadline_seconds` in
+  `policy_tags`: a positive whole number of seconds, or `none`. A pool stating
+  nothing takes its provider's default, 1800 seconds for `vm.ansible` and 7200 for
+  `bare_metal.ansible`; under a provider declaring none, as the API-credits
+  service's, it has none. The value a pool resolves is the longest delivery
+  deadline a deal committed to it may have accepted, a commit asking for more being
+  refused; the deadline of a commit that carries none; and the most a storefront
+  publishes for the pool's listings, capping its clause's deadline at it and
+  publishing it where the clause states none. `none` contributes none of these,
+  and the site still enforces a deadline a deal accepted ("Leases the storefront
+  has not delivered" below). Anything else is refused — zero, a negative, a number
+  not written as a whole integer (`1800.0` included), null, a boolean, another word —
+  through the pool API as in a document, whose validation reports
+  `invalid_delivery_deadline` at the tag. A change to the tag binds the commits
+  after it: a lease's recorded deadline does not move.
 
 #### The pool seed
 
@@ -980,26 +995,58 @@ the storefront's `Identity.administrators`:
 
 ### Leases the storefront has not delivered
 
-A deal's delivery deadline is the one its payments clause publishes, and the
-storefront enforces it: once a payment read made after the deadline shows no lawful
-end before it, the storefront records the deal's non-delivery, files it with the
-deal's dispute authority as the payee, and ends its lease at the site. The site does
-not enforce the deadline. A committed lease the storefront never delivers therefore
-keeps its capacity, as long as the deal's term, whenever the storefront stops
-servicing that deal: the storefront is down, its loops are held, its database is
-lost, or the payment authority is out of its reach, which leaves the deal waiting
-for a payment read made after the deadline (`deal-lifecycle`'s
+A deal's delivery deadline is the one its option publishes: its payments clause's,
+capped at the deadline its pool resolves, or the pool's where the clause states none
+("Pool definitions" above). The storefront enforces it: once a payment read made
+after the deadline shows no lawful end before it, the storefront records the deal's
+non-delivery, files it with the deal's dispute authority as the payee, and ends its
+lease at the site. A storefront that has stopped servicing the deal — it is down,
+its loops are held, its database is lost, or the payment authority is out of its
+reach, which leaves the deal waiting for a payment read made after the deadline
+(`deal-lifecycle`'s
 ["One end instant, transactional admission"](../openspec/specs/deal-lifecycle/architecture.md#one-end-instant-transactional-admission)
-describes that barrier).
+describes that barrier) — enforces nothing.
 
-**Watch for them at the site.** As the provisioning service's administrator, list
-the VM leases still active:
+**The site reclaims a lease with an activation deadline.** The site's first commit
+of a lease records its activation deadline, on the site's own clock: the later of
+that commit and the lease's agreed start, plus the delivery deadline the deal
+accepted, or plus the pool's where the commit carries none. A lease view shows it
+as `activation_deadline_utc`. A lease with no `activated_at_utc` recorded by then is
+claimed by the lease watchdog's next cycle, whatever its storefront is doing, and
+released through the ordinary guarded release: at once where nothing was
+dispatched, once its teardown is proven where a create ran, and `release_failed`,
+waiting for an operator as any lease does, where the release fails. The site signs a
+lease-end report with cause `activation_lapsed`, the deadline as its
+`claimed_deadline` and phase `activation`, delivered to the storefront by the cycle
+that claimed the lease, and retried by the event delivery worker where it could not
+be ([Operator events](#operator-events)). The storefront keeps the report as
+evidence and classifies it by the rules of
+[`deal-lifecycle`](../openspec/specs/deal-lifecycle/spec.md), which file one seller's
+failure for the deal, never two. An activation the site records before the claim
+wins, and the lease then runs to its end. The capacity stays held, and admission
+counts it, until the release.
+
+**Keep the site's clock and its storefront's together.** For a lease whose agreed
+start follows its commit, the site's deadline and the storefront's run from that
+same start read on two clocks, so a site clock ahead of the storefront's reclaims
+the lease that much before the storefront's own deadline. Keep the two clocks
+within the signing skew every exchange between them already requires, 300 seconds
+by default. A delivery the storefront records within that bound of its deadline,
+on a lease starting after its commit, is the seller's risk: the site allows no
+leeway of its own.
+
+**Watch for leases with no activation deadline at the site.** A lease an earlier
+release committed, or one whose deal accepted no delivery deadline in a pool
+resolving `none`, has a null `activation_deadline_utc`,
+and the site ends it only at its `lease_end_utc`. As the provisioning service's
+administrator, list the VM leases still active:
 
 ```text
 GET /api/v1/contract/leases?status=active&offering_mode=vm
 ```
 
-A lease with no `activated_at_utc` has no activation recorded, and the storefront
+A lease with neither `activated_at_utc` nor `activation_deadline_utc` has no
+activation recorded and nothing to reclaim it before its end, and the storefront
 activates every lease it delivers before the deal is available. It is overdue once
 its `lease_start_utc` plus the clause's `delivery_deadline_seconds` has passed — for
 a deal committed after its agreed start, the commitment plus the deadline, at most
@@ -1714,6 +1761,22 @@ sequence:
   hint states clauses for VM therefore publishes them on its bare-metal
   listings too; give the bare-metal storefront an override for that pool to
   keep its own.
+- **Delivery deadlines at the site.** The site reclaims a lease that has no
+  activation by its activation deadline ("Leases the storefront has not
+  delivered" above), and the upgrade changes what binds it:
+  - A lease committed before the upgrade carries no activation deadline and is
+    ended only at its end; the manual procedure in that section still covers it.
+  - A pool written before the upgrade states no `delivery_deadline_seconds`, so
+    from the upgrade it resolves its provider's default, 1800 seconds for a VM
+    pool and 7200 for a bare-metal pool, for every new commit ("Pool definitions"
+    above). A deal accepted with a longer deadline and committed after the upgrade
+    is refused at commit, and its storefront records the seller's failure before
+    anything is dispatched. Where a storefront's clauses state a longer deadline,
+    give those pools a `delivery_deadline_seconds` at least as long, or `none`,
+    before upgrading: an earlier release stores a pool's policy tags as given.
+  - Keep each site's clock and its storefront's within the signing skew between
+    them, 300 seconds by default, as that section says: a site clock ahead of the
+    storefront's reclaims a lease whose start follows its commit that much early.
 - **Storefront tables.** A storefront creates the tables v0.3.0 created only when
   a store first opened, where they are absent, and drops the inventory tables
   v0.3.0 kept frozen, with their rows; inventory is declared at provisioning

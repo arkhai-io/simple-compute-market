@@ -1381,29 +1381,43 @@ class StorefrontClient(_StorefrontClientBase):
             origin=origin,
         )
 
-    async def notify_lease_ended(
+    async def report_lease_ended(
         self,
         capacity_reservation_id: str,
         report: dict[str, Any],
         *,
         request_id: str | None = None,
-    ) -> dict:
-        """Post a site's signed lease-end report, exactly as it was signed.
+        origin: int | None = None,
+    ) -> dict[str, Any]:
+        """Post a site's signed lease-end report to the storefront's
+        lease-ended callback, ``POST
+        /api/v1/capacity/reservations/{capacity_reservation_id}/lease-ended``.
 
-        ``report`` is the signed report's JSON form; the storefront verifies
-        the site's signature over it. Reuse ``request_id`` with an identical
-        report after an uncertain acknowledgement. A non-2xx answer raises
-        ``StorefrontClientError`` carrying its status, which the sender reads
-        to tell a receiver without the route from a refusal.
+        ``report`` is the signed report as the site signed it — its JSON
+        object of ``payload``, ``signer`` and ``proof`` — sent exactly as
+        given. The storefront binds the reported reservation and site to
+        ``capacity_reservation_id`` and the calling service peer, and verifies
+        the site's proof over the payload before it records the report against
+        a deal. The answer is the storefront's verified JSON object, whose
+        shape its domain declares for a recorded report, and ``{"status":
+        "no_deal"}`` for a reservation no deal holds; a storefront that does
+        not take reports answers 404, 405 or 501, or ``{"status":
+        "unsupported"}``.
+
+        The route re-runs on an exact retry, and a report is recognised by its
+        event, so a report resent under the same ``request_id`` and ``origin``
+        after an uncertain acknowledgement converges on the end already
+        recorded. A changed reuse of a remembered ``request_id`` is refused
+        locally.
         """
-        return await self.authenticated_request(
-            "POST",
+        return await self._authenticated_post(
             LEASE_ENDED_PATH.format(capacity_reservation_id=capacity_reservation_id),
+            report,
             role="service",
             operation=LEASE_ENDED_OPERATION,
             resource=capacity_reservation_id,
-            body=report,
             request_id=request_id,
+            origin=origin,
         )
 
     async def evaluate_negotiate(
@@ -2698,25 +2712,43 @@ class SyncStorefrontClient(_StorefrontClientBase):
             origin=origin,
         )
 
-    def notify_lease_ended(
+    def report_lease_ended(
         self,
         capacity_reservation_id: str,
         report: dict[str, Any],
         *,
         request_id: str | None = None,
-    ) -> dict:
-        """Post a site's signed lease-end report, exactly as it was signed.
+        origin: int | None = None,
+    ) -> dict[str, Any]:
+        """Post a site's signed lease-end report to the storefront's
+        lease-ended callback, ``POST
+        /api/v1/capacity/reservations/{capacity_reservation_id}/lease-ended``.
 
-        A non-2xx answer raises ``StorefrontClientError`` carrying its status.
+        ``report`` is the signed report as the site signed it — its JSON
+        object of ``payload``, ``signer`` and ``proof`` — sent exactly as
+        given. The storefront binds the reported reservation and site to
+        ``capacity_reservation_id`` and the calling service peer, and verifies
+        the site's proof over the payload before it records the report against
+        a deal. The answer is the storefront's verified JSON object, whose
+        shape its domain declares for a recorded report, and ``{"status":
+        "no_deal"}`` for a reservation no deal holds; a storefront that does
+        not take reports answers 404, 405 or 501, or ``{"status":
+        "unsupported"}``.
+
+        The route re-runs on an exact retry, and a report is recognised by its
+        event, so a report resent under the same ``request_id`` and ``origin``
+        after an uncertain acknowledgement converges on the end already
+        recorded. A changed reuse of a remembered ``request_id`` is refused
+        locally.
         """
-        return self.authenticated_request(
-            "POST",
+        return self._authenticated_post(
             LEASE_ENDED_PATH.format(capacity_reservation_id=capacity_reservation_id),
+            report,
             role="service",
             operation=LEASE_ENDED_OPERATION,
             resource=capacity_reservation_id,
-            body=report,
             request_id=request_id,
+            origin=origin,
         )
 
     def evaluate_negotiate(

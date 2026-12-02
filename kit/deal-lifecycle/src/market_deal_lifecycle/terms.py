@@ -111,6 +111,13 @@ class LifecycleTerms(TermModel):
     bond: Bond | None = None
 
 
+class DisputeWindowBeforeDeadline(ValueError):
+    """A compute option's dispute window ends before its delivery deadline plus
+    the authority's minimum window, so the buyer could not file on a missed
+    deadline in time. Its own type lets a seller's publication refuse that
+    option alone rather than the candidate it belongs to."""
+
+
 @dataclass(frozen=True)
 class AuthorityRequirements:
     """A neutral projection of the selected authority's advertisement copy."""
@@ -186,7 +193,12 @@ def validate_terms(value: object, context: TermContext) -> LifecycleTerms | None
         if context.buyer and terms.delivery_deadline_seconds is None and not context.allow_missing_delivery_deadline:
             raise ValueError("compute option has no delivery_deadline_seconds")
     if adjudication.dispute_window_seconds < minimum_window:
-        raise ValueError("dispute window is below the delivery deadline plus the authority minimum")
+        refusal = (
+            DisputeWindowBeforeDeadline
+            if context.compute and terms.delivery_deadline_seconds is not None
+            else ValueError
+        )
+        raise refusal("dispute window is below the delivery deadline plus the authority minimum")
     cap, minimum_cap = adjudication.case_hold_max_seconds, requirement.minimum_case_hold_seconds
     if cap is not None and (minimum_cap is None or cap < minimum_cap):
         raise ValueError("case hold cap is below the authority minimum")

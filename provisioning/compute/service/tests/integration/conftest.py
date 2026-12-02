@@ -795,9 +795,12 @@ async def client_and_queue(
         session_factory=session_factory,
         site_id=identity_context.storefront_site_id,
         unit_claim_keys=("units", "gpu_count"), mirror_dimension="gpu_count",
-        # Each pool's need for a host resolved from the merged requirement, as
-        # the production container's reader resolves it.
-        pool_facts=ResourcePoolFacts(host_requirement),
+        # Each pool's need for a host and its delivery deadline resolved from
+        # the merged requirement and provider defaults, as the production
+        # container's reader resolves them.
+        pool_facts=ResourcePoolFacts(
+            host_requirement, _container_module.Container.delivery_deadlines()
+        ),
         # So a declaration naming a disabled or unregistered host, or a host
         # on a disabled relay, is refused and not offered here as it is there.
         deliverable_hosts=deliverable_hosts,

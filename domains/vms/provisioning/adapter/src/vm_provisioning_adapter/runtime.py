@@ -16,7 +16,11 @@ from compute_provisioning.jobs.submission import JobSubmissionService
 from compute_provisioning.relays import RelayExecutionResolver, RelayPortAllocator
 from compute_provisioning_ansible import AnsibleJobExecutor, MockAnsibleRunner
 from compute_provisioning_ansible.runner import AnsibleRunner
-from vm_provisioning_adapter.bundle import HOST_REQUIREMENT, build_vm_adapter_bundle
+from vm_provisioning_adapter.bundle import (
+    DEFAULT_DELIVERY_DEADLINE,
+    HOST_REQUIREMENT,
+    build_vm_adapter_bundle,
+)
 from vm_provisioning_adapter.codec import GoldenImageCredentials, VmAnsibleCodec
 from vm_provisioning_adapter.services.mock_output import vm_mock_output
 from vm_provisioning_adapter.services.vm_fulfillment_plan import VmFulfillmentPlan
@@ -140,4 +144,9 @@ def build_vm_runtime(
     )
 
 
-__all__ = ["HOST_REQUIREMENT", "VmProvisioningRuntime", "build_vm_runtime"]
+__all__ = [
+    "DEFAULT_DELIVERY_DEADLINE",
+    "HOST_REQUIREMENT",
+    "VmProvisioningRuntime",
+    "build_vm_runtime",
+]

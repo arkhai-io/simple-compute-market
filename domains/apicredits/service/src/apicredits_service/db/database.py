@@ -4,7 +4,7 @@ from sqlalchemy import create_engine, Engine
 from sqlalchemy.orm import sessionmaker, Session
 from sqlalchemy.pool import StaticPool
 
-from market_resource_pools import DEFAULT_POOL_ID, ResourcePool
+from market_resource_pools import DEFAULT_POOL_ID, ResourcePool, resolve_delivery_deadline
 from market_resource_pools_contracts import (
     BACKED,
     PoolDeclarationError,
@@ -138,14 +138,21 @@ def load_pool_directory(
 
     A storefront reads a quota resource's pool declarations from the site's
     projection through the shared resolver, the same way it reads any site's.
+    Each pool's ``delivery_deadline_seconds`` is the value it resolves through
+    the resolver the ledger's pool-facts reader uses, with no provider default,
+    as the reader has none; it is omitted where the pool resolves none.
     """
     with session_factory() as session:
-        return {
-            pool.id: {
+        directory: dict[str, dict[str, Any]] = {}
+        for pool in session.query(ResourcePool).all():
+            projected: dict[str, Any] = {
                 "label": pool.label,
                 "enabled": bool(pool.enabled),
                 "mechanism": pool.provider,
                 "policy_tags": dict(pool.policy_tags or {}),
             }
-            for pool in session.query(ResourcePool).all()
-        }
+            deadline = resolve_delivery_deadline(pool.policy_tags or {}, pool.provider, None)
+            if deadline is not None:
+                projected["delivery_deadline_seconds"] = deadline
+            directory[pool.id] = projected
+        return directory

@@ -128,9 +128,13 @@ BUYER_MODULE ?= e2e_deal_buyer_cli or e2e_buy
 # after it starts where it left it, the contested case carrying both
 # parties' evidence runs `market buy` in the harness's process, and the two
 # revision rows terminate their own lease at the site with event delivery held.
-# `e2e_pool_declared_modes` stops at the reservation boundary: its reserve is
-# refused before a reservation exists, so it leaves none for a later module.
+# `e2e_vm_activation_lapse` sets lane time past its deal's activation deadline,
+# a few minutes ahead, and releases the lease it leaves; every module after it
+# starts from that instant. `e2e_pool_declared_modes` stops at the reservation
+# boundary: its reserve is refused before a reservation exists, so it leaves
+# none for a later module.
 E2E_MODULE ?= e2e_vm_payment_deal or e2e_vm_payment_purchase or e2e_vm_recurring_purchase \
+              or e2e_vm_activation_lapse \
               or e2e_vm_rate_servicing or e2e_vm_rate_watchdog or e2e_vm_rate_dispute \
               or e2e_deal or e2e_deal_buyer_cli or e2e_buy or multi_registry \
               or e2e_vm_dispute_ruled_end or e2e_vm_dispute_discount or e2e_vm_dispute_lost_filing \

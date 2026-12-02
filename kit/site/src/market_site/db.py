@@ -193,6 +193,12 @@ class CapacityReservation(Base):
     # only that no activation is recorded: a reservation stored before the
     # column existed records none, and that says nothing about delivery.
     activated_at_utc = Column(String, nullable=True)
+    # The instant on the site's clock by which an unactivated lease is due,
+    # recorded once by its first commit and never rewritten. Null where the
+    # commit recorded none: a commit naming no lease end, one carrying no
+    # accepted deadline to a pool that resolves none, and every reservation
+    # committed before the column existed.
+    activation_deadline_utc = Column(String, nullable=True)
     # Reservations are listed, and an escrow's latest held reservation found,
     # in creation order, so creation is stamped from the process's time source;
     # `updated_at` is audit-only.

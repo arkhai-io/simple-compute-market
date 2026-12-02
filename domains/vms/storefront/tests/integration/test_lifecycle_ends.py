@@ -140,11 +140,11 @@ async def test_hosted_buyer_commit_and_end_capture_signed_push_retry_and_pull(ma
     try:
         async with _client(BUYER, "service", httpx.ASGITransport(app=app)) as stranger:
             with pytest.raises(StorefrontClientError) as refused:
-                await stranger.notify_lease_ended(RESERVATION, body)
+                await stranger.report_lease_ended(RESERVATION, body)
             assert refused.value.status_code == 403
         async with _client(SITE, "service", httpx.ASGITransport(app=app)) as site:
             async def send(value):
-                return await site.notify_lease_ended(RESERVATION, value)
+                return await site.report_lease_ended(RESERVATION, value)
 
             # A valid transport signature cannot authenticate a forged inner proof.
             forged = sign_lease_end(event, BUYER).model_dump(mode="json")
@@ -404,8 +404,6 @@ async def test_a_lease_end_report_retried_after_a_later_report_changes_nothing(m
             reason="development failure", caller=SITE.identity,
         ), SITE).model_dump(mode="json")
 
-    path = "/api/v1/capacity/reservations/" + RESERVATION + "/lease-ended"
-
     def snapshot() -> dict:
         # Every report re-drives the deal's physical end, which advances its
         # teardown toward the end already recorded, as the recovery loop does;
@@ -417,10 +415,7 @@ async def test_a_lease_end_report_retried_after_a_later_report_changes_nothing(m
     try:
         async with _client(SITE, "service", httpx.ASGITransport(app=app)) as site:
             async def send(body: dict, request_id: str | None = None) -> dict:
-                return await site.authenticated_request(
-                    "POST", path, role="service", operation="lease_ended",
-                    resource=RESERVATION, body=body, request_id=request_id,
-                )
+                return await site.report_lease_ended(RESERVATION, body, request_id=request_id)
 
             first = report("fixture-site-end", now)
             await run_double_dispatch(
@@ -433,5 +428,64 @@ async def test_a_lease_end_report_retried_after_a_later_report_changes_nothing(m
                 ),
                 snapshot=snapshot,
             )
+    finally:
+        container.resolved_service_peer_trust = None
+
+
+@pytest.mark.asyncio
+async def test_a_report_of_a_reservation_outside_any_deal_is_acknowledged_and_records_nothing(make):
+    """Capacity an administrator reserves belongs to no deal. The reporting
+    site's own peer is answered that no deal holds it, and nothing is recorded
+    for any deal; a peer of another site is refused before the reservation is
+    looked up."""
+    h = await make()
+    h.serve()
+    await h.settle()
+    await h.delivered()
+    # The storefront's own deal holds a reservation of its own at the site.
+    await h.db.save_capacity_hold(
+        negotiation_id=NEGOTIATION, listing_id=LISTING, capacity_reservation_id=RESERVATION,
+    )
+    await h.db.update_vm_delivery(negotiation_id=NEGOTIATION, capacity_reservation_id=RESERVATION)
+    other_site = Ed25519Signer(b"\x53" * 32)
+    trust = ServicePeerTrust(h.db.db_path, {
+        "fixture-provisioner": ("service", SITE_ID, TrustedIdentitySet(identities=(SITE.identity,))),
+        "fixture-other-provisioner": (
+            "service", "site-other", TrustedIdentitySet(identities=(other_site.identity,)),
+        ),
+    })
+    trust.seed()
+    container.resolved_service_peer_trust = trust
+    app = FastAPI()
+    app.include_router(router)
+    app = install_admission(app)
+    administrative = "fixture-administrator-reservation"
+    report = sign_lease_end(LeaseEndedEvent(
+        event_id="fixture-administrative-end", capacity_reservation_id=administrative, site_id=SITE_ID,
+        effective_at=h.lifecycle.clock(), cause="release", source_state="leased",
+        reason="administrator release",
+    ), SITE).model_dump(mode="json")
+
+    def snapshot() -> dict:
+        with sqlite3.connect(h.db.db_path) as conn:
+            return sqlite_snapshot(conn, exclude={REPLAY_TABLE})
+
+    async def send(signer):
+        async with _client(signer, "service", httpx.ASGITransport(app=app)) as caller:
+            return await caller.report_lease_ended(administrative, report)
+
+    try:
+        before = snapshot()
+        with pytest.raises(StorefrontClientError) as refused:
+            await send(other_site)
+        assert refused.value.status_code == 403
+
+        assert await send(SITE) == {"status": "no_deal"}
+
+        assert snapshot() == before
+        with transaction(h.db.db_path) as conn:
+            end = EndSession(conn)
+            assert end.requests(NEGOTIATION) == []
+            assert end.view(NEGOTIATION).site_reports == []
     finally:
         container.resolved_service_peer_trust = None

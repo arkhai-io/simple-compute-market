@@ -35,6 +35,7 @@ class FakeSite:
         self.released: set[str] = set()
         self.committed: list[str] = []
         self.committed_deals: list[dict | None] = []
+        self.committed_deadlines: list[int | None] = []
         self.activations: list[str] = []
         self.reserve_call_count = 0
         self.placement_keys: list[str] = []
@@ -98,11 +99,13 @@ class FakeSite:
 
     async def commit(self, *, resource_id, capacity_reservation_id=None,
                      lease_start_utc=None, lease_duration_seconds=None,
-                     lease_end_utc=None, idempotency_ref=None, deal_ref=None) -> dict:
+                     lease_end_utc=None, idempotency_ref=None, deal_ref=None,
+                     delivery_deadline_seconds=None) -> dict:
         self._check()
         self._require_held(capacity_reservation_id)
         self.committed.append(capacity_reservation_id)
         self.committed_deals.append(deal_ref)
+        self.committed_deadlines.append(delivery_deadline_seconds)
         return {
             "capacity_reservation_id": capacity_reservation_id,
             "state": "leased",
@@ -256,10 +259,13 @@ async def test_writes_route_to_the_owning_site():
         lease_start_utc="2099-01-01T00:00:00Z",
         lease_end_utc="2099-01-01 01:00",
         deal_ref={"escrow_uid": "0xdeal"},
+        delivery_deadline_seconds=1800,
     )
     assert a.committed == [capacity_reservation_id]
-    # The deal reaches the owning site, which records its escrow.
+    # The deal reaches the owning site, which records its escrow, and so does
+    # its accepted delivery deadline.
     assert a.committed_deals == [{"escrow_uid": "0xdeal"}]
+    assert a.committed_deadlines == [1800]
     # The owning site's recorded reservation, tagged with the site.
     assert (committed["site"], committed["lease_end_utc"]) == ("dc-a", "2099-01-01 01:00")
 

@@ -52,7 +52,7 @@ from market_deal_lifecycle_client import SyncSellerLifecycleClient
 from market_identity import Ed25519Signer, TrustedIdentitySet
 from market_settlement_runtime import SettlementPublicationClause
 from market_settlement_runtime.buyer_terms import BuyerTermsPolicy
-from market_settlement_runtime.rate_publication import RatePresetRefusal, derive_rate_preset
+from market_settlement_runtime.rate_publication import PoolDeliveryDeadline, RatePresetRefusal, derive_rate_preset
 from market_settlement_runtime.rate_servicing import RateServicing, RateServicingDeclaration
 from pydantic import SecretStr
 from storefront_client import StorefrontClientError, SyncStorefrontClient
@@ -141,7 +141,7 @@ def main(output: Path | None, profile_path: Path) -> None:
         })
         option = derive_rate_preset(
             clause, helper=PaymentsRatePresetHelper(), servicing=servicing, authorities=(entry,),
-            max_duration_seconds=3600, available_until_utc=None, delivery_deadline_seconds=30,
+            max_duration_seconds=3600, available_until_utc=None, pool_deadline=PoolDeliveryDeadline(30),
             now=datetime.fromtimestamp(now, timezone.utc), default_penalty_periods=24,
         )
         if isinstance(option, RatePresetRefusal):
