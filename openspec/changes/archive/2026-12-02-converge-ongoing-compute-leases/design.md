@@ -196,6 +196,11 @@ What the dispute authority owes, recorded in `deal-lifecycle`'s companion under
 - **R4.** The authority's advertisement says so — `automatic_rulings` takes a new value
   — and its published vectors carry a trace of a payee revision ruled against an
   earlier mechanical ruling.
+  As published, `automatic_rulings` is a structure, not a single value: its
+  `delivery_end.revisions` member advertises mechanical revisions (cause `payee`, an end
+  no later than the latest earlier claim, ruled once earlier cases are closed or
+  applied), absent for an authority that rules none, and its trace is
+  `payee-revision-after-payee-ruling` (recorded at closeout from section 5e's vendoring).
 
 Rule R1 keeps the authority's endorsement principle: it rules automatically only on a
 claim endorsed by the side it costs, and moving the end earlier costs the payee, who
@@ -523,21 +528,301 @@ Provisional levels, for planning and review to confirm:
 - The rows: system level, lane-double evidence.
 - The revision's live verification: live evidence supplied by the coordinator (D14).
 
+## Implementation notes
+
+What implementation found that explains the code's shape, moved here from the completed tasks' notes at closeout, by plan section.
+
+### Section 1 — The servicing pass and the unanswered-filing code
+
+- A deal with a pending end meets three physical ends per cycle: the leading pass's and the two in its own steps. A test counting physical ends counts all three.
+- `kit/deal-lifecycle-client` interprets no ending code and renders reasons through `DealSummary.ending_reasons`, so a new code changes the contracts alone.
+- The dispatcher's wait for the Agreement's start is never journaled, so the list sees a filing waiting for the start as an unattempted intent and names it `filing_unanswered`.
+- The VM storefront's `test_lifecycle_ends.py` harness has no dispute credential and its `make` harness mounts no administrator cycle route, so cycle cases there step the composed `VmDealLifecycle`. The bare-metal `harness` fixes the Agreement's start at acceptance; a case needing a later start goes through `recurring_world(clock=...)` or the VM harness's `start`.
+- `change-workflow run test-before` cannot show a storefront test failing before a kit change while the checkout's `.dist` holds the newer kit wheel, since the base's lower bound resolves it; such behaviour is shown failing at the kit.
+- A relock after a kit contracts bump touches every lockfile resolving it; `make dist-ci-kits` then `make dist-domains` rebuild the wheels the storefronts' suites install, the VM storefront pinning the bare-metal storefront exactly. Pre-commit validates a fixed tree: an edit during its run, `tasks.md` included, aborts the evidence run.
+
+### Section 2 — A revised `delivery_end` filed at once
+
+- A claim's writer reservation is `mediation-delivery-end:<sha256([identity, fixed request])>`, owned by the digest of the operation key and filing, and the filing's idempotency key is the same claim digest. The caller's claims hold numbered slots, `mediation-delivery-end-order:<identity>:<n>`, in the order it first sent them: a claim walks them until it finds its own or takes the first free one, and a slot held by a claim not yet on the authority's record answers `Pending`. An earlier claim of unknown outcome holds back every later one because a later claim accepted first would reverse the order in which the authority reads them as revisions.
+- A store marketplace 0.4.0 (kit 0.3.1) wrote holds one writer per Agreement, an owner digest, under `mediation-delivery-end:<identity>`; any other store holds the marker `slotted` there, written by the first claim to look, which is how the adapter tells the two apart. The durable keys live in the caller's existing operation store, so no store table changes.
+- No path answers `repair required`: a filed entry is a verified signed record whose claim the schema requires, and the adapter's own refusals are those of an invalid request.
+- A refused earlier claim cannot release its slot: `OperationStore` answers only whether a key holds a digest, and reading an absent key writes it, so the adapter cannot tell a refused claim from one of unknown outcome. The storefront's refusal is terminal and lists the deal repair required; the buyer kit files one claim.
+- The dispatcher's order (22 F1) closes a hole the adapter alone leaves: an original whose attempt fails at the adapter's read of the authority never takes its order slot, so a later claim read a moment after would take slot 0. A `test_semantic_filing.py` case pins the adapter's half (the original's retry takes slot 0 after the buyer's case and holds the changed claim while unknown) and passes before and after the fix.
+- `describe()` returns validated schema data, not a generated model, since the kit keeps advertisements as validated data; `_request` and `describe()` validate through a shared `_document`. `docs/attachments/vm-end-classification/readiness.py` reads the same `GET /` route.
+- The buyers' `arkhai-kit-arkhai-mediation` bounds stay `>=0.3.1`, no buyer code having changed; the relock moves their locks to 0.4.0.
+- The mediation contract fake signs with the vectors' key only: a harness whose Agreement names another `record_key` reads none of its records, which is why the bare-metal `harness` publishes the mediation contract's own authority (`_option()` in `test_payment_settlement_client.py`).
+- The storefront's list reflects the authority view the cycle's read saved, and that read precedes filing dispatch, so a case a cycle filed is listed after the next cycle.
+- Both revision tests run on `injected_source`, the VM Agreement starting at its instant (`start=`), and record the deal's availability themselves, since neither harness's delivery double records it.
+- Only the rejection-path route sweeps in `test_administrator_reach.py` build the lease-end request by hand; everything else sends through `notify_lease_ended`, whose route and operation `test_lease_end_route.py` holds equal to `LEASE_ENDED_CALLBACK`.
+
+### Section 3 — The site's sends to a storefront held by a pause
+
+- A `release_failed` transition records a lease-end report as well as its `provisioning.lease_release_failed` event, so a stage that fails a release with event delivery held has a report waiting for its next step; the retry-release case reads only what reaches the peer after the pause for that reason.
+- `expire_due_holds` reports nothing, so the capacity-reservation watchdog's run-cycle route answers `WorkerPauseResponse` and `contracts/system.py` is unchanged. Its timer waits out its interval on an event a pause sets and reads its gate again after each wake.
+- The service's integration harness composes the capacity-reservation watchdog but runs no timer task, so timer behaviour is proven at unit level, the cycle held on an event as the convergence watchdog's gate tests hold it.
+- The provisioning client and contracts change together: `make dist-compute-provisioning-client dist-compute-provisioning-service`, then `make lock`, rebuilds what the service and e2e suites install.
+
+### Section 4 — The lanes hold the site's sends
+
+- The shared `Stage11b` steps event delivery without asserting the hold because real-host modules no lane selects reuse it with no hold; a manual cycle waits for a timer cycle of the same consumer, so the read after it is current either way. A stage that runs only in lane modules asserts the hold.
+- Stages reading a deal's site reports after a servicing step (Stage12b, Stage12d) need no delivery step: the storefront's recovery reads the report back from the lease in that cycle. With the lease-end destination parked after the first report for a reservation no deal holds, no stage relies on a pushed report.
+- The capacity-reservation watchdog has no read-back helper, since no stage depends on it beyond the module rule; the provisioning service's status takes both workers as required.
+- `buy.py`'s comment states that a storefront may answer the settle request before dispatching fulfillment, as the VM storefront does for Alkahest.
+- The lane stacks' project names can be overridden on the `make` command line (`E2E_VMS_PROJECT`, `E2E_BARE_METAL_PROJECT`); the host ports (8545, 8080, 8081) and the bare-metal stack's `anvil` container name are fixed, so no other lane may run on the host meanwhile.
+
+### Section 5 — The VM lane's rows and the revision's live verification
+
+- A setup-priced row's mandate holds the setup's once part at index 0 and the rate part at
+  `RateTerms.rate_part` (1). The VM buyer's "Initial reserve" excludes the setup charge,
+  which it prints as "Setup once charge"; the payer's drop at approval includes both.
+- `test_domain_stack_configuration.py` already drops the lane's `rate_servicing` table
+  from its comparison with `storefront.bob.toml`, so the lane-only `setup = true` needed
+  no change there.
+- The late-start row is one module for the plan's "a late start and an end inside a
+  period": the late start is what puts the Agreement's end inside a period.
+- `market-storefront deals preempt` signs with the storefront's own configured signer and
+  settings, which the harness container does not hold, so the lanes send the notice
+  through the typed seller lifecycle client the command calls, as the preemption row
+  sends its notice.
+- Each lane module's host in `host_registry.py` declares a GPU model of the registry's
+  filter spec no other module declares, so its listing resolves to its own resource.
+
+### Section 5a — The VM lane's remaining servicing rows
+
+- The create gate (`Stage07a`) held past the deadline gives an undelivered deal, not an
+  activated one; holding `available` back after activation needs a payments-double
+  `drop_response_after_commit` rule. Scoped to the seller's snapshot reads of the
+  transaction, on which every delivery phase is authorized, it holds delivery at the
+  billing start's authorization; scoped to the `start` event, just past it.
+- A rule holding delivery back is removed only once lane time has passed the deadline, so
+  no unheld drive can deliver before it and the servicing step's payment read is made
+  after it. No route says when the storefront read, so this is arranged, not observed.
+- `PAST_THE_DEADLINE_SECONDS` puts lane time a minute into the second period: the
+  deadline (300 s) falls inside the first, and the first period's earnings are what a
+  never-available started row's ruling returns.
+- A ruling rule that states no `delivery_end_at` records the end at the ruling's time.
+  The seller-filing row's ruling states none and matches its claim's end only because the
+  ruling is recorded when the filing arrives; a mechanical ruling of a claim with an
+  earlier end states the claim's end, as `NonDelivery07` does.
+- The storefront records a ruling's delivery end earlier than its own recorded end as the
+  deal's end: the ruled end at the Agreement's start replaces the non-delivery recorded
+  at the deadline, classified `ruling`.
+- A non-delivery row's `market buy` never sees its settlement ready and keeps polling;
+  the purchase's cleanup stops it, and no stage reads what it would end with.
+- The re-drive's report after the deadline counts no delivery driven, which is how
+  `Unstarted09` and `Unavailable09` show no start or disclosure sent; that admission would
+  refuse one is end service's library evidence.
+
+### Section 5b — The VM lane's buyer-end and lost-answer rows
+
+- Row 1's buyer end is the immediate surrender, `market end --end-now-regardless`: only
+  that path (`kit/deal-lifecycle-buyer`'s `end_delivery`) yields the storefront's receipt
+  and a `delivery_end(cause=payer)` filing; a normal rate stop files nothing. Its exit
+  status follows the surrender alone, so it succeeds with the stop and the filing still
+  unknown or pending, and re-running the same command resumes both.
+- The payments double's `unavailable` rule is a whole-double outage (`match: {}`) that
+  runs no request, the only outage the controls admit; while it stands the mediation
+  double cannot protect a filing either, so a filing answers `protection_incomplete` and
+  waits. A transport fault scoped to one caller's events is `drop_response_after_commit`,
+  which commits.
+- A lane cannot show the request identity a stop's resend went under: payments answers
+  any stop on a stopped part with the stop it holds, so a resend under a fresh identity,
+  or no resend at all, looks the same. A reverse would show exactly-once delivery (a
+  second one moves money); a stop does not. A retried filing likewise looks like a first
+  one at the mediation double, which holds one case either way.
+- A ruling rule acts only on the case a matching filing reaches. After a lost answer the
+  storefront's adapter adopts the case it reads on the authority's record for the same
+  claim and files nothing (a refusal rule for any filing on the transaction, installed
+  for the step, matches none), so the adopted case is ruled by an operator decision
+  (`decide`) in the rule's shape.
+- With a stop and a ruling's end at the same instant the storefront keeps the buyer's
+  surrender as the recorded end (`Unreachable14`), where an operator's end gives way to
+  the ruling (`SellerFiling11`).
+- Payments counts a period earned only once it completes: a minute into the second
+  period a running part has earned one period and holds the second reserved.
+
+### Section 5c — The VM lane's seller-emergency and paid-out rows
+
+- The lane's spot option states no `premature_stop_penalty`, since the preset sets one
+  only where no seller stop is entitled; `premature_stop_penalty` therefore reads an
+  absent term as zero. `require_state` reads a zero as unset, so a stage gating on the
+  penalty would skip under the spot option; the seller-filing stages gate on
+  `_ruling_installed` instead.
+- The on-demand preset's penalty is 24 periods' price (6,000,000), so the existing
+  seller-filing row already binds the cap on the rate part (its penalty takes the one
+  period held after the stop's reversal); a second setup-free deal would re-prove it, so
+  the binding end runs on the setup-priced option, where a capped penalty takes from a
+  once part as well, as `payee-filed-undelivered-capped-penalty`'s penalty takes a once
+  part's remaining hold.
+- A penalty above every holding takes everything held, so no amount shows the order
+  parts are taken in; the rows claim the amounts only.
+- The payments engine refuses to extend a stopped part holding nothing
+  (`hold_not_extendable`), which the mediation double reports `not_held` with the reason
+  read from the part's amounts, and extends a running rate part holding nothing; a
+  paid-out case therefore needs the part stopped first.
+- The paid-out row moves lane time 15 days on (`afterStop` the dispute window); modules
+  after it on a stack start there, as after the hold-passed module.
+- Kept as they are: `rate_servicing_stages._the_part` reads the one part, since no setup
+  row uses the stages calling it; the setup part's index stays `0` as `RateTerms` defines
+  it; the setup part's refund is not compared, since a once part owed from approval
+  refunds nothing.
+
+### Section 5d — The VM lane's absent-seller and contested-evidence rows
+
+- A deal's delivery needs the delivery re-drive and `Recurring06`'s servicing step, so
+  row 12's storefront is held from the rate part's start, not from the purchase, and the
+  storefront's billing start precedes the hold.
+- Row 12 steps the storefront once after the remedy is shown: left unserviced, the
+  deal's ruling and site end would run on the storefront's resumed timers or in a later
+  module's servicing step, outside the module that made them. Any row that leaves the
+  storefront unstepped steps it before the module ends for the same reason.
+- A lane cannot make the storefront unreachable (D8), so the shipped buyer's `market
+  end` sends its courtesy hint and the held storefront, which still answers its routes,
+  records the payer's end without filing.
+- The buyer's own evidence store is readable in the harness's process while the
+  in-process buyer's profile is set (`arkhai_vms_buyer.evidence.evidence_store()`). An
+  `EvidenceItem`'s `body` is held decoded on the model and base64 in its JSON, so the
+  filed item is compared to the kept observation as JSON, not byte for byte.
+- Building the buyer's evidence envelope through the mediation kit was rejected: the
+  kit packages only the seller's evidence (`build_append`, naming the seller as
+  producer), so the harness's `market_evidence` copies the envelope's format, recorded
+  in the unowned row.
+- The contest's `available_at` is the rate part's start because lane time is held
+  through activation, availability and the rate start, so all three share one instant.
+
+### Section 5e — The VM lane's revision rows
+
+- The producer changed its v1 interface in place before its 1.0.0: `automatic_rulings`
+  became a structure, so the single-string form is refused with no compatibility path.
+  Every earlier trace in the refreshed vectors keeps its records, effects and snapshots;
+  its first filing makes one payments call fewer. `make generate-models` changed
+  nothing, `Description` not being a transport model.
+- `make check-version-bumps` holds one bump per change, so a kit or tool already bumped
+  by an earlier section takes no second bump.
+- Under the on-demand preset the first ruling's penalty (24 periods) takes every
+  holding, and payments then refuses to extend the stopped part
+  (`hold_not_extendable`), so a revision is `not_held` and dismissed with no reversal
+  to show. Row 3 and the live twin therefore run on the spot option, where "no second
+  penalty" is shown as the revision carrying no penalty effect.
+- `assert_payee_revision_ruled` holds only a deal whose only part is the rate part,
+  since both revision traces also reverse once parts' unserved shares, which it would
+  refuse as a `reverse` effect.
+- Where the first filing is ruled before the part earns past its claimed end, its stop
+  reverses nothing and the revision's reversal is what the stop settled less what a stop
+  at the revised end keeps; where it earns past it first, as in
+  `payee-revision-after-payee-ruling`, the earlier stop's reversal is netted. The
+  assertion holds both.
+- The mediation lane double's earlier stop rule reversed what the part earned beyond a
+  stop at the ruling's time, capped at what it held, without netting earlier reversals:
+  on the producer's trace it gave 300 where the trace reverses 200. The fix nets by
+  amount, not by which earnings each reversal returned.
+- The cycle's saved read of the dispute authority precedes its filing dispatch, so the
+  servicing step that files a revision lists it `case_open` only on the next step.
+- In a live topology the earlier failure needs the site's event delivery and the
+  storefront's servicing held, or the storefront hears of the termination before its
+  own end. A description the vendored schema refuses raises `MediationProtocolError`.
+- The double's stop-rule netting was treated as a fix under D12's "effects executed",
+  not a decision, so it has no promotion-record row or proposal clause.
+
+### Section 5f — The revision's live verification scenario
+
+- The advertisement is read as a prerequisite before any hold or purchase: the
+  registry's descriptor recommends the authority whole, `params` included, so reading it
+  after the purchase on the premise that only the Agreement states it whole was
+  rejected. The bought Agreement's pin is still checked in `LiveDispute07`.
+- Only the vendored schema's own refusal counts as an unmet requirement; other
+  `MediationProtocolError`s (a description naming another authority, a body that is no
+  JSON) and error statuses are raised, since they are faults, not an authority lacking
+  revisions.
+- The revision's claimed end is the site's end as the storefront recorded it, read
+  after the event-delivery step, so no harness clock is compared with the site's.
+- The live module needs the provisioning service's event delivery held and stepped,
+  which only this repository's provisioning service offers.
+- The term must outlast the second period's end plus `LIVE.POLL_BOUND_SECONDS`, since
+  the seller files only after two periods are held; a short period needs a poll bound
+  below it.
+
+### Section 6 — The bare-metal lane's rows and twins
+
+- A bare-metal rate row names no host registry entry, pool or GPU model: its conftest's
+  driver seeds a whole machine and a pool override of its own. A new rate-servicing row
+  is a module beside `test_preemption.py`, its `RateRow` stating the notice, and an entry
+  in the both-lane or a domain's own map of `ORDERS` in
+  `tests/unit/test_recurring_purchase_stages.py`; a rate-dispute row on an option other
+  than on-demand adds a `rate_row`, as `bare_metal/rate_servicing/conftest.py` has.
+- The bare-metal lane target reads `E2E_BARE_METAL_MODULE` and
+  `E2E_BARE_METAL_PROJECT`, not the VM lane's `E2E_MODULE`.
+- The lanes send the seller's notice through `SyncSellerLifecycleClient.notice` rather
+  than running `deals preempt`, because the command builds its client from the
+  storefront's configuration files and `ARKHAI_IDENTITY_CREDENTIAL`, and running it in a
+  lane would need the storefront package as an `e2e-tests` dependency with its settings
+  pointed at the lane. The refusal itself is the kit's shared `SellerServicing` rule, so
+  the bare-metal row shows the storefront routing the notice to it; the command's exit
+  on that refusal is proven at application integration for both domains' CLIs.
+
+### Section 6a — The bare-metal lane's dispute twins and buyer rows
+
+- The rate-dispute stages are shared by both lanes in `helpers/rate_dispute_stages.py`
+  because every stage body agreed across the domains; they reach the domain only through
+  the row's `RecurringPurchaseDriver` and shared helpers.
+- The two storefronts carry out the administrator's end and the buyer's surrender as
+  they record them (each storefront's `interrupt` and the kit's `end_delivery` route
+  call `drive_physical`). Only the payer's end recorded on a stop's hint differs: the
+  bare-metal storefront's peer handler in `lifecycle.py` carries it out at once, held
+  loops notwithstanding, while VM carries it out at the next servicing step. A stage
+  reading the site between the hint and a servicing step would see the two lanes differ;
+  no shared stage reads it there, and `begin_teardown` reads the same state after a
+  servicing step in both lanes.
+- No stage order names the dispute stages, so a separate twin check holds every module
+  in `bare_metal/rate_dispute/` to the `vms/rate_dispute/` module of the same name, in
+  run order, the domain's listing stages excepted; a bare-metal row with no VM twin of
+  its name needs an exemption there.
+- The rate-dispute markers stay one per lane (46 O1): each lane selects its scenarios by
+  marker over the whole tree, and every scenario family pairs a marker per lane.
+- The in-process bare-metal buyer is `in_process_buyer(cli,
+  command_module=arkhai_bare_metal_buyer.cli)`, its evidence store
+  `arkhai_bare_metal_buyer.evidence.evidence_store()`.
+- The adapter cannot tell a claim the authority refused outright from one of unknown
+  outcome, so the owner chose to state the resulting wait in the delta rather than add an
+  `OperationStore` read now; that read is unowned work.
+
+### Section 6b — The bare-metal lane's revision row
+
+- In the revision row the 500000 reversed splits between the revision's stop, reversing
+  the second period, and its premature-stop penalty, taking the first; `Revision07` and
+  `Revision09b` show the site's end still unheard before the steps, and `Revision12`
+  shows it recorded as `termination` after them.
+- A bare-metal twin of `test_earlier_evidence.py` (row 3, spot) would need a `rate_row`
+  in the rate-dispute conftest; none is planned.
+- `change-workflow run pre-commit` refuses its local evidence if the worktree changes
+  while it runs, task notes included.
+
+### Section 7 — The revision's live verification evidence
+
+- The change workflow 0.2's citations check reads a bare repository path only when its
+  first segment is tracked at the repository's root, and resolves neither a pytest node
+  id (`path::test`) nor an elided path; notes name a test's file in full and the test
+  beside it.
+
 ## Design promotion record
+
+Each `spec.md` named below is written by the archive from this change's deltas.
 
 | Accepted decision | Permanent location |
 |---|---|
 | D1 scope of the change | none |
 | D2 boundary with operator recovery | none |
-| D3 a pending release is cleared at the site | `docs/operator-handbook.md`, "A deal ending on a pending release" (landed; kept current) |
-| D4 boundary with the funding timer | none |
+| D3 a pending release is cleared at the site | operator handbook (`docs/operator-handbook.md`), "A deal ending on a pending release", kept current with D11's code and the paused event delivery |
+| D4 boundary with the funding timer | none; the `deal-lifecycle` companion (`openspec/specs/deal-lifecycle/architecture.md`), "Current limits", goes on saying a storefront runs no funding timer |
 | D5 boundary with the site-enforced deadline | none |
-| D6 the authority rules a revision | `openspec/specs/deal-lifecycle/spec.md`; `openspec/specs/deal-lifecycle/architecture.md`, "External authorities"; `docs/development/ROADMAP.md`, Goal 8; `docs/operator-handbook.md` |
-| D7 leading physical pass | `openspec/specs/deal-lifecycle/spec.md` |
-| D8 the site's sends are lane steps | `openspec/specs/physical-provisioning/spec.md` and its companion; `openspec/specs/test-compatibility/spec.md`; `docs/guidance/engineering/system-tests.md`; `docs/guidance/repository/deterministic-tests.md`; `docs/operator-handbook.md` |
-| D9 which lane runs which row | `openspec/specs/test-compatibility/spec.md`; `docs/development/TESTING.md` |
-| D10 lane-only setup | `openspec/specs/test-compatibility/spec.md`; `docs/development/TESTING.md` |
-| D11 the fifth ending code | `openspec/specs/deal-lifecycle/spec.md`; `docs/operator-handbook.md` |
-| D12 consequences and conventions | as each item names |
+| D6 the authority rules a revision | `openspec/specs/deal-lifecycle/spec.md` ("Filing identities and revised requests are safe across callers", "Revised cases carry their prior rulings"); `deal-lifecycle` companion (`openspec/specs/deal-lifecycle/architecture.md`), "External authorities" (R1–R4, the live observation) and `deal-lifecycle` companion (`openspec/specs/deal-lifecycle/architecture.md`), "Buyer surrender and cases" (the adapter's filing and the dispatcher's journal order); `ROADMAP.md`, Goal 8 (`docs/development/ROADMAP.md`); operator handbook (`docs/operator-handbook.md`), "What each dispute outcome shows"; release handbook, "Compatibility to retire" (`docs/release-handbook.md`), the 0.4.0 writer reservation |
+| D7 leading physical pass | `openspec/specs/deal-lifecycle/spec.md` ("Each deal's servicing steps run in one kit-owned order"); `deal-lifecycle` companion (`openspec/specs/deal-lifecycle/architecture.md`), "Package and counterpart boundaries", and `deal-lifecycle` companion (`openspec/specs/deal-lifecycle/architecture.md`), "One end instant, transactional admission" |
+| D8 the site's sends are lane steps | `openspec/specs/physical-provisioning/spec.md` ("A storefront hears from its site only through steps a pause holds"); `physical-provisioning` companion (`openspec/specs/physical-provisioning/architecture.md`), "Operator events" and "Lease-end report delivery", with its configuration (`openspec/specs/physical-provisioning/configuration.md`); `openspec/specs/test-compatibility/spec.md` ("Scenarios hold shared services for the whole module"); `test-compatibility` companion (`openspec/specs/test-compatibility/architecture.md`), "Lane time and the doubles' controls"; `ARCHITECTURE.md`, "Operator lifecycle controls" (`docs/development/ARCHITECTURE.md`); `system-tests.md`, "A scenario is a sequence of state changes" (`docs/guidance/engineering/system-tests.md`) and `docs/guidance/engineering/test-seams.md`; `docs/guidance/repository/deterministic-tests.md`; operator handbook (`docs/operator-handbook.md`), "Pausing and stepping the delivery worker" |
+| D9 which lane runs which row | `openspec/specs/test-compatibility/spec.md` ("The remaining rate rows are qualified on lane time", "A dispute on a running rate deal is qualified in both compute lanes"); `docs/development/TESTING.md`, "The canonical compute deal" |
+| D10 lane-only setup | `openspec/specs/test-compatibility/spec.md` ("The remaining rate rows are qualified on lane time"); `docs/development/TESTING.md`, "The canonical compute deal" |
+| D11 the fifth ending code | `openspec/specs/deal-lifecycle/spec.md` ("The seller half lists deals"); `deal-lifecycle` companion (`openspec/specs/deal-lifecycle/architecture.md`), "One end instant, transactional admission"; operator handbook (`docs/operator-handbook.md`), "What each dispute outcome shows", and its drain procedure, step 3 |
+| D12 consequences and conventions | each with the decision it follows; rulings programmed from the producer's traces and the double's unqualified execution in the `test-compatibility` companion (`openspec/specs/test-compatibility/architecture.md`), "The in-lane mediation double"; the diagrams redrawn from pairs 00, 02, 03 and 05 in `docs/development/diagrams/` (`rate-deal-baseline`, `rate-deal-site-end-unheard`, `rate-deal-interrupted-effects`, `rate-deal-delivery-deadline`), cited from the `deal-lifecycle` companion (`openspec/specs/deal-lifecycle/architecture.md`) |
 | D13 implementation cadence | none |
-| D14 coordinator-run live verification | `openspec/specs/test-compatibility/spec.md`; `docs/development/TESTING.md` |
+| D14 coordinator-run live verification | `openspec/specs/test-compatibility/spec.md` ("Rate deals and dispute filings are verified live against a prepared topology"); `docs/development/TESTING.md`, "Live verification"; the coordinator's summary at `docs/attachments/converge-ongoing-compute-leases/live-verification.md` |
+| Roadmap currency | `ROADMAP.md`, Goal 8 (`docs/development/ROADMAP.md`): this change's gap row and its name in "Done when" removed; the current state states what landed |
+| Campaign index currency | `openspec/changes/README.md`, Goal 8: this change's row; the campaign's dependency graph unchanged, since this change's placement in it is unchanged until archive cleanup |

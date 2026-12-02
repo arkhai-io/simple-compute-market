@@ -191,12 +191,17 @@ waits for the delivery deadline.
 
 Each compute lane runs the rate rows on lane time, each on a deal of its own,
 under a shipped preset with a default buyer and the lane's `charged` and
-`returned` declaration. The recurring purchase is the on-demand baseline, ended
-by the buyer's stop. VM's `e2e_vm_rate_servicing` and bare metal's
-`e2e_bare_metal_rate_servicing`, three modules each under
-`e2e-tests/tests/e2e/roles/scenarios/<domain>/rate_servicing/`, share its stages
-through the accepted money and end their deals the other three ways
-(`e2e-tests/tests/e2e/roles/helpers/rate_servicing_stages.py`): funds running
+`returned` declaration, as lane-double evidence. The rows divide between the
+lanes by the code on their path: each runs in the VM lane, which proves the code
+the domains share, and in the bare-metal lane too where bare-metal code is on its
+path — the site's report and its recovery, the physical end, the bare-metal
+buyer's commands and the bare-metal storefront's refusal of a notice. The
+recurring purchase is the on-demand baseline, ended by the buyer's stop. VM's
+`e2e_vm_rate_servicing` and bare metal's `e2e_bare_metal_rate_servicing`,
+modules under `e2e-tests/tests/e2e/roles/scenarios/<domain>/rate_servicing/`,
+share its stages through the accepted money
+(`e2e-tests/tests/e2e/roles/helpers/rate_servicing_stages.py`), and three of
+each lane's end their deals the other three ways: funds running
 out, where a payer funded one period beyond the rate part's first reservation is
 stopped with cause `terms` at the funded boundary the payments double reports,
 and the buyer's `delivery` read says a top-up cannot revive the deal; a spot
@@ -204,12 +209,12 @@ seller's preemption, the seller's notice held at the double as a pending stop
 until the request's time plus the Agreement's seller notice, when the seller's
 stop takes effect and the unstarted period is returned; and the maximum term,
 where the rate part ends at the Agreement's end with `returned` and the buyer's
-read names no funding stop. Each row reaches its instants by setting lane time
-through the shared lane-time helper, [lane time](#lane-time)'s `LaneTime` — the
-baseline the Agreement's start and its stop, funds running out the funded
-boundary, the preemption the notice's effect, the maximum term the Agreement's
-end — then steps the loop that acts, `delivery-recovery` at the start and
-`deal-servicing` at an end, and observes the end the storefront recorded, with
+read names no funding stop. The baseline and those three rows reach their
+instants by setting lane time through the shared lane-time helper,
+[lane time](#lane-time)'s `LaneTime` — the baseline the Agreement's start and
+its stop, funds running out the funded boundary, the preemption the notice's
+effect, the maximum term the Agreement's end — then steps the loop that acts,
+`delivery-recovery` at the start and `deal-servicing` at an end, and observes the end the storefront recorded, with
 no filing, and its teardown. The
 payments service's scheduler keeps a started rate part reserved ahead; the
 payments double reserves further only when its reservation control is called
@@ -217,6 +222,33 @@ payments double reserves further only when its reservation control is called
 lane time past its deal's first reservation — funds running out and the maximum
 term — first reserves the part through the Agreement's end, in a stage of its
 own that only the rows declare.
+
+The other servicing rows, in both lanes: the buyer's own stop during a spot
+seller's notice, which the payments double holds as a pending stop, charging the
+started period and still standing once the notice's instant passes; and a
+seller's notice on an on-demand deal, as `deals preempt` sends it, refused by the
+storefront, whose refusal names `delivery_end`, before the buyer's own stop. In
+the VM lane alone: the maximum term after a late start, the site activating past
+the Agreement's start inside the delivery deadline, so the Agreement's end falls
+inside a period of the late part and is returned; the baseline's setup variant,
+ended by the buyer's stop with the setup charge kept for the seller; and
+non-delivery past the delivery deadline in three rows — undelivered, its create
+job held at its gate; activated with no billing start sent; and activated and
+billed but never available — each filed by the storefront with
+`delivered: false` for the Agreement's start and ruled through the mediation
+double, returning the setup charge where the option prices one and what the rate
+part earned.
+
+A setup row runs on a lane option whose clause prices a setup amount
+(`SETUP_AMOUNT` in `rate_servicing_stages.py`), its mandate a once part of the
+setup charge beside the rate part. Only the VM lane runs setup rows, and its
+storefront admits the option through its lane configuration alone, `setup = true`
+beside `charged` and `returned` in `storefront.bob.lane.toml`, a lane fixture
+as the treatments' declaration is; no shipped configuration or example declares
+a setup charge, and every other row's option prices none.
+The setup rows are the baseline's setup variant, the undelivered row, the
+never-available row whose billing started, and two rate disputes, the penalty
+above every holding and the setup charge alone held.
 
 Each compute lane also runs the buyer watchdog's delivered-deal cases, VM's
 `e2e_vm_rate_watchdog` and bare metal's `e2e_bare_metal_rate_watchdog`, one
@@ -255,12 +287,19 @@ payments snapshot through one assertion per output in
 it compares exactly, by relation, or not at all; the
 [live verification](#live-verification) scenarios share them.
 
-The VM lane also runs a dispute on a running rate deal, `e2e_vm_rate_dispute`, two
-modules under `e2e-tests/tests/e2e/roles/scenarios/vms/rate_dispute/`, each on a
-rate deal of its own sharing the recurring purchase's stages through its accepted
-money, with lane time a minute into the second period so the first period's
-earnings are held. In the seller's filing the storefront's administrator ends
-delivery as a failure, and the storefront files `delivery_end` as the payee; a
+Each compute lane also runs disputes on running rate deals, VM's
+`e2e_vm_rate_dispute` and bare metal's `e2e_bare_metal_rate_dispute`, modules under
+`e2e-tests/tests/e2e/roles/scenarios/<domain>/rate_dispute/`, each on a rate deal
+of its own sharing the recurring purchase's stages through its accepted money
+(`e2e-tests/tests/e2e/roles/helpers/rate_dispute_stages.py`); each bare-metal
+module is the twin of the VM module of the same name, on the same stages. A
+mediation-double rule ruling as the authority rules mechanically carries the
+basis, delivery end and effects the producer's published trace for the row's
+state gives; an operator decision carries the ruling the row has the authority's
+operator make. Two rows run with lane time a minute into the second period, so
+the first period's earnings are held. In the seller's filing the storefront's
+administrator ends delivery as a failure, and the storefront files `delivery_end`
+as the payee; a
 mediation-double rule rules it as the dispute authority documents a mechanical
 ruling — a delivery end, a `stop` returning its period, whose reversal of the
 earnings since the end follows it, and the premature-stop `penalty`, with no
@@ -272,6 +311,44 @@ both through its row's assertion in the same module, and shows the storefront
 recording the authority's stop as an end classified `ruling` with no filing of its
 own, the payer's returns, the teardown and, once the case closes, the seller's
 list reading the deal `ended` with no open extension.
+
+The other dispute rows, in both lanes: the buyer's end with the payment authority
+unreachable (`test_buyer_end_unreachable.py`), the buyer's `end
+--end-now-regardless` keeping the storefront's signed receipt, its stop landing
+once under one key and its `delivery_end(cause=payer)` filed once, billing
+running until the stop lands; the site's end of a lease the storefront has not
+heard of (`test_site_end_unheard.py`), the site's report held by event delivery
+while the buyer's `end --end-now-regardless` files its case, then one
+event-delivery step and one servicing step recording the site's earlier end and
+filing the payee's revision, ruled from the producer's
+`payee-revision-after-payee-signed-ruling` trace with the Agreement's first
+penalty, and the teardown proving the release apart from the cases; a seller that
+never files (`test_seller_never_files.py`), its storefront's loops held from the
+rate part's start until the remedy is shown: the buyer's stop and its case, filed
+through the mediation kit's dispute adapter and ruled by an operator decision,
+are the whole remedy; and a contested case carrying both parties' evidence
+(`test_contested_evidence.py`), the buyer's watchdog observation and the
+storefront's `available` record both in the case record. In the VM lane alone: a
+lost filing answer (`test_lost_filing_answer.py`), the seller's list naming it
+`filing_unanswered` until a servicing step adopts the case the authority's record
+holds; a held ruling's resend (`test_held_ruling_resend.py`), payments' answer
+to the authority's stop dropped and the ruling completed once; earlier evidence
+after a filed end (`test_earlier_evidence.py`), on a spot deal, the site's end
+held unheard while the seller's later filing is ruled and closed, then revised
+as the producer's `payee-revision-after-payee-ruling` trace rules; a spot
+seller's emergency filing (`test_spot_seller_filing.py`), ruled with no penalty,
+as a spot option states none; the penalty's cap, the penalty above every holding
+(`test_penalty_above_holdings.py`) and the setup charge alone held
+(`test_setup_alone_held.py`), on the setup-priced option; and a case over a rate
+part already paid out (`test_paid_out_case.py`), the filing accepted with the
+part `not_held`, `paid_out`, and no money moved. Where no published trace rules
+an effect in the state a row reaches, the row's netted amounts are the mediation
+double's execution of the programmed effects, unqualified against the dispute
+authority: the ruling's stop on a part the payer stopped first, in the buyer's
+end with the payment authority unreachable and the site's end of an unheard
+lease, and the penalty on a delivered deal's setup charge, in the two rows of the
+penalty's cap
+([test-compatibility's companion, "The in-lane mediation double"](../../openspec/specs/test-compatibility/architecture.md#the-in-lane-mediation-double)).
 
 The rate rows, the watchdog cases and the rate-deal disputes are Compose-lane
 evidence against the lane doubles, labelled lane-double evidence, never live
@@ -596,6 +673,27 @@ case, whose ruling only a topology's ruling policy makes, and the payee's revisi
 of a closed case, which only a dispute authority advertising mechanical revisions
 rules. They run on mock provisioning, since they prove the payment and dispute
 authorities, not delivery.
+
+The revision's scenario is `e2e_vm_live_dispute`'s earlier-evidence module,
+`e2e-tests/tests/e2e/roles/scenarios/vms/live/test_earlier_evidence.py`, which
+extends the VM lane's earlier evidence after a filed end on a spot deal of its
+own: the site's end held unheard, the seller's later filing ruled and closed,
+then one event-delivery step and one servicing step filing the payee's revision,
+whose ruling it holds to the lane twin's `assert_payee_revision_ruled`. Its
+topology needs a dispute authority whose advertisement, read through the
+mediation client's `describe` before anything is bought, names mechanical
+revisions; against one that names none, or serves a description the vendored
+schema refuses, the observation is a blocked skip naming that requirement, and
+unproven. What it observes is bounded by its option: a spot option states no
+premature-stop penalty, so "no second penalty" holds there because none is owed.
+That the authority takes the penalty at most once across two payee rulings rests
+on the producer's `payee-revision-after-payee-ruling` trace and on the shared
+assertion's unit cases with a penalty
+(`e2e-tests/tests/unit/test_producer_dispute_assertions.py`), not on a
+system-level run; the lane twin runs on a spot option too. Its evidence is a
+sanitized summary the coordinator that deployed the topology and ran the module
+supplied, with each observation made, failed or unproven, kept as every live
+summary is and linked from [`ROADMAP.md`, Goal 8](ROADMAP.md#goal-8--sell-compute-by-the-period-until-either-party-stops).
 
 Their markers are in no lane: the pipeline proves their lane twins, and a deployment
 runs them through `make -C e2e-tests test-module` against a topology it prepares.

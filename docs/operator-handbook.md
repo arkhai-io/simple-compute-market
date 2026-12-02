@@ -820,9 +820,16 @@ each consumer's deliveries, then pruning. `POST /api/v1/system/event-delivery/pa
 `POST /api/v1/system/event-delivery/run-cycle` (`run_event_delivery_cycle`) runs one
 cycle, paused or not, reporting what each consumer did and what was pruned. A failed
 delivery is retried once its backoff has passed — from 10 seconds, doubling to an
-hour — so a cycle run before then does not send it. A pause holds the timer only: a
-lease command that ends or releases a lease still delivers the storefront's report
-and callback before it returns.
+hour — so a cycle run before then does not send it.
+
+A pause holds what a lease command would send too. While event delivery runs, a
+terminate, retry-release or force-release, or a lease-watchdog cycle, delivers the
+storefront's report and callback before it returns. While it is paused, the command or
+cycle records them and returns having sent nothing, and they reach the storefront only
+when you resume event delivery or run a cycle. A delivery already under way when you pause may still
+complete; pause before the commands you mean to hold. While paused,
+`GET /api/v1/system/status` reports `event_delivery: paused`, which does not degrade
+the service's status.
 
 ### A callback the storefront refused
 
@@ -1038,8 +1045,12 @@ release when the site's provisioning service delivers its capacity-released even
 service sends that event once the lease's teardown is proven, or once an operator
 force-releases the lease, on the request or lease-watchdog cycle that released it,
 and its event delivery worker retries it with backoff until the storefront
-acknowledges it ([Operator events](#operator-events)). No storefront command clears the code, so clear it at the
-site, as the provisioning service's administrator. A site that has stopped serving listings
+acknowledges it ([Operator events](#operator-events)). While the service's event
+delivery is paused, the request records the event and sends nothing: resume event
+delivery, or run a cycle, for it to leave
+([Pausing and stepping the delivery worker](#pausing-and-stepping-the-delivery-worker)).
+No storefront command clears the code, so clear it at the site, as the provisioning
+service's administrator. A site that has stopped serving listings
 clears its leases the same way: its provisioning service must be running to answer
 these requests and to deliver the event.
 
@@ -1061,7 +1072,10 @@ Then act on the lease's `status`:
 
 A force-release returns the capacity on your word, without a teardown's proof, so make
 it only after checking the host. Once the storefront acknowledges the event, its next
-list shows the deal without `release_pending`.
+list shows the deal without `release_pending`. A deal still `ending` then names what
+else it waits for — a payment part still running, a case, an unread authority, or
+`filing_unanswered`, a filing of its own the dispute authority has not answered —
+each as [What each dispute outcome shows](#what-each-dispute-outcome-shows) says.
 
 ### Draining payment deals before a receipt key change
 
@@ -1082,10 +1096,17 @@ change:
    `market-storefront deals preempt <negotiation-id> --operation-key <key>` once its
    notice has run. Let each open once-only payment deal reach delivery or issuance,
    or refund it, as "Changing the payments service mode" says.
-3. Wait until `GET /api/v1/admin/lifecycle` lists every payment deal `ended`. A case
-   can still be filed on an ended deal while its dispute window runs; after the
-   change the storefront cannot verify that deal's payments, and the case is followed
-   at the dispute authority.
+3. Wait until `GET /api/v1/admin/lifecycle` lists every payment deal `ended`. A deal
+   still `ending` names in `ending` what it waits for, and each code's remedy is in
+   [What each dispute outcome shows](#what-each-dispute-outcome-shows). One naming
+   `filing_unanswered` holds a `delivery_end` filing of its own that the dispute
+   authority has not answered; the filing may yet open a case, so wait for its answer
+   too. A deal `repair_required` for a filing the dispute authority rejected never
+   reaches `ended`: raise it with the dispute authority by hand, as that section says
+   for a changed claim a marketplace 0.4.0 storefront refused. A case can still be filed
+   on an ended deal while its dispute window runs; after the change the storefront
+   cannot verify that deal's payments, and the case is followed at the dispute
+   authority.
 4. Change the identity. For the moment of the switch, `receipt_identities` in
    `[Settlement.arkhai_payments]` may list the new identity, as `service_identity`
    names it, beside the old one marked `retiring = true`. A retiring entry must state
@@ -1099,7 +1120,8 @@ change:
 The storefront learns of every decision by reading the payment and dispute
 authorities each servicing cycle; neither calls it. A deal with a recorded end is
 listed `ended` only once its resource is released, every payment part has stopped
-or reached its end, and the dispute authority's saved view shows no open case
+or reached its end, the dispute authority has accepted every `delivery_end` filing
+of the deal's own, and the authority's saved view shows no open case
 (`deal-lifecycle`'s
 ["One end instant, transactional admission"](../openspec/specs/deal-lifecycle/architecture.md#one-end-instant-transactional-admission),
 "When a deal is ended"). Until then it is `ending`, and `ending` names what is
@@ -1111,6 +1133,7 @@ outstanding:
 | `payment_running` | A payment part has no verified stop or end at the payment authority | See the ruled end with no stop below; otherwise wait for the stop the deal's terms give |
 | `case_open` | A case is open at the dispute authority | Nothing: the authority rules or dismisses it |
 | `case_unobserved` | The dispute authority has not yet been read | Wait for the next servicing cycle; if it persists, prove the storefront's reach of the authority with `check-mediation` ("Payments access" above) |
+| `filing_unanswered` | A filing of the deal's own has no answer from the dispute authority: a `delivery_end` the storefront journaled that is unsent, waiting for the Agreement's start, or of pending or unknown outcome. `filings` in `GET /api/v1/admin/lifecycle/{negotiation_id}` gives each filing's outcome and its reason | One waiting for the Agreement's start is sent once the start has passed, and a later filing waits while an earlier one is unanswered: wait. A servicing cycle sends a pending or unknown filing again each time it services the deal, under the filing's own operation key, so the authority records it once; run one with `POST /api/v1/admin/lifecycle/deal-servicing/run-cycle` and read the deal again. If it persists, prove the storefront's reach of the authority with `check-mediation` |
 
 What the read and the list show for each outcome:
 
@@ -1119,6 +1142,8 @@ What the read and the list show for each outcome:
 | No case | `ended` once released and every part stopped |
 | A case filed by either party | `ending` with `case_open`, the case in `open_cases`, and `has_open_extension` while the authority holds the money it protects. A case filed after the deal is listed `ended` returns it to `ending` at the next read. The storefront answers a buyer's case itself, appending the seller's concurrence or contesting evidence |
 | The storefront's own filing — a missed deadline, an operator's failure end, a lease the site ended without it | The recorded end is the failure's, and `filings` lists the filing with its outcome. A payee's `delivery_end` is the claim the authority may rule without a person |
+| A changed claim — the storefront's `delivery_end` for an earlier end than a case already on the Agreement claims, such as a site's report of a lease it ended before the buyer's stop | The storefront files it at once as a case of its own: `ending` with `case_open` until the authority rules it, netted against what the earlier case applied, or, at an authority that does not rule such claims mechanically, its operator does ([`deal-lifecycle`'s "External authorities"](../openspec/specs/deal-lifecycle/architecture.md#external-authorities)). Until its own earlier filing is answered it waits, with `filing_unanswered` |
+| A changed claim a marketplace 0.4.0 storefront refused | `repair_required`, its filing in `filings` rejected with `repair required: delivery-end revision requires resolved prior rulings and effects`. The rejection stays terminal after the upgrade, and the storefront never sends the claim again, so raise it with the dispute authority by hand: give its people the Agreement, the earlier end in `delivery.recorded_end`, and the site's signed report of it in `delivery.site_reports`, and ask that the claim be ruled against the case already on the Agreement |
 | A ruling that ends delivery and stops the rate parts | `delivery.recorded_end` with cause `ruling` at the ruled instant, each part's `final_stop` with cause `authority`, and the teardown; `ended` once released and the case closed. No filing follows a ruled end |
 | A ruling that ends delivery with no stop | The recorded end with cause `ruling` and the teardown, but a part still billing: the deal stays `ending` with `payment_running`. The storefront sends no money operation of its own, so the correction is the dispute authority's: raise it with the authority |
 | A ruling of reversals only | Delivery goes on; the reversals show in the payment authority's view (`authority.events`) |

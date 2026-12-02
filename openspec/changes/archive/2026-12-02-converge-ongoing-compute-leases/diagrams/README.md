@@ -26,3 +26,14 @@ file keeps `prepaid` in its name as a stable link.
 At closeout the pairs that draw the product as it is are promoted to
 `docs/development/diagrams/` and cited from `deal-lifecycle`'s companion; a pair marked
 for redrawing is redrawn first or left behind.
+
+At closeout pairs 0, 2, 3 and 5 were redrawn to the settled design and the code, and
+promoted, each regenerated from its source:
+`docs/development/diagrams/rate-deal-baseline.svg` (0),
+`docs/development/diagrams/rate-deal-site-end-unheard.svg` (2),
+`docs/development/diagrams/rate-deal-interrupted-effects.svg` (3) and
+`docs/development/diagrams/rate-deal-delivery-deadline.svg` (5).
+The redrawn pair 3 draws a lost filing answer, a resent ruling and the revision on one
+deal, which the lanes run on separate deals. The pairs here stay as the design drew
+them; 1, 4, 7 and 8 were not promoted, the plan naming only the four redrawn, and 6
+stays for `end-delivery-when-funding-runs-out`.
