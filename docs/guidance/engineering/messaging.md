@@ -27,6 +27,21 @@ sender wrote; a bearer token proves only possession, and whoever has seen it can
 present it; access to a signer lets whoever holds it sign anything. A configured key
 changes only when the receiver's configuration does.
 
+## Who signed is authenticated apart from what a signer may do
+
+Authenticating who signed a message and deciding what that signer may do are two
+steps, taken in that order and in different places. Who signed — the signer's key,
+and any identity a credential the message carries binds to that key — is established
+once, the same way for every operation and every service, before any operation's own
+code runs, and a credential that fails is refused there. What the authenticated
+signer may do is each operation's own policy over what was established, and a
+credential grants nothing by itself. Kept together, each operation verifies
+credentials its own way, a credential is honoured on one operation and ignored on
+another, and adding a grant means touching authentication. A document service, for
+example, verifies a user's signed identity token on every request alike; whether that
+user may edit a document is the edit operation's decision, made from the verified
+identity, and a read that needs no identity still refuses a forged token.
+
 ## A standard signature format over a bespoke frame
 
 Messages are signed in a standard format — over HTTP, HTTP Message Signatures

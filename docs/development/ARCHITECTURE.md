@@ -122,13 +122,15 @@ The two authority capabilities do not depend on each other: the site ledger deci
 
 `kit/identity` is a foundation kit below every role and domain. It owns canonical scheme-tagged principals, signer and verifier dispatch for Ed25519 and EIP-191, the version 3 authenticated request and response profile, and the verifiers for signed messages retained as evidence. Composition roots construct signers and inject them; core, domain, settlement, and service-peer code handles only the signer interface and complete public principals.
 
-Every authority admits its requests through one admission core, `kit/authenticated-requests`, over the standalone replay component [`tools/request-replay`](../../tools/request-replay/README.md). A request is verified, then dispatched, run again as an exact retry, answered with its recorded outcome, or refused, and every answer to a request carrying a request identity is signed. Buyer core resolves one buyer identity at the command boundary, from the profiles and credential providers the kit holds, and every buyer plugin receives only the signer and safe profile context ([marketplace identity, "Local buyer profile boundary"](../../openspec/specs/marketplace-identity/architecture.md#local-buyer-profile-boundary)).
+Every authority admits its requests through one admission core, `kit/authenticated-requests`, over the standalone replay component [`tools/request-replay`](../../tools/request-replay/README.md). A request is verified, then dispatched, run again as an exact retry, answered with its recorded outcome, or refused, and every answer to a request carrying a request identity is signed.
+
+Who signed is authenticated apart from what a signer may do ([`messaging.md`, "Who signed is authenticated apart from what a signer may do"](../guidance/engineering/messaging.md#who-signed-is-authenticated-apart-from-what-a-signer-may-do)). A signer that authenticates an Arkhai account carries its account certificate in `Market-Account`, a field the request signature covers, on any request to any authority, and the admission core verifies it against the issuers its authority pins, or refuses the request, before any route runs; an authority pinning none — every one but the registry — refuses every certificate. Grants stay in each route: the registry's one write rule grants a write to a write key or, on a route that says so, to an authenticated account, and no listing or publisher route does ([registry discovery, "Write admission"](../../openspec/specs/registry-discovery/architecture.md#write-admission)). The buyer CLI signs in to its configured account service, keeps the account's written-back key as an ordinary profile key, and attaches its certificate, best effort, wherever a registry's descriptor lists its issuer ([marketplace identity, "Account login and the account service"](../../openspec/specs/marketplace-identity/architecture.md#account-login-and-the-account-service)). Buyer core resolves one buyer identity at the command boundary, from the profiles and credential providers the kit holds, and every buyer plugin receives only the signer and safe profile context ([marketplace identity, "Local buyer profile boundary"](../../openspec/specs/marketplace-identity/architecture.md#local-buyer-profile-boundary)).
 
 See the [marketplace identity contract](../../openspec/specs/marketplace-identity/spec.md) and its [architecture](../../openspec/specs/marketplace-identity/architecture.md), which hold the profile's coverage, the refusals, the replay bounds and the exact-retry rules.
 
 ### Registry self-description
 
-Each registry serves a signed descriptor, the market's one public read, which names its authority principal, its schema identity, and its access posture. A client adding a registry by its URL bootstraps from that descriptor, trusting it on first use and pinning the principals it names ([registry discovery, "Self-description boundary"](../../openspec/specs/registry-discovery/architecture.md#self-description-boundary)).
+Each registry serves a signed descriptor, the market's one public read, which names its authority principal, its schema identity, its access posture, the account issuers it trusts, and whether its writes are gated. A client adding a registry by its URL bootstraps from that descriptor, trusting it on first use and pinning the principals it names ([registry discovery, "Self-description boundary"](../../openspec/specs/registry-discovery/architecture.md#self-description-boundary)).
 
 ### Capacity publication and multi-domain storefront composition
 
@@ -301,6 +303,9 @@ The administrator of a service is that service's operator, and reaches what the 
 | Term | Definition | Primary authority |
 |---|---|---|
 | **Marketplace principal** | The complete canonical `{scheme, identifier}` credential identity. The scheme is part of the authorization namespace, so equal identifier text under different schemes implies no equal authority | Identity kit; each owning authority binds principals to roles ([marketplace identity](../../openspec/specs/marketplace-identity/architecture.md#scheme-tagged-principals-and-stable-subjects)) |
+| **Account service** | The service outside this repository that signs a person up, holds their Arkhai account, and issues account certificates; until buyers hold their own keys it also holds each account's one key and writes it back at login. The repository publishes its contract as the account service's obligations | The account service; its contract is the identity specification's ([marketplace identity](../../openspec/specs/marketplace-identity/architecture.md#account-login-and-the-account-service)) |
+| **Arkhai account** | The identity the account service holds for a person, a UUID: the subject an account certificate names, and to Arkhai payments a payment resource. Never a marketplace principal or a credential | The account service |
+| **Account certificate** | A JWT access token the account service issues for the market, binding an Ed25519 principal's key to an Arkhai account until an expiry. It states who signed, never what the signer may do | Issued by the account service; verified by each authority against the issuers it pins ([marketplace identity](../../openspec/specs/marketplace-identity/architecture.md#account-certificates)) |
 | **Market Agreement** | Commercial terms accepted after negotiation | Core/domain and storefront |
 | **Capacity Offering** | Market-facing representation of sellable capacity | Storefront |
 | **Capacity Projection** | Storefront view of capacity believed sellable | Storefront, sourced from sites |
@@ -329,7 +334,8 @@ The administrator of a service is that service's operator, and reaches what the 
 | **Candidate store** | The set of revision-keyed generic packages a release candidate's files are stored in | Provisioned outside this repository |
 
 A bare "candidate" is never said, nor a bare "release" where a Helm release could be
-meant.
+meant. Nor is "buyer account service": the account is a person's, whatever role they
+take.
 
 ### One name per concept
 

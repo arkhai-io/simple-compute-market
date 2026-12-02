@@ -749,14 +749,134 @@ profile store's migration. A lane logs a buyer in through the double and makes a
 signed read carrying the certificate at the lane's registry under the written-back
 key.
 
+## Implementation notes
+
+What the implementation settled beyond the decisions above, with the reasons the
+task notes recorded; each is promoted where the record below names.
+
+- **The issuers reach the core at startup (D5, D7, D11).** `AdmissionCore` takes its
+  `account_issuers` as entries or as a callable it reads at each admission, so the
+  registry binds `REGISTRY_ACCOUNT_ISSUERS` at startup with its signer and replay
+  store (`admission.bind(..., account_issuers=...)`), the seam its integration tests
+  already took. Passing the settings to the core as it is built would have fixed the
+  issuers for the whole process, leaving a test only the core's private attribute to
+  vary them. `AccountIssuer` itself refuses a bad entry, so the registry adds only the
+  list's shape, the duplicate issuer, the cap of 64 a descriptor states, and the
+  entry's name.
+- **The chart keys the issuers by URL (D11).** `config.accountIssuers` is a map from
+  each issuer URL to its entry, default `{}`, rendered as the JSON list sorted by URL,
+  since overlays change it per issuer (`helm.md`, "Key a value that overlays change per
+  entry; do not list it"), and the values schema leaves the entries untyped, since the
+  chart passes them through and the registry refuses at startup what it does not
+  accept. A first version listed and typed them; the section's compliance check found
+  both against those rules.
+- **The account double's dependencies (D12).** The double depends on the lanes' test
+  tooling — `lane-double-controls`, whose routes, rules and fault middleware serve its
+  controls, and `arkhai-injected-time`, its lane time — though its own code imports no
+  market package and derives `cnf.jkt` with `joserfc`. The controls import the
+  mediation kit at module level, so that kit and the kits beneath it, the identity kit
+  among them, sit in the double's lock unused; separating the controls' mediation
+  models was a change to the controls' design, left as it is.
+- **The lane signs in by the device grant (D14).** `e2e_account_login` reaches the
+  double only through its typed controls, approving the code `market login --device`
+  prints, so no browser and no raw HTTP enter the scenario; the code grant's browser
+  step, which the double answers at once with a redirect to the CLI's loopback
+  listener, is proven in process. Running the VM lane locally under a change's suffix
+  needed an override outside the repository for the lane's bare image tags, host ports
+  and anvil's fixed container name; a repository-level way to run a suffixed lane in
+  isolation is an unowned gap in the change index ("Closeout decisions" below).
+- **The attachment's integration suite reaches a stand-in registry (D8, D14).**
+  Composing `core/registry` in `core/buyer`'s environment would bring the registry
+  service, its storage and its import-time settings into the buyer's tests, and no
+  package composes the registry outside its own. The stand-in signs every answer as the
+  registry does and verifies a carried certificate as the admission core does; the
+  real registry receiving and verifying the CLI's certificate is the lane's, whose
+  stage `03b` breaks the cached certificate's signature and sees the registry refuse
+  it before a refreshed one is accepted (review 49's F2, which found that the read's
+  success alone proved neither).
+- **A profile with no session sends no certificate (D9).** The certificate source reads
+  its cache only while the profile has a session, and ending a session nulls the
+  reference, removes the cached certificate, then deletes the refresh token, so a
+  deletion that fails leaves only an unreferenced token (review 49's F1). That token
+  then has no command to delete it, and after `--local` it stays usable at the issuer:
+  the pre-closeout review's F1, which the owner deferred as an unowned gap in the
+  change index over deriving the session reference beside the key's and ending a
+  secret found there.
+- **The session keeps the newest refresh token (D9).** A refresh that rotates the
+  token stores the new one at the session reference; the double does not rotate, so
+  that path is proven at unit level.
+- **The keyring locator holds segments (D9).** The keyring provider's entry may hold
+  `/`-separated segments, the provider splitting at the first `/`, so D9's
+  `arkhai-market/<uuid>/key` and `.../session` are the locators login writes.
+- **`EdDSA`'s deprecation (D3, D13).** `joserfc` warns on every sign and verify that
+  RFC 9864 deprecates `EdDSA`. The contract fixes `alg` `EdDSA` with Ed25519-only
+  pinned keys, so the curve polymorphism RFC 9864 retires cannot arise, and
+  `market_identity.accounts` installs one process-wide filter for exactly that
+  message; a filter scoped to each call swaps the process's filters and is not safe
+  under threads verifying at once. Moving the contract to the fully-specified `Ed25519`
+  algorithm is a decision this change does not make, an unowned gap in the change index
+  ("Closeout decisions" below).
+- **Authlib's httpx integration (D13).** Authlib 1.9 warns on import that its httpx
+  integration is deprecated for a newer one, so `AccountServiceClient` imports it only
+  when it talks to the account service, and no other `market` command prints the
+  warning. Moving to the newer integration before Authlib removes the old is an unowned
+  gap in the change index ("Closeout decisions" below).
+- **The certificate source is synchronous (D8).** The registry client asks its source
+  synchronously in both its sync and async forms; the CLI uses the sync client, and an
+  async caller whose source refreshes over the network would block its loop, which no
+  caller does.
+
+## Closeout decisions
+
+The owner's decisions on what the implementation's section notes left to closeout.
+
+- **The version 1 migration retires on a schedule.** The profile store's migration
+  from version 1 (D9) is a compatibility path under `retiring-compatibility.md`, and
+  neither the design nor the plan named its retirement. It retires at the second
+  release after the one first carrying it, removing the version 1 reader and
+  `ProfileRepository.migrate()` in `market_identity.profiles`, their tests and
+  fixtures, and the documents describing them; afterwards `market` refuses a version 1
+  store, naming its version and that a `market` of a release carrying the migration
+  upgrades it. A row of the release handbook's "Compatibility to retire" records it,
+  its first release written when one is cut. Declaring it current behaviour, kept
+  indefinitely, was the alternative.
+- **`test-compatibility` names every lane double.** Its requirements "Lane double
+  controls are typed deterministic steps" and "Every party in a lane shares one lane
+  time the scenario sets" said "both doubles", the payments and mediation doubles,
+  while the account double (D12) shares the controls contract and is a lane-time party
+  in the VM lane. Closeout rewrote both, and that capability's `architecture.md`, to
+  name every lane double and the account double's controls, rather than leaving the
+  specification describing two doubles.
+- **Three gaps are recorded as unowned.** The certificate contract's `EdDSA`, which RFC
+  9864 deprecates; Authlib's deprecated httpx integration; and no repository-level way
+  to run a suffixed VM lane in isolation — each a row of "Unowned work found by
+  `add-buyer-account-login`" in the change index. The account double's controls
+  importing the mediation kit stays a choice recorded in "Implementation notes", owed
+  by no change.
+
 ## Design promotion record
 
 | Accepted decision | Permanent location |
 |---|---|
-| D1–D3, D7–D9, D13, D16 | `openspec/specs/marketplace-identity/spec.md`, `architecture.md` and `configuration.md`; `docs/buyer-quickstart.md` |
-| D4–D6, D10, D11 | `openspec/specs/registry-discovery/spec.md`, `architecture.md` and `configuration.md`; `docs/development/DEPLOYMENT_AND_CONFIG.md`; `docs/operator-handbook.md`; `docs/guidance/repository/chart-render-tests.md` |
-| D12, D14 | `docs/development/TESTING.md`; `docs/guidance/repository/lane-doubles.md`; `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Per-domain stack composition" |
-| D15 | `docs/development/ARCHITECTURE.md`, "Shared vocabulary and identities" |
-| Authentication apart from authorization | `docs/guidance/engineering/messaging.md`; `docs/development/ARCHITECTURE.md`, "Marketplace identity" |
-| Compatibility before 1.0.0 | `docs/guidance/repository/package-versions.md` |
-| Goal 9's custody gap; sellers authenticated by account | `docs/development/ROADMAP.md` |
+| D1 | `openspec/specs/marketplace-identity/spec.md`, "The buyer CLI logs in to its configured account service over verified TLS" (by the archive's merge); `openspec/specs/marketplace-identity/architecture.md`, "Account login and the account service"; `openspec/specs/marketplace-identity/configuration.md`, "Account login"; `docs/buyer-quickstart.md`, "2. Configure" |
+| D2 | `marketplace-identity/spec.md`, "The account service writes back an account's one key" (by the archive's merge); `marketplace-identity/architecture.md`, "Account login and the account service" — custody, what the account service is relied on for, the stated limit, writeback; the limit as an unowned item of Goal 9 in `docs/development/ROADMAP.md` |
+| D3 | `marketplace-identity/spec.md`, "An account certificate binds an Ed25519 key to an Arkhai account" (by the archive's merge); `marketplace-identity/architecture.md`, "Account certificates" |
+| D4 | `openspec/specs/registry-discovery/spec.md`, "Registry writes are admitted by a fixed rule over write keys and authenticated accounts" (by the archive's merge); `registry-discovery/architecture.md`, "Write admission"; sellers authenticated by account as an unowned item of Goal 9 in `docs/development/ROADMAP.md` |
+| D5 | `registry-discovery/spec.md`, "A registry pins the keys of the account issuers it trusts" (by the archive's merge); `registry-discovery/configuration.md`, "Account issuers"; `docs/operator-handbook.md`, "Registry account issuers" |
+| D6 | `registry-discovery/spec.md`, "Registry self-description is authority-authenticated" (by the archive's merge); `registry-discovery/architecture.md`, "Self-description boundary"; `docs/development/ARCHITECTURE.md`, "Registry self-description" |
+| D7 | `marketplace-identity/spec.md`, "Every authority authenticates the signer's account in its admission core", "Body-bound authenticated request and response version" and "A signed message retained as evidence verifies offline as a record" (by the archive's merge); `marketplace-identity/architecture.md`, "The version 3 request profile", "The admission core", "Account certificates" and "Signed messages retained as evidence" |
+| D8 | `marketplace-identity/spec.md`, "The CLI attaches its certificate wherever a registry trusts its issuer" (by the archive's merge); `marketplace-identity/architecture.md`, "Account certificates" |
+| D9 | `marketplace-identity/spec.md`, "Login writes the account key into an account-bound profile", "Durable local buyer profiles separate metadata from credentials", "Buyer credential providers are exact and closed" and "Profile rotation retains recoverable principals" (by the archive's merge); `marketplace-identity/architecture.md`, "Local buyer profile boundary" and "Account login and the account service"; `docs/buyer-quickstart.md`, "2. Configure" |
+| D10 | `registry-discovery/architecture.md`, "Write admission", as a stated limit |
+| D11 | `registry-discovery/configuration.md`, "Account issuers"; `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Kubernetes: ConfigMap and Secret mounting"; `docs/guidance/repository/chart-render-tests.md`, "Where they live and how they run"; the lanes' buyer configuration in `marketplace-identity/configuration.md`, "Account login" |
+| D12 | `docs/development/TESTING.md`, "Private Service Dependencies"; `docs/guidance/repository/lane-doubles.md`, "A double mirrors its producer"; `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Per-domain stack composition" |
+| D13 | `marketplace-identity/architecture.md`, "Protocol ownership" |
+| D14 | No permanent destination, as the proposal records: it divides proof between this change and `add-buyer-compute-rfqs`, which the tests record; the mounted route's raw calls are described in `registry-discovery/architecture.md`, "Write admission", and the obligation in `add-buyer-compute-rfqs`' design |
+| D15 | `docs/development/ARCHITECTURE.md`, "Terms", with "buyer account service" ruled out beside them; the roadmap's Goal 9 renamed to "account service" |
+| D16 | `marketplace-identity/spec.md`, "Every authority authenticates the signer's account in its admission core" and "Body-bound authenticated request and response version" (by the archive's merge); `marketplace-identity/architecture.md`, "Exact-retry resolution" |
+| Authentication apart from authorization | `docs/guidance/engineering/messaging.md`, "Who signed is authenticated apart from what a signer may do"; its application here in `docs/development/ARCHITECTURE.md`, "Marketplace identity" |
+| Compatibility before 1.0.0 | `docs/guidance/repository/package-versions.md`, "Before 1.0.0" |
+| Implementation notes | The issuers' binding at startup, `marketplace-identity/architecture.md`, "The admission core"; the chart's keyed value, `registry-discovery/configuration.md`, "Account issuers"; the double's lane, `docs/development/TESTING.md`, "Private Service Dependencies"; the session, cache and locators, `marketplace-identity/architecture.md`, "Local buyer profile boundary" and "Account certificates"; the stranded refresh token as an unowned gap in `openspec/changes/README.md`; the rest, choices recorded here |
+| Closeout decisions | The version 1 migration's retirement, `docs/release-handbook.md`, "Compatibility to retire", and `marketplace-identity/architecture.md`, "Local buyer profile boundary"; every lane double named, `openspec/specs/test-compatibility/spec.md`, "Lane double controls are typed deterministic steps" and "Every party in a lane shares one lane time the scenario sets", and `test-compatibility/architecture.md`, "Lane time and the doubles' controls"; the three gaps, `openspec/changes/README.md`, "Unowned work found by `add-buyer-account-login`" |
+| Roadmap currency | `docs/development/ROADMAP.md`, "Goal 9": its current state, `add-buyer-account-login`'s open-gap row removed, the custody limit and sellers authenticated by account as unowned items, "buyer account service" renamed |
+| Campaign index currency | `openspec/changes/README.md`: this change's row, `in closeout`, its Notes saying what it delivered, its link the archived directory; the campaign's dependency graph unchanged, since the change lands only at archive cleanup; the stranded refresh token and the three gaps above under "Unowned work found by `add-buyer-account-login`" |

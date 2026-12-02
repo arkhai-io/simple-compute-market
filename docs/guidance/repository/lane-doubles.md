@@ -8,7 +8,7 @@ What this repository's tests do in place of a private service, and what its doub
 answer, as instances of
 [`repository-content.md`](../engineering/repository-content.md) and
 [`test-doubles.md`](../engineering/test-doubles.md). The doubles themselves — the
-payments and mediation lane doubles, their controls, and the payments helper — are
+payments, mediation and account lane doubles, their controls, and the payments helper — are
 [`TESTING.md`, "Private Service Dependencies"](../../development/TESTING.md#private-service-dependencies).
 
 ## Private dependencies stay out of the tests
@@ -22,6 +22,11 @@ The doubles here mirror their producers
 as mock provisioning takes a job's outcome as a programmed answer, and the end-to-end
 lanes' payments double, `tools/payments-lane-double`, and mediation double,
 `tools/mediation-lane-double`, mirror the payments service and the dispute authority.
+The VM lane's account double, `tools/account-lane-double`, has no producer to mirror,
+since the hosted account service is built from the contract this repository
+publishes: it mirrors that contract, the identity specification's requirements written
+as the account service's obligations and the test vectors beside them, which the
+hosted service conforms to, and its README states the deviation.
 
 ## A mock's default output
 

@@ -1384,6 +1384,50 @@ at render, naming `secretProfile`. To move off them:
 A bootstrap key seeds a key only into an empty table, so moving an existing
 registry changes no key it already holds.
 
+## Registry account issuers
+
+A registry authenticates the accounts of buyers who sign in through an account service
+only when its operator pins that service's keys: `config.accountIssuers` in the
+registry chart's values, or `REGISTRY_ACCOUNT_ISSUERS` in a Compose profile
+([registry discovery configuration, "Account issuers"](../openspec/specs/registry-discovery/configuration.md#account-issuers)).
+The keys are public, so they go in values, never in a Secret, and the registry lists
+the issuers in its descriptor's `accountIssuers`. A registry trusting an issuer still
+grants no listing or publisher write to an account: those need a write key whenever
+`REGISTRY_REQUIRE_WRITE_API_KEY` is on.
+
+1. **Pin an issuer.** Take the issuer's URL, its certificates' audience and its
+   current public key, as a JWK with its `kid`, from the account service's operator,
+   and state them keyed by the issuer's URL:
+
+   ```yaml
+   registry:
+     config:
+       accountIssuers:
+         "https://accounts.example.net":
+           audience: "urn:arkhai:market"
+           keys:
+             - {kty: OKP, crv: Ed25519, kid: "2026-12-a", x: "<the current public key>"}
+   ```
+
+   Upgrade the release. A refused entry — a plain-HTTP issuer, a key that is not
+   Ed25519, a repeated `kid`, a `max_lifetime_seconds` below 2100 — stops the registry
+   at startup naming the entry. The registry Deployment uses the `Recreate` strategy,
+   so that leaves no running pod: recover with `helm rollback` to the previous
+   release, then correct the values before upgrading again.
+2. **Rotate by overlap.** When the issuer announces its next key, add it beside the
+   current one and upgrade; certificates signed with either then verify. Once the
+   issuer signs with the next key and the longest certificate lifetime the entry
+   allows has passed — its `max_lifetime_seconds`, 3600 when unstated — remove the old
+   key and upgrade. An overlay that states one issuer changes only that issuer.
+3. **Remove a compromised key** by deleting it from the entry and upgrading at once:
+   certificates it signed are refused from then on, and nothing at the issuer is
+   needed. To stop trusting an issuer altogether, set its entry to `null` in an
+   overlay, or delete it.
+
+The registry verifies certificates against these keys alone, never against keys
+fetched from the issuer, so a key the issuer serves but the values do not list is
+refused until the operator adds it.
+
 ## Storefront configuration under Helm
 
 How the VM and bare-metal storefront charts render an agent's configuration is
