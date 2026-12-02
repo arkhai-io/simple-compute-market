@@ -2400,8 +2400,8 @@ coordinator writes.
   `make check-change-index`; name the update in the design promotion record.
 - [ ] 8.7 Packaging: run `make check-packaging` and resolve every failure; run
   `make check-architecture-change CHANGE=converge-ongoing-compute-leases`; the change
-  touches no `.agents/`, `.claude/` or `.codex/` path, so `make check-agent-skills` is
-  not owed.
+  touches `.agents/workflow.toml` (the accepted workflow version range, widened to
+  `<0.3`), so run `make check-agent-skills` and record its result (79 F1).
 - [ ] 8.8 End-to-end pipeline: record the pipeline run the latest passing validation
   gathered, its result, and the scenarios that exercise this change — the markers named
   in sections 1 to 6b — from that validation's record, and the coordinator's live evidence
