@@ -272,13 +272,15 @@ class Harness(SimpleNamespace):
 
 async def _harness(
     tmp_path, *, deposit=False, actions=("emit_event",), authority=None, disputes=None,
-    mediation_transport=None, payments=None, physical=None, delivery_deadline_seconds=None,
+    mediation_transport=None, payments=None, physical=None, start=None,
+    delivery_deadline_seconds=None,
 ):
     """``authority`` replaces the Agreement's dispute authority, ``disputes`` is
     the storefront's dispute configuration document, ``mediation_transport``
     the network under every mediation client, ``physical`` builds the end
     service's physical end from the database and the harness's delivery, the
-    delivery itself by default, and ``delivery_deadline_seconds`` is the delivery
+    delivery itself by default, ``start`` is the Agreement's start, as
+    ``_seed`` takes it, and ``delivery_deadline_seconds`` is the delivery
     deadline the accepted option carries, none by default."""
     delivery = Delivery()
     domain = replace(
@@ -291,7 +293,7 @@ async def _harness(
     payments = payments or FakePaymentsClient()
     stage = PaymentSellerStage(_config(), client_for_owner=payments)
     data = await _seed(
-        db, stage, deposit=deposit, authority=authority,
+        db, stage, deposit=deposit, authority=authority, start=start,
         delivery_deadline_seconds=delivery_deadline_seconds,
     )
     coordinator = VmPaymentsCoordinator(domain=domain, db=db, stage=stage)

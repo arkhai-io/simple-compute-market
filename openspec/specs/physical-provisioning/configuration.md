@@ -234,7 +234,9 @@ sinks = ["audit"]
 - `delivery_interval_seconds` (default 10) is the event delivery worker's timer: each
   cycle runs every consumer's deliveries, then prunes. A lease command or watchdog
   cycle that ends or releases a lease delivers the storefront's report and callback
-  before it returns, so this interval paces retries, operator sinks and pruning.
+  before it returns while event delivery is not paused, so this interval paces
+  retries, operator sinks and pruning; while it is paused, the report and callback
+  wait for the worker's next cycle ([Lease-end report delivery](architecture.md#lease-end-report-delivery)).
 - `sink_max_age_seconds` (default 86400) is how long a sink's failing delivery is
   retried, with a backoff doubling from 10 seconds to at most an hour, before it is
   abandoned to the finally sink. The storefront peer's deliveries have no maximum age

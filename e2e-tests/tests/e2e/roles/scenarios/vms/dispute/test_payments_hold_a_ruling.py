@@ -55,6 +55,7 @@ pytestmark = [
     pytest.mark.usefixtures(
         "payments_config", "storefront_loops_held", "alice_loops_held",
         "fulfillment_convergence_held", "lease_watchdog_held",
+        "event_delivery_held", "capacity_reservation_watchdog_held", "alice_provisioning_held",
         "ensure_storefront_resumed", "reap_buyer_settle_subprocess", "release_reserved_resources",
         "lane_doubles_evidence", "lane_double_rules",
     ),

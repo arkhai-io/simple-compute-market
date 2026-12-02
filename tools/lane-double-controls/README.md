@@ -87,7 +87,9 @@ A rule (`Rule`) names a `rule_id`, a `match`, and exactly one action:
 - `unavailable` abandons every API response while it is installed;
 - `filing_answer` answers a matching mediation filing `pending`, `error` with a
   contract failure code, or `rejected` with a contract refusal reason;
-- `ruling` `{basis, delivery_end, effects, close}` rules a matching mediation
+- `ruling` `{basis, delivery_end, effects, close}`, with an optional
+  `delivery_end_at` stating the delivery end's instant, the ruling's time where it
+  states none, rules a matching mediation
   case, optionally held at `pause_before_effects` until resumed. The gate holds
   the delivery end with the other effects, recorded `prepared`; since the
   marketplace's watch records an end from a delivery-end effect whatever its

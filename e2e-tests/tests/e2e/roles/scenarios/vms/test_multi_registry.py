@@ -93,7 +93,6 @@ from core_buyer.registry_config import RegistryAuthority
 from registry_client import RegistryClientError, SyncRegistryClient
 from market_site_client import SiteCapacityAdminClient
 from storefront_client import SyncStorefrontClient
-from compute_provisioning_client import SyncComputeProvisioningClient
 
 from market_identity import create_signer
 from e2e_harness.settings import settings
@@ -126,6 +125,7 @@ pytestmark = [
     pytest.mark.usefixtures(
         "storefront_loops_held", "alice_loops_held",
         "fulfillment_convergence_held", "lease_watchdog_held",
+        "event_delivery_held", "capacity_reservation_watchdog_held", "alice_provisioning_held",
         "ensure_storefront_resumed", "reap_buyer_settle_subprocess", "release_reserved_resources",
     ),
     pytest.mark.multi_registry,
@@ -468,19 +468,6 @@ class TestStage00g_AliceStrategy:
 # ===========================================================================
 # Phase 2 — inventory seed
 # ===========================================================================
-
-@pytest.fixture(scope="module")
-def alice_provisioning_client():
-    config = settings.ALICE_PROVISIONING
-    with SyncComputeProvisioningClient(
-        _require_setting(config.API_URL, "ALICE_PROVISIONING.API_URL"),
-        _signer(config.ADMIN_SCHEME, config.ADMIN_CREDENTIAL,
-                "ALICE_PROVISIONING.ADMIN_CREDENTIAL"),
-        "admin",
-        _trust(config.AUTHORITY_IDENTIFIER, scheme=config.AUTHORITY_SCHEME),
-    ) as client:
-        yield client
-
 
 @pytest.fixture(scope="module")
 def alice_site_capacity_admin_client():

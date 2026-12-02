@@ -102,6 +102,12 @@ logger = logging.getLogger(__name__)
 #: no target.
 ADMIN_TIME_OPERATION = "admin_time"
 
+# A site's lease-end report route. The provisioning contracts declare the same
+# route, which the storefronts serve; the provisioning service's tests hold the
+# two equal.
+LEASE_ENDED_PATH = "/api/v1/capacity/reservations/{capacity_reservation_id}/lease-ended"
+LEASE_ENDED_OPERATION = "lease_ended"
+
 #: How many recent request IDs a client remembers, so an exact retry under one
 #: repeats its origin and a changed reuse is refused before it is sent.
 _REMEMBERED_REQUESTS = 1024
@@ -1405,10 +1411,10 @@ class StorefrontClient(_StorefrontClientBase):
         locally.
         """
         return await self._authenticated_post(
-            f"/api/v1/capacity/reservations/{capacity_reservation_id}/lease-ended",
+            LEASE_ENDED_PATH.format(capacity_reservation_id=capacity_reservation_id),
             report,
             role="service",
-            operation="lease_ended",
+            operation=LEASE_ENDED_OPERATION,
             resource=capacity_reservation_id,
             request_id=request_id,
             origin=origin,
@@ -2736,10 +2742,10 @@ class SyncStorefrontClient(_StorefrontClientBase):
         locally.
         """
         return self._authenticated_post(
-            f"/api/v1/capacity/reservations/{capacity_reservation_id}/lease-ended",
+            LEASE_ENDED_PATH.format(capacity_reservation_id=capacity_reservation_id),
             report,
             role="service",
-            operation="lease_ended",
+            operation=LEASE_ENDED_OPERATION,
             resource=capacity_reservation_id,
             request_id=request_id,
             origin=origin,

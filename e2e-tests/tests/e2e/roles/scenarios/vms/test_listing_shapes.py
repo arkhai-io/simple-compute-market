@@ -94,6 +94,7 @@ pytestmark = [
     pytest.mark.usefixtures(
         "storefront_loops_held", "alice_loops_held",
         "fulfillment_convergence_held", "lease_watchdog_held",
+        "event_delivery_held", "capacity_reservation_watchdog_held", "alice_provisioning_held",
         "ensure_storefront_resumed", "reap_buyer_settle_subprocess", "release_reserved_resources",
     ),
     pytest.mark.e2e_listing_shapes,

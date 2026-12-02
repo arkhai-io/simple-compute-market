@@ -10,7 +10,8 @@ recurring purchase's, against the run's external payments target, which a
 lane's own double never is (``payments.live_payments``).
 
 A module takes its prerequisites first among its fixtures — ``payments_config``,
-for a module filing a case ``mediation_target``, ``live_provenance``,
+for a module filing a case ``mediation_target``, for the revision
+``mechanical_revisions``, ``live_provenance``,
 ``mock_provisioning``, and the payer its deal pays from, ``funded_buyer`` or,
 for funds running out, ``funded_rate_payer`` — so a
 topology that does not meet a requirement is a blocked skip naming it, and a
@@ -34,7 +35,12 @@ from tests.e2e.roles.buyer_cli import BuyerCli
 from tests.e2e.roles.helpers.cleanup import run_cleanup
 from tests.e2e.roles.helpers import live_verification
 from tests.e2e.roles.helpers.live_verification import LiveSettings, Provenance
-from tests.e2e.roles.helpers.mediation import MediationTarget, live_mediation
+from tests.e2e.roles.helpers.mediation import (
+    MediationTarget,
+    describe_authority,
+    live_mediation,
+    recommended_authority,
+)
 from tests.e2e.roles.helpers.payments import live_payments, payment_setting
 from tests.e2e.roles.helpers.rate_servicing_stages import FUNDED_PERIODS
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
@@ -43,7 +49,7 @@ from tests.e2e.roles.helpers.recurring_purchase_stages import (
     recurring_purchase_cleanup,
 )
 from tests.e2e.roles.scenarios.vms.conftest import capacity_site_id
-from tests.e2e.roles.scenarios.vms.live.stages import LiveRateState
+from tests.e2e.roles.scenarios.vms.live.stages import LiveRateState, revision_requirement_unmet
 from tests.e2e.roles.scenarios.vms.purchase_driver import VmLiveRatePurchaseDriver, vm_purchase_cli
 from tests.e2e.roles.scenarios.vms.rate_servicing.conftest import RateRow
 
@@ -75,6 +81,31 @@ def mediation_target() -> MediationTarget:
     blocked skip when the run names none, an unready one, or a lane's own
     double; a failure naming a setting the run owes."""
     return live_mediation()
+
+
+@pytest.fixture(scope="module")
+def mechanical_revisions(mediation_target: MediationTarget, registry_client) -> None:
+    """The revision's dispute authority advertises mechanical revisions, or a
+    blocked skip naming the requirement, before the module's holds and
+    anything it buys.
+
+    The authority is the one the buyer's registry recommends with the run's
+    target's identity, read whole from the registry's descriptor, so the
+    mediation kit's client, which needs it whole, reads its advertisement
+    (``describe_authority``) as the bought Agreement will pin it. A registry
+    recommending no such authority is the topology's unmet requirement too;
+    ``revision_requirement_unmet`` names it where the advertisement names no
+    revisions or the vendored contract's schema refuses it, and raises any
+    other failure of the read."""
+    recommendations = registry_client.get_registry_descriptor().recommended_dispute_authorities
+    authority = recommended_authority(mediation_target, recommendations or [])
+    if authority is None:
+        pytest.skip(f"blocked: the buyer's registry recommends no dispute authority with the "
+                    f"run's target's identity, {mediation_target.service_url} "
+                    f"{mediation_target.account} (e2e-tests/README.md, \"Live verification\")")
+    unmet = revision_requirement_unmet(lambda: describe_authority(mediation_target, authority))
+    if unmet is not None:
+        pytest.skip(f"blocked: {unmet}")
 
 
 @pytest.fixture(scope="module")

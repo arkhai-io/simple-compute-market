@@ -128,6 +128,10 @@ class LaneDoubleRules:
         self._installed.append((double, rule.rule_id))
         return view
 
+    def installed(self, double: Double, rule_id: str) -> bool:
+        """Whether the module installed the rule and has not deleted it."""
+        return (double, rule_id) in self._installed
+
     def view(self, double: Double, rule_id: str) -> RuleView:
         """The installed rule's listing, with its matched and waiting counts."""
         listing = self.controls[double].rules().rules

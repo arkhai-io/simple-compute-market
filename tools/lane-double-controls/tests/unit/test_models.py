@@ -108,6 +108,26 @@ def test_a_delivery_end_is_stated_only_by_the_flag() -> None:
                effects=[{"kind": "end_delivery", "at": 1_800_000_000}], close=True)
 
 
+def test_a_ruling_may_state_its_delivery_ends_instant() -> None:
+    ruling = Ruling(basis="payee_filed", delivery_end=True, effects=[], close=True,
+                    delivery_end_at=1_800_000_010)
+
+    assert ruling.delivery_end_at == 1_800_000_010
+
+
+def test_a_delivery_ends_instant_without_a_delivery_end_is_refused() -> None:
+    with pytest.raises(ValidationError, match="only with delivery_end"):
+        Ruling(basis="operator", delivery_end=False, effects=[], close=True,
+               delivery_end_at=1_800_000_010)
+
+
+@pytest.mark.parametrize("instant", ["1800000010", 1_800_000_010.0, True])
+def test_a_delivery_ends_instant_is_unix_seconds(instant: Any) -> None:
+    with pytest.raises(ValidationError):
+        Ruling(basis="payee_filed", delivery_end=True, effects=[], close=True,
+               delivery_end_at=instant)
+
+
 def test_a_basis_outside_the_contract_is_refused() -> None:
     with pytest.raises(ValidationError, match="not a contract RulingBasis"):
         Ruling.model_validate({"basis": "mechanical", "delivery_end": True, "effects": [],

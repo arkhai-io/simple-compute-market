@@ -45,7 +45,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-arkhai-mediation"
-version = "0.3.2"
+version = "0.4.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -57,7 +57,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_arkhai_mediation-0.3.2-py3-none-any.whl" },
+    { path = "arkhai_kit_arkhai_mediation-0.4.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -728,7 +728,7 @@ wheels = [
 
 [[package]]
 name = "mediation-lane-double"
-version = "0.2.1"
+version = "0.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -761,7 +761,7 @@ requires-dist = [
     { name = "cryptography", specifier = ">=43" },
     { name = "fastapi", specifier = "~=0.115.8" },
     { name = "jsonschema", specifier = ">=4.23,<5" },
-    { name = "lane-double-controls", specifier = ">=0.1.0" },
+    { name = "lane-double-controls", specifier = ">=0.3.0" },
     { name = "pydantic", specifier = ">=2" },
     { name = "starlette", specifier = ">=0.40,<0.47" },
     { name = "uvicorn", specifier = "~=0.34.0" },

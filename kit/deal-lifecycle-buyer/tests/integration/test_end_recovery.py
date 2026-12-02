@@ -169,7 +169,10 @@ class RateStop:
             plan = json.loads(db.execute("SELECT plan FROM buyer_delivery_ends").fetchone()[0])
         assert plan["stop"] == command.model_dump(mode="json")
         self.commands.append(command)
-        return self.outcomes.pop(0)
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
 
 
 def test_normal_rate_end_restarts_stop_then_hint_without_surrender_or_case(tmp_path):
@@ -214,4 +217,29 @@ def test_explicit_rate_surrender_reuses_the_stop_and_keeps_foundation_receipt_fi
         assert surrendered.acknowledgement.receipt_at == 102
         await half(tmp_path, peer, dispute, rate=True, payment=payment).end("deal")
         assert len(payment.commands) == len(peer.keys) == len(dispute.commands) == 1
+    asyncio.run(drive())
+
+
+def test_rate_surrender_resends_its_one_journaled_stop_until_payments_answers(tmp_path):
+    """The immediate surrender with the payment authority unreachable, then its
+    answer lost, keeps the seller's receipt and files the case at once, and
+    every run resends the same journaled stop until payments accepts it."""
+    async def drive():
+        peer, dispute = Peer(), Dispute()
+        payment = RateStop(tmp_path, [OSError("payment authority unreachable"),
+                                      Unknown(reason="answer lost after the stop committed"), Accepted()])
+        first = await half(tmp_path, peer, dispute, rate=True, payment=payment).end("deal", surrender=True)
+        assert first.mode == "immediate_surrender" and first.payment.status == "unknown"
+        assert first.delivery.status == first.case.status == "accepted"
+        second = await half(tmp_path, peer, dispute, rate=True, payment=payment).end("deal", surrender=True)
+        assert second.payment.status == "unknown"
+        third = await half(tmp_path, peer, dispute, rate=True, payment=payment).end("deal", surrender=True)
+        assert third.payment.status == "accepted"
+        assert len(payment.commands) == 3 and payment.commands[0] == payment.commands[1] == payment.commands[2]
+        assert payment.commands[0].kind == "stop"
+        # The receipt and the case were kept from the first run: neither is resent.
+        assert len(peer.keys) == len(dispute.commands) == 1
+        assert third.acknowledgement.receipt_at == 102
+        await half(tmp_path, peer, dispute, rate=True, payment=payment).end("deal", surrender=True)
+        assert len(payment.commands) == 3
     asyncio.run(drive())

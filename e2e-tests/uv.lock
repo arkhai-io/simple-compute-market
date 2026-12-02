@@ -300,7 +300,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-compute-provisioning-client"
-version = "0.13.1"
+version = "0.14.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-compute-provisioning-contracts" },
@@ -311,12 +311,12 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_compute_provisioning_client-0.13.1-py3-none-any.whl" },
+    { path = "arkhai_compute_provisioning_client-0.14.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-compute-provisioning-contracts"
-version = "0.18.1"
+version = "0.19.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -324,7 +324,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_compute_provisioning_contracts-0.18.1-py3-none-any.whl" },
+    { path = "arkhai_compute_provisioning_contracts-0.19.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -478,7 +478,7 @@ requires-dist = [
     { name = "arkhai-apicredits-domain", specifier = ">=0.11.0" },
     { name = "arkhai-bare-metal", specifier = ">=0.13.0" },
     { name = "arkhai-bare-metal-buyer", specifier = ">=0.9.0" },
-    { name = "arkhai-compute-provisioning-client", specifier = ">=0.13.0" },
+    { name = "arkhai-compute-provisioning-client", specifier = ">=0.14.0" },
     { name = "arkhai-compute-provisioning-contracts", specifier = ">=0.18.0" },
     { name = "arkhai-core", specifier = ">=0.5.0" },
     { name = "arkhai-core-buyer", specifier = ">=0.10.0" },
@@ -580,7 +580,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-arkhai-mediation"
-version = "0.3.2"
+version = "0.4.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -592,7 +592,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_arkhai_mediation-0.3.2-py3-none-any.whl" },
+    { path = "arkhai_kit_arkhai_mediation-0.4.0-py3-none-any.whl" },
 ]
 
 [[package]]

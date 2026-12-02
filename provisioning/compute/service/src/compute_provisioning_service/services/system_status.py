@@ -2,7 +2,8 @@
 
 Health is the local liveness a Kubernetes probe can afford: the database and
 the job processor, with no outbound call. Status is the operator's view: the
-storefront's reachability and authentication, the lease watchdog, the
+storefront's reachability and authentication, whether the lease watchdog,
+event delivery and the capacity-reservation watchdog are paused, the
 storefront-to-provisioning contract this service speaks, what executes jobs,
 and every readiness component composition contributed. Neither discloses a
 database URL or a credential.
@@ -85,13 +86,19 @@ def _active_profiles() -> list[str]:
 
 
 # What each check's healthy values are. ``unconfigured`` is not a failure: the
-# service is simply not pointed at a storefront. A paused or disabled lease
-# watchdog is an operator's or a test's intent, not a degradation.
+# service is simply not pointed at a storefront. A paused or disabled worker is
+# an operator's or a test's intent, not a degradation.
 _HEALTHY_CHECK_VALUES: dict[str, frozenset[str]] = {
     "storefront": frozenset({"ok", "unconfigured"}),
     "storefront_auth": frozenset({"ok", "unconfigured"}),
     "lease_watchdog": frozenset({"running", "paused", "disabled"}),
+    "event_delivery": frozenset({"running", "paused"}),
+    "capacity_reservation_watchdog": frozenset({"running", "paused", "disabled"}),
 }
+
+
+def _pause_check(worker: Any) -> str:
+    return "paused" if worker.is_paused else "running"
 
 
 class SystemStatusService:
@@ -101,6 +108,8 @@ class SystemStatusService:
     ``identity_resolver`` resolves the service's signer and the storefront
     principal it trusts, raising ``RuntimeError`` when they are misconfigured.
     ``components`` are the readiness components composition contributed.
+    ``event_delivery`` and ``capacity_reservation_watchdog`` report whether
+    each worker's timer is paused.
     """
 
     def __init__(
@@ -113,11 +122,15 @@ class SystemStatusService:
         job_executors: JobExecutorTable,
         components: Sequence[StatusComponentProvider],
         identity_resolver: Callable[[], Any],
+        event_delivery: Any,
+        capacity_reservation_watchdog: Any,
     ) -> None:
         self._settings = settings
         self._session_factory = session_factory
         self._job_queue_provider = job_queue_provider
         self._lease_lifecycle = lease_lifecycle
+        self._event_delivery = event_delivery
+        self._capacity_reservation_watchdog = capacity_reservation_watchdog
         self._job_executors = job_executors
         self._components = tuple(components)
         self._identity_resolver = identity_resolver
@@ -164,6 +177,12 @@ class SystemStatusService:
         """The operator's view; heavier than health, and never a probe."""
         checks = await self._storefront_checks()
         checks["lease_watchdog"] = self._lease_watchdog_check()
+        checks["event_delivery"] = _pause_check(self._event_delivery)
+        checks["capacity_reservation_watchdog"] = (
+            _pause_check(self._capacity_reservation_watchdog)
+            if getattr(self._settings, "capacity_reservation_watchdog_enabled", True)
+            else "disabled"
+        )
         components = [await self._collect(provider) for provider in self._components]
         checks["execution"] = (
             "ok" if all(component.ready for component in components) else "degraded"

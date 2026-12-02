@@ -108,7 +108,7 @@ _CALLS: list[tuple[str, Callable[[ControlClient], Any], str, str, dict[str, str]
     ("cases", lambda c: c.cases(_TRANSACTION), "GET", "/test/cases",
      {"transaction": _TRANSACTION}, None, (200, {"cases": [_CASE]})),
     ("decide", lambda c: c.decide("case-1", _RULING), "POST", "/test/cases/case-1/decide", {},
-     _RULING.model_dump(mode="json"), (200, {**_CASE, "state": "closed"})),
+     _RULING.model_dump(mode="json", exclude_none=True), (200, {**_CASE, "state": "closed"})),
     ("close_case", lambda c: c.close_case("case-1"), "POST", "/test/cases/case-1/close", {},
      None, (200, {**_CASE, "state": "closed"})),
     ("program_account", lambda c: c.program_account(_SUBJECT, _KEY), "POST",
