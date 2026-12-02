@@ -620,8 +620,8 @@ to that account. It is outside this repository, which consumes it through a cont
 it publishes as the account service's obligations: the requirements of the
 [normative contract](spec.md) and the test vectors beside them, under
 `kit/identity/src/market_identity/fixtures/` (`account_certificates/vectors.json`,
-`account_service/vectors.json`), which the hosted account service conforms to and the
-lanes' double mirrors ([`TESTING.md`, "Private Service Dependencies"](../../../docs/development/TESTING.md#private-service-dependencies)).
+`account_service/vectors.json`), which the contract holds the hosted account service to
+and the lanes' double mirrors ([`TESTING.md`, "Private Service Dependencies"](../../../docs/development/TESTING.md#private-service-dependencies)).
 How the account service signs a person in upstream is its own concern.
 
 `market login` is an OAuth 2.0 public client of the account service its configuration

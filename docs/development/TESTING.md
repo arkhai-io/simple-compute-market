@@ -945,8 +945,8 @@ test runs the check ([`chart-render-tests.md`](../guidance/repository/chart-rend
 on lane time and with no host port. No producer exists to mirror: it serves the
 account service contract this repository publishes — the identity specification's
 requirements, written as the account service's obligations, and the vectors under
-`kit/identity/src/market_identity/fixtures/` that the hosted account service conforms
-to ([marketplace identity, "Account login and the account service"](../../openspec/specs/marketplace-identity/architecture.md#account-login-and-the-account-service);
+`kit/identity/src/market_identity/fixtures/` that the contract holds the hosted account
+service to ([marketplace identity, "Account login and the account service"](../../openspec/specs/marketplace-identity/architecture.md#account-login-and-the-account-service);
 its [README](../../tools/account-lane-double/README.md) states that deviation). It
 serves RFC 8414 metadata naming `arkhai_key_writeback_endpoint`, the authorization
 code grant with PKCE — its browser step answered at once for the programmed account,

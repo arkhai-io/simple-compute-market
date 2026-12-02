@@ -3,7 +3,7 @@
 A run is injected or wall time throughout, as its profile's ``lane_time`` section
 says (``mode``), and that section names the parties the run reaches, a list or a
 mapping keyed by name: in a Compose lane every party it runs — each service with
-its typed client and administrator credential, both lane doubles and the sample
+its typed client and administrator credential, the lane doubles and the sample
 app with their control tokens, the chain, and the buyer's lane-time file; in the
 local Helm release's validation its storefront, provisioning service and
 registry. A party the profile names but the run cannot reach fails the setup by

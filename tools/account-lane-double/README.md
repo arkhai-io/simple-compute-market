@@ -24,8 +24,8 @@ the account service's obligations, and the vectors the identity kit publishes
 beside them — the account service vectors
 (`kit/identity/src/market_identity/fixtures/account_service/vectors.json`) and the
 account certificate vectors (`.../fixtures/account_certificates/vectors.json`),
-which the hosted account service conforms to as well. The double's suite holds it
-to both. It derives a certificate's `cnf.jkt` with its JOSE library (`joserfc`)
+which the contract holds the hosted account service to as well. The double's
+suite holds the double to both. It derives a certificate's `cnf.jkt` with its JOSE library (`joserfc`)
 itself, never through the identity kit, so the vectors are met by two
 implementations.
 
