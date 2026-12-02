@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-eventing"
-version = "0.1.0"
+version = "0.1.1"
 license = "MIT"
 description = "Declared kinds of event recorded in their producer's transaction and delivered at least once to each consumer's destinations"
 readme = "README.md"
