@@ -158,6 +158,22 @@ def test_a_profile_with_no_session_gives_no_certificate_and_asks_no_issuer() -> 
     assert "market login" in warnings[0] and _ISSUER in warnings[0]
 
 
+def test_a_profile_with_no_session_does_not_send_a_certificate_still_cached() -> None:
+    source, client, profiles, warnings, _cache = _source(
+        session=None, cached=_certificate(_NOW + 1800)
+    )
+
+    first = source.certificate()
+    second = source.certificate()
+
+    assert isinstance(first, NoCertificate) and "no session" in first.reason
+    assert first is second
+    client.metadata.assert_not_called()
+    profiles.load_secret.assert_not_called()
+    (warning,) = warnings
+    assert "market login" in warning and _ISSUER in warning
+
+
 def test_the_warning_names_the_issuer_whatever_the_reason() -> None:
     source, _client, _profiles, warnings, _cache = _source(
         issued=AccountLoginError("[Account] issuer is not configured")

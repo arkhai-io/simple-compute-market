@@ -124,7 +124,9 @@ class AccountCertificateSource:
         self._refused: NoCertificate | None = None
 
     def certificate(self) -> str | NoCertificate:
-        cached = self._cache.load()
+        # The session decides whether the profile presents as its account: with none,
+        # a certificate still cached is not sent.
+        cached = self._cache.load() if self.account.session is not None else None
         if cached is not None:
             expiry = certificate_expiry(cached)
             if expiry is not None and expiry - self._now() >= REFRESH_MARGIN_SECONDS:

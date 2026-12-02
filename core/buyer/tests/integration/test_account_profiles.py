@@ -1,6 +1,7 @@
 """The profile service's account-bound profiles over a real store and real secret
 files: creation leaving no secret when its store write fails, rotation refused,
-and deletion removing the session beside the key."""
+deletion removing the session beside the key, and an ended session leaving no
+cached certificate when its refresh token cannot be deleted."""
 
 from __future__ import annotations
 
@@ -11,9 +12,11 @@ from pathlib import Path
 
 import pytest
 
+from core_buyer.account_certificates import CertificateCache
 from core_buyer.profile_service import BuyerProfileService, ProfileServiceError
 from market_identity import (
     AccountBinding,
+    CredentialProviderError,
     CredentialProviderKind,
     CredentialReference,
     Ed25519Signer,
@@ -116,3 +119,26 @@ def test_an_account_profile_whose_store_write_fails_leaves_no_secret(tmp_path: P
         service.repository.path.parent.chmod(0o700)
     assert list(secrets.iterdir()) == []
     assert not service.repository.path.exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="a directory's mode does not bind root")
+def test_an_ended_session_whose_token_cannot_be_deleted_leaves_no_cached_certificate(
+    tmp_path: Path,
+) -> None:
+    service = _service(tmp_path)
+    secrets = _secrets(tmp_path)
+    created = _create(service, (secrets / "account.key").absolute()).profile
+    cache = CertificateCache((tmp_path / "state" / f"{created.profile_id}.jwt").absolute())
+    cache.store("header.eyJleHAiOjk5OTk5OTk5OTl9.signature")
+    # With the secrets' directory closed to writes, the refresh token cannot be
+    # deleted once the session reference is nulled.
+    secrets.chmod(0o500)
+    try:
+        with pytest.raises(CredentialProviderError):
+            service.end_account_session(created.profile_id, certificate_cache=cache.path)
+    finally:
+        secrets.chmod(0o700)
+    ended = service.repository.load().profile(created.profile_id)
+    assert ended.account is not None and ended.account.session is None
+    assert not cache.path.exists()
+    assert (secrets / "account.key.session").exists()

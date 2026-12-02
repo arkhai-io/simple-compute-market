@@ -648,12 +648,14 @@ class BuyerProfileService:
         session = value.account.session
         # The reference is nulled first: a profile never names a secret already
         # deleted, while a deletion that fails after leaves only an unreferenced one.
+        # The cached certificate goes before the refresh token, so a token deletion
+        # that fails leaves no certificate behind.
         written = self.repository.replace(
             set_account_session(current, value.profile_id, None),
             expected_revision=current.revision,
         )
-        self.providers.delete(session)
         certificate_cache.unlink(missing_ok=True)
+        self.providers.delete(session)
         return written.profile(value.profile_id)
 
     def resolve_fresh_signer(self) -> tuple[BuyerProfile, Signer]:

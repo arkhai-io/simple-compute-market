@@ -15,9 +15,12 @@ subprocess, as a buyer on a machine with no browser does:
       binding names the double's issuer and the programmed subject and holds a
       session, and whose key is the account's key
   03  with the account profile selected, a signed listing read through ``market``
-      carries the account certificate: the CLI caches the certificate it attached
-      and warns of none it could not attach, and the registry, which refuses a
-      certificate it cannot verify, answers the read
+      refreshes and caches the account certificate and warns of none it could not
+      attach; with that cached certificate's signature then broken, the next read
+      carries it to the registry, which refuses it with ``account_certificate_refused``,
+      so the CLI's reads reach the registry with the cached certificate and the
+      registry verifies it; with the cache removed, a read refreshes a valid
+      certificate again and the registry answers it
 
 The code grant's browser step is proven in process against the double
 (``core/buyer``'s login tests); here no browser is involved.
@@ -68,6 +71,7 @@ class AccountLoginState:
     issuer_listed: bool = False
     logged_in: bool = False
     profile: dict = field(default_factory=dict)
+    certificate_cached: bool = False
 
 
 def _account_setting(name: str) -> str:
@@ -218,7 +222,37 @@ class TestStage03_SignedRead:
         assert read.returncode == 0, read.stderr()
         assert "sending without the account certificate" not in read.stderr()
         # The CLI caches a certificate only when it refreshes one to attach.
-        cached = account_buyer.state_dir / "arkhai" / "buyer" / "certificates" / (
-            f"{account_state.profile['profile_id']}.jwt"
-        )
+        cached = _cached_certificate(account_buyer, account_state)
         assert cached.is_file()
+        account_state.certificate_cached = True
+
+    def test_03b_the_registry_verifies_the_certificate_the_read_carries(
+        self, account_buyer, account_state,
+    ):
+        require_state(account_state, "certificate_cached")
+        cached = _cached_certificate(account_buyer, account_state)
+        header, payload, signature = cached.read_text().split(".")
+        # The same claims, so the CLI sends it unrefreshed, under a signature that
+        # cannot verify; written in place, the file keeps its owner-only mode.
+        cached.write_text(f"{header}.{payload}.{'A' * len(signature)}")
+        refused = account_buyer.run(["listing", "list", "--limit", "5"])
+        # A read fanned in over the configured registries reports a registry's
+        # refusal and goes on, so the refusal is read from what the CLI printed.
+        assert refused.returncode == 0, refused.stderr()
+        assert "HTTP 401" in refused.stderr(), refused.stderr()
+        assert "account_certificate_refused" in refused.stderr(), refused.stderr()
+        assert "No open listings found." in refused.stdout()
+
+        cached.unlink()
+        read = account_buyer.run(["listing", "list", "--limit", "5"])
+        assert read.returncode == 0, read.stderr()
+        assert "account_certificate_refused" not in read.stderr()
+        assert "sending without the account certificate" not in read.stderr()
+        assert cached.is_file()
+        assert cached.read_text().split(".")[2] != "A" * len(signature)
+
+
+def _cached_certificate(buyer: BuyerCli, state: AccountLoginState) -> Path:
+    return buyer.state_dir / "arkhai" / "buyer" / "certificates" / (
+        f"{state.profile['profile_id']}.jwt"
+    )
