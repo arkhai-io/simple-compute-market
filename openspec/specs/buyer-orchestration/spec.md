@@ -432,7 +432,7 @@ than letting the later registration replace or shadow the earlier one.
 
 ### Requirement: The buyer's end is backed by its own stop or a case
 
-The buyer half MUST stop at the payment authority first through the payment adapter. If payments is unknown/unreachable, it MUST journal its stop and retry under the same key, and billing runs until the stop lands. The storefront MUST NOT be relied on to stop billing. It MAY additionally file delivery_end(cause=payer) with the signed request and receipt's SignedDeliveryEndClaim as concurrence, retaining any other evidence. Rate stop sequencing MUST follow canonical rate buyer-end servicing.
+The buyer half MUST stop at the payment authority first through the payment adapter. If payments is unknown/unreachable, it MUST journal its stop and retry under the same key, and billing runs until the stop lands. The storefront MUST NOT be relied on to stop billing ([`adversarial-design.md`, "No party's protection depends on its counterparty"](../../../docs/guidance/engineering/adversarial-design.md#no-partys-protection-depends-on-its-counterparty)). It MAY additionally file delivery_end(cause=payer) with the signed request and receipt's SignedDeliveryEndClaim as concurrence, retaining any other evidence. Rate stop sequencing MUST follow canonical rate buyer-end servicing.
 
 #### Scenario: The payment authority is down
 

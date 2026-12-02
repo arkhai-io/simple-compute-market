@@ -534,7 +534,7 @@ async def test_alkahest_evidence_is_served_only_to_the_deals_parties(tmp_path) -
     )
     assert refused == {"stranger": 403}
     assert missing.value.status_code == 404
-    assert unsigned.status_code == 401
+    assert unsigned.status_code == 400
 
 
 async def test_the_buyers_fulfillment_status_names_the_published_evidence(

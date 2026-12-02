@@ -27,7 +27,7 @@ if TYPE_CHECKING:
         SiteDerivationLog,
         SiteProjectionState,
     )
-    from market_contact_exchange import ContactExchangeComposition
+    from market_contact_exchange_storefront import ContactExchangeComposition
     from market_delivery import SellerIntroductionDelivery
     from market_identity import Signer
     from market_negotiation_runtime import NegotiationRuntime

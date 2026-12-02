@@ -83,9 +83,11 @@ class MockRuleClient:
         self._transport = transport
         self._mount = mount
 
-    async def _run(self, call: _Call) -> Any:
+    async def _run(self, call: _Call, request_id: str | None = None) -> Any:
         args, kwargs = call.arguments(self._mount)
-        return call.parse(await self._transport.authenticated_request(*args, **kwargs))
+        return call.parse(
+            await self._transport.authenticated_request(*args, **kwargs, request_id=request_id)
+        )
 
     async def add_rule(self, rule: MockRuleCreate) -> MockRuleAdded:
         return await self._run(_add_rule(self._mount, rule))
@@ -99,8 +101,11 @@ class MockRuleClient:
     async def resume_rule(self, rule_id: str) -> MockRuleResumed:
         return await self._run(_resume_rule(self._mount, rule_id))
 
-    async def evaluate_job(self, job: Mapping[str, Any]) -> MockJobEvaluation:
-        return await self._run(_evaluate_job(self._mount, job))
+    async def evaluate_job(
+        self, job: Mapping[str, Any], *, request_id: str | None = None
+    ) -> MockJobEvaluation:
+        """Dry-run ``job``; an exact retry passes the ``request_id`` it repeats."""
+        return await self._run(_evaluate_job(self._mount, job), request_id)
 
 
 class SyncMockRuleClient:
@@ -110,9 +115,9 @@ class SyncMockRuleClient:
         self._transport = transport
         self._mount = mount
 
-    def _run(self, call: _Call) -> Any:
+    def _run(self, call: _Call, request_id: str | None = None) -> Any:
         args, kwargs = call.arguments(self._mount)
-        return call.parse(self._transport.authenticated_request(*args, **kwargs))
+        return call.parse(self._transport.authenticated_request(*args, **kwargs, request_id=request_id))
 
     def add_rule(self, rule: MockRuleCreate) -> MockRuleAdded:
         return self._run(_add_rule(self._mount, rule))
@@ -126,8 +131,11 @@ class SyncMockRuleClient:
     def resume_rule(self, rule_id: str) -> MockRuleResumed:
         return self._run(_resume_rule(self._mount, rule_id))
 
-    def evaluate_job(self, job: Mapping[str, Any]) -> MockJobEvaluation:
-        return self._run(_evaluate_job(self._mount, job))
+    def evaluate_job(
+        self, job: Mapping[str, Any], *, request_id: str | None = None
+    ) -> MockJobEvaluation:
+        """Dry-run ``job``; an exact retry passes the ``request_id`` it repeats."""
+        return self._run(_evaluate_job(self._mount, job), request_id)
 
 
 __all__ = ["MockRuleClient", "SyncMockRuleClient"]

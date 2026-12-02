@@ -24,8 +24,10 @@ The bare-metal buyer CLI
 (`domains/bare_metal/buyer/src/arkhai_bare_metal_buyer/cli.py`) has this shape:
 its tests replace `fresh_identity`, `recovery_identity`, `registry_client`,
 `payment_approval`, `end_target`, `watchdog_journal`, `watchdog_probe`,
-`wait_clock` and `_recovered_transports`, which builds a run's deal, identity and
-fulfillment transport. The other CLIs' tests, and one unit test in the bare-metal buyer
+`wait_clock`, `_recovered_deal`, which recovers a run's deal, identity and
+publisher trust, `_recovered_transports`, which builds a run's deal, identity and
+fulfillment transport, and `storefront_client`, which builds the storefront client
+an introduction command signs with. The other CLIs' tests, and one unit test in the bare-metal buyer
 package, do not follow the rule: they replace library names and names the module
 imports, an unowned gap in
 [`ROADMAP.md`](../../development/ROADMAP.md), and are no model for a new test.
@@ -53,7 +55,7 @@ that fails on a skip, as the native Ansible checks are
 ## Contract fixtures
 
 Contract fixtures follow [`contract-fixtures.md`](../engineering/contract-fixtures.md),
-placed as [`testing-python.md`, "Contract fixtures"](../engineering/testing-python.md#contract-fixtures)
+placed as [`testing-python.md`, "Contract fixture modules"](../engineering/testing-python.md#contract-fixture-modules)
 says. A same-package fixture here is
 `domains/vms/storefront/tests/fixtures/publication_cycle.py`; a cross-package one
 is `core/storefront-client/src/storefront_client/fixtures/escrow.py`, imported as

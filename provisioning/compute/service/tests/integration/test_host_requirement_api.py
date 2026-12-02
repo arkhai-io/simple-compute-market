@@ -10,6 +10,8 @@ or body change breaks these tests through the clients.
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 from httpx import ASGITransport
 
@@ -87,7 +89,7 @@ async def test_placing_a_declaration_naming_no_host_is_refused_before_any_effect
 ):
     admin, site, compute = clients
     await admin.register_resource("no-host", pool_id=POOL, total_units=4)
-    reserved = await site.reserve(claim=VM_CLAIM, deal_ref={})
+    reserved = await site.reserve(placement_key=f"placement-{uuid.uuid4()}", claim=VM_CLAIM, deal_ref={})
     capacity_reservation_id = reserved["capacity_reservation_id"]
 
     with pytest.raises(ComputeProvisioningError) as refused:
@@ -124,7 +126,7 @@ async def test_an_assignment_recorded_with_no_host_is_refused_rather_than_return
     host. No public API can create one now, so the row is seeded directly."""
     admin, site, compute = clients
     await admin.register_resource("no-host", pool_id=POOL, total_units=4)
-    reserved = await site.reserve(claim=VM_CLAIM, deal_ref={})
+    reserved = await site.reserve(placement_key=f"placement-{uuid.uuid4()}", claim=VM_CLAIM, deal_ref={})
     capacity_reservation_id = reserved["capacity_reservation_id"]
     session_factory = _container_module.resolved_session_factory
     with session_factory() as db, db.begin():

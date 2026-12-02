@@ -9,6 +9,7 @@ import sqlite3
 from collections.abc import Callable, Collection, Mapping
 from typing import Any, TypeVar
 
+import injected_time
 from arkhai_bare_metal import (
     BARE_METAL_OFFERING_MODE,
     BareMetalLeaseReadyEvidenceDocument,
@@ -932,10 +933,14 @@ class SQLiteClient(CoreSQLiteClient):
                     )
                 session = EndSession(conn)
                 delivery = session.read(evidence.negotiation_id)
+                # A deal not paid through payments commits when its evidence is
+                # first verified, at the instant of the process's one time source;
+                # the database's own clock is outside it, so a set time never
+                # reaches it and the instant would disagree with every other party.
                 committed_at = (
                     payload.source["receipt"]["receipt"]["approvedAt"]
                     if evidence.mechanism == "arkhai.payments.v1"
-                    else delivery.committed_at or int(conn.execute("SELECT unixepoch()").fetchone()[0])
+                    else delivery.committed_at or injected_time.now()
                 )
                 session.confirm_commitment(evidence.negotiation_id, committed_at=committed_at)
                 EvidenceSession(conn).record_commitment(

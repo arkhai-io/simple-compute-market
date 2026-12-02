@@ -12,6 +12,7 @@ directly (same as production).
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 from unittest.mock import patch
 from typing import AsyncIterator
@@ -21,17 +22,16 @@ import injected_time
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
-from market_identity import Ed25519Signer, Identity, TrustedIdentitySet
+from market_identity import Ed25519Signer, ExactRetry, Identity, TrustedIdentitySet
+from core_storefront.admission import ADMIN_TIME_OPERATION
 from core_storefront.models.system_models import STAGE_EVENT_PAGE_CAP
 from core_storefront.service_peers import ServicePeerTrust
 
 import market_storefront.container as _container
-from market_storefront.middleware.admin_identity import (
-    administrator_identity_middleware,
+from market_storefront.admission import (
+    admission,
     initialize_administrator_identities,
-)
-from market_storefront.middleware.service_peer_auth import (
-    service_peer_callback_middleware,
+    install_admission,
 )
 import market_storefront.lifecycle as _lifecycle
 from market_storefront.controllers.admin_controller import router as admin_router
@@ -42,7 +42,11 @@ from market_storefront.utils.migrations import migrate_storefront_database
 from market_storefront.utils.sqlite_client import SQLiteClient
 
 from market_storefront.services.system_service import SystemService
-from storefront_client.auth import build_authenticated_request
+from storefront_client.auth import (
+    StorefrontAuthenticationError,
+    build_authenticated_request,
+    verify_authenticated_response,
+)
 from storefront_client.client import StorefrontClient, StorefrontClientError
 from tests.publication_app import recorded_registries
 from tests.fake_site import (
@@ -110,7 +114,7 @@ async def admin_app(db) -> AsyncIterator[FastAPI]:
 
     with (
         patch(
-            "market_storefront.middleware.admin_identity.get_administrator_configs",
+            "market_storefront.admission.administrator_configs",
             return_value={"operator": _ADMIN_PRINCIPALS},
         ),
     ):
@@ -124,8 +128,7 @@ async def admin_app(db) -> AsyncIterator[FastAPI]:
         app = FastAPI()
         app.include_router(system_router)
         app.include_router(admin_router)
-        app.middleware("http")(service_peer_callback_middleware)
-        app.middleware("http")(administrator_identity_middleware)
+        app = install_admission(app)
         yield app
 
     _container.resolved_domain_registry = None
@@ -272,12 +275,12 @@ class TestHealthEndpoint:
                 try:
                     results[name] = (await service.get_system_status()).status
                 except StorefrontClientError as exc:
-                    # Refused before any handler: an unsigned 403 the client reports.
+                    # Refused before any handler: a signed 403 the client reports.
                     results[name] = str(exc)
 
         assert results["a"] in ("ok", "degraded")
         assert results["b"] in ("ok", "degraded")
-        assert results["stranger"].startswith("HTTP 403"), results["stranger"]
+        assert "returned 403" in results["stranger"], results["stranger"]
 
     async def test_system_status_includes_registry_check(self, admin_client):
         result = await admin_client.get_system_status()
@@ -393,7 +396,9 @@ class TestHealthEndpoint:
 class TestAdminPause:
     async def test_missing_auth_is_rejected(self, unsigned_client):
         response = await unsigned_client.post("/api/v1/admin/pause", json={})
-        assert response.status_code == 401
+        # An unsigned request states no request identity, so the core refuses
+        # it as an unsupported protocol, unsigned.
+        assert response.status_code == 400
 
     async def test_valid_untrusted_principal_is_rejected(self, client_untrusted):
         with pytest.raises(StorefrontClientError) as exc_info:
@@ -552,7 +557,8 @@ async def _ledger_hold(capacity, *, gpu_count: int = 2) -> str:
             "resource_id": "pool-h200-1",
             "gpu_count": gpu_count,
         },
-        deal_ref={"listing_id": "listing-2x", "escrow_uid": "escrow-2x"},
+        placement_key=f"neg-{gpu_count}:hold",
+        deal_ref={"listing_id": "listing-2x", "escrow_uid": f"escrow-{gpu_count}x"},
     )
     assert reserved is not None
     return str(reserved["capacity_reservation_id"])
@@ -571,8 +577,9 @@ class TestFulfillmentEvents:
     async def test_admin_reserve_capacity_closes_oversized_listings(self, client):
         c, db = client
         await _seed_dynamic_listing_pool_rows(db)
+        fake = _fake_pool_site()
 
-        async with site_capacity(_fake_pool_site(), project_pool_modes=True):
+        async with site_capacity(fake, project_pool_modes=True):
             response = await c.admin_reserve_capacity(
                 required_attributes={
                     "resource_id": "pool-h200-1",
@@ -580,9 +587,14 @@ class TestFulfillmentEvents:
                 },
                 listing_id="listing-2x",
                 escrow_uid="manual-escrow-2x",
+                request_id="admin-reserve-1",
             )
 
         assert response.capacity_reservation_id
+        # The hold is placed under the administrator request's own identity.
+        assert fake.placements == {
+            "admin:admin-reserve-1": response.capacity_reservation_id
+        }
         # Pool membership, not physical identity: the capacity boundary
         # strips `resource_id` from every reservation response, so the
         # storefront reports the pool its own durable listing binding
@@ -1243,19 +1255,117 @@ class TestReleaseReservations:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "query",
-    ["limit=100&since_id=0&stream=false&after=1", "stream=true", "stage=a&stage=b"],
-)
-async def test_an_event_read_the_signature_does_not_bind_is_refused(admin_app, query):
-    # Rejection path: the canonical client cannot send these, so the request is
-    # raw, and only its status is asserted. The refusal precedes authentication,
-    # since the signed resource cannot be built.
+def _seed_stage_events(db, count: int) -> None:
+    with sqlite3.connect(db.db_path) as conn:
+        conn.executemany(
+            "INSERT INTO stage_events (ts, stage, event, data) VALUES (?, ?, ?, ?)",
+            [("2025-01-01T00:00:00Z", "discovery", f"event_{i}", json.dumps({"seq": i})) for i in range(count)],
+        )
+
+
+async def _signed_event_read(
+    admin_app,
+    query: list[tuple[str, str]],
+    *,
+    sent_query: str | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[httpx.Response, bool]:
+    """A stage-event read the administrator signs over ``query``, sent with
+    ``sent_query`` where an intermediary changed it, and whether its answer
+    verifies against the storefront's principal.
+
+    Raw: the canonical client sends neither a stream request nor an altered
+    query, so each is a rejection-path case built with its request builder.
+    """
+    signed = build_authenticated_request(
+        signer=_ADMIN_SIGNER,
+        role="admin",
+        method="GET",
+        operation="admin_system_events",
+        audience=_MARKETPLACE_PUBLISHERS,
+        query=query,
+    )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=admin_app), base_url="http://test"
     ) as raw:
-        response = await raw.get(f"/api/v1/system/events?{query}")
-    assert response.status_code == 400
+        response = await raw.get(
+            "/api/v1/system/events" + (signed.query if sent_query is None else sent_query),
+            headers={**signed.headers, **(headers or {})},
+        )
+    try:
+        verify_authenticated_response(
+            headers=response.headers,
+            expected_publishers=_MARKETPLACE_PUBLISHERS,
+            request=signed,
+            status=response.status_code,
+            body=response.content,
+        )
+    except StorefrontAuthenticationError:
+        return response, False
+    return response, True
+
+
+class TestStageEventRead:
+    """market-composition "Storefront deal controls are kit-owned route services":
+    the read answers one page chosen by its signed query alone."""
+
+    async def test_a_stream_request_is_refused_signed_and_the_log_not_read(self, admin_app, db, monkeypatch):
+        _seed_stage_events(db, 3)
+        reads: list[int] = []
+        page = db.list_stage_events_page
+
+        async def counted(**kwargs):
+            reads.append(1)
+            return await page(**kwargs)
+
+        monkeypatch.setattr(db, "list_stage_events_page", counted)
+
+        response, verified = await _signed_event_read(admin_app, [("stream", "true")])
+
+        assert response.status_code == 400
+        assert verified
+        assert reads == []
+
+    async def test_a_last_event_id_header_does_not_move_the_page(self, admin_app, db):
+        _seed_stage_events(db, 100)
+
+        class AddingLastEventId(httpx.ASGITransport):
+            """An intermediary adding a ``Last-Event-ID`` header the signature
+            does not cover."""
+
+            async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+                request.headers["Last-Event-ID"] = "90"
+                return await super().handle_async_request(request)
+
+        async with StorefrontClient(
+            "http://test",
+            transport=AddingLastEventId(app=admin_app),
+            signer=_ADMIN_SIGNER,
+            caller_role="admin",
+            expected_publishers=_MARKETPLACE_PUBLISHERS,
+        ) as admin:
+            page = await admin.get_events(since_id=40, limit=100)
+
+        assert [event.id for event in page.events] == list(range(41, 101))
+
+    async def test_a_query_an_intermediary_changed_is_refused(self, admin_app, db):
+        _seed_stage_events(db, 3)
+
+        response, verified = await _signed_event_read(
+            admin_app, [("since_id", "0")], sent_query="?since_id=2"
+        )
+
+        assert response.status_code == 401 and verified
+
+    async def test_an_unknown_signed_parameter_is_answered_with_its_page(self, admin_client, db):
+        _seed_stage_events(db, 3)
+
+        page = await admin_client.authenticated_request(
+            "GET", "/api/v1/system/events", role="admin", operation="admin_system_events",
+            params=[("since_id", "1"), ("after", "1")],
+        )
+
+        assert [event["id"] for event in page["events"]] == [2, 3]
 
 
 # ---------------------------------------------------------------------------
@@ -1272,12 +1382,14 @@ async def _skewed_admin_requests(
     the process's instant, the storefront's own, and cannot send a request
     signed at another, so these are built with its request builder and only
     their statuses are asserted. The time route is a stand-in counting its
-    calls, since what is under test is the administrator middleware in front of
-    it.
+    calls, admitted under the time-setting operation's declaration, since what
+    is under test is the admission in front of it.
     """
     calls: list[int] = []
 
-    async def set_time() -> dict[str, int]:
+    async def set_time(
+        _admitted: object = admission(ADMIN_TIME_OPERATION, roles=("admin",), exact_retry=ExactRetry.RERUN),
+    ) -> dict[str, int]:
         calls.append(1)
         return {"set": len(calls)}
 
@@ -1286,19 +1398,19 @@ async def _skewed_admin_requests(
         signer=_ADMIN_SIGNER,
         role="admin",
         method="POST",
-        operation="admin_time",
-        resource="time",
+        operation=ADMIN_TIME_OPERATION,
+        audience=_MARKETPLACE_PUBLISHERS,
         body={"now": at},
-        timestamp=at,
+        created=at,
     )
     pause = build_authenticated_request(
         signer=_ADMIN_SIGNER,
         role="admin",
         method="POST",
         operation="admin_pause",
-        resource="",
+        audience=_MARKETPLACE_PUBLISHERS,
         body={},
-        timestamp=at,
+        created=at,
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=admin_app), base_url="http://test"
@@ -1321,9 +1433,10 @@ async def test_under_injected_time_the_time_setting_operation_alone_is_admitted_
     )
 
     assert setting.status_code == 200, setting.text
-    assert setting.headers["X-Market-Signature"]
+    assert setting.headers["Signature"]
     assert calls == [1]
-    assert pause.status_code == 403
+    # Outside the skew: refused as a stale proof.
+    assert pause.status_code == 401
     assert not _lifecycle.trading_pause().paused
 
 
@@ -1332,5 +1445,5 @@ async def test_under_wall_time_the_time_setting_operation_keeps_its_freshness(ad
         admin_app, at=injected_time.now() + 900
     )
 
-    assert setting.status_code == 403
+    assert setting.status_code == 401
     assert calls == []

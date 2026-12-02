@@ -16,21 +16,38 @@ from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
+import injected_time
 import typer
 from injected_time import InvalidTimeSource, TimeFileError
 from market_config.config_loader import load_user_config
 
+from core_buyer.account_certificates import (
+    AccountCertificateSource,
+    CertificateCache,
+    RegistryAttachment,
+    install_registry_attachment,
+)
+from core_buyer.account_login import (
+    AccountLogin,
+    AccountLoginError,
+    AccountServiceClient,
+    AccountSettings,
+    CredentialChoice,
+    RevocationFailed,
+    account_settings,
+    certificate_cache_path,
+)
 from core_buyer.orchestrator import (
     fetch_listing_dict_multi,
     query_registry_for_matches_multi,
 )
 from core_buyer.buyer_config import resolve_fresh_buyer_identity
-from core_buyer.profile_service import BuyerProfileService
+from core_buyer.profile_service import BuyerProfileService, ProfileServiceError
 from core_buyer.plugins import discover_domains
 from core_buyer.time_source import (
     TimeConfigurationError,
@@ -46,10 +63,12 @@ from core_buyer.registry_config import (
 )
 from market_core import MarketDomainContract, validate_domain_contracts
 from market_identity import (
+    CredentialProviderError,
     CredentialProviderKind,
     CredentialReference,
     Identity,
     IdentityScheme,
+    ProfileStoreError,
 )
 
 if TYPE_CHECKING:
@@ -150,7 +169,9 @@ def register_policy_verb(
     """Bind a policy-bearing verb (``buy``/``negotiate``) onto the app.
 
     Materializes the configured negotiation policy's CLI flags onto the
-    verb (ARCHITECTURE.md, "Buyer negotiation policy surface") and
+    verb
+    (openspec/specs/buyer-orchestration/architecture.md, "Ownership of buyer inputs")
+    and
     registers it under ``name``. Core owns the inject-then-register
     pairing so every schema plugin's buy/negotiate surfaces the policy
     flags identically — the plugin only supplies the verb function and
@@ -193,6 +214,152 @@ def _emit_profile(value: Any, *, json_output: bool) -> None:
 
 def _profile_service() -> BuyerProfileService:
     return BuyerProfileService()
+
+
+def _account_service_client(settings: AccountSettings) -> AccountServiceClient:
+    return AccountServiceClient(settings)
+
+
+def _state_environment() -> Mapping[str, str] | None:
+    """The environment the certificate cache's XDG state directory is read from;
+    ``None`` is the process's own."""
+
+    return None
+
+
+def _registry_attachment() -> RegistryAttachment:
+    """The command's account attachment: the selected profile's certificate source,
+    where the profile is bound to an account, resolved at the first registry client."""
+
+    def source() -> AccountCertificateSource | None:
+        profiles = _profile_service()
+        profile = profiles.selected_profile()
+        if profile is None or profile.account is None:
+            return None
+        return AccountCertificateSource(
+            profile,
+            profile.account,
+            client=lambda: _account_service_client(account_settings(load_user_config())),
+            profiles=profiles,
+            cache=CertificateCache(certificate_cache_path(profile.profile_id, _state_environment())),
+            now=injected_time.now,
+            warn=lambda message: typer.secho(
+                f"[market] warning: {message}", err=True, fg=typer.colors.YELLOW
+            ),
+        )
+
+    return RegistryAttachment(source)
+
+
+_ACCOUNT_FAILURES = (
+    AccountLoginError,
+    ProfileServiceError,
+    ProfileStoreError,
+    CredentialProviderError,
+)
+
+
+def _register_account_commands(app: typer.Typer) -> None:
+    @app.command("login")
+    def login(
+        profile: Optional[str] = typer.Option(
+            None,
+            "--profile",
+            help="Name of the profile to create for the account (default: account).",
+        ),
+        device: bool = typer.Option(
+            False,
+            "--device",
+            help="Sign in by a code shown here, approved on another device.",
+        ),
+        credential: Optional[CredentialChoice] = typer.Option(
+            None,
+            "--credential",
+            help="Store the account's key and session in the OS keyring (the default).",
+        ),
+        credential_file: Optional[Path] = typer.Option(
+            None,
+            "--credential-file",
+            help="Store the account's key in this absolute owner-only file, and its "
+            "session beside it.",
+        ),
+        json_output: bool = typer.Option(False, "--json"),
+    ) -> None:
+        """Log in to the configured account service and keep the account's key."""
+
+        if credential is not None and credential_file is not None:
+            raise typer.BadParameter("give --credential or --credential-file, not both")
+        try:
+            settings = account_settings(load_user_config())
+            result = AccountLogin(
+                _account_service_client(settings),
+                _profile_service(),
+                environ=_state_environment(),
+            ).login(
+                profile_name=profile,
+                device=device,
+                credential=credential or CredentialChoice.KEYRING,
+                credential_file=credential_file,
+                show=lambda message: typer.secho(message, err=True),
+            )
+        except _ACCOUNT_FAILURES as exc:
+            typer.secho(str(exc), err=True, fg=typer.colors.RED)
+            raise typer.Exit(2) from exc
+        if result.created and not result.selected:
+            typer.secho(
+                f"Profile {result.profile.name!r} holds the account's key; select it with "
+                f"`market profile select {result.profile.name}`.",
+                err=True,
+            )
+        _emit_profile(
+            result.profile.redacted(selected=result.selected) | {"created": result.created},
+            json_output=json_output,
+        )
+
+    @app.command("logout")
+    def logout(
+        profile: Optional[str] = typer.Option(
+            None, "--profile", help="Profile UUID or name (default: the selected one)."
+        ),
+        local: bool = typer.Option(
+            False,
+            "--local",
+            help="End the session on this machine without revoking it at the issuer.",
+        ),
+    ) -> None:
+        """Revoke the account session at its issuer, then end it here."""
+
+        try:
+            settings = None if local else account_settings(load_user_config())
+            client = None if settings is None else _account_service_client(settings)
+            result = AccountLogin(
+                client, _profile_service(), environ=_state_environment()
+            ).logout(profile=profile, local=local)
+        except RevocationFailed as exc:
+            typer.secho(
+                f"Logout did not complete: {exc}. Nothing was changed. Run `market logout` "
+                "again, or `market logout --local` to end the session on this machine "
+                "alone.",
+                err=True,
+                fg=typer.colors.RED,
+            )
+            raise typer.Exit(1) from exc
+        except _ACCOUNT_FAILURES as exc:
+            typer.secho(str(exc), err=True, fg=typer.colors.RED)
+            raise typer.Exit(2) from exc
+        account = result.profile.account
+        issuer = account.issuer if account is not None else "the issuer"
+        if not result.ended:
+            typer.secho(f"Profile {result.profile.name!r} has no live session.", err=True)
+        elif local:
+            typer.secho(
+                f"warning: {issuer} has not confirmed revocation; the refresh token stays "
+                "usable there until it expires.",
+                err=True,
+                fg=typer.colors.YELLOW,
+            )
+        else:
+            typer.secho(f"Logged out of {issuer}.", err=True)
 
 
 def _build_profile_app() -> typer.Typer:
@@ -615,6 +782,7 @@ def build_app(domains: list[MarketDomainContract] | None = None) -> typer.Typer:
 
     @app.callback()
     def main(
+        ctx: typer.Context,
         version_flag: bool = typer.Option(
             None,
             "--version",
@@ -645,6 +813,11 @@ def build_app(domains: list[MarketDomainContract] | None = None) -> typer.Typer:
         notice = announcement(source)
         if notice is not None:
             typer.secho(f"[market] {notice}", err=True)
+        # Every registry client the command builds asks this whether to carry the
+        # account certificate; nothing of it outlives the command, after which the
+        # attachment it replaced is the process's again.
+        previous = install_registry_attachment(_registry_attachment())
+        ctx.call_on_close(lambda: install_registry_attachment(previous))
         for warning in live_warnings(source, config):
             typer.secho(f"[market] warning: {warning}", err=True, fg=typer.colors.YELLOW)
 
@@ -665,6 +838,7 @@ def build_app(domains: list[MarketDomainContract] | None = None) -> typer.Typer:
         name="profile",
         help="Manage durable local buyer profiles and retained signer history.",
     )
+    _register_account_commands(app)
 
     _register_domain_commands(app, domains)
 

@@ -25,13 +25,13 @@ suppression shows a configured one that could not load a file.
 `Chains.<name>.alkahest_address_config_path` feeds client construction. They
 are independent reads of the same fact, and nothing reconciles them, so both
 are set. That duplication is not introduced here — it is the existing shape, and
-it is part of what the deferred compose/Helm review should address.
+it is part of what the deferred Compose and Helm review should address.
 
 ## Why the credential goes in the compose identity file
 
 The wallet env files are legacy: alongside `AGENT_PRIV_KEY` they carry
 `AGENT_MODE`, `GEMINI_API_KEY`, `INDEXER_URL`, and paths under
-`core/agent/app/data` from a layout that no longer exists — including a third
+`013fe36bd^:core/agent/app/data` from a layout that no longer exists — including a third
 stale `ALKAHEST_ADDRESS_CONFIG_PATH`. Adding a correctly-named variable to those
 files would extend an artifact that looks due for deletion, so the credential
 goes where the other development identities already live.

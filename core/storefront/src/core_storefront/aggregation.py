@@ -2,7 +2,7 @@
 
 The aggregator answers the design doc's "two machines in two
 datacenters, one listing, depletes only when both are depleted"
-(docs/development/ARCHITECTURE.md, "Capacity and the Site Authority"):
+(docs/development/ARCHITECTURE.md, "Site authority"):
 a soft-state view over N hard-state site ledgers, reached only through
 their ``SiteCapacityAuthority`` interfaces. It holds no capacity itself —
 availability is a union over member sites, a reserve is routed to one
@@ -308,6 +308,7 @@ class AggregateCapacityClient:
     async def reserve(
         self,
         *,
+        placement_key: str,
         claim: Mapping[str, Any] | None = None,
         deal_ref: Mapping[str, Any] | None = None,
         ttl_seconds: float | None = None,
@@ -326,10 +327,15 @@ class AggregateCapacityClient:
 
         ``site`` omitted (``None``): placement-ordered fan-out, for a
         listing with no site mapping -- see ``_reserve_by_placement``.
+
+        ``placement_key`` names the one placement the reserve makes and goes
+        to the site unchanged; a repeat under it at the site that admitted it
+        returns the reservation that site recorded.
         """
         if site is not None:
             return await self._reserve_at_site(
                 site,
+                placement_key=placement_key,
                 claim=claim,
                 deal_ref=deal_ref,
                 ttl_seconds=ttl_seconds,
@@ -337,6 +343,7 @@ class AggregateCapacityClient:
                 lease_duration_seconds=lease_duration_seconds,
             )
         return await self._reserve_by_placement(
+            placement_key=placement_key,
             claim=claim,
             deal_ref=deal_ref,
             ttl_seconds=ttl_seconds,
@@ -348,6 +355,7 @@ class AggregateCapacityClient:
         self,
         name: str,
         *,
+        placement_key: str,
         claim: Mapping[str, Any] | None,
         deal_ref: Mapping[str, Any] | None,
         ttl_seconds: float | None,
@@ -366,6 +374,7 @@ class AggregateCapacityClient:
         it -- the caller decides how to handle it.
         """
         reserved = await self._sites[name].reserve(
+            placement_key=placement_key,
             claim=claim,
             deal_ref=deal_ref,
             ttl_seconds=ttl_seconds,
@@ -382,6 +391,7 @@ class AggregateCapacityClient:
     async def _reserve_by_placement(
         self,
         *,
+        placement_key: str,
         claim: Mapping[str, Any] | None,
         deal_ref: Mapping[str, Any] | None,
         ttl_seconds: float | None,
@@ -399,6 +409,7 @@ class AggregateCapacityClient:
         for name in self._placement(self.site_names, snapshots, claim=claim):
             try:
                 reserved = await self._sites[name].reserve(
+                    placement_key=placement_key,
                     claim=claim,
                     deal_ref=deal_ref,
                     ttl_seconds=ttl_seconds,
@@ -428,6 +439,7 @@ class AggregateCapacityClient:
         lease_end_utc: str | None = None,
         idempotency_ref: str | None = None,
         deal_ref: Mapping[str, Any] | None = None,
+        delivery_deadline_seconds: int | None = None,
         site_id: str | None = None,
     ) -> dict[str, Any] | None:
         """Commit at the owning site (cache-first, then the rest).
@@ -448,6 +460,7 @@ class AggregateCapacityClient:
                 lease_end_utc=lease_end_utc,
                 idempotency_ref=idempotency_ref,
                 deal_ref=deal_ref,
+                delivery_deadline_seconds=delivery_deadline_seconds,
             )
             return None if committed is None else _tagged(site_id, committed)
         failure: Exception | None = None
@@ -460,6 +473,7 @@ class AggregateCapacityClient:
                     lease_end_utc=lease_end_utc,
                     idempotency_ref=idempotency_ref,
                     deal_ref=deal_ref,
+                    delivery_deadline_seconds=delivery_deadline_seconds,
                 )
                 return None if committed is None else _tagged(name, committed)
             except Exception as exc:
@@ -474,8 +488,7 @@ class AggregateCapacityClient:
     async def release(
         self,
         *,
-        capacity_reservation_id: str | None = None,
-        deal_ref: Mapping[str, Any] | None = None,
+        capacity_reservation_id: str,
         site_id: str | None = None,
         **extra: Any,
     ) -> dict[str, Any] | None:
@@ -487,18 +500,16 @@ class AggregateCapacityClient:
         if site_id is not None:
             released = await self._sites[site_id].release(
                 capacity_reservation_id=capacity_reservation_id,
-                deal_ref=deal_ref,
                 **extra,
             )
             if released is None:
                 return None
-            if capacity_reservation_id:
-                self._reservation_sites.pop(str(capacity_reservation_id), None)
+            self._reservation_sites.pop(str(capacity_reservation_id), None)
             return _tagged(site_id, released)
         for name in self._route_order(capacity_reservation_id):
             try:
                 released = await self._sites[name].release(
-                    capacity_reservation_id=capacity_reservation_id, deal_ref=deal_ref, **extra,
+                    capacity_reservation_id=capacity_reservation_id, **extra,
                 )
             except Exception as exc:
                 logger.warning(
@@ -506,8 +517,7 @@ class AggregateCapacityClient:
                 )
                 continue
             if released is not None:
-                if capacity_reservation_id:
-                    self._reservation_sites.pop(str(capacity_reservation_id), None)
+                self._reservation_sites.pop(str(capacity_reservation_id), None)
                 return _tagged(name, released)
         return None
 

@@ -10,8 +10,7 @@ import uuid
 
 import pytest
 from market_identity import (
-    Ed25519Signer, ResponseEnvelope, TrustedIdentitySet, canonical_body_hash,
-    sign_response,
+    Ed25519Signer, TrustedIdentitySet, sign_market_response, verify_market_request,
 )
 
 from core_buyer.orchestration import wait_for_settlement
@@ -28,28 +27,27 @@ def signed_seller(answer):
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
+            path, _, query = self.path.partition("?")
+            verified = verify_market_request(
+                method="GET", headers=dict(self.headers), body=b"",
+                query="?" + query if query else "",
+            )
+            assert verified.verified and verified.request is not None
+            assert (verified.request.operation, verified.request.resource) == (
+                "settle_status", "fixture-settlement",
+            )
             payload = answer(len(reads))
-            reads.append(self.path)
-            signed = sign_response(signer=SELLER, envelope=ResponseEnvelope(
-                role="seller", principal=SELLER.identity, method="GET",
-                operation="settle_status", resource="fixture-settlement",
-                request_id=self.headers["X-Market-Request-ID"], timestamp=int(time.time()),
-                status=200, body_hash=canonical_body_hash(payload),
-            ))
+            reads.append(path)
+            body = json.dumps(payload).encode()
+            signed = sign_market_response(
+                signer=SELLER, status=200, body=body,
+                request=verified.request.binding, created=int(time.time()),
+            )
             self.send_response(200)
-            for name, value in {
-                "X-Market-Signature-Version": signed.protocol,
-                "X-Market-Identity-Scheme": signed.principal.scheme.value,
-                "X-Market-Identity-Identifier": signed.principal.identifier,
-                "X-Market-Role": signed.role,
-                "X-Market-Request-ID": signed.request_id,
-                "X-Market-Timestamp": str(signed.timestamp),
-                "X-Market-Signature": signed.proof.value,
-                "Content-Type": "application/json",
-            }.items():
+            for name, value in {**signed.headers, "Content-Type": "application/json"}.items():
                 self.send_header(name, value)
             self.end_headers()
-            self.wfile.write(json.dumps(payload).encode())
+            self.wfile.write(body)
 
         def log_message(self, *_):
             pass

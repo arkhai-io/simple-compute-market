@@ -15,6 +15,7 @@ from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
 from arkhai_bare_metal_storefront.config import (
     IDENTITY_CREDENTIAL_ENV,
     BareMetalConfigurationError,
+    configured_authenticated_requests,
     configured_time_source,
     identity_credential,
     load_storefront_settings,
@@ -510,3 +511,40 @@ def test_a_misspelled_time_source_is_refused_naming_it(monkeypatch, tmp_path):
         load_storefront_settings()
 
     assert "[Time] source" in str(refused.value) and "injectd" in str(refused.value)
+
+
+def test_authenticated_requests_take_their_defaults_and_stated_values(monkeypatch, tmp_path):
+    write_configuration(monkeypatch, tmp_path)
+    defaults = load_storefront_settings().authenticated_requests
+
+    write_configuration(
+        monkeypatch,
+        tmp_path,
+        toml="[authenticated_requests]\nRecorded_Outcome_Retention_Seconds = 600\n",
+    )
+    stated = load_storefront_settings().authenticated_requests
+
+    assert defaults.recorded_outcome_retention_seconds == 86_400
+    assert defaults.replay_prune_interval_seconds == 86_400
+    assert stated.recorded_outcome_retention_seconds == 600
+    assert stated.replay_prune_interval_seconds == 86_400
+    # The admission core is built with the application, so the section is also
+    # read alone, ahead of the whole model, to the same values.
+    assert configured_authenticated_requests() == stated
+
+
+@pytest.mark.parametrize(
+    "toml",
+    [
+        "[authenticated_requests]\nrecorded_outcome_retention_seconds = 0\n",
+        "[authenticated_requests]\nreplay_prune_interval_seconds = -1\n",
+        '[authenticated_requests]\nreplay_prune_interval_seconds = "a-day"\n',
+    ],
+)
+def test_a_bad_authenticated_requests_setting_refuses_startup_naming_it(
+    monkeypatch, tmp_path, toml
+):
+    write_configuration(monkeypatch, tmp_path, toml=toml)
+
+    with pytest.raises(BareMetalConfigurationError, match="authenticated_requests"):
+        load_storefront_settings()

@@ -18,7 +18,7 @@ from market_deal_lifecycle.operations import OperationKeys
 from market_deal_lifecycle_contracts.models import LifecycleCommand
 from market_identity import Ed25519Signer
 from market_settlement_runtime import SettlementPublicationClause
-from market_settlement_runtime.rate_publication import derive_rate_preset, RatePresetRefusal
+from market_settlement_runtime.rate_publication import PoolDeliveryDeadline, derive_rate_preset, RatePresetRefusal
 from market_settlement_runtime.rate_servicing import RateServicing, RateServicingDeclaration
 
 from market_arkhai_payments.adapter import PaymentAdapter, pinned_snapshot_verifier
@@ -62,7 +62,7 @@ async def main() -> None:
     })
     option = derive_rate_preset(
         clause, helper=PaymentsRatePresetHelper(), servicing=servicing, authorities=(authority,),
-        max_duration_seconds=3600, available_until_utc=None, delivery_deadline_seconds=30,
+        max_duration_seconds=3600, available_until_utc=None, pool_deadline=PoolDeliveryDeadline(30),
         now=datetime.fromtimestamp(now, timezone.utc), default_penalty_periods=24,
     )
     if isinstance(option, RatePresetRefusal):

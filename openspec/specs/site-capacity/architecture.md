@@ -16,6 +16,10 @@ fulfillment scheduling
 
 Putting the ledger outside storefronts allows several sellers or processes to share supply without treating independently refreshed caches as locks. It also lets a reservation outlive the storefront process that initiated it.
 
+What a storefront asks the ledger to probe or reserve is a capacity claim, one mapping read in two ways. Its `dimensions` are quantities, each matched by sufficiency: the resource must have at least that much of the dimension free, and a dimension the resource does not declare has none. A claim carrying no `dimensions` map asks a unit count under one of the composition's unit keys, which is read as its mirror dimension. Every remaining key but the `offering_mode`, which the resource's pool must deliver, is matched by equality against the declaration's attributes and its own facts, in one namespace: the pool or resource a claim names, its `resource_type`, and each attribute such as a GPU model. A claim that names no `resource_type` matches any.
+
+The ledger records the claim's offering mode on the reservation and reads it from there afterwards. A reservation row that records none is never executed: settlement assignment refuses it, and no executor target or reference is written to it.
+
 ## Declared capacity and connection identity
 
 What a site sells is declared by capacity declarations: a Physical Resource's shape
@@ -33,7 +37,7 @@ and neither appears. Where a declaration's pool is backed and the pool's provide
 delivers through a host, the declaration has a usable host only when it names one
 that is registered and enabled. A disabled host, a host never registered, and no
 host at all leave a backed listing equally undeliverable, so one predicate,
-`declaration_has_usable_host` in `market_resource_pools.host_requirement`, decides
+`declaration_has_usable_host` in `market_site.deliverable_hosts`, decides
 all three, and every layer that decides what is offered applies it itself: admission
 (probe, reserve, resize), the rebind recheck, settlement scheduling, and the ledger's
 offered read. A declaration without a usable host is neither admitted nor placed,
@@ -41,7 +45,11 @@ and projects not enabled. The rule does not apply in an unbacked pool, whose
 listings deliver nothing through a host and legitimately name none, nor where the
 provider needs no host. Disabling a host thereby drains it: nothing new lands on
 it, while an assignment already made keeps its host and its create waits at
-dispatch until the host is enabled again.
+dispatch until the host is enabled again. The predicate takes the pool's need for a
+host as a boolean, so it names no provider: the site owns it and the
+`DeliverableHosts` protocol beside it, `kit/fulfillment`'s scheduler and the compute
+relay report take both from `market_site`, and the pool authority keeps only the
+mapping from a pool's provider to that need (`market_resource_pools.host_requirement`).
 
 Which hosts take new delivery is the host registry's fact, and the site keeps no
 copy of it. The composition that owns hosts supplies a `DeliverableHosts` report,
@@ -73,6 +81,48 @@ disable commit between the read and the decision. A composition that supplies a 
 requirement but no report treats every named host as usable; one that supplies no
 requirement, as API credits does, applies no host rule.
 
+The site decides on five facts of a Resource Pool — whether it exists, whether it is
+enabled, the offering modes it delivers, whether its declarations need a host, and
+the delivery deadline it resolves — and the pool is another authority's record, so
+the site reads none of its storage.
+`kit/site` defines a pool-facts port, `PoolFactsReader` in `market_site.pool_facts`,
+and the ledger requires one at construction: it has no default, so no composition can
+omit it and no permissive reader exists to fall back on. Each decision reads each pool
+it touches once, in its own session, so admission judges the pool inside the
+transaction that creates the reservation, under the ledger's serialization, and a
+pool's deliverable modes cannot narrow between the check and the write. Registration
+refuses a pool the reader reports as not existing; probe, reserve, resize, and the
+rebind recheck admit only into an enabled pool declaring the requested mode, then
+apply the usable-host predicate with the pool's `needs_host`; a pool whose declaration
+cannot be read admits nothing. The port's values are structural, `PoolFacts` as much
+as the reader, so a reader answers it with values of its own and never imports
+`market_site`: the edge runs from the composition root to both authorities, never
+between them. The pool authority's `ResourcePoolFacts` answers it from the stored
+pool, resolving the pool's provider against the composition's host requirement into
+`needs_host`, and reports a missing pool as not existing, not enabled, with unreadable
+modes, and needing a host exactly when a requirement is supplied. It resolves the
+pool's delivery deadline from the pool's `delivery_deadline_seconds` tag and the
+provider defaults its composition supplies, and reports a missing pool as resolving
+none, so the site learns the resolved number of seconds, or none, and nothing of the
+tag or a default
+([resource-pool management, "Capacity bounds and listing terms"](../resource-pool-management/architecture.md#capacity-bounds-and-listing-terms)).
+A first commit reads that fact alone, to bound and fill a lease's activation
+deadline ([Reservation lifecycle](#reservation-lifecycle)). The provisioning
+service composes it with the merged requirement its scheduler applies too, so
+admission and placement judge a pool's need for a host alike, and with the providers'
+merged delivery-deadline defaults, and holds the test that
+the reader's values carry every member the port declares; API credits composes it
+with no requirement and no default, so no pool needs a host, its admission is
+host-agnostic, and only a pool stating a number resolves a deadline
+([resource-pool management, "Ownership boundary"](../resource-pool-management/architecture.md#ownership-boundary)).
+`kit/site` imports and declares neither pool distribution, which its boundary test,
+`kit/site/tests/unit/test_import_boundaries.py`, holds, since the layer and scope rules
+cannot see an edge between two kits of empty scope. Sanctioning the edge by amending
+the kit-area order was rejected: it would retire the rule that authorities build on
+the foundation alone, and leave each new fact half a row read and half an injected
+value. A port method per fact was rejected because it moves the site's admission rules
+into the reader, and a raw row view because it keeps the site interpreting pool tags.
+
 Projected `enabled` follows admission. A storefront mirrors admission's constraints
 from its projections only to avoid committing to what admission will refuse, so
 the projection states what admission enforces: a declaration's projected `enabled`
@@ -87,23 +137,25 @@ listing keeps each declaration's stored `enabled`, so an operator sees what they
 declared.
 
 The ledger states each declaration's offered `enabled` in one read,
-`list_offered_resources`, which takes the declarations, the host requirement, the
-pools' providers and deliverable offering modes, and the deliverable-host report in
-one transaction. The capacity-bucket projection, the advisory snapshot, and the
-compute service's resource-pool projection are all built from it, so the domain
-views that projection builds, bare metal's `available` among them, cannot drift from
-the capacity-bucket projection, and no projection builder reads a host. The read
-judges a pool by whether it declares a deliverable offering mode, as admission does,
-rather than by its backing: an unbacked pool delivers nothing, so a pool declaring no
-deliverable mode keeps its declarations' own `enabled`, and the site takes no new
-read of pool state while its edge into the pool authority stands. A missing pool, or
-one whose modes do not parse, is judged to deliver, so the read fails closed rather
-than offering what admission would refuse. Applying the rule in each projection
-builder instead was rejected: it calls the rule from two places and reads hosts in a
-session apart from the declarations. This makes the ledger hold projection logic
-beside its records; a ledger would better be closer to a raw data structure, with
-projection logic kept apart from it, but the ledger already mixes the two, and
-separating them is a change of its own.
+`list_offered_resources`, which takes the declarations, each pool's facts through
+the port, and the deliverable-host report in one transaction, reading the report at
+most once, and only once a pool needs a host. The capacity-bucket projection, the
+advisory snapshot, and the compute service's resource-pool projection are all built
+from it, so the domain views that projection builds, bare metal's `available` among
+them, cannot drift from the capacity-bucket projection, and no projection builder
+reads a host. The read judges a pool by whether it declares a deliverable offering
+mode, as admission does, rather than by its backing, which the port does not carry:
+an unbacked pool delivers nothing, so a pool declaring no deliverable mode keeps its
+declarations' own `enabled`. A pool whose modes cannot be read, a missing pool among
+them, is judged to deliver, so wherever it needs a host the host rule applies rather
+than being skipped: its declarations are offered enabled only with a usable host.
+Admission refuses them whatever their host, since such a pool delivers no mode it can
+read, so the offered read can show enabled a declaration that admission refuses.
+Applying the rule in each projection builder instead was rejected: it calls the rule
+from two places and reads hosts in a session apart from the declarations. This makes
+the ledger hold projection logic beside its records; a ledger would better be closer
+to a raw data structure, with projection logic kept apart from it, but the ledger
+already mixes the two, and separating them is a change of its own.
 
 The alternatives each left capacity with more than one authority. Adding vCPU, RAM,
 and disk columns to hosts would have folded sellable capacity into records whose
@@ -132,7 +184,11 @@ the same refusals, so a declaration means the same thing however it arrives. Eve
 declaration names its pool, and a stored row with none is malformed: it is reported
 by the administrative listing, so an operator can find and re-declare it, but is
 projected, admitted, scheduled, and moved as a member of no pool, rather than read
-as `default` or as a pool named for its resource.
+as `default` or as a pool named for its resource. The ledger skips such a row before
+reading any pool fact for it: the offered read reports it not offered, so the advisory
+snapshot omits it, and each read logs it. The column stays nullable rather than
+backfilled or refused by a migration, since the rows are already inert; that is worth
+revisiting once anything other than the ledger writes declarations.
 
 Administration composes with the ledger's serialization rather than around it. A
 declaration's checks against stored state (a pool move while the resource holds a
@@ -151,7 +207,17 @@ Admission and scheduling use the same fit semantics. Every requested dimension m
 
 A hold protects negotiation-time intent for a bounded period. Commit makes capacity durable for execution. Release returns capacity only through the owning lifecycle. Expiry and early termination may initiate release, but physical capacity remains held until executor or provider teardown succeeds or an operator explicitly force-releases it.
 
-A lease's activation is one instant, `activated_at_utc`, which the site records once from its own clock when the lease begins running against a provisioned resource. It is admissible only on a lease, a `leased` reservation with a lease end: activation cannot commit a hold, resurrect a lease, or undo a release an expiry or an operator claimed first, and an open-ended hold, which has no lease tail, is never activated, so every activated reservation is one the compute contract's `LeaseView` can show. Whether a lease is activated is derived from the instant and stored nowhere else, so no second field can disagree with it and truncation needs no capping of a copy. Activation changes neither the state, nor the window an earlier truncation may have shortened, nor admission, which accounts the full agreed window before and after it. Null means only that no activation is recorded: a reservation stored before the column existed records none, and that says nothing about whether its resource was delivered. The instant is a fact of the lease's lifecycle, not delivery evidence, which the deal lifecycle judges from the storefront's own records. Activation records no capacity event, because availability does not move, and pushes nothing, because the storefront that asked holds the answer; capacity release remains the one transition a site pushes to a storefront. A request carries the reservation identity alone and no instant, so the recorded instant is the site's whatever time the caller acted. The site's clock is the time source of the process hosting it, the provisioning service or the API-credits service: every instant the site records or compares — hold expiry, lease due, activation, release requests and lease-ended reports — and every stored time its logic reads come from that source, so under injected time a hold lapses and a lease falls due when that process is set past it, not when wall time passes ([injected time](../injected-time/architecture.md#database-times)).
+Capacity is freed only behind a release guard. The ledger consults a `CapacityReleaseGuard` inside every transaction that reclaims capacity — a release, a lapsed TTL hold, and a resize's supersede step — and a refused reclaim changes nothing. The site cannot see what was delivered, so it defines the guard as a protocol and the composition that hosts it supplies the implementation: the provisioning composition's `FulfillmentReleaseGuard` permits a reclaim only once teardown is proven or nothing was dispatched ([physical provisioning](../physical-provisioning/architecture.md#proof-driven-release)). Capacity therefore never returns to scheduling, whoever asks, until then or until an operator force-releases after verifying the host, and the reservation's state distinguishes a forced release from a proven one.
+
+A lease's activation is one instant, `activated_at_utc`, which the site records once from its own clock when the lease begins running against a provisioned resource. It is admissible only on a lease, a `leased` reservation with a lease end: activation cannot commit a hold, resurrect a lease, or undo a release an expiry or an operator claimed first, and an open-ended hold, which has no lease tail, is never activated, so every activated reservation is one the compute contract's `LeaseView` can show. Whether a lease is activated is derived from the instant and stored nowhere else, so no second field can disagree with it and truncation needs no capping of a copy. Activation changes neither the state, nor the window an earlier truncation may have shortened, nor admission, which accounts the full agreed window before and after it. Null means only that no activation is recorded: a reservation stored before the column existed records none, and that says nothing about whether its resource was delivered. The instant is a fact of the lease's lifecycle, not delivery evidence, which the deal lifecycle judges from the storefront's own records. Activation records no capacity event, because availability does not move, and pushes nothing, because the storefront that asked holds the answer; capacity release remains the one transition a site pushes to a storefront. A request carries the reservation identity alone and no instant, so the recorded instant is the site's whatever time the caller acted ([`adversarial-design.md`, "A decision about time is made on its authority's clock"](../../../docs/guidance/engineering/adversarial-design.md#a-decision-about-time-is-made-on-its-authoritys-clock)). The site's clock is the time source of the process hosting it, the provisioning service or the API-credits service: every instant the site records or compares — hold expiry, lease due, activation, release requests and lease-ended reports — and every stored time its logic reads come from that source, so under injected time a hold lapses and a lease falls due when that process is set past it, not when wall time passes ([injected time](../injected-time/architecture.md#database-times)).
+
+A lease that is never activated is reclaimed at its activation deadline, `activation_deadline_utc`, which the site records once, at the lease's first commit, on its own clock ([spec](spec.md#requirement-commit-records-an-activation-deadline-on-the-sites-own-clock)). The deadline is the later of the site's instant of that commit and the lease start, plus the deal's accepted `delivery_deadline_seconds` where the commit carries it, else plus the delivery deadline the reservation's pool resolves. The site is the authority on reclaiming its own capacity, so the deadline runs from an anchor it recorded itself ([`adversarial-design.md`, "A deadline runs from an instant its authority recorded"](../../../docs/guidance/engineering/adversarial-design.md#a-deadline-runs-from-an-instant-its-authority-recorded)); the commit carries no commitment instant, which the site could neither derive nor verify and which could only ever shorten its safeguard. The accepted value is one the site cannot verify either, so it is accepted where shorter, since a short deadline costs only the seller whose deal fails first, and bounded by the pool where longer: a first commit whose accepted deadline exceeds what the pool resolves is refused as a conflict, 409, with nothing written, so the storefront records its seller failure before anything is dispatched and releases the reservation through its no-dispatch path. A pool that resolves none sets no ceiling and fills nothing in, and the agreed end the site already admitted is the bound; it does not stop the site enforcing a deadline the commit carries, so enforcement does not vary by pool. The pool read is that of the bucket the reservation is bound to, made in the decision transaction the commit opens, as the other decision paths do, so a pool edit cannot fall between the read and the write. A deadline past any instant the site can record is refused as a conflict the same way. A commit naming no lease end, a quota hold among them, records none whatever it carries or its pool resolves: a deadline is a lease's, and a hold has neither an end nor a watchdog. A reservation committed before the column existed records none and is due only at its end.
+
+The recorded deadline does not move ([`adversarial-design.md`, "A recorded instant does not move"](../../../docs/guidance/engineering/adversarial-design.md#a-recorded-instant-does-not-move)). Activation writes only `activated_at_utc`, truncation moves only the agreed end, and a rebinding to a bucket in another pool leaves it. A repeated commit returns the reservation as recorded, whatever deadline or window it names and whatever the pool resolves by then, and is not judged again against the ceiling: refusing it would hand a deal already dispatched to the storefront's refused-commit path, as refusing a changed window would. That departs from the shared rule that a changed repeat is refused, and the departure is recorded in this capability's [exceptions](exceptions.md). Shortening a pool reclaims nothing early, because the deal was accepted at the longer value.
+
+A lease with a deadline and no recorded activation is due at or after the earlier of its deadline and its agreed end, an instant equal to the reading counting as due; every other lease is due at its agreed end ([spec](spec.md#requirement-an-unactivated-lease-is-due-at-its-activation-deadline)). No phase is stored beside the deadline: an unactivated lease is one whose `activated_at_utc` is null. An elapsed deadline frees nothing by itself: admission accounts the agreed window until release succeeds behind the release guard. The due read, `list_lease_due`, returns each due lease's view carrying what made it due — its end, its deadline and its activation — from which `market_site.LeaseObservation` is built. Every transition the lease lifecycle makes out of `leased` for a lease it read as due — the direct release where nothing was dispatched, recording a release failure, and entering `releasing` — takes that observation, through the `SiteAuthorityPort` wrappers (`record_release_success`, `record_release_failure`, `begin_release`) as well as the ledger, and is refused, inside the ledger's serialized transaction, where any of the three differs: nothing is written and no event, report or guard call is made, and the next pass reads again ([spec](spec.md#requirement-the-lease-lifecycles-writes-are-conditional-transitions); [`adversarial-design.md`, "A write is conditioned on the state it read"](../../../docs/guidance/engineering/adversarial-design.md#a-write-is-conditioned-on-the-state-it-read)). The releasing pass, acting on leases already `releasing`, passes none and is conditioned on state alone. The deadline is therefore enforced by the claim, not by the clock: activation stays admissible on a `leased` reservation with a lease end, so an activation the site records before the claim wins whatever the clock read, and one requested after it is refused; the ledger's own sequence orders the two. Refusing activation by the clock would turn the watchdog's interval into an eviction. Conditioning all three transitions, not only entering `releasing`, covers a truncation, which can meet any of them, and a lease cut back before its deadline is never reported as a lapse. The rule is stated over what made the lease due rather than over the activation deadline by name, so a further deadline a site enforced would join the same claim. The claim is atomic against activation through the ledger's serialization lock, which holds within one ledger; the provisioning service composes one ledger for its lifecycle and its routes alike, and the transitions take no SQLite writer slot of their own, so two ledgers over one database file would not be ordered by it.
+
+Where the commit is the later anchor, the site measures the accepted duration from an event that follows the storefront's approval, so in real time its deadline falls after the storefront's whatever either clock reads. Where the lease start is the later anchor, both deadlines run from the same agreed instant read on two clocks, and a site clock ahead by some amount reclaims such a lease up to that amount before the storefront's deadline. The storefront, whose deal depends on the site not reclaiming early, covers that difference: the site's clock and its storefront's are kept within the bound the operator handbook states ([`operator-handbook.md`, "Leases the storefront has not delivered"](../../../docs/operator-handbook.md#leases-the-storefront-has-not-delivered)), and a delivery recorded within that bound of the storefront's deadline, on a lease whose start follows its commit, is the seller's risk. The site applies no leeway of its own ([`adversarial-design.md`, "Where two clocks must agree, the party that depends on it covers the difference"](../../../docs/guidance/engineering/adversarial-design.md#where-two-clocks-must-agree-the-party-that-depends-on-it-covers-the-difference)): leeway at the site would hold every unactivated lease's capacity longer and make its constant one every party must know. The site's deadline is the seller's capacity safeguard, not the buyer's guarantee, which the dispute authority judges from the payment authority's approval record and the storefront's own records.
 
 A reserve may name its placement in `deal_ref.placement_key`, `<negotiation_id>:<placement>`, which the ledger lifts into a unique `placement_key` column and keys replay by, beside `escrow_uid`. With the key it records the request it admitted — resource type, claim attributes (the pool among them), offering mode, dimensions, and the window as asked, its start and duration — and judges a replay against that record rather than the row, because commit and truncation move the row's window after admission and the exact replay of a truncated lease must still find it. An exact replay returns the recorded reservation in whatever state it has reached, held, committed or released, admitting nothing; a changed replay raises the ledger's conflict error, which the reserve route answers 409, and a malformed key is refused 422. The hold's TTL is not compared: a replay returns the hold whose expiry admission fixed. The site is the ledger itself, so a replay at another site finds no key. A keyed reserve whose `escrow_uid` already holds a reservation placed without a key adopts it under the key, so a deal reserved before keys existed is found by its key once released; one held under another key refuses the reserve. A resize lifts no key onto its new row, which would put two rows under one key. Keying the placement's purpose, not only the deal, lets a deal replace a lapsed hold under a different placement while a lost settlement acknowledgement replays its own. A storefront lookup before reserving again was rejected: it reads every reservation at the site, cannot refuse a changed request, and races a dying process's request.
 
@@ -173,20 +239,60 @@ Both properties — evaluating the new shape's availability *as if* the old hold
 The ledger records one immutable `lease_ended` event with the transition that
 forms end intent, before executor teardown. Repeating that transition returns
 the same event. The event binds reservation/site, instant, cause and source state,
-including termination/failure reasons and any applicable deadline phase. The
-service's separately acknowledged report outbox borrows the same transaction,
-so rollback removes both; direct release, expiry, explicit termination, failed
-release and operator force-release are all covered.
+including termination/failure reasons and any applicable deadline phase. In the
+same transaction the ledger records a `site.lease_ended` event carrying that
+payload through the event recorder its composition injects, and the kind's
+record-time hook, which compute provisioning attaches, signs the report and keeps
+it, so rollback removes the record, the event and the signed report together;
+direct release, expiry, explicit termination, failed release and operator
+force-release are all covered. A ledger composed without a recorder records no
+event. The release that frees capacity records `site.capacity_released` in its own
+transaction the same way. The release-failure transition records an event its
+caller prepared, `provisioning.lease_release_failed` from the lease lifecycle, in
+its transaction without interpreting its kind, and records nothing when it refuses
+the transition, so a failure the site turned away, such as one an operator's force
+release overtook, reports nothing.
+
+The ledger stores the end context its caller hands it and writes a phase of its own
+only for hold expiry (`hold_expired`, phase `reservation`); the lease lifecycle builds
+every other context
+([physical provisioning, "Proof-driven release"](../physical-provisioning/architecture.md#proof-driven-release)).
+A lease claimed at its activation deadline ends with cause `activation_lapsed`, the
+deadline as its claimed deadline and phase `activation`, beside `expiry` with phase
+`lease`; the cause and the phase are open strings, so the record's version is the
+same for both. A lapse report, like every other, states an intended end: it
+authorizes no payment effect, and the storefront's own delivery-deadline rule and its
+`delivery_end` filing do not wait for it. A release failure that takes a reservation straight out of `leased`
+with an end context — an unreleasable decision, or a direct release the guard refused
+— first records the end report its context names, under the transition key `end` that
+a direct release and entering `releasing` use, and then its own `release_failure`
+report with cause `release_failed`, the context's claimed deadline and phase and the
+failure's reason, in one transaction. A failure therefore never stands as the only
+report of the end it follows, and a lease claimed at its end gains the same pair on
+that path. A failure after entering `releasing` records only its own report, the end
+report having been recorded on entry.
+
+A first commit's signed answer states the deadline the site recorded, as
+`activation_deadline_utc` on the reservation view, through every client layer —
+`kit/site-client`'s reservation model and `CapacityEffects.commit`'s result — and the
+compute contract's `LeaseView` shows it beside `activated_at_utc`. That answer is the
+site's signed statement, in advance, of when it will reclaim an unactivated lease
+([`adversarial-design.md`, "An authority's promise to act later is signed"](../../../docs/guidance/engineering/adversarial-design.md#an-authoritys-promise-to-act-later-is-signed)).
+
+The site's kinds are declared in `kit/site`
+(`market_site.events`); the eventing system is
+[`ARCHITECTURE.md`, "Events"](../../../docs/development/ARCHITECTURE.md#events).
 
 Compute provisioning signs and persists the original wrapper under
 `arkhai.site.lease-ended.v1`. Owner-scoped push and authenticated
 `LeaseView.end_reports` recovery return identical signed bytes even after signer
-changes. Unsupported push parks per configured peer, transient failures retry,
-and old events are never redirected on peer reconfiguration. Explicit resumption
-follows receiver upgrade. See
-[report delivery](../physical-provisioning/architecture.md#lease-end-report-delivery).
+changes. Push is a consumer of `site.lease_ended`: unsupported push parks the
+configured peer's destination, transient failures retry, and old events are never
+redirected on peer reconfiguration. Explicit resumption follows receiver upgrade.
+See [report delivery](../physical-provisioning/architecture.md#lease-end-report-delivery).
 
-This report states intended end, not successful teardown or financial state.
+This report states intended end, not successful teardown or financial state
+([`adversarial-design.md`, "Intent and outcome are separate records"](../../../docs/guidance/engineering/adversarial-design.md#intent-and-outcome-are-separate-records)).
 A due end terminates immediately; a future end truncates the lease without
 extending its immutable horizon, using second precision. Storefront end service
 keeps actor/cause/source and translates physical intent without importing payment
@@ -215,6 +321,16 @@ A change of a host's state — enabling, disabling, or registering it — change
 
 `site_id` is selected and trusted at the storefront aggregation boundary, where it is bound to a configured provisioning connection. Provisioning-local rows are already scoped by their database authority and do not encode routing endpoints or credentials into reservation identifiers.
 
+## Typed site clients
+
+A site authority's client-facing surface is two separately typed clients, both in `kit/site-client`. `SiteCapacityClient` is the storefront's client for projections, probe, reserve, commit, release, lease truncation and activation, reservation reads, and the event feed, and is never used for operator writes. `SiteCapacityAdminClient` is the capacity-administration client: resource registration and listing, and capacity-definitions import. Each is built on the same authenticated transport, and neither depends on the other.
+
+## Site ranking
+
+Which site a reserve or probe that names no site is routed to is the storefront's choice, the second of the placement decisions [`ARCHITECTURE.md`, "Layered placement ownership"](../../../docs/development/ARCHITECTURE.md#layered-placement-ownership) maps: its `AggregateCapacityClient` ranks the storefront's sites by the `fill_first` or `most_available` policy.
+
+The ranking policies read a live capacity snapshot taken for the request, never the projections the storefront holds for publication. A held projection may go stale because it serves listing and display; routing a reservation attempt through it would make a display cache an admission input.
+
 ## Projected feasibility matching
 
 Ranking multiple sites for a claim (`most_available` placement) and
@@ -233,11 +349,21 @@ default remains available to any domain whose backing site doesn't
 warrant the exact match, and the same package-layering rule that keeps
 core backend-agnostic still applies.
 
+The default matcher is a coarse, best-effort hint and deliberately shares
+no code with the enforcement predicates `kit/site` and fulfillment
+scheduling apply. A wrong rank costs one extra round trip, when the
+aggregator falls through to the next site, never an incorrect admission,
+so the two matchers may diverge where an eligibility gate could not.
+
 ## Current limits
 
 The current ledger is not a distributed consensus system for active-active replicas. Generic deal-event ownership across arbitrary storefront topologies and universal aggregation across every physical resource type are not established by the capacity contract.
 
 A compute lease's tail shares the reservation row with API credits' quota grants, because the API-credits service hosts the whole site ledger as its quota ledger. A column the ledger maps for leases therefore lands in that service's migration chain too, though nothing there reads or writes it and no quota grant, an open-ended hold, is ever activated. Separating the lease tail from the reservation is unowned work recorded in the [change index](../../changes/README.md).
+
+`resize_reservation` has no negotiation-side caller, and no site route serves it. No storefront holds capacity before a negotiation's shape is final: an acceptance hold, where configured, claims the agreed shape, and otherwise the claim built at settlement from the agreed shape is reserved fresh, so there is nothing to resize. A hold placed while the shape is still being negotiated would be its first caller.
+
+A storefront's code aggregates several sites, routing each record to the site that admitted it. That is proven at integration level and is not a deployed topology: every deployment and lane runs one storefront beside one site.
 
 ## Related contracts
 

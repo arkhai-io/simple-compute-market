@@ -229,8 +229,10 @@ def submit_settlement_request(
         **payload,
         "buyer_principal": principal.model_dump(mode="json"),
     }
+    # Every attempt is one exact retry of the first: the same request ID and
+    # origin, re-signed, which the storefront resolves as the route declares.
     request_id = uuid.uuid4().hex
-    timestamp = injected_time.now()
+    origin = injected_time.now()
     last_exc: RuntimeError | None = None
     for attempt in range(1, max_attempts + 1):
         try:
@@ -244,7 +246,7 @@ def submit_settlement_request(
                 resource=escrow_uid,
                 timeout=timeout,
                 request_id=request_id,
-                timestamp=timestamp,
+                origin=origin,
                 resolve_response_principals=resolve_seller_principals,
             )
         except RuntimeError as exc:
@@ -265,7 +267,7 @@ def poll_settlement_status(
     timeout: float = DEFAULT_HTTP_TIMEOUT,
     resolve_seller_principals: Callable[[], TrustedIdentitySet],
 ) -> dict[str, Any]:
-    """Read an EVM settlement status through v2 marketplace authentication."""
+    """Read an EVM settlement status through marketplace request authentication."""
 
     return _signed_json(
         seller_url.rstrip("/") + f"/api/v1/settle/{escrow_uid}/status",
@@ -288,10 +290,10 @@ def _signed_json(
     principal: Identity,
     method: str,
     operation: str,
-    resource: str,
+    resource: str | None,
     timeout: float,
     request_id: str | None = None,
-    timestamp: int | None = None,
+    origin: int | None = None,
     resolve_response_principals: Callable[[], TrustedIdentitySet],
     capture: EnvelopeCapture | None = None,
 ) -> dict[str, Any]:
@@ -305,7 +307,7 @@ def _signed_json(
         resource=resource,
         timeout=timeout,
         request_id=request_id,
-        timestamp=timestamp,
+        origin=origin,
         expected_response_principals=resolve_response_principals(),
         capture=capture,
     )
@@ -319,17 +321,19 @@ def signed_storefront_json(
     principal: Identity,
     method: str,
     operation: str,
-    resource: str,
+    resource: str | None,
     timeout: float,
     resolve_response_principals: Callable[[], TrustedIdentitySet],
     capture: EnvelopeCapture | None = None,
     request_id: str | None = None,
+    origin: int | None = None,
 ) -> dict[str, Any]:
     """Call one signed storefront route and verify its signed JSON response.
 
-    Each call mints a fresh request identity unless ``request_id`` names one;
-    repeating an identity sends the exact retry the storefront's replay
-    protection recognises.
+    Each call mints a fresh request identity unless ``request_id`` names one.
+    An exact retry repeats the ``request_id`` and ``origin`` of the request it
+    repeats, re-signed; the storefront resolves it as the route declares, and a
+    request ID reused with another origin is changed reuse it refuses.
     """
 
     return _signed_json(
@@ -342,6 +346,7 @@ def signed_storefront_json(
         resource=resource,
         timeout=timeout,
         request_id=request_id,
+        origin=origin,
         resolve_response_principals=resolve_response_principals,
         capture=capture,
     )

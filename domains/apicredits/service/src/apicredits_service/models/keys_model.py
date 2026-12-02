@@ -128,14 +128,17 @@ class IssuanceResponse(BaseModel):
 
 
 class ConsumeRequest(BaseModel):
+    """One consumption. Its idempotency key is required: the service recognises
+    a repeat of the consumption by it and charges it once."""
+
     amount: int = Field(ge=1)
-    idempotency_key: Optional[str] = None
+    idempotency_key: str = Field(min_length=1, max_length=255)
 
 
 class ConsumeBatchItem(BaseModel):
     key_id: str = Field(min_length=1)
     amount: int = Field(ge=1)
-    idempotency_key: Optional[str] = None
+    idempotency_key: str = Field(min_length=1, max_length=255)
 
 
 class ConsumeBatchRequest(BaseModel):

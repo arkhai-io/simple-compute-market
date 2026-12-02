@@ -1,25 +1,21 @@
 from __future__ import annotations
 
 import json
-import os
-import uuid
-from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timezone
-from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
 from market_identity import (
     PROFILE_ROTATION_AUTHORITY,
+    PROFILE_STORE_VERSION,
+    AccountBinding,
     AuthorityBindingState,
     AuthorityPayerBinding,
     CredentialProviderKind,
     CredentialReference,
     Ed25519Signer,
-    ProfileRepository,
     ProfileRetentionError,
-    ProfileRevisionConflict,
     ProfileState,
     ProfileStore,
     ProfileStoreError,
@@ -27,14 +23,16 @@ from market_identity import (
     add_profile,
     delete_profile,
     new_profile,
-    rename_profile,
+    profile_credential_references,
     retire_principal,
     retire_profile,
     rotate_profile,
     select_profile,
+    set_account_session,
     set_authority_binding,
     sign_rotation,
 )
+
 
 _NOW = datetime(2026, 8, 15, tzinfo=timezone.utc)
 
@@ -54,43 +52,6 @@ def _profile(name: str = "buyer", seed: bytes = b"a" * 32):
         credential_reference=_reference(),
         now=_NOW,
     )
-
-
-def _repository(tmp_path: Path) -> ProfileRepository:
-    directory = tmp_path / "data" / "arkhai" / "buyer"
-    directory.mkdir(parents=True, mode=0o700)
-    directory.chmod(0o700)
-    return ProfileRepository((directory / "profiles.json").absolute())
-
-
-def _rename_worker(path: str, profile_id: str, index: int) -> int:
-    repository = ProfileRepository(Path(path))
-    repository.update(
-        lambda store: rename_profile(store, profile_id, f"buyer-{index}", now=_NOW)
-    )
-    return index
-
-
-def test_fresh_store_uses_random_opaque_stable_profile_id(tmp_path: Path) -> None:
-    repository = _repository(tmp_path)
-    assert repository.load() == ProfileStore.empty()
-    profile = _profile()
-    assert isinstance(profile.profile_id, uuid.UUID)
-    assert str(profile.profile_id) not in {
-        profile.name,
-        profile.primary_principal.identifier,
-        profile.principal_history[0].credential_reference.locator,
-    }
-    written = repository.replace(
-        add_profile(repository.load(), profile),
-        expected_revision=0,
-    )
-    selected = select_profile(written, profile.profile_id)
-    selected = rename_profile(selected, profile.profile_id, "renamed", now=_NOW)
-    restarted = repository.replace(selected, expected_revision=1)
-    assert repository.load().profile_named("renamed").profile_id == profile.profile_id
-    assert restarted.selected_profile_id == profile.profile_id
-    assert oct(repository.path.stat().st_mode & 0o777) == "0o600"
 
 
 def test_random_profile_ids_are_not_deterministic() -> None:
@@ -163,107 +124,6 @@ def test_selection_requires_an_active_known_profile() -> None:
         retired.selected()
     with pytest.raises(ProfileStoreError, match="retired"):
         select_profile(retired, profile.profile_id)
-
-
-def test_revision_conflict_leaves_store_unchanged(tmp_path: Path) -> None:
-    repository = _repository(tmp_path)
-    initial = repository.replace(
-        add_profile(ProfileStore.empty(), _profile()),
-        expected_revision=0,
-    )
-    stale = rename_profile(initial, initial.selected().profile_id, "stale", now=_NOW)
-    current = repository.update(
-        lambda store: rename_profile(
-            store,
-            store.selected().profile_id,
-            "current",
-            now=_NOW,
-        )
-    )
-    with pytest.raises(ProfileRevisionConflict):
-        repository.replace(stale, expected_revision=1)
-    assert repository.load() == current
-
-
-@pytest.mark.parametrize(
-    "payload",
-    (
-        "not-json",
-        "[]",
-        '{"schema_version":99,"revision":0,"selected_profile_id":null,"profiles":[]}',
-        '{"schema_version":1,"revision":0,"profiles":[],"unknown":true}',
-        '{"schema_version":1,"revision":0,"selected_profile_id":"broken","profiles":[]}',
-    ),
-)
-def test_malformed_unknown_or_partial_store_is_rejected(
-    tmp_path: Path,
-    payload: str,
-) -> None:
-    repository = _repository(tmp_path)
-    repository.path.write_text(payload, encoding="utf-8")
-    repository.path.chmod(0o600)
-    with pytest.raises(ProfileStoreError, match="malformed or unsupported"):
-        repository.load()
-
-
-def test_store_rejects_unsafe_permissions_and_symlink(tmp_path: Path) -> None:
-    repository = _repository(tmp_path)
-    repository.path.write_text(
-        json.dumps(ProfileStore.empty().model_dump(mode="json")),
-        encoding="utf-8",
-    )
-    repository.path.chmod(0o640)
-    with pytest.raises(ProfileStoreError, match="owner-only"):
-        repository.load()
-    repository.path.unlink()
-    target = repository.path.with_name("target.json")
-    target.write_text("{}", encoding="utf-8")
-    target.chmod(0o600)
-    repository.path.symlink_to(target)
-    with pytest.raises(ProfileStoreError, match="opened safely"):
-        repository.load()
-
-
-def test_interrupted_atomic_replace_preserves_previous_store(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    repository = _repository(tmp_path)
-    previous = repository.replace(
-        add_profile(ProfileStore.empty(), _profile()),
-        expected_revision=0,
-    )
-
-    def fail_replace(_source: Path, _destination: Path) -> None:
-        raise OSError("deterministic replacement interruption")
-
-    monkeypatch.setattr("market_identity.profiles.os.replace", fail_replace)
-    with pytest.raises(OSError):
-        repository.replace(
-            rename_profile(previous, previous.selected().profile_id, "next", now=_NOW),
-            expected_revision=1,
-        )
-    assert repository.load() == previous
-    assert not tuple(repository.path.parent.glob(".profiles.json.*.tmp"))
-
-
-def test_multiprocess_updates_are_serialized(tmp_path: Path) -> None:
-    repository = _repository(tmp_path)
-    initial = repository.replace(
-        add_profile(ProfileStore.empty(), _profile()),
-        expected_revision=0,
-    )
-    with ProcessPoolExecutor(max_workers=2) as executor:
-        results = list(
-            executor.map(
-                _rename_worker,
-                (str(repository.path), str(repository.path)),
-                (str(initial.selected_profile_id), str(initial.selected_profile_id)),
-                (1, 2),
-            )
-        )
-    assert sorted(results) == [1, 2]
-    assert repository.load().revision == 3
 
 
 def test_dual_proof_rotation_promotes_new_primary_and_retains_old() -> None:
@@ -390,3 +250,185 @@ def test_profile_and_reference_reprs_are_redacted() -> None:
     assert projection["principal_history"][0]["credential_reference"]["provider"] == (
         "environment.v1"
     )
+
+
+# A version 2 store holding one account-bound profile, every member stated.
+_ACCOUNT_STORE_EXAMPLE = {
+    "schema_version": 2,
+    "revision": 4,
+    "selected_profile_id": "3b0d6c3e-5f1a-4b7e-9c2d-8a6f0e1b2c3d",
+    "profiles": [
+        {
+            "profile_id": "3b0d6c3e-5f1a-4b7e-9c2d-8a6f0e1b2c3d",
+            "name": "account",
+            "state": "active",
+            "primary_principal": {
+                "scheme": "ed25519",
+                "identifier": "9mQ3vX2kq8sJdLr0aYbWcZtNeHf1uGpRiOxTyEwKjVs",
+            },
+            "principal_history": [
+                {
+                    "principal": {
+                        "scheme": "ed25519",
+                        "identifier": "9mQ3vX2kq8sJdLr0aYbWcZtNeHf1uGpRiOxTyEwKjVs",
+                    },
+                    "credential_reference": {
+                        "provider": "keyring.v1",
+                        "locator": "arkhai-market/3b0d6c3e-5f1a-4b7e-9c2d-8a6f0e1b2c3d/key",
+                    },
+                    "state": "primary",
+                    "added_at": "2026-12-01T10:00:00Z",
+                }
+            ],
+            "authority_payer_bindings": [],
+            "account": {
+                "issuer": "https://accounts.example.net",
+                "subject": "7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77",
+                "session": {
+                    "provider": "keyring.v1",
+                    "locator": "arkhai-market/3b0d6c3e-5f1a-4b7e-9c2d-8a6f0e1b2c3d/session",
+                },
+            },
+            "created_at": "2026-12-01T10:00:00Z",
+            "updated_at": "2026-12-01T10:00:00Z",
+        }
+    ],
+}
+
+
+def _account_example() -> dict:
+    return json.loads(json.dumps(_ACCOUNT_STORE_EXAMPLE))
+
+
+def _keyring(locator: str) -> CredentialReference:
+    return CredentialReference(provider=CredentialProviderKind.KEYRING, locator=locator)
+
+
+def _account_profile(session: CredentialReference | None) -> tuple:
+    profile = new_profile(
+        name="account",
+        principal=Ed25519Signer(b"k" * 32).identity,
+        credential_reference=_keyring("arkhai-market/profile/key"),
+        account=AccountBinding(
+            issuer="https://accounts.example.net",
+            subject="7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77",
+            session=session,
+        ),
+        now=_NOW,
+    )
+    return profile, add_profile(ProfileStore.empty(), profile)
+
+
+def test_an_account_bound_store_validates() -> None:
+    store = ProfileStore.model_validate_json(json.dumps(_ACCOUNT_STORE_EXAMPLE))
+    assert store.schema_version == PROFILE_STORE_VERSION == 2
+    profile = store.selected()
+    assert profile.account == AccountBinding(
+        issuer="https://accounts.example.net",
+        subject="7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77",
+        session=_keyring("arkhai-market/3b0d6c3e-5f1a-4b7e-9c2d-8a6f0e1b2c3d/session"),
+    )
+    # The binding serializes as it was read.
+    assert store.model_dump(mode="json")["profiles"][0]["account"] == (
+        _ACCOUNT_STORE_EXAMPLE["profiles"][0]["account"]
+    )
+    redacted = json.dumps(profile.redacted())
+    assert "session" in redacted
+    assert "/session" not in redacted and "/key" not in redacted
+
+
+def test_a_profile_bound_to_no_account_serializes_no_account_member() -> None:
+    profile = _profile()
+    assert profile.account is None
+    assert "account" not in profile.model_dump(mode="json")
+    assert "account" not in profile.model_dump(mode="python")
+    assert "account" not in profile.redacted()
+
+
+@pytest.mark.parametrize(
+    "case",
+    (
+        "no_session",
+        "null_account",
+        "plain_http",
+        "no_host",
+        "other_provider",
+        "key_reference",
+        "extra",
+    ),
+)
+def test_a_malformed_account_binding_is_refused(case: str) -> None:
+    document = _account_example()
+    profile = document["profiles"][0]
+    if case == "no_session":
+        del profile["account"]["session"]
+    elif case == "null_account":
+        profile["account"] = None
+    elif case == "plain_http":
+        profile["account"]["issuer"] = "http://accounts.example.net"
+    elif case == "no_host":
+        profile["account"]["issuer"] = "https://?"
+    elif case == "other_provider":
+        profile["account"]["session"] = {
+            "provider": "secret_file.v1",
+            "locator": "/var/lib/arkhai/session",
+        }
+    elif case == "key_reference":
+        profile["account"]["session"] = profile["principal_history"][0]["credential_reference"]
+    else:
+        profile["account"]["roles"] = ["buyer"]
+    with pytest.raises(ValidationError):
+        ProfileStore.model_validate_json(json.dumps(document))
+
+
+def test_an_account_binding_states_its_session_even_when_none_is_live() -> None:
+    with pytest.raises(ValidationError, match="session"):
+        AccountBinding.model_validate(
+            {"issuer": "https://accounts.example.net", "subject": "7f3c2b9e"}
+        )
+    ended = AccountBinding.model_validate(
+        {"issuer": "https://accounts.example.net", "subject": "7f3c2b9e", "session": None}
+    )
+    assert ended.model_dump(mode="json")["session"] is None
+
+
+def test_the_session_is_set_and_ended_leaving_the_binding() -> None:
+    session = _keyring("arkhai-market/profile/session")
+    profile, store = _account_profile(None)
+    started = set_account_session(store, profile.profile_id, session, now=_NOW)
+    assert started.revision == store.revision + 1
+    assert started.profile(profile.profile_id).account.session == session
+    assert session in profile_credential_references(started)
+    assert set_account_session(started, profile.profile_id, session, now=_NOW) is started
+    ended = set_account_session(started, profile.profile_id, None, now=_NOW)
+    account = ended.profile(profile.profile_id).account
+    assert account.session is None
+    assert (account.issuer, account.subject) == (
+        "https://accounts.example.net",
+        "7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77",
+    )
+    assert ended.profile(profile.profile_id).primary_principal == profile.primary_principal
+    assert session not in profile_credential_references(ended)
+    unbound = add_profile(ProfileStore.empty(), _profile())
+    with pytest.raises(ProfileStoreError, match="not bound to an account"):
+        set_account_session(unbound, unbound.selected().profile_id, session)
+
+
+@pytest.mark.parametrize(
+    ("locator", "accepted"),
+    (
+        ("arkhai-market/3b0d6c3e/key", True),
+        ("arkhai-market/entry", True),
+        ("arkhai-market/3b0d6c3e:session", True),
+        ("arkhai-market//key", False),
+        ("arkhai-market/3b0d6c3e/", False),
+        ("arkhai-market/", False),
+        ("/key", False),
+    ),
+)
+def test_a_keyring_entry_may_hold_segments(locator: str, accepted: bool) -> None:
+    if accepted:
+        assert _keyring(locator).locator == locator
+    else:
+        with pytest.raises(ValidationError):
+            _keyring(locator)

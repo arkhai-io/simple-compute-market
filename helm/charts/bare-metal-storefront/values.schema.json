@@ -1932,6 +1932,47 @@
               ]
             }
           }
+        },
+        "^[iI][nN][tT][rR][oO][dD][uU][cC][tT][iI][oO][nN]_[cC][uU][sS][tT][oO][dD][yY]$": {
+          "additionalProperties": false,
+          "type": [
+            "object",
+            "null"
+          ],
+          "patternProperties": {
+            "^[kK][eE][yY][sS][eE][tT]$": false,
+            "^[rR][eE][kK][eE][yY]_[iI][nN][tT][eE][rR][vV][aA][lL]_[sS][eE][cC][oO][nN][dD][sS]$": {
+              "exclusiveMinimum": 0,
+              "maximum": 62135596800.0,
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          }
+        },
+        "^[aA][uU][tT][hH][eE][nN][tT][iI][cC][aA][tT][eE][dD]_[rR][eE][qQ][uU][eE][sS][tT][sS]$": {
+          "additionalProperties": false,
+          "type": [
+            "object",
+            "null"
+          ],
+          "patternProperties": {
+            "^[rR][eE][cC][oO][rR][dD][eE][dD]_[oO][uU][tT][cC][oO][mM][eE]_[rR][eE][tT][eE][nN][tT][iI][oO][nN]_[sS][eE][cC][oO][nN][dD][sS]$": {
+              "exclusiveMinimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "^[rR][eE][pP][lL][aA][yY]_[pP][rR][uU][nN][eE]_[iI][nN][tT][eE][rR][vV][aA][lL]_[sS][eE][cC][oO][nN][dD][sS]$": {
+              "exclusiveMinimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
         }
       }
     }

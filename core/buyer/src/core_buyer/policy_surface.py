@@ -1,7 +1,8 @@
 """Buyer-side scalar policy objects.
 
 Concrete ``BuyerPolicy`` registrations for scalar-amount settlement formats
-shared by market domains (ARCHITECTURE.md, "Buyer negotiation policy surface").
+shared by market domains
+(openspec/specs/buyer-orchestration/architecture.md, "Ownership of buyer inputs").
 Both scalar policies share the same
 parameter surface and format compatibility; they differ only in the
 middleware terminal:

@@ -1,15 +1,16 @@
 [project]
 name = "arkhai-core-storefront"
-version = "0.19.0"
+version = "0.20.1"
 license = "MIT"
 description = "Core storefront role shell and protocol helpers"
 requires-python = ">=3.12"
 dependencies = [
     "arkhai-core>=0.4.0",
-    "arkhai-core-registry-client>=0.13.0",
+    "arkhai-core-registry-client>=0.15.0",
     "arkhai-injected-time>=0.1.0",
+    "arkhai-kit-authenticated-requests>=0.2.0",
     "arkhai-kit-config",
-    "arkhai-kit-identity==0.5.0",
+    "arkhai-kit-identity==0.7.0",
     "arkhai-kit-resource-pools-contracts>=0.2.0",
     "arkhai-kit-schema-migrations>=0.1.0",
     "fastapi>=0.115.0",
@@ -29,9 +30,13 @@ packages = ["src/core_storefront"]
 pythonpath = ["src", "tests"]
 testpaths = ["tests/unit", "tests/integration"]
 asyncio_mode = "auto"
+# market_identity.accounts silences this one warning when it is imported, but pytest
+# restores its filters after collection, where the import happens.
+filterwarnings = ["ignore:EdDSA is deprecated:UserWarning"]
 
 [dependency-groups]
 dev = [
+    "arkhai-core-storefront-client>=0.31.0",
     "pytest>=8.3.4,<9.0.0",
     "pytest-asyncio>=0.25,<2.0",
 ]

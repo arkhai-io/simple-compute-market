@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Annotated, Literal
 
-from market_identity import AuthenticatedRequest, AuthenticatedResponse, Identity
+from market_identity import AuthenticatedRequest, AuthenticatedResponse, Identity, RequestRecord, ResponseRecord
 from pydantic import Base64Bytes, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 Reference = Annotated[str, Field(min_length=1)]
@@ -21,7 +21,7 @@ PaymentEventKind = Literal["start", "stop", "stop_request", "collect", "reverse"
 DisputeEventKind = Literal["filed", "appended", "ruled", "closed"]
 LifecycleState = Literal["unstarted", "running", "ending", "ended", "repair_required"]
 # Why a deal with a recorded end is still ending rather than ended.
-EndingCode = Literal["release_pending", "payment_running", "case_open", "case_unobserved"]
+EndingCode = Literal["release_pending", "payment_running", "case_open", "case_unobserved", "filing_unanswered"]
 
 #: Each ending code's text. Every reader renders these words, so a code added
 #: to ``EndingCode`` arrives with its text and no client interprets codes itself.
@@ -30,6 +30,7 @@ ENDING_TEXT: Mapping[EndingCode, str] = MappingProxyType({
     "payment_running": "A payment part has no verified stop or end at the payment authority.",
     "case_open": "A case is open at the dispute authority.",
     "case_unobserved": "The dispute authority has not yet been observed, so no case is verified closed.",
+    "filing_unanswered": "A filing of the deal's own has no answer from the dispute authority.",
 })
 
 
@@ -276,10 +277,21 @@ class EndDeliveryAcknowledgement(WireModel):
         return self
 
 
+#: A signed end-delivery request as kept: a version 3 record of its signed values,
+#: or a version 2 envelope as a receipt kept before version 3 holds it. Each is
+#: told apart by its ``protocol``.
+ReceiptRequest = Annotated[RequestRecord | AuthenticatedRequest, Field(discriminator="protocol")]
+#: The seller's signed acknowledgement as kept, a record or a version 2 envelope.
+ReceiptResponse = Annotated[ResponseRecord | AuthenticatedResponse, Field(discriminator="protocol")]
+
+
 class SignedEndDeliveryReceipt(WireModel):
-    request: AuthenticatedRequest
+    """The buyer's signed surrender and the seller's signed acknowledgement, each
+    with its exact body, which together verify offline against the Agreement."""
+
+    request: ReceiptRequest
     request_body: Base64Bytes
-    response: AuthenticatedResponse
+    response: ReceiptResponse
     response_body: Base64Bytes
 
 

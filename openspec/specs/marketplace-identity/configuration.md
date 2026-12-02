@@ -32,3 +32,58 @@ Ed25519 is the wallet-free default. Optional EIP-191 wallet/RPC/chain inputs are
 separate mechanism resources and never determine profile selection. ConfigMaps,
 arguments, image layers, run logs, evidence, output, and examples contain no
 resolved signing value.
+
+## Account login
+
+The buyer's TOML names the account service `market login` signs in to in `[Account]`
+([`architecture.md`, "Account login and the account service"](architecture.md#account-login-and-the-account-service)):
+
+```toml
+[Account]
+issuer = "https://accounts.example.net"
+client_id = "arkhai-market-cli"
+# ca_bundle_path = "/etc/arkhai/account-ca.pem"
+```
+
+| Setting | Value | Meaning |
+|---|---|---|
+| `issuer` | An `https` URL naming a host | The account service, whose RFC 8414 metadata login reads and whose `issuer` must equal it exactly |
+| `client_id` | A non-empty string | The CLI's OAuth public client at that service |
+| `ca_bundle_path` | An absolute path, optional | A CA bundle the login client trusts in place of the system's default roots; nothing else reads it |
+
+`market login`, a certificate refresh and `market logout` read `[Account]`; a missing
+issuer, one whose scheme is not `https`, a missing `client_id`, a relative bundle path
+or a bundle that cannot be loaded refuses before any request, naming the setting. No
+setting admits plain HTTP. `market logout --local` needs no `[Account]`. A profile is
+bound to the issuer it logged in to, and a refresh with `[Account]` naming another
+issuer obtains no certificate. The issuer is never taken from a registry. Login writes
+the key and the refresh token through the profile's provider — the keyring, or with
+`--credential-file PATH` a secret file `PATH` and `PATH.session` — and refuses the
+environment provider; the certificate cache is under `XDG_STATE_HOME`. The lanes' buyer
+configuration names the account double, `https://account-double:8443`, with the lane CA
+as its `ca_bundle_path`.
+
+## Signed request admission settings
+
+Every authority composes the admission core's settings
+(`market_authenticated_requests.AuthenticatedRequestsSettings`) as its
+`authenticated_requests` section; what they bound is
+[`architecture.md`, "The bounds of replay state"](architecture.md#the-bounds-of-replay-state).
+
+| Setting | Value | Meaning |
+|---|---|---|
+| `authenticated_requests.recorded_outcome_retention_seconds` | Positive integer, 86400 when absent | How long, from a request's origin, an exact retry of a `RECORDED` route is answered with its outcome; after it, a signed 410 `exact_retry_expired` |
+| `authenticated_requests.replay_prune_interval_seconds` | Positive integer, 86400 when absent | The time between sweeps of expired replay rows, after the sweep at startup |
+
+Any other value, or a key the section does not have, refuses startup naming the
+key. Each authority reads them where its other settings live:
+
+| Authority | Where it reads them | Helm values |
+|---|---|---|
+| Registry | Its profile env file or environment, `AUTHENTICATED_REQUESTS__RECORDED_OUTCOME_RETENTION_SECONDS` and `AUTHENTICATED_REQUESTS__REPLAY_PRUNE_INTERVAL_SECONDS` | `config.authenticatedRequests.recordedOutcomeRetentionSeconds` and `.replayPruneIntervalSeconds` in the registry chart, rendered into its ConfigMap only where stated |
+| Provisioning service | Its layered settings, or `PROVISIONING_AUTHENTICATED_REQUESTS__…` | `config.authenticated_requests` in the provisioning chart, rendered into its profile only where stated |
+| API-credits service | Its layered settings, or `APICREDITS_AUTHENTICATED_REQUESTS__…` | None; it has no chart |
+| VM, bare-metal and API-credit storefronts | The `[authenticated_requests]` section of the storefront's settings, its keys in any letter case | An agent's `config.authenticated_requests` in the storefront chart, and `config.authenticated_requests` in the bare-metal-storefront chart, each key in any letter case |
+
+The charts' values schemas, and the umbrella chart's under `helm/`, admit each key
+only as a positive integer; an unset key leaves the authority's default in force.

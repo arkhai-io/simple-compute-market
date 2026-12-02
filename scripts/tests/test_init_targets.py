@@ -106,13 +106,19 @@ def test_each_init_target_builds_every_wheel_its_lock_installs(tmp_path: Path, t
 def test_the_release_set_builds_every_wheel_dist_does_but_those_only_tests_depend_on(
         tmp_path: Path) -> None:
     """`dist-release`, the wheel set a release carries, builds every wheel
-    `dist` builds but the two only tests depend on: the lane doubles' control
-    contract, which only the lane doubles and the
-    end-to-end harness install, and the API-credit sample app, the demo API the
-    harness drives. `dist`, whose wheels the lanes' images install, and
-    `dist-ci`, which CI's suites build before they run, still build both."""
+    `dist` builds but the three only tests depend on: the lane doubles' control
+    contract, which only the lane doubles, the end-to-end harness and the buyer
+    CLI's login tests install; the API-credit sample app, the demo API the
+    harness drives; and the account service's double, whose application the
+    buyer CLI's login tests run in process. `dist`, whose wheels the lanes'
+    images install, and `dist-ci`, which CI's suites build before they run,
+    still build all three."""
     projects = _projects()
-    test_only = {projects["lane-double-controls"], projects["arkhai-apicredits-sample-app"]}
+    test_only = {
+        projects["lane-double-controls"],
+        projects["arkhai-apicredits-sample-app"],
+        projects["account-lane-double"],
+    }
     release, full, ci = (_built(target, tmp_path / "dist")
                          for target in ("dist-release", "dist", "dist-ci"))
 

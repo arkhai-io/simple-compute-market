@@ -3,9 +3,11 @@
 ``market-storefront-migrate`` applies the storefront's chain to the database its
 settings name, reading only the database path and the log level; ``--check``
 reports the database's state, changes nothing, and succeeds only for a
-compatible database. The startup check the composition makes before anything
-opens the database, ``require_compatible_storefront_database``, refuses any
-other state naming the command, and creates no file.
+compatible database; ``--redact-restored-introductions`` redacts every contact
+a restored database at the chain holds, needing no key, and with ``--preview``
+prints the counts and changes nothing. The startup check the composition makes
+before anything opens the database, ``require_compatible_storefront_database``,
+refuses any other state naming the command, and creates no file.
 
 External boundary: file-backed SQLite in a temp directory; the command runs
 through its entry point with its settings in the loader's environment layer and
@@ -17,11 +19,17 @@ from __future__ import annotations
 import sqlite3
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from importlib.metadata import entry_points
 from pathlib import Path
 
 import pytest
+from injected_time import InjectedTime
+from market_contact_exchange_storefront import (
+    IntroductionRecord,
+    open_custody_store,
+)
 from market_schema_migrations import Chain, SqliteMigrationConnection, migrate, schema_snapshot
 
 from market_storefront import migrate as migrate_command
@@ -32,8 +40,12 @@ from market_storefront.utils.migrations import (
     migrate_storefront_database,
     require_compatible_storefront_database,
 )
+from tests.custody_keysets import keyset_text
+from tests.floor_database import create_floor_database
 
 _UNKNOWN_ID = "20991231_001_from_a_newer_image"
+#: A record no release of the chain lists, as a release before the floor left it.
+_EARLIER_RECORD = "20250101_001_recorded_by_an_earlier_release"
 
 
 def _behind(path: Path) -> Path:
@@ -41,7 +53,12 @@ def _behind(path: Path) -> Path:
     connection = sqlite3.connect(path)
     try:
         migrate(
-            Chain(service=CHAIN.service, command=CHAIN.command, baselines=CHAIN.baselines),
+            Chain(
+                service=CHAIN.service,
+                command=CHAIN.command,
+                baselines=CHAIN.baselines,
+                floor=CHAIN.floor,
+            ),
             SqliteMigrationConnection(connection),
         )
     finally:
@@ -110,6 +127,36 @@ def test_check_reports_a_behind_database_and_changes_nothing(tmp_path, command, 
         assert migration.id in output.out
     assert MIGRATION_COMMAND in output.err
     assert path.read_bytes() == before
+
+
+def test_check_previews_adopting_a_database_an_earlier_release_built(
+    tmp_path, command, capsys
+):
+    """A v0.3.0 database carrying a record an earlier release wrote: the
+    preview names what adoption records, replaces, sets aside, then applies."""
+    path = create_floor_database(tmp_path / "upgraded.db", earlier_records=(_EARLIER_RECORD,))
+    connection = sqlite3.connect(path)
+    with connection:
+        connection.execute("CREATE TABLE earlier_release_extension (id TEXT PRIMARY KEY)")
+        connection.execute("INSERT INTO earlier_release_extension VALUES ('kept')")
+        connection.execute(
+            "INSERT INTO stage_events (ts, stage, event, data) "
+            "VALUES ('t', 'kept', 'kept', '{}')"
+        )
+    connection.close()
+    before = path.read_bytes()
+
+    assert command(path, "--check") == 1
+
+    output = capsys.readouterr().out
+    assert f"supported baseline to be adopted: {', '.join(CHAIN.baseline_ids)}" in output
+    assert "replacing the records of marketplace 0.3.0" in output
+    assert f"records set aside: {_EARLIER_RECORD}" in output
+    assert f"pending: {', '.join(m.id for m in CHAIN.migrations)}" in output
+    assert path.read_bytes() == before
+
+    assert command(path) == 0
+    assert command(path, "--check") == 0
 
 
 def test_check_on_no_database_creates_none(tmp_path, command):
@@ -198,3 +245,140 @@ def test_the_startup_check_refuses_no_database_and_creates_none(tmp_path):
 
     assert f"`{MIGRATION_COMMAND}`" in str(refused.value)
     assert not path.parent.exists()
+
+
+_REDACTION = "--redact-restored-introductions"
+#: Introductions a restored backup holds revealed, and one it holds redacted.
+_RESTORED_REVEALED = ("a1" * 32, "a2" * 32)
+_RESTORED_REDACTED = "a3" * 32
+_HELD = "held-before-selection"
+
+
+async def _restored(path: Path) -> Path:
+    """A database at the chain holding contacts, as a restored backup does.
+
+    Two introductions are revealed through custody as the storefront opens it,
+    a third is revealed then redacted, and one contact is held before any
+    introduction exists.
+    """
+    migrate_storefront_database(path)
+    store = open_custody_store(path, keyset_text())
+    try:
+        for obligation_ref in (*_RESTORED_REVEALED, _RESTORED_REDACTED):
+            await store.reveal(
+                IntroductionRecord(
+                    obligation_ref=obligation_ref,
+                    agreement_ref="neg",
+                    buyer_contact={"email": "restored-buyer@example.invalid"},
+                    seller_contact={"telegram": "@restored_seller"},
+                    introduction_package={"channel": "telegram"},
+                )
+            )
+        await store.redact(_RESTORED_REDACTED)
+        with store.engine.begin() as connection:
+            store.custody.hold(connection, _HELD, "buyer", {"email": "held@example.invalid"})
+    finally:
+        store.dispose()
+    return path
+
+
+def _introductions(path: Path) -> list[tuple]:
+    connection = sqlite3.connect(path)
+    try:
+        return connection.execute(
+            "SELECT introduction_id, contact_a IS NULL, contact_b IS NULL, redacted_at "
+            "FROM custody_introductions ORDER BY introduction_id"
+        ).fetchall()
+    finally:
+        connection.close()
+
+
+def _held(path: Path) -> list[tuple]:
+    connection = sqlite3.connect(path)
+    try:
+        return connection.execute("SELECT held_id FROM custody_held_contacts").fetchall()
+    finally:
+        connection.close()
+
+
+async def test_the_restore_redaction_redacts_every_contact_a_restored_database_holds(
+    tmp_path, command, capsys, injected_source: InjectedTime
+):
+    path = await _restored(tmp_path / "restored.db")
+    (earlier,) = [row[3] for row in _introductions(path) if row[0] == _RESTORED_REDACTED]
+    assert earlier is not None
+    injected_source.set(injected_source.now() + 60)
+    redacted_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(injected_source.now()))
+
+    # The command is given no keyset: the redaction decrypts nothing.
+    assert command(path, _REDACTION) == 0
+
+    assert capsys.readouterr().out == (
+        f"{CHAIN.service}: restore redaction redacted 2 introduction(s) "
+        "and discarded 1 held contact(s).\n"
+    )
+    assert _introductions(path) == sorted(
+        [(ref, 1, 1, redacted_at) for ref in _RESTORED_REVEALED]
+        + [(_RESTORED_REDACTED, 1, 1, earlier)]
+    )
+    assert _held(path) == []
+    store = open_custody_store(path, keyset_text())
+    try:
+        for obligation_ref in _RESTORED_REVEALED:
+            record = await store.read(obligation_ref, agreement_ref="neg")
+            assert record is not None and record.payloads_deleted_at == redacted_at
+    finally:
+        store.dispose()
+    # The database is still at the chain, so the storefront starts on it.
+    assert command(path, "--check") == 0
+
+
+async def test_the_restore_redaction_preview_prints_the_counts_and_changes_nothing(
+    tmp_path, command, capsys, injected_source: InjectedTime
+):
+    path = await _restored(tmp_path / "restored.db")
+    before = path.read_bytes()
+
+    assert command(path, _REDACTION, "--preview") == 0
+
+    assert capsys.readouterr().out == (
+        f"{CHAIN.service}: restore redaction would redact 2 introduction(s) "
+        "and discard 1 held contact(s); nothing was changed.\n"
+    )
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "database",
+    [_behind, _ahead, lambda path: path.parent / "missing" / "storefront.db"],
+    ids=["behind", "ahead", "absent"],
+)
+@pytest.mark.parametrize("preview", [(), ("--preview",)], ids=["redaction", "preview"])
+def test_the_restore_redaction_refuses_a_database_not_at_the_chain(
+    tmp_path, command, capsys, database, preview
+):
+    path = database(tmp_path / "storefront.db")
+    before = path.read_bytes() if path.exists() else None
+
+    assert command(path, _REDACTION, *preview) == 1
+
+    error = capsys.readouterr().err
+    assert "restore redaction runs only on a database at its migrations" in error
+    assert f"`{MIGRATION_COMMAND}`" in error
+    if before is None:
+        assert not path.parent.exists()
+    else:
+        assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [("--preview",), ("--check", "--preview"), ("--check", _REDACTION)],
+    ids=["preview-alone", "check-preview", "check-redaction"],
+)
+def test_the_preview_belongs_to_the_restore_redaction_alone(tmp_path, command, arguments):
+    path = tmp_path / "storefront.db"
+
+    assert command(path, *arguments) == 2
+
+    assert not path.exists()

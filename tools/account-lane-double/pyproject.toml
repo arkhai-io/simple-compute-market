@@ -1,0 +1,51 @@
+[project]
+name = "account-lane-double"
+version = "0.1.0"
+license = "MIT"
+description = "An HTTPS double of the account service for the VM end-to-end lane: OAuth sign-in, key writeback and account certificates"
+readme = "README.md"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    # The time component's source, which a lane's time control moves.
+    "arkhai-injected-time>=0.1.0",
+    # The account double's control routes, rules and transport-fault middleware.
+    "lane-double-controls>=0.3.0",
+    # The fixture's key and the accounts' keys are raw Ed25519 keys. It is also
+    # the lane CA generator's, from tools/lane-double-controls/tls: the image build
+    # runs it in this environment to write the leaf key, never committed.
+    "cryptography>=43",
+    "fastapi~=0.115.8",
+    # Signs certificates and derives cnf.jkt itself, never through the market's
+    # identity kit, so the contract's vectors are met by two implementations.
+    "joserfc>=1.7",
+    "pydantic>=2",
+    "starlette>=0.40,<0.47",
+    "uvicorn~=0.34.0",
+]
+
+[dependency-groups]
+dev = [
+    # The certificates the double issues are verified by the market's own
+    # verifier, and its answers held to the contract vectors the kit publishes;
+    # only the tests import it.
+    "arkhai-kit-identity>=0.7.0",
+    # A standard OAuth public client drives the code grant, refresh and
+    # revocation.
+    "authlib>=1.3",
+    "httpx>=0.27,<1",
+    "mypy>=1.15,<2",
+    "pytest>=8.3.4,<9",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/account_lane_double"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# The identity kit's verifier warns that RFC 9864 deprecates EdDSA on every
+# verification; the certificate's contract fixes EdDSA with Ed25519-only keys.
+filterwarnings = ["ignore:EdDSA is deprecated:UserWarning"]

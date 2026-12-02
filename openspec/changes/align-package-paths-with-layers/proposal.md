@@ -93,6 +93,20 @@ None.
   family composition or a repository-wide role; this change moves it once that is
   decided.
 
+## New paths
+
+The paths this change creates, each marked possible where its design decides whether it does:
+
+- `domains/compute/provisioning`
+- `domains/compute/provisioning-ansible`
+- `domains/compute/provisioning-contracts`
+- `domains/compute/provisioning-client`
+- `domains/compute/provisioning-service`
+- `kit/storefront-client`
+- `kit/registry-client`
+- `domains/vms/settlement-alkahest` (possible)
+- `domains/apicredits/middleware-python` (possible)
+
 ## Impact
 
 - Affected files: on the current head, 11 files reference `provisioning/compute`,
@@ -100,8 +114,7 @@ None.
   `core/storefront-client`, 6 reference `core/buyer`, 5 reference
   `core/registry-client`, and 4 reference `domains/vms/domain`, excluding tests,
   locks, and change documents. Most are the root `Makefile`, `core/Makefile`,
-  `domains/Makefile`, `.github/workflows/tests.yml`, and
-  `.github/workflows/publish-pypi.yml`, which each reference several.
+  `domains/Makefile`, and `.github/workflows/tests.yml`, which each reference several.
 - The domain docs and `CONTEXT.md` describe the platform context as
   `core/`, `kit/`, and `provisioning/`; the context's membership is unchanged but
   its directories are.

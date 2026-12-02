@@ -182,6 +182,68 @@ package reading the time of the world depends on it.
   is part of `make test` and the Tests workflow's matrix; `make
   dist-injected-time`, part of `make dist`, builds its wheel into `.dist/`.
 
+### `keyset-aead/`
+
+Authenticated encryption with associated data under a Tink keyset (distribution
+`arkhai-keyset-aead`, import `keyset_aead`): a value encrypted under the keyset's
+primary key and bound to the associated data its caller gives, the key id each
+ciphertext names read without decrypting, the keysets it admits — AES-256-GCM
+AEAD keys with Tink's own output prefix and an enabled primary — and
+a re-encryption under the primary key checked before it is returned. It depends on
+Tink alone. Its [README](keyset-aead/README.md) is its interface, and its
+specification is [`keyset-aead`](../openspec/specs/keyset-aead/spec.md); keysets
+are generated and edited with Tinkey, Tink's own tool.
+
+- `make test` (in its directory) type-checks the package and runs its unit tests,
+  the structure test holding its boundary among them.
+- `make build` builds its wheel into its own `dist/`, or into `DIST_DIR`.
+- From the repository root, `make test-keyset-aead` runs its `make test` and is
+  part of `make test` and the Tests workflow's matrix; `make dist-keyset-aead`,
+  part of `make dist`, builds its wheel into `.dist/`.
+
+### `request-replay/`
+
+Replay refusal, exact-retry resolution and in-flight leasing over an opaque request
+key (distribution `arkhai-request-replay`, import `request_replay`): a request
+reserved before it runs, a second copy or a changed reuse refused, an exact retry
+run again or answered its recorded response as its route declares, a lease held
+while an attempt runs, every row bounded by an expiry and deleted by a sweep, a
+`sqlite3` store and a SQLAlchemy store, the table's statements for each service's
+own migrations to run, ASGI helpers, and a harness proving a route may run an exact
+retry again. It depends on the standard library alone; its SQLAlchemy store needs
+the `sqlalchemy` extra. Its [README](request-replay/README.md) is its interface;
+`kit/authenticated-requests` is the market layer over it.
+
+- `make test` (in its directory) type-checks the package and runs its unit tests,
+  the structure test holding its boundary among them, and its library-integration
+  tests, which run every rule on both stores over real SQLite files.
+- `make build` builds its wheel into its own `dist/`, or into `DIST_DIR`.
+- From the repository root, `make test-request-replay` runs its `make test` and is
+  part of `make test` and the Tests workflow's matrix; `make dist-request-replay`,
+  part of `make dist`, builds its wheel into `.dist/`.
+
+### `eventing/`
+
+One eventing system per service (distribution `arkhai-eventing`, import
+`eventing`): declared kinds of event under a versioned envelope, recorded in the
+producer's own database transaction, and delivered in order to each destination of
+each named consumer, each delivery retried until it succeeds or is abandoned, with per-destination state, park and resume, a
+finally sink, routes as SQL conditions evaluated by sqlglot, retention by time per
+table, and a framework-free read and status service each service binds behind its
+own administrator authentication. It depends on the standard library, SQLAlchemy,
+pydantic and sqlglot, and supplies its tables and one schema step per version for
+each service's own migration chain to apply. Its [README](eventing/README.md) is its
+interface, and its specification is
+[`eventing`](../openspec/specs/eventing/spec.md).
+
+- `make test` (in its directory) type-checks the package and runs its unit tests,
+  the structure test holding its boundary among them, and its library-integration
+  tests over real SQLite files.
+- `make build` builds its wheel into its own `dist/`, or into `DIST_DIR`.
+- From the repository root, `make test-eventing` runs its `make test` and is part of
+  `make test` and the Tests workflow's matrix; `make dist-eventing`, part of `make
+  dist`, builds its wheel into `.dist/`.
+
 ## Lane collaborators
 
 A lane collaborator is a stand-in for a service outside this repository, run by
@@ -194,7 +256,7 @@ double takes its producer's decisions from rules a scenario installs, never from
 a copy of the producer's logic.
 
 The lane doubles' control contract is the one shared part: a library, not a
-collaborator, that both doubles and the end-to-end harness import, so a
+collaborator, that every double and the end-to-end harness import, so a
 scenario drives a double through a typed client without installing the double.
 `make dist` builds its wheel for the doubles' images and the harness; the
 release wheelhouse, `make dist-release`, does not carry it
@@ -239,13 +301,36 @@ from its producer, and what its results establish.
 - `make build-mediation-lane-double` in `tools/`, part of the root's
   `make build-tools`, builds `arkhai:mediation-lane-double`.
 
+### `account-lane-double/`
+
+An HTTPS double of the account service, run in the VM lane only, serving the
+account service contract the identity kit publishes — RFC 8414 metadata, the
+authorization code grant with PKCE and the device grant, refresh by resource
+indicator, key writeback, revocation, and account certificates signed with its
+fixture's key — and signing in only the account a scenario programs. Its fixture —
+the issuer `https://account-double:8443`, the client, the signing key and the
+control token — holds committed public development values, and it serves under
+the same lane CA. Its [README](account-lane-double/README.md) says what it serves
+and its deviation from a producer, of which there is none: it mirrors the
+published contract.
+
+- `make test` (in its directory) type-checks the package and runs its unit and
+  application-integration suites.
+- From the repository root, `make test-account-lane-double` runs its
+  `make test` and is part of `make test` and the Tests workflow's matrix.
+- From the repository root, `make dist-account-lane-double`, part of `make dist`
+  and `make dist-ci`, builds its wheel into `.dist`, from which the buyer CLI's
+  login tests install it to run its application in process.
+- `make build-account-lane-double` in `tools/`, part of the root's
+  `make build-tools`, builds `arkhai:account-lane-double`.
+
 ### `lane-double-controls/`
 
 The doubles' control contract (import `lane_double_controls`), which the
-API-credit sample app serves too: the rule, fault, time, funding, rotation and
-ruling models, the control route declarations, the typed `ControlClient`, the
-transport-fault middleware, the time control over a party's injected time, and
-the lane CA generator and certificates for both doubles. Its
+API-credit sample app serves too: the rule, fault, time, funding, rotation,
+ruling and account models, the control route declarations, the typed
+`ControlClient`, the transport-fault middleware, the time control over a party's
+injected time, and the lane CA generator and certificates for every double. Its
 [README](lane-double-controls/README.md) lists the controls and their refusals.
 
 - `make test` (in its directory) checks the committed certificates, type-checks

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from threading import Event, Lock
@@ -23,7 +24,7 @@ from market_fulfillment import (
     SqlAlchemySchedulingTransaction,
     SqlAlchemySchedulingUnitOfWork,
 )
-from market_resource_pools import ResourcePoolService
+from market_resource_pools import ResourcePoolFacts, ResourcePoolService
 from market_resource_pools_contracts import PoolCreate, PoolUpdate
 from market_resource_pools.db import Base as PoolsBase, DEFAULT_POOL_ID
 from market_site.db import Base as SiteBase, CapacityBucket
@@ -60,7 +61,7 @@ def services():
     # This test suite's claims are VM-flavored ("gpu_count"); opt into
     # that alias explicitly the same way the VM composition root does
     # (kit/site's own default is domain-neutral -- see ledger.py).
-    ledger = CapacityLedgerService(factory, unit_claim_keys=("units", "gpu_count"), mirror_dimension="gpu_count")
+    ledger = CapacityLedgerService(factory, pool_facts=ResourcePoolFacts(), unit_claim_keys=("units", "gpu_count"), mirror_dimension="gpu_count")
     scheduler = PhysicalSettlementScheduler(
         pools, ledger, session_factory=factory, default_resource_kind="compute.gpu"
     )
@@ -88,9 +89,17 @@ def _resource(ledger, resource_id: str, pool_id: str, *, units: int = 4, enabled
     )
 
 
+#: Every reserve names its own placement; these tests place many per agreement.
+_PLACEMENTS = itertools.count(1)
+
+
+def _placement_key(agreement: str) -> str:
+    return f"{agreement}:placement-{next(_PLACEMENTS)}"
+
+
 def _reserve(ledger, agreement="agreement-1", **deal):
     ref = {"agreement_id": agreement, "market": "vms", **deal}
-    result = ledger.reserve(claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref=ref)
+    result = ledger.reserve(placement_key=_placement_key(agreement), claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref=ref)
     assert result is not None
     return result["capacity_reservation_id"]
 
@@ -113,7 +122,7 @@ def test_expired_reservation_is_rejected(services):
     pools, ledger, scheduler = services
     _pool(pools, "pool-a")
     _resource(ledger, "r1", "pool-a")
-    result = ledger.reserve(claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={"agreement_id": "agreement-1", "market": "vms"},
+    result = ledger.reserve(placement_key="placement-2", claim={"offering_mode": "vm", **{"gpu_count": 1}}, deal_ref={"agreement_id": "agreement-1", "market": "vms"},
     ttl_seconds=-1,)
     with pytest.raises((CapacityReservationExpiredError, SettlementRequestMismatchError)):
         scheduler.schedule_resource(_request(result["capacity_reservation_id"]))
@@ -227,6 +236,31 @@ def test_disabling_pool_does_not_depend_on_existing_assignment(services):
     assert disabled.enabled is False
 
 
+@pytest.mark.parametrize("change", ["disabled", "mode withdrawn"])
+def test_an_existing_assignment_is_answered_after_its_pool_stops_delivering(
+    services, change
+):
+    """A repeat whose first answer was lost learns the placement it holds: the
+    pool's delivery governs only a new placement."""
+    pools, ledger, scheduler = services
+    _pool(pools, "pool-a")
+    _resource(ledger, "r1", "pool-a")
+    capacity_reservation_id = _reserve(ledger)
+    first = scheduler.schedule_resource(_request(capacity_reservation_id))
+
+    if change == "disabled":
+        pools.disable_pool("pool-a")
+    else:
+        pools.update_pool(
+            "pool-a",
+            PoolUpdate(policy_tags={
+                "advertisable_modes": [], "capacity_backing": "backed", "deliverable_modes": [],
+            }),
+        )
+
+    assert scheduler.schedule_resource(_request(capacity_reservation_id)) == first
+
+
 def test_missing_resource_kind_raises_when_no_default_configured(services):
     pools, ledger, _ = services
     scheduler = PhysicalSettlementScheduler(pools, ledger, session_factory=ledger._session_factory)  # no default_resource_kind
@@ -254,7 +288,7 @@ def _resource_with_capacity(ledger, resource_id: str, pool_id: str, *, capacity:
 
 def _reserve_with_dimensions(ledger, dimensions: dict, agreement="agreement-1", **deal):
     ref = {"agreement_id": agreement, "market": "vms", "requirements": {"dimensions": dimensions}, **deal}
-    result = ledger.reserve(claim={"offering_mode": "vm", **{"dimensions": dimensions}}, deal_ref=ref)
+    result = ledger.reserve(placement_key=_placement_key(agreement), claim={"offering_mode": "vm", **{"dimensions": dimensions}}, deal_ref=ref)
     assert result is not None
     return result["capacity_reservation_id"]
 
@@ -323,7 +357,7 @@ def test_scheduler_credit_back_covers_full_capacity_legacy_reservation(services)
     pools, ledger, scheduler = services
     _pool(pools, "pool-a")
     _resource(ledger, "r1", "pool-a", units=4)
-    result = ledger.reserve(claim={"offering_mode": "vm", **{"gpu_count": 4}}, deal_ref={
+    result = ledger.reserve(placement_key="placement-4", claim={"offering_mode": "vm", **{"gpu_count": 4}}, deal_ref={
         "agreement_id": "agreement-1", "market": "vms",
     })
     assert result is not None
@@ -342,7 +376,7 @@ def _reserve_multi(ledger, dimensions: dict, agreement="agreement-1"):
     the reservation declares) doesn't itself reject a deliberately
     *different*, narrower schedule-time request before the exceeds-check
     below ever runs."""
-    result = ledger.reserve(claim={"offering_mode": "vm", **{"dimensions": dimensions}}, deal_ref={"agreement_id": agreement, "market": "vms"},)
+    result = ledger.reserve(placement_key=_placement_key(agreement), claim={"offering_mode": "vm", **{"dimensions": dimensions}}, deal_ref={"agreement_id": agreement, "market": "vms"},)
     assert result is not None
     return result["capacity_reservation_id"]
 
@@ -518,7 +552,7 @@ def test_cursor_is_isolated_per_resource_kind(services):
     )
 
     def _reserve_kind(resource_type: str, agreement: str) -> str:
-        result = ledger.reserve(claim={"offering_mode": "vm", **{"resource_type": resource_type, "gpu_count": 1}}, deal_ref={"agreement_id": agreement, "market": "vms"},)
+        result = ledger.reserve(placement_key=_placement_key(agreement), claim={"offering_mode": "vm", **{"resource_type": resource_type, "gpu_count": 1}}, deal_ref={"agreement_id": agreement, "market": "vms"},)
         assert result is not None
         return result["capacity_reservation_id"]
 
@@ -621,7 +655,7 @@ def test_independent_sessions_serialize_cursor_updates_deterministically(tmp_pat
     FulfillmentBase.metadata.create_all(bind=engine)
     factory = sessionmaker(bind=engine)
     pools = ResourcePoolService(factory, {"ansible": _Handler()})
-    ledger = CapacityLedgerService(factory, unit_claim_keys=("units", "gpu_count"), mirror_dimension="gpu_count")
+    ledger = CapacityLedgerService(factory, pool_facts=ResourcePoolFacts(), unit_claim_keys=("units", "gpu_count"), mirror_dimension="gpu_count")
     _pool(pools, "pool-a")
     _pool(pools, "pool-b")
     _resource(ledger, "a1", "pool-a", units=10)
@@ -704,7 +738,7 @@ def test_independent_sessions_rollback_leaves_no_partial_state_for_next_writer(t
     FulfillmentBase.metadata.create_all(bind=engine)
     factory = sessionmaker(bind=engine)
     pools = ResourcePoolService(factory, {"ansible": _Handler()})
-    ledger = CapacityLedgerService(factory, unit_claim_keys=("units", "gpu_count"), mirror_dimension="gpu_count")
+    ledger = CapacityLedgerService(factory, pool_facts=ResourcePoolFacts(), unit_claim_keys=("units", "gpu_count"), mirror_dimension="gpu_count")
     _pool(pools, "pool-a")
     _pool(pools, "pool-b")
     _resource(ledger, "a1", "pool-a", units=10)
@@ -791,7 +825,7 @@ def test_interleaved_independent_sessions_do_not_perturb_other_resource_kind_cur
     FulfillmentBase.metadata.create_all(bind=engine)
     factory = sessionmaker(bind=engine)
     pools = ResourcePoolService(factory, {"ansible": _Handler()})
-    ledger = CapacityLedgerService(factory, unit_claim_keys=("units", "gpu_count"), mirror_dimension="gpu_count")
+    ledger = CapacityLedgerService(factory, pool_facts=ResourcePoolFacts(), unit_claim_keys=("units", "gpu_count"), mirror_dimension="gpu_count")
     _pool(pools, "pool-a")
     _pool(pools, "pool-b")
     _resource(ledger, "gpu-a", "pool-a", units=10)
@@ -852,6 +886,7 @@ def test_interleaved_independent_sessions_do_not_perturb_other_resource_kind_cur
 
 def _reserve_claiming(ledger, claim, agreement="agreement-1"):
     result = ledger.reserve(
+        placement_key=_placement_key(agreement),
         claim={"offering_mode": "vm", "gpu_count": 1, **claim},
         deal_ref={"agreement_id": agreement, "market": "vms"},
     )
@@ -1010,7 +1045,10 @@ def test_a_settlement_assignment_racing_a_pool_move_never_survives_on_the_moved_
     factory = sessionmaker(bind=engine)
     pools = ResourcePoolService(factory, {"ansible": _Handler()})
     ledger = PausingLedger(
-        factory, unit_claim_keys=("units", "gpu_count"), mirror_dimension="gpu_count"
+        factory,
+        pool_facts=ResourcePoolFacts(),
+        unit_claim_keys=("units", "gpu_count"),
+        mirror_dimension="gpu_count",
     )
     _pool(pools, "pool-a")
     _pool(pools, "pool-b")

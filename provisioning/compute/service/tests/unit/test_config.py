@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import re
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,7 +11,7 @@ from dynaconf import Dynaconf
 from market_identity import Ed25519Signer, Eip191Signer
 
 from compute_provisioning_service import config as config_module
-from compute_provisioning_service.config import RetiredSettingsError, Settings
+from compute_provisioning_service.config import InvalidSettingError, RetiredSettingsError, Settings
 from compute_provisioning_service.identity import (
     IDENTITY_CREDENTIAL_ENV,
     resolve_identity_context,
@@ -248,6 +249,10 @@ def test_provisioning_bootstrap_dotenv_uses_environment_layer_without_dotenv_loc
     assert options.load_dotenv is True
 
 
+_RETENTION_ENV = "PROVISIONING_AUTHENTICATED_REQUESTS__RECORDED_OUTCOME_RETENTION_SECONDS"
+_SWEEP_ENV = "PROVISIONING_AUTHENTICATED_REQUESTS__REPLAY_PRUNE_INTERVAL_SECONDS"
+
+
 def _layered_settings(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -265,6 +270,8 @@ def _layered_settings(
         "PROVISIONING_INVENTORY_INI",
         "PROVISIONING_INVENTORY_PATH",
         "PROVISIONING_HOST_DEFINITIONS_PATH",
+        _RETENTION_ENV,
+        _SWEEP_ENV,
     ):
         monkeypatch.delenv(name, raising=False)
     for name, value in (environment or {}).items():
@@ -496,3 +503,83 @@ def test_the_host_definitions_path_resolves_when_stated_and_is_absent_by_default
     )
 
     assert settings.resolved_host_definitions_path == (tmp_path / "hosts.yaml").resolve()
+
+
+def test_the_admission_settings_default_to_a_day_each(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _layered_settings(tmp_path, monkeypatch)
+
+    assert settings.authenticated_requests.recorded_outcome_retention_seconds == 86_400
+    assert settings.authenticated_requests.replay_prune_interval_seconds == 86_400
+
+
+def test_the_admission_settings_are_read_from_a_profile(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _layered_settings(
+        tmp_path,
+        monkeypatch,
+        profile=(
+            "authenticated_requests:\n"
+            "  recorded_outcome_retention_seconds: 3600\n"
+            "  replay_prune_interval_seconds: 600\n"
+        ),
+    )
+
+    assert settings.authenticated_requests.recorded_outcome_retention_seconds == 3_600
+    assert settings.authenticated_requests.replay_prune_interval_seconds == 600
+
+
+def test_the_environment_overrides_a_profile_s_admission_settings(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _layered_settings(
+        tmp_path,
+        monkeypatch,
+        profile="authenticated_requests:\n  recorded_outcome_retention_seconds: 3600\n",
+        environment={_RETENTION_ENV: "7200", _SWEEP_ENV: "300"},
+    )
+
+    assert settings.authenticated_requests.recorded_outcome_retention_seconds == 7_200
+    assert settings.authenticated_requests.replay_prune_interval_seconds == 300
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "a-day"])
+@pytest.mark.parametrize(
+    ("variable", "key"),
+    [
+        (_RETENTION_ENV, "authenticated_requests.recorded_outcome_retention_seconds"),
+        (_SWEEP_ENV, "authenticated_requests.replay_prune_interval_seconds"),
+    ],
+    ids=["retention", "sweep"],
+)
+def test_an_admission_setting_that_is_not_a_positive_integer_is_refused_naming_its_key(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    variable: str,
+    key: str,
+    value: str,
+) -> None:
+    settings = _layered_settings(tmp_path, monkeypatch, environment={variable: value})
+
+    with pytest.raises(InvalidSettingError, match=re.escape(key)):
+        settings.authenticated_requests
+
+
+def test_an_admission_key_the_section_does_not_hold_is_refused_naming_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _layered_settings(
+        tmp_path, monkeypatch, profile="authenticated_requests:\n  retention_seconds: 3600\n"
+    )
+
+    with pytest.raises(
+        InvalidSettingError, match=r"authenticated_requests\.retention_seconds is not a setting"
+    ):
+        settings.authenticated_requests
+

@@ -12,12 +12,13 @@ Buyer storefront calls outside the typed client today:
 |---|---|
 | `core_buyer.negotiation_client` | `POST /api/v1/negotiate/new`, `POST /api/v1/negotiate/{id}` |
 | `core_buyer.orchestration` (`submit_settlement_request`, `poll_settlement_status`, `wait_for_settlement`, `signed_storefront_json`) | `POST /api/v1/settle/{id}`, `GET /api/v1/settle/{id}/status` |
-| `core_buyer.introductions` | `GET /api/v1/introductions`, `GET /api/v1/introductions/{obligation_ref}` |
-| `domains/vms/buyer/arkhai_payments.py` (`VmSettlementTransport`) | `POST /api/v1/settle/{negotiation_id}` |
-| `domains/vms/buyer/service_cli.py` | `POST /api/v1/deals/{deal_ref}/heartbeat` |
-| `domains/bare_metal/buyer/.../arkhai_payments.py` (`BareMetalSettlementTransport`) | `POST /api/v1/settle/{negotiation_id}` |
-| `domains/bare_metal/buyer/.../fulfillment.py` | `POST /api/v1/fulfillments/begin`, `GET /api/v1/fulfillments/{id}/{suffix}` |
-| `domains/apicredits/buyer/payments.py` (via `submit_settlement_request`) | `POST /api/v1/settle/{negotiation_id}` |
+| `domains/vms/buyer/src/arkhai_vms_buyer/arkhai_payments.py` (`VmSettlementTransport`, since removed from it) | `POST /api/v1/settle/{negotiation_id}` |
+| `domains/vms/buyer/src/arkhai_vms_buyer/service_cli.py` | `POST /api/v1/deals/{deal_ref}/heartbeat` |
+| `38a5fec12^:domains/bare_metal/buyer/src/arkhai_bare_metal_buyer/arkhai_payments.py` (`BareMetalSettlementTransport`; the module is removed) | `POST /api/v1/settle/{negotiation_id}` |
+| `domains/bare_metal/buyer/src/arkhai_bare_metal_buyer/fulfillment.py` | `POST /api/v1/fulfillments/begin`, `GET /api/v1/fulfillments/{id}/{suffix}` |
+| `domains/apicredits/buyer/src/arkhai_apicredits_buyer/payments.py` (via `submit_settlement_request`) | `POST /api/v1/settle/{negotiation_id}` |
+
+The introduction routes' buyer client, `core_buyer.introductions`, is not this change's: `unify-introduction-custody` moves it, with the seller's, into contact exchange's own client package over the storefront client's `authenticated_request` (its D31).
 
 `settle-through-arkhai-payments` added `settle_agreement`, `settle_evm`, and `refund_settlement` to the typed client and left these callers in place.
 
@@ -32,7 +33,7 @@ Buyer storefront calls outside the typed client today:
 - **Trust resolution in the client.** Accept a resolver callable alongside or instead of `expected_publishers`, and decide how a refresh is reported without the client depending on run-log vocabulary.
 - **Retry identity.** Whether exact retry is a client feature (a retry handle carrying request ID and timestamp) or stays with the caller.
 - **Sync and async.** Buyer CLIs are synchronous, so they would use `SyncStorefrontClient`; parity already requires both.
-- **Client placement.** On the development branch, `kit-owned-storefront-shell` decides where each route's typed client lives: introductions beside `kit/contact-exchange`, bare-metal fulfillment in the bare-metal domain package, and mechanism-specific methods as kit extensions over `authenticated_request`. This change follows that decision rather than moving clients first.
+- **Client placement.** On the development branch, `kit-owned-storefront-shell` decides where each route's typed client lives: bare-metal fulfillment in the bare-metal domain package (introductions are `unify-introduction-custody`'s, above), and mechanism-specific methods as kit extensions over `authenticated_request`. This change follows that decision rather than moving clients first.
 - **Error mapping.** Translate client errors into the retry predicates and run-log outcomes buyers report today, or change those predicates to read status codes.
 - **Order.** Migrate one route family at a time (settlement first, since it has three transports), each with buyer tests asserting through the typed client.
 

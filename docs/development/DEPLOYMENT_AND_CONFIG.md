@@ -110,10 +110,26 @@ Where the charts differ:
   each value to its variable by name, so a new registry setting also needs
   a line in its ConfigMap template (see
   [`deployment-state`'s "Registry profile configuration"](../../openspec/specs/deployment-state/configuration.md#registry-profile-configuration)).
+  The account issuers it pins, `REGISTRY_ACCOUNT_ISSUERS`, are public
+  configuration rendered there from `config.accountIssuers`, keyed by issuer URL,
+  `[]` by default, never a Secret
+  ([registry discovery configuration, "Account issuers"](../../openspec/specs/registry-discovery/configuration.md#account-issuers)).
 - The provisioning chart and the umbrella's generated `helm` profile
   write JSON syntax into that YAML profile so 0x-prefixed EIP-191
   identifiers remain strings when Dynaconf reads it
   ([`helm.md`, "A hex value stays a string"](../guidance/engineering/helm.md#a-hex-value-stays-a-string)).
+- The provisioning chart passes its `config` through into the service's profile,
+  `config-production.yml`, as given, every section alike: its values schema types the chart's own values and refuses
+  under `config` only the keys the chart derives itself or delivers from a Secret,
+  and retired ones, so a section the service reads deploys through values alone
+  ([`helm.md`, "A chart's values schema types the chart's own values"](../guidance/engineering/helm.md#a-charts-values-schema-types-the-charts-own-values)).
+  `Events`, the service's operator events, travels there: its sinks, routes,
+  retention and delivery settings in `config`, and its secret sink settings — an
+  Apprise URL, a webhook URL, an SMTP password — in the
+  `config-provisioning-secrets.yml` profile of the runtime Secret
+  `sshDecryptionKey.secretName` names, which `ACTIVE_PROFILES` loads after
+  `production`. The service, not the chart, validates the section at startup
+  ([`physical-provisioning`'s configuration](../../openspec/specs/physical-provisioning/configuration.md)).
 - A file a setting names by path, rather than a value, reaches the
   provisioning service through the chart's `configFiles` map: each entry's
   content renders verbatim into the ConfigMap and mounts read-only at
@@ -322,7 +338,9 @@ is a well-known development value never for a public network. The out-of-band
 `arkhai-bob-runtime` Secret's `storefront.secrets.toml` carries what the chart
 never renders: `[Wallet] private_key`, Anvil account 2's published development
 key, for Bob's Alkahest client; `[Settlement.arkhai_payments] api_key`, the
-double's seller token; and Bob's `[[DisputeCredential]]` toward the dispute
+double's seller token; `[introduction_custody] keyset`, Bob's committed
+development keyset, without which his storefront, composing contact exchange,
+refuses to start; and Bob's `[[DisputeCredential]]` toward the dispute
 authority the local registry recommends, without which servicing would report his
 payment deals `repair_required`. It needs `[registry.auth]` only for a registry
 that requires write keys, which the local registry does not. The storefront validates its typed sections at startup; untyped
@@ -338,9 +356,10 @@ is stale). That definition refuses, in any spelling, every field a model marks
 secret or not applicable to the seller role, every field a typed section's
 model does not have, and every key in `Identity` other than its public
 principal, administrators, and service peers. So a wallet private key, a
-registry write token, the payments `api_key`, private identity material, and
-payer data are refused before anything renders; they belong in the Secret
-overlay, or for the signer credential in `identity.credentialSecret`. The
+registry write token, the payments `api_key`, introduction custody's keyset,
+private identity material, and payer data are refused before anything renders;
+they belong in the Secret overlay, or for the signer credential in
+`identity.credentialSecret`. The
 definition also refuses the payments `api_key_env` and every `[[DisputeCredential]]`
 entry, whole: the chart sets no variable a public `api_key_env` could name, and a
 dispute credential binds a token to an authority, so the entry is incomplete
@@ -348,7 +367,12 @@ without its token and belongs in the overlay entire. `api_key_env` stays a field
 of the shared payments model, the form a buyer's provider reads, so the storefront
 generators refuse it rather than the model. Untyped sections such as
 `provisioning`, `negotiation`, and `pricing` pass through unchecked, and a
-misspelled key there is ignored by the storefront.
+misspelled key there is ignored by the storefront. A chart passing a service's
+configuration through otherwise carries no schema of it, as the provisioning chart
+carries none; the storefront charts' generated definitions stand in for refusals the
+storefront's loader does not yet make, and moving those refusals into the loader is
+unowned work recorded in the [change index](../../openspec/changes/README.md)
+([`chart-render-tests.md`, "A chart's values schema types the chart's own values"](../guidance/repository/chart-render-tests.md#a-charts-values-schema-types-the-charts-own-values)).
 
 Retired keys have two homes, one per kind. A key of the storefront's own
 configuration that it no longer reads is retired in the storefront's one
@@ -377,8 +401,13 @@ the older chart with the newer values, or with `--reuse-values`, fails until the
 is removed — while `helm rollback`, which restores the older release's own values,
 and the storefront's own start are unaffected.
 
-The generated definition also types `[Settlement.contact]` and `[Delivery]`. A
-seller's contact is public configuration, so it is accepted in `config`. Each
+The generated definition also types `[Settlement.contact]`, `[Delivery]` and
+`[introduction_custody]`. A seller's contact is public configuration, so it is
+accepted in `config`. `[introduction_custody]` accepts its public
+`rekey_interval_seconds` and refuses `keyset`, in any spelling: introduction
+custody's cleartext Tink keyset, which every storefront holding introductions reads
+from its Secret overlay as `[introduction_custody] keyset` and refuses to start
+without ([introduction custody's configuration](../../openspec/specs/introduction-custody/configuration.md)). Each
 `[Delivery]` instance is typed by the sink it uses, its `sink` value or its own
 name. The sinks typed are those installed in the storefront's image that declare
 their settings model, found by discovery when the schema is generated: their secret
@@ -398,7 +427,7 @@ back as a string; how a values file writes a large integer is
 
 ## Per-domain stack composition
 
-Each domain stack owns its public topology while consuming shared core/kit
+Each domain stack owns its public topology while consuming shared core and kit
 authorities:
 
 - `compose.vms.yml` composes the VM storefront and compute authorities.
@@ -419,15 +448,23 @@ of whose headers gives the command it belongs to:
 | `compose.apicredits-local.yml` | the API-credit services' identities and admin key; the storefront's `storefront.toml` and secret overlay; the API-credit registry's profile; the credits buyer service |
 | `compose.bare-metal-local.yml` | the bare-metal registry's and site's profiles, identities and definition documents; the storefront's development `storefront.toml`, secret overlay, address book and lane CA; the buyer service and Mailpit |
 | `compose.payments-double.yml` | the payments lane double, run by every end-to-end lane and never by the full local stack; both lane doubles on injected time (`PAYMENTS_LANE_DOUBLE_TIME_SOURCE`, `MEDIATION_LANE_DOUBLE_TIME_SOURCE`) |
-| `compose.vms-lane.yml`, `compose.apicredits-lane.yml` | each lane's own bindings: its payment storefront's lane configuration and the lane CA, and the registry profile recommending the double's pinned dispute authority; the API-credit lane also runs a compute-schema registry of its own, which the credits scenario routes discovery away from and the full local stack never runs, since VM's registry fills that role there |
-| the lanes' time settings | every party of a lane on injected time, in configuration only the lanes load: the registries' lane profile `dev-env/registry/config-payments-lane.env`; the provisioning services' `dev-env/provisioning/config-lane-time.yml`, layered as the `lane-time` profile through `ACTIVE_PROFILES` by `compose.vms-lane.yml` and `compose.bare-metal-local.yml`; each storefront's lane configuration (`storefront.bob.lane.toml`, `storefront.alice.lane.toml`, `storefront.credits.lane.toml`, and the bare-metal lane's `storefront.dev.toml`); and, in `compose.apicredits-lane.yml`, the credits service's `APICREDITS_TIME__SOURCE`, its lane `admin` principal, and the sample app's `APICREDITS_SAMPLE_APP_TIME_SOURCE` and control token. The full local stack stays on wall time |
+| `compose.vms-lane.yml`, `compose.apicredits-lane.yml` | each lane's own bindings: its payment storefront's lane configuration and the lane CA, and the registry profile recommending the double's pinned dispute authority; the VM lane also runs the account lane double, `account-double`, on injected time (`ACCOUNT_LANE_DOUBLE_TIME_SOURCE`) with no host port, and layers the registry profile pinning it as an account issuer, `config-account-lane.env`, on both its registries; the API-credit lane also runs a compute-schema registry of its own, which the credits scenario routes discovery away from and the full local stack never runs, since VM's registry fills that role there |
+| the lanes' time settings | every party of a lane on injected time, in configuration only the lanes load: the registries' lane profile `dev-env/registry/config-payments-lane.env`; the provisioning services' `dev-env/provisioning/config-lane-time.yml`, layered as the `lane-time` profile through `ACTIVE_PROFILES` by `compose.vms-lane.yml` and `compose.bare-metal-local.yml`; each storefront's lane configuration (`storefront.bob.lane.toml`, `storefront.alice.lane.toml`, `storefront.credits.lane.toml`, and the bare-metal lane's `storefront.dev.toml`); in `compose.vms-lane.yml`, the account double's `ACCOUNT_LANE_DOUBLE_TIME_SOURCE`; and, in `compose.apicredits-lane.yml`, the credits service's `APICREDITS_TIME__SOURCE`, its lane `admin` principal, and the sample app's `APICREDITS_SAMPLE_APP_TIME_SOURCE` and control token. The full local stack stays on wall time |
+
+Each buyer service is a one-shot container in the `buyer` Compose profile, run by
+hand; no stack needs a long-running buyer.
 
 The committed sources are: `dev-env/identities/` for every identity and each
-storefront's secret overlay (`*.storefront.secrets.toml`, holding its wallet key
-and, for the payment storefronts, its payments `api_key` and Bob's
-`[[DisputeCredential]]`, which only a lane configuration enabling payments uses);
+storefront's secret overlay (`*.storefront.secrets.toml`, holding its wallet key;
+for each compute storefront, its introduction custody keyset, a Tink keyset
+generated once and committed, which the lanes need since a storefront composing
+contact exchange refuses to start without one; and, for the payment storefronts,
+its payments `api_key` and Bob's `[[DisputeCredential]]`, which only a lane
+configuration enabling payments uses);
 `dev-env/registry/` for the registry profiles, one `config-<registry>.env` per
-registry and `config-payments-lane.env`, which each lane layers last; and
+registry, `config-payments-lane.env`, which each lane layers last, and
+`config-account-lane.env`, which the VM lane layers on both its registries before it,
+pinning the account double's issuer key; and
 `dev-env/provisioning/` for each site's profile (`config-<site>.yml`), holding its
 service, storefront and administrator identities and its site id. Each
 provisioning service sets `CONFIG_DIRECTORY=/app/config` and binds single files
@@ -508,6 +545,31 @@ their non-root `appuser`. Fresh Compose named volumes inherit that ownership,
 so SQLite can create its database without a root startup process. Bind mounts
 and existing volumes must already provide write access to the runtime user.
 
+Each authority keeps its authenticated-request replay table,
+`authenticated_request_replay`, in its own database: each storefront its
+storefront database, the registry its registry database, the API-credits
+service its credits database, and the provisioning-hosted site provisioning's.
+No authority keeps replay state in memory, so a restart neither forgets a
+reservation nor loses a recorded outcome. Two settings bound the table, each a
+positive integer number of seconds, 86400 when absent:
+`authenticated_requests.recorded_outcome_retention_seconds`, how long from a
+request's first signing an exact retry of a recorded route is answered its
+outcome, and `authenticated_requests.replay_prune_interval_seconds`, the time
+between sweeps of expired rows after the one at startup. Each authority reads
+them from its layered settings: a storefront's `[authenticated_requests]`
+table, compute provisioning's and the API-credits service's
+`authenticated_requests` keys (`PROVISIONING_AUTHENTICATED_REQUESTS__…` and
+`APICREDITS_AUTHENTICATED_REQUESTS__…` as environment variables), and the
+registry's `AUTHENTICATED_REQUESTS__RECORDED_OUTCOME_RETENTION_SECONDS` and
+`AUTHENTICATED_REQUESTS__REPLAY_PRUNE_INTERVAL_SECONDS`. In Helm values they
+are a storefront agent's `config.authenticated_requests` and the bare-metal
+storefront's `config.authenticated_requests`, the provisioning chart's
+`config.authenticated_requests`, and a registry's
+`config.authenticatedRequests.recordedOutcomeRetentionSeconds` and
+`config.authenticatedRequests.replayPruneIntervalSeconds`. The values schemas
+refuse a value that is not a positive integer, and a value left unset renders
+nothing, leaving the default.
+
 The Helm charts annotate each service's PVC `helm.sh/resource-policy: keep`, so
 `helm uninstall` leaves the volume and a reinstall rebinds it and recovers its
 state. A chart's `persistence.retainOnUninstall`, `true` by default, controls the
@@ -526,15 +588,20 @@ cluster follows from this
 Several storefronts per registry is the supported Kubernetes topology: each
 storefront runs in its own release of the umbrella chart with its own provisioning
 service, publishing to one release's registry. A provisioning service trusts one
-storefront principal and calls back one storefront, so a second storefront on the
-same provisioning service would have its signed requests refused and its
-capacity-released callbacks sent to the first. The umbrella therefore refuses a
+storefront principal and calls back one storefront, so several storefronts per site
+is unsupported: a second storefront on the same provisioning service would have its
+signed requests refused and its capacity-released callbacks sent to the first. The
+umbrella therefore refuses a
 release that enables both compute storefronts with the bare-metal storefront bound to
 the release's own provisioning service (its derived `default` site, or a stated site on
 that URL), naming the second release's overlay; bound only to sites of its own, it
 renders. In a release whose VM storefront is disabled and whose dedicated bare-metal
 storefront is enabled, the umbrella's `helm` profile checks that provisioning
 trusts the bare-metal storefront's `Identity.principal` in place of a VM agent's.
+
+Several sites per storefront are handled in code, by each storefront's per-site
+projection state, per-site trust and exact-site routing, and proven by integration
+tests; no deployment or lane runs that topology.
 
 Locally the topology is two releases in one namespace. Release 1 is the umbrella as
 `make -C helm deploy-local` installs it: the registry, Bob's VM storefront, its
@@ -597,7 +664,12 @@ Agreement does not fix is a blocked skip there.
   (`STOREFRONT_CA_BUNDLE_FILE`, `/etc/arkhai/ca/ca-bundle.pem`), as
   [`configuration.md`, "A private CA is mounted once, and each client names it"](../guidance/engineering/configuration.md#a-private-ca-is-mounted-once-and-each-client-names-it)
   requires of a setting in a Secret the chart never renders; an entry stating
-  none keeps none. It gives the registry the Compose lanes' development
+  none keeps none. It copies each compute storefront's `[introduction_custody]
+  keyset` from its Compose secret overlay, Bob's into `arkhai-bob-runtime` and
+  `dev-env/identities/bare-metal.storefront.secrets.toml`'s into
+  `arkhai-bare-metal-storefront-runtime`, so the Compose stacks and the local
+  cluster hold one development keyset per storefront, refusing an overlay that
+  states none. It gives the registry the Compose lanes' development
   administrator key, in `arkhai-registry-runtime`, and repeats it in
   `arkhai-e2e-credentials` for the end-to-end session's read of the registry's
   time source.
@@ -625,7 +697,8 @@ Agreement does not fix is a blocked skip there.
   Secret's overlay holds: a runtime Secret written without the payments token is
   reported by the storefront itself, its payments readiness blocked by
   `arkhai_payments.api_key_missing` and its payments check failing at the
-  `configuration` step.
+  `configuration` step, and one written without a custody keyset leaves a
+  storefront composing contact exchange refusing to start, naming the setting.
 
 The Helm validation scenarios need release 1 alone. What a scenario needing release 2
 states is [`local-clusters.md`](../guidance/repository/local-clusters.md#a-scenario-needing-release-2)'s,
@@ -641,21 +714,40 @@ Each stateful service's migration command, and the phase it runs in, are
 | Result | Meaning |
 |---|---|
 | compatible | the database records exactly the chain's migrations |
-| behind | migrations are pending, or a v0.3.0 database awaits adoption |
-| ahead | the database records a migration this image does not list |
-| unsupported | tables the chain did not build, part of the floor, or a database older than v0.3.0 |
+| behind | migrations are pending, or a database the floor release ran on awaits adoption |
+| ahead | the database records the chain's baselines and a migration this image does not list; for the registry, one revision neither in its chain nor in its history up to its floor |
+| unsupported | older than the floor or another service's sharing its history (part of the floor recorded, or a registry revision before its floor), or not this chain's (tables with no ledger, none of the floor recorded, or several registry revisions) |
 | absent | no file, or no table but an empty ledger |
 
 The command refuses an ahead or unsupported database and applies nothing. Each
-in-house service's chain begins at baselines reproducing its v0.3.0 schema; the
-command adopts a database recording every migration ID the v0.3.0 chain
-recorded by recording the baselines in their place, in one transaction and
-without running them, then applies the later migrations. Compute provisioning,
-the VM and bare-metal storefronts, and the registry (at Alembic revision
-`018_listing_resource_column`, adopted as `v0_3_0_baseline`) adopt their v0.3.0
-databases; the API-credit storefront and service have no floor, so any existing
-API-credit database is refused as unsupported. A database from before v0.3.0 is
-refused the same way. Each in-house migration commits with its record, so a
+in-house service's chain declares its floor, marketplace 0.3.0 for every one, and
+begins at baselines reproducing that release's schema. The API-credit service's
+baselines differ from it by one index, which a later migration creates (below).
+The command adopts a database marketplace 0.3.0 ran on, whatever else it records.
+Such a database records every migration ID that release's chain recorded and none
+of the baselines. In one transaction, without running the baselines, the command
+forgets every recorded ID the chain does not list and records the baselines in
+their place, then applies the later migrations. `--check` previews the adoption:
+it names the baselines to be adopted, "replacing the records of marketplace
+0.3.0", the records set aside, and the pending migrations. Every in-house service
+adopts its v0.3.0 databases, including one an earlier release built. That covers
+compute provisioning, the VM, bare-metal and API-credit storefronts, the API-credit
+service, and the registry (at Alembic revision `018_listing_resource_column`,
+adopted as `v0_3_0_baseline`).
+
+A database recording part of the floor is refused, naming marketplace 0.3.0 and
+the migrations it lacks. So is a registry database at an earlier revision. Its
+ledger cannot tell an older database of the service's own from another service's
+sharing its history, so the refusal directs an upgrade through marketplace 0.3.0
+first, once the operator has confirmed the database is the service's. A database
+recording none of the floor's migrations is refused as not the service's. No
+refusal directs a fresh database.
+
+The API-credit pair upgrades in the order its Compose stack enforces. The credits
+storefront `depends_on` the credits service being healthy, and each container runs
+its migration before its application. The service migrates first, and a failed
+service migration leaves the storefront's database untouched
+(`scripts/tests/test_apicredits_compose.py`). Each in-house migration commits with its record, so a
 failure leaves the migrations before it applied and recorded; under Alembic,
 SQLite DDL is not transactional, so a fresh registry database whose migration
 fails partway is unsupported and is replaced by a fresh one. An image rolled back
@@ -663,6 +755,25 @@ over a migrated database is refused as ahead, so an upgrade is rolled back by
 restoring the backup taken before it. The operator handbook's
 ["Upgrading a deployment"](../operator-handbook.md#upgrading-a-deployment) is the
 procedure.
+
+The compute storefronts' commands, `market-storefront-migrate` and
+`bare-metal-storefront-migrate`, have a third mode for a database restored from a
+backup, run after `--check` and before the storefront starts:
+`--redact-restored-introductions` redacts every introduction still holding its
+contacts and discards every held contact, in one transaction, through custody's one
+deletion operation, and prints the counts; with `--preview` it prints what it would
+redact and changes nothing. A restore undoes every redaction made after the backup,
+and the evidence of an operator's deletion or a party's end was in the database that
+was lost, so no contact a restored database holds can be shown still eligible;
+expiry needs nothing, since the startup sweep applies the current window. The mode
+runs only on a database exactly at the image's chain and migrates nothing: on any
+other database it prints the check's refusal and changes nothing, so a database
+behind is migrated by the command first. Like the other modes it reads only the
+database path (and, on VM, the log level), and decrypts nothing, so it needs no
+keyset. It is a mode of the command, not a setting, so no configuration left in
+place can redact at a later start. The operator handbook's
+["Redacting a restored backup"](../operator-handbook.md#redacting-a-restored-backup)
+is the procedure.
 
 See [`migration-chain-tests.md`](../guidance/repository/migration-chain-tests.md) for how the
 chains are proven: each against its floor fixture, adoption, the store-open
@@ -674,6 +785,16 @@ The migrations after the v0.3.0 baseline, which an adopted database applies:
   and its recorded request (`20261106_002_reservation_placement_key`, which
   `kit/site` exports to both chains), with no backfill, since no earlier reserve
   carried a key.
+- Both services hosting the site ledger then add a reservation's
+  `activation_deadline_utc` (`20261201_001_reservation_activation_deadline`, which
+  `kit/site` exports to both chains), nullable and not backfilled: a lease committed
+  before it carries no activation deadline and is due only at its lease end.
+- The API-credit service then creates the site ledger's `uq_capacity_buckets_host_id`
+  (`20261126_001_capacity_bucket_host_index`). Its v0.3.0 release left the index out,
+  though the table's `UNIQUE (host_id)` already enforced the same rule. `kit/site`
+  exports the migration outside its `MIGRATIONS`, and only the API-credit chain
+  composes it. It drops the index first where present, so a fresh database ends
+  unchanged.
 - Compute provisioning rewrites every host's `ssh` connection stored at version 1
   to version 2 with the same public fields and ciphertext
   (`20261108_001_ssh_connections_version_2`), failing, naming every refused host
@@ -684,6 +805,11 @@ The migrations after the v0.3.0 baseline, which an adopted database applies:
   every job the earlier engine recorded reads null in both, and is never
   classified as never started, since that engine recorded no start before it
   acted on the host.
+- Compute provisioning then adds a job's structured failure, `ansible_jobs.failure`
+  (`20261126_001_ansible_jobs_failure`), nullable and not backfilled: every job the
+  earlier engine recorded reads null and keeps its failure text in `error`. This
+  and the migration above are the job authority's, which
+  `compute_provisioning.jobs.migrations` exports to the chain.
 - Compute provisioning then adds `hosts.host_key_adoption_pending` and rewrites
   every host's `ssh` connection stored at version 2 to version 3 with the same
   public fields and protected values and no `host_keys`, marking each host it
@@ -692,6 +818,24 @@ The migrations after the v0.3.0 baseline, which an adopted database applies:
   refuses a row or a row already states `host_keys`. The first check of a marked
   host records the key it presents as its pin
   ([`physical-provisioning`, "The host registry owns the connection"](../../openspec/specs/physical-provisioning/architecture.md#the-host-registry-owns-the-connection)).
+- Compute provisioning then creates its event store, the eventing component's
+  tables and its sequence counter at 0 (`eventing_0001`, the component's schema
+  step for version 1, applied under the step's own name; see
+  [eventing, "Schema steps"](../../openspec/specs/eventing/architecture.md#schema-steps)).
+- Compute provisioning then carries its two storefront outboxes into the event
+  store and drops them (`20261126_002_storefront_outboxes_to_event_store`). Every
+  signed report of `lease_end_report_outbox` moves to `lease_end_reports`. Each
+  undelivered report becomes a `site.lease_ended` event under its own event
+  identity, in the order the reports were created, pending to the peer it was
+  signed for with its attempts and last error, that peer's destination parked if
+  the peer had parked its reports. Each undelivered row of
+  `capacity_release_callback_outbox` whose reservation is released becomes a pending
+  `site.capacity_released` delivery to the storefront; one whose reservation was
+  never released was never due and is dropped. Delivered rows need no event. Both
+  storefront consumers are registered past every moved event. An undelivered
+  report naming no recorded lease end, or a callback whose release records no time
+  or lease end, refuses the migration, which then writes nothing. The signed report
+  and the callback keep their wire forms.
 - Each compute storefront creates the tables v0.3.0 created only when a store
   opened — deal servicing's, and the bare-metal lifecycle cursor — with
   `IF NOT EXISTS`, leaving any present as they are
@@ -715,6 +859,15 @@ The migrations after the v0.3.0 baseline, which an adopted database applies:
   bare-metal storefront's `bare_metal_accepted_site_generations`
   (`bare-metal-storefront-0018-drop-accepted-site-generations`). Their rows are
   discarded; inventory is declared at provisioning.
+- The storefronts drop, where present, the tables an earlier release's retired
+  migrations created that nothing reads, discarding their rows. A database holds
+  them only if a release before v0.3.0 built it:
+  - the VM storefront's `derived_compute_listings`, each derived listing's site,
+    pool and resource, which `storefront_listing_bindings` holds
+    (`20261126_001_vm_derived_listings_dropped`);
+  - the bare-metal storefront's `bare_metal_hosted_lifecycle`, each hosted-card
+    deal's binding and its physical, financial, recovery and teardown states, with
+    its indexes and trigger (`bare-metal-storefront-0021-drop-hosted-lifecycle`).
 - The VM storefront adds `vm_delivery_records.activated_at_utc` and renames the
   stored phase `activate` to `ready` (`20261106_001_vm_delivery_activation`); the
   bare-metal storefront adds `bare_metal_fulfillment_lifecycle.activated_at_utc`
@@ -726,11 +879,62 @@ The migrations after the v0.3.0 baseline, which an adopted database applies:
   `auth_replay_reservations` records no route, so each storefront clears its
   access shape from every recorded body: VM removes the `tenant_credentials`
   member, and bare metal removes `host`, `port` and `username` from a body whose
-  `method` is `ssh`; no other route's body has those fields. A stripped body is
-  still a recorded body, so the record stays completed and an exact retry still
-  resolves to its operation. VM also clears `tenant_credentials` from its
-  delivery records and escrows and deletes core `credentials` rows for listings
-  no other offering mode binds (`20261106_002_vm_credentials_cleared`).
+  `method` is `ssh`; no other route's body has those fields. The table itself is
+  dropped by a later migration (below). VM also clears `tenant_credentials` from
+  its delivery records and escrows and deletes core `credentials` rows for
+  listings no other offering mode binds (`20261106_002_vm_credentials_cleared`).
+- Every authority creates the authenticated-request replay table,
+  `authenticated_request_replay`, by the migration `kit/authenticated-requests`
+  exports (`authenticated_requests_0001_replay_table`): each storefront chain
+  after its own later migrations, compute provisioning's after its event store's
+  migrations, and the API-credit service's last; the registry creates it in the
+  Alembic revision `20261127_001_registry_replay_table`, from the same
+  statements.
+- The migration chains drop the 0.4.0 replay tables with their rows:
+  `auth_replay_reservations` in every storefront chain, right after the replay
+  table (`20261129_001_drop_auth_replay_reservations`, which core exports),
+  `provisioning_replay_reservations` in compute provisioning's
+  (`20261129_001_drop_provisioning_replay_reservations`), and
+  `publisher_replay_reservations` in the registry's revision
+  `20261127_001_registry_replay_table`, which also renames the listing evidence
+  columns `publisher_publication` and `publisher_updates` to `publication` and
+  `updates`, keeping every row, and refuses to downgrade. The reservations they
+  held answer only version 2 requests, which every authority refuses, so they
+  protect nothing, and replay rows are not evidence.
+- Each compute storefront then deletes the deal-lifecycle routes'
+  `_lifecycle_transport` rows from deal servicing's `servicing_operations`,
+  leaving every other operation row and every evidence item
+  (`20261129_002_vm_lifecycle_transport_rows_deleted`,
+  `bare-metal-storefront-0022-lifecycle-transport-rows-deleted`, each applying
+  the deletion `kit/deal-servicing` exports).
+- Each compute storefront then moves its introductions into introduction custody
+  (`contact_exchange_introductions_into_custody`, which
+  `kit/contact-exchange-storefront` exports to both chains). It creates custody's
+  tables, `custody_introductions` and `custody_held_contacts`, with their triggers,
+  from custody's own statements; copies every row of the plaintext
+  `contact_introductions` table into `custody_introductions` as a tombstone, both
+  contact slots null, roles `buyer` and `seller`, `revealed_at` from the row's
+  `created_at`, `redacted_at` from its `payloads_deleted_at` or else the
+  migration's instant, and the context from its `introduction_package`; and drops
+  `contact_introductions` with its triggers and index. The seller-dispatch claims,
+  `contact_introduction_seller_dispatches`, stay as they are, keyed by the same
+  obligation reference. It runs with SQLite's `secure_delete` on, so every page it
+  frees is overwritten, and needs no keyset. Every contact a 0.3.0 or 0.4.0
+  storefront held is therefore deleted, and a start or read of a pre-upgrade
+  introduction answers the deleted outcome
+  ([contact-exchange settlement](../../openspec/specs/contact-exchange-settlement/spec.md),
+  "An upgraded storefront holds no plaintext contact").
+- Each migration dropping a 0.4.0 replay table, deleting the transport rows, or
+  moving the introductions into custody frees space, so on SQLite the migrate
+  command compacts the database with `VACUUM` once its chain has applied, outside
+  any transaction, in the deployment phase; the registry's command does the same
+  after its Alembic upgrade. For the introductions the compaction is also what
+  removes a contact an earlier release left in a page it freed when a redaction
+  shrank the row, which another table may since have reused: it rewrites every
+  page from the live rows. A compaction that fails is reported naming the command, stays owed
+  in the database header, and runs at the command's next run, which needs free
+  disk of about the database's size; `--check` never compacts. On PostgreSQL the
+  registry's `DROP TABLE` returns the space itself.
 
 How these migrations fail is
 [`migrations-at-startup.md`, "Migrations fail forward"](../guidance/repository/migrations-at-startup.md#migrations-fail-forward).
@@ -743,7 +947,7 @@ Versioned buyer run logs have their own explicit migration before recovery.
 For an identity-contract cutover, authenticated mutations remain quiesced
 until every participating registry, storefront, service peer, and exact client reports the pinned version and capabilities.
 Rollback is limited to the boundary before the identity schema cutover and
-before provider or settlement mutations resume. After version 2 effects run
+before provider or settlement mutations resume. After authenticated effects run
 against migrated state, operators recover by rolling forward from current
 identity history and operation journals rather than restoring stale state.
 

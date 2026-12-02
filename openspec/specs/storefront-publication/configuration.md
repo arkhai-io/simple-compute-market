@@ -100,7 +100,7 @@ poll interval that is not positive seconds.
 In the two compute storefronts `settlement_servicing_interval_seconds` paces the
 `settlement-servicing` loop, which runs the settlement worker alone; each of the other
 three servicing loops has its own key
-([`ARCHITECTURE.md`, "Operator lifecycle controls"](../../../docs/development/ARCHITECTURE.md#operator-lifecycle-controls)):
+([market composition, "Storefront composition kit"](../market-composition/architecture.md#storefront-composition-kit)):
 
 | Loop | VM | Bare metal |
 |---|---|---|

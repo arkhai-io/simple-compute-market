@@ -206,8 +206,15 @@ class EndSession:
         return Classification.model_validate_json(row[0]) if row[0] is not None else None
 
     def selected_end(self, negotiation_id: str) -> FinalRequest | None:
-        requests = self.requests(negotiation_id)
-        return requests[0] if requests else None
+        """The deal's end: the earliest request that echoes no other.
+
+        A request naming a controlling end is that end's evidence, never an end
+        of its own, even where its instant, read on another clock, is earlier.
+        See openspec/specs/deal-lifecycle/spec.md, "End service keeps the
+        earliest final request".
+        """
+        return next((request for request in self.requests(negotiation_id)
+                     if request.controlling_source_ref is None), None)
 
     def view(self, negotiation_id: str) -> DeliveryView:
         record = self.read(negotiation_id)
@@ -326,6 +333,13 @@ class EndSession:
     def _validate_controlling(
         self, request: FinalRequest, classification: Classification | None, source_ref: str,
     ) -> None:
+        """Refuse a correlated report unless it preserves its controlling end.
+
+        A controlling end precedes the report it controls, except this journal's
+        own missed delivery deadline: a site report timed on a clock behind the
+        storefront's can name an earlier instant for the same end, and it is
+        still that end's evidence, never an end of its own (``selected_end``).
+        """
         row = self.conn.execute(
             """SELECT request,classification FROM servicing_final_requests
                WHERE negotiation_id=? AND source_ref=?""", (request.negotiation_id, source_ref),
@@ -334,7 +348,7 @@ class EndSession:
             raise ValueError("correlated end requires its verified controlling request")
         controlling = FinalRequest.model_validate_json(row[0])
         if (classification is None or Classification.model_validate_json(row[1]).kind != classification.kind
-                or controlling.ended_at > request.ended_at):
+                or (controlling.ended_at > request.ended_at and controlling.source != "delivery_deadline")):
             raise ValueError("correlated report must preserve its controlling classification and end")
         if not classification.lawful:
             key = stable_ref(request.negotiation_id, "filing", source_ref)
@@ -468,11 +482,7 @@ class EndSession:
         openspec/specs/deal-lifecycle/spec.md, "Delivery authorization
         delegates payment interpretation".
         """
-        deal = read_seller_deal(self.conn, record.negotiation_id)
-        if deal is None or deal.once_only:
-            return False
-        observed_at = self.payment_observed_at(record.negotiation_id, record.commitment_ref)
-        return observed_at is None or observed_at < record.deadline
+        return payment_unobserved(self, record, record.deadline)
 
     def admit(
         self, negotiation_id: str, phase: DeliveryPhase, expected_revision: int, *, now: int,
@@ -556,3 +566,19 @@ class EndSession:
             "SELECT digest FROM servicing_operations WHERE negotiation_id=? AND operation_key=?",
             (negotiation_id, operation_key),
         ).fetchone()[0] == digest
+
+
+def payment_unobserved(session: EndSession, record: DeliveryRecord, instant: int) -> bool:
+    """Whether the deal still awaits a payment observation made at or after ``instant``.
+
+    True for a deal that is not once-only until such an observation exists:
+    its buyer ends it at the payment authority, so only a later observation can
+    record that earlier end, and an end the storefront would record at
+    ``instant`` waits for it. A once-only deal, and one with no seller
+    projection, which has no payment watch, never waits.
+    """
+    deal = read_seller_deal(session.conn, record.negotiation_id)
+    if deal is None or deal.once_only:
+        return False
+    observed_at = session.payment_observed_at(record.negotiation_id, record.commitment_ref)
+    return observed_at is None or observed_at < instant

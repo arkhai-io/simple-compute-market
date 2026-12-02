@@ -50,9 +50,10 @@ from tests.e2e.roles.scenarios.bare_metal.conftest import _pinned, lane_setting
 from tests.e2e.roles.helpers.compute_deal import (
     advance_fulfillment_to,
     advance_storefront,
+    assert_event_delivery_held,
     assert_lease_watchdog_held,
+    deliver_site_events,
     dry_run_storefront,
-    wait_for_stage_event,
 )
 from tests.e2e.roles.helpers.compute_deal_stages import (
     BUYER_INITIAL_PRICE,
@@ -91,6 +92,7 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
     Stage11a2_ReleaseTeardownGateAndDrain,
     Stage11a_TeardownDispatch,
     Stage11b_TeardownCompletion,
+    Stage11c_LeaseEventsRecorded,
     alkahest_opening,
 )
 from tests.e2e.roles.helpers.domain_deal import require_state
@@ -113,7 +115,8 @@ pytestmark = [
     # The module advances the storefront's loops, fulfillment convergence, and
     # lease expiry itself.
     pytest.mark.usefixtures(
-        "storefront_loops_held", "fulfillment_convergence_held", "lease_watchdog_held"
+        "storefront_loops_held", "fulfillment_convergence_held", "lease_watchdog_held",
+        "event_delivery_held", "capacity_reservation_watchdog_held",
     ),
     pytest.mark.e2e_bare_metal_mock_deal,
 ]
@@ -337,6 +340,10 @@ class TestStage11b_TeardownCompletion(Stage11b_TeardownCompletion):
     pass
 
 
+class TestStage11c_LeaseEventsRecorded(Stage11c_LeaseEventsRecorded):
+    pass
+
+
 # ===========================================================================
 # Phase 12 — a second deal on the freed machine (bare metal's own)
 # ===========================================================================
@@ -483,11 +490,9 @@ class TestStage12e_CapacityReleasedOnce:
         advance_fulfillment_to(
             provisioning_client, deal_state.second_fulfillment_id, "torn_down"
         )
+        assert_event_delivery_held(provisioning_client)
         provisioning_client.check_leases()
-        wait_for_stage_event(
-            storefront_admin_client, "fulfillment", "capacity_released",
-            negotiation_id=negotiation_id, timeout=10.0,
-        )
+        deliver_site_events(provisioning_client)
 
         events = storefront_admin_client.get_events(
             stage="fulfillment", negotiation_id=negotiation_id

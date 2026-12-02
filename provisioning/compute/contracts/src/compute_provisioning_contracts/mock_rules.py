@@ -65,7 +65,10 @@ class MockRouteMount:
         """The mount's five route declarations, in the order they resolve.
 
         Rule add, rules list, rule delete, rule resume, and job evaluate. No two
-        of them can match one request, so the order decides nothing.
+        of them can match one request, so the order decides nothing. The rule
+        writes are ``recorded``: a rule added without an ID is a new rule, and a
+        delete or resume by ID acts on a rule re-added since; the list and the
+        dry-run evaluation are ``rerun``.
         """
 
         rules = f"{self.prefix}{_RULES}"
@@ -75,18 +78,21 @@ class MockRouteMount:
                 "path": rules,
                 "operation": self.operation("rule_add"),
                 "roles": _ROLES,
+                "exact_retry": "recorded",
             },
             {
                 "method": "GET",
                 "path": rules,
                 "operation": self.operation("rules_list"),
                 "roles": _ROLES,
+                "exact_retry": "rerun",
             },
             {
                 "method": "DELETE",
                 "path": f"{rules}/{_RULE_ID}",
                 "operation": self.operation("rule_delete"),
                 "roles": _ROLES,
+                "exact_retry": "recorded",
                 "path_resource": "rule_id",
             },
             {
@@ -94,6 +100,7 @@ class MockRouteMount:
                 "path": f"{rules}/{_RULE_ID}/resume",
                 "operation": self.operation("rule_resume"),
                 "roles": _ROLES,
+                "exact_retry": "recorded",
                 "path_resource": "rule_id",
             },
             {
@@ -101,6 +108,7 @@ class MockRouteMount:
                 "path": f"{self.prefix}{_EVALUATE}",
                 "operation": self.operation("job_evaluate"),
                 "roles": _ROLES,
+                "exact_retry": "rerun",
             },
         )
 
@@ -140,6 +148,13 @@ class MockRuleCreate(BaseModel):
     matching job fail with that message and takes precedence over
     ``result_stdout``, which replaces the mock's default output. An empty
     ``rule_id`` is assigned by the service.
+
+    ``failure_record``, beside ``fail_with``, is the record of the failed task
+    the mocked run reports, in the form a real run's notification callback
+    writes it (``host``, ``task``, ``msg``, ``tags``, ``module``, ``rc``,
+    ``stdout``, ``stderr``, ``unreachable``, among others), so the failure is
+    classified as a real run's would be. A failure with none is classified as
+    a playbook that failed before any task.
     """
 
     rule_id: str = ""
@@ -147,6 +162,7 @@ class MockRuleCreate(BaseModel):
     pause_before_result: bool = False
     result_stdout: str | None = None
     fail_with: str | None = None
+    failure_record: dict[str, Any] | None = None
 
 
 class MockRuleAdded(BaseModel):
@@ -161,6 +177,9 @@ class MockRuleView(BaseModel):
     match: dict[str, Any]
     pause_before_result: bool
     fail_with: str | None = None
+    #: Whether the rule's failure carries a task's record; the record itself
+    #: is not returned.
+    failure_record: bool = False
     #: Whether the rule replaces the mock's output; the output itself is not
     #: returned.
     result_stdout: bool

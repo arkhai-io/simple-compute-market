@@ -7,63 +7,72 @@ reserve responses the way `kit/site`'s real router does, so a test built
 only against that fake cannot catch a placement-field-required
 regression on either side of the real wire boundary.
 
-This file mounts the real `market_site.router` into a real FastAPI app and
-drives it with the real `market_site_client.SiteCapacityClient`
-over `ASGITransport` -- an actual wire round-trip, not a hand-rolled
-double -- so a future regression in either side of this boundary fails a
-test instead of shipping quietly again.
+This file mounts the real `market_site.router` into a real FastAPI app,
+authenticated by `kit/authenticated-requests`' admission core over the site's
+own route contracts as a hosting service composes it, and drives it with the
+real `market_site_client.SiteCapacityClient` over `ASGITransport` -- an actual
+wire round-trip, not a hand-rolled double -- so a future regression in either
+side of this boundary fails a test instead of shipping quietly again.
 """
 
 from __future__ import annotations
 
-import json
-import time
-
+import sqlite3
+from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from httpx import ASGITransport
-from market_identity import (
-    EMPTY_BODY,
-    Ed25519Signer,
-    ResponseEnvelope,
-    TrustedIdentitySet,
-    canonical_body_hash,
-    sign_response,
+from market_authenticated_requests import (
+    SQLITE_REPLAY_TABLE_MIGRATION,
+    AdmissionCore,
+    Unauthenticated,
+    install,
+    sqlite_replay_store,
 )
+from market_identity import Ed25519Signer, TrustedIdentitySet
+from market_schema_migrations import Chain, Floor, SqliteMigrationConnection, migrate
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from market_resource_pools import DEFAULT_POOL_ID, ResourcePool
+from market_resource_pools import DEFAULT_POOL_ID, ResourcePool, ResourcePoolFacts
 from market_resource_pools.db import Base as ResourcePoolBase
+from market_site.auth import CAPACITY_ROUTE_CONTRACTS, SiteRouteTable
 from market_site.db import Base
 from market_site.ledger import CapacityLedgerService
 from market_site.router import make_capacity_router
 from market_site_client import SiteCapacityClient
-from market_site_client.client import (
-    IDENTITY_IDENTIFIER_HEADER,
-    IDENTITY_SCHEME_HEADER,
-    REQUEST_ID_HEADER,
-    ROLE_HEADER,
-    SIGNATURE_HEADER,
-    SIGNATURE_VERSION_HEADER,
-    TIMESTAMP_HEADER,
-    resolve_capacity_route,
-)
-from starlette.responses import Response
 
 
+# Deterministic development keys; never used on a public network.
 MARKETPLACE_SIGNER = Ed25519Signer(b"\x41" * 32)
 SITE_AUTHORITY_SIGNER = Ed25519Signer(b"\x42" * 32)
 SITE_AUTHORITIES = TrustedIdentitySet(
     identities=(SITE_AUTHORITY_SIGNER.identity,)
 )
+_SELLERS = TrustedIdentitySet(identities=(MARKETPLACE_SIGNER.identity,))
+
+
+def _replay_store(path: Path) -> Any:
+    """The core's replay store over a database its chain built."""
+    chain = Chain(
+        service="the site's replay store",
+        command="site-replay-migrate",
+        baselines=(SQLITE_REPLAY_TABLE_MIGRATION,),
+        floor=Floor("0.0.0"),
+    )
+    connection = sqlite3.connect(path)
+    try:
+        migrate(chain, SqliteMigrationConnection(connection))
+    finally:
+        connection.close()
+    return sqlite_replay_store(lambda: sqlite3.connect(path))
 
 
 @pytest.fixture
-def site_app() -> tuple[FastAPI, CapacityLedgerService]:
+def site_app(tmp_path: Path) -> tuple[Any, CapacityLedgerService]:
     engine = create_engine(
         "sqlite:///:memory:",
         connect_args={"check_same_thread": False},
@@ -82,7 +91,12 @@ def site_app() -> tuple[FastAPI, CapacityLedgerService]:
                 policy_tags={"deliverable_modes": ["vm"]},
             )
         )
-    ledger = CapacityLedgerService(session_factory, unit_claim_keys=("units", "gpu_count"), mirror_dimension="gpu_count")
+    ledger = CapacityLedgerService(
+        session_factory,
+        pool_facts=ResourcePoolFacts(),
+        unit_claim_keys=("units", "gpu_count"),
+        mirror_dimension="gpu_count",
+    )
     ledger.register_resource(
         resource_id="kvm1",
         total_units=1,
@@ -93,61 +107,21 @@ def site_app() -> tuple[FastAPI, CapacityLedgerService]:
 
     app = FastAPI()
     app.include_router(make_capacity_router(lambda: ledger), prefix="/api/v1")
-
-    @app.middleware("http")
-    async def sign_site_response(request: Request, call_next):
-        raw_request = await request.body()
-        request_body = json.loads(raw_request) if raw_request else EMPTY_BODY
-        operation, resource = resolve_capacity_route(
-            request.method,
-            request.url.path,
-            request_body,
-        )
-        response = await call_next(request)
-        raw_response = (
-            b"".join([chunk async for chunk in response.body_iterator])
-            if hasattr(response, "body_iterator")
-            else bytes(response.body)
-        )
-        response_body = json.loads(raw_response) if raw_response else EMPTY_BODY
-        signed = sign_response(
-            signer=SITE_AUTHORITY_SIGNER,
-            envelope=ResponseEnvelope(
-                role="service",
-                principal=SITE_AUTHORITY_SIGNER.identity,
-                method=request.method,
-                operation=operation,
-                resource=resource,
-                request_id=request.headers[REQUEST_ID_HEADER],
-                timestamp=int(time.time()),
-                status=response.status_code,
-                body_hash=canonical_body_hash(response_body),
-            ),
-        )
-        headers = dict(response.headers)
-        headers.update(
-            {
-                SIGNATURE_VERSION_HEADER: signed.protocol,
-                IDENTITY_SCHEME_HEADER: signed.principal.scheme.value,
-                IDENTITY_IDENTIFIER_HEADER: signed.principal.identifier,
-                ROLE_HEADER: signed.role,
-                REQUEST_ID_HEADER: signed.request_id,
-                TIMESTAMP_HEADER: str(signed.timestamp),
-                SIGNATURE_HEADER: signed.proof.value,
-            }
-        )
-        headers.pop("content-length", None)
-        return Response(
-            content=raw_response,
-            status_code=response.status_code,
-            headers=headers,
-            media_type=response.media_type,
-            background=response.background,
-        )
-    return app, ledger
+    core = AdmissionCore(
+        signer=lambda: SITE_AUTHORITY_SIGNER,
+        trust=lambda role: _SELLERS,
+        store=_replay_store(tmp_path / "replay.sqlite3"),
+    )
+    authenticated = install(
+        app,
+        core,
+        routes=SiteRouteTable(CAPACITY_ROUTE_CONTRACTS),
+        unauthenticated=Unauthenticated.of(),
+    )
+    return authenticated, ledger
 
 
-def _client(app: FastAPI) -> SiteCapacityClient:
+def _client(app: Any) -> SiteCapacityClient:
     return SiteCapacityClient(
         "http://test",
         signer=MARKETPLACE_SIGNER,
@@ -167,6 +141,7 @@ class TestOpaqueReservationBoundary:
         client = _client(app)
 
         reservation = await client.reserve(
+            placement_key="neg-1:hold",
             claim={"offering_mode": "vm", "pool_id": "default", "gpu_count": 1},
             deal_ref={"escrow_uid": "escrow-1"},
         )
@@ -189,6 +164,7 @@ class TestOpaqueReservationBoundary:
         client = _client(app)
 
         reservation = await client.reserve(
+            placement_key="neg-2:hold",
             claim={"offering_mode": "vm", "pool_id": "default", "gpu_count": 1},
             deal_ref={"escrow_uid": "escrow-1"},
         )

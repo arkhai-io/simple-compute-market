@@ -34,8 +34,7 @@ from apicredits_storefront.controllers.settle_controller import admin_settle_rou
 from apicredits_storefront.controllers.system_controller import (
     router as system_router,
 )
-from apicredits_storefront.middleware import admin_auth
-from apicredits_storefront.middleware.response_auth import authenticate_response
+from tests.admission import admitted, trust_administrators
 from tests._settings_overrides import settings_overrides
 from tests.integration.credit_negotiation import (
     BUYER_PRINCIPAL,
@@ -57,19 +56,14 @@ async def storefront(db, fake_capacity, key_records, monkeypatch):
     monkeypatch.setattr(container, "resolved_sqlite_client", db)
     monkeypatch.setattr(container, "resolved_negotiation_runtime", runtime)
     monkeypatch.setattr(container, "resolved_marketplace_signer", SELLER_SIGNER)
-    monkeypatch.setattr(
-        admin_auth,
-        "resolve_admin_identities",
-        lambda: TrustedIdentitySet(identities=(ADMIN_SIGNER.identity,)),
-    )
+    trust_administrators(monkeypatch, ADMIN_SIGNER.identity)
     set_stage_event_db_path(db.db_path)
     app = FastAPI()
-    app.middleware("http")(authenticate_response)
     app.include_router(negotiations_router)
     app.include_router(system_router)
     app.include_router(admin_settle_router)
     try:
-        yield app, db, runtime, fake_capacity
+        yield admitted(app), db, runtime, fake_capacity
     finally:
         set_stage_event_db_path(None)
 

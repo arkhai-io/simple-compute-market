@@ -404,8 +404,11 @@ class KeysService:
             "units": quantity,
         }
         # The quota ledger's correlation field is named escrow_uid; its value
-        # here is the neutral fulfillment ID, not a settlement reference.
+        # here is the neutral fulfillment ID, not a settlement reference. The
+        # issuance is the fulfillment's one placement, so a retry of it is
+        # answered with the reservation it made.
         reserved = self._ledger.reserve(
+            placement_key=f"{fulfillment_id}:issuance",
             claim=claim,
             deal_ref={
                 "escrow_uid": fulfillment_id,
@@ -459,7 +462,7 @@ class KeysService:
         *,
         key_id: str,
         amount: int,
-        idempotency_key: str | None = None,
+        idempotency_key: str,
     ) -> dict[str, Any]:
         """Decrement ``amount`` credits. Outcome dict, never raises for
         market-state conditions:
@@ -469,6 +472,10 @@ class KeysService:
           — the idempotency key was already applied
         - ``{"ok": False, "reason": ..., "balance": B}`` — not found /
           revoked / insufficient credits
+
+        A consumption already recorded under its idempotency key is answered
+        as a duplicate before the key's status is judged: the repeat applied
+        before any later revocation, and its caller learns it was charged.
         """
         if amount < 1:
             raise ValueError(f"amount must be >= 1, got {amount}")
@@ -476,28 +483,27 @@ class KeysService:
             key = db.get(ApiKey, key_id)
             if key is None:
                 return {"ok": False, "reason": KEY_NOT_FOUND, "balance": 0}
+            seen = (
+                db.query(ConsumptionEvent)
+                .filter(
+                    ConsumptionEvent.key_id == key_id,
+                    ConsumptionEvent.idempotency_key == idempotency_key,
+                )
+                .first()
+            )
+            if seen is not None:
+                return {
+                    "ok": True,
+                    "consumed": 0,
+                    "duplicate": True,
+                    "balance": int(key.balance or 0),
+                }
             if key.status != "active":
                 return {
                     "ok": False,
                     "reason": KEY_REVOKED,
                     "balance": int(key.balance or 0),
                 }
-            if idempotency_key is not None:
-                seen = (
-                    db.query(ConsumptionEvent)
-                    .filter(
-                        ConsumptionEvent.key_id == key_id,
-                        ConsumptionEvent.idempotency_key == idempotency_key,
-                    )
-                    .first()
-                )
-                if seen is not None:
-                    return {
-                        "ok": True,
-                        "consumed": 0,
-                        "duplicate": True,
-                        "balance": int(key.balance or 0),
-                    }
             balance = int(key.balance or 0)
             if balance < amount:
                 return {
@@ -522,7 +528,7 @@ class KeysService:
             self.consume(
                 key_id=str(item["key_id"]),
                 amount=int(item["amount"]),
-                idempotency_key=item.get("idempotency_key"),
+                idempotency_key=str(item["idempotency_key"]),
             )
             for item in items
         ]

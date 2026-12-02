@@ -433,7 +433,7 @@ async def test_failure_policy_injects_ordered_quota_event_and_webhook_handlers(
     assert result.context["state"] is None
 
 
-async def test_payment_refusal_releases_hold_using_negotiation_not_transaction(
+async def test_payment_refusal_releases_the_negotiations_hold_by_its_reservation(
     tmp_path, monkeypatch,
 ):
     from apicredits_storefront import container
@@ -480,7 +480,7 @@ async def test_payment_refusal_releases_hold_using_negotiation_not_transaction(
     assert result["status"] == "error"
     release_args = capacity.release.await_args
     assert release_args.kwargs["capacity_reservation_id"] == "alloc-refused"
-    assert release_args.kwargs["deal_ref"] == {"negotiation_id": "neg-refused"}
+    assert "deal_ref" not in release_args.kwargs
     assert release_args.kwargs["failure_reason"] == "quota_exhausted"
     assert await db.load_capacity_hold(negotiation_id="neg-refused") is None
     reopen.assert_awaited_once()

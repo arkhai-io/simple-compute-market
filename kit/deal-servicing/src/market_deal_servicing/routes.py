@@ -1,6 +1,18 @@
-"""Mountable signed lifecycle routes with immutable role and Agreement bindings."""
+"""Mountable signed lifecycle routes with immutable role and Agreement bindings.
 
-from __future__ import annotations
+The routes admit their requests through the storefront's admission core, in its
+dependency form: the core verifies each version 3 request, reserves it, and signs
+every answer, so a route sees only a request the core admitted. Every route
+re-runs an exact retry (``LIFECYCLE_ROUTES``): a submit and a peer message are
+keyed by their ``operation_key``, and the rest are reads. The administrator routes
+admit the core's trusted administrators; the buyer routes admit any verified
+principal under the buyer role, and each refuses one that is not its Agreement's
+buyer after admission.
+
+Evidence is kept as records: a write's request record and exact body when it is
+admitted, and the signed answer's record and exact body through
+:func:`lifecycle_outcome_capture`, which the storefront registers on its core.
+"""
 
 import asyncio
 import base64
@@ -10,30 +22,31 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, TypeAlias
-from urllib.parse import urlencode
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
+from market_authenticated_requests import Admitted, AdmissionCore, RouteAdmission, SignedOutcome, path_resource
 from market_deal_lifecycle.acknowledgements import verify_end_acknowledgement
 from market_deal_lifecycle_contracts.models import (
-    EndDeliveryMessage, SignedEndDeliveryReceipt,
-    CommitMessage, EvidenceItem, HintMessage, LifecycleCommand, ListDealsRequest,
-    SubmitResponse, WireModel,
+    CommitMessage, EndDeliveryMessage, EvidenceItem, HintMessage, LifecycleCommand, ListDealsRequest,
+    SignedEndDeliveryReceipt, SubmitResponse, WireModel,
 )
-from market_deal_lifecycle_contracts.routes import lifecycle_route
-from market_identity import (
-    EMPTY_BODY, AuthenticatedRequest, Identity, ResponseEnvelope, SignatureProof,
-    Signer, TrustedIdentitySet, canonical_body_hash, canonical_json, sign_response, verify_request,
-)
+from market_deal_lifecycle_contracts.routes import LIFECYCLE_ROUTES, has_target, lifecycle_route
+from market_identity import Identity, canonical_json
+from market_identity.records import principal_identity
 
 from .end import EndService
+from .evidence import EvidenceSession, in_transaction, transaction
 from .ingress import DeliveryIngress
-from .evidence import EvidenceSession, in_transaction
 from .journal import EndSession
 from .seller import SellerServicing
 
 Peer: TypeAlias = CommitMessage | HintMessage
 PeerHandler = Callable[[Peer], Awaitable[SubmitResponse]]
+
+#: The operations the lifecycle routes serve, whose signed answers
+#: :func:`lifecycle_outcome_capture` keeps.
+LIFECYCLE_OPERATIONS: frozenset[str] = frozenset(str(route["operation"]) for route in LIFECYCLE_ROUTES)
 
 
 @dataclass(frozen=True)
@@ -49,35 +62,40 @@ class LifecycleRouteBinding:
 class LifecycleRouteServices:
     seller: SellerServicing
     binding: Callable[[str], LifecycleRouteBinding]
-    signer: Signer
-    administrators: TrustedIdentitySet
     peer: PeerHandler
     ingress: DeliveryIngress | None = None
     end: EndService | None = None
 
 
 def create_lifecycle_router(
-    services: Callable[[Request], LifecycleRouteServices],
+    services: Callable[[], LifecycleRouteServices], *, core: AdmissionCore,
 ) -> APIRouter:
     """Resolve lifespan-owned services, never a domain or global container.
 
-    The injected commit handler shares the domain's settlement implementation;
-    it verifies the authority before effects. Hint handlers read the authority.
-    Neither callback receives buyer authority commands. Mutating handlers must
-    recover unknown results under the peer message's stable operation key.
+    ``core`` is the admission core of the storefront mounting the routes, whose
+    trust holds its administrators under the ``admin`` role and admits every
+    verified principal under ``buyer``. The injected commit handler shares the
+    domain's settlement implementation; it verifies the authority before effects.
+    Hint handlers read the authority. Neither callback receives buyer authority
+    commands. Mutating handlers must recover unknown results under the peer
+    message's stable operation key.
     """
     router = APIRouter()
 
-    async def dispatch(request: Request, operation: str, negotiation_id: str = "") -> Response:
-        svc = await asyncio.to_thread(services, request)
+    def admission(operation: str) -> Any:
         route = lifecycle_route(operation)
-        resource = negotiation_id
-        if operation == "lifecycle_list" and request.query_params:
-            resource = "?" + urlencode(sorted(request.query_params.multi_items()))
-        body: Any = EMPTY_BODY
-        raw = await request.body()
+        return Depends(RouteAdmission(
+            core, operation=operation, roles=route["roles"], exact_retry=route["exact_retry"],
+            resource=path_resource(route["path_resource"]) if has_target(operation) else None,
+        ))
+
+    async def dispatch(request: Request, admitted: Admitted, negotiation_id: str = "") -> Response:
+        operation = admitted.binding.operation
+        svc = await asyncio.to_thread(services)
+        role = admitted.request.role
+        raw = admitted.body
+        body: Any = None
         status = 200
-        envelope = None
         try:
             if raw:
                 body = json.loads(raw)
@@ -88,41 +106,22 @@ def create_lifecycle_router(
             if request.method == "GET" and raw:
                 raise ValueError("a lifecycle read has no body")
             binding = await asyncio.to_thread(svc.binding, negotiation_id) if negotiation_id else None
-            if binding is not None and svc.signer.identity != binding.seller:
-                raise RuntimeError("lifecycle signer is not the Agreement seller")
-            role = route["roles"][0]
-            expected = (TrustedIdentitySet(identities=(binding.buyer,))
-                        if role == "buyer" and binding is not None else svc.administrators)
-            envelope = _authenticate(request, operation, resource, body, expected, svc.seller.clock())
-            # A transport retry may refresh timestamp/proof, never signed content.
-            assert envelope is not None
-            verified = verify_request(
-                envelope, body=body, now=svc.seller.clock(), max_skew=300,
-                expected_role=role, expected_method=request.method, expected_operation=operation,
-                expected_resource=resource, expected_principals=expected,
-            )
-            assert verified.reservation is not None
-            request_hash = verified.reservation.request_hash
-            def retain_request(conn):
-                if not EndSession(conn).check_and_record(
-                    "_lifecycle_transport",
-                    hashlib.sha256(canonical_json([envelope.principal.model_dump(mode="json"), envelope.request_id])).hexdigest(),
-                    request_hash,
-                ):
-                    raise RouteRefusal(409, "request ID changes signed content")
-                if negotiation_id and raw:
-                    EvidenceSession(conn).put(negotiation_id, EvidenceItem(
-                        evidence_id="lifecycle-request:" + hashlib.sha256(canonical_json(envelope)).hexdigest(),
+            if role == "buyer" and binding is not None and admitted.request.principal != binding.buyer:
+                raise RouteRefusal(403, "the request is not signed by the Agreement's buyer")
+            if negotiation_id and raw:
+                record = admitted.record
+                await in_transaction(svc.seller.path, lambda conn: EvidenceSession(conn).put(
+                    negotiation_id, EvidenceItem(
+                        evidence_id="lifecycle-request:" + hashlib.sha256(canonical_json(record)).hexdigest(),
                         kind="lifecycle_peer" if role == "buyer" else "lifecycle_submit",
                         classification="buyer_observation" if role == "buyer" else "seller_assertion",
                         recorded_at=svc.seller.clock(), body=base64.b64encode(raw),
-                        headers=dict(request.headers),
-                        context={"authenticated_request": envelope.model_dump(mode="json")},
-                    ))
-            await in_transaction(svc.seller.path, retain_request)
+                        context={"request": record.model_dump(mode="json")},
+                    ),
+                ))
             result: WireModel
             if operation == "lifecycle_list":
-                # Bind the complete page selector into the signed resource.
+                # The page selector is the query, which the request's signature covers.
                 query = dict(request.query_params)
                 if len(query) != len(request.query_params.multi_items()):
                     raise ValueError("duplicate lifecycle page selector")
@@ -137,7 +136,7 @@ def create_lifecycle_router(
                 if command.negotiation_id != negotiation_id:
                     raise ValueError("command names another negotiation")
                 result = SubmitResponse(outcome=await svc.seller.submit(
-                    command, actor=envelope.principal, reason=reason,
+                    command, actor=admitted.request.principal, reason=reason,
                 ))
             elif operation == "lifecycle_buyer_read":
                 result = await asyncio.to_thread(svc.seller.delivery_read, negotiation_id)
@@ -153,9 +152,7 @@ def create_lifecycle_router(
                     raise RouteRefusal(503, "delivery servicing is unavailable")
                 if svc.ingress.path.resolve() != svc.seller.path.resolve() or svc.end.path.resolve() != svc.seller.path.resolve():
                     raise RuntimeError("lifecycle delivery services must share persistence")
-                acknowledgement = await asyncio.to_thread(
-                    svc.ingress.end_delivery, envelope, body=raw, headers=dict(request.headers),
-                )
+                acknowledgement = await asyncio.to_thread(svc.ingress.end_delivery, admitted.record, body=raw)
                 try:
                     await svc.end.drive_physical(negotiation_id)
                 except Exception:
@@ -186,86 +183,88 @@ def create_lifecycle_router(
             status, payload = 404, {"detail": "accepted negotiation not found"}
         except (ValueError, TypeError) as exc:
             status, payload = 422, {"detail": str(exc)}
-        signed = sign_response(signer=svc.signer, envelope=ResponseEnvelope(
-            role="seller", principal=svc.signer.identity, method=request.method, operation=operation,
-            resource=resource, request_id=request.headers.get("X-Market-Request-ID", "unauthenticated"),
-            timestamp=svc.seller.clock(), status=status, body_hash=canonical_body_hash(payload),
-        ))
-        rendered = canonical_json(payload)
-        headers = _headers(signed)
-        if status == 200 and isinstance(body, dict) and body.get("kind") == "end_delivery":
-            assert envelope is not None and binding is not None
-            verify_end_acknowledgement(SignedEndDeliveryReceipt(
-                request=envelope, request_body=base64.b64encode(raw), response=signed,
-                response_body=base64.b64encode(rendered),
-            ), negotiation_id=negotiation_id, buyer=binding.buyer, seller=binding.seller)
-        if envelope is not None and negotiation_id:
-            await in_transaction(svc.seller.path, lambda conn: EvidenceSession(conn).put(negotiation_id, EvidenceItem(
-                    evidence_id="lifecycle-response:" + hashlib.sha256(canonical_json(signed)).hexdigest(),
-                    kind="lifecycle_response", classification="seller_assertion",
-                    recorded_at=signed.timestamp, body=base64.b64encode(rendered), headers=headers,
-                    context={"authenticated_response": signed.model_dump(mode="json")},
-            )))
-        return Response(rendered, status_code=status, headers=headers, media_type="application/json")
+        return Response(canonical_json(payload), status_code=status, media_type="application/json")
 
     @router.get("/api/v1/admin/lifecycle")
-    async def list_deals(request: Request):
-        return await dispatch(request, "lifecycle_list")
+    async def list_deals(request: Request, admitted: Admitted = admission("lifecycle_list")):
+        return await dispatch(request, admitted)
 
     @router.post("/api/v1/admin/lifecycle/{negotiation_id}")
-    async def submit(request: Request, negotiation_id: str):
-        return await dispatch(request, "lifecycle_submit", negotiation_id)
+    async def submit(request: Request, negotiation_id: str, admitted: Admitted = admission("lifecycle_submit")):
+        return await dispatch(request, admitted, negotiation_id)
 
     @router.get("/api/v1/admin/lifecycle/{negotiation_id}")
-    async def seller_read(request: Request, negotiation_id: str):
-        return await dispatch(request, "lifecycle_seller_read", negotiation_id)
+    async def seller_read(
+        request: Request, negotiation_id: str, admitted: Admitted = admission("lifecycle_seller_read"),
+    ):
+        return await dispatch(request, admitted, negotiation_id)
 
     @router.post("/api/v1/negotiations/{negotiation_id}/lifecycle")
-    async def peer(request: Request, negotiation_id: str):
-        return await dispatch(request, "lifecycle_peer", negotiation_id)
+    async def peer(request: Request, negotiation_id: str, admitted: Admitted = admission("lifecycle_peer")):
+        return await dispatch(request, admitted, negotiation_id)
 
     @router.get("/api/v1/negotiations/{negotiation_id}/lifecycle")
-    async def buyer_read(request: Request, negotiation_id: str):
-        return await dispatch(request, "lifecycle_buyer_read", negotiation_id)
+    async def buyer_read(
+        request: Request, negotiation_id: str, admitted: Admitted = admission("lifecycle_buyer_read"),
+    ):
+        return await dispatch(request, admitted, negotiation_id)
 
     return router
+
+
+def lifecycle_outcome_capture(
+    services: Callable[[], LifecycleRouteServices],
+) -> Callable[[SignedOutcome], None]:
+    """Keep the storefront's signed answer to a lifecycle request about one deal.
+
+    For the storefront's admission core to call with each signed answer to a
+    verified lifecycle request (:data:`LIFECYCLE_OPERATIONS`). The answer is kept
+    as a ``lifecycle_response`` item, its record and exact body, when it names a
+    deal this storefront serves and its request came from a party of that deal:
+    a buyer request signed by anyone else is refused, and kept by no one. A
+    successful end-delivery answer is first checked as the receipt the buyer
+    keeps, so a storefront whose signing identity is not the Agreement's seller
+    never hands out an acknowledgement that does not verify.
+    """
+
+    def capture(outcome: SignedOutcome) -> None:
+        request = outcome.request
+        negotiation_id = request.resource
+        if request.operation not in LIFECYCLE_OPERATIONS or negotiation_id is None:
+            return
+        svc = services()
+        try:
+            binding = svc.binding(negotiation_id)
+        except KeyError:
+            return
+        if request.role == "buyer" and principal_identity(request.principal) != binding.buyer:
+            return
+        if outcome.response.status == 200 and _ends_delivery(outcome.request_body):
+            verify_end_acknowledgement(SignedEndDeliveryReceipt(
+                request=request, request_body=base64.b64encode(outcome.request_body),
+                response=outcome.response, response_body=base64.b64encode(outcome.response_body),
+            ), negotiation_id=negotiation_id, buyer=binding.buyer, seller=binding.seller)
+        response = outcome.response
+        with transaction(svc.seller.path) as conn:
+            EvidenceSession(conn).put(negotiation_id, EvidenceItem(
+                evidence_id="lifecycle-response:" + hashlib.sha256(canonical_json(response)).hexdigest(),
+                kind="lifecycle_response", classification="seller_assertion",
+                recorded_at=response.timestamp, body=base64.b64encode(outcome.response_body),
+                context={"response": response.model_dump(mode="json")},
+            ))
+
+    return capture
+
+
+def _ends_delivery(body: bytes) -> bool:
+    try:
+        value = json.loads(body) if body else None
+    except ValueError:
+        return False
+    return isinstance(value, dict) and value.get("kind") == "end_delivery"
 
 
 class RouteRefusal(ValueError):
     def __init__(self, status: int, reason: str):
         super().__init__(reason)
         self.status = status
-
-
-def _authenticate(request, operation, resource, body, expected, now) -> AuthenticatedRequest:
-    try:
-        headers = request.headers
-        principal = Identity(scheme=headers["X-Market-Identity-Scheme"],
-                             identifier=headers["X-Market-Identity-Identifier"])
-        envelope = AuthenticatedRequest(
-            protocol=headers["X-Market-Signature-Version"], principal=principal,
-            role=headers["X-Market-Role"], method=request.method, operation=operation, resource=resource,
-            request_id=headers["X-Market-Request-ID"], timestamp=int(headers["X-Market-Timestamp"]),
-            body_hash=canonical_body_hash(body),
-            proof=SignatureProof(scheme=principal.scheme, value=headers["X-Market-Signature"]),
-        )
-    except (KeyError, ValueError) as exc:
-        raise RouteRefusal(401, "malformed marketplace v2 authentication") from exc
-    verified = verify_request(
-        envelope, body=body, now=now, max_skew=300, expected_role=lifecycle_route(operation)["roles"][0],
-        expected_method=request.method, expected_operation=operation, expected_resource=resource,
-        expected_principals=expected,
-    )
-    if not verified.verified:
-        raise RouteRefusal(403, "lifecycle authentication failed: " + verified.code.value)
-    return envelope
-
-
-def _headers(envelope) -> dict[str, str]:
-    return {
-        "X-Market-Signature-Version": envelope.protocol,
-        "X-Market-Identity-Scheme": envelope.principal.scheme.value,
-        "X-Market-Identity-Identifier": envelope.principal.identifier,
-        "X-Market-Role": envelope.role, "X-Market-Request-ID": envelope.request_id,
-        "X-Market-Timestamp": str(envelope.timestamp), "X-Market-Signature": envelope.proof.value,
-    }

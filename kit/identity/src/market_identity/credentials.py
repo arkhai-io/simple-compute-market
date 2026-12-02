@@ -1,4 +1,11 @@
-"""Explicit buyer credential providers with no fallback or raw-value provider."""
+"""Explicit buyer credential providers with no fallback or raw-value provider.
+
+A provider generates, loads and deletes the secret an exact reference names. The
+keyring and secret-file providers also store a secret handed to them, for exactly
+what the configured account service delivers at login -- the account key and the
+login's refresh token -- under the same checks as generation; the environment
+provider is read-only.
+"""
 
 from __future__ import annotations
 
@@ -57,6 +64,10 @@ class CredentialProvider(Protocol):
     def delete(self, reference: CredentialReference) -> None:
         """Delete the exact reference after provider-specific revalidation."""
 
+    def store(self, reference: CredentialReference, secret: bytes, *, replace: bool = False) -> None:
+        """Store ``secret`` at the exact reference: exclusively, as generation does,
+        unless ``replace`` allows an existing secret there to be replaced."""
+
 
 class CredentialProviderRegistry:
     """Closed exact dispatch for approved credential providers."""
@@ -96,6 +107,9 @@ class CredentialProviderRegistry:
 
     def delete(self, reference: CredentialReference) -> None:
         self.provider(reference).delete(reference)
+
+    def store(self, reference: CredentialReference, secret: bytes, *, replace: bool = False) -> None:
+        self.provider(reference).store(reference, secret, replace=replace)
 
     @property
     def kinds(self) -> tuple[str, ...]:
@@ -145,6 +159,19 @@ class KeyringCredentialProvider:
             raise
         except BaseException as exc:
             raise CredentialProviderError(reference, "generate", "backend error") from exc
+
+    def store(self, reference: CredentialReference, secret: bytes, *, replace: bool = False) -> None:
+        value = _storable(reference, secret).decode("utf-8")
+        service, entry = _keyring_parts(reference)
+        keyring = self._backend(reference, "store")
+        try:
+            if not replace and keyring.get_password(service, entry) is not None:
+                raise CredentialProviderError(reference, "store", "entry already exists")
+            keyring.set_password(service, entry, value)
+        except CredentialProviderError:
+            raise
+        except BaseException as exc:
+            raise CredentialProviderError(reference, "store", "backend error") from exc
 
     def delete(self, reference: CredentialReference) -> None:
         service, entry = _keyring_parts(reference)
@@ -220,50 +247,36 @@ class SecretFileCredentialProvider:
             )
         path = Path(reference.locator)
         _validate_parent(path, reference, "generate")
-        flags = (
-            os.O_WRONLY
-            | os.O_CREAT
-            | os.O_EXCL
-            | getattr(os, "O_CLOEXEC", 0)
-            | getattr(os, "O_NOFOLLOW", 0)
-        )
-        if not getattr(os, "O_NOFOLLOW", 0):
-            raise CredentialProviderError(
-                reference,
-                "generate",
-                "platform lacks no-follow file support",
-            )
-        try:
-            fd = os.open(path, flags, 0o600)
-        except FileExistsError as exc:
-            raise CredentialProviderError(
-                reference,
-                "generate",
-                "secret file already exists",
-            ) from exc
-        except OSError as exc:
-            raise CredentialProviderError(
-                reference,
-                "generate",
-                "secret file cannot be created safely",
-            ) from exc
-        try:
-            os.fchmod(fd, 0o600)
-            payload = _new_ed25519_seed().encode("ascii")
-            written = 0
-            while written < len(payload):
-                written += os.write(fd, payload[written:])
-            os.fsync(fd)
-        except BaseException:
-            os.close(fd)
-            try:
-                path.unlink()
-            except OSError:
-                pass
-            raise
-        else:
-            os.close(fd)
+        _write_exclusive(path, _new_ed25519_seed().encode("ascii"), reference, "generate")
+        _fsync_directory(path.parent)
+
+    def store(self, reference: CredentialReference, secret: bytes, *, replace: bool = False) -> None:
+        payload = _storable(reference, secret)
+        if reference.provider is not CredentialProviderKind.SECRET_FILE:
+            raise CredentialProviderError(reference, "store", "provider kind mismatch")
+        path = Path(reference.locator)
+        _validate_parent(path, reference, "store")
+        if not replace:
+            _write_exclusive(path, payload, reference, "store")
             _fsync_directory(path.parent)
+            return
+        # A replacement is written beside the secret and renamed over it, so a reader
+        # sees the old secret or the new one, never a partial file. Renaming replaces
+        # the name itself and never follows a symlink there, but a name that is not
+        # an owner-only regular file is refused rather than replaced.
+        _require_replaceable(path, reference)
+        staged = path.with_name(f".{path.name}.{secrets.token_hex(8)}.staged")
+        _write_exclusive(staged, payload, reference, "store")
+        try:
+            os.replace(staged, path)
+        except OSError as exc:
+            staged.unlink(missing_ok=True)
+            raise CredentialProviderError(
+                reference,
+                "store",
+                "secret file cannot be replaced safely",
+            ) from exc
+        _fsync_directory(path.parent)
 
     def delete(self, reference: CredentialReference) -> None:
         path = Path(reference.locator)
@@ -331,6 +344,13 @@ class EnvironmentCredentialProvider:
         raise CredentialProviderError(
             reference,
             "delete",
+            "environment provider is read-only",
+        )
+
+    def store(self, reference: CredentialReference, secret: bytes, *, replace: bool = False) -> None:
+        raise CredentialProviderError(
+            reference,
+            "store",
             "environment provider is read-only",
         )
 
@@ -406,6 +426,82 @@ def _open_secret_file(reference: CredentialReference, *, operation: str) -> int:
     except BaseException:
         os.close(fd)
         raise
+
+
+def _storable(reference: CredentialReference, secret: bytes) -> bytes:
+    """``secret`` as a provider stores it: non-empty UTF-8 text within the bound a
+    load accepts, since a keyring holds text and a load refuses anything longer."""
+
+    if not isinstance(secret, bytes) or not secret:
+        raise CredentialProviderError(reference, "store", "secret is empty")
+    if len(secret) > _MAX_SECRET_BYTES:
+        raise CredentialProviderError(reference, "store", "secret exceeds bounded size")
+    try:
+        secret.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise CredentialProviderError(reference, "store", "secret is not text") from exc
+    return secret
+
+
+def _write_exclusive(path: Path, payload: bytes, reference: CredentialReference, operation: str) -> None:
+    """Create ``path`` owner-only, never through a symlink or over an existing file,
+    holding ``payload``, fsynced; a failed write leaves no partial file."""
+
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if not nofollow:
+        raise CredentialProviderError(
+            reference,
+            operation,
+            "platform lacks no-follow file support",
+        )
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_CLOEXEC", 0) | nofollow
+    try:
+        fd = os.open(path, flags, 0o600)
+    except FileExistsError as exc:
+        raise CredentialProviderError(
+            reference,
+            operation,
+            "secret file already exists",
+        ) from exc
+    except OSError as exc:
+        raise CredentialProviderError(
+            reference,
+            operation,
+            "secret file cannot be created safely",
+        ) from exc
+    try:
+        os.fchmod(fd, 0o600)
+        written = 0
+        while written < len(payload):
+            written += os.write(fd, payload[written:])
+        os.fsync(fd)
+    except BaseException:
+        os.close(fd)
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        raise
+    else:
+        os.close(fd)
+
+
+def _require_replaceable(path: Path, reference: CredentialReference) -> None:
+    """Refuse to replace anything at ``path`` but an owner-only regular file, or
+    nothing at all."""
+
+    try:
+        status = path.stat(follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise CredentialProviderError(reference, "store", "secret file is unsafe") from exc
+    if (
+        not stat.S_ISREG(status.st_mode)
+        or status.st_uid != os.getuid()
+        or stat.S_IMODE(status.st_mode) & 0o077
+    ):
+        raise CredentialProviderError(reference, "store", "secret file is unsafe")
 
 
 def _validate_parent(

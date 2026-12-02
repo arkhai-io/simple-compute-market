@@ -8,6 +8,12 @@ A Resource Pool groups candidate Physical Resources and records the provider kin
 
 It does not choose a Settlement Resource and does not define the FulfillmentProvider contract. Keeping those responsibilities separate prevents administrative configuration from becoming an implicit scheduling algorithm and avoids a reverse dependency from the pool authority into fulfillment.
 
+The authority is provider-neutral, so it is a repository-wide kit rather than compute-family knowledge. It stores a pool's provider as an opaque string and validates configuration through provider-owned handlers; playbooks live in the domain adapters and the provisioning service's configuration; API credits, a domain with no family, runs a pool through it; and `kit/fulfillment`, a repository-wide kit, depends on it. A pool behaviour that is intrinsically compute belongs to a provider's handler or to the compute family kit, never to this kit. Moving it under the compute family would put fulfillment and both API-credit packages out of scope.
+
+The site authority decides on a pool's facts but reads none of its storage: it defines a pool-facts port, and this authority answers it with `ResourcePoolFacts` in `market_resource_pools.pool_facts`, which reads the stored pool in the caller's session and resolves its provider against the composition's host requirement into whether its declarations need a host (`pool_needs_host` in `market_resource_pools.host_requirement`, the one host rule this kit keeps). The port is structural, the values it returns included, so the reader returns its own `StoredPoolFacts` and imports nothing from the site authority: each composition root builds the reader and hands it to the ledger, and the edge runs from the root to both authorities, never between them ([site capacity, "Declared capacity and connection identity"](../site-capacity/architecture.md#declared-capacity-and-connection-identity)). `kit/resource-pools/tests/unit/test_import_boundaries.py` forbids `market_site` in this kit, every import form included, since nothing else would catch a reverse edge: the layer and scope rules cannot see the kit-area order, and acyclicity fails only once both directions exist.
+
+The capability ships two thin distributions beside the authority. `kit/resource-pools-contracts` holds the pool wire models, which validate every domain-neutral hint's structure; the declaration hints and their shared resolver; the capacity-bound hints and their tier selection (`capacity_bounds`); the listing-terms resolver (`listing_terms`); the asking-rate structural checks and resolution (`asking_rates`); the reader of a site's projected pool declarations (`site_declarations`); the capacity backing delegate; and the pool route declarations as plain data (`RESOURCE_POOL_ROUTES`). It depends only on pydantic, the admissibility kit, which splits a pool's stated shapes from their constraints, and the shape kit, which the asking-rate checks use directly. `kit/resource-pools-client` holds typed sync and async pool methods over any transport exposing `authenticated_request`. The authority, its persistence, and its framework-free service stay in `kit/resource-pools`, and the hosting service owns the HTTP binding and adds the route declarations to its route table. A caller that only reads or administers pools therefore installs neither the authority nor the compute family's client.
+
 ## Provider configuration
 
 The generic pool package stores opaque provider configuration only after a provider-owned handler validates and normalizes it. This allows an adapter to enforce its own schema without teaching the pool authority about Ansible, Kubernetes, bare metal, or a future executor.
@@ -50,7 +56,10 @@ A pool makes three separate declarations about offering modes and admission.
 
 `deliverable_modes` is an execution claim: the modes the pool's provider
 configuration can deliver. Every execution layer rechecks it, and an initial set is
-derived only from configuration that proves delivery. `advertisable_modes` is a
+derived only from configuration that proves delivery. The declaration belongs to the
+pool rather than to each host because what delivers a mode — the provider, its
+playbook, and its requirement delegate — is the pool's configuration, and a missing
+or empty declaration delivers nothing. `advertisable_modes` is a
 publication claim: the modes the pool's listings may name. They are separate
 because a seller who trades by private arrangement can prove no delivery and must
 still be able to list. Reading advertisement out of the deliverable set would give
@@ -111,7 +120,10 @@ to every market whose listings are admitted against capacity an authority holds 
 and bare metal against physical capacity, API credits against quota — and to no
 market without such an authority. It sits beside the label because both sides of the
 provisioning boundary consult it: the site's declaration rules, and the storefronts'
-bindings, reconciliation, negotiation, and settlement. Two questions are answered by
+bindings, reconciliation, negotiation, and settlement. Storefront-side packages
+depend downward on it: `kit/capacity-publication` for its bindings, `core/storefront`
+to validate a durable binding's label, and the VM and bare-metal domain packages for
+their listing models. Two questions are answered by
 the registry without the caller naming a category: `legacy_producer_backing()`, what a
 pool from a producer predating the declarations resolves to, and `admitted_backing()`,
 the backing of a reservation a site admitted with no listing behind it.
@@ -126,6 +138,15 @@ consumer reads them only through the shared resolver, and advertisement membersh
 exists only on a resolved declaration: a raw read would turn an absent declaration
 into an empty one and erase that distinction.
 
+The readers of a site's projected pool declarations live in the contracts package
+beside that resolver: `site_declarations`, which reads each pool's declarations per
+projection generation (`read_site_declarations`), and the asking-rate resolution, in
+`asking_rates` beside the structural checks it applies, so one module holds an asking
+rate's declaration, contract, and resolution. Both import only the standard library
+and the contracts package, so the VM, bare-metal, and API-credit storefronts and the
+VM listings package read a site's pools without installing the authority, SQLAlchemy,
+or PyYAML; the authority does not re-export them.
+
 ## Capacity bounds and listing terms
 
 A pool may state, per offering mode under `capacity_bounds`, the longest deal its
@@ -138,6 +159,63 @@ one an integer — because a storefront reading a malformed bound holds the pool
 than guessing, and refusing the write is cheaper than a held pool. The reading, its
 validation and the tier selection storefronts apply live in `capacity_bounds` in the
 contracts package, so the pool service and every storefront judge a bound by one rule.
+
+A pool may also state the delivery deadline a deal on it may accept, its
+`delivery_deadline_seconds` policy tag, in one of three states: a positive whole
+number of seconds, nothing, or the word `none`
+([spec](spec.md#requirement-a-pool-states-its-delivery-deadline-nothing-or-none)). The
+pool resolves one value from it — the number it states; where it states nothing, its
+provider's declared default, or none where the provider declares none; and none where
+it states `none` — and that value is everything the site contributes to a deal's
+delivery deadline: the ceiling on a commit's accepted deadline, the deadline of a
+commit that carries none, and the value publication caps an option's clause deadline
+at and publishes where the clause states none
+([site capacity, "Reservation lifecycle"](../site-capacity/architecture.md#reservation-lifecycle);
+[storefront publication, "Compute terms of sale"](../storefront-publication/architecture.md#compute-terms-of-sale)).
+Whether a deadline a deal accepted is enforced does not vary by pool: a pool resolving
+none sets no ceiling and fills nothing in, and the site still reclaims a lease at the
+deadline its commit carried. `none` is the site's omission — it commits to nothing of
+its own ([`adversarial-design.md`, "Omission states no commitment"](../../../docs/guidance/engineering/adversarial-design.md#omission-states-no-commitment))
+— and no service-level or site-wide setting turns a pool's value on or off, since what
+a site contributes differs by pool and enforcing what a deal accepted needs no
+setting. The tag is provider-neutral: any provider's pool may state a number, and on a
+pool whose commits name no lease end, as API credits' do, it bounds nothing.
+
+A provider's default is the site operator's own composition data, not a reading of
+another party's silence. Each provisioning adapter exports its declaration beside its
+host requirement, `DEFAULT_DELIVERY_DEADLINE` in its `bundle.py` — `vm.ansible` 1800
+seconds, `bare_metal.ansible` 7200 — and the provisioning service's composition merges
+them, refusing a provider declared twice as it does for host requirements, and hands
+the result to `ResourcePoolFacts` as `delivery_deadlines`
+([spec](spec.md#requirement-providers-declare-a-default-delivery-deadline)). Neither
+value is measured: VM's matches the clause deadline the shipped production example
+states, so no VM clause a deployment configured is capped on upgrade, and bare metal is
+given room, since a default too short reclaims an honest slow delivery and caps
+sellers' clauses, while one too long only holds idle capacity longer. A site's
+administrator adjusts any pool through its tag. A provider-default service setting was
+rejected as a second place to set per site what the tag sets per pool. The API-credits
+service composes the reader with no declaration, so only a pool stating a number
+resolves a deadline there.
+
+One function resolves the value, `resolve_delivery_deadline` in
+`market_resource_pools.delivery_deadline`, and both of its readers call it:
+`ResourcePoolFacts`, which answers the site's pool-facts port with the resolved value
+alone, so the site learns nothing of the tag or a default, and each hosting service's
+pool projection, which writes it as the pool metadata's `delivery_deadline_seconds`
+and omits it where the pool resolves none (the provisioning service's
+`load_capacity_pool_metadata`, with the merged defaults; the API-credits service's
+`load_pool_directory`, with none). The ceiling a commit is judged against and the
+value a storefront caps its term at therefore come from one resolution over one stored
+pool and cannot disagree. The tag is validated by one shared check in the contracts
+package, `validate_delivery_deadline` beside the hold and SLA hints in
+`market_resource_pools_contracts.hints`, which the typed pool models and document
+import both call, refusing zero, negatives, fractions, null, booleans and any other
+string, the models as they are built and import with code `invalid_delivery_deadline`
+at the tag's path: zero would read as "immediately", and an explicit null is hard to
+tell from absence. The resolver reads a
+stored value the check refuses as nothing stated, so a pool stored while policy tags
+were free-form resolves its provider's default rather than failing a commit or a
+projection.
 
 The contracts package also holds `listing_terms`, the resolver both compute
 storefronts read a listing's settlement clauses through, from their override down the

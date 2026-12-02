@@ -142,6 +142,18 @@ def _add_reservation_placement_key(connection: Connection) -> None:
     )
 
 
+def _add_reservation_activation_deadline(connection: Connection) -> None:
+    """Add ``capacity_reservations.activation_deadline_utc``.
+
+    Nothing is backfilled: a lease committed before the site recorded
+    activation deadlines carries none, so it is due only at its lease end, as
+    it was when committed.
+    """
+    connection.exec_driver_sql(
+        "ALTER TABLE capacity_reservations ADD COLUMN activation_deadline_utc VARCHAR"
+    )
+
+
 BASELINE: Migration[Connection] = Migration("v0_3_0_baseline_site", _create_baseline)
 """The ledger's tables as the v0.3.0 release built them."""
 
@@ -149,5 +161,35 @@ RESERVATION_PLACEMENT_KEY: Migration[Connection] = Migration(
     "20261106_002_reservation_placement_key", _add_reservation_placement_key
 )
 
-MIGRATIONS: tuple[Migration[Connection], ...] = (RESERVATION_PLACEMENT_KEY,)
+RESERVATION_ACTIVATION_DEADLINE: Migration[Connection] = Migration(
+    "20261201_001_reservation_activation_deadline", _add_reservation_activation_deadline
+)
+
+MIGRATIONS: tuple[Migration[Connection], ...] = (
+    RESERVATION_PLACEMENT_KEY,
+    RESERVATION_ACTIVATION_DEADLINE,
+)
 """Every migration after :data:`BASELINE`, in the order a chain applies them."""
+
+
+def _index_bucket_hosts(connection: Connection) -> None:
+    """Give the ledger the baseline's named unique index on a bucket's host.
+
+    :data:`BASELINE` creates ``uq_capacity_buckets_host_id``, which the table's
+    own ``UNIQUE (host_id)`` already enforces. A release that built the ledger
+    from its models left the named index out, so a database it built lacks it.
+    Dropping the index where present and creating it gives every database the
+    baseline's schema, and enforces nothing new.
+    """
+    connection.exec_driver_sql("DROP INDEX IF EXISTS uq_capacity_buckets_host_id")
+    connection.exec_driver_sql(
+        "CREATE UNIQUE INDEX uq_capacity_buckets_host_id ON capacity_buckets (host_id)"
+    )
+
+
+CAPACITY_BUCKET_HOST_INDEX: Migration[Connection] = Migration(
+    "20261126_001_capacity_bucket_host_index", _index_bucket_hosts
+)
+"""A repair, not in :data:`MIGRATIONS`: only a chain whose floor release built the
+ledger from its models, without the baseline's named index, composes it after
+:data:`MIGRATIONS`."""

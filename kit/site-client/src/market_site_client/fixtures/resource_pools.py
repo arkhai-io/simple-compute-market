@@ -12,7 +12,8 @@ shape:
   returned.
 
 Only the fields a consumer depends on are checked: pool identity, enablement, the
-advertisement, backing, and delivery declarations, and each member's identity,
+advertisement, backing, and delivery declarations, the pool's delivery deadline
+where one is projected, and each member's identity,
 resource kind, enablement, capacity, availability, and attributes, and the form
 of any view problems it carries. A storefront judges whether a member can serve
 a listing's claim by its resource kind, so a member must state one. A current
@@ -85,8 +86,13 @@ def build_resource_pool_row(
     enabled: bool = True,
     policy_tags: Mapping[str, Any] | None = None,
     resources: Iterable[Mapping[str, Any]] | None = None,
+    delivery_deadline_seconds: Any = None,
 ) -> dict[str, Any]:
     """One projected pool with both declarations.
+
+    ``delivery_deadline_seconds`` is the delivery deadline the pool resolves,
+    projected as given, and omitted when ``None``, as the site omits it for a
+    pool resolving none.
 
     Unless told otherwise, a pool delivers what it advertises where its backing
     permits that declaration, and nothing where it does not -- so a backed pool
@@ -104,6 +110,20 @@ def build_resource_pool_row(
         except UnknownCapacityBackingError:
             permitted = False
         deliverable_modes = advertisable_modes if permitted else ()
+    metadata: dict[str, Any] = {
+        "label": pool_id,
+        "enabled": enabled,
+        "mechanism": "ansible",
+        "policy_tags": {
+            "deliverable_modes": list(deliverable_modes),
+            "advertisable_modes": list(advertisable_modes),
+            "capacity_backing": capacity_backing,
+            **dict(policy_tags or {}),
+        },
+        "pool_views": {},
+    }
+    if delivery_deadline_seconds is not None:
+        metadata["delivery_deadline_seconds"] = delivery_deadline_seconds
     return {
         "pool_id": pool_id,
         "resources": [
@@ -114,18 +134,7 @@ def build_resource_pool_row(
                 else [build_projected_resource(f"{pool_id}-res")]
             )
         ],
-        "pool_metadata": {
-            "label": pool_id,
-            "enabled": enabled,
-            "mechanism": "ansible",
-            "policy_tags": {
-                "deliverable_modes": list(deliverable_modes),
-                "advertisable_modes": list(advertisable_modes),
-                "capacity_backing": capacity_backing,
-                **dict(policy_tags or {}),
-            },
-            "pool_views": {},
-        },
+        "pool_metadata": metadata,
     }
 
 
@@ -183,6 +192,11 @@ def validate_resource_pool_projection(response: Mapping[str, Any]) -> None:
         )
         _modes(tags.get("advertisable_modes"), f"pool {pool_id} advertisable_modes")
         _modes(tags.get("deliverable_modes"), f"pool {pool_id} deliverable_modes")
+        if "delivery_deadline_seconds" in metadata:
+            deadline = metadata["delivery_deadline_seconds"]
+            assert (
+                isinstance(deadline, int) and not isinstance(deadline, bool) and deadline > 0
+            ), f"pool {pool_id} delivery_deadline_seconds must be positive seconds, got {deadline!r}"
         resources = row.get("resources")
         assert isinstance(resources, list), f"pool {pool_id} has no resource list"
         for resource in resources:

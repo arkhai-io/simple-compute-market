@@ -14,12 +14,12 @@ from core_buyer.registry_config import RegistryAuthority
 from core_buyer.run_log import read_run
 from market_config.config_loader import ChainConfig
 from market_core.schemas import Agreement, RateValue, SettlementOption, derive_settlement_option_id
-from market_identity import Ed25519Signer, ResponseEnvelope, TrustedIdentitySet, canonical_body_hash, sign_response
+from market_identity import Ed25519Signer, TrustedIdentitySet
 from typer.testing import CliRunner
 
 from arkhai_apicredits_buyer import common, negotiate_cli, payments, settlement_composition, settlement_stages
 from arkhai_apicredits_buyer.cli import app
-from test_negotiation_flow import _MockResponse, _request_header
+from test_negotiation_flow import _signed_answer
 from dispute_terms import lifecycle, authority
 
 _BUYER = Ed25519Signer(bytes.fromhex("11" * 32))
@@ -162,26 +162,11 @@ def _transport(monkeypatch, state, actions):
                 agreement.model_dump_json(exclude_none=True).encode(),
             ).decode()
             payload["settlement_data"] = {"mandate": {"controlled": True}}
-        signed = sign_response(
-            signer=_SELLER,
-            envelope=ResponseEnvelope(
-                role="seller", principal=_SELLER.identity,
-                method="POST", operation="negotiate_new" if opening else "negotiate_continue",
-                resource="credits-1" if opening else "neg-1",
-                request_id=_request_header(req, "X-Market-Request-ID"),
-                timestamp=int(_request_header(req, "X-Market-Timestamp")),
-                status=200, body_hash=canonical_body_hash(payload),
-            ),
+        return _signed_answer(
+            req, _SELLER, payload,
+            operation="negotiate_new" if opening else "negotiate_continue",
+            resource="credits-1" if opening else "neg-1",
         )
-        return _MockResponse(200, json.dumps(payload), {
-            "X-Market-Signature-Version": signed.protocol,
-            "X-Market-Identity-Scheme": signed.principal.scheme.value,
-            "X-Market-Identity-Identifier": signed.principal.identifier,
-            "X-Market-Role": signed.role,
-            "X-Market-Request-ID": signed.request_id,
-            "X-Market-Timestamp": str(signed.timestamp),
-            "X-Market-Signature": signed.proof.value,
-        })
 
     monkeypatch.setattr("core_buyer.negotiation_client.urllib.request.urlopen", send)
 

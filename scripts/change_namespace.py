@@ -44,10 +44,10 @@ BUILT_HERE = "arkhai"
 # every tag ending in the suffix, which would also take the images of a change
 # whose name ends in this one's: `arkhai:storefront-bar-foo` is `bar-foo`'s
 # storefront, not `foo`'s. A test holds the list to what the build writes.
-BUILT_IMAGES = ("apicredits-sample-app", "apicredits-service", "apicredits-storefront",
-                "bare-metal-storefront", "compute-provisioning", "dev-env", "e2e-tests",
-                "frp-grant-admission", "mediation-lane-double", "payments-lane-double",
-                "registry", "storefront")
+BUILT_IMAGES = ("account-lane-double", "apicredits-sample-app", "apicredits-service",
+                "apicredits-storefront", "bare-metal-storefront", "compute-provisioning",
+                "dev-env", "e2e-tests", "frp-grant-admission", "mediation-lane-double",
+                "payments-lane-double", "registry", "storefront")
 _CHANGE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 _KEY = re.compile(r"^(?P<indent> *)(?P<key>[A-Za-z0-9_.-]+):(?P<value>.*)$")
 

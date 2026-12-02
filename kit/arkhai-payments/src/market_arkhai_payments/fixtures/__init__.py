@@ -10,7 +10,7 @@ from market_deal_lifecycle.configuration import DisputeEntry
 from market_deal_lifecycle.terms import LifecycleTerms
 from market_identity import Ed25519Signer
 from market_settlement_runtime import SettlementPublicationClause
-from market_settlement_runtime.rate_publication import RatePresetRefusal, derive_rate_preset
+from market_settlement_runtime.rate_publication import PoolDeliveryDeadline, RatePresetRefusal, derive_rate_preset
 from market_settlement_runtime.rate_servicing import RateServicing, RateServicingDeclaration
 
 from market_arkhai_payments.fixtures.authority import PaymentsAuthority, sign_snapshot, snapshot_message
@@ -64,7 +64,7 @@ def recurring_options(authority: DisputeEntry, *, payee: str) -> dict[str, dict]
         option = derive_rate_preset(
             clause, helper=PaymentsRatePresetHelper(), servicing=servicing,
             authorities=(authority,), max_duration_seconds=86400, available_until_utc=None,
-            delivery_deadline_seconds=600, now=datetime(2027, 1, 1, tzinfo=timezone.utc),
+            pool_deadline=PoolDeliveryDeadline(600), now=datetime(2027, 1, 1, tzinfo=timezone.utc),
             default_penalty_periods=24,
         )
         if isinstance(option, RatePresetRefusal):

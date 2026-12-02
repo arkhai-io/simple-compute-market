@@ -1,8 +1,8 @@
 """API-credits listing resource schema.
 
 The listing's ``listing_resource`` is opaque to the registry and
-schema-typed by the domain plugin (ARCHITECTURE.md, "API-credits market
-domain — Market shape"). ``resource_id`` names the quota resource in the tokens
+schema-typed by the domain plugin (openspec/specs/api-credits/architecture.md,
+"Market shape"). ``resource_id`` names the quota resource in the tokens
 service's ledger that the listing derives from — seller-internal
 bookkeeping the reconciler and quota guard key on; buyers ignore it.
 """

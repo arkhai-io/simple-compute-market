@@ -20,9 +20,10 @@ LOCAL_VALUES := local-values.yaml
 # never creates: they are provisioned out of band (for local development,
 # `make topology-secrets` creates them). Enabling api-credits-registry adds
 # arkhai-api-credits-registry-identity. Under $(LOCAL_VALUES), which configures
-# Bob for payments, arkhai-bob-runtime's overlay also holds his payments key and
-# his credential toward the mediation double the release's registry recommends,
-# and the registry reads its administrator key from arkhai-registry-runtime.
+# Bob for payments, arkhai-bob-runtime's overlay also holds his payments key,
+# his introduction custody keyset and his credential toward the mediation double
+# the release's registry recommends, and the registry reads its administrator
+# key from arkhai-registry-runtime.
 LOCAL_SECRETS := arkhai-registry-identity arkhai-registry-runtime arkhai-bob-identity \
 	arkhai-bob-runtime arkhai-provisioning-identity arkhai-provisioning-runtime
 # ConfigMaps the release's workloads read under $(LOCAL_VALUES) and no chart
@@ -35,11 +36,15 @@ LOCAL_CONFIGMAPS := payments-ca-bundle
 # never for a public network.
 PAYMENTS_LANE_CA_FILE := ../tools/lane-double-controls/tls/lane-ca.pem
 PAYMENTS_LANE_ENV := ../tools/payments-lane-double/scripts/lane_env.py
-# Bob's secret overlay in the Compose stacks, whose [[DisputeCredential]] toward
-# the mediation double topology-secrets copies into his runtime
-# Secret's overlay, so one committed copy serves both. A public development
-# value, never for a public network.
+# Bob's secret overlay in the Compose stacks, whose introduction custody keyset
+# and [[DisputeCredential]] toward the mediation double topology-secrets copies
+# into his runtime Secret's overlay, so one committed copy serves both. A public
+# development value, never for a public network.
 BOB_COMPOSE_SECRETS_FILE := ../dev-env/identities/bob.storefront.secrets.toml
+# The bare-metal storefront's secret overlay in the Compose stacks, whose
+# introduction custody keyset topology-secrets copies into release 2's runtime
+# Secret's overlay. A public development value, never for a public network.
+BARE_METAL_COMPOSE_SECRETS_FILE := ../dev-env/identities/bare-metal.storefront.secrets.toml
 # The file the storefront chart mounts an agent's caBundle as (its
 # storefront.caBundleFile), which topology-secrets writes as the copied dispute
 # credential's ca_bundle_path in place of the Compose lane's mount. A release
@@ -274,8 +279,9 @@ topology-up:
 ## Create, or replace the contents of, every out-of-band Secret the topology
 ## reads -- $(LOCAL_SECRETS), $(TOPOLOGY_SECRETS), and $(TEST_SECRETS) -- and
 ## ConfigMap -- $(LOCAL_CONFIGMAPS) -- from the development values above, the
-## payments lane double's committed fixtures, and Bob's Compose secret overlay
-## ($(BOB_COMPOSE_SECRETS_FILE)), and the buyer-profile volume the
+## payments lane double's committed fixtures, Bob's and the bare-metal
+## storefront's Compose secret overlays ($(BOB_COMPOSE_SECRETS_FILE),
+## $(BARE_METAL_COMPOSE_SECRETS_FILE)), and the buyer-profile volume the
 ## deal test mounts ($(TEST_VOLUMES), created if absent), idempotently, in
 ## $(NAMESPACE), which it creates if absent (CHANGE=<change> for a change's
 ## validation namespace) (scripts/topology-secrets.sh says what each holds).
@@ -285,6 +291,7 @@ topology-secrets:
 	NAMESPACE="$(NAMESPACE)" DEV_MNEMONIC="$(DEV_MNEMONIC)" \
 	PAYMENTS_LANE_CA_FILE="$(PAYMENTS_LANE_CA_FILE)" PAYMENTS_LANE_ENV="$(PAYMENTS_LANE_ENV)" \
 	BOB_COMPOSE_SECRETS_FILE="$(BOB_COMPOSE_SECRETS_FILE)" \
+	BARE_METAL_COMPOSE_SECRETS_FILE="$(BARE_METAL_COMPOSE_SECRETS_FILE)" \
 	STOREFRONT_CA_BUNDLE_FILE="$(STOREFRONT_CA_BUNDLE_FILE)" \
 	DEV_ACCOUNT_PROVISIONING="$(DEV_ACCOUNT_PROVISIONING)" DEV_ACCOUNT_BUYER="$(DEV_ACCOUNT_BUYER)" \
 	DEV_ACCOUNT_BOB="$(DEV_ACCOUNT_BOB)" DEV_ACCOUNT_REGISTRY="$(DEV_ACCOUNT_REGISTRY)" \

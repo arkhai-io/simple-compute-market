@@ -19,12 +19,17 @@ from pydantic import BaseModel, ValidationError
 
 from lane_double_controls import routes
 from lane_double_controls.models import (
+    AccountPrivateKey,
+    AccountProgram,
+    AccountView,
     CaseList,
     CaseView,
     ControlError,
     ControlErrorBody,
+    DeviceApproved,
     Funded,
     Funding,
+    RefreshTokensEnded,
     Reservation,
     Reserved,
     Rule,
@@ -113,6 +118,25 @@ class ControlClient:
 
     def close_case(self, case_ref: str) -> CaseView:
         return self._call(routes.CASE_CLOSE, CaseView, case_ref=case_ref)
+
+    def program_account(self, subject: str,
+                        key: AccountPrivateKey | None = None) -> AccountView:
+        """Make ``subject`` the account the account double signs in, with ``key``
+        or the key it derives from the subject, and return its public key."""
+        return self._call(routes.ACCOUNT_PROGRAM, AccountView,
+                          body=AccountProgram(subject=subject, key=key))
+
+    def approve_device(self, user_code: str) -> DeviceApproved:
+        """Approve the pending device code ``user_code`` for the programmed account."""
+        return self._call(routes.DEVICE_APPROVE, DeviceApproved, user_code=user_code)
+
+    def expire_refresh_tokens(self, subject: str) -> RefreshTokensEnded:
+        """Expire every live refresh token of ``subject`` at the account double."""
+        return self._call(routes.REFRESH_EXPIRE, RefreshTokensEnded, subject=subject)
+
+    def revoke_refresh_tokens(self, subject: str) -> RefreshTokensEnded:
+        """Revoke every live refresh token of ``subject`` at the account double."""
+        return self._call(routes.REFRESH_REVOKE, RefreshTokensEnded, subject=subject)
 
     def _call(self, route: routes.ControlRoute, answer: type[_Answer], *,
               body: BaseModel | Mapping[str, Any] | None = None,

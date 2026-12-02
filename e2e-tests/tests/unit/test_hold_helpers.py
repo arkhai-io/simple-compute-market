@@ -144,3 +144,61 @@ def test_the_lease_watchdog_hold_reads_back_through_system_status():
 
     with pytest.raises(AssertionError, match="'running'"):
         compute_deal.assert_lease_watchdog_held(_Provisioning(lease_watchdog="running"))
+
+
+class _Worker:
+    """A provisioning client's pause and resume of one worker, and its status."""
+
+    def __init__(self, check: str, *, state: str = "paused") -> None:
+        self.check = check
+        self.state = state
+        self.pauses = 0
+        self.resumes = 0
+
+    def pause(self):
+        self.pauses += 1
+        return SimpleNamespace(paused=True, at_gate=True)
+
+    def resume(self):
+        self.resumes += 1
+
+    def get_system_status(self):
+        return SimpleNamespace(checks={self.check: self.state})
+
+
+def _provisioning(worker: _Worker, pause: str, resume: str) -> _Worker:
+    setattr(worker, pause, worker.pause)
+    setattr(worker, resume, worker.resume)
+    return worker
+
+
+@pytest.mark.parametrize(
+    ("helper", "check", "pause", "resume"),
+    [
+        (compute_deal.event_delivery_held, "event_delivery",
+         "pause_event_delivery", "resume_event_delivery"),
+        (compute_deal.capacity_reservation_watchdog_held, "capacity_reservation_watchdog",
+         "pause_capacity_reservation_watchdog", "resume_capacity_reservation_watchdog"),
+    ],
+)
+def test_a_provisioning_worker_hold_resumes_after_a_failing_module(
+    helper, check, pause, resume
+):
+    """Held through its own pause and resume; the wait for its gate is
+    `_until_held`'s, proven above."""
+    worker = _provisioning(_Worker(check), pause, resume)
+
+    with pytest.raises(RuntimeError, match="stage failed"):
+        with helper(worker) as held:
+            assert held.at_gate and worker.pauses == 1 and worker.resumes == 0
+            raise RuntimeError("stage failed")
+
+    assert worker.resumes == 1
+
+
+def test_the_event_delivery_hold_reads_back_through_system_status():
+    compute_deal.assert_event_delivery_held(_Worker("event_delivery"))
+
+    with pytest.raises(AssertionError, match="'running'"):
+        compute_deal.assert_event_delivery_held(_Worker("event_delivery", state="running"))
+

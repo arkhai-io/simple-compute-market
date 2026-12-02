@@ -48,13 +48,20 @@ async def _release_capacity_handler(
     binding = await api_credit_listing_binding(db, listing_id)
     if binding is None:
         raise RuntimeError("capacity recovery requires a durable listing binding")
+    reservation_id = context.get("capacity_reservation_id")
+    if not reservation_id:
+        # The site releases only a reservation it is named; with none held
+        # there is nothing to release.
+        return {
+            "status": "succeeded",
+            "state": context.get("state"),
+            "resource_id": context.get("resource_id"),
+            "reopened_listing_ids": [],
+        }
     capacity = build_capacity_runtime(lambda: db)
     reservation = await capacity.release(
         binding,
-        capacity_reservation_id=context.get("capacity_reservation_id"),
-        deal_ref=(
-            {"negotiation_id": context["negotiation_id"]} if context.get("negotiation_id") else None
-        ),
+        capacity_reservation_id=str(reservation_id),
         failure_reason=context.get("reason"),
         failure_message=context.get("message"),
     )

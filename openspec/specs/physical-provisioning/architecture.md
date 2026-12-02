@@ -16,13 +16,19 @@ compute service composition
 
 The offering-mode-neutral composition root lets generic services dispatch by recorded executor or provider identity without importing a concrete domain implementation.
 
+`provisioning/compute` (`compute_provisioning`) is the compute family's kit for cross-domain physical provisioning: executor registration, provisioning jobs, the operational host registry, lease lifecycle, shared release, job-backed fulfillment support, the mock mechanism, and the shared buyer-relay mechanism. Three further distributions sit beside it. `provisioning/compute/ansible` (`compute_provisioning_ansible`) is its optional Ansible implementation: the SSH connection codec, the Ansible process and inventory mechanics, the Ansible job executor and its mock runner, and connectivity probes. It depends on the base kit's job, executor, and host contracts, never the reverse, so a consumer of jobs or hosts installs no Ansible. `provisioning/compute/contracts` (`compute_provisioning_contracts`) holds the family's wire models and route contracts, and `provisioning/compute/client` (`compute_provisioning_client`) the typed sync and async clients built on them. Both are thin, so a caller does not install the kit to call the service, and they are split so that the server never depends on its own client. The VM and bare-metal adapters contribute their execution preparation, codecs, playbooks, result interpretation, credentials, and provider semantics, and neither imports the other or the deployed service.
+
+The family's Ansible project, `provisioning/compute/iac/ansible`, owns the shared roles `frp-binary`, `relay-client`, `relay-proxy`, and `relay-server`. The client baseline and the host-local proxy operations are family behaviour, while each domain supplies its playbook call and its delivery interpretation. Domain playbooks name these roles bare: each domain's `ansible.cfg` adds the family roles directory to its search path for repository runs, and the provisioning image sets `ANSIBLE_ROLES_PATH` to the packaged family roles directory. The shared service Ansible configuration contains no domain path.
+
+Executor selection is one table, in which `(offering_mode, action)` resolves to one complete job executor. Composition fills it from each adapter bundle's contributions and freezes it before the service accepts traffic. Under the service's mock profile each adapter composes its own mock executor on the compute-family mock mechanism, `compute_provisioning.jobs.executor_mock`, which provides rules matched against a job's opaque parameters, pause gates that report deterministically when a job is held, an evaluate-job dry run, and a framework-free rule route service that each adapter binds under its own `/test` prefix. A rule installed for one domain therefore never matches another domain's jobs, and mock output passes through the same codec a real run's output does. The mechanism serves the compute family only and is not a foundation kit.
+
 The mock mechanism is a worked instance of the five-piece route pattern ([`docs/guidance/engineering/implementation.md`, "Route contracts and their HTTP binding"](../../../docs/guidance/engineering/implementation.md#route-contracts-and-their-http-binding)) in which the family owns every piece but the binding's location. `compute_provisioning_contracts.mock_rules` holds the route-contract template, `MockRouteMount`, a path prefix and an operation-name prefix whose `route_declarations()` yields the rule add, list, delete, and resume routes and the evaluate-job route, and the wire models those routes answer with (`MockRuleAdded`, `MockRuleView`, `MockRuleDeleted`, `MockRuleResumed`, `MockJobEvaluation`, and the request `MockRuleCreate`). The family kit's `MockRuleRouteService` (`compute_provisioning.jobs.executor_mock`) answers with them, and `compute_provisioning_client`'s `MockRuleClient` and `SyncMockRuleClient` sign each call from a mount's declarations and return the same models. A domain states only its mount: VM's is `VM_MOCK_ROUTE_MOUNT`, `("/test", "provisioning_test")`, in `vm_provisioning_operator.routes`; bare metal's two values, `"/test/bare-metal"` and `"provisioning_test_bare_metal"`, live in `arkhai_bare_metal.provisioning_routes`, so `arkhai-bare-metal` keeps no compute dependency and its adapter builds the mount. Each adapter binds the route service under its mount's prefix and contributes the mount's declarations to the service's table. The evaluate-job request stays each domain's, since its fields are the domain's job parameters. A further compute domain mounts the mechanism by stating its two values.
 
 The service's database holds VM's tables, so its metadata (`db/database.py`) maps them and its one chain (`db/migrations.py`) composes the VM adapter's baseline, `vm_provisioning_adapter.migrations.BASELINE`, beside the baselines `kit/resource-pools`, `kit/site`, `kit/fulfillment`, the family kit's hosts, jobs and relays, and the service's own tables export, in foreign-key order, followed by the migrations after the v0.3.0 baseline. `deployment-state`'s "Service-owned migration history" still gives the migration command only its database; nothing injects VM's schema. A single chain is adequate while one compute domain owns provisioning-side tables. When a second domain needs its own, its adapter exports its baseline and migrations and the service's chain composes them in an order the contributions declare.
 
 The resource-pool projection a site serves is neutral, and a domain that publishes more — a view of a whole machine it sells, or a pool's configured defaults — contributes an `InventoryViewProjection` from `compute_provisioning.inventory_views`, which owns the protocol and its composer. The service merges what each projection returns and never names a domain's view, attribute, or provider configuration. A resource view is built with its pool's context, an `InventoryPoolContext` of pool ID, provider, and the pool's resolved declarations, because what a view may carry depends on them: a bare-metal view carries its delivery terms only where the pool's backing delegate passes them through (see the [resource-pool management architecture](../resource-pool-management/architecture.md#advertisement-delivery-and-backing)). The provisioning service, as the composition root, reads the pool rows in its own resource pass, resolves each pool once through the shared resolver, and hands each declaration its pool's context, interpreting none of it; the pool pass reads raw tags and the provider from the same column, so the two passes cannot drift on a pool's provider. A stored pool whose declarations do not resolve, which startup refuses and no write path produces, gives its members no context, so they project with no views and no problems, and the service logs a warning. The declarations the service hands the composer are the site ledger's offered read, whose `enabled` already says whether the site offers each one, so a view that reports availability, such as bare metal's, reports a declaration with no usable host as unavailable without the service or the view reading a host (see the [site-capacity architecture](../site-capacity/architecture.md#declared-capacity-and-connection-identity)). Building the context is compute-family work, so it sits at the contributed-view seam and nothing above the compute family learns of it: `kit/site` copies the per-resource result into its projection without reading it, and `kit/resource-pools` and core do not see it.
 
-A contributed projection never raises on a declaration's content. Declarations reach the site over its API from any client, and one a view builder could not handle would otherwise fail the site's whole resource-pool projection, every pool and every domain with it. `resource_views` returns a `ResourceViews` of the views it built and, per declared view it could not build, the reasons, which the projected resource carries as `publication_view_problems` keyed by view identifier. A backed bare-metal declaration naming no host or no access methods, a missing or invalid `allocation_mode` or `physical_host_id`, and a private-looking capacity or capability key are such cases. A storefront reads a resource with problems as an unreadable declaration and holds its listing (see the [storefront publication architecture](../storefront-publication/architecture.md#reconciliation)). Refusing a malformed attribute when the declaration is written was rejected: its backing-dependent rules need a site read of pool state that the site may not take while its edge into the pool authority stands, so a write-time check would be partial and the projection would still have to tolerate what it missed.
+A contributed projection never raises on a declaration's content. Declarations reach the site over its API from any client, and one a view builder could not handle would otherwise fail the site's whole resource-pool projection, every pool and every domain with it. `resource_views` returns a `ResourceViews` of the views it built and, per declared view it could not build, the reasons, which the projected resource carries as `publication_view_problems` keyed by view identifier. A backed bare-metal declaration naming no host or no access methods, a missing or invalid `allocation_mode` or `physical_host_id`, and a private-looking capacity or capability key are such cases. A storefront reads a resource with problems as an unreadable declaration and holds its listing (see the [storefront publication architecture](../storefront-publication/architecture.md#reconciliation)). Refusing a malformed attribute when the declaration is written was rejected: its backing-dependent rules need the pool's backing, which the site's pool-facts port does not carry, so a write-time check would be partial and the projection would still have to tolerate what it missed.
 
 ## Registration boundary
 
@@ -39,6 +45,49 @@ The job record is also where delivered credentials live. A job's executor report
 A job's result is read from the fact its role prints, and one reader in the shared Ansible kit, `compute_provisioning_ansible.read_fact`, reads it for every compute domain. Under the packaged configuration's YAML callback format a role's `debug: var:` fact prints as YAML, which the kit does not parse, beside the JSON document its `debug: msg:` task prints as a literal block; under the JSON format the `var:` form is JSON. The reader takes either, reads each `msg:` block alone so it never runs into a later task's output, and keeps only a document naming the action the job expects. Judging that document belongs to the domain's codec, which owns what a result means: it yields delivery evidence only when the fact names the job's own action, target, tenant account (and, for bare metal, machine), and success. That guards against adopting the wrong document from one run's output, not against provenance across runs. A bare-metal reclaim's fact is checked the same way but decides nothing: a fact that does not match is recorded as a mismatch for an operator, and the reclaim job's status alone decides its teardown.
 
 Two limits follow. An operator's VM password reset runs as its own job, whose new credentials are stored against that job; the fulfillment result still reads the create job's, so after a reset it delivers the superseded password. And the envelopes are stored as plain JSON, unlike a relay's admission token, which is encrypted with the deployment's key, and nothing deletes job rows; anyone who can read the provisioning database can read every credential a job has reported, including those of workloads since torn down.
+
+## Failure classification
+
+A failed playbook run is classified from Ansible's own account of each failed task, never from the run's printed output. The shared Ansible kit ships a notification callback, `compute_provisioning_ansible/callback_plugins/arkhai_failure_records.py`, which appends one JSON record per failed or unreachable task to the file `ARKHAI_FAILURE_RECORDS_PATH` names: its host, play, role, task name, tags, resolved module, `rc`, `msg`, `stdout` and `stderr` (each bounded to 8 KiB, the message keeping its start and the output its end), whether the host was unreachable, and whether the failure was ignored (`ignore_errors`, or `ignore_unreachable`) or rescued (the task sits in the `block` of an enclosing block that has a `rescue`). A result under `no_log` arrives censored, so its record says only that it was hidden. Parsing the printed output was rejected: it depends on the stdout callback, the result format and Ansible's wording, any of which an operator's own `ansible_cfg` or an Ansible upgrade can change, and on a YAML parser the kit keeps out. So was having roles wrap themselves in `block`/`rescue` to print a failure fact: it restructures every role and still needs another source for an unreachable host, which skips `rescue`.
+
+The callback is a notification callback that needs no enabling, so it runs beside whatever stdout callback and enabled callbacks an operator's configuration names. Ansible has no setting that adds a callback directory: `ANSIBLE_CALLBACK_PLUGINS` replaces the search path an `ansible.cfg`'s `callback_plugins` or Ansible's defaults would give. The runner therefore sets it, per process, to the path Ansible would otherwise search with the callback's directory in front — the variable's own value when the environment gives one; else the `callback_plugins` of the configuration file Ansible reads, found in Ansible's order (`ANSIBLE_CONFIG`, the working directory's, `~/.ansible.cfg`, `/etc/ansible/ansible.cfg`) and resolved as Ansible resolves it, a relative entry from the file's directory; else Ansible's defaults under `ANSIBLE_HOME` or the configuration's `home` — so a stdout or notification callback an operator loads from a directory of their own is still found. It sets no `ANSIBLE_CALLBACKS_ENABLED`, which outranks an `ansible.cfg`'s `callbacks_enabled` and would drop the callbacks the operator's configuration enables; a callback that needs no enabling loads from the plugin path alone.
+
+The runner creates the records file owner-only under a random name before the playbook starts; the callback only appends to it and never creates it. `wait_for_playbook` reads the file once the process has ended and attaches the records, as `FailureRecord`s, to the `AnsibleResult` it returns or the `AnsibleError` it raises, with the run's outcome (`failed`, `timed_out`, `cancelled`, or `error` where the runner could not run or watch the playbook) and exit status; its own `finally` removes the file on success, failure, timeout and cancellation alike, and a spawn that fails removes it at once. The executor reads no file: it classifies from the records it is handed, and the task output they hold lives on disk only for the run. The mock runner writes no file and attaches its rule's `failure_record`, so a lane's mocked failure is classified through the same path; a mocked failure with no record is a `playbook_error`, as a real playbook that recorded no failed task is.
+
+The executor classifies a failed run in order:
+
+1. the runner's own outcome: `timed_out`, then `cancelled`;
+2. else the last record neither ignored nor rescued: an unreachable host is `authentication_refused` when its message is an SSH authentication refusal (`TRANSPORT_FAILURES`: "Permission denied", "Authentication failed", "Too many authentication failures") and `unreachable` otherwise; a failed task is what the domain's codec classifies it as;
+3. else, with no deciding record, `playbook_error`, its exit status in the details, or `internal_error` where the runner could not run or watch the playbook.
+
+A codec's `classify(run, failure)` returns a `FailureClass`: its code, whether it is retryable, and optionally a summary replacing the record's `msg` in the message and a `domain_detail` for the details. A role declares a domain class by tagging the task that can raise it, `failure_class:<class>`; Ansible never selects tasks by these tags, since the runner passes no `--tags`. The bare-metal codec maps `failure_class:cleanup_refused`, carried by the three tasks of `bounded-reclaim.yml` that run the working-data helper, to `cleanup_refused`, refined from the helper's structured refusal, the last line of its standard error as `{"version": 1, "error": …, "message": …}`. The VM codec matches the failing task's `msg`, then its `stderr`, against `VM_FAILURE_CLASSES`. A task failure no domain class applies to is `task_failed`. The failure's message names the host, the task and what failed (`bm-02: task "…" failed: …`); its details are the record's host, task, play, role, module and `rc` with the codec's `domain_detail`, never its output, which the job's logs keep. Message and details are redacted as logs are, a key naming a secret field replaced whole.
+
+| Class | Raised by | Retried |
+|---|---|---|
+| `host_key_refused` | the executor, before the start, for a host with no pin or presenting another key ([The host registry owns the connection](#the-host-registry-owns-the-connection)) | no |
+| `not_dispatchable` | the engine, before any executor runs: no host, an unregistered host, an unsupported action | no |
+| `configuration_refused` | the engine, for a typed refusal (`ConfigurationRefusedError`) of the codec's preparation, the variables, the inventory target, an undecryptable key or an unusable relay | no |
+| `internal_error` | the engine, for anything else an executor raises; the executor, for a run the runner could not run or watch that recorded no failure | no |
+| `timed_out` | the runner, a playbook past `ansible_timeout_seconds` | yes |
+| `cancelled` | the runner, a run stopped through its handle | no |
+| `unreachable` | a record: the host stopped answering during the run | yes |
+| `authentication_refused` | a record: the host refused the SSH login | no |
+| `task_failed` | a record no domain class applies to | yes |
+| `playbook_error` | no record, a non-zero exit | no |
+| `vm_not_found`, `vm_image_locked`, `vm_address_unknown` | the VM codec | no |
+| `cleanup_refused` | the bare-metal codec, from the tagged helper tasks | yes |
+
+Classes are an open set of strings: the generic ones are constants of `compute_provisioning_ansible.failures` and `compute_provisioning.jobs`, a domain's are its codec's. Whatever the class, a failure matching one of the operator's `additional_non_retryable_errors` is not retried ([configuration](configuration.md#non-retryable-failure-messages)). A host that stops answering mid-run is retried: the probe before the start proved it reachable under its pinned key, so one that stops answering afterwards is most often rebooting or briefly partitioned, and refusing the retry would send every teardown on a host that blinked to an operator. A refused login is not: it is configuration — a key or user the host does not accept — which a retry meets again.
+
+The job keeps its structured failure beside its error. `ansible_jobs.failure` holds the latest failed attempt's envelope — `code`, `message`, `retryable` and redacted `details` — written on the retry and terminal transitions, cleared with `error` on success and kept on cancellation, and the job view's `failure` carries it. `error` keeps its form, its text carrying the classified message (`Attempt 1 failed: bm-02: task "…" failed: …` while a retry is scheduled, `Job failed (max retries exceeded): …` once none is), so the fulfillment's and the lease's failure messages read the classified failure with no schema of their own. Only the latest attempt's failure is kept, each failed attempt overwriting the one before.
+
+`cleanup_refused` is the one operator-repairable class: a reclaim refusing a foreign-owned entry waits on a person removing it, and is retried so the same job completes once they have. The bare-metal adapter names it in `OPERATOR_REPAIRABLE_FAILURES`, the service hands that set to the job engine, and a teardown attempt failing with it while a retry is scheduled records `provisioning.teardown_attempt_held`, so an operator is told of the hold within the retry window — about seven minutes at the default backoff — rather than finding it by polling the job.
+
+## Operator events
+
+The provisioning service records the site's event kinds and compute provisioning's in its own database, through one recorder its site ledger, job engine and lease lifecycle share, each in the transaction of the change it reports ([`operator-events.md`](../../../docs/guidance/repository/operator-events.md)); the kinds are the specification's requirement "Compute provisioning records operator-relevant events" and [`site-capacity`'s](../site-capacity/spec.md). The event store is `tools/eventing` ([`eventing`'s architecture](../eventing/architecture.md)), its tables built by the service's own chain from the component's schema step. Every event of a lease names the lease among its related references, so the events read by `lease:<reservation>` are its history.
+
+`EventDeliveryWorker` runs three consumers, then prunes, on its own timer, with a pause and a manual cycle that runs the same production cycle (`POST /api/v1/system/event-delivery/{pause,resume,run-cycle}`): `event-sinks`, delivering what the deployment's routes select to the sinks `[Events.sinks]` enables ([configuration](configuration.md#operator-events)), and the storefront peer's `lease-end-reports` and `capacity-released` ([Lease-end report delivery](#lease-end-report-delivery)). The pause holds the deliveries a command or lease-watchdog cycle asks for as well as the timer, so a paused service sends a storefront no report or callback until a cycle is run, and the service's status, `GET /api/v1/system/status`, reports the worker as its `event_delivery` check, `running` or `paused`, neither degrading the status. It holds each consumer under a runner name for its site, `compute-provisioning:<site>`, stable across restarts, since one process serves a site's database: a restarted service takes its own holds back at once. A route, sink or finally sink the eventing component refuses refuses the service's start, since the worker is composed before it serves. The administrator reads events through `GET /api/v1/events`, filtered by kind, severity, subject or related reference, each destination's delivery state through `GET /api/v1/events/deliveries`, and resumes a parked destination through `POST /api/v1/events/destinations/{name}/resume`, all through route contracts and the family client's typed methods.
 
 ## Selected-resource execution
 
@@ -136,16 +185,158 @@ The site forms immutable `lease_ended` evidence when it intends to end a lease,
 before teardown. Explicit termination, expiry, direct release without dispatch,
 release failure and force release all have durable event identity. Payloads bind
 reservation/site, effective instant, cause/source state, caller/failure reason
-and applicable deadline phase. The ledger ending transition and separately
-acknowledged report outbox commit atomically; retries reuse the original event.
+and applicable deadline phase. The ledger's ending transition records the
+`site.lease_ended` event with that record, keyed on the reservation and the
+transition, so a repeated transition records neither again and every delivery
+reuses the original event.
 
-The compute wire codec frames canonical payload bytes under
-`arkhai.site.lease-ended.v1`. The service persists the original signed wrapper,
-so retries and `LeaseView.end_reports` return the same bytes after signer changes.
-Push targets only the owning storefront peer. A 404/unsupported receiver parks
-that peer's push, transient failures retry, and a changed peer cannot redirect
-old events. Explicit resumption after receiver upgrade re-enables parked push.
-Authenticated lease reads recover reports independently of the push channel.
+**The evidence is domain state.** `site.lease_ended`'s record-time hook, which
+the service's event catalogue attaches, signs the lease end's statement with the
+site's service identity and writes it to `lease_end_reports` in the ending
+transaction, so the end, its event and its signed report commit or roll back
+together. The compute wire codec frames canonical payload bytes under
+`arkhai.site.lease-ended.v1`, and the table keeps the original signed wrapper,
+so every delivery and `LeaseView.end_reports`, the authenticated lease read,
+return the same bytes after a signer changes. The table has a retention of its
+own, `retention_days.lease_end_reports`, unlimited by default
+([configuration](configuration.md#operator-events)), and a report is kept
+while its event is, whatever that retention, so a delivery never finds its
+report pruned. Keeping the evidence in the event stream instead was rejected:
+events are retained by time, whatever their kind, while a report a storefront
+missed must stay readable after its event has gone.
+
+**Delivery is a consumer.** The `lease-end-reports` consumer delivers each
+`site.lease_ended` event's stored report to the owning storefront under a
+request identity derived from the event's, so a lost acknowledgement is retried
+as the same request, with a backoff doubling from 10 seconds to an hour and no
+limit. It holds one destination per configured storefront peer, named for the
+peer's URL — `storefront@` and its host, port and path, each `/` of the path
+written `~` and any credentials left out — so the name is one segment of the
+resume route's path. A peer answering 404, 405, 501 or an explicit
+`unsupported` parks its destination until an administrator resumes it through
+`POST /api/v1/events/destinations/{name}/resume`; resumed, it receives in order
+the reports it missed whose events are still retained, and an older one stays
+readable through the lease read. Any other failure is retried, and a report the
+table does not hold is abandoned to the finally sink, since no retry can send
+it. A peer configured beside or in place of another is a destination of its own that
+starts at the latest committed event, so a changed peer cannot redirect old
+events: a report recorded before it never reaches it. A first peer, the
+consumer's first destination, by contrast receives what was recorded since the
+consumer last read, so the first report after an install, or after an upgrade
+that moved no undelivered report, reaches it. A peer whose undelivered reports
+the upgrade moved already has its destination, which keeps receiving them and
+every later report; a peer configured in its place is a change of peer, as
+above. A report from a restart's window
+sent to a first peer that does not own its reservation can park that peer until
+it is resumed. The destination of a peer the configuration does not name is retired, and
+its undelivered reports, those the consumer had not yet read included, go to
+the finally sink, the log, while staying readable through the lease read.
+
+**The capacity-released callback is a consumer too.** The site records
+`site.capacity_released` in the transaction of the release that frees a
+reservation's capacity, its `lease_lifecycle` attribute marking the releases the
+lease lifecycle makes through the site authority port. The `capacity-released`
+consumer sends the signed capacity-released callback for those alone; a
+release a caller of the site's own release route asks for draws none. Its one destination, `storefront`, is
+whichever URL configures the storefront, so a pending callback follows the
+storefront to another URL, and its request identity is derived from the
+reservation and its release instant. It retries with backoff and no limit. A
+storefront refusing one callback outright — 400, 404 or 409, for a reservation
+it does not hold — has that callback abandoned to the finally sink at once, and
+the next follows, so one refusal holds back nothing. A signed 409 whose body
+code is `request_in_progress` refuses nothing: it answers an exact retry while
+the storefront's first attempt at the callback still holds its lease, so the
+callback stays pending and is retried, and never reaches the finally sink. The
+destination is
+registered whether or not a storefront URL is configured: while none is, its
+delivery fails and stays pending, and a callback recorded or migrated meanwhile
+is delivered once one is.
+
+**When deliveries leave.** Terminate, retry-release, force-release and a lease
+watchdog cycle that made a transition each run the two storefront consumers'
+cycles through the event delivery worker once their transitions have committed
+and before they return, unless event delivery is paused, so a report or
+callback leaves on the request or stepped cycle that recorded it; a failure
+there is logged and never fails the command. Retries, and events recorded on any other path, are delivered on the
+worker's timer. The lease watchdog delivers nothing of its own. Each consumer
+runs one cycle at a time, a delivery asked for during its cycle waiting for it
+and then reading what committed before it, and none waits for another
+consumer's deliveries or for pruning.
+
+**A pause holds the inline deliveries too.** While event delivery is paused,
+terminate, retry-release, force-release and a lease-watchdog cycle record their
+events and leave them for the worker: the command or cycle returns having sent
+nothing, and `POST /api/v1/system/event-delivery/run-cycle` delivers them, each
+under its original event identity, as does the timer once delivery is resumed.
+The pause holds the deliveries that start after it is acknowledged: an inline
+delivery reads the pause before it hands anything off, so one already under way
+when the pause lands may still reach the storefront, and the worker's `at_gate`
+counts its timer cycles only.
+The pause serves a caller that takes it before any traffic, as the lanes do,
+and an operator judging what is going wrong; neither needs an in-flight delivery
+drained. Draining inline deliveries at the gate was rejected: it would need a second
+count and its tests for a pause taken under traffic, which neither needs.
+
+**The capacity-reservation watchdog is held the same way.** It records each
+hold past its expiry as lapsed, the hold's lease end and its report among what
+the lapse records, and delivers nothing itself, so the event delivery worker
+sends the report. Its timer holds at a gate while paused, and its controls,
+`POST /api/v1/system/capacity-reservation-watchdog/{pause,resume,run-cycle}`,
+pause it, resume it and run one cycle, its production cycle, paused or not, each
+answering `paused` and `at_gate` (`WorkerPauseResponse`), as the lease watchdog's
+do. The routes have route contracts, and the provisioning client binds them
+(`pause_capacity_reservation_watchdog`, `resume_capacity_reservation_watchdog`,
+`run_capacity_reservation_watchdog_cycle`). The service's status reports it as
+its `capacity_reservation_watchdog` check: `running`, `paused`, or `disabled`
+when `capacity_reservation_watchdog_enabled` is false, none degrading the
+status; disabled, it runs no timer and its controls still run a cycle.
+
+**The upgrade from the storefront outboxes.** Migration
+`20261126_002_storefront_outboxes_to_event_store`, after the event store's
+schema step `eventing_0001`, carries the undelivered rows of the two outboxes
+marketplace 0.4.0 kept, `lease_end_report_outbox` and
+`capacity_release_callback_outbox`, into the event store, then drops both.
+Every signed report is copied to `lease_end_reports`. Each undelivered report
+becomes a `site.lease_ended` event under its original event identity, in
+creation order, written as the recorder writes one, its delivery pending to the
+peer it was signed for with its attempts and last error, and that peer's
+destination parked when the peer had parked its reports; a report for a peer the
+configuration does not name is retired to the finally sink at the first cycle, never
+redirected. Each undelivered callback of a released or force-released
+reservation becomes a pending `site.capacity_released` delivery to
+`storefront`, marked `lease_lifecycle`; a callback of a reservation never
+released is dropped, since none was owed. Delivered rows need no event. Both
+storefront consumers are registered past every event it writes. A report naming no
+recorded lease end, or a callback whose release records no instant or lease
+end, refuses the migration, which then writes nothing. The signed report and
+the callback keep their wire forms, and the migration runs once, so no
+compatibility path is kept.
+
+**A lease never activated ends as a lapse.** A lease the watchdog claims at its
+activation deadline is reported with cause `activation_lapsed`, the deadline as its
+claimed deadline and phase `activation`, beside `expiry`/`lease` for a lease claimed at
+its end and `hold_expired`/`reservation` for a lapsed hold
+([site capacity, "Intended-end evidence"](../site-capacity/architecture.md#intended-end-evidence)).
+The report is written with the claim, before teardown, and states an intended end like
+every other: proven return stays the capacity-released callback's, and the report
+authorizes nothing about money and is no prerequisite of the storefront's own deadline
+rule or its `delivery_end` filing, which a report that never arrives does not hold up.
+A release failure straight from `leased` records the lapse's report before its own,
+both under the lapse's phase.
+
+**A report of a reservation outside any deal is acknowledged.** Every release records
+a lease-end report, a reservation an administrator placed included, and the consumer
+parks a destination answering 404. So both storefronts answer the lease-ended callback
+for a reservation none of their deals holds with `{"status": "no_deal"}` and record
+nothing, after checking that the report names the reservation its path does and that
+the reporting site is a configured peer, as they check before recording against a deal
+(the VM storefront's `market_storefront/controllers/lease_reports.py`; the bare-metal
+storefront's `lease_ended` in `arkhai_bare_metal_storefront/api.py`). One
+administrative release therefore never parks the destination and holds back every
+later report until an administrator resumes it. The sender posts each report through
+the canonical storefront client's typed `report_lease_ended` operation
+(`core/storefront-client`), which owns the route, its `lease_ended` operation and the
+reservation resource, and sends the signed report's JSON object exactly as stored.
 
 VM/bare-metal ingress verifies the configured selected-site binding, retains the
 exact wrapper idempotently, and records source/actor/cause in end service. Buyer
@@ -156,13 +347,17 @@ Seller end classification/filing belongs above provisioning.
 Due delivery ends terminate immediately; future ends truncate rather than extend
 the accepted horizon at second precision. Pre-dispatch release stays behind the
 site's guard; create-in-flight is adopted before termination. The intended-end
-report has its own acknowledgement, distinct from the existing capacity-released
-outbox. A report, failed release or queued teardown proves no hardware stop and
+report has its own acknowledgement, distinct from the capacity-released
+callback's. A report, failed release or queued teardown proves no hardware stop and
 returns no capacity; normal release remains proof-driven below.
 
 ## Proof-driven release
 
 Release is proof-driven and split across two cooperating owners. Lease lifecycle decides when a reservation should release and owns the final capacity-return decision; it never dispatches a teardown itself. Fulfillment convergence (see `openspec/specs/fulfillment/spec.md#fulfillment-convergence-worker`) owns teardown dispatch, provider polling, and recovery through `torn_down`/`teardown_failed`. One provider-neutral release executor and one status port connect the two for every offering mode: release begins the fulfillment aggregate's teardown, and release status reads the aggregate's teardown state. The site authority releases capacity only after the fulfillment aggregate reaches `torn_down`, or an operator explicitly force-releases. Failure retains the reservation and records a retryable release state (`teardown_failed`), which convergence requeues without an operator prompting it. An explicit force release is an operator override with distinct audit meaning, not fabricated proof of executor success.
+
+Lease lifecycle acts on the site's due read, and every transition it makes out of `leased` for a lease it read as due — the direct release where nothing was dispatched, recording a release failure, and entering `releasing` — passes what that read observed of the lease, a `LeaseObservation` of its end, its activation deadline and whether an activation was recorded, through the `SiteAuthorityPort` wrappers, before any provider effect of the transition ([spec](spec.md#requirement-the-lease-watchdog-releases-a-lease-the-site-reports-due)). The site refuses the transition, writing nothing, where any of the three has changed — an activation or a truncation overtook the read — and the lifecycle yields to the lease's current state, leaving it for a later cycle ([site capacity, "Reservation lifecycle"](../site-capacity/architecture.md#reservation-lifecycle)). The lifecycle reads the fulfillment's release decision before it writes, so the undelivered lease the activation deadline exists for usually takes the direct release; a lease whose create is in flight at the deadline is claimed into `releasing` under its fulfillment, its capacity held, and released only once the create's result is adopted and its teardown proven, as for a lease claimed at its end. No database lock spans a provider call. The lifecycle builds each due lease's end context from what made it due (`_due_end_context` in `compute_provisioning.lease_lifecycle`): cause `activation_lapsed`, the deadline as `claimed_deadline` and effective instant, and phase `activation` where an unactivated lease's deadline came strictly before its end; `expiry`, the end and phase `lease` otherwise, so the end is what is reported when the two coincide ([spec](spec.md#requirement-an-activation-lapse-is-reported-as-an-intended-lease-end)). A retried release of such a lease, which carries no context of its own, builds one the same way. A release failure passes the context unchanged, and the ledger records the failure's own report under cause `release_failed` with the context's phase, so the site alone sets that cause and the lifecycle alone builds every end's context. An activation deadline never ends a lease whose activation is recorded.
+
+The release executor and status port are `compute_provisioning.release`'s, as is `compensable`, the one predicate deciding whether a `failed` aggregate is compensable. The site cannot see what was delivered, so the guard its ledger consults in every transaction that reclaims capacity, a `CapacityReleaseGuard`, is supplied by the provisioning composition: `FulfillmentReleaseGuard`, also in `compute_provisioning.release`, which permits a `torn_down` aggregate, or an undelivered one whose provenance proof holds.
 
 A teardown's job is adopted, not run again, unless its record proves its execution never started. The job engine records two instants on every job from the process's time source: `execution_started_at`, committed when the executor reports, immediately before it starts anything that can act on the host, that the execution is starting — the Ansible executor before it spawns the playbook — and `finished_at`, stamped on every terminal transition. The start's report raises when it cannot be committed or the job has left `running`, so no attempt acts on a host without a recorded start and a job cancelled since its claim spawns nothing; a retry keeps the first instant. A job's execution never started when it is `failed`, not `cancelled`, and records `finished_at` but neither a start nor a handle: it was refused before anything acted on its host — by the engine, or by its executor's codec, inventory, host key or relay — so running it again does exactly what it should have. A job with no `finished_at` was finished by an engine that recorded the handle only after spawning the playbook, so a missing handle there proves nothing, and it is never so classified; a recorded start without a handle counts as started. The job view carries both instants.
 
@@ -197,66 +392,70 @@ private credential can choose the identity against which it is checked.
 
 ### Canonical requests, durable replay, and signed responses
 
-`arkhai.market-request-signature.v2` binds the caller role and complete
-principal, HTTP method, semantic operation and resource, request identity,
-timestamp, and canonical body hash. Route metadata supplies the operation and
-resource independently of proxy path spelling. This makes body mutation,
-cross-role replay, principal substitution, and retry with changed content fail
-before a handler or infrastructure effect runs.
+The service admits every signed request through the market's admission core
+(`kit/authenticated-requests`) in its middleware form, over the one route table
+it assembles from every owner's contracts. The shared
+`arkhai.market-request-signature.v3` profile binds the caller role and complete
+principal, HTTP method, query, semantic operation and resource where the
+operation has one, audience, request identity, origin, signing time, and the
+body bytes' digest. Route metadata supplies the operation and resource
+independently of proxy path spelling, and the core checks them against those
+the request states. This makes body mutation, cross-role replay, principal
+substitution, a request meant for another authority, and retry with changed
+content fail before a handler or infrastructure effect runs.
 
-The authority durably reserves `(principal, request_id)` with the canonical
-request digest before dispatch. A completed exact retry recovers the recorded
-status and body and returns them under a fresh signed response. A concurrent
-exact retry is rejected while the dispatch lease is active; after expiry, one
-caller can atomically claim the unfinished reservation and resume it. Reuse
-with any different signed content remains a replay conflict. Durable outcome
-classification is therefore the recovery authority rather than process memory.
+The authority durably reserves `(principal, request_id)` with the request's
+hash before dispatch, in the core's replay table on its own database. Each
+route declares how an exact retry is resolved. A `RECORDED` route is dispatched
+once, and its exact retry within the retention recovers the recorded status and
+body under a fresh signed response; relay token rotation and grant-key staging
+are among them, each replacing the relay's value with the request's. A `RERUN`
+route runs its exact retry again, its own state recognising the request as
+applied, and after its dispatch lease expires one caller can claim the
+unfinished reservation and resume it. A concurrent exact retry is refused as
+`request_in_progress` while the dispatch lease is held. Reuse with any
+different signed content remains a replay conflict. Every row expires and the
+core's periodic sweep deletes it, so durable outcome classification, not
+process memory, is the recovery authority, and the table stays bounded.
 
-Mutation responses use the distinct shared response domain to bind the status,
-originating request identity, provisioning authority principal, timestamp, and
-canonical response body. Clients verify every field against the expected
-authority before accepting an acknowledgement. This distinguishes an
-authenticated authority outcome from an unsigned status code or a correctly
-signed response produced by the wrong service.
+Responses use the distinct shared version 3 response profile to bind the
+status, originating request, provisioning authority principal, signing time,
+and response body. Clients verify every field against the expected authority
+before accepting an acknowledgement. This distinguishes an authenticated
+authority outcome from an unsigned status code or a correctly signed response
+produced by the wrong service.
 
 A route that fails after the caller was authenticated still answers signed: a
 500 with a fixed, non-revealing detail, the error itself going to the service's
 log. An unsigned 500 would reach the caller's typed client as missing response
-authentication rather than as the authority's failure. The provisioning
-service's middleware records that answer as the request's outcome, as it
-records any, so an exact retry replays the same signed 500 instead of finding
-the reservation in progress until its dispatch lease expires. `kit/site`'s
-middleware, which the API-credits service composes, keeps reservations but no
-outcomes, so it answers the signed 500 and records nothing; an exact retry is
-handled as its route's retry contract says. Neither middleware catches a failure
-after a route has started its response: the body stream ends and the error is
-re-raised only once the status is sent, so the middleware would sign, and the
-provisioning service record, a truncated body under the original status. No
-route streams its response, so the limit is latent; a streaming route needs the
-middleware to detect that failure or to refuse streamed responses.
+authentication rather than as the authority's failure. On a `RECORDED` route
+the core records that answer as the request's outcome, so an exact retry
+receives the same signed 500 rather than meeting the reservation in progress; on
+a `RERUN` route it records nothing and an exact retry runs the route again. The
+API-credits service, composing `kit/site`'s routes, admits through the same
+core and answers alike. The core holds a handler's whole response until it is
+recorded and signed, so nothing reaches the caller before the answer is signed.
 
-A request that resolves to no route contract is answered before authentication,
-by what failed to match, and unsigned: 404 for a path no contract names, 405
-with `Allow` for a path named only under other methods, 400 for a route whose
-body resource cannot be bound. Route resolution reports the case through a
-typed error (`ProvisioningRouteNotFound`, `ProvisioningRouteMethodNotAllowed`,
-`ProvisioningRouteResourceUnbound` in `compute_provisioning_contracts.routes`;
-`SiteRouteNotFound`, `SiteRouteMethodNotAllowed`, `SiteRouteResourceUnbound`
-in `market_site.auth` for `kit/site`'s middleware). Such an answer cannot be
-signed meaningfully: a response proof binds the method, operation, resource,
-request identity, status, and body, and a client verifies it against its own
-operation and resource, while the server knows no operation for an unknown path
-or a wrong method and no resource for an unbindable body, and a request carries
-a signature over its operation rather than the operation itself. Signing "not
-served" over the caller's claimed operation needs a request envelope that states
-its operation, which the current version does not; until then the answers stay
-unsigned. The family client and the site client refuse an unsigned answer as
+Every answer that names a request is signed, refusals included. A request that
+resolves to no route contract is refused signed over the request identity it
+states, verified first where it carries a signature: 404 for a path no contract
+names and 405 with `Allow` for a path named only under other methods, each with
+body code `operation_not_served`, and 400 for a route whose body resource
+cannot be bound. Route resolution reports the case through a typed error
+(`ProvisioningRouteNotFound`, `ProvisioningRouteMethodNotAllowed`,
+`ProvisioningRouteResourceUnbound` in `compute_provisioning_contracts.routes`),
+which the service's table hands the core as its own. Every version 3 request
+states its operation, so such a refusal binds the operation the caller meant.
+A request stating its identity under a signature protocol the service does not
+accept is refused signed as `unsupported_protocol`, over the fields it states.
+Only a request stating no request identity, a version 2 request among them, is
+answered unsigned, since none may be invented to sign it. The family client and the site client refuse an unsigned answer as
 they refuse any unverifiable one, but report it distinctly
 (`ComputeProvisioningUnauthenticatedResponseError`,
 `SiteCapacityUnauthenticatedResponseError`), by its status alone: an unsigned
 answer is also what anything between client and authority may give, so nothing
 it says is repeated. The family client resolves its own table before sending,
-so it meets these answers only when its table and the service's differ.
+so it meets a not-served refusal only when its table and the service's differ.
 
 The route table can answer by cause, and can refuse ambiguity, because a route
 contract's pattern is restricted: literal segments, `[^/]+` named captures,
@@ -273,7 +472,7 @@ exactly the overlapping requests. The grammar is hand-written only while it
 stays this small: a route needing more, such as a tail capture or a typed
 segment, is a reason to adopt an established path-template grammar and its
 matcher, and rebuild the overlap comparison on it, not to widen this one.
-`kit/site`'s middleware has no ambiguous case: it resolves first-match over the
+`kit/site`'s route table has no ambiguous case: it resolves first-match over the
 one ordered table its composition root gives it, which the API-credits service
 extends with its own routes, and it takes no contributions.
 
@@ -304,10 +503,13 @@ authority inputs are independent, and optional chain-wallet credentials do not
 implicitly supply any of them.
 
 The shared identity package owns principal normalization, signer and verifier
-contracts, canonical request and response models, proof-scheme dispatch, replay
-classification, and rotation proof validation. Compute provisioning packages
-own only their route semantics, durable replay and principal-authority adapters,
-and service/client composition. Keeping that dependency direction prevents a
+contracts, the version 3 request and response profiles, proof-scheme dispatch,
+the exact-retry declaration vocabulary, and rotation proof validation. The
+admission core, `kit/authenticated-requests`, over the standalone
+`request-replay` component, owns admission, durable replay and every signed
+answer. Compute provisioning packages own only their route semantics and
+exact-retry declarations, principal-authority adapters, and service/client
+composition. Keeping that dependency direction prevents a
 second signature protocol and keeps raw private keys and signature encodings
 out of generic provisioning orchestration.
 

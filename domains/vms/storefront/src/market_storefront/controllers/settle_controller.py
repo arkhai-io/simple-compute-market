@@ -19,22 +19,28 @@ from core_storefront.models.settle_models import (
     VerifyEscrowRequest,
     VerifyEscrowResponse,
 )
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from fastapi_utils.cbv import cbv
-from market_identity import Identity
+from market_authenticated_requests import Admitted
+from market_identity import ExactRetry, Identity
 from market_settlement_runtime import (
     SettlementAdminRouteError,
     SettlementAdminRouteService,
     SettlementLookup,
 )
 from market_storefront_kit import LifecycleRouteError, refuse_introduction_settle
-from storefront_client.settlement_routes import SETTLE_STATUS
+from storefront_client.settlement_routes import REFUND, SETTLE, SETTLE_STATUS
 
 import market_storefront.container as _container
 from market_storefront import delivery_ports
-from market_storefront.middleware import buyer_auth
-from market_storefront.middleware.admin_auth import require_admin_key
+from market_storefront.admission import (
+    ADMIN_ROLE,
+    BUYER_ROLE,
+    SELLER_ROLE,
+    admission,
+    path_resource,
+)
 from market_storefront.models.settle_models import (
     VmPaymentsSettleRequest,
     VmSettleRequest,
@@ -50,6 +56,17 @@ SETTLED_BY_INTRODUCTION = "a contact exchange completes by introduction, not set
 
 router = APIRouter(prefix="/api/v1/settle", tags=["settle"])
 settlements_router = APIRouter(prefix="/api/v1", tags=["settlements"])
+
+_ESCROW = path_resource("escrow_uid")
+
+
+def _require_buyer(admitted: Admitted, buyer: Identity) -> None:
+    """A settlement is its Agreement's buyer's alone."""
+    if admitted.request.principal != buyer:
+        raise HTTPException(
+            status_code=403,
+            detail="Authenticated buyer principal does not match the request",
+        )
 
 
 async def _with_credentials(
@@ -98,13 +115,20 @@ class SettleController:
         "/{escrow_uid}",
         response_model=SettleResponse,
         summary="Submit settlement / kick off provisioning",
-        description="Buyer-facing. Requires marketplace v2 request authentication.",
+        description=(
+            "Buyer-facing. Requires the buyer's signed marketplace request. A "
+            "settle is recognised by its escrow and negotiation, so an exact "
+            "retry runs again and answers the settlement as it stands, its "
+            "credentials read afresh; nothing of the answer is recorded."
+        ),
     )
     async def settle_escrow(
         self,
         escrow_uid: str,
         body: VmSettleRequest | VmPaymentsSettleRequest,
-        request: Request,
+        admitted: Admitted = admission(
+            SETTLE.operation, roles=(BUYER_ROLE,), exact_retry=ExactRetry.RERUN, resource=_ESCROW
+        ),
     ) -> Any:
         thread = await self._db.load_negotiation_thread_row(
             negotiation_id=body.negotiation_id
@@ -113,12 +137,23 @@ class SettleController:
             raise HTTPException(
                 status_code=404, detail="accepted negotiation not found"
             )
-        auth = await buyer_auth.settle_escrow_auth(
-            escrow_uid,
-            body,
-            request,
-            negotiation_thread=thread,
-        )
+        persisted_negotiation_id = str(thread.get("negotiation_id") or "")
+        if persisted_negotiation_id and persisted_negotiation_id != body.negotiation_id:
+            raise HTTPException(
+                status_code=403,
+                detail="settlement negotiation does not match persisted binding",
+            )
+        try:
+            persisted_buyer = Identity.model_validate(thread.get("buyer_principal"))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=409, detail="accepted negotiation has no valid buyer owner"
+            ) from exc
+        if body.buyer_principal != persisted_buyer:
+            raise HTTPException(
+                status_code=403, detail="settlement buyer does not match persisted owner"
+            )
+        _require_buyer(admitted, persisted_buyer)
         agreement_raw = thread.get("agreement_bytes")
         agreement = json.loads(agreement_raw) if isinstance(agreement_raw, bytes) else {}
         selected = agreement.get("settlement") or {}
@@ -137,14 +172,12 @@ class SettleController:
         except LifecycleRouteError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
         started = await stage.start(
-            reference=escrow_uid, body=body, thread=thread, auth=auth,
+            reference=escrow_uid, body=body, thread=thread,
             composition=composition, db=self._db, configured_chains=_container,
         )
         if isinstance(started, JSONResponse):
-            # The stage answered whole, an exact retry's recorded outcome
-            # included. A settle resumes its operation on an exact retry, so
-            # only an acknowledgement's access part is rebuilt by a live read;
-            # a refusal has none.
+            # The stage answered whole. Only an acknowledgement's access part is
+            # read live; a refusal has none.
             if started.status_code >= 400:
                 return started
             return JSONResponse(
@@ -175,12 +208,18 @@ class SettleController:
         "/{escrow_uid}/status",
         response_model=SettleStatusResponse,
         summary="Poll settlement status",
-        description="Buyer-facing. Requires marketplace v2 request authentication.",
+        description=(
+            "Buyer-facing. Requires the buyer's signed marketplace request. A "
+            "credential read: an exact retry reads again, and after the "
+            "deal's end it is refused rather than answered."
+        ),
     )
     async def settle_status(
         self,
         escrow_uid: str,
-        request: Request,
+        admitted: Admitted = admission(
+            SETTLE_STATUS.operation, roles=(BUYER_ROLE,), exact_retry=ExactRetry.RERUN, resource=_ESCROW
+        ),
     ) -> SettleStatusResponse:
         job = await self._db.load_vm_settlement_job(reference=escrow_uid)
         if not job:
@@ -191,12 +230,7 @@ class SettleController:
             negotiation_id=job.get("negotiation_id")
         )
         buyer_principal = Identity.model_validate((thread or {}).get("buyer_principal"))
-        auth = await buyer_auth._verify(
-            request,
-            SETTLE_STATUS.operation,
-            escrow_uid,
-            buyer_principal,
-        )
+        _require_buyer(admitted, buyer_principal)
         # A credential read: an exact retry reads again rather than replaying
         # the earlier answer, so after an end it is refused.
         serialized = serialize_settlement_job(job)
@@ -205,7 +239,7 @@ class SettleController:
             _container.resolved_marketplace_signer.identity.model_dump(mode="json")
         )
         return SettleStatusResponse(**await _with_credentials(
-            serialized, job.get("negotiation_id"), refuse_after_end=auth.exact_retry,
+            serialized, job.get("negotiation_id"), refuse_after_end=admitted.exact_retry,
         ))
 
 
@@ -221,7 +255,6 @@ class AdminSettleController:
     def __init__(
         self,
         db: Any = Depends(lambda: _container.resolved_sqlite_client),  # noqa: B008
-        _key: Any = Depends(require_admin_key),  # noqa: B008
     ) -> None:
 
         self._db = db
@@ -278,7 +311,12 @@ class AdminSettleController:
         summary="Verify an on-chain escrow funds an accepted deal's plan (dry-run, no DB writes)",
     )
     async def verify_escrow(
-        self, escrow_uid: str, body: VerifyEscrowRequest
+        self,
+        escrow_uid: str,
+        body: VerifyEscrowRequest,
+        _admitted: Admitted = admission(
+            "admin_verify_settlement", roles=(ADMIN_ROLE,), exact_retry=ExactRetry.RERUN, resource=_ESCROW
+        ),
     ) -> VerifyEscrowResponse:
         """Read the escrow from chain and confirm it funds the named deal's committed plan.
 
@@ -295,7 +333,12 @@ class AdminSettleController:
         summary="Evaluate provisioning job spec for a settlement (dry-run, no writes)",
     )
     async def evaluate_settle(
-        self, escrow_uid: str, body: EvaluateSettleRequest
+        self,
+        escrow_uid: str,
+        body: EvaluateSettleRequest,
+        _admitted: Admitted = admission(
+            "admin_evaluate_settlement", roles=(ADMIN_ROLE,), exact_retry=ExactRetry.RERUN, resource=_ESCROW
+        ),
     ) -> EvaluateSettleResponse:
         """Resolve a host from inventory and build the provisioning job spec.
 
@@ -326,6 +369,9 @@ class AdminSettleController:
             le=120,
             description="Maximum seconds to wait (server-enforced, max 120)",
         ),
+        _admitted: Admitted = admission(
+            "admin_settle_wait", roles=(ADMIN_ROLE,), exact_retry=ExactRetry.RERUN, resource=_ESCROW
+        ),
     ) -> SettleWaitResponse:
         """Server-side long-poll: block until settlement is terminal or timeout elapses."""
         waited = await self._routes.wait(escrow_uid, timeout=timeout)
@@ -344,12 +390,20 @@ class AdminSettleController:
     response_model=RefundSettlementResponse,
     summary="Refund an accepted payment deal",
     description=(
-        "Seller-facing. Requires the storefront's own seller v2 signature. Reverses "
+        "Seller-facing. Requires the storefront's own seller signature. Reverses "
         "the deal's still-held payment and records it refunded so delivery cannot "
         "start; anything already delivered is left in place."
     ),
 )
-async def refund_settlement(negotiation_id: str) -> Any:
+async def refund_settlement(
+    negotiation_id: str,
+    _admitted: Admitted = admission(
+        REFUND.operation,
+        roles=(SELLER_ROLE,),
+        exact_retry=ExactRetry.RERUN,
+        resource=path_resource("negotiation_id"),
+    ),
+) -> Any:
     db = _container.resolved_sqlite_client
     thread = await db.load_negotiation_thread_row(negotiation_id=negotiation_id)
     if not isinstance(thread, dict) or thread.get("terminal_state") != "success":

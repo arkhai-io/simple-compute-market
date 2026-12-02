@@ -1,13 +1,13 @@
 [project]
 name = "arkhai-kit-resource-pools-client"
-version = "0.1.0"
+version = "0.1.1"
 license = "MIT"
 description = "Typed resource-pool administration methods over any transport offering authenticated_request."
 requires-python = ">=3.12"
 # The contracts alone: the caller supplies the signing transport, so this
 # client installs neither the pool authority nor any service's own client.
 dependencies = [
-    "arkhai-kit-resource-pools-contracts>=0.1.0",
+    "arkhai-kit-resource-pools-contracts>=0.5.0",
 ]
 
 [build-system]

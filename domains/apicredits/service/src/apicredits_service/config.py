@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import List
 
 from dynaconf import Dynaconf
+from market_authenticated_requests import AuthenticatedRequestsSettings
 
 from apicredits_service.settings_source import load_settings_source
 
@@ -94,6 +95,18 @@ class Settings:
     @property
     def is_sqlite(self) -> bool:
         return str(self._source.database_url).startswith("sqlite")
+
+    @property
+    def authenticated_requests(self) -> AuthenticatedRequestsSettings:
+        """The admission core's retention of recorded outcomes and its sweep
+        interval, each 24 hours unless ``authenticated_requests`` states it.
+
+        A value that is not a positive whole number of seconds is refused,
+        naming the key.
+        """
+        section = self._source.get("authenticated_requests")
+        stated = {str(key).lower(): value for key, value in section.items()} if hasattr(section, "items") else {}
+        return AuthenticatedRequestsSettings.model_validate(stated)
 
     @property
     def configured_time_source(self) -> object | None:

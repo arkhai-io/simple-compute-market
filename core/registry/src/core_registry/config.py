@@ -1,6 +1,9 @@
+import json
 from collections.abc import Mapping
 
-from pydantic import Field
+from market_core import MAX_ACCOUNT_ISSUERS
+from market_identity import AccountIssuer
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from core_registry.settings_source import (
@@ -11,6 +14,7 @@ from core_registry.settings_source import (
 )
 
 __all__ = [
+    "ACCOUNT_ISSUERS_SETTING",
     "DEFAULT_ENV_FILES",
     "Settings",
     "load_settings",
@@ -19,10 +23,74 @@ __all__ = [
 ]
 
 
+class AuthenticatedRequests(BaseModel):
+    """How long the registry's recorded outcomes answer exact retries, and how
+    often its expired replay rows are swept, each in seconds and 24 hours when
+    unset. Stated in a profile env file as
+    ``AUTHENTICATED_REQUESTS__RECORDED_OUTCOME_RETENTION_SECONDS`` and
+    ``AUTHENTICATED_REQUESTS__REPLAY_PRUNE_INTERVAL_SECONDS``; the admission core
+    holds them to its own settings model
+    (``market_authenticated_requests.AuthenticatedRequestsSettings``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    recorded_outcome_retention_seconds: PositiveInt = 86_400
+    replay_prune_interval_seconds: PositiveInt = 86_400
+
+
+#: The setting naming the account issuers the registry authenticates accounts from.
+ACCOUNT_ISSUERS_SETTING = "REGISTRY_ACCOUNT_ISSUERS"
+
+
+def _entry_label(index: int, entry: object) -> str:
+    """Names an issuer entry by its position and, where it states one, its issuer."""
+
+    issuer = entry.get("issuer") if isinstance(entry, dict) else None
+    return f"entry {index}" + (f" ({json.dumps(issuer)})" if isinstance(issuer, str) else "")
+
+
+def _reasons(error: ValidationError) -> str:
+    return "; ".join(
+        f"{'.'.join(str(part) for part in detail['loc']) or 'entry'}: {detail['msg']}"
+        for detail in error.errors()
+    )
+
+
+def _parse_account_issuers(value: object) -> tuple[AccountIssuer, ...]:
+    """The issuer entries of ``REGISTRY_ACCOUNT_ISSUERS``, decoded from its JSON list.
+
+    Each entry is the identity kit's :class:`~market_identity.AccountIssuer`, which
+    refuses a non-``https`` issuer, a key that is not an Ed25519 JWK, a ``kid``
+    repeated within the entry, a member it does not know, and a
+    ``max_lifetime_seconds`` that is not an integer of at least 2100. An issuer
+    names one entry, since a certificate is verified against the one entry its
+    ``iss`` selects. A refusal names the entry, so the operator finds it.
+    """
+
+    # A list decoded from the setting's JSON, or the field's default, which the
+    # settings validate too.
+    if not isinstance(value, (list, tuple)):
+        raise ValueError(f"{ACCOUNT_ISSUERS_SETTING} must be a JSON list of issuer entries")
+    if len(value) > MAX_ACCOUNT_ISSUERS:
+        raise ValueError(f"{ACCOUNT_ISSUERS_SETTING} names more than the {MAX_ACCOUNT_ISSUERS} issuers a descriptor states")
+    issuers: list[AccountIssuer] = []
+    for index, entry in enumerate(value):
+        label = _entry_label(index, entry)
+        try:
+            issuer = AccountIssuer.model_validate(entry)
+        except ValidationError as error:
+            raise ValueError(f"{ACCOUNT_ISSUERS_SETTING} {label} is refused: {_reasons(error)}") from None
+        if any(earlier.issuer == issuer.issuer for earlier in issuers):
+            raise ValueError(f"{ACCOUNT_ISSUERS_SETTING} {label} repeats an issuer an earlier entry names")
+        issuers.append(issuer)
+    return tuple(issuers)
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=DEFAULT_ENV_FILES,
         env_file_encoding="utf-8",
+        env_nested_delimiter="__",
         case_sensitive=False,
         # Tolerate unknown env vars (e.g. stale cross-service entries in
         # shared-env/.env) so the registry boots cleanly.
@@ -123,13 +191,28 @@ class Settings(BaseSettings):
         validation_alias="REGISTRY_BOOTSTRAP_API_KEY",
     )
 
+    # The account services whose certificates the registry authenticates accounts
+    # from, each with its pinned public keys: public configuration, never a
+    # secret. None by default, so a certificate any request carries is refused.
+    account_issuers: tuple[AccountIssuer, ...] = Field(
+        default=(),
+        validation_alias=ACCOUNT_ISSUERS_SETTING,
+    )
+
     # The process's time source: unset or "wall" for the wall clock, "injected"
     # for a time the administrator sets through POST /admin/time. The
     # composition root installs it, refusing any other value naming it.
     time_source: str | None = Field(default=None, validation_alias="TIME_SOURCE")
 
+    authenticated_requests: AuthenticatedRequests = Field(default_factory=AuthenticatedRequests)
+
     # Logging
     log_level: str = "info"
+
+    @field_validator("account_issuers", mode="before")
+    @classmethod
+    def validate_account_issuers(cls, value: object) -> tuple[AccountIssuer, ...]:
+        return _parse_account_issuers(value)
 
     @property
     def is_postgres(self) -> bool:

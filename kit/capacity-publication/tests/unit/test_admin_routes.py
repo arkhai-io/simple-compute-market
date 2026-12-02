@@ -11,8 +11,13 @@ from market_capacity_publication import (
 
 
 def _service(*, reserve=None, released=None) -> CapacityAdminRouteService:
-    async def default_reserve(listing_id, claim, deal_ref):
-        return {"capacity_reservation_id": "res-1", "claim": dict(claim), "deal_ref": dict(deal_ref)}
+    async def default_reserve(listing_id, claim, deal_ref, placement_key):
+        return {
+            "capacity_reservation_id": "res-1",
+            "claim": dict(claim),
+            "deal_ref": dict(deal_ref),
+            "placement_key": placement_key,
+        }
 
     async def default_released(event):
         return {"capacity_reservation_id": event["capacity_reservation_id"], "state": "released"}
@@ -22,12 +27,14 @@ def _service(*, reserve=None, released=None) -> CapacityAdminRouteService:
     )
 
 
-async def test_reserve_passes_the_claim_and_an_admin_deal_reference() -> None:
+async def test_reserve_passes_the_claim_an_admin_deal_reference_and_the_key() -> None:
     reserved = await _service().reserve(
-        {"listing_id": "listing-1", "escrow_uid": "uid-1", "required_attributes": {"gpu_count": 1}}
+        {"listing_id": "listing-1", "escrow_uid": "uid-1", "required_attributes": {"gpu_count": 1}},
+        placement_key="admin:request-1",
     )
 
     assert reserved["claim"] == {"gpu_count": 1}
+    assert reserved["placement_key"] == "admin:request-1"
     assert reserved["deal_ref"] == {
         "listing_id": "listing-1",
         "reserved_by": "admin",
@@ -49,7 +56,9 @@ async def test_reserve_maps_refusals(raised: Exception, status: int) -> None:
         raise raised
 
     with pytest.raises(CapacityAdminRouteError) as refused:
-        await _service(reserve=failing).reserve({"listing_id": "listing-1"})
+        await _service(reserve=failing).reserve(
+            {"listing_id": "listing-1"}, placement_key="admin:request-1"
+        )
     assert refused.value.status_code == status
 
 
@@ -58,13 +67,15 @@ async def test_reserve_without_capacity_conflicts() -> None:
         return None
 
     with pytest.raises(CapacityAdminRouteError) as refused:
-        await _service(reserve=nothing).reserve({"listing_id": "listing-1"})
+        await _service(reserve=nothing).reserve(
+            {"listing_id": "listing-1"}, placement_key="admin:request-1"
+        )
     assert refused.value.status_code == 409
 
 
 async def test_reserve_needs_a_listing() -> None:
     with pytest.raises(CapacityAdminRouteError) as refused:
-        await _service().reserve({})
+        await _service().reserve({}, placement_key="admin:request-1")
     assert refused.value.status_code == 400
 
 

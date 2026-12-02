@@ -1,7 +1,7 @@
 """Site-authority scaffold: capacity ledger, tables, and HTTP surface.
 
 The shared half of a site-authority service
-(docs/development/ARCHITECTURE.md, "Capacity and the Site Authority"):
+(docs/development/ARCHITECTURE.md, "Site authority"):
 the unit-counted resource ledger, reservation holds with their lease
 tail, the anonymous versioned capacity-event feed, and the
 ``/capacity`` router mirroring the ``SiteCapacityAuthority`` contract. A
@@ -34,6 +34,12 @@ from .ledger import (  # noqa: F401
     UndeclaredOfferingModeError,
     UnknownPoolError,
 )
+from .deliverable_hosts import (  # noqa: F401
+    DeliverableHosts,
+    declaration_has_usable_host,
+)
+from .lease_observation import LeaseObservation  # noqa: F401
+from .pool_facts import PoolFacts, PoolFactsReader  # noqa: F401
 from .declarations import (  # noqa: F401
     CapacityDeclaration,
     CapacityDeclarationFields,

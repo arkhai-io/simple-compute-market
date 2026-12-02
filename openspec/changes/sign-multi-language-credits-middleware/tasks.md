@@ -36,7 +36,7 @@
       agree with `CREDITS_ROUTE_CONTRACTS` — `credits_key_consume` and
       `credits_key_verify` keyed by `key_id`, `credits_key_consume_batch` by
       the empty resource. That is now a fourth and fifth copy of one table;
-      `domains/apicredits/tests/test_credits_route_parity.py` is the Python
+      `domains/apicredits/service/tests/integration/test_credits_route_parity.py` is the Python
       precedent for keeping copies honest and the pattern to extend.
 - [ ] 2.4 Both: response verification against the authority's trusted
       principal, refusals included, mapped onto each gate's existing
@@ -60,7 +60,7 @@
 
 ## 4. Closeout
 
-Per `docs/guidance/workflow/closeout.md`, with this repository's parts in `openspec/README.md#this-repositorys-closeout-parts`.
+Per `arkhai-change-workflow`'s guidance, "Closeout", with this repository's parts in `openspec/README.md#this-repositorys-closeout-parts`.
 
 - [ ] 4.1 **Comment hygiene — confirm.** Run `make check-comment-hygiene`, and read
       the comments this change added for any that narrate the review or migration that

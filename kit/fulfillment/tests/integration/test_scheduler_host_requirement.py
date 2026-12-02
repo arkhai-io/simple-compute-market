@@ -8,6 +8,8 @@ layer must refuse on its own rather than rely on an earlier one having refused.
 
 from __future__ import annotations
 
+import itertools
+
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -26,7 +28,7 @@ from market_fulfillment import (
     SqlAlchemySchedulingTransaction,
     SqlAlchemySchedulingUnitOfWork,
 )
-from market_resource_pools import ResourcePoolService
+from market_resource_pools import ResourcePoolFacts, ResourcePoolService
 from market_resource_pools_contracts import PoolCreate
 from market_resource_pools.db import Base as PoolsBase
 from market_site.db import Base as SiteBase
@@ -74,7 +76,7 @@ def services():
         provider_config={},
     ))
     ledger = CapacityLedgerService(
-        factory, unit_claim_keys=("units", "gpu_count"), mirror_dimension="gpu_count"
+        factory, pool_facts=ResourcePoolFacts(), unit_claim_keys=("units", "gpu_count"), mirror_dimension="gpu_count"
     )
     scheduler = PhysicalSettlementScheduler(
         pools,
@@ -96,8 +98,17 @@ def _declare(ledger, resource_id, *, host_id=None, units=4):
     )
 
 
+#: Every reserve names its own placement; these tests place many per agreement.
+_PLACEMENTS = itertools.count(1)
+
+
+def _placement_key(agreement: str) -> str:
+    return f"{agreement}:placement-{next(_PLACEMENTS)}"
+
+
 def _reserve(ledger, agreement):
     reserved = ledger.reserve(
+        placement_key=_placement_key(agreement),
         claim={"offering_mode": "vm", "gpu_count": 1},
         deal_ref={"agreement_id": agreement, "market": "vms"},
     )
