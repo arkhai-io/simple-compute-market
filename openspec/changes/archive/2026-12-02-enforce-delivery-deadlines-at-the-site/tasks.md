@@ -928,6 +928,12 @@ open. Closeout resumed 2026-12-02 at `6adbb3abe` (section 8a and review 44's fix
   index entries; the capability index (`openspec/specs/README.md`) lists spec and companion
   only and is unchanged. `make check-spec-index
   CHANGE=enforce-delivery-deadlines-at-the-site` passed.
+  Closeout review 58 F1: the requirement "A compute option's delivery deadline is its
+  clause's, capped at its pool's" promised a per-option refusal for every short window,
+  wider than D7 and the code. Its last sentence now governs an option that publishes a
+  deadline, and a scenario states that a once option with no deadline and a window short of
+  the authority's minimum refuses its whole candidate (6.2's limit, still an unowned row),
+  in `openspec/specs/storefront-publication/spec.md` and this change's archived delta alike.
 - [x] 9.10 Guidance placement: read the guidance the change added — the exception row in
   the new `exceptions.md` in `openspec/specs/site-capacity/` — against the layer test and exception
   placement; run `make check-guidance`.

@@ -3461,10 +3461,11 @@ publication's diagnostics, while the site's other pools publish. Where a clause'
 publication MUST report it through its diagnostics, naming the site, the pool, the mechanism,
 the configured value and the value published. A compute option with neither MUST publish
 without the term and with the diagnostic "a default buyer refuses this option: no delivery
-deadline". On such an option the adjudication's `dispute_window_seconds` MUST be at least the
-delivery deadline plus the authority's advertised minimum window, and derivation MUST refuse
-an option whose window is shorter on either path by omitting that option alone, with a
-diagnostic, while the candidate's other options publish.
+deadline". On an option that publishes a delivery deadline, the adjudication's
+`dispute_window_seconds` MUST be at least that deadline plus the authority's advertised
+minimum window, and derivation MUST refuse such an option whose window is shorter, on either
+path, by omitting that option alone, with a diagnostic, while the candidate's other options
+publish.
 
 #### Scenario: A clause states a deadline and the pool port gives none
 
@@ -3501,6 +3502,11 @@ diagnostic, while the candidate's other options publish.
 
 - **WHEN** a candidate's once-only payments clause configures no deadline, the pool port returns 7200 and the clause's dispute window is shorter than 7200 seconds plus the authority's minimum
 - **THEN** that option is omitted with `dispute_window_before_delivery_deadline` in the cycle's report, and the candidate's options under its other mechanisms still publish
+
+#### Scenario: A once option with no deadline and a window short of the authority's minimum
+
+- **WHEN** a candidate's once-only payments clause configures no deadline, the pool port returns none and the clause's dispute window is shorter than the authority's minimum
+- **THEN** the whole candidate is refused as `payload_unbuildable`, since the per-option refusal covers only a window short of a published deadline
 
 ### Requirement: Compute settlement clauses resolve from one shared source
 
