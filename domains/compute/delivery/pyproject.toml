@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-compute-delivery"
-version = "0.3.0"
+version = "0.3.1"
 license = "MIT"
 description = "The compute family's delivery order: one path from an accepted deal to available compute, behind domain ports."
 requires-python = ">=3.12,<3.14"
@@ -25,7 +25,7 @@ dependencies = [
     # Fulfillment request, acceptance, status and lease wire models.
     "arkhai-compute-provisioning-contracts>=0.18.0",
     # Canonical JSON for the evidence bodies the end hand-off retains.
-    "arkhai-kit-identity==0.6.0",
+    "arkhai-kit-identity==0.7.0",
     "pydantic>=2.7",
 ]
 

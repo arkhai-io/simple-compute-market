@@ -20,8 +20,14 @@ A public operation's request carries a request identity -- ``Market-Operation`` 
 identity.
 
 ``Market-Resource`` is present exactly when the request's operation acts on one
-object, which the route, not the request, decides; so a request, and the response
-answering it, each have two coverage lists, with and without the resource.
+object, which the route, not the request, decides; so a response has two coverage
+lists, with and without the resource. ``Market-Account``, an account certificate
+(:mod:`market_identity.accounts`), is present exactly when the signer authenticates
+an account, which is part of the request's kind as its principal's scheme is: the
+covered list declares it before any field is read. So a request addressed by
+``Market-Audience`` has four coverage lists -- with or without the resource, and
+with or without the account -- while a delivery covering ``@target-uri``, sent by an
+authority, never carries an account and keeps its two.
 
 A response signs its status and content digest and binds the request it answers
 through RFC 9421's ``req`` flag over the request's method, operation, resource where
@@ -75,6 +81,7 @@ from market_identity.models import (
     TrustedIdentitySet,
 )
 from market_identity.records import (
+    MAX_ACCOUNT_CHARACTERS,
     MAX_RESOURCE_CHARACTERS,
     RequestRecord,
     ResponseRecord,
@@ -85,6 +92,7 @@ from market_identity.records import (
 from market_identity.registry import Signer, get_identity_verifier
 from market_identity.wire import (
     CONTENT_DIGEST,
+    MARKET_ACCOUNT,
     MARKET_AUDIENCE,
     MARKET_OPERATION,
     MARKET_REQUEST_ID,
@@ -103,7 +111,14 @@ _ORIGIN = re.compile(r"^(?:0|[1-9][0-9]{0,14})$")
 _SIGNATURE_PARAMETERS = ("created", "keyid", "tag")
 _DIGEST_ALGORITHM = "sha-256"
 # The fields only a signed request carries, none of which a public request may.
-_SIGNED_ONLY = (SIGNATURE, SIGNATURE_INPUT, MARKET_AUDIENCE, MARKET_REQUEST_ORIGIN, CONTENT_DIGEST)
+_SIGNED_ONLY = (
+    SIGNATURE,
+    SIGNATURE_INPUT,
+    MARKET_AUDIENCE,
+    MARKET_REQUEST_ORIGIN,
+    MARKET_ACCOUNT,
+    CONTENT_DIGEST,
+)
 
 # A request bound by its audience covers its URL's query and nothing else of it,
 # and a response's ``req`` components name only the request's method and fields;
@@ -113,7 +128,7 @@ _SIGNED_ONLY = (SIGNATURE, SIGNATURE_INPUT, MARKET_AUDIENCE, MARKET_REQUEST_ORIG
 _PLACEHOLDER_URL = "https://market.invalid/"
 
 
-def _request_coverage(*, resource: bool, delivery: bool) -> tuple[str, ...]:
+def _request_coverage(*, resource: bool, account: bool, delivery: bool) -> tuple[str, ...]:
     """A request's covered components in the profile's order."""
 
     return (
@@ -125,6 +140,7 @@ def _request_coverage(*, resource: bool, delivery: bool) -> tuple[str, ...]:
         _TARGET_URI if delivery else MARKET_AUDIENCE.lower(),
         MARKET_REQUEST_ID.lower(),
         MARKET_REQUEST_ORIGIN.lower(),
+        *((MARKET_ACCOUNT.lower(),) if account else ()),
         CONTENT_DIGEST.lower(),
     )
 
@@ -219,6 +235,9 @@ class VerifiedRequest(MarketRequest):
     query: str = Field(min_length=1)
     audience: tuple[Identity, ...] | None = None
     target_uri: str | None = None
+    #: The covered ``Market-Account`` certificate, verified as a signed value only:
+    #: whether it binds the principal to an account is the authority's to verify.
+    account: str | None = Field(default=None, max_length=MAX_ACCOUNT_CHARACTERS)
     body_digest: str
     #: The signature value, in its scheme's canonical encoding.
     proof: str
@@ -257,6 +276,7 @@ class VerifiedRequest(MarketRequest):
             timestamp=self.created,
             origin=self.origin,
             audience=tuple(principal_text(member) for member in self.audience),
+            account=self.account,
             proof=self.proof,
         )
 
@@ -268,9 +288,12 @@ class VerifiedRequest(MarketRequest):
         names a resource and which, origin and body; the query by its digest, as the
         body, since a query may be longer than one framed field holds. ``created``
         is excluded, since every re-signing of a retry is fresh; so is the request
-        ID, the reservation's key; and so is the audience or target, which say where
+        ID, the reservation's key; so is the audience or target, which say where
         the request is addressed rather than what it asks, and which a caller's
-        trust set, rotated between attempts, may change.
+        trust set, rotated between attempts, may change; and so is the account
+        certificate, a fact about the principal already hashed, which a retry
+        re-signs with whatever certificate its caller holds then -- refreshed, the
+        same, or none -- and which the authority verifies on every arrival.
         """
 
         resource = ("absent",) if self.resource is None else ("present", self.resource)
@@ -367,6 +390,7 @@ def sign_market_request(
     query: str = "",
     audience: TrustedIdentitySet | None = None,
     target_uri: str | None = None,
+    account: str | None = None,
 ) -> SignedRequest:
     """Sign a request: every header the profile adds to it, and its record.
 
@@ -375,13 +399,19 @@ def sign_market_request(
     marketplace authorities names its ``audience``, the principals its caller would
     accept the answer from. A delivery to an endpoint that is no marketplace
     authority names its ``target_uri``, the endpoint's URL, instead, and its query
-    is the target URI's own.
+    is the target URI's own. A signer authenticating its account gives its compact
+    account certificate as ``account``, which the request carries in
+    ``Market-Account``; a delivery carries none.
     """
 
     if (audience is None) == (target_uri is None):
         raise ValueError("a request binds exactly one of its audience or its target URI")
     if target_uri is not None and query:
         raise ValueError("a delivery's query is its target URI's")
+    if account is not None and target_uri is not None:
+        raise ValueError("a delivery carries no account certificate")
+    if account is not None and not _account_is_signable(account):
+        raise ValueError("an account certificate is bounded printable ASCII with no surrounding whitespace")
     covered = covered_query(query)
     headers = {
         MARKET_ROLE: request.role,
@@ -391,6 +421,8 @@ def sign_market_request(
     }
     if request.resource is not None:
         headers[MARKET_RESOURCE] = request.resource
+    if account is not None:
+        headers[MARKET_ACCOUNT] = account
     if audience is not None:
         headers[MARKET_AUDIENCE] = format_audience(audience)
         url = _PLACEHOLDER_URL + covered
@@ -401,7 +433,9 @@ def sign_market_request(
         signer,
         _RequestMessage(method=request.method, url=url, headers=headers),
         tag=REQUEST_PROFILE,
-        coverage=_request_coverage(resource=request.resource is not None, delivery=audience is None),
+        coverage=_request_coverage(
+            resource=request.resource is not None, account=account is not None, delivery=audience is None
+        ),
         body=body,
         created=created,
     )
@@ -418,6 +452,7 @@ def sign_market_request(
             timestamp=created,
             origin=request.origin,
             audience=tuple(principal_text(identity) for identity in audience.identities),
+            account=account,
             proof=proof,
         )
     return SignedRequest(headers=headers, record=record)
@@ -465,9 +500,11 @@ def verify_market_request(
     re-encoded, which a signature over another spelling would fail -- or nothing
     where it received none. A delivery's receiver passes its own endpoint, query
     included, as ``target_uri``, so a delivery made for any other endpoint fails. A
-    request carrying no signature under the profile is ``unsupported_version``.
-    Freshness, the audience's membership, and whom the principal is trusted as are
-    the caller's to judge from the verified request.
+    request carrying no signature under the profile is ``unsupported_version``, and
+    a delivery carrying ``Market-Account`` is malformed. Freshness, the audience's
+    membership, whom the principal is trusted as, and whether its account
+    certificate binds it to an account are the caller's to judge from the verified
+    request.
     """
 
     if target_uri is not None and query:
@@ -476,7 +513,12 @@ def verify_market_request(
         raise ValueError("a query suffix is empty or starts with '?'")
 
     fields = get_header_fields(headers)
-    coverage = _request_coverage(resource=MARKET_RESOURCE in fields, delivery=target_uri is not None)
+    account = fields.get(MARKET_ACCOUNT)
+    if account is not None and (target_uri is not None or not _account_is_signable(account)):
+        return RequestVerification(code=VerificationCode.MALFORMED_ENVELOPE)
+    coverage = _request_coverage(
+        resource=MARKET_RESOURCE in fields, account=account is not None, delivery=target_uri is not None
+    )
     selected = _select(headers, REQUEST_PROFILE, tuple(f'"{component}"' for component in coverage))
     if isinstance(selected, VerificationCode):
         return RequestVerification(code=selected)
@@ -516,6 +558,7 @@ def verify_market_request(
             query=covered,
             audience=audience,
             target_uri=target_uri,
+            account=account,
             body_digest=hashlib.sha256(body).hexdigest(),
             proof=proof,
         ),
@@ -659,8 +702,8 @@ def is_public_request(headers: Mapping[str, str]) -> bool:
     """Whether a request has a public operation's shape, the one
     :func:`build_public_request` builds: it states a request identity,
     ``Market-Operation`` and ``Market-Request-ID``, and carries no ``Signature``,
-    ``Signature-Input``, ``Market-Audience``, ``Market-Request-Origin`` or
-    ``Content-Digest``."""
+    ``Signature-Input``, ``Market-Audience``, ``Market-Request-Origin``,
+    ``Market-Account`` or ``Content-Digest``."""
 
     fields = get_header_fields(headers)
     return (
@@ -695,7 +738,11 @@ def _rebuild_request_headers(record: RequestRecord, body: bytes) -> dict[str, st
     }
     if record.resource is not None:
         headers[MARKET_RESOURCE] = record.resource
-    coverage = _request_coverage(resource=record.resource is not None, delivery=False)
+    if record.account is not None:
+        headers[MARKET_ACCOUNT] = record.account
+    coverage = _request_coverage(
+        resource=record.resource is not None, account=record.account is not None, delivery=False
+    )
     return headers | _signature_fields(record, tuple((component, {}) for component in coverage))
 
 
@@ -755,6 +802,10 @@ def _digest(body: bytes) -> str:
 
 def _signable(value: str) -> bool:
     return value.isascii() and value.isprintable() and value == value.strip(" \t")
+
+
+def _account_is_signable(value: str) -> bool:
+    return len(value) <= MAX_ACCOUNT_CHARACTERS and resource_is_signable(value)
 
 
 @dataclass

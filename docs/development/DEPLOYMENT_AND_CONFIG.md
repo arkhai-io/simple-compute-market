@@ -110,6 +110,10 @@ Where the charts differ:
   each value to its variable by name, so a new registry setting also needs
   a line in its ConfigMap template (see
   [`deployment-state`'s "Registry profile configuration"](../../openspec/specs/deployment-state/configuration.md#registry-profile-configuration)).
+  The account issuers it pins, `REGISTRY_ACCOUNT_ISSUERS`, are public
+  configuration rendered there from `config.accountIssuers`, keyed by issuer URL,
+  `[]` by default, never a Secret
+  ([registry discovery configuration, "Account issuers"](../../openspec/specs/registry-discovery/configuration.md#account-issuers)).
 - The provisioning chart and the umbrella's generated `helm` profile
   write JSON syntax into that YAML profile so 0x-prefixed EIP-191
   identifiers remain strings when Dynaconf reads it
@@ -444,8 +448,8 @@ of whose headers gives the command it belongs to:
 | `compose.apicredits-local.yml` | the API-credit services' identities and admin key; the storefront's `storefront.toml` and secret overlay; the API-credit registry's profile; the credits buyer service |
 | `compose.bare-metal-local.yml` | the bare-metal registry's and site's profiles, identities and definition documents; the storefront's development `storefront.toml`, secret overlay, address book and lane CA; the buyer service and Mailpit |
 | `compose.payments-double.yml` | the payments lane double, run by every end-to-end lane and never by the full local stack; both lane doubles on injected time (`PAYMENTS_LANE_DOUBLE_TIME_SOURCE`, `MEDIATION_LANE_DOUBLE_TIME_SOURCE`) |
-| `compose.vms-lane.yml`, `compose.apicredits-lane.yml` | each lane's own bindings: its payment storefront's lane configuration and the lane CA, and the registry profile recommending the double's pinned dispute authority; the API-credit lane also runs a compute-schema registry of its own, which the credits scenario routes discovery away from and the full local stack never runs, since VM's registry fills that role there |
-| the lanes' time settings | every party of a lane on injected time, in configuration only the lanes load: the registries' lane profile `dev-env/registry/config-payments-lane.env`; the provisioning services' `dev-env/provisioning/config-lane-time.yml`, layered as the `lane-time` profile through `ACTIVE_PROFILES` by `compose.vms-lane.yml` and `compose.bare-metal-local.yml`; each storefront's lane configuration (`storefront.bob.lane.toml`, `storefront.alice.lane.toml`, `storefront.credits.lane.toml`, and the bare-metal lane's `storefront.dev.toml`); and, in `compose.apicredits-lane.yml`, the credits service's `APICREDITS_TIME__SOURCE`, its lane `admin` principal, and the sample app's `APICREDITS_SAMPLE_APP_TIME_SOURCE` and control token. The full local stack stays on wall time |
+| `compose.vms-lane.yml`, `compose.apicredits-lane.yml` | each lane's own bindings: its payment storefront's lane configuration and the lane CA, and the registry profile recommending the double's pinned dispute authority; the VM lane also runs the account lane double, `account-double`, on injected time (`ACCOUNT_LANE_DOUBLE_TIME_SOURCE`) with no host port, and layers the registry profile pinning it as an account issuer, `config-account-lane.env`, on both its registries; the API-credit lane also runs a compute-schema registry of its own, which the credits scenario routes discovery away from and the full local stack never runs, since VM's registry fills that role there |
+| the lanes' time settings | every party of a lane on injected time, in configuration only the lanes load: the registries' lane profile `dev-env/registry/config-payments-lane.env`; the provisioning services' `dev-env/provisioning/config-lane-time.yml`, layered as the `lane-time` profile through `ACTIVE_PROFILES` by `compose.vms-lane.yml` and `compose.bare-metal-local.yml`; each storefront's lane configuration (`storefront.bob.lane.toml`, `storefront.alice.lane.toml`, `storefront.credits.lane.toml`, and the bare-metal lane's `storefront.dev.toml`); in `compose.vms-lane.yml`, the account double's `ACCOUNT_LANE_DOUBLE_TIME_SOURCE`; and, in `compose.apicredits-lane.yml`, the credits service's `APICREDITS_TIME__SOURCE`, its lane `admin` principal, and the sample app's `APICREDITS_SAMPLE_APP_TIME_SOURCE` and control token. The full local stack stays on wall time |
 
 Each buyer service is a one-shot container in the `buyer` Compose profile, run by
 hand; no stack needs a long-running buyer.
@@ -458,7 +462,9 @@ contact exchange refuses to start without one; and, for the payment storefronts,
 its payments `api_key` and Bob's `[[DisputeCredential]]`, which only a lane
 configuration enabling payments uses);
 `dev-env/registry/` for the registry profiles, one `config-<registry>.env` per
-registry and `config-payments-lane.env`, which each lane layers last; and
+registry, `config-payments-lane.env`, which each lane layers last, and
+`config-account-lane.env`, which the VM lane layers on both its registries before it,
+pinning the account double's issuer key; and
 `dev-env/provisioning/` for each site's profile (`config-<site>.yml`), holding its
 service, storefront and administrator identities and its site id. Each
 provisioning service sets `CONFIG_DIRECTORY=/app/config` and binds single files

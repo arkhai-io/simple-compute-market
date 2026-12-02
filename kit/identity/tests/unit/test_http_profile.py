@@ -46,6 +46,7 @@ from market_identity import (
 )
 from market_identity.wire import (
     CONTENT_DIGEST,
+    MARKET_ACCOUNT,
     MARKET_AUDIENCE,
     MARKET_OPERATION,
     MARKET_REQUEST_ID,
@@ -1112,6 +1113,7 @@ SIGNED_ONLY_FIELDS = {
     SIGNATURE_INPUT: "market=()",
     MARKET_AUDIENCE: "ed25519:AAAA",
     MARKET_REQUEST_ORIGIN: "1795000000",
+    MARKET_ACCOUNT: "eyJ0eXAiOiJhdCtqd3QifQ.e30.AA",
     CONTENT_DIGEST: "sha-256=:AA==:",
 }
 
@@ -1132,3 +1134,126 @@ def test_only_the_signature_fields_mark_a_request_to_be_verified(signer: Signer)
         signature_field = name in (SIGNATURE, SIGNATURE_INPUT)
         assert carries_signature_fields({**public, name: value}) == signature_field
         assert carries_signature_fields({**public, name.lower(): value}) == signature_field
+
+
+# An account certificate as the profile carries it: the profile verifies it as a
+# covered value only, so any compact JWS spelling serves.
+ACCOUNT = "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJFZERTQSIsImtpZCI6ImEifQ.eyJzdWIiOiJ4In0.c2lnbmF0dXJl"
+_ACCOUNT_COMPONENTS = [*_COMPONENTS[:-1], "market-account", "content-digest"]
+
+
+def _with_account(signer: Signer, *, account: str = ACCOUNT, request: MarketRequest = REQUEST,
+                  created: int = CREATED) -> dict[str, str]:
+    return sign_market_request(
+        signer=signer, request=request, body=BODY, created=created,
+        audience=_audience(AUTHORITY), account=account,
+    ).headers
+
+
+def test_a_request_carrying_an_account_verifies_under_its_list(signer: Signer) -> None:
+    headers = _with_account(signer)
+    verified = _verify(headers)
+
+    assert headers[MARKET_ACCOUNT] == ACCOUNT
+    assert '"market-request-origin" "market-account" "content-digest"' in headers[SIGNATURE_INPUT]
+    assert verified.verified and verified.request is not None
+    assert verified.request.account == ACCOUNT
+    assert _verify(_signed(signer)).request.account is None
+
+
+def test_a_targetless_request_carrying_an_account_verifies_under_its_list(signer: Signer) -> None:
+    targetless = REQUEST.model_copy(update={"operation": "listing.publish", "resource": None})
+    verified = _verify(_with_account(signer, request=targetless))
+
+    assert verified.verified and verified.request is not None
+    assert verified.request.resource is None and verified.request.account == ACCOUNT
+
+
+def test_a_replaced_account_fails_the_signature(signer: Signer) -> None:
+    replaced = _with(_with_account(signer), MARKET_ACCOUNT, ACCOUNT[:-2] + "AA")
+
+    assert _verify(replaced).code == VerificationCode.INVALID_PROOF
+
+
+def test_an_account_added_or_removed_after_signing_is_malformed(signer: Signer) -> None:
+    added = _with(_signed(signer), MARKET_ACCOUNT, ACCOUNT)
+    removed = {k: v for k, v in _with_account(signer).items() if k != MARKET_ACCOUNT}
+
+    assert _verify(added).code == VerificationCode.MALFORMED_ENVELOPE
+    assert _verify(removed).code == VerificationCode.MALFORMED_ENVELOPE
+
+
+def test_the_oracle_accepts_the_account_lists_own_spelling(signer: Signer) -> None:
+    resigned = _rfc_signed(signer, _unsigned(_with_account(signer)), components=_ACCOUNT_COMPONENTS,
+                           parameters=["created", "keyid", "tag"])
+
+    assert _rfc_verifies(resigned)
+    assert _verify(resigned).verified
+
+
+def test_an_account_covered_after_the_content_digest_is_malformed(signer: Signer) -> None:
+    misplaced = [*_COMPONENTS, "market-account"]
+    resigned = _rfc_signed(signer, _unsigned(_with_account(signer)), components=misplaced,
+                           parameters=["created", "keyid", "tag"])
+
+    assert _rfc_verifies(resigned)
+    assert _verify(resigned).code == VerificationCode.MALFORMED_ENVELOPE
+
+
+def test_a_delivery_carries_no_account(signer: Signer) -> None:
+    with pytest.raises(ValueError, match="delivery carries no account"):
+        sign_market_request(
+            signer=signer, request=REQUEST, body=BODY, created=CREATED,
+            target_uri=DELIVERY_TARGET, account=ACCOUNT,
+        )
+    delivery = sign_market_request(
+        signer=signer, request=REQUEST, body=BODY, created=CREATED, target_uri=DELIVERY_TARGET,
+    ).headers
+    carrying = verify_market_request(
+        method="POST", headers=_with(delivery, MARKET_ACCOUNT, ACCOUNT), body=BODY, target_uri=DELIVERY_TARGET,
+    )
+
+    assert carrying.code == VerificationCode.MALFORMED_ENVELOPE
+
+
+@pytest.mark.parametrize("account", ["", " " + ACCOUNT, "cert\u00e9", "a" * 8193])
+def test_an_account_no_header_can_carry_is_refused(signer: Signer, account: str) -> None:
+    with pytest.raises(ValueError, match="account certificate"):
+        _with_account(signer, account=account)
+
+
+def test_an_account_value_no_header_can_carry_is_malformed(signer: Signer) -> None:
+    oversized = _with(_with_account(signer), MARKET_ACCOUNT, "a" * 8193)
+
+    assert _verify(oversized).code == VerificationCode.MALFORMED_ENVELOPE
+
+
+def test_a_public_request_carrying_an_account_is_not_public() -> None:
+    public = build_public_request(method="GET", operation=DESCRIPTOR).headers
+
+    assert not is_public_request({**public, MARKET_ACCOUNT: ACCOUNT})
+
+
+def test_the_request_hash_leaves_the_account_out(signer: Signer) -> None:
+    """Two requests differing only in their certificate, or in carrying one, share a
+    request hash, so a retry re-signed with a refreshed certificate, or none, is the
+    same request."""
+
+    without = _verify(_signed(signer)).request
+    first = _verify(_with_account(signer)).request
+    refreshed = _verify(_with_account(signer, account=ACCOUNT + "x", created=CREATED + 60)).request
+
+    assert without is not None and first is not None and refreshed is not None
+    assert first.request_hash == without.request_hash == refreshed.request_hash
+
+
+def test_a_request_carrying_an_account_keeps_it_in_its_record(signer: Signer) -> None:
+    signed = sign_market_request(
+        signer=signer, request=REQUEST, body=BODY, created=CREATED,
+        audience=_audience(AUTHORITY), account=ACCOUNT,
+    )
+    verified = _verify(signed.headers).request
+
+    assert signed.record is not None and signed.record.account == ACCOUNT
+    assert verified is not None and verified.record == signed.record
+    assert json.loads(signed.record.model_dump_json())["account"] == ACCOUNT

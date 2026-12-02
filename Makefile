@@ -31,7 +31,7 @@ DIST_DIR := ${CURDIR}/.dist
 .PHONY: test-keyset-aead dist-keyset-aead
 .PHONY: test-request-replay dist-request-replay
 .PHONY: test-eventing dist-eventing
-.PHONY: test-lane-double-controls dist-lane-double-controls test-payments-lane-double test-mediation-lane-double build-tools
+.PHONY: test-lane-double-controls dist-lane-double-controls dist-account-lane-double test-payments-lane-double test-mediation-lane-double test-account-lane-double build-tools
 .PHONY: dist-arkhai-core-registry dist-release-set dist-apicredits-sample-app
 .PHONY: build-market-binary build-bare-metal-storefront build-e2e-base build-e2e-vm build-e2e-bare-metal build-e2e-apicredits build-e2e-native-gate test-provisioning-iac-native test-bare-metal-iac-native
 .PHONY: run-e2e run-ci fetch-e2e-logs help
@@ -56,13 +56,14 @@ dist-release: ## Build the wheel set a release carries.
 # sample app.
 dist-release-set:dist-injected-time dist-keyset-aead dist-request-replay dist-eventing dist-storefront-client dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-arkhai-core-registry dist-kits dist-alkahest dist-config dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-ansible dist-domains dist-compute-provisioning-service dist-registry-client
 
-# The release set and the two wheels only tests depend on, which the lanes'
-# images install from .dist: the lane doubles' control contract, for the e2e
-# runner image, both lane doubles' images and the sample app's, and the
-# API-credit sample app, for its image in the API-credit lane.
-dist: dist-release-set dist-lane-double-controls dist-apicredits-sample-app
+# The release set and the wheels only tests depend on: the lane doubles' control
+# contract, which the lanes' images install from .dist, for the e2e runner image,
+# the lane doubles' images and the sample app's; the API-credit sample app, for
+# its image in the API-credit lane; and the account double, whose application the
+# buyer CLI's login tests run in process.
+dist: dist-release-set dist-lane-double-controls dist-account-lane-double dist-apicredits-sample-app
 
-dist-ci: dist-injected-time dist-keyset-aead dist-request-replay dist-eventing dist-storefront-client dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-arkhai-core-registry dist-ci-kits dist-alkahest dist-config dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-ansible dist-domains dist-compute-provisioning-service dist-registry-client dist-lane-double-controls dist-apicredits-sample-app ## Build repository-owned Python wheels without fetching separately released artifacts.
+dist-ci: dist-injected-time dist-keyset-aead dist-request-replay dist-eventing dist-storefront-client dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-arkhai-core-registry dist-ci-kits dist-alkahest dist-config dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-ansible dist-domains dist-compute-provisioning-service dist-registry-client dist-lane-double-controls dist-account-lane-double dist-apicredits-sample-app ## Build repository-owned Python wheels without fetching separately released artifacts.
 
 dist-domains: dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-storefront-client dist-registry-client dist-ci-kits dist-compute-provisioning dist-compute-provisioning-ansible ## Build every domains-scoped wheel the release set carries through the domain aggregate
 	cd domains && $(MAKE) dist-release DIST_DIR=$(DIST_DIR)
@@ -198,6 +199,12 @@ dist-lane-double-controls: ## Build the lane doubles' control-contract wheel int
 	@ls $(DIST_DIR)/lane_double_controls-*-none-any.whl > /dev/null 2>&1 || \
 		(echo "ERROR: lane-double-controls produced a platform-specific wheel" && exit 1)
 
+dist-account-lane-double: ## Build the account service double's wheel into .dist/
+	-mkdir -p $(DIST_DIR)
+	cd tools/account-lane-double && $(MAKE) build DIST_DIR=$(DIST_DIR)
+	@ls $(DIST_DIR)/account_lane_double-*-none-any.whl > /dev/null 2>&1 || \
+		(echo "ERROR: account-lane-double produced a platform-specific wheel" && exit 1)
+
 dist-helm: ## Package helm chart so it's ready for pushing into .dist/
 	helm package helm/ --destination $(DIST_DIR)
 
@@ -212,7 +219,7 @@ test-deployment-packaging: test-release-tooling ## Run release tooling plus Helm
 dist-clean: ## Remove .dist/ directory
 	rm -rf $(DIST_DIR)
 
-test: test-domains test-core test-kits test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-registry-client test-e2e-unit test-deployment-packaging test-frp-grant-admission test-injected-time test-keyset-aead test-request-replay test-eventing test-lane-double-controls test-payments-lane-double test-mediation-lane-double ## Run every unit and integration suite; the docker-compose e2e scenarios and cluster `helm test` are separate
+test: test-domains test-core test-kits test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-registry-client test-e2e-unit test-deployment-packaging test-frp-grant-admission test-injected-time test-keyset-aead test-request-replay test-eventing test-lane-double-controls test-payments-lane-double test-mediation-lane-double test-account-lane-double ## Run every unit and integration suite; the docker-compose e2e scenarios and cluster `helm test` are separate
 
 test-domains:
 	$(MAKE) -C domains test
@@ -291,6 +298,12 @@ test-payments-lane-double:
 # integration suite.
 test-mediation-lane-double:
 	$(MAKE) -C tools/mediation-lane-double test
+
+# The VM lane's account service double under tools/: its type check, then its
+# unit and in-process application integration suite, held to the identity kit's
+# published contract vectors.
+test-account-lane-double:
+	$(MAKE) -C tools/account-lane-double test
 
 # The e2e project's unit tests; its scenarios need the docker-compose stack.
 test-e2e-unit:

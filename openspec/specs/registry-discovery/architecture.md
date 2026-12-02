@@ -52,8 +52,10 @@ A registry may load another vocabulary on restart, but safe live rotation and co
 
 The well-known registry descriptor assembles facts without creating a second
 authority for them. Its principal comes from the loaded response signer, its
-schema identity comes from the active filter specification, and its access
-posture comes from the read gate. Only the public base URL, display name,
+schema identity comes from the active filter specification, its access
+posture comes from the read gate, its `accountIssuers` from the issuers the
+registry binds to its admission core, and its `writeAdmission` from the write gate.
+Only the public base URL, display name,
 operator identity, and—when reads are gated—the acquisition pointer are
 operator-authored configuration. Contradictory or incomplete inputs stop
 startup.
@@ -82,6 +84,28 @@ the learned principal. A directory may separately curate and sign the portable
 descriptor body; that offline assertion is a different trust layer from the
 registry's online response proof.
 
+The descriptor always states both of its account statements, apart:
+
+```json
+"access": {"posture": "public"},
+"accountIssuers": ["https://accounts.example.net"],
+"writeAdmission": {"gated": true}
+```
+
+`accountIssuers` lists the URLs of the issuers whose certificates the registry
+authenticates, an empty list when it trusts none, and `gated` states
+`REGISTRY_REQUIRE_WRITE_API_KEY`. The registry is the authority on both, so each is
+its own signed statement: a buyer's CLI reads `accountIssuers` to decide whether to
+attach its certificate
+([marketplace identity, "Account certificates"](../marketplace-identity/architecture.md#account-certificates)),
+and `gated` tells a client whether a write needs a grant before a refusal does. A
+field the kind of message fixes is always present
+([`messaging.md`, "A message's kind fixes which fields it carries"](../../../docs/guidance/engineering/messaging.md#a-messages-kind-fixes-which-fields-it-carries)),
+so the strict descriptor carrier (`market_core.RegistryDescriptor`, with
+`RegistryWriteAdmission`) requires both and refuses a descriptor without them. The
+issuers are not nested under `writeAdmission`, which would join whom the registry
+authenticates to what it grants, and are bare URLs, since a client needs no more.
+
 The optional `recommendedDisputeAuthorities` list is operator-authored and
 signed with the rest of the descriptor. A role resolves its local preferences
 before the recommendations of the registry it read them from, and a buyer opts
@@ -99,6 +123,74 @@ The registry admits every signed request through the market's admission core (`k
 Registry responses are authenticated in the opposite direction. The version 3 response profile binds the authority principal, status, originating request, signing time, and response body; the client checks it against an explicit registry trust set before treating a publication, read, update, close, or rotation result as authoritative.
 
 Replay reservations are durable rows in the admission core's replay table on the registry's own database, keyed by principal and request ID. A reservation is acquired before dispatch and leased to one attempt. Changed reuse is rejected, and a concurrent attempt cannot run beside the lease owner. Each route declares how an exact retry is resolved: listing publication, update, and deletion are recorded, so an exact retry within the retention is answered the recorded status and body under a freshly signed response and never runs again; the reads and publisher rotation and retirement run an exact retry again, and an expired unfinished lease on such a route can be reclaimed. Every row expires and a periodic sweep deletes it. This makes retry after a lost acknowledgement safe without weakening request freshness or duplicating a mutation.
+
+## Write admission
+
+Who signed is authenticated before any route runs; what a signer may do is each
+route's policy
+([`messaging.md`, "Who signed is authenticated apart from what a signer may do"](../../../docs/guidance/engineering/messaging.md#who-signed-is-authenticated-apart-from-what-a-signer-may-do)).
+The admission core authenticates an account a request's certificate carries against
+the issuers the registry pins
+([marketplace identity, "The admission core"](../marketplace-identity/architecture.md#the-admission-core);
+[`configuration.md`, "Account issuers"](configuration.md#account-issuers)), and one
+rule in code, `admit_write` (`core_registry.api.admission`), decides every signed
+write over the write key and that account
+([Registry writes are admitted by a fixed rule over write keys and authenticated accounts](spec.md#requirement-registry-writes-are-admitted-by-a-fixed-rule-over-write-keys-and-authenticated-accounts)).
+The registry has no admission mode: `REGISTRY_REQUIRE_WRITE_API_KEY` keeps its
+meaning, and each write route declares whether it grants to accounts, as its
+`accounts` argument. The five listing and publisher write routes — publication,
+update and deletion, rotation and retirement — never do, so a registry that vets its
+sellers can trust an issuer for its buyers without opening publication to everyone
+who signs up. A key is `Authorization: Bearer`; a header of another scheme sends no
+key, as the read gate reads it.
+
+| Gate | Route grants to accounts | Key | Account | Outcome |
+|---|---|---|---|---|
+| off | either | any, ignored | any | admitted, `open` |
+| on | either | write-scoped, valid | any | admitted, `write_key` |
+| on | either | invalid or revoked | any | signed 401, `"Invalid or revoked API key"` |
+| on | either | read-scoped | any | signed 403, `"Write access requires a write-scoped API key"` |
+| on | no | none | any | signed 403 `admission_required`, `"accepts": ["write_key"]` |
+| on | yes | none | authenticated | admitted, `account` |
+| on | yes | none | none | signed 403 `admission_required`, `"accepts": ["write_key", "account"]` |
+
+A key that is sent is judged alone: a failing key is refused even where an account
+would have granted the write, so each request has one outcome and a revoked key
+reaches its holder, and with a valid key and an account both, the key grants. The
+refusal of a gated write presenting no grant, `{"code": "admission_required",
+"accepts": [...], "detail": ...}`, names in `accepts` what the route grants on — which
+the descriptor already discloses — so a client can name the remedy, an operator key or
+`market login`. The rule returns `WriteAdmission(granted_by, account)`: what granted
+the write, `open`, `write_key` or `account`, and the authenticated account whatever
+granted it, so a deny of an account can stand in front of it, a key-admitted write
+carrying one included. The registry stores nothing per account, and revoking an
+account at its account service takes effect when its certificate expires. A
+configured mode for every write, accepted admissions per writer role, a failing key
+falling back to the account, a key and an account together refused, a list of
+admitted principals the account service maintains on the registry, and asking the
+account service on each write were each weighed against this rule and rejected: a
+mode turns away sellers holding keys, roles are each caller's own claim, a fallback
+hides an operator's revocation, refusing both refuses every write of an account-bound
+buyer holding a key, a list copies the service's users into every registry, and a call
+per write makes every write depend on that service.
+
+No production route grants to an account yet, so the rows for a route granting to
+accounts are proven by a route the registry's integration suite mounts, its requests
+signed through the identity kit and sent as raw HTTP, which the typed client, signing
+only the routes it knows, cannot reach; the suite's docstring records those raw calls
+as debt under
+[`integration-tests.md`, "No raw calls: the typed client is the contract"](../../../docs/guidance/engineering/integration-tests.md#no-raw-calls-the-typed-client-is-the-contract),
+closed by the first route a typed client reaches that grants to accounts.
+
+The write key travels in `Authorization`, which the request signature does not cover,
+a stated limit. Covering it would put a bearer secret among the covered values the
+registry keeps as evidence of a publication, and a record with the secret stripped
+([`messaging.md`, "A secret is stripped before the message is kept"](../../../docs/guidance/engineering/messaging.md#a-secret-is-stripped-before-the-message-is-kept))
+would not rebuild the signature base. Leaving it uncovered costs little:
+stripping the key only brings a refusal or, where the request carries an account, a
+grant to that account; replacing it needs another valid key; and adding an invalid one
+brings the refusal the rule gives, no more than dropping the request, which anyone on
+the path can do.
 
 ## Publisher principal rotation
 

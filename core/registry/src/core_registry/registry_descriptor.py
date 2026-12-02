@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from market_core import RegistryDescriptor
-from market_identity import Identity
+from market_identity import AccountIssuer, Identity
 from market_deal_lifecycle.configuration import DisputeEntry
 
 from core_registry.api.filter_spec import FilterSpec
@@ -19,9 +21,16 @@ def build_registry_descriptor(
     filter_spec: FilterSpec,
     require_read_api_key: bool,
     acquisition_pointer: str | None,
+    account_issuers: Sequence[AccountIssuer],
+    require_write_api_key: bool,
     recommended_dispute_authorities: list[dict] | None = None,
 ) -> RegistryDescriptor:
-    """Build one descriptor without duplicating signer, schema, or gate state."""
+    """Build one descriptor without duplicating signer, schema, or gate state.
+
+    Its ``accountIssuers`` are the issuers of the entries the registry's admission
+    core authenticates accounts from, and its ``writeAdmission`` states the write
+    gate, so each is the registry's own configuration rather than a copy of it.
+    """
 
     required = {
         "REGISTRY_DESCRIPTOR_BASE_URL": base_url,
@@ -75,5 +84,7 @@ def build_registry_descriptor(
                 "id": filter_spec.schema_identity.id,
                 "version": str(filter_spec.schema_identity.version),
             },
+            "accountIssuers": [entry.issuer for entry in account_issuers],
+            "writeAdmission": {"gated": require_write_api_key},
         }
     )

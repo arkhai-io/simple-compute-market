@@ -473,7 +473,9 @@ registries recommend the second as the dispute authority every payment deal
 names; see [Private Service Dependencies](#private-service-dependencies). The
 VM lane also runs six dispute controls scenarios, each on its own deal, that
 program both doubles through their controls
-([`e2e-tests/README.md`, "VM dispute controls"](../../e2e-tests/README.md#vm-dispute-controls)).
+([`e2e-tests/README.md`, "VM dispute controls"](../../e2e-tests/README.md#vm-dispute-controls)),
+and runs the account lane double, through which its account-login scenario,
+`e2e_account_login`, signs a buyer in ([Private Service Dependencies](#private-service-dependencies)).
 What a lane target names, and where every value its stack reads comes from, is
 [`compose-stacks.md`](../guidance/repository/compose-stacks.md#a-lane-target-names-only-its-files-its-project-and-its-mode).
 
@@ -584,7 +586,7 @@ time it started, with no ZIP; it then fails unless the run concluded `success`.
 Every party of a lane perceives one time, which the scenario sets: the
 storefronts, the provisioning services and the sites they host, the registries,
 the API-credits service and the site ledger it hosts, the sample app and the
-metering middleware it hosts, both lane doubles, the chain, the buyer and the
+metering middleware it hosts, the lane doubles, the chain, the buyer and the
 harness's own signing clients. Each service's time source is configuration
 (`[Time] source`, `time.source` or `TIME_SOURCE`, `"wall"` by default), and every
 Compose lane states `"injected"` for each of its parties in configuration only the
@@ -593,7 +595,7 @@ the provisioning services' (`dev-env/provisioning/config-lane-time.yml`, layered
 through `ACTIVE_PROFILES`), each storefront's lane configuration
 (`storefront.*.lane.toml`, and the bare-metal lane's `storefront.dev.toml`), and
 the environment of the services configured by it — the credits service, the
-sample app and both doubles — in the lanes' own overlays. The full local stack
+sample app and the doubles — in the lanes' own overlays. The full local stack
 stays on wall time, as does the local Helm release.
 
 The lane's runner profile (`e2e-tests/config/config-<lane>-lane.yml`, its
@@ -960,9 +962,10 @@ and 5.
 The tests keep a private service out, testing its client against a double, and the
 doubles mirror their producers, as
 [`lane-doubles.md`](../guidance/repository/lane-doubles.md) requires. Every lane runs
-two: the payments double and the mediation double.
+two, the payments double and the mediation double, and the VM lane a third, the
+account double.
 
-**The lane doubles' controls.** Both lane doubles serve one typed control
+**The lane doubles' controls.** The lane doubles serve one typed control
 contract, `tools/lane-double-controls`, which the doubles, the API-credit sample
 app's time control and the end-to-end harness import; its
 [README](../../tools/lane-double-controls/README.md) lists
@@ -1036,6 +1039,37 @@ holds the seller's dispute credential, with the lane CA as its
 `check-mediation`: the VM payment scenario's case stages and the VM dispute
 scenarios prove the storefront's mediation access, and the local release's Helm
 test runs the check ([`chart-render-tests.md`](../guidance/repository/chart-render-tests.md#where-they-live-and-how-they-run)).
+
+**The VM lane's account service.** The VM lane runs the account double,
+`tools/account-lane-double`, at `https://account-double:8443` under the same lane CA,
+on lane time and with no host port. No producer exists to mirror: it serves the
+account service contract this repository publishes — the identity specification's
+requirements, written as the account service's obligations, and the vectors under
+`kit/identity/src/market_identity/fixtures/` that the contract holds the hosted account
+service to ([marketplace identity, "Account login and the account service"](../../openspec/specs/marketplace-identity/architecture.md#account-login-and-the-account-service);
+its [README](../../tools/account-lane-double/README.md) states that deviation). It
+serves RFC 8414 metadata naming `arkhai_key_writeback_endpoint`, the authorization
+code grant with PKCE — its browser step answered at once for the programmed account,
+with a redirect to the CLI's loopback listener — the device authorization grant, the
+token endpoint with refresh and resource indicators, key writeback, revocation, and
+30-minute certificates signed with a committed, labelled development key at its lane
+time, deriving `cnf.jkt` with `joserfc` itself rather than through the identity kit,
+so the vectors are met by two implementations. Its controls program the account that
+signs in (a key programmed over an existing account replaces it), approve a pending
+device code, and expire or revoke an account's refresh tokens; the controls' rules
+make it refuse a route, become unreachable, or drop a revocation's answer after it
+takes effect. The lane's registries both load `dev-env/registry/config-account-lane.env`,
+which pins the double's issuer key, and the VM lane's runner profile names the double
+among its lane-time parties and, in its `account` section, the issuer, client, lane CA
+and control token from which the harness writes the buyer's `[Account]`.
+`e2e_account_login` programs a fresh account, reads the registry's descriptor listing
+the double's issuer, runs `market login --device` and approves its code through the
+controls, reads the account-bound profile holding the written-back key, then makes a
+listing read carrying the certificate and, with the cached certificate's signature
+broken, shows the registry refuse it `account_certificate_refused` before a refreshed
+certificate is accepted again — the proof that the CLI's reads reach the real registry
+carrying a certificate the registry verifies. The Helm release runs no account
+double, so the scenario runs in the pipeline's VM lane alone.
 
 A payment scenario run against both lane-owned doubles logs the label *lane
 doubles* with each double's installed contract hashes, read from its status

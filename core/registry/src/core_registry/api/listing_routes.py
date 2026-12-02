@@ -5,6 +5,11 @@ verifies it, reserves it, resolves an exact retry as the route declares, and
 signs whatever the route answers. Publication, update and deletion are recorded:
 each sets or deletes what a later write may supersede, so an exact retry is
 answered with the recorded outcome and never runs again. The reads re-run.
+
+Each write is decided by the registry's write rule, and none grants to an
+account: on a gated registry a listing write needs an operator's write key, so a
+registry that vets its sellers can trust an account issuer for its buyers without
+opening publication to everyone who signs up.
 """
 
 from __future__ import annotations
@@ -20,8 +25,8 @@ from market_identity import ExactRetry, Identity
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
-from core_registry.api.admission import READ_ROLES, WRITE_ROLES, registry_core
-from core_registry.api.api_key_auth import require_read_access, require_write_access
+from core_registry.api.admission import READ_ROLES, WRITE_ROLES, admit_write, registry_core
+from core_registry.api.api_key_auth import require_read_access
 from core_registry.api.filter_eval import FilterParamError, build_criteria, evaluate_all
 from core_registry.api.filter_spec import compute_etag, get_loaded_spec
 from core_registry.api.validate_routes import validate_listing_publication
@@ -67,7 +72,7 @@ async def publish_listing(
 ):
     """Publish after verifying a body-bound proof by the complete principal."""
 
-    require_write_access(request, db)
+    admit_write(admitted, request, db, accounts=False)
     validate_listing_publication(body)
     evidence = publication_evidence(admitted)
     listing_id = body.get("listing_id")
@@ -241,7 +246,7 @@ async def update_listing(
 ):
     """Mutate one listing after exact-principal owner authorization."""
 
-    require_write_access(request, db)
+    admit_write(admitted, request, db, accounts=False)
     listing = db.query(Listing).filter(Listing.listing_id == listing_id).first()
     if listing is None:
         raise HTTPException(status_code=404, detail="Listing not found")
@@ -313,7 +318,7 @@ async def delete_listing(
 ):
     """Delete one listing after exact-principal owner authorization."""
 
-    require_write_access(request, db)
+    admit_write(admitted, request, db, accounts=False)
     listing = db.query(Listing).filter(Listing.listing_id == listing_id).first()
     if listing is None:
         raise HTTPException(status_code=404, detail="Listing not found")

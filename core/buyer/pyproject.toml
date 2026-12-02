@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-core-buyer"
-version = "0.9.0"
+version = "0.10.0"
 license = "MIT"
 description = "Core buyer role shell and orchestration contracts"
 requires-python = ">=3.12"
@@ -18,17 +18,23 @@ dependencies = [
   "arkhai-kit-policy",
   # Installed delivery sinks: the buyer's own copy of a revealed deal,
   # sent where they read things. No mechanism dependency comes with it.
-  "arkhai-kit-delivery==0.3.0",
+  "arkhai-kit-delivery==0.3.1",
   # Mechanism-neutral settlement selection and plan carriers.
   "arkhai-core>=0.6.0",
   # Installed mechanism registration, canonical priority, and recovery dispatch.
-  "arkhai-kit-settlement-runtime==0.9.0",
+  "arkhai-kit-settlement-runtime==0.9.1",
   # Canonical principals, signer injection, and v2 request/response proofs.
-  "arkhai-kit-identity==0.6.0",
+  "arkhai-kit-identity==0.7.0",
   # Signed registry discovery with pinned authority responses.
-  "arkhai-core-registry-client==0.14.0",
+  "arkhai-core-registry-client==0.15.0",
   # The process time source every instant the buyer signs, stamps or compares reads.
   "arkhai-injected-time>=0.1.0",
+  # `market login`'s OAuth public client: the code grant with PKCE, refresh by
+  # resource indicator and revocation.
+  "authlib>=1.3,<2",
+  # The login client's transport, verifying TLS against the system's default roots
+  # or the configured account service bundle in their place.
+  "httpx>=0.27,<1",
 ]
 
 [project.scripts]
@@ -44,8 +50,19 @@ packages = ["src/core_buyer"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests/unit", "tests/integration"]
+# The account double signs certificates with EdDSA, which joserfc warns RFC 9864
+# deprecates; the certificate's contract fixes EdDSA with Ed25519-only keys.
+filterwarnings = ["ignore:EdDSA is deprecated:UserWarning"]
 
 [dependency-groups]
 dev = [
     "pytest>=8.3.4,<9.0.0",
+    # The account service's double, whose application the login tests run in
+    # process through Starlette's test client, and its controls.
+    "account-lane-double>=0.1.0",
+    "lane-double-controls>=0.3.0",
+    "starlette>=0.40,<0.47",
+    # The login tests install an in-memory backend through keyring's own
+    # configuration.
+    "keyring>=25.5",
 ]

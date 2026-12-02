@@ -27,6 +27,9 @@ MARKET_AUDIENCE = "Market-Audience"
 MARKET_REQUEST_ID = "Market-Request-ID"
 #: The request's first signing instant, unchanged on every retry under its request ID.
 MARKET_REQUEST_ORIGIN = "Market-Request-Origin"
+#: The compact account certificate binding the signer's key to its Arkhai account,
+#: present exactly when the signer authenticates an account.
+MARKET_ACCOUNT = "Market-Account"
 CONTENT_DIGEST = "Content-Digest"
 SIGNATURE_INPUT = "Signature-Input"
 SIGNATURE = "Signature"
@@ -47,6 +50,8 @@ class RefusalCode(str, Enum):
     #: The authority's replay store failed while it admitted the request, so
     #: nothing about the request was concluded: its caller retries the same one.
     ADMISSION_UNAVAILABLE = "admission_unavailable"
+    #: The request's account certificate failed a check, which the refusal names.
+    ACCOUNT_CERTIFICATE_REFUSED = "account_certificate_refused"
 
 
 class RecordField(str, Enum):
@@ -54,7 +59,8 @@ class RecordField(str, Enum):
 
     A request record holds ``protocol``, ``principal``, ``role``, ``method``,
     ``query``, ``operation``, ``resource`` exactly when the request carried one,
-    ``request_id``, ``timestamp``, ``origin``, ``audience`` and ``proof``; a
+    ``request_id``, ``timestamp``, ``origin``, ``audience``, ``account`` exactly
+    when the request carried one, and ``proof``; a
     response record holds ``protocol``, ``principal``, ``status``, ``timestamp``,
     ``proof``, and the answered request's ``method``, ``operation``, ``resource``
     where present, and ``request_id``.
@@ -72,12 +78,16 @@ class RecordField(str, Enum):
     TIMESTAMP = "timestamp"
     ORIGIN = "origin"
     AUDIENCE = "audience"
+    #: The covered ``Market-Account`` certificate, kept exactly when the request
+    #: carried one: a certificate is no secret, being useless without the key.
+    ACCOUNT = "account"
     PROOF = "proof"
     STATUS = "status"
 
 
 __all__ = [
     "CONTENT_DIGEST",
+    "MARKET_ACCOUNT",
     "MARKET_AUDIENCE",
     "MARKET_OPERATION",
     "MARKET_REQUEST_ID",

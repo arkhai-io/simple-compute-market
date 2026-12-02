@@ -131,6 +131,8 @@ def test_a_record_keeps_no_digest_or_header(signer: Signer) -> None:
         ("method", "post"),
         ("resource", ""),
         ("role", "two words"),
+        ("account", ""),
+        ("account", "cert\u00e9"),
     ],
 )
 def test_a_record_holding_what_no_signature_carries_is_refused(signer: Signer, field: str, value: object) -> None:
@@ -196,3 +198,26 @@ def test_a_request_record_requires_its_query(signer: Signer) -> None:
     stored = {k: v for k, v in json.loads(record.model_dump_json()).items() if k != "query"}
     with pytest.raises(ValueError):
         RequestRecord.model_validate(stored)
+
+
+# An account certificate as a record keeps it: the record holds the covered value.
+ACCOUNT = "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJFZERTQSIsImtpZCI6ImEifQ.eyJzdWIiOiJ4In0.c2lnbmF0dXJl"
+
+
+def test_a_record_keeps_an_account_exactly_when_its_request_carried_one(
+    signer: Signer, request_fields: MarketRequest
+) -> None:
+    carrying = sign_market_request(
+        signer=signer, request=request_fields, body=BODY, created=CREATED, audience=_audience(),
+        account=ACCOUNT,
+    ).record
+    bare = sign_market_request(
+        signer=signer, request=request_fields, body=BODY, created=CREATED, audience=_audience()
+    ).record
+    assert carrying is not None and bare is not None
+
+    assert json.loads(carrying.model_dump_json())["account"] == ACCOUNT
+    assert RequestRecord.model_validate_json(carrying.model_dump_json()) == carrying
+    assert "account" not in carrying.model_copy(update={"account": None}).model_dump()
+    assert "account" not in bare.model_dump()
+    assert "account" not in json.loads(bare.model_dump_json())

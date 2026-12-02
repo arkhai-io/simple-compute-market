@@ -139,8 +139,8 @@ READ = "import time\nstamp = time.time()\n"
 def test_the_scope_is_each_projects_source_and_the_lane_doubles(tmp_path: Path) -> None:
     for project in ("core", "core/buyer", "kit/site", "domains/vms/storefront",
                     "provisioning/compute", "tools/payments-lane-double",
-                    "tools/mediation-lane-double", "tools/lane-double-controls",
-                    "tools/injected-time", "tools/issue-discovery", "e2e-tests"):
+                    "tools/mediation-lane-double", "tools/account-lane-double",
+                    "tools/lane-double-controls", "tools/injected-time", "tools/issue-discovery", "e2e-tests"):
         _write(tmp_path, f"{project}/pyproject.toml", "[project]\nname = 'x'\n")
         _write(tmp_path, f"{project}/src/package/module.py", READ)
         _write(tmp_path, f"{project}/tests/test_module.py", READ)
@@ -152,7 +152,8 @@ def test_the_scope_is_each_projects_source_and_the_lane_doubles(tmp_path: Path) 
         f"{project}/src/package/module.py"
         for project in ("core", "core/buyer", "kit/site", "domains/vms/storefront",
                         "provisioning/compute", "tools/payments-lane-double",
-                        "tools/mediation-lane-double", "tools/lane-double-controls"))
+                        "tools/mediation-lane-double", "tools/account-lane-double",
+                        "tools/lane-double-controls"))
     assert per_project["core"] == 1 and per_project["core/buyer"] == 1
 
 

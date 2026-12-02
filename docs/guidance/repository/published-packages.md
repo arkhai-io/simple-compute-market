@@ -56,18 +56,19 @@ records or publishes it.
 
 Registries, storefronts, provisioning, buyers, and the metering middleware are services
 and tools that operators, sellers, and buyers install and run independently. Each of
-them is published, along with the libraries and SDK clients they build on. Four other
+them is published, along with the libraries and SDK clients they build on. Five other
 projects are not: the end-to-end test harness (`arkhai-e2e-tests`), the demo API it
 drives (`arkhai-apicredits-sample-app`), the issue-discovery development tool
-(`scm-issue-discovery`), and the lane doubles' control contract
-(`lane-double-controls`), which only the end-to-end harness, the lane doubles and the
-sample app import.
+(`scm-issue-discovery`), the lane doubles' control contract
+(`lane-double-controls`), which only the end-to-end harness, the lane doubles, the
+sample app and the buyer CLI's tests import, and the account service's double
+(`account-lane-double`), whose application the buyer CLI's login tests run in process.
 
 `make dist-release` builds the release's wheel set. It carries no distribution only tests
-depend on: `make dist` adds `lane-double-controls` and `arkhai-apicredits-sample-app` for
-the lanes, CI and validation, whose images install them from `.dist`.
-`scripts/tests/test_init_targets.py` holds that they are exactly what `make dist` builds
-beyond the release set.
+depend on: `make dist` adds `lane-double-controls`, `arkhai-apicredits-sample-app` and
+`account-lane-double` for the lanes, CI and validation, whose images and test
+environments install them from `.dist`. `scripts/tests/test_init_targets.py` holds that
+they are exactly what `make dist` builds beyond the release set.
 
 Distribution names are prefixed `arkhai-`. PyPI does not namespace distribution names
 by organization, so the prefix is the project's namespace. Import names and console

@@ -144,11 +144,14 @@ def build_signed_request(
     body: bytes = REQUEST_BODY,
     created: int = CREATED,
     query: str = "",
+    account: str | None = None,
     **fields: Any,
 ) -> FixtureRequest:
     """A version 3 request, signed under ``scheme`` by the development caller or by
     ``signer``, addressed to the development authority or to ``audience``, and sent
-    with the query suffix ``query`` -- by default none, so it covers ``?``.
+    with the query suffix ``query`` -- by default none, so it covers ``?`` -- and
+    carrying ``account``, a certificate from :mod:`market_identity.fixtures.accounts`,
+    where one is given.
 
     Any field of :func:`build_market_request` may be given.
     """
@@ -157,7 +160,8 @@ def build_signed_request(
     caller = signer or development_signer(scheme)
     addressed = audience or TrustedIdentitySet(identities=(development_authority(scheme).identity,))
     signed = sign_market_request(
-        signer=caller, request=request, body=body, created=created, query=query, audience=addressed
+        signer=caller, request=request, body=body, created=created, query=query, audience=addressed,
+        account=account,
     )
     assert signed.record is not None
     return FixtureRequest(
@@ -237,12 +241,16 @@ def build_v2_response(
     return AuthenticatedResponse(**envelope.model_dump(mode="python"), proof=proof)
 
 
-def validate_request_record(document: Mapping[str, Any], *, resource: bool) -> RequestRecord:
+def validate_request_record(
+    document: Mapping[str, Any], *, resource: bool, account: bool = False
+) -> RequestRecord:
     """Assert ``document`` is a request record as kept, naming a resource exactly
-    when ``resource`` says its operation has a target."""
+    when ``resource`` says its operation has a target, and keeping an account
+    certificate exactly when ``account`` says the request carried one."""
 
     record = RequestRecord.model_validate(dict(document))
     assert (RecordField.RESOURCE.value in document) is resource, "a record names a resource exactly when its operation has a target"
+    assert (RecordField.ACCOUNT.value in document) is account, "a record keeps an account exactly when its request carried one"
     assert set(document) <= {field.value for field in RecordField} - {RecordField.STATUS.value}
     return record
 
@@ -258,6 +266,7 @@ def validate_response_record(document: Mapping[str, Any], *, resource: bool) -> 
         RecordField.QUERY.value,
         RecordField.ORIGIN.value,
         RecordField.AUDIENCE.value,
+        RecordField.ACCOUNT.value,
     }
     assert set(document) <= {field.value for field in RecordField} - excluded
     return record

@@ -48,6 +48,7 @@ PROJECT_ROOTS = ("core", "kit", "domains", "provisioning")
 LANE_DOUBLES = (
     "tools/payments-lane-double",
     "tools/mediation-lane-double",
+    "tools/account-lane-double",
     "tools/lane-double-controls",
 )
 _SKIPPED_DIRS = {".venv", "venv", "node_modules", "__pycache__", ".git", "target", "dist",
