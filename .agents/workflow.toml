@@ -6,7 +6,7 @@
 [workflow]
 # Engine, every command that reads this file: the change workflow versions this
 # repository accepts, checked before anything else here.
-version = ">=0.1, <0.2"
+version = ">=0.2, <0.3"
 
 [repository]
 # Engine, guarded push: refuses to push these, whichever step asks.

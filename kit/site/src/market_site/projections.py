@@ -78,7 +78,18 @@ class ProjectionRevisionTracker:
             return ProjectionIdentity(self._revision, self._digest)
 
 
-_POOL_METADATA_FIELDS = ("label", "enabled", "mechanism", "policy_tags", "pool_views")
+# `delivery_deadline_seconds` is the delivery deadline the pool resolves, which
+# its hosting service writes and omits where the pool resolves none: the bound a
+# commit to the pool is judged against, so a storefront can avoid publishing a
+# term every commit would refuse.
+_POOL_METADATA_FIELDS = (
+    "label",
+    "enabled",
+    "mechanism",
+    "policy_tags",
+    "pool_views",
+    "delivery_deadline_seconds",
+)
 
 
 def _project_pool_metadata(meta: Mapping[str, Any]) -> dict[str, Any]:

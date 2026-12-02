@@ -35,7 +35,9 @@ def build_capacity_ledger(
 
     Its pool reader is the pool authority's, over the ``resource_pools`` table
     the service seeds, with no host requirement: a quota is delivered through
-    no host, so no pool needs one and admission is host-agnostic. No
+    no host, so no pool needs one and admission is host-agnostic. Its provider
+    declares no default delivery deadline, and a quota commit names no lease
+    end, so the ledger records no activation deadline on one. No
     eligibility invariant either, since quota resources carry no host. It
     uses the domain-neutral unit claim keys (``("units",)``) and mirror
     dimension (``"units"``): a quota is counted in units and has no other

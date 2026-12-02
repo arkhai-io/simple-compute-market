@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -2763,3 +2764,303 @@ def test_a_resize_runs_the_effect_for_the_superseded_reservation():
 
     assert replacement is not None
     assert effect.ran == [(reservation_id, "released")]
+
+
+# ----------------------------------------------------------------------
+# The activation deadline a first commit records, on the site's own clock.
+# ----------------------------------------------------------------------
+
+
+def _at(seconds: float) -> datetime:
+    return datetime.fromtimestamp(seconds, timezone.utc)
+
+
+def _deadline_pool(ledger: CapacityLedgerService, seconds: int | None) -> None:
+    _pools(ledger).change(DEFAULT_POOL_ID, delivery_deadline_seconds=seconds)
+
+
+def _hold(ledger: CapacityLedgerService, key: str) -> str:
+    return ledger.reserve(
+        placement_key=key, claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={}
+    )["capacity_reservation_id"]
+
+
+def _commit_lease(
+    ledger: CapacityLedgerService,
+    reservation_id: str,
+    *,
+    start: datetime | None,
+    accepted: int | None,
+    end: datetime | None = None,
+    open_ended: bool = False,
+) -> dict:
+    return ledger.commit(
+        capacity_reservation_id=reservation_id,
+        lease_start_utc=start.isoformat() if start is not None else None,
+        lease_end_utc=None if open_ended else (end or _at(INSTANT_END)).isoformat(),
+        delivery_deadline_seconds=accepted,
+    )
+
+
+#: A lease end far past every deadline these tests record.
+INSTANT_END = 1794821400 + 30 * 86400
+
+
+def _recorded(committed: dict) -> datetime | None:
+    value = committed["activation_deadline_utc"]
+    return datetime.fromisoformat(value) if value is not None else None
+
+
+def test_a_commit_carries_the_deals_accepted_deadline(
+    seeded: CapacityLedgerService, source: InjectedTime
+):
+    _deadline_pool(seeded, 1800)
+    reservation_id = _hold(seeded, "deadline-accepted")
+
+    committed = _commit_lease(seeded, reservation_id, start=_at(source.now()), accepted=1800)
+
+    assert _recorded(committed) == _at(source.now() + 1800)
+    assert seeded.get_reservation(reservation_id)["activation_deadline_utc"] == (
+        committed["activation_deadline_utc"]
+    )
+
+
+def test_a_lease_starting_after_the_commit_is_due_from_its_start(
+    seeded: CapacityLedgerService, source: InjectedTime
+):
+    _deadline_pool(seeded, 1800)
+    start = _at(source.now() + 7200)
+
+    committed = _commit_lease(
+        seeded, _hold(seeded, "deadline-future"), start=start, accepted=1800
+    )
+
+    assert _recorded(committed) == start + timedelta(seconds=1800)
+    assert committed["lease_start_utc"] == start.isoformat()
+    assert committed["lease_end_utc"] == _at(INSTANT_END).isoformat()
+
+
+def test_a_late_settlement_runs_from_the_commit_not_the_passed_start(
+    seeded: CapacityLedgerService, source: InjectedTime
+):
+    _deadline_pool(seeded, 1800)
+
+    committed = _commit_lease(
+        seeded, _hold(seeded, "deadline-late"), start=_at(source.now() - 3600), accepted=1800
+    )
+
+    assert _recorded(committed) == _at(source.now() + 1800)
+
+
+def test_a_lease_with_no_negotiated_start_runs_from_the_commit(
+    seeded: CapacityLedgerService, source: InjectedTime
+):
+    _deadline_pool(seeded, 1800)
+
+    committed = _commit_lease(seeded, _hold(seeded, "deadline-now"), start=None, accepted=600)
+
+    assert _recorded(committed) == _at(source.now() + 600)
+
+
+def test_a_commit_carrying_no_deadline_takes_the_pools(
+    seeded: CapacityLedgerService, source: InjectedTime
+):
+    _deadline_pool(seeded, 1800)
+
+    committed = _commit_lease(
+        seeded, _hold(seeded, "deadline-pool"), start=_at(source.now()), accepted=None
+    )
+
+    assert _recorded(committed) == _at(source.now() + 1800)
+
+
+def test_a_commit_carrying_a_deadline_to_a_pool_resolving_none_records_it(
+    seeded: CapacityLedgerService, source: InjectedTime
+):
+    _deadline_pool(seeded, None)
+
+    committed = _commit_lease(
+        seeded, _hold(seeded, "deadline-unbounded"), start=_at(source.now()), accepted=1200
+    )
+
+    assert _recorded(committed) == _at(source.now() + 1200)
+
+
+def test_a_commit_carrying_no_deadline_to_a_pool_resolving_none_records_none(
+    seeded: CapacityLedgerService, source: InjectedTime
+):
+    _deadline_pool(seeded, None)
+
+    committed = _commit_lease(
+        seeded, _hold(seeded, "deadline-none"), start=_at(source.now()), accepted=None
+    )
+
+    assert committed["state"] == "leased"
+    assert committed["activation_deadline_utc"] is None
+
+
+@pytest.mark.parametrize("accepted", [1800, None])
+def test_a_quota_commit_naming_no_lease_end_records_no_deadline(
+    seeded: CapacityLedgerService, source: InjectedTime, accepted: int | None
+):
+    _deadline_pool(seeded, 1800)
+
+    committed = _commit_lease(
+        seeded, _hold(seeded, "deadline-quota"), start=None, accepted=accepted, open_ended=True
+    )
+
+    assert (committed["state"], committed["lease_end_utc"]) == ("leased", None)
+    assert committed["activation_deadline_utc"] is None
+
+
+def test_a_pool_lengthened_after_acceptance_records_the_accepted_deadline(
+    seeded: CapacityLedgerService, source: InjectedTime
+):
+    _deadline_pool(seeded, 3600)
+
+    committed = _commit_lease(
+        seeded, _hold(seeded, "deadline-lengthened"), start=_at(source.now()), accepted=1800
+    )
+
+    assert _recorded(committed) == _at(source.now() + 1800)
+
+
+def test_a_pool_shortened_below_the_accepted_deadline_refuses_the_commit(
+    seeded: CapacityLedgerService, source: InjectedTime
+):
+    reservation_id = _hold(seeded, "deadline-shortened")
+    _deadline_pool(seeded, 900)
+    _, version = seeded.events_after(0)
+
+    with pytest.raises(CapacityConflictError, match="exceeds the 900s its pool resolves"):
+        _commit_lease(seeded, reservation_id, start=_at(source.now()), accepted=1800)
+
+    held = seeded.get_reservation(reservation_id)
+    assert (held["state"], held["activation_deadline_utc"]) == ("reserved", None)
+    assert held["lease_end_utc"] is None
+    assert seeded.events_after(version)[0] == []
+
+
+def test_a_repeated_commit_returns_the_recorded_deadline_judged_against_nothing(
+    seeded: CapacityLedgerService, source: InjectedTime
+):
+    _deadline_pool(seeded, 1800)
+    reservation_id = _hold(seeded, "deadline-repeat")
+    first = _commit_lease(seeded, reservation_id, start=_at(source.now()), accepted=1800)
+    _deadline_pool(seeded, 600)
+    _pools(seeded).reads.clear()
+    source.set(source.now() + 120)
+
+    repeated = _commit_lease(seeded, reservation_id, start=_at(source.now()), accepted=1200)
+
+    assert repeated == first
+    assert _pools(seeded).reads == []
+
+
+def test_activation_and_truncation_leave_the_recorded_deadline(
+    seeded: CapacityLedgerService, source: InjectedTime
+):
+    _deadline_pool(seeded, 1800)
+    reservation_id = _hold(seeded, "deadline-moves-not")
+    recorded = _commit_lease(
+        seeded, reservation_id, start=_at(source.now()), accepted=1800
+    )["activation_deadline_utc"]
+
+    seeded.truncate_lease(
+        capacity_reservation_id=reservation_id,
+        lease_end_utc=_at(source.now() + 86400).isoformat(),
+    )
+    source.set(source.now() + 60)
+    activated = seeded.activate_lease(reservation_id)
+
+    assert activated["activation_deadline_utc"] == recorded
+
+
+def test_a_rebinding_to_a_bucket_in_another_pool_leaves_the_recorded_deadline(
+    seeded: CapacityLedgerService, source: InjectedTime
+):
+    _deadline_pool(seeded, 1800)
+    reservation_id = _hold(seeded, "deadline-rebound")
+    recorded = _commit_lease(
+        seeded, reservation_id, start=_at(source.now()), accepted=1800
+    )["activation_deadline_utc"]
+    _pools(seeded).declare("pool-b", ("vm",), delivery_deadline_seconds=300)
+    seeded.register_resource(
+        host_id="kvm2", resource_id="compute-kvm2-001", total_units=8,
+        resource_subtype="h200", attributes={"gpu_model": "H200"}, pool_id="pool-b",
+    )
+
+    rebound = seeded.assign_settlement_resource(
+        capacity_reservation_id=reservation_id, settlement_resource_id="compute-kvm2-001"
+    )
+
+    assert rebound["settlement_resource_id"] == "compute-kvm2-001"
+    assert seeded.get_reservation(reservation_id)["activation_deadline_utc"] == recorded
+
+
+class _WriterSlotRecordingPools(PoolFactsDouble):
+    """Records, with each read, whether another writer could begin on the
+    database file then: it cannot while the reading session holds SQLite's
+    writer slot, which the decision transaction takes before its reads."""
+
+    def __init__(self, path) -> None:
+        super().__init__()
+        self.path = path
+        self.another_writer_could_begin: list[bool] = []
+
+    def pool_facts(self, db, pool_id):
+        other = sqlite3.connect(self.path, timeout=0)
+        try:
+            other.execute("BEGIN IMMEDIATE")
+            other.rollback()
+            self.another_writer_could_begin.append(True)
+        except sqlite3.OperationalError:
+            self.another_writer_could_begin.append(False)
+        finally:
+            other.close()
+        return super().pool_facts(db, pool_id)
+
+
+def test_a_first_commit_reads_its_pools_deadline_holding_the_writer_slot(
+    tmp_path, source: InjectedTime
+):
+    path = tmp_path / "site.db"
+    pools = _WriterSlotRecordingPools(path)
+    pools.declare(DEFAULT_POOL_ID, ("vm",), delivery_deadline_seconds=1800)
+    ledger = _file_ledger(path, pools)
+    ledger.register_resource(
+        host_id="kvm1", resource_id="compute-kvm1-001", total_units=8,
+        resource_subtype="h200", attributes={"gpu_model": "H200"}, pool_id=DEFAULT_POOL_ID,
+    )
+    reservation_id = _hold(ledger, "deadline-transaction")
+    pools.reads.clear()
+    pools.another_writer_could_begin.clear()
+
+    _commit_lease(ledger, reservation_id, start=_at(source.now()), accepted=1800)
+
+    assert [pool_id for _, pool_id in pools.reads] == [DEFAULT_POOL_ID]
+    assert pools.another_writer_could_begin == [False]
+
+
+def test_a_deadline_past_any_recordable_instant_refuses_the_commit(
+    seeded: CapacityLedgerService, source: InjectedTime
+):
+    _deadline_pool(seeded, None)
+    reservation_id = _hold(seeded, "deadline-overflow")
+
+    with pytest.raises(CapacityConflictError, match="past any instant"):
+        _commit_lease(seeded, reservation_id, start=_at(source.now()), accepted=10**12)
+
+    assert seeded.get_reservation(reservation_id)["state"] == "reserved"
+
+
+def test_a_pools_deadline_past_any_recordable_instant_refuses_the_commit(
+    seeded: CapacityLedgerService, source: InjectedTime
+):
+    _deadline_pool(seeded, 10**12)
+    reservation_id = _hold(seeded, "deadline-pool-overflow")
+
+    with pytest.raises(CapacityConflictError, match="past any instant"):
+        _commit_lease(seeded, reservation_id, start=_at(source.now()), accepted=None)
+
+    assert seeded.get_reservation(reservation_id)["state"] == "reserved"

@@ -135,6 +135,10 @@ class BareMetalStorefrontSettlementComposition:
     # mapping, empty included, replaces them.
     rate_preset_helpers: Mapping[str, RatePresetHelper] | None = field(default=None, repr=False)
     rate_term_projections: RateTermProjections | None = field(default=None, repr=False)
+    # The delivery deadline a site projects for a pool, which caps the deadline
+    # every compute option of that pool's listings publishes. The storefront's
+    # runtime supplies its site projection state's reader; a composition built
+    # without one publishes each clause's own.
     delivery_deadline_for_pool: Callable[[str, str | None], int | None] = field(
         default=lambda _site, _pool: None, repr=False,
     )
@@ -175,6 +179,7 @@ class BareMetalStorefrontSettlementComposition:
         payments_client_for_owner: ClientForOwner | None = None,
         disputes: RegistryDisputePolicy | None = None,
         default_penalty_periods: int = DEFAULT_PREMATURE_STOP_PENALTY_PERIODS,
+        delivery_deadline_for_pool: Callable[[str, str | None], int | None] | None = None,
     ) -> "BareMetalStorefrontSettlementComposition":
         registry = build_bare_metal_settlement_registry()
         config = registry.resolve(raw_settlement, role="seller")
@@ -186,6 +191,8 @@ class BareMetalStorefrontSettlementComposition:
             resources={**(resources or {}), **({"disputes": disputes} if disputes is not None else {})},
             disputes=disputes or RegistryDisputePolicy.from_document({}),
             payments_client_for_owner=payments_client_for_owner,
+            **({"delivery_deadline_for_pool": delivery_deadline_for_pool}
+               if delivery_deadline_for_pool is not None else {}),
         )
 
     @property

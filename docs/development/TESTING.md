@@ -328,7 +328,12 @@ project of its own:
   settlement and dispatched only by a step of the storefront's
   `delivery-recovery` loop once its start is reached, and one whose lapsed hold
   leaves its settlement placement no
-  capacity, which ends as the seller's failure with nothing dispatched.
+  capacity, which ends as the seller's failure with nothing dispatched. Its
+  `e2e_vm_activation_lapse` commits a hosted deal starting later and, its
+  storefront's loops held so nothing is dispatched, sets lane time to the lease's
+  activation deadline, where one stepped lease-watchdog cycle has the site reclaim
+  the lease and report the lapse, which reaches the storefront as the deal's end
+  and is filed once.
 - **Bare-metal lane** (`make -C e2e-tests test-e2e-bare-metal`): one site
   trusting the bare-metal storefront, a bare-metal registry, and the dev chain.
   Its publication scenario declares pools and whole-host capacity through the

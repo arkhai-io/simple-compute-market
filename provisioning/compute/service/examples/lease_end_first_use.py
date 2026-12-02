@@ -51,8 +51,8 @@ class ScriptedStorefront:
     def client(self):
         return self
 
-    def authenticated_request(self, method, path, *, body, **_):
-        self.seen.append(json.dumps(body, sort_keys=True))
+    def report_lease_ended(self, capacity_reservation_id, report, **_):
+        self.seen.append(json.dumps(report, sort_keys=True))
         answer = self.answers.pop(0) if self.answers else "accepted"
         if answer == "lost":
             raise ConnectionError("acknowledgement lost")

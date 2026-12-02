@@ -162,6 +162,7 @@ class SiteCapacityAuthority(Protocol):
         lease_end_utc: str | None = None,
         idempotency_ref: str | None = None,
         deal_ref: Mapping[str, Any] | None = None,
+        delivery_deadline_seconds: int | None = None,
     ) -> dict[str, Any] | None:
         """Confirm a reservation into an active lease; the reservation as recorded.
 
@@ -169,7 +170,9 @@ class SiteCapacityAuthority(Protocol):
         which is not always the one named: a repeat commit leaves the window
         the first one recorded. ``deal_ref`` correlates the reservation with
         its deal; an escrow it names is recorded where the reservation has
-        none.
+        none. ``delivery_deadline_seconds`` is the deal's accepted delivery
+        deadline, omitted where it accepted none; the authority may refuse a
+        first commit whose deadline exceeds what it allows.
 
         ``resource_id`` is optional: the opaque capacity-reservation
         boundary does not guarantee a caller has one (``reserve()``'s

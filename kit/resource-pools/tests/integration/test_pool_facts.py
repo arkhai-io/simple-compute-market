@@ -16,6 +16,7 @@ from market_resource_pools import ResourcePool, ResourcePoolFacts, StoredPoolFac
 from market_resource_pools.migrations import BASELINE
 
 REQUIREMENT = {"bare_metal.ansible": True, "api.quota": False}
+DEFAULTS = {"vm.ansible": 1800, "bare_metal.ansible": 7200}
 
 
 @pytest.fixture
@@ -57,6 +58,7 @@ def test_a_pool_whose_provider_needs_a_host(db):
         enabled=True,
         deliverable_modes=frozenset({"vm", "bare_metal"}),
         needs_host=True,
+        delivery_deadline_seconds=None,
     )
 
 
@@ -106,6 +108,7 @@ def test_a_missing_pool(db, requirement, needs_host):
         enabled=False,
         deliverable_modes=None,
         needs_host=needs_host,
+        delivery_deadline_seconds=None,
     )
 
 
@@ -133,3 +136,59 @@ def test_the_read_sees_the_callers_own_uncommitted_write(db):
     assert facts.deliverable_modes == frozenset({"vm"})
     db.rollback()
     assert ResourcePoolFacts(REQUIREMENT).pool_facts(db, "metal").enabled is True
+
+
+def _deadline_pool(db: Session, pool_id: str, provider: str, stated=None) -> None:
+    tags = {} if stated is None else {"delivery_deadline_seconds": stated}
+    _pool(db, pool_id, provider=provider, policy_tags=tags)
+
+
+def _deadline(pool_id: str, db: Session, defaults=DEFAULTS) -> int | None:
+    return ResourcePoolFacts(REQUIREMENT, defaults).pool_facts(
+        db, pool_id
+    ).delivery_deadline_seconds
+
+
+def test_a_pool_states_a_number(db):
+    _deadline_pool(db, "metal", "bare_metal.ansible", 900)
+
+    assert _deadline("metal", db) == 900
+
+
+def test_a_pool_states_nothing(db):
+    _deadline_pool(db, "metal", "bare_metal.ansible")
+
+    assert _deadline("metal", db) == 7200
+
+
+def test_a_pool_states_none(db):
+    _deadline_pool(db, "metal", "bare_metal.ansible", "none")
+
+    assert _deadline("metal", db) is None
+
+
+def test_two_pools_of_one_site_differ(db):
+    _deadline_pool(db, "vm", "vm.ansible")
+    _deadline_pool(db, "metal", "bare_metal.ansible", "none")
+
+    assert (_deadline("vm", db), _deadline("metal", db)) == (1800, None)
+
+
+def test_a_pool_of_a_provider_with_no_default_states_a_number(db):
+    _deadline_pool(db, "credits", "api.quota", 1800)
+
+    assert _deadline("credits", db) == 1800
+
+
+def test_a_pool_stating_no_delivery_deadline_under_a_provider_default(db):
+    _deadline_pool(db, "vm", "vm.ansible")
+
+    assert _deadline("vm", db, {"vm.ansible": 600}) == 600
+
+
+@pytest.mark.parametrize("defaults", [None, {}])
+def test_a_composition_supplying_no_provider_default(db, defaults):
+    _deadline_pool(db, "vm", "vm.ansible")
+
+    assert _deadline("vm", db, defaults) is None
+

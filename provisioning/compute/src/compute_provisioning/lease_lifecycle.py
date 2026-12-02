@@ -9,6 +9,7 @@ from typing import Any, Protocol
 from datetime import datetime, timedelta, timezone
 
 import injected_time
+from market_site import LeaseObservation
 from market_site.authority import SiteAuthorityPort
 
 from .operator_events import lease_release_failed_draft
@@ -310,8 +311,15 @@ class LeaseLifecycleService:
         skipped = 0
 
         for reservation in self._site_authority.list_time_bounded_reservations_due(now):
+            # What the due read saw goes with every transition this cycle makes
+            # out of ``leased``, so the site refuses one an activation or a
+            # truncation has since overtaken, and the lease waits for a later cycle.
+            observed = LeaseObservation.of(reservation)
+            end_context = self._due_end_context(reservation, now)
             try:
-                outcome = await self._request_release(reservation)
+                outcome = await self._request_release(
+                    reservation, end_context=end_context, observed=observed,
+                )
             except Exception as exc:
                 logger.exception(
                     "[LEASE_LIFECYCLE] Failed to begin release for reservation %s: %s",
@@ -323,6 +331,8 @@ class LeaseLifecycleService:
                         reason="release_submit_error",
                         message=str(exc),
                         expected_handle=_handle_read(reservation),
+                        end_context=end_context,
+                        observed=observed,
                     )
                     == "release_failed"
                 ):
@@ -370,29 +380,64 @@ class LeaseLifecycleService:
             "skipped": skipped,
         }
 
-    async def _request_release(self, reservation: dict[str, Any], *, end_context: dict | None = None) -> str:
+    def _due_end_context(self, reservation: dict[str, Any], now: datetime) -> dict[str, Any]:
+        """The end a lease is released for, from what made it due at ``now``.
+
+        Built for each lease the due read returns, and for a release asked of a
+        lease without an end context of its own, such as a retried release. An
+        unactivated lease whose activation deadline came before its lease end
+        lapsed at the deadline; a lease past its end expired at it, which is
+        what is reported when the two instants are equal; any other lease is
+        released with no deadline claimed. The site writes what it is handed,
+        so the lifecycle alone builds each end's context.
+        """
+        end = self._parse_utc(reservation.get("lease_end_utc"))
+        deadline = self._parse_utc(reservation.get("activation_deadline_utc"))
+        if (
+            deadline is not None
+            and reservation.get("activated_at_utc") is None
+            and deadline <= now
+            and (end is None or deadline < end)
+        ):
+            return {
+                "cause": "activation_lapsed", "effective_at": int(deadline.timestamp()),
+                "claimed_deadline": int(deadline.timestamp()), "deadline_phase": "activation",
+            }
+        if end is not None and end <= now:
+            return {
+                "cause": "expiry", "effective_at": int(end.timestamp()),
+                "claimed_deadline": int(end.timestamp()), "deadline_phase": "lease",
+            }
+        return {"cause": "release"}
+
+    async def _request_release(
+        self,
+        reservation: dict[str, Any],
+        *,
+        end_context: dict | None = None,
+        observed: LeaseObservation | None = None,
+    ) -> str:
         """Act on the fulfillment's decision; return the lease's resulting state.
 
         A direct release the site's guard refuses means the aggregate moved
         between the decision and the release (a dispatch won a race), so the
         decision is taken once more and followed; refused again, nothing proves
-        the capacity free, and an operator must verify.
+        the capacity free, and an operator must verify. ``observed`` goes with
+        each transition out of ``leased``, so the site refuses one for a lease
+        that changed since it was read, and nothing is written for it.
         """
         capacity_reservation_id = reservation["capacity_reservation_id"]
         if end_context is None:
-            deadline = self._parse_utc(reservation.get("lease_end_utc"))
-            now = injected_time.now_datetime()
-            end_context = ({
-                "cause": "expiry", "effective_at": int(deadline.timestamp()),
-                "claimed_deadline": int(deadline.timestamp()), "deadline_phase": "lease",
-            } if deadline is not None and deadline <= now else {"cause": "release"})
+            end_context = self._due_end_context(reservation, injected_time.now_datetime())
         decision = await self._release_executor.submit_release(reservation)
         if decision.action is ReleaseAction.FREE:
-            if await self._finish_release(reservation, end_context=end_context):
+            if await self._finish_release(reservation, end_context=end_context, observed=observed):
                 return "released"
             decision = await self._release_executor.submit_release(reservation)
             if decision.action is ReleaseAction.FREE:
-                if await self._finish_release(reservation, end_context=end_context):
+                if await self._finish_release(
+                    reservation, end_context=end_context, observed=observed
+                ):
                     return "released"
                 return self._mark_release_failed(
                     reservation,
@@ -402,6 +447,7 @@ class LeaseLifecycleService:
                         "provenance does not prove that nothing was dispatched"
                     ),
                     expected_handle=_handle_read(reservation),
+                    observed=observed,
                 )
         if decision.action in (ReleaseAction.TEARDOWN, ReleaseAction.CREATE_IN_FLIGHT):
             # Recorded first: a crash before teardown begins leaves a lease the
@@ -409,6 +455,7 @@ class LeaseLifecycleService:
             began = self._site_authority.begin_release(
                 capacity_reservation_id,
                 release_job_id=str(decision.fulfillment_id), end_context=end_context,
+                observed=observed,
             )
             if began is None:
                 return self._yield_to_current_state(capacity_reservation_id, "begin releasing")
@@ -428,6 +475,7 @@ class LeaseLifecycleService:
             reason=decision.reason or "release_unproven", end_context=end_context,
             message=decision.message,
             expected_handle=_handle_read(reservation),
+            observed=observed,
         )
 
     async def _begin_recorded_teardown(
@@ -551,6 +599,7 @@ class LeaseLifecycleService:
         message: str | None,
         expected_handle: str | None,
         end_context: dict | None = None,
+        observed: LeaseObservation | None = None,
     ) -> str:
         """Record the release as failed, unless the reservation moved on.
 
@@ -561,6 +610,11 @@ class LeaseLifecycleService:
         only it knows which release it observed. The site refuses a failure for
         a reservation an operator took over or force-released, or that was
         released; the lifecycle then leaves it as it is.
+
+        ``end_context`` is the end the release followed, passed as it is: the
+        site reports the failure under cause ``release_failed`` with that end's
+        phase, and, for a lease failing straight out of ``leased``, records the
+        end's own report first, so the failure never stands in its place.
         """
         capacity_reservation_id = reservation["capacity_reservation_id"]
         teardown_job_id, failure_class = self._latest_teardown(capacity_reservation_id)
@@ -569,7 +623,8 @@ class LeaseLifecycleService:
             reason=reason,
             message=message,
             release_job_id=expected_handle,
-            end_context={**(end_context or {}), "cause": "release_failed", "reason": message or reason},
+            end_context=end_context,
+            observed=observed,
             event=lease_release_failed_draft(
                 capacity_reservation_id=capacity_reservation_id,
                 reason=reason,
@@ -609,10 +664,16 @@ class LeaseLifecycleService:
         )
         return "skipped"
 
-    async def _finish_release(self, reservation: dict[str, Any], *, end_context: dict | None = None) -> bool:
+    async def _finish_release(
+        self,
+        reservation: dict[str, Any],
+        *,
+        end_context: dict | None = None,
+        observed: LeaseObservation | None = None,
+    ) -> bool:
         capacity_reservation_id = reservation["capacity_reservation_id"]
         released = self._site_authority.record_release_success(
-            capacity_reservation_id, end_context=end_context,
+            capacity_reservation_id, end_context=end_context, observed=observed,
         )
         if released is None:
             return False

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 
 from .declarations import CapacityDeclarationFields, DeclaredCapacity
 
@@ -144,6 +144,19 @@ class CommitRequest(BaseModel):
         description=(
             "The deal the reservation now serves; an escrow it names is "
             "recorded where the reservation has none."
+        ),
+    )
+    delivery_deadline_seconds: Optional[StrictInt] = Field(
+        default=None,
+        gt=0,
+        description=(
+            "The deal's accepted delivery deadline, in seconds. A first commit "
+            "naming a lease end records the lease's activation deadline that "
+            "long after the later of the site's commit and the lease start, "
+            "and is refused as a conflict when it exceeds the deadline the "
+            "reservation's pool resolves. Omit it to leave the deadline to the "
+            "pool. The commit carries no commitment instant: the anchor is the "
+            "site's own commit or the lease start the commit records."
         ),
     )
 

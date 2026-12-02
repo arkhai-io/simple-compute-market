@@ -5,8 +5,9 @@ tags: [repository, testing]
 # Testing site capacity
 
 Where each layer's tests prove the usable-host rule, which governs this capability's
-admission and offered read, each at the lowest level that can
-([`test-levels.md`](../../../docs/guidance/engineering/test-levels.md)).
+admission and offered read, and the activation deadline with the expiry claim, which
+govern how a lease that is never activated is reclaimed, each at the lowest level that
+can ([`test-levels.md`](../../../docs/guidance/engineering/test-levels.md)).
 
 ## Host Requirement Enforcement
 
@@ -110,3 +111,67 @@ authority leaves both out is proved where it lives.
   enabling it reopens the same listing id. Every lane registers each host a
   backed declaration names before declaring it, through the shared
   `register_e2e_host` helper.
+
+## Activation deadline and the expiry claim
+
+The deadline is recorded, bounded and claimed by the site, so its rules are proven in
+`kit/site`'s library integration suite over a real ledger, against the reader double,
+whose `PoolRecord` states each pool's resolved `delivery_deadline_seconds`, none by
+default. The layers above prove only what they add.
+
+- `kit/site` library integration tests own the commit's deadline
+  (`kit/site/tests/integration/test_ledger.py`): each scenario of
+  [the commit's requirement](spec.md#requirement-commit-records-an-activation-deadline-on-the-sites-own-clock)
+  — the anchor at the commit and at a later lease start, the pool's value filling a
+  commit that carries none, a pool resolving none, a quota commit naming no lease end,
+  a pool lengthened or shortened after acceptance, the ceiling's refusal with nothing
+  written — a lease with no negotiated start, activation, truncation and a rebinding to
+  another pool's bucket each leaving the deadline, a repeated commit returning the
+  recorded deadline without reading the pool after a pool change and a clock step, a
+  deadline past what the site can record refused as a conflict, and the pool read made
+  while no other connection to the database file can begin writing.
+- `kit/site` library integration tests through the typed client under the admission
+  core own the commit route (`kit/site/tests/integration/test_capacity_routes.py`): the
+  ceiling's refusal answering 409 with the reservation `reserved` and no deadline,
+  malformed deadlines answering 422, and the verified answer carrying
+  `activation_deadline_utc`. `kit/site-client`'s unit tests own its pass-through: the
+  accepted deadline sent, omitted when none, and the answer's deadline returned.
+- `kit/site` library integration tests own the due read and the claim
+  (`kit/site/tests/integration/test_lease_due_claim.py`), over one ledger, as the
+  provisioning service composes one, on a file its chain built, with the event recorder
+  and a recording release guard: a lease due at exactly its deadline and not a second
+  before; an activated lease and one with no deadline due only at their end; an
+  overlapping reserve refused while a lease past its deadline is unreleased; and, for
+  each of the three transitions out of `leased` through `LedgerSiteAuthority`, in both
+  orders, activation before the claim refusing it with nothing written, no report, no
+  event and no guard call, the claim before activation leaving activation refused with
+  one lapse report, a truncation between the read and the claim refusing it, a
+  transition without observed values proceeding on state alone, and an activation
+  arriving while the claim is paused inside the ledger's serialization waiting for it
+  and being refused, each step signalled by an event and every wait bounded.
+- `kit/site` library integration tests own the reports a failure records
+  (`kit/site/tests/integration/test_ledger_events.py`): a direct release failure at the
+  activation deadline, and one at a lease's end, recording the end report and then the
+  failure's under `release_failed` in one transaction; a repeated failure refused with
+  no further report; a failure after entering `releasing` recording only its own; a
+  failing recorder rolling both back.
+- `kit/site` unit tests own the projection's allowlist
+  (`kit/site/tests/unit/test_projections.py`): `delivery_deadline_seconds` passes it,
+  and a change to it alone advances the revision and digest.
+- Each hosting service's migration chain test owns the column: a lease migrated from a
+  `marketplace-v0.4.0` database carries no deadline
+  (`provisioning/compute/service/tests/integration/test_migration_chain.py`;
+  `domains/apicredits/service/tests/integration/test_migrations.py`).
+- The lease lifecycle's library integration tests own acting on the claim
+  (`provisioning/compute/tests/integration/test_release.py`), over the real ledger,
+  release executor and status port.
+- The delivery path's library integration tests own the two anchors under clock
+  doubles (`domains/compute/delivery/tests/integration/test_commit_clocks.py`): the
+  path commits through the production aggregate and site clients over an in-memory
+  transport to `kit/site`'s capacity router over a real ledger, the storefront and the
+  site reading clocks set apart by offsets either way. With the start passed at
+  commit, the site's deadline falls after the delivery record's in real time for every
+  offset; with a future start, it falls before the record's by exactly the site's
+  lead, and after it when the site's clock is behind. The delivery path's `dev`
+  dependency group carries `kit/site` and the distributions this test imports, none of
+  them the wheel's own.

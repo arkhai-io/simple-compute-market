@@ -254,6 +254,7 @@ def make_capacity_router(
                 lease_end_utc=body.lease_end_utc,
                 idempotency_ref=body.idempotency_ref,
                 deal_ref=body.deal_ref,
+                delivery_deadline_seconds=body.delivery_deadline_seconds,
             )
         except CapacityConflictError as exc:
             raise HTTPException(status_code=409, detail=str(exc))

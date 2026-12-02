@@ -43,7 +43,9 @@ from .hints import (
     ADVERTISABLE_MODES_POLICY_TAG,
     CAPACITY_BACKING_POLICY_TAG,
     DELIVERABLE_MODES_POLICY_TAG,
+    DELIVERY_DEADLINE_SECONDS_POLICY_TAG,
     LISTING_SHAPES_POLICY_TAG,
+    NO_DELIVERY_DEADLINE,
     MissingPoolDeclarationError,
     PoolDeclarationError,
     PoolDeclarationProblem,
@@ -53,7 +55,9 @@ from .hints import (
     pool_delivers_offering_mode,
     raw_listing_shapes,
     resolve_pool_declarations,
+    stated_delivery_deadline,
     validate_deliverable_modes,
+    validate_delivery_deadline,
     validate_listing_shapes,
     validate_pricing_rates,
     validate_pool_declarations,
@@ -81,9 +85,13 @@ from .pools import (
 )
 from .routes import RESOURCE_POOL_ROUTES, pool_route
 from .site_declarations import (
+    DELIVERY_DEADLINE_FIELD,
+    POOL_DELIVERY_DEADLINE_UNREADABLE,
     POOL_ENABLEMENT_UNDECLARED,
     ResolvedPool,
     SiteDeclarations,
+    UnreadableDeliveryDeadline,
+    projected_delivery_deadline,
     read_site_declarations,
 )
 
@@ -111,7 +119,9 @@ __all__ = [
     "BACKED",
     "CAPACITY_BACKING_POLICY_TAG",
     "DELIVERABLE_MODES_POLICY_TAG",
+    "DELIVERY_DEADLINE_SECONDS_POLICY_TAG",
     "LISTING_SHAPES_POLICY_TAG",
+    "NO_DELIVERY_DEADLINE",
     "UNBACKED",
     "CapacityBacking",
     "CapacityBackingLabel",
@@ -132,7 +142,9 @@ __all__ = [
     "pool_delivers_offering_mode",
     "raw_listing_shapes",
     "resolve_pool_declarations",
+    "stated_delivery_deadline",
     "validate_deliverable_modes",
+    "validate_delivery_deadline",
     "validate_listing_shapes",
     "validate_pricing_rates",
     "validate_pool_declarations",
@@ -159,4 +171,8 @@ __all__ = [
     "ResolvedPool",
     "SiteDeclarations",
     "read_site_declarations",
+    "projected_delivery_deadline",
+    "DELIVERY_DEADLINE_FIELD",
+    "POOL_DELIVERY_DEADLINE_UNREADABLE",
+    "UnreadableDeliveryDeadline",
 ]

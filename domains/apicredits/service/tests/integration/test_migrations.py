@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Callable
+from dataclasses import replace
 from importlib.metadata import entry_points
 from pathlib import Path
 
@@ -42,6 +43,7 @@ from market_schema_migrations import (
 )
 from market_schema_migrations.sqlalchemy_adapter import SqlAlchemyMigrationConnection
 from market_site.db import Base as SiteBase
+from market_site.migrations import RESERVATION_ACTIVATION_DEADLINE
 
 from apicredits_service.db import migrate as migrate_command
 from apicredits_service.db.database import (
@@ -262,6 +264,52 @@ class TestTheReplayTable:
             assert connection.execute(f"SELECT COUNT(*) FROM {REPLAY_TABLE}").fetchone() == (0,)
         finally:
             connection.close()
+
+
+class TestTheActivationDeadline:
+    """The site ledger's activation deadline column, added after 0.4.0: a
+    release database adopted and brought forward by every other migration, as
+    the real upgrade path reaches it."""
+
+    def test_a_reservation_committed_before_it_carries_none(self, tmp_path):
+        path = _floor_database(tmp_path / "credits.db")
+        engine = _engine(path)
+        try:
+            with engine.connect() as connection:
+                migrate(
+                    replace(
+                        CHAIN,
+                        migrations=tuple(
+                            m for m in CHAIN.migrations
+                            if m is not RESERVATION_ACTIVATION_DEADLINE
+                        ),
+                    ),
+                    SqlAlchemyMigrationConnection(connection),
+                )
+        finally:
+            engine.dispose()
+        _execute(
+            path,
+            "INSERT INTO capacity_reservations (capacity_reservation_id, units, state) "
+            "VALUES ('r-1', 1, 'leased')",
+        )
+
+        engine = _engine(path)
+        try:
+            report = migrate_database(engine)
+        finally:
+            engine.dispose()
+
+        assert report.applied == (RESERVATION_ACTIVATION_DEADLINE.id,)
+        connection = sqlite3.connect(path)
+        try:
+            assert connection.execute(
+                "SELECT capacity_reservation_id, state, activation_deadline_utc "
+                "FROM capacity_reservations"
+            ).fetchall() == [("r-1", "leased", None)]
+        finally:
+            connection.close()
+        assert _snapshot(path) == _snapshot(_migrated(tmp_path / "fresh.db"))
 
 
 class TestTheReleaseDatabase:

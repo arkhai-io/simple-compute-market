@@ -2,7 +2,7 @@
 
 ### Requirement: A pool states its delivery deadline, nothing, or none
 
-A Resource Pool's policy metadata MUST support a `delivery_deadline_seconds` tag with three states: a positive whole number of seconds; absent; or a statement of none. The pool MUST resolve one value from it, which is what the site contributes: the delivery deadline publication reads for the pool, the ceiling on a commit's accepted deadline, and the deadline of a commit that carries none. A pool stating a number MUST resolve that number. A pool stating nothing MUST resolve its provider's declared default, and none where its provider declares none. A pool stating none MUST resolve none, contributing none of the three, and MUST NOT stop the site enforcing a deadline a commit carries. No service-level or site-wide setting MAY turn a pool's resolved deadline on or off. Every surface that persists a pool's policy tags MUST validate the tag through one shared check and refuse any other value without changing the pool.
+A Resource Pool's policy metadata MUST support a `delivery_deadline_seconds` tag with three states: a positive whole number of seconds; absent; or a statement of none. The pool MUST resolve one value from it, which is what the site contributes: the ceiling on a commit's accepted deadline, the deadline of a commit that carries none, and the value publication caps a clause's deadline at and publishes where the clause states none. Any provider's pool MAY state a number. A pool stating a number MUST resolve that number. A pool stating nothing MUST resolve its provider's declared default, and none where its provider declares none. A pool stating none MUST resolve none, contributing none of the three, and MUST NOT stop the site enforcing a deadline a commit carries. No service-level or site-wide setting MAY turn a pool's resolved deadline on or off. Every surface that persists a pool's policy tags — the pool API and pool-document import — MUST validate the tag through one shared check, admitting only a positive whole number of seconds or the word `none`, and refuse any other value without changing the pool.
 
 #### Scenario: A pool states a number
 
@@ -26,12 +26,22 @@ A Resource Pool's policy metadata MUST support a `delivery_deadline_seconds` tag
 
 #### Scenario: A malformed value is written
 
-- **WHEN** an operator submits a negative or fractional delivery deadline through the pool API or a pool document
+- **WHEN** an operator submits a negative, zero, fractional or null delivery deadline through the pool API or a pool document
 - **THEN** the write is refused and the stored pool is unchanged
+
+#### Scenario: A pool of a provider with no default states a number
+
+- **WHEN** an operator writes a pool of the API-credits provider stating 1800 seconds
+- **THEN** the write is accepted and the pool resolves 1800 seconds
 
 ### Requirement: Providers declare a default delivery deadline
 
-Each provider MAY declare a default delivery deadline, a positive whole number of seconds, and the service's composition MUST supply the providers' declarations as data. The VM and bare-metal providers MUST declare one. A provider that declares none MUST leave a pool stating nothing with no resolved deadline.
+Each provider MAY declare a default delivery deadline, a positive whole number of seconds, as data its adapter exports, and the service's composition MUST merge the providers' declarations and supply them to the pool-facts reader. The VM provider MUST declare 1800 seconds and the bare-metal provider 7200 seconds. A provider that declares none MUST leave a pool stating nothing with no resolved deadline. No service setting MAY replace a provider's declared default.
+
+#### Scenario: The compute providers' defaults
+
+- **WHEN** a VM pool and a bare-metal pool of one site each state no delivery deadline
+- **THEN** the VM pool resolves 1800 seconds and the bare-metal pool 7200 seconds
 
 #### Scenario: A quota provider declares none
 

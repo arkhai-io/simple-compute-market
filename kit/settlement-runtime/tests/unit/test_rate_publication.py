@@ -3,6 +3,7 @@ and the per-clause publication step both storefronts compose (``ClausePublicatio
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -12,11 +13,12 @@ from market_core.schemas import (
     AgreedPrice, RateValue, SettlementOption, SettlementPrice, derive_settlement_option_id,
 )
 from market_deal_lifecycle.configuration import DisputeEntry
-from market_deal_lifecycle.terms import Adjudication, TermContext, encode_terms
+from market_deal_lifecycle.terms import Adjudication, DisputeWindowBeforeDeadline, TermContext, encode_terms
 from market_settlement_runtime import MechanismReadiness
 from market_settlement_runtime.rate_publication import (
-    DEFAULT_PREMATURE_STOP_PENALTY_PERIODS, ClauseArtifacts, ClausePublication,
+    DEFAULT_PREMATURE_STOP_PENALTY_PERIODS, ClauseArtifacts, ClausePublication, PoolDeliveryDeadline,
     RatePresetPricing, RatePresetRefusal, RecurringPublicationPreset, derive_rate_preset,
+    published_delivery_deadline,
 )
 from market_settlement_runtime.rate_servicing import RateServicing, RateServicingDeclaration
 
@@ -41,12 +43,14 @@ def _declared(*treatments: str, setup: bool = False) -> RateServicing:
 class FixtureHelper:
     """An injected encoder pricing 900-second periods at 625000 base units."""
 
-    def __init__(self, *, supported=frozenset({"charged", "returned"}), setup=False, deadline=None) -> None:
+    def __init__(self, *, supported=frozenset({"charged", "returned"}), setup=False, deadline=None,
+                 dispute_window=604800) -> None:
         self.requests = []
         self.supported = supported
         self.setup = setup
         # The delivery deadline the clause configures, as the mechanism reads it.
         self.deadline = deadline
+        self.dispute_window = dispute_window
 
     def pricing(self, clause, authorities):
         return RatePresetPricing(
@@ -54,7 +58,7 @@ class FixtureHelper:
                               amount=625000, asset=clause.asset),
             approval_window_seconds=300,
             adjudication=Adjudication(version=1, dispute=ENTRY.authority,
-                                      dispute_window_seconds=604800, case_hold_max_seconds=None),
+                                      dispute_window_seconds=self.dispute_window, case_hold_max_seconds=None),
             context=TermContext(
                 mechanism=clause.mechanism, has_adapter=True,
                 dispute_interfaces=frozenset({ENTRY.interface}), authority=ENTRY.requirements,
@@ -86,7 +90,7 @@ def _derive(helper, *, preset=None, **changes):
     ))
     arguments = dict(
         helper=helper, servicing=SERVICING, authorities=[ENTRY], max_duration_seconds=7200,
-        available_until_utc=None, delivery_deadline_seconds=1200, now=NOW, default_penalty_periods=24,
+        available_until_utc=None, pool_deadline=PoolDeliveryDeadline(1200), now=NOW, default_penalty_periods=24,
     )
     return derive_rate_preset(clause, **{**arguments, **changes})
 
@@ -207,11 +211,14 @@ def test_a_once_clause_is_built_by_its_registry_with_the_composition_s_inputs():
     assert diagnostics == []
     (status, config), kwargs = registry.build_option.call_args
     assert status is READY and config is CONFIG and kwargs["role"] == "seller"
-    assert kwargs["resources"] == {
+    resources = dict(kwargs["resources"])
+    pool = resources.pop("pool_delivery_deadline")
+    assert resources == {
         "origin": "site-a", "dispute_authorities": [ENTRY],
         "dispute_interfaces": frozenset({ENTRY.interface}), "compute": True,
-        "delivery_deadline_seconds": 1200, "publication_clause": clause,
+        "publication_clause": clause,
     }
+    assert isinstance(pool, PoolDeliveryDeadline) and pool.seconds == 1200
 
 
 def test_a_mechanism_with_no_clause_is_built_from_its_section_alone():
@@ -258,16 +265,108 @@ def test_a_recurring_clause_is_derived_through_its_helper_and_never_the_registry
     assert helper.requests[0].lifecycle.delivery_deadline_seconds == 1200
 
 
-@pytest.mark.parametrize(("pool", "clause", "published"), [
-    (1200, 600, 1200),
-    (None, 600, 600),
-], ids=["pool-wins", "clause-fallback"])
-def test_a_recurring_option_publishes_the_pool_s_deadline_else_its_clause_s(pool, clause, published):
+@pytest.mark.parametrize(("clause", "pool", "published"), [
+    (1200, 1800, 1200),
+    (1200, 900, 900),
+    (None, 1800, 1800),
+    (1200, None, 1200),
+    (None, None, None),
+], ids=["clause-below-pool", "pool-caps", "pool-fills", "no-pool", "neither"])
+def test_the_published_deadline_is_the_clause_s_capped_at_the_pool_s(clause, pool, published):
+    assert published_delivery_deadline(clause, pool) == published
+
+
+@pytest.mark.parametrize(("configured", "pool"), [(0, None), (None, -1), (1.5, 900), ("600", 900)])
+def test_a_deadline_that_is_not_positive_whole_seconds_publishes_nothing(configured, pool):
+    with pytest.raises(ValueError, match="delivery_deadline_seconds"):
+        published_delivery_deadline(configured, pool)
+
+
+def test_the_pool_reports_only_the_clause_deadline_it_lowered():
+    capped = []
+    pool = PoolDeliveryDeadline(900, capped=lambda configured, published: capped.append((configured, published)))
+    assert [pool.cap(1200), pool.cap(600), pool.cap(None)] == [900, 600, 900]
+    assert capped == [(1200, 900)]
+
+
+@pytest.mark.parametrize(("clause", "pool", "published", "capped"), [
+    (1200, None, 1200, False),
+    (1200, 1800, 1200, False),
+    (1200, 900, 900, True),
+    (None, 1800, 1800, False),
+], ids=["no-pool", "pool-above", "pool-caps", "pool-fills"])
+def test_a_recurring_option_publishes_its_clause_s_deadline_capped_at_the_pool_s(clause, pool, published, capped):
     helper = FixtureHelper(deadline=clause)
     artifacts, diagnostics = _publish(_step(helper=helper), _clause(), deadline=pool)
     (option,) = artifacts.settlement_options
     assert option["lifecycle"]["delivery_deadline_seconds"] == published
-    assert diagnostics == []
+    assert diagnostics == ([{
+        "code": "delivery_deadline_capped_by_pool", "mechanism": MECHANISM,
+        "detail": "the clause's delivery deadline of 1200 seconds is lowered to its pool's 900",
+        "configured_seconds": 1200, "published_seconds": 900,
+    }] if capped else [])
+
+
+def test_a_once_clause_s_builder_resolves_its_deadline_through_the_pool_and_reports_a_cap():
+    registry = MagicMock()
+
+    def build_option(status, config, *, role, resources):
+        # The builder resolves the clause's own deadline, 1200, through the pool.
+        assert resources["pool_delivery_deadline"].cap(1200) == 900
+        return {"settlement_options": [_once_option()]}
+
+    registry.build_option.side_effect = build_option
+    clause = SimpleNamespace(mechanism=MECHANISM, asset="USD/6", recurring=None)
+    artifacts, diagnostics = _publish(_step(registry=registry), clause, deadline=900)
+    assert len(artifacts.settlement_options) == 1
+    assert [(entry["code"], entry["configured_seconds"], entry["published_seconds"]) for entry in diagnostics] == [
+        ("delivery_deadline_capped_by_pool", 1200, 900),
+    ]
+
+
+def test_a_composition_of_non_compute_options_takes_no_deadline_from_the_pool():
+    registry = MagicMock()
+    registry.build_option.return_value = {"settlement_options": [_once_option()]}
+    clause = SimpleNamespace(mechanism=MECHANISM, asset="USD/6", recurring=None)
+    _publish(replace(_step(registry=registry), compute=False), clause, deadline=900)
+    assert registry.build_option.call_args.kwargs["resources"]["pool_delivery_deadline"].seconds is None
+
+
+def test_a_recurring_option_whose_window_cannot_cover_the_pool_s_deadline_is_refused_alone():
+    """The authority's minimum is 60 seconds: a 4000-second window covers the
+    clause's 1200 but not the pool's 7200 filling a clause that states none."""
+    covered, _ = _publish(_step(helper=FixtureHelper(deadline=1200, dispute_window=4000)), _clause(),
+                          deadline=7200, max_duration_seconds=86400)
+    assert len(covered.settlement_options) == 1
+    artifacts, diagnostics = _publish(_step(helper=FixtureHelper(dispute_window=4000)), _clause(),
+                                      deadline=7200, max_duration_seconds=86400)
+    assert artifacts == ClauseArtifacts()
+    assert diagnostics == [{
+        "code": "dispute_window_before_delivery_deadline", "mechanism": MECHANISM,
+        "detail": "the dispute window ends before the delivery deadline can be filed on",
+    }]
+
+
+def test_a_once_option_whose_window_cannot_cover_its_deadline_is_refused_alone():
+    """The builder's terms refuse the option's window; publication reports it
+    for that clause and returns nothing for it, rather than raising out of the
+    candidate."""
+    registry = MagicMock()
+    def build_option(status, config, *, role, resources):
+        # The clause's 9000 seconds are capped at the pool's 7200, which its
+        # window still cannot cover.
+        resources["pool_delivery_deadline"].cap(9000)
+        raise DisputeWindowBeforeDeadline("dispute window is below the delivery deadline plus the authority minimum")
+
+    registry.build_option.side_effect = build_option
+    clause = SimpleNamespace(mechanism=MECHANISM, asset="USD/6", recurring=None)
+    artifacts, diagnostics = _publish(_step(registry=registry), clause, deadline=7200)
+    assert artifacts == ClauseArtifacts()
+    # Nothing was built, so no cap is reported for it.
+    assert diagnostics == [{
+        "code": "dispute_window_before_delivery_deadline", "mechanism": MECHANISM,
+        "detail": "the dispute window ends before the delivery deadline can be filed on",
+    }]
 
 
 def test_a_recurring_option_with_neither_deadline_publishes_with_its_diagnostic():
@@ -285,7 +384,7 @@ def test_a_once_clause_s_builder_is_told_the_pool_supplies_no_deadline():
     registry.build_option.return_value = {"settlement_options": [_once_option()]}
     clause = SimpleNamespace(mechanism=MECHANISM, asset="USD/6", recurring=None)
     _publish(_step(registry=registry), clause, deadline=None)
-    assert registry.build_option.call_args.kwargs["resources"]["delivery_deadline_seconds"] is None
+    assert registry.build_option.call_args.kwargs["resources"]["pool_delivery_deadline"].seconds is None
 
 
 @pytest.mark.parametrize("deadline", [0, -1, 1.5, "600"])

@@ -285,6 +285,32 @@ end, refuses the migration, which then writes nothing. The signed report and
 the callback keep their wire forms, and the migration runs once, so no
 compatibility path is kept.
 
+**A lease never activated ends as a lapse.** A lease the watchdog claims at its
+activation deadline is reported with cause `activation_lapsed`, the deadline as its
+claimed deadline and phase `activation`, beside `expiry`/`lease` for a lease claimed at
+its end and `hold_expired`/`reservation` for a lapsed hold
+([site capacity, "Intended-end evidence"](../site-capacity/architecture.md#intended-end-evidence)).
+The report is written with the claim, before teardown, and states an intended end like
+every other: proven return stays the capacity-released callback's, and the report
+authorizes nothing about money and is no prerequisite of the storefront's own deadline
+rule or its `delivery_end` filing, which a report that never arrives does not hold up.
+A release failure straight from `leased` records the lapse's report before its own,
+both under the lapse's phase.
+
+**A report of a reservation outside any deal is acknowledged.** Every release records
+a lease-end report, a reservation an administrator placed included, and the consumer
+parks a destination answering 404. So both storefronts answer the lease-ended callback
+for a reservation none of their deals holds with `{"status": "no_deal"}` and record
+nothing, after checking that the report names the reservation its path does and that
+the reporting site is a configured peer, as they check before recording against a deal
+(the VM storefront's `market_storefront/controllers/lease_reports.py`; the bare-metal
+storefront's `lease_ended` in `arkhai_bare_metal_storefront/api.py`). One
+administrative release therefore never parks the destination and holds back every
+later report until an administrator resumes it. The sender posts each report through
+the canonical storefront client's typed `report_lease_ended` operation
+(`core/storefront-client`), which owns the route, its `lease_ended` operation and the
+reservation resource, and sends the signed report's JSON object exactly as stored.
+
 VM/bare-metal ingress verifies the configured selected-site binding, retains the
 exact wrapper idempotently, and records source/actor/cause in end service. Buyer
 lifecycle reads expose that same evidence, not a storefront re-signing of it.
@@ -301,6 +327,8 @@ returns no capacity; normal release remains proof-driven below.
 ## Proof-driven release
 
 Release is proof-driven and split across two cooperating owners. Lease lifecycle decides when a reservation should release and owns the final capacity-return decision; it never dispatches a teardown itself. Fulfillment convergence (see `openspec/specs/fulfillment/spec.md#fulfillment-convergence-worker`) owns teardown dispatch, provider polling, and recovery through `torn_down`/`teardown_failed`. One provider-neutral release executor and one status port connect the two for every offering mode: release begins the fulfillment aggregate's teardown, and release status reads the aggregate's teardown state. The site authority releases capacity only after the fulfillment aggregate reaches `torn_down`, or an operator explicitly force-releases. Failure retains the reservation and records a retryable release state (`teardown_failed`), which convergence requeues without an operator prompting it. An explicit force release is an operator override with distinct audit meaning, not fabricated proof of executor success.
+
+Lease lifecycle acts on the site's due read, and every transition it makes out of `leased` for a lease it read as due — the direct release where nothing was dispatched, recording a release failure, and entering `releasing` — passes what that read observed of the lease, a `LeaseObservation` of its end, its activation deadline and whether an activation was recorded, through the `SiteAuthorityPort` wrappers, before any provider effect of the transition ([spec](spec.md#requirement-the-lease-watchdog-releases-a-lease-the-site-reports-due)). The site refuses the transition, writing nothing, where any of the three has changed — an activation or a truncation overtook the read — and the lifecycle yields to the lease's current state, leaving it for a later cycle ([site capacity, "Reservation lifecycle"](../site-capacity/architecture.md#reservation-lifecycle)). The lifecycle reads the fulfillment's release decision before it writes, so the undelivered lease the activation deadline exists for usually takes the direct release; a lease whose create is in flight at the deadline is claimed into `releasing` under its fulfillment, its capacity held, and released only once the create's result is adopted and its teardown proven, as for a lease claimed at its end. No database lock spans a provider call. The lifecycle builds each due lease's end context from what made it due (`_due_end_context` in `compute_provisioning.lease_lifecycle`): cause `activation_lapsed`, the deadline as `claimed_deadline` and effective instant, and phase `activation` where an unactivated lease's deadline came strictly before its end; `expiry`, the end and phase `lease` otherwise, so the end is what is reported when the two coincide ([spec](spec.md#requirement-an-activation-lapse-is-reported-as-an-intended-lease-end)). A retried release of such a lease, which carries no context of its own, builds one the same way. A release failure passes the context unchanged, and the ledger records the failure's own report under cause `release_failed` with the context's phase, so the site alone sets that cause and the lifecycle alone builds every end's context. An activation deadline never ends a lease whose activation is recorded.
 
 The release executor and status port are `compute_provisioning.release`'s, as is `compensable`, the one predicate deciding whether a `failed` aggregate is compensable. The site cannot see what was delivered, so the guard its ledger consults in every transaction that reclaims capacity, a `CapacityReleaseGuard`, is supplied by the provisioning composition: `FulfillmentReleaseGuard`, also in `compute_provisioning.release`, which permits a `torn_down` aggregate, or an undelivered one whose provenance proof holds.
 

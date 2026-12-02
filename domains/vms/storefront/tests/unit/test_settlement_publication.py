@@ -346,7 +346,8 @@ async def test_the_pool_port_s_deadline_for_the_candidate_reaches_the_option_bui
     monkeypatch, pool_deadline,
 ) -> None:
     """The composition looks the pool's deadline up for the candidate's site and
-    pool and hands it, or ``None``, to the option builder with the compute flag.
+    pool and hands it, or ``None``, to the option builder with the compute flag,
+    as the cap its clause's deadline is resolved through.
     What a builder does with ``None`` is its mechanism's, tested there."""
     composition, _calls = _composition(
         priority=("example.payment.v1",), example_ready=True, alkahest_ready=False,
@@ -375,7 +376,7 @@ async def test_the_pool_port_s_deadline_for_the_candidate_reaches_the_option_bui
 
     assert lookups == [("site-a", "pool-1")]
     (resources,) = built
-    assert (resources["compute"], resources["delivery_deadline_seconds"]) == (True, pool_deadline)
+    assert (resources["compute"], resources["pool_delivery_deadline"].seconds) == (True, pool_deadline)
 
 
 @pytest.mark.asyncio

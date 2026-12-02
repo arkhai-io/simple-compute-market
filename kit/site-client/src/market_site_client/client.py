@@ -649,6 +649,7 @@ class SiteCapacityClient(_AuthenticatedSiteClient):
         lease_end_utc: str | None = None,
         idempotency_ref: str | None = None,
         deal_ref: Mapping[str, Any] | None = None,
+        delivery_deadline_seconds: int | None = None,
         request_id: str | None = None,
     ) -> dict[str, Any] | None:
         """Commit a reservation; the reservation as the site recorded it.
@@ -656,7 +657,11 @@ class SiteCapacityClient(_AuthenticatedSiteClient):
         The site may record a window other than the one named: a repeat commit
         leaves the window the first one recorded. ``deal_ref`` correlates the
         reservation with its deal; an escrow it names is recorded where the
-        reservation has none.
+        reservation has none. ``delivery_deadline_seconds`` is the deal's
+        accepted delivery deadline, omitted where the deal accepted none; the
+        site answers with the ``activation_deadline_utc`` it recorded, and
+        refuses as a conflict a first commit whose deadline exceeds its
+        pool's.
         """
         if not capacity_reservation_id:
             raise ValueError(
@@ -675,6 +680,7 @@ class SiteCapacityClient(_AuthenticatedSiteClient):
                 ),
                 "idempotency_ref": idempotency_ref,
                 "deal_ref": dict(deal_ref) if deal_ref else None,
+                "delivery_deadline_seconds": delivery_deadline_seconds,
             }.items()
             if value is not None
         }
