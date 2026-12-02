@@ -28,12 +28,22 @@ At closeout the pairs that draw the product as it is are promoted to
 for redrawing is redrawn first or left behind.
 
 At closeout pairs 0, 2, 3 and 5 were redrawn to the settled design and the code, and
-promoted, each regenerated from its source:
-`docs/development/diagrams/rate-deal-baseline.svg` (0),
-`docs/development/diagrams/rate-deal-site-end-unheard.svg` (2),
-`docs/development/diagrams/rate-deal-interrupted-effects.svg` (3) and
-`docs/development/diagrams/rate-deal-delivery-deadline.svg` (5).
+promoted, each regenerated from its source. The triage of closeout review 86 (86 F2)
+promoted pairs 1, 4, 7 and 8 too, which D12's rule covers, each checked against the
+code and the companion first: 1, 4 and 7 as drawn, and 8 with steps 4, 6 and 8
+relabelled in its source and its rendering together to the delivery deadline rule
+(non-delivery recorded at the deadline, `delivery_end(cause=payee)` filed at the
+Agreement's start, the ruling returning what the rate earned). On the owner's word
+that a diagram sits beside the documents that cite it, all eight live in
+`deal-lifecycle`'s directory, whose companion alone cites them:
+`openspec/specs/deal-lifecycle/diagrams/rate-deal-baseline.svg` (0),
+`rate-deal-buyer-end-payments-down.svg` (1),
+`rate-deal-site-end-unheard.svg` (2),
+`rate-deal-interrupted-effects.svg` (3),
+`rate-deal-stop-before-disclosure.svg` (4),
+`rate-deal-delivery-deadline.svg` (5),
+`rate-deal-spot-notice.svg` (7) and
+`rate-deal-started-never-available.svg` (8), each beside its `.drawio` source.
 The redrawn pair 3 draws a lost filing answer, a resent ruling and the revision on one
 deal, which the lanes run on separate deals. The pairs here stay as the design drew
-them; 1, 4, 7 and 8 were not promoted, the plan naming only the four redrawn, and 6
-stays for `end-delivery-when-funding-runs-out`.
+them, and 6 stays for `end-delivery-when-funding-runs-out`.

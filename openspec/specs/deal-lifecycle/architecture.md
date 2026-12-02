@@ -182,6 +182,15 @@ share admission's transaction. Async database units run on workers, including
 negotiation capture and report ingress; borrowed-session methods remain synchronous
 for their transaction owner. Constructors do not initialize databases.
 
+![A payer's stop before disclosure: the local end refuses the disclosure](diagrams/rate-deal-stop-before-disclosure.svg)
+
+This companion's rate-deal sequence diagrams draw the buyer client, end service, the
+site, the payment authority and the dispute authority as lifelines. Numbered arrows
+give the order, an arrow to its own lifeline is a local transition, and end service's
+steps are marked P for its physical work and F for its authority work, the filings and
+the records of rulings. A diagram draws the system's order, not a run: one may combine
+on a single deal steps the lanes prove on separate deals.
+
 `record_end` atomically keeps the request and required filing or pending
 classification slot. Classified lawful ends include verified entitled stops,
 terms, rulings and surrender. Seller failures include unentitled withdrawal and
@@ -274,14 +283,9 @@ An authority outage delays the setup's return while the buyer's money stays held
 the authority. Once-only deals keep the rule without the barrier, since their buyer
 ends at the storefront and nothing earlier can go unobserved.
 
-![A rate deal never delivered, filed at the Agreement's start](../../../docs/development/diagrams/rate-deal-delivery-deadline.svg)
+![A rate deal never delivered, filed at the Agreement's start](diagrams/rate-deal-delivery-deadline.svg)
 
-This companion's rate-deal sequence diagrams draw the buyer client, end service, the
-site, the payment authority and the dispute authority as lifelines. Numbered arrows
-give the order, an arrow to its own lifeline is a local transition, and end service's
-steps are marked P for its physical work and F for its authority work, the filings and
-the records of rulings. A diagram draws the system's order, not a run: one may combine
-on a single deal steps the lanes prove on separate deals.
+![A rate deal activated but never available, filed at the Agreement's start once its deadline passes](diagrams/rate-deal-started-never-available.svg)
 
 **When a deal is ended.** A recorded end is physical and local, so the seller's `list`
 shows a deal with a recorded end `ended` only when it has ended physically, at the
@@ -399,7 +403,9 @@ before the paid notice expires, and escalation reuses the original stop. The buy
 watchdog sends the same stop
 ([buyer orchestration, "The buyer's watchdog"](../buyer-orchestration/architecture.md#the-buyers-watchdog)).
 
-![An on-demand rate deal from approval to the seller's list](../../../docs/development/diagrams/rate-deal-baseline.svg)
+![An on-demand rate deal from approval to the seller's list](diagrams/rate-deal-baseline.svg)
+
+![A buyer's end while the payment authority is unreachable: the stop retried under one key, the receipt filed as concurrence](diagrams/rate-deal-buyer-end-payments-down.svg)
 
 Case payloads include exact Agreement, commitment, terms, fixed claim and ordered
 exact evidence; no payment attachment is required. The mediation adapter alone
@@ -481,6 +487,8 @@ verb is `deals preempt <negotiation-id>` in both storefront CLIs, through the ty
 lifecycle client, printing the authority's outcome unchanged. An on-demand refusal
 names `delivery_end` as the path for actual seller non-delivery only, and files
 nothing.
+
+![A spot seller's notice and an earlier buyer stop, the earliest pending stop winning at the payment authority](diagrams/rate-deal-spot-notice.svg)
 
 Administrator interruption states its cause, `interruption_kind = preemption |
 failure`, beside a free-text reason. `kit/deal-servicing`'s seller half classifies it,
@@ -637,9 +645,9 @@ operator. Either way the deal shows `case_open` while the revision waits, and th
 storefront records the delivery end the revision's ruling applies as it records any
 ruling's, sending no stop or reversal of its own.
 
-![The site's end the storefront has not heard of, the buyer's case, then the payee's revision](../../../docs/development/diagrams/rate-deal-site-end-unheard.svg)
+![The site's end the storefront has not heard of, the buyer's case, then the payee's revision](diagrams/rate-deal-site-end-unheard.svg)
 
-![Interrupted case effects, and a revision ruled net of the earlier case](../../../docs/development/diagrams/rate-deal-interrupted-effects.svg)
+![Interrupted case effects, and a revision ruled net of the earlier case](diagrams/rate-deal-interrupted-effects.svg)
 
 SCM's VM live verification observed the revision against a dispute authority
 advertising `revisions`: the seller's `delivery_end` ruled at a later end, then the

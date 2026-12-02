@@ -1512,3 +1512,21 @@ coordinator writes.
   specs changed. The change is at
   `openspec/changes/archive/2026-12-02-converge-ongoing-compute-leases/`, which the
   index row links.
+  Closeout review 86's triage corrected two permanent documents (documentation only,
+  no code):
+  - 86 F1: `physical-provisioning`'s "A storefront hears from its site only through
+    steps a pause holds" promised delivery; it now requires a command or watchdog cycle
+    to run the storefront consumers' delivery cycles before returning, a failure there
+    logged, never failing the command and retried on the worker's timer, and one
+    `run-cycle` to run a paused event's delivery attempt, as the companion's "When
+    deliveries leave" and `EventDeliveryWorker.deliver` have it. The scenarios asserting
+    arrival take a reachable, accepting storefront as given. The archived delta keeps
+    the text the archive merged.
+  - 86 F2: D12 promotes every pair that draws the product, so pairs 01, 04, 07 and 08
+    were promoted too, each checked against the code and the companion; 08's steps 4, 6
+    and 8 were relabelled in its source and rendering to the delivery deadline rule. On
+    the owner's word that a diagram sits beside the documents citing it, all eight
+    rate-deal pairs, the four 8.9 promoted included, moved from `docs/development/diagrams/`
+    to `openspec/specs/deal-lifecycle/diagrams/`, whose companion alone cites them; the
+    companion cites the four new pairs and its legend moved to its first figure
+    (`diagrams/README.md` records each pair's name).
