@@ -108,7 +108,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-arkhai-mediation"
-version = "0.3.2"
+version = "0.4.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -120,7 +120,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_arkhai_mediation-0.3.2-py3-none-any.whl" },
+    { path = "arkhai_kit_arkhai_mediation-0.4.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -740,7 +740,7 @@ wheels = [
 
 [[package]]
 name = "lane-double-controls"
-version = "0.2.0"
+version = "0.3.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -750,7 +750,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "lane_double_controls-0.2.0-py3-none-any.whl" },
+    { path = "lane_double_controls-0.3.0-py3-none-any.whl" },
 ]
 
 [[package]]

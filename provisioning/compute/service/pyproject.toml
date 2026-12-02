@@ -1,12 +1,12 @@
 [project]
 name = "arkhai-compute-provisioning-service"
-version = "0.29.0"
+version = "0.30.0"
 license = "MIT"
 description = "Deployable cross-domain compute provisioning service"
 requires-python = ">=3.12"
 dependencies = [
     # The job view carrying its structured failure.
-    "arkhai-compute-provisioning-contracts>=0.18.0",
+    "arkhai-compute-provisioning-contracts>=0.19.0",
     # The first version exporting the site-declaration reader its tests read the
     # projection through.
     "arkhai-kit-resource-pools-contracts>=0.5.0",
@@ -94,7 +94,7 @@ dev = [
     # its projected views against.
     "arkhai-bare-metal>=0.13.0",
     # The canonical typed clients the integration suite drives every route with.
-    "arkhai-compute-provisioning-client>=0.13.0",
+    "arkhai-compute-provisioning-client>=0.14.0",
     "arkhai-kit-resource-pools-client>=0.1.0",
     "arkhai-kit-site-client>=0.14.0",
     # The storefront-side projection state and the aggregate it reads sites

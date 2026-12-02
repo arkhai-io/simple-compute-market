@@ -17,8 +17,11 @@ report's instant being the deal's own deadline, which end service counts missed
 only after it, journaling its filing. A deal-servicing step past the deadline then
 sends that filing, the deal's one, and records no second end.
 
-The storefront's loops, Alice's, fulfillment convergence and the lease watchdog
-are held for the module, so every effect asserted is one a stage asked for. The
+The storefront's loops, Alice's, fulfillment convergence, the lease watchdog,
+event delivery, the capacity-reservation watchdog and Alice's provisioning
+service are held for the module, so every effect asserted is one a stage asked
+for: the watchdog cycle that reclaims the lease records its report, and the
+event-delivery cycle stepped after it is what sends it. The
 deal's resource, host and pool are its own (``host_registry.py``). The deal
 settles against the lane's payments double and files at its mediation double,
 whose missing targets are a blocked skip, as is a run whose lane time is not
@@ -91,6 +94,7 @@ pytestmark = [
     pytest.mark.usefixtures(
         "payments_config", "mediation_target", "storefront_loops_held", "alice_loops_held",
         "fulfillment_convergence_held", "lease_watchdog_held",
+        "event_delivery_held", "capacity_reservation_watchdog_held", "alice_provisioning_held",
         "ensure_storefront_resumed", "reap_buyer_settle_subprocess", "release_reserved_resources",
         "lane_doubles_evidence",
     ),

@@ -4140,6 +4140,36 @@ MUST be answered with it before the pool's delivery is checked.
   job
 - **THEN** the service answers that job and submits no second one
 
+### Requirement: A storefront hears from its site only through steps a pause holds
+
+Compute provisioning MUST send to a storefront only through its event delivery worker's consumers. A command or lease-watchdog cycle that records a lease-end or capacity-released event MUST, while event delivery is not paused, run the storefront consumers' delivery cycles for it before returning; a delivery that fails there MUST be logged, MUST NOT fail the command or cycle, and MUST be retried on the worker's timer. While event delivery is paused the event MUST stay recorded for the worker, and `POST /api/v1/system/event-delivery/run-cycle` MUST run its delivery attempt. A pause MUST hold every inline delivery that starts after the pause is acknowledged; an inline delivery already under way when the pause lands MAY still complete, and the worker's gate MAY count its timer cycles only. The capacity-reservation watchdog, which records a hold's expiry, MUST hold its timer at a gate while paused and MUST offer, through route contracts the provisioning client binds, a pause, a resume and one cycle that runs its production cycle, answering whether it is paused and at its gate, as the lease watchdog does.
+
+#### Scenario: A terminate while event delivery is paused
+
+- **GIVEN** event delivery paused, and the storefront reachable and accepting reports
+- **WHEN** the administrator terminates a lease
+- **THEN** the lease's end is recorded and its signed report is not sent to the storefront
+- **AND** one event-delivery cycle sends it, with its original identity and instant
+
+#### Scenario: A stepped watchdog cycle while event delivery is paused
+
+- **GIVEN** event delivery and the lease watchdog paused, a lease past its end, and the storefront reachable and accepting reports
+- **WHEN** one lease-watchdog cycle is stepped
+- **THEN** the lease's end and release are recorded and neither event reaches the storefront until event delivery is stepped
+
+#### Scenario: Unpaused delivery is unchanged
+
+- **GIVEN** the storefront reachable and accepting reports
+- **WHEN** event delivery is running and a command records a lease's end
+- **THEN** the report is delivered before the command returns, as before
+
+#### Scenario: The capacity-reservation watchdog is held
+
+- **GIVEN** the capacity-reservation watchdog paused and at its gate, and a hold past its expiry
+- **WHEN** no cycle is stepped
+- **THEN** the watchdog records no expiry
+- **AND** one stepped cycle expires the hold and records its event for delivery
+
 ### Requirement: The lease watchdog releases a lease the site reports due
 
 The lease watchdog MUST act on the site's due read. Every transition the lease lifecycle makes out of `leased` for a lease it read as due — releasing it directly where nothing was dispatched, recording a release failure, or beginning to release it — MUST pass what the due read observed of the lease through the site authority port, and MUST be made before any provider effect of that transition. A lease whose transition the site refuses MUST be left untouched for a later cycle. A lease claimed at its activation deadline MUST follow the same release lifecycle and release guard as a lease claimed at its end, with provider calls outside the ledger's transactions. An activation deadline MUST NOT end a lease whose activation is recorded.

@@ -46,7 +46,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-compute-provisioning"
-version = "0.31.0"
+version = "0.31.1"
 source = { registry = "../../../../.dist" }
 dependencies = [
     { name = "arkhai-compute-provisioning-contracts" },
@@ -66,7 +66,7 @@ dependencies = [
     { name = "sqlalchemy" },
 ]
 wheels = [
-    { path = "arkhai_compute_provisioning-0.31.0-py3-none-any.whl" },
+    { path = "arkhai_compute_provisioning-0.31.1-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -87,7 +87,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-compute-provisioning-contracts"
-version = "0.18.0"
+version = "0.19.0"
 source = { registry = "../../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -95,7 +95,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_compute_provisioning_contracts-0.18.0-py3-none-any.whl" },
+    { path = "arkhai_compute_provisioning_contracts-0.19.0-py3-none-any.whl" },
 ]
 
 [[package]]

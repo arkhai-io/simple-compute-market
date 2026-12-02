@@ -49,6 +49,17 @@ establish ordering even when it passes. So a scenario:
 - leaves a behaviour defined by a window or interval elapsing to a level that can
   drive the clock, rather than waiting for it.
 
+A request a scenario makes may carry its own effect into the service it addresses;
+any further delivery from that service to another is a step of its own, which the
+scenario holds and takes. An order service that records an order and notifies a
+warehouse while answering is two state changes: the scenario holds the
+notifications, places the order, asserts the order recorded and the warehouse not
+yet told, then steps one notification and asserts its arrival. Left inline, the
+second change happens inside the first request, or after it, or not at all if the
+warehouse was down, and the scenario observes whichever happened. The service
+half — a pause that holds such sends, and a step that sends what is due — is
+[Test seams](test-seams.md), "Pause the loop, then advance it explicitly".
+
 ## Time a test does not control
 
 A scenario run against a component whose time it cannot set — a hosted provider, a

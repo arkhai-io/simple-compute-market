@@ -381,6 +381,9 @@ PROVISIONING_ROUTE_CONTRACTS = (
     ProvisioningRouteContract("POST", re.compile(r"/api/v1/system/event-delivery/run-cycle"), "provisioning_event_delivery_cycle", exact_retry=_RECORDED),
     ProvisioningRouteContract("POST", re.compile(r"/api/v1/system/event-delivery/pause"), "provisioning_event_delivery_pause", exact_retry=_RECORDED),
     ProvisioningRouteContract("POST", re.compile(r"/api/v1/system/event-delivery/resume"), "provisioning_event_delivery_resume", exact_retry=_RECORDED),
+    ProvisioningRouteContract("POST", re.compile(r"/api/v1/system/capacity-reservation-watchdog/run-cycle"), "provisioning_capacity_reservation_watchdog_cycle", exact_retry=_RECORDED),
+    ProvisioningRouteContract("POST", re.compile(r"/api/v1/system/capacity-reservation-watchdog/pause"), "provisioning_capacity_reservation_watchdog_pause", exact_retry=_RECORDED),
+    ProvisioningRouteContract("POST", re.compile(r"/api/v1/system/capacity-reservation-watchdog/resume"), "provisioning_capacity_reservation_watchdog_resume", exact_retry=_RECORDED),
     # Operator events: the recorded events, their delivery state, and resuming
     # a parked destination.
     ProvisioningRouteContract("GET", re.compile(r"/api/v1/events/?"), "provisioning_events_list", exact_retry=_RERUN),
@@ -459,6 +462,9 @@ ADMIN_PROVISIONING_OPERATIONS = frozenset(
         "provisioning_event_delivery_cycle",
         "provisioning_event_delivery_pause",
         "provisioning_event_delivery_resume",
+        "provisioning_capacity_reservation_watchdog_cycle",
+        "provisioning_capacity_reservation_watchdog_pause",
+        "provisioning_capacity_reservation_watchdog_resume",
         # Events name every storefront's leases and the deployment's sinks.
         "provisioning_events_list",
         "provisioning_event_deliveries",

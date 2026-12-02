@@ -62,6 +62,39 @@ class Engine:
         self.submit(transaction, PAYEE, "start", {"kind": "start"})
         return transaction
 
+    def approve_on_demand(self, *, setup_amount: int | None, start: bool) -> str:
+        """An on-demand deal approved at ``T0``, the Agreement's start, and its
+        rate part started then only with ``start``. With ``setup_amount`` its
+        mandate's first part is a once part of that charge, ending at the start
+        and held after its stop, which the dispute authority alone may stop,
+        reverse and extend, as the lanes' setup-priced option's mandate states it;
+        the rate part follows."""
+        chosen = {"account": AUTHORITY, "notice": "PT0S", "partialPeriod": "chosen"}
+        parts: list[dict[str, Any]] = []
+        if setup_amount is not None:
+            parts.append({
+                "kind": "once", "asset": ASSET, "amount": str(setup_amount),
+                "hold": {"afterStop": "P7D"}, "end": {"at": T0, "partialPeriod": "returned"},
+                "authorities": {"stop": [chosen], "reverse": [AUTHORITY], "extend": [AUTHORITY]},
+                "maxHoldExtension": None,
+            })
+        parts.append({
+            "kind": "rate", "asset": ASSET, "amount": str(PRICE), "period": "PT15M",
+            "reserveAhead": "PT15M", "hold": {"for": "P7D"},
+            "end": {"at": TERM_END, "partialPeriod": "returned"},
+            "authorities": {
+                "stop": [{"account": PAYER, "notice": "PT0S", "partialPeriod": "charged"}, chosen],
+                "reverse": [PAYEE, AUTHORITY], "extend": [AUTHORITY], "start": [PAYEE],
+            },
+            "maxHoldExtension": None,
+        })
+        mandate = {"from": PAYER, "to": PAYEE, "fee": {"bps": 250}, "nonce": "unit-on-demand",
+                   "deal": "ab" * 32, "expires": T0 + 300, "parts": parts}
+        transaction = self.authority.approve(mandate, account=PAYER).receipt.transaction.root
+        if start:
+            self.submit(transaction, PAYEE, "start", {"kind": "start"})
+        return transaction
+
     def submit(self, transaction: str, account: str, request_id: str,
                event: dict[str, Any]) -> dict[str, Any]:
         """One event from ``account``; the event payments stored."""

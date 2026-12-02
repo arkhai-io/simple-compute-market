@@ -2,7 +2,8 @@
 
 A row module supplies ``rate_row``: the resource, executor, pool and GPU model
 its deal is sold on, which no other scenario on the stack lists, the seller's
-notice its option states, and whether it pays from the lane's second payer.
+notice its option states, the setup charge it prices, if any, and whether it
+pays from the lane's second payer.
 The purchase, its driver and its cleanup are the VM recurring purchase's
 (``test_vm_recurring_purchase.py``) over that row.
 """
@@ -17,9 +18,14 @@ from market_arkhai_payments import ArkhaiPaymentsConfig
 from e2e_harness.settings import settings
 from tests.e2e.roles.buyer_cli import BuyerCli
 from tests.e2e.roles.helpers.cleanup import run_cleanup
+from tests.e2e.roles.helpers.mediation import MediationTarget, configured_mediation
 from tests.e2e.roles.helpers.payments import configured_payments, payment_setting
 from tests.e2e.roles.helpers.rate_servicing_stages import RateServicingState
-from tests.e2e.roles.helpers.recurring_purchase_stages import recurring_purchase_cleanup
+from tests.e2e.roles.helpers.recurring_purchase_stages import (
+    PERIOD_SECONDS,
+    RateTerms,
+    recurring_purchase_cleanup,
+)
 from tests.e2e.roles.scenarios.vms.conftest import capacity_site_id
 from tests.e2e.roles.scenarios.vms.purchase_driver import (
     VmRecurringPurchaseDriver,
@@ -38,6 +44,10 @@ class RateRow:
     #: The seller's notice the row's option states: a spot option's; none for
     #: on-demand.
     payee_notice_seconds: int | None = None
+    #: The setup charge the row's option prices, which only the lane's setup
+    #: rows list, its storefront declaring ``setup`` in its lane configuration
+    #: alone; none for every other row.
+    setup_amount: int | None = None
     #: The row pays from the run's rate payer (PAYMENTS.RATE_PAYER_ACCOUNT): in
     #: a lane the second payer, which the row funds itself through the double;
     #: in a live module the payer the topology funded.
@@ -57,6 +67,14 @@ def payments_config() -> ArkhaiPaymentsConfig:
     assert config.livemode is False
     assert payment_setting("SELLER_ACCOUNT"), "PAYMENTS.SELLER_ACCOUNT is required for the listing"
     return config
+
+
+@pytest.fixture(scope="module")
+def mediation_target() -> MediationTarget:
+    """The lane's mediation target, which a non-delivery row's ruling is read
+    from: a blocked skip when none is configured, a failure when the lane's own
+    is not ready."""
+    return configured_mediation()
 
 
 @pytest.fixture(scope="module")
@@ -107,6 +125,7 @@ def deal_driver(
         seller_account=str(payment_setting("SELLER_ACCOUNT")),
         dispute_window=str(payment_setting("DISPUTE_WINDOW", "P7D")),
         payee_notice_seconds=rate_row.payee_notice_seconds,
+        rate_terms=RateTerms(PERIOD_SECONDS, setup_amount=rate_row.setup_amount),
     )
 
 

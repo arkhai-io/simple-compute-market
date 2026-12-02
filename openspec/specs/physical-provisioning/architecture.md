@@ -87,7 +87,7 @@ The job keeps its structured failure beside its error. `ansible_jobs.failure` ho
 
 The provisioning service records the site's event kinds and compute provisioning's in its own database, through one recorder its site ledger, job engine and lease lifecycle share, each in the transaction of the change it reports ([`operator-events.md`](../../../docs/guidance/repository/operator-events.md)); the kinds are the specification's requirement "Compute provisioning records operator-relevant events" and [`site-capacity`'s](../site-capacity/spec.md). The event store is `tools/eventing` ([`eventing`'s architecture](../eventing/architecture.md)), its tables built by the service's own chain from the component's schema step. Every event of a lease names the lease among its related references, so the events read by `lease:<reservation>` are its history.
 
-`EventDeliveryWorker` runs three consumers, then prunes, on its own timer, with a pause and a manual cycle that runs the same production cycle (`POST /api/v1/system/event-delivery/{pause,resume,run-cycle}`): `event-sinks`, delivering what the deployment's routes select to the sinks `[Events.sinks]` enables ([configuration](configuration.md#operator-events)), and the storefront peer's `lease-end-reports` and `capacity-released` ([Lease-end report delivery](#lease-end-report-delivery)). It holds each consumer under a runner name for its site, `compute-provisioning:<site>`, stable across restarts, since one process serves a site's database: a restarted service takes its own holds back at once. A route, sink or finally sink the eventing component refuses refuses the service's start, since the worker is composed before it serves. The administrator reads events through `GET /api/v1/events`, filtered by kind, severity, subject or related reference, each destination's delivery state through `GET /api/v1/events/deliveries`, and resumes a parked destination through `POST /api/v1/events/destinations/{name}/resume`, all through route contracts and the family client's typed methods.
+`EventDeliveryWorker` runs three consumers, then prunes, on its own timer, with a pause and a manual cycle that runs the same production cycle (`POST /api/v1/system/event-delivery/{pause,resume,run-cycle}`): `event-sinks`, delivering what the deployment's routes select to the sinks `[Events.sinks]` enables ([configuration](configuration.md#operator-events)), and the storefront peer's `lease-end-reports` and `capacity-released` ([Lease-end report delivery](#lease-end-report-delivery)). The pause holds the deliveries a command or lease-watchdog cycle asks for as well as the timer, so a paused service sends a storefront no report or callback until a cycle is run, and the service's status, `GET /api/v1/system/status`, reports the worker as its `event_delivery` check, `running` or `paused`, neither degrading the status. It holds each consumer under a runner name for its site, `compute-provisioning:<site>`, stable across restarts, since one process serves a site's database: a restarted service takes its own holds back at once. A route, sink or finally sink the eventing component refuses refuses the service's start, since the worker is composed before it serves. The administrator reads events through `GET /api/v1/events`, filtered by kind, severity, subject or related reference, each destination's delivery state through `GET /api/v1/events/deliveries`, and resumes a parked destination through `POST /api/v1/events/destinations/{name}/resume`, all through route contracts and the family client's typed methods.
 
 ## Selected-resource execution
 
@@ -255,14 +255,41 @@ is delivered once one is.
 **When deliveries leave.** Terminate, retry-release, force-release and a lease
 watchdog cycle that made a transition each run the two storefront consumers'
 cycles through the event delivery worker once their transitions have committed
-and before they return, so a report or callback leaves on the request or
-stepped cycle that recorded it; a failure there is logged and never fails the
-command. Retries, and events recorded on any other path, are delivered on the
+and before they return, unless event delivery is paused, so a report or
+callback leaves on the request or stepped cycle that recorded it; a failure
+there is logged and never fails the command. Retries, and events recorded on any other path, are delivered on the
 worker's timer. The lease watchdog delivers nothing of its own. Each consumer
 runs one cycle at a time, a delivery asked for during its cycle waiting for it
 and then reading what committed before it, and none waits for another
-consumer's deliveries or for pruning. A pause of the worker holds its timer,
-not a cycle a lease command asks for.
+consumer's deliveries or for pruning.
+
+**A pause holds the inline deliveries too.** While event delivery is paused,
+terminate, retry-release, force-release and a lease-watchdog cycle record their
+events and leave them for the worker: the command or cycle returns having sent
+nothing, and `POST /api/v1/system/event-delivery/run-cycle` delivers them, each
+under its original event identity, as does the timer once delivery is resumed.
+The pause holds the deliveries that start after it is acknowledged: an inline
+delivery reads the pause before it hands anything off, so one already under way
+when the pause lands may still reach the storefront, and the worker's `at_gate`
+counts its timer cycles only.
+The pause serves a caller that takes it before any traffic, as the lanes do,
+and an operator judging what is going wrong; neither needs an in-flight delivery
+drained. Draining inline deliveries at the gate was rejected: it would need a second
+count and its tests for a pause taken under traffic, which neither needs.
+
+**The capacity-reservation watchdog is held the same way.** It records each
+hold past its expiry as lapsed, the hold's lease end and its report among what
+the lapse records, and delivers nothing itself, so the event delivery worker
+sends the report. Its timer holds at a gate while paused, and its controls,
+`POST /api/v1/system/capacity-reservation-watchdog/{pause,resume,run-cycle}`,
+pause it, resume it and run one cycle, its production cycle, paused or not, each
+answering `paused` and `at_gate` (`WorkerPauseResponse`), as the lease watchdog's
+do. The routes have route contracts, and the provisioning client binds them
+(`pause_capacity_reservation_watchdog`, `resume_capacity_reservation_watchdog`,
+`run_capacity_reservation_watchdog_cycle`). The service's status reports it as
+its `capacity_reservation_watchdog` check: `running`, `paused`, or `disabled`
+when `capacity_reservation_watchdog_enabled` is false, none degrading the
+status; disabled, it runs no timer and its controls still run a cycle.
 
 **The upgrade from the storefront outboxes.** Migration
 `20261126_002_storefront_outboxes_to_event_store`, after the event store's

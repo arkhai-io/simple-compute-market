@@ -123,6 +123,8 @@ class LeaseLifecycleService:
     command or watchdog cycle that made a transition calls ``deliver_events``
     before it returns, so what it recorded leaves for the storefront within it;
     a delivery that fails is retried by the event delivery worker, never here.
+    While the composition's event delivery is paused, ``deliver_events`` sends
+    nothing and what was recorded waits for the worker's next cycle.
     """
 
     TERMINAL_SUCCESS_STATES = {"released", "force_released"}
