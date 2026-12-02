@@ -19,9 +19,11 @@
 - [x] 2.1 Leave `storefront.bob.toml` and `storefront.credits.toml` at a non-zero value
       and annotate both with why they deliberately override the default, so a future
       reader does not align them to it.
-- [ ] 2.2 Confirm `domains/vms/storefront/tests/unit/test_two_phase_reserve.py` still
-      exercises the hold path — it parameterizes the TTL, so it should be unaffected,
-      but this needs checking rather than assuming.
+- [ ] 2.2 Confirm a test still exercises the hold path. The one this was written
+      against, `7091c186c^:domains/vms/storefront/tests/unit/test_two_phase_reserve.py`,
+      which parameterized the TTL, is removed since; find what covers the path now,
+      the likeliest being `domains/vms/storefront/tests/unit/test_capacity_holds.py`,
+      rather than assuming.
 - [ ] 2.3 Run the VM and apicredits e2e suites and confirm the two-phase reserve path is
       still covered through the local profiles.
 

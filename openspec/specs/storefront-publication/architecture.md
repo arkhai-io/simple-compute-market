@@ -415,4 +415,4 @@ new options only; accepted deals keep their original authority and terms.
 API-credit options carry adjudication/holds, but its roles compose no watch or
 buyer case filing. See [lifecycle terms](../deal-lifecycle/architecture.md#parts-and-terms).
 
-Bare-metal readiness intersects fresh selected-site availability and SSH capability with payment consumer policy. API-credit readiness starts from sellable named-service quota. One mechanism's blocker suppresses only its new options, not a ready peer or an accepted Agreement. Acceptance records the seller-derived mandate in shared opaque `settlement_data`; provisioning/issuance uses the signed receipt gate, not a publication readiness hint.
+Bare-metal readiness intersects fresh selected-site availability and SSH capability with payment consumer policy. API-credit readiness starts from sellable named-service quota. One mechanism's blocker suppresses only its new options, not a ready peer or an accepted Agreement. Acceptance records the seller-derived mandate in shared opaque `settlement_data`; provisioning and issuance use the signed receipt gate, not a publication readiness hint.

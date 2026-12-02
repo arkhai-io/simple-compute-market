@@ -678,7 +678,7 @@ the scenario does not require immediate port reuse during quarantine.
 It is in no lane, because the pipeline has no host to provision on. It runs from
 an operator's machine against a deployed stack's forwarded services, signing as
 the `local` profile's principals, with `ACTIVE_PROFILES=local,real-provisioning-target`:
-[`e2e-tests/README.md`](../../e2e-tests/README.md#real-vm-provisioning) gives the
+[`e2e-tests/README.md`](../../e2e-tests/README.md#real-provisioning-target-and-vm-lane) gives the
 steps, and [`VALIDATION_RUNBOOK.md`](VALIDATION_RUNBOOK.md#21-provide-real-compute-hosts)
 the operator procedure around them. Its target is the `REAL_PROVISIONING_TARGET` section
 of `config-real-provisioning-target.yml`, which an environment owner renders into

@@ -13,7 +13,7 @@ Four pluggable hooks in the marketplace:
    how the buyer iterates across candidate listings.
 4. **Storefront fulfillment failure policy** (`storefront.toml` →
    `[fulfillment.failure_policy] actions`) — what the seller does when
-   provisioning/fulfillment fails.
+   provisioning or fulfillment fails.
 
 Everything else is procedural. This page documents these config
 surfaces, the bundled options that ship with the wheels, and how to

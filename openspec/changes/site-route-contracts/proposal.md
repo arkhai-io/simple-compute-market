@@ -53,6 +53,12 @@ None expected.
 - Coordinates with `kit-owned-storefront-auth-and-persistence` and
   `align-package-paths-with-layers`, which touch neighbouring packages.
 
+## New paths
+
+The paths this change creates, each marked possible where its design decides whether it does:
+
+- `kit/site-contracts` (possible)
+
 ## Impact
 
 `kit/site`, `kit/site-client`, a possible `kit/site-contracts`, the compute provisioning

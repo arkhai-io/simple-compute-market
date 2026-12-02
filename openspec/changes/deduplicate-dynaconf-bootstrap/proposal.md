@@ -5,7 +5,7 @@ Provisioning and e2e still duplicate profile parsing, include ordering, and Dyna
 ## What Changes
 
 - Extract profile parsing, config-directory/include ordering, and parameterized Dynaconf construction into `kit/config`.
-- Keep provisioning/e2e validators, wrappers, profile helpers, and other consumer-specific policy local.
+- Keep provisioning and e2e validators, wrappers, profile helpers, and other consumer-specific policy local.
 - Preserve each consumer's effective prefix, nested separator, defaults, dotenv/secrets, missing-file, and merge precedence. Remove the unsupported/inert provisioning `dotenv_files` constructor argument without adding `.env.local` behavior.
 - Add shared-loader tests plus consumer behavior characterization at the real composition seam, along with wheel dependency/install checks.
 - State: **Relevant behavior-preserving refactor; independently implementation-ready.**

@@ -27,7 +27,7 @@
 
 ## 4. Packaging follow-through
 
-- [x] 4.1 Added kit/root build, CI/PyPI matrix, storefront dependency/reinit, Docker
+- [x] 4.1 Added the kit's and the root's build, CI/PyPI matrix, storefront dependency/reinit, Docker
       wheel-refresh, and distribution-package coverage.
 - [x] 4.2 Regenerated the kit lock and updated both storefront locks for the new wheel.
 

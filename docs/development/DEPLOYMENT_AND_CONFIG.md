@@ -427,7 +427,7 @@ back as a string; how a values file writes a large integer is
 
 ## Per-domain stack composition
 
-Each domain stack owns its public topology while consuming shared core/kit
+Each domain stack owns its public topology while consuming shared core and kit
 authorities:
 
 - `compose.vms.yml` composes the VM storefront and compute authorities.
