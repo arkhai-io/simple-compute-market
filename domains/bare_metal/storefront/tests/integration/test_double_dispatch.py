@@ -288,7 +288,6 @@ async def test_a_lease_end_retried_after_a_later_report_records_nothing_again(ha
             reason="site withdrawal", caller=ROTATION_SITE.identity,
         ), ROTATION_SITE).model_dump(mode="json")
 
-    path = LEASE_ENDED_CALLBACK["path"].format(capacity_reservation_id=reservation)
     first_report, later_report = report("withdrawal-1"), report("withdrawal-2")
     async with StorefrontClient(
         "http://test", signer=ROTATION_SITE, caller_role="service",
@@ -297,10 +296,7 @@ async def test_a_lease_end_retried_after_a_later_report_records_nothing_again(ha
     ) as site:
 
         async def push(body: dict[str, Any], request_id: str) -> Any:
-            return await site.authenticated_request(
-                "POST", path, role="service", operation=LEASE_ENDED_CALLBACK["operation"],
-                resource=reservation, body=body, request_id=request_id,
-            )
+            return await site.report_lease_ended(reservation, body, request_id=request_id)
 
         await run_double_dispatch(
             DoubleDispatchCase(

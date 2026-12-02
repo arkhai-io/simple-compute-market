@@ -15,7 +15,6 @@ from compute_provisioning_contracts import (
     FulfillmentStatusResponse,
 )
 from compute_provisioning_contracts.lease_ends import (
-    LEASE_ENDED_CALLBACK,
     LeaseEndedEvent,
     sign_lease_end,
 )
@@ -488,16 +487,12 @@ async def test_owner_refusal_repeated_teardown_exact_report_and_callback_only_re
             effective_at=ack.receipt_at, cause="termination", source_state="active",
             reason=stable_ref(h.negotiation_id, "terminate", "terminate"), caller=SELLER.identity,
         ), SITE)
-        callback = LEASE_ENDED_CALLBACK["path"].format(capacity_reservation_id="reservation-pay")
         trust = TrustedIdentitySet(identities=(SELLER.identity,))
         transport = httpx.ASGITransport(app=h.app)
         async def send(signer):
             async with StorefrontClient("http://test", signer=signer, caller_role="service",
                                         expected_publishers=trust, transport=transport) as site:
-                return await site.authenticated_request(
-                    "POST", callback, role="service", operation="lease_ended",
-                    resource="reservation-pay", body=report.model_dump(mode="json"),
-                )
+                return await site.report_lease_ended("reservation-pay", report.model_dump(mode="json"))
         with pytest.raises(StorefrontClientError) as refused:
             await send(ADMIN)
         assert refused.value.status_code == 403

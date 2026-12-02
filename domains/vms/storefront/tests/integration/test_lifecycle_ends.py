@@ -16,7 +16,7 @@ import pytest
 from arkhai_vms import make_vm_provision_terms
 from arkhai_vms_buyer.lifecycle import buyer_lifecycle
 from compute_provisioning_client import ComputeProvisioningClient
-from compute_provisioning_contracts import LEASE_ENDED_CALLBACK, LeaseEndedEvent, sign_lease_end
+from compute_provisioning_contracts import LeaseEndedEvent, sign_lease_end
 from core_storefront.service_peers import ServicePeerTrust
 from fastapi import FastAPI
 from market_authenticated_requests import REPLAY_TABLE
@@ -137,21 +137,14 @@ async def test_hosted_buyer_commit_and_end_capture_signed_push_retry_and_pull(ma
     )
     report = sign_lease_end(event, SITE)
     body = report.model_dump(mode="json")
-    path = "/api/v1/capacity/reservations/" + RESERVATION + "/lease-ended"
     try:
         async with _client(BUYER, "service", httpx.ASGITransport(app=app)) as stranger:
             with pytest.raises(StorefrontClientError) as refused:
-                await stranger.authenticated_request(
-                    "POST", path, role="service", operation="lease_ended",
-                    resource=RESERVATION, body=body,
-                )
+                await stranger.report_lease_ended(RESERVATION, body)
             assert refused.value.status_code == 403
         async with _client(SITE, "service", httpx.ASGITransport(app=app)) as site:
             async def send(value):
-                return await site.authenticated_request(
-                    "POST", path, role="service", operation="lease_ended",
-                    resource=RESERVATION, body=value,
-                )
+                return await site.report_lease_ended(RESERVATION, value)
 
             # A valid transport signature cannot authenticate a forged inner proof.
             forged = sign_lease_end(event, BUYER).model_dump(mode="json")
@@ -411,8 +404,6 @@ async def test_a_lease_end_report_retried_after_a_later_report_changes_nothing(m
             reason="development failure", caller=SITE.identity,
         ), SITE).model_dump(mode="json")
 
-    path = "/api/v1/capacity/reservations/" + RESERVATION + "/lease-ended"
-
     def snapshot() -> dict:
         # Every report re-drives the deal's physical end, which advances its
         # teardown toward the end already recorded, as the recovery loop does;
@@ -424,10 +415,7 @@ async def test_a_lease_end_report_retried_after_a_later_report_changes_nothing(m
     try:
         async with _client(SITE, "service", httpx.ASGITransport(app=app)) as site:
             async def send(body: dict, request_id: str | None = None) -> dict:
-                return await site.authenticated_request(
-                    "POST", path, role="service", operation="lease_ended",
-                    resource=RESERVATION, body=body, request_id=request_id,
-                )
+                return await site.report_lease_ended(RESERVATION, body, request_id=request_id)
 
             first = report("fixture-site-end", now)
             await run_double_dispatch(
@@ -477,7 +465,6 @@ async def test_a_report_of_a_reservation_outside_any_deal_is_acknowledged_and_re
         effective_at=h.lifecycle.clock(), cause="release", source_state="leased",
         reason="administrator release",
     ), SITE).model_dump(mode="json")
-    path = LEASE_ENDED_CALLBACK["path"].format(capacity_reservation_id=administrative)
 
     def snapshot() -> dict:
         with sqlite3.connect(h.db.db_path) as conn:
@@ -485,10 +472,7 @@ async def test_a_report_of_a_reservation_outside_any_deal_is_acknowledged_and_re
 
     async def send(signer):
         async with _client(signer, "service", httpx.ASGITransport(app=app)) as caller:
-            return await caller.authenticated_request(
-                LEASE_ENDED_CALLBACK["method"], path, role="service",
-                operation=LEASE_ENDED_CALLBACK["operation"], resource=administrative, body=report,
-            )
+            return await caller.report_lease_ended(administrative, report)
 
     try:
         before = snapshot()

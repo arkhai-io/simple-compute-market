@@ -786,7 +786,7 @@ in section 6). Touches `kit/resource-pools-contracts` and the VM and bare-metal 
   and without a deadline, under a current and an older producer — passed.
 - [x] 7.2 The VM listing source carries the read value on each candidate's resources as it
   carries `max_duration_seconds`
-  (`domains/vms/storefront/src/market_storefront/listing_service.py`), and the bare-metal
+  (`domains/vms/storefront/src/market_storefront/services/listing_service.py`), and the bare-metal
   storefront carries it on its candidate
   (`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/settlement_composition.py`
   and its publication composition); each composition supplies `delivery_deadline_for_pool`
@@ -1137,6 +1137,62 @@ bumped tree, and its note's version findings are met by this section, with the b
 `arkhai-kit-arkhai-payments` it missed. No check catches a bump too small for its edit or a
 floor below a name its consumer imports: they were found by reading each touched package's
 diff against `dev` and the release record. Closeout edits no `pyproject.toml` or lock.
+
+Implementation round fix (triage of review 44, F1; the owner chose the fix over deferral).
+It concerns no section of the plan: the lease-ended callback had no typed operation on the
+canonical storefront client since before this change, and the fix round's three new
+callback tests had copied the raw `authenticated_request` call the production sender and
+the older tests made
+([`integration-tests.md`, "No raw calls: the typed client is the contract"](../../../docs/guidance/engineering/integration-tests.md#no-raw-calls-the-typed-client-is-the-contract)):
+- `report_lease_ended(capacity_reservation_id, report, *, request_id, origin)` on both
+  `StorefrontClient` and `SyncStorefrontClient` (`core/storefront-client`), modelled on
+  `notify_capacity_released`: it owns the route, the `lease_ended` operation and resource,
+  and sends the signed report's JSON object exactly as given. The client is a kit-layer
+  package and imports nothing from the provisioning contracts, so it takes the report as
+  its JSON object. Its README's `service` role line names the callback.
+- The provisioning service's `LeaseEndReportDestination` sends through it; its request
+  identity and park statuses are unchanged. The service's runnable lease-end example's
+  scripted storefront answers the new method.
+- Every happy-path call to the callback in the storefronts' integration tests goes through
+  it: the VM `test_lifecycle_ends.py` (the site's signed push and retry, the double-dispatch
+  case and the out-of-deal acknowledgement, with the stranger's 403 and the forged inner
+  proof), and the bare-metal `test_lifecycle_ends.py` (`push`, the direct-release report),
+  `test_lifecycle_dispatch.py` and `test_double_dispatch.py`. The `admin`-signed rows of both
+  `test_administrator_reach.py` files stay raw: they are rejection-path tests of a role the
+  typed client will not sign. `docs/attachments/vm-site-report/first_use.py` and the
+  bare-metal `examples/lifecycle_first_use.py` still build the call raw; neither is an
+  integration test.
+- No version moves. `arkhai-core-storefront-client` is 0.31.0 on `dev`, a minor step past the
+  0.30.0 `marketplace-v0.4.0` recorded, which admits new public API; this change had not
+  touched it, and bumping an unreleased version again would move the provisioning service's
+  `==0.31.0` pin for nothing ([`versioning.md`, "One bump per unit of work"](../../../docs/guidance/engineering/versioning.md#one-bump-per-unit-of-work)).
+  The pin and the storefronts' `>=0.31.0` floors name the version that ships the method.
+- Outside the finding: `.agents/workflow.toml`'s `[workflow] version` widens from
+  `">=0.1, <0.2"` to `">=0.2, <0.3"`, on the owner's word. The change workflow moved to 0.2.0
+  during this triage, and every repository now updates its accepted range. The
+  orchestrating session made the edit, since the file is protected, and this commit
+  carries it. The 0.2.0 pre-commit's citations check then refused two citations of
+  `market_storefront/listing_service.py` (design.md, and task 7.2 here). The file lives
+  under `market_storefront/services/`, so both now cite that path.
+
+Evidence: `core/storefront-client`'s suite (unit) passed, 120, with the new
+`test_lease_end_report_sync_async_contract_sends_the_report_as_signed`; `change-workflow
+run test-before` ran that file at `bf4f58f42` and the new test failed there
+(`AttributeError: ... no attribute 'report_lease_ended'`), the other three passing. With
+the client's wheel rebuilt and the three projects reinstalled: the VM storefront's
+`test_lifecycle_ends.py` (application integration) 5 passed; the bare-metal storefront's
+`test_lifecycle_ends.py`, `test_lifecycle_dispatch.py` and `test_double_dispatch.py`
+(application integration) 29 passed; the provisioning service's `test_lease_end_reports.py`
+and `test_double_dispatch.py` (application integration) 53 passed; `make
+first-use-lease-end` ran and printed every property true. End-to-end:
+`e2e_vm_activation_lapse` drives the production sender's report delivery live; the fix
+commit's validation runs it. The fresh-context check found the service's lease-end example
+broken by the sender's new call (its scripted storefront had only `authenticated_request`),
+an overclaim in the new docstring (the storefront verifies the site's proof only before it
+records against a deal, not for a `no_deal` answer) and a stray blank line; all three were
+fixed. It found no other happy-path raw call to the callback in the integration tests, and
+confirmed that no version, pin or floor needs to move. `change-workflow run pre-commit
+enforce-delivery-deadlines-at-the-site` passed on this tree, `make test` included.
 
 ## 9. Closeout
 

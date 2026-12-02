@@ -72,7 +72,7 @@ exists.
 (`provisioning/compute/service/src/compute_provisioning_service/services/capacity_inventory.py`,
 `load_capacity_pool_metadata`). The VM listing source already carries projected values
 onto a candidate's resources, `max_duration_seconds` and `available_until_utc`
-(`domains/vms/storefront/src/market_storefront/listing_service.py`). A provider's
+(`domains/vms/storefront/src/market_storefront/services/listing_service.py`). A provider's
 defaults are composition data, projected nowhere.
 
 **Pool facts.** The site ledger reads pool facts through the `PoolFactsReader` its

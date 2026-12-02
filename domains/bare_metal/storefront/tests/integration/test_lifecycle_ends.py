@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from compute_provisioning_contracts.lease_ends import LEASE_ENDED_CALLBACK, LeaseEndedEvent, sign_lease_end
+from compute_provisioning_contracts.lease_ends import LeaseEndedEvent, sign_lease_end
 from market_arkhai_payments import PaymentSettlementData
 from market_arkhai_payments.fixtures import FakePaymentsClient
 from market_deal_lifecycle_client import LifecycleClient
@@ -90,11 +90,7 @@ async def test_surrender_before_dispatch_correlates_direct_release_push_and_pull
         async with StorefrontClient("http://test", signer=SITE, caller_role="service",
                                     expected_publishers=trust, transport=transport) as site:
             for _ in range(2):
-                await site.authenticated_request(
-                    "POST", LEASE_ENDED_CALLBACK["path"].format(capacity_reservation_id="reservation-pay"),
-                    role="service", operation="lease_ended", resource="reservation-pay",
-                    body=report.model_dump(mode="json"),
-                )
+                await site.report_lease_ended("reservation-pay", report.model_dump(mode="json"))
         async def lease(_):
             return SimpleNamespace(end_reports=[report], status="released")
         h.provisioning.get_lease = lease
@@ -181,11 +177,7 @@ async def push(world, report, *, site_id):
         expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
         transport=httpx.ASGITransport(app=world.app),
     ) as site:
-        return await site.authenticated_request(
-            "POST", LEASE_ENDED_CALLBACK["path"].format(capacity_reservation_id=event.capacity_reservation_id),
-            role="service", operation="lease_ended", resource=event.capacity_reservation_id,
-            body=report.model_dump(mode="json"),
-        )
+        return await site.report_lease_ended(event.capacity_reservation_id, report.model_dump(mode="json"))
 
 
 async def withdraw(world, negotiation_id, *, at):
