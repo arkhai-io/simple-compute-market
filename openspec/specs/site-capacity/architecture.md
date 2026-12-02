@@ -81,9 +81,10 @@ disable commit between the read and the decision. A composition that supplies a 
 requirement but no report treats every named host as usable; one that supplies no
 requirement, as API credits does, applies no host rule.
 
-The site decides on four facts of a Resource Pool — whether it exists, whether it is
-enabled, the offering modes it delivers, and whether its declarations need a host —
-and the pool is another authority's record, so the site reads none of its storage.
+The site decides on five facts of a Resource Pool — whether it exists, whether it is
+enabled, the offering modes it delivers, whether its declarations need a host, and
+the delivery deadline it resolves — and the pool is another authority's record, so
+the site reads none of its storage.
 `kit/site` defines a pool-facts port, `PoolFactsReader` in `market_site.pool_facts`,
 and the ledger requires one at construction: it has no default, so no composition can
 omit it and no permissive reader exists to fall back on. Each decision reads each pool
@@ -99,11 +100,20 @@ as the reader, so a reader answers it with values of its own and never imports
 between them. The pool authority's `ResourcePoolFacts` answers it from the stored
 pool, resolving the pool's provider against the composition's host requirement into
 `needs_host`, and reports a missing pool as not existing, not enabled, with unreadable
-modes, and needing a host exactly when a requirement is supplied. The provisioning
+modes, and needing a host exactly when a requirement is supplied. It resolves the
+pool's delivery deadline from the pool's `delivery_deadline_seconds` tag and the
+provider defaults its composition supplies, and reports a missing pool as resolving
+none, so the site learns the resolved number of seconds, or none, and nothing of the
+tag or a default
+([resource-pool management, "Capacity bounds and listing terms"](../resource-pool-management/architecture.md#capacity-bounds-and-listing-terms)).
+A first commit reads that fact alone, to bound and fill a lease's activation
+deadline ([Reservation lifecycle](#reservation-lifecycle)). The provisioning
 service composes it with the merged requirement its scheduler applies too, so
-admission and placement judge a pool's need for a host alike, and holds the test that
+admission and placement judge a pool's need for a host alike, and with the providers'
+merged delivery-deadline defaults, and holds the test that
 the reader's values carry every member the port declares; API credits composes it
-with no requirement, so no pool needs a host and its admission is host-agnostic
+with no requirement and no default, so no pool needs a host, its admission is
+host-agnostic, and only a pool stating a number resolves a deadline
 ([resource-pool management, "Ownership boundary"](../resource-pool-management/architecture.md#ownership-boundary)).
 `kit/site` imports and declares neither pool distribution, which its boundary test,
 `kit/site/tests/unit/test_import_boundaries.py`, holds, since the layer and scope rules
@@ -201,6 +211,14 @@ Capacity is freed only behind a release guard. The ledger consults a `CapacityRe
 
 A lease's activation is one instant, `activated_at_utc`, which the site records once from its own clock when the lease begins running against a provisioned resource. It is admissible only on a lease, a `leased` reservation with a lease end: activation cannot commit a hold, resurrect a lease, or undo a release an expiry or an operator claimed first, and an open-ended hold, which has no lease tail, is never activated, so every activated reservation is one the compute contract's `LeaseView` can show. Whether a lease is activated is derived from the instant and stored nowhere else, so no second field can disagree with it and truncation needs no capping of a copy. Activation changes neither the state, nor the window an earlier truncation may have shortened, nor admission, which accounts the full agreed window before and after it. Null means only that no activation is recorded: a reservation stored before the column existed records none, and that says nothing about whether its resource was delivered. The instant is a fact of the lease's lifecycle, not delivery evidence, which the deal lifecycle judges from the storefront's own records. Activation records no capacity event, because availability does not move, and pushes nothing, because the storefront that asked holds the answer; capacity release remains the one transition a site pushes to a storefront. A request carries the reservation identity alone and no instant, so the recorded instant is the site's whatever time the caller acted ([`adversarial-design.md`, "A decision about time is made on its authority's clock"](../../../docs/guidance/engineering/adversarial-design.md#a-decision-about-time-is-made-on-its-authoritys-clock)). The site's clock is the time source of the process hosting it, the provisioning service or the API-credits service: every instant the site records or compares — hold expiry, lease due, activation, release requests and lease-ended reports — and every stored time its logic reads come from that source, so under injected time a hold lapses and a lease falls due when that process is set past it, not when wall time passes ([injected time](../injected-time/architecture.md#database-times)).
 
+A lease that is never activated is reclaimed at its activation deadline, `activation_deadline_utc`, which the site records once, at the lease's first commit, on its own clock ([spec](spec.md#requirement-commit-records-an-activation-deadline-on-the-sites-own-clock)). The deadline is the later of the site's instant of that commit and the lease start, plus the deal's accepted `delivery_deadline_seconds` where the commit carries it, else plus the delivery deadline the reservation's pool resolves. The site is the authority on reclaiming its own capacity, so the deadline runs from an anchor it recorded itself ([`adversarial-design.md`, "A deadline runs from an instant its authority recorded"](../../../docs/guidance/engineering/adversarial-design.md#a-deadline-runs-from-an-instant-its-authority-recorded)); the commit carries no commitment instant, which the site could neither derive nor verify and which could only ever shorten its safeguard. The accepted value is one the site cannot verify either, so it is accepted where shorter, since a short deadline costs only the seller whose deal fails first, and bounded by the pool where longer: a first commit whose accepted deadline exceeds what the pool resolves is refused as a conflict, 409, with nothing written, so the storefront records its seller failure before anything is dispatched and releases the reservation through its no-dispatch path. A pool that resolves none sets no ceiling and fills nothing in, and the agreed end the site already admitted is the bound; it does not stop the site enforcing a deadline the commit carries, so enforcement does not vary by pool. The pool read is that of the bucket the reservation is bound to, made in the decision transaction the commit opens, as the other decision paths do, so a pool edit cannot fall between the read and the write. A deadline past any instant the site can record is refused as a conflict the same way. A commit naming no lease end, a quota hold among them, records none whatever it carries or its pool resolves: a deadline is a lease's, and a hold has neither an end nor a watchdog. A reservation committed before the column existed records none and is due only at its end.
+
+The recorded deadline does not move ([`adversarial-design.md`, "A recorded instant does not move"](../../../docs/guidance/engineering/adversarial-design.md#a-recorded-instant-does-not-move)). Activation writes only `activated_at_utc`, truncation moves only the agreed end, and a rebinding to a bucket in another pool leaves it. A repeated commit returns the reservation as recorded, whatever deadline or window it names and whatever the pool resolves by then, and is not judged again against the ceiling: refusing it would hand a deal already dispatched to the storefront's refused-commit path, as refusing a changed window would. That departs from the shared rule that a changed repeat is refused, and the departure is recorded in this capability's [exceptions](exceptions.md). Shortening a pool reclaims nothing early, because the deal was accepted at the longer value.
+
+A lease with a deadline and no recorded activation is due at or after the earlier of its deadline and its agreed end, an instant equal to the reading counting as due; every other lease is due at its agreed end ([spec](spec.md#requirement-an-unactivated-lease-is-due-at-its-activation-deadline)). No phase is stored beside the deadline: an unactivated lease is one whose `activated_at_utc` is null. An elapsed deadline frees nothing by itself: admission accounts the agreed window until release succeeds behind the release guard. The due read, `list_lease_due`, returns each due lease's view carrying what made it due — its end, its deadline and its activation — from which `market_site.LeaseObservation` is built. Every transition the lease lifecycle makes out of `leased` for a lease it read as due — the direct release where nothing was dispatched, recording a release failure, and entering `releasing` — takes that observation, through the `SiteAuthorityPort` wrappers (`record_release_success`, `record_release_failure`, `begin_release`) as well as the ledger, and is refused, inside the ledger's serialized transaction, where any of the three differs: nothing is written and no event, report or guard call is made, and the next pass reads again ([spec](spec.md#requirement-the-lease-lifecycles-writes-are-conditional-transitions); [`adversarial-design.md`, "A write is conditioned on the state it read"](../../../docs/guidance/engineering/adversarial-design.md#a-write-is-conditioned-on-the-state-it-read)). The releasing pass, acting on leases already `releasing`, passes none and is conditioned on state alone. The deadline is therefore enforced by the claim, not by the clock: activation stays admissible on a `leased` reservation with a lease end, so an activation the site records before the claim wins whatever the clock read, and one requested after it is refused; the ledger's own sequence orders the two. Refusing activation by the clock would turn the watchdog's interval into an eviction. Conditioning all three transitions, not only entering `releasing`, covers a truncation, which can meet any of them, and a lease cut back before its deadline is never reported as a lapse. The rule is stated over what made the lease due rather than over the activation deadline by name, so a further deadline a site enforced would join the same claim. The claim is atomic against activation through the ledger's serialization lock, which holds within one ledger; the provisioning service composes one ledger for its lifecycle and its routes alike, and the transitions take no SQLite writer slot of their own, so two ledgers over one database file would not be ordered by it.
+
+Where the commit is the later anchor, the site measures the accepted duration from an event that follows the storefront's approval, so in real time its deadline falls after the storefront's whatever either clock reads. Where the lease start is the later anchor, both deadlines run from the same agreed instant read on two clocks, and a site clock ahead by some amount reclaims such a lease up to that amount before the storefront's deadline. The storefront, whose deal depends on the site not reclaiming early, covers that difference: the site's clock and its storefront's are kept within the bound the operator handbook states ([`operator-handbook.md`, "Leases the storefront has not delivered"](../../../docs/operator-handbook.md#leases-the-storefront-has-not-delivered)), and a delivery recorded within that bound of the storefront's deadline, on a lease whose start follows its commit, is the seller's risk. The site applies no leeway of its own ([`adversarial-design.md`, "Where two clocks must agree, the party that depends on it covers the difference"](../../../docs/guidance/engineering/adversarial-design.md#where-two-clocks-must-agree-the-party-that-depends-on-it-covers-the-difference)): leeway at the site would hold every unactivated lease's capacity longer and make its constant one every party must know. The site's deadline is the seller's capacity safeguard, not the buyer's guarantee, which the dispute authority judges from the payment authority's approval record and the storefront's own records.
+
 A reserve may name its placement in `deal_ref.placement_key`, `<negotiation_id>:<placement>`, which the ledger lifts into a unique `placement_key` column and keys replay by, beside `escrow_uid`. With the key it records the request it admitted — resource type, claim attributes (the pool among them), offering mode, dimensions, and the window as asked, its start and duration — and judges a replay against that record rather than the row, because commit and truncation move the row's window after admission and the exact replay of a truncated lease must still find it. An exact replay returns the recorded reservation in whatever state it has reached, held, committed or released, admitting nothing; a changed replay raises the ledger's conflict error, which the reserve route answers 409, and a malformed key is refused 422. The hold's TTL is not compared: a replay returns the hold whose expiry admission fixed. The site is the ledger itself, so a replay at another site finds no key. A keyed reserve whose `escrow_uid` already holds a reservation placed without a key adopts it under the key, so a deal reserved before keys existed is found by its key once released; one held under another key refuses the reserve. A resize lifts no key onto its new row, which would put two rows under one key. Keying the placement's purpose, not only the deal, lets a deal replace a lapsed hold under a different placement while a lost settlement acknowledgement replays its own. A storefront lookup before reserving again was rejected: it reads every reservation at the site, cannot refuse a changed request, and races a dying process's request.
 
 Every state `ReservationState` defines is one a lifecycle transition writes, and no ledger operation writes a state its caller names: release takes whether it is forced, not a target state. A generic state writer would be the one way a reservation could enter a state its lifecycle forbids, so tests reach a state through the real transitions or seed the row, as `docs/guidance/engineering/integration-tests.md` permits for state no API expresses.
@@ -233,7 +251,35 @@ transaction the same way. The release-failure transition records an event its
 caller prepared, `provisioning.lease_release_failed` from the lease lifecycle, in
 its transaction without interpreting its kind, and records nothing when it refuses
 the transition, so a failure the site turned away, such as one an operator's force
-release overtook, reports nothing. The site's kinds are declared in `kit/site`
+release overtook, reports nothing.
+
+The ledger stores the end context its caller hands it and writes a phase of its own
+only for hold expiry (`hold_expired`, phase `reservation`); the lease lifecycle builds
+every other context
+([physical provisioning, "Proof-driven release"](../physical-provisioning/architecture.md#proof-driven-release)).
+A lease claimed at its activation deadline ends with cause `activation_lapsed`, the
+deadline as its claimed deadline and phase `activation`, beside `expiry` with phase
+`lease`; the cause and the phase are open strings, so the record's version is the
+same for both. A lapse report, like every other, states an intended end: it
+authorizes no payment effect, and the storefront's own delivery-deadline rule and its
+`delivery_end` filing do not wait for it. A release failure that takes a reservation straight out of `leased`
+with an end context — an unreleasable decision, or a direct release the guard refused
+— first records the end report its context names, under the transition key `end` that
+a direct release and entering `releasing` use, and then its own `release_failure`
+report with cause `release_failed`, the context's claimed deadline and phase and the
+failure's reason, in one transaction. A failure therefore never stands as the only
+report of the end it follows, and a lease claimed at its end gains the same pair on
+that path. A failure after entering `releasing` records only its own report, the end
+report having been recorded on entry.
+
+A first commit's signed answer states the deadline the site recorded, as
+`activation_deadline_utc` on the reservation view, through every client layer —
+`kit/site-client`'s reservation model and `CapacityEffects.commit`'s result — and the
+compute contract's `LeaseView` shows it beside `activated_at_utc`. That answer is the
+site's signed statement, in advance, of when it will reclaim an unactivated lease
+([`adversarial-design.md`, "An authority's promise to act later is signed"](../../../docs/guidance/engineering/adversarial-design.md#an-authoritys-promise-to-act-later-is-signed)).
+
+The site's kinds are declared in `kit/site`
 (`market_site.events`); the eventing system is
 [`ARCHITECTURE.md`, "Events"](../../../docs/development/ARCHITECTURE.md#events).
 

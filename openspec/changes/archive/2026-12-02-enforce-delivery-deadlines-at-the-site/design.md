@@ -596,6 +596,126 @@ deadline, steps the watchdog, and sees the site reclaim and the report reach the
 once its loops resume. A real-host teardown after an interrupted create is
 `complete-real-provisioning-qualification`'s to hold, as its row records.
 
+## Implementation notes
+
+What implementation settled within the decisions above, the departures from the plan and
+why, and what it left as known limits.
+
+**The tag and its resolution (refines D3).**
+
+- A stored value the validation refuses reads as nothing stated
+  (`stated_delivery_deadline`). Policy tags were free-form before the tag was read, so a
+  pool stored then with such a value resolves its provider's default. It does not fail a
+  commit or the projection.
+- The resolver has its own module beside the host requirement's
+  (`kit/resource-pools/src/market_resource_pools/delivery_deadline.py`). The projection
+  and `ResourcePoolFacts` both call it, and so does the API-credit host's projection, with
+  no provider default (implementation review 26, F2).
+- The tag has no upper bound. A deadline, accepted or the pool's, past what a `datetime`
+  can add is refused at commit as a conflict, with nothing written, rather than raising
+  out of the commit. Neither D1 nor the delta states this; the round's review did not move
+  it to a bound on the wire model or the tag.
+
+**The commit and the claim (refines D1, D2).**
+
+- The commit route runs again on an exact retry. A repeat answers the recorded deadline
+  without reading the pool, after a pool change and a clock step alike.
+- The claim is atomic against activation through the ledger's lock. The provisioning
+  service composes one ledger for its lifecycle and its activation route. The transitions
+  take no SQLite writer slot of their own, so two ledgers over one file would not be
+  atomic.
+- A failure report's cause is always `release_failed`, whatever cause its end context
+  names. The ledger sets it, and the lifecycle passes the context unmodified.
+- A retried release (`retry_release`) of an unactivated lease past its deadline, with no
+  end context of its own, builds an `activation_lapsed` context through
+  `_due_end_context`. Where the claim recorded the lapse's `end` report it already exists,
+  so only a lease that failed before the site recorded deadlines could gain one.
+
+**Classification (refines D5).**
+
+- What the pending branch waits for is end service's own rule. `kit/deal-servicing`'s
+  journal exports it as `payment_unobserved(session, record, instant)`: a deal that is
+  not once-only waits for an observation made at or after the instant, and a once-only
+  deal, or one with no seller projection, never waits. Its deadline barrier calls it at
+  the deadline, and both storefronts' classifiers call it at the report's instant.
+- A lapse reported after the deal's own deadline passed, but before end service recorded
+  that missed deadline, waits. End service records the missed deadline with its filing at
+  its next admission, whatever end is selected after it, so classifying the report first
+  would file the one failure twice. `activation_lapse` therefore arises only where the
+  site lapsed at or before the deal's own deadline, or the deal accepted none.
+- A lapse whose instant equals the deal's own deadline is the seller's `activation_lapse`
+  (`deadline < event.effective_at` is the wait). It was first left pending, and then it
+  never resolved. End service counts a deadline missed only after its instant (`admit`,
+  `now > record.deadline`), and once the pending report was the selected end at that
+  instant, `admit` answered `ended` without recording the missed deadline, so nothing was
+  filed. Lane time produces this tie for every lease starting after its commit, since both
+  deadlines run from the agreed start on one clock. So does a lease approved and committed
+  in the same second. The lane scenario's report is therefore classified on receipt, not
+  once the storefront's loops resume as planned, and its deal-servicing step sends the
+  filing.
+- A report naming the activation phase while something was available stays pending. The
+  storefront recorded availability the site never saw activated, which D5 does not
+  classify.
+- Considered and declined: naming the `no_deal` answer as a shared constant (the VM
+  storefront has one, bare metal a literal; the site's consumer reads only an
+  `unsupported` answer), and adding it to `LEASE_ENDED_CALLBACK`. Not verified, left as
+  found: the VM route's outer `KeyError` would still answer 404 should `site_report` raise
+  one for a deal with a hold and no servicing record.
+
+**Publication (refines D6, D7).**
+
+- D7 says the payments builder receives the resolved value. Only a clause's mechanism
+  reads that clause's input, so publication cannot compute the value for the builder.
+  The builder is instead handed the pool's `PoolDeliveryDeadline` as the
+  `pool_delivery_deadline` resource and resolves its clause's own deadline through it.
+- The cap's report names neither site nor pool, because the storefronts' existing
+  `publication_diagnostic` adds `site_id`, `pool_id` and `source`, and an entry carrying
+  either key would collide there. On the paths that only log a diagnostic (the VM
+  stored-listing rebuild, `derive_listing` with no recorder) the detail therefore names
+  neither.
+- D6 had each listing source carry the projected value on its candidates. Instead, one
+  reader at the port serves both storefronts on every path:
+  `SiteProjectionState.pool_delivery_deadline` in `kit/capacity-publication`. The VM
+  create path builds its settlement resources from the listing request rather than the
+  candidate, and a listing rebuilt from its stored record has no candidate value. The value
+  is read when an option is derived, not from the generation that cleared the pool. So a
+  poll landing between the two that makes it unreadable refuses that candidate as
+  `payload_unbuildable` for one cycle, rather than as the pool's hold.
+- Known limits: a VM listing created naming only a resource carries no pool id to the
+  port, so it publishes its clause's deadline uncapped, while the site enforces the pool's
+  at commit. A compute once option with no deadline whose dispute window is short of the
+  authority's minimum alone still raises a plain refusal, so its whole candidate is
+  `payload_unbuildable`; D7 unifies only the deadline case. The VM runtime's wiring in
+  `server.py` is exercised by no test, and no lane can show either storefront's wiring:
+  the lanes' pools project 1800 and 7200, above their clauses' 300, so an unwired port
+  publishes the same terms.
+
+**Tests.**
+
+- `test_commit_clocks.py` places the clock offset between the storefront's journal and
+  the site. The signed hop reads the process time source at both ends, so the offset never
+  crosses that hop. The test stands up the real site in process, which is why the
+  compute-delivery wheel's `dev` group gained eight dependencies, each commented; the
+  wheel's runtime dependencies are unchanged (owner's note 28, O1).
+- The delivery path's rig binds its payment adapter to one negotiation id, so a test
+  drives a second deal through `Rig.another_deal`. A test composing its own settlement
+  composition sets `delivery_deadline_for_pool` itself: the VM and bare-metal
+  `recurring_world` take `projected`, which maps each pool to its projected value.
+- The lane scenario buys through the hosted payments deal's typed clients, not `market
+  buy`, whose buy blocks on a delivery the scenario never makes. Its stage 01 restates
+  most of `payment_deal.commit_hosted_deal` rather than widening a helper every hosted VM
+  scenario uses. `check-leases` runs no event delivery: the provisioning service's worker
+  pushes reports on its own timer, which the lanes do not hold, so the scenario runs one
+  event-delivery cycle before it reads at the storefront. A lane module cannot run twice
+  on one stack, since a listing's binding to its resource outlives the listing.
+
+**Versions.** No check catches a version bump too small for its edit, or a floor below a
+name its consumer imports. `make check-release-versions` compares only versions a release
+recorded, so it passes a bumped version unread. The bumps this change owed were found by
+reading each touched package's diff against `dev` and `marketplace-v0.4.0`'s release
+record. The first such reading missed `arkhai-kit-arkhai-payments`, which a fresh-context
+check then found.
+
 ## Open Questions
 
 ### A digest binding on the lease-end report
@@ -607,3 +727,19 @@ deadline from the payment authority's record. Revisit when a site's operator is 
 storefront's — the trigger D8 names — since the site's report would then be evidence
 between separate businesses, and a commercial identity crossing the provisioning boundary
 would need its own design.
+
+## Design promotion record
+
+Each `spec.md` named below is written by the archive from this change's deltas. The roadmap update (Goal 8: the gap row removed, the current state and accepted limitations rewritten, the change dropped from "Done when") and the change index update (this row, the campaign's graph and prose, and two unowned rows for the publication limits) are part of closeout's roadmap and campaign index currency.
+
+| Accepted decision | Permanent location |
+|---|---|
+| D1 — The site records an activation deadline at commit, on its own clock | [`site-capacity/spec.md`, "Commit records an activation deadline on the site's own clock"](../../../specs/site-capacity/spec.md#requirement-commit-records-an-activation-deadline-on-the-sites-own-clock); [`site-capacity/spec.md`, "Commit begins a lease once and never resurrects one"](../../../specs/site-capacity/spec.md#requirement-commit-begins-a-lease-once-and-never-resurrects-one); [`site-capacity` companion, "Reservation lifecycle"](../../../specs/site-capacity/architecture.md#reservation-lifecycle); [`site-capacity/exceptions.md`](../../../specs/site-capacity/exceptions.md) (the commit's repeat rule against `adversarial-design.md`, "A retry is the same request"); [`site-capacity/testing.md`, "Activation deadline and the expiry claim"](../../../specs/site-capacity/testing.md#activation-deadline-and-the-expiry-claim); [`ARCHITECTURE.md`, "Site authority"](../../../../docs/development/ARCHITECTURE.md#site-authority); [operator handbook, "Leases the storefront has not delivered"](../../../../docs/operator-handbook.md#leases-the-storefront-has-not-delivered) (the clock bound) |
+| D2 — Expiry claims the lease as it read it, on every path out of `leased` | [`site-capacity/spec.md`, "An unactivated lease is due at its activation deadline"](../../../specs/site-capacity/spec.md#requirement-an-unactivated-lease-is-due-at-its-activation-deadline); [`site-capacity/spec.md`, "The lease lifecycle's writes are conditional transitions"](../../../specs/site-capacity/spec.md#requirement-the-lease-lifecycles-writes-are-conditional-transitions); [`physical-provisioning/spec.md`, "The lease watchdog releases a lease the site reports due"](../../../specs/physical-provisioning/spec.md#requirement-the-lease-watchdog-releases-a-lease-the-site-reports-due); [`site-capacity` companion, "Reservation lifecycle"](../../../specs/site-capacity/architecture.md#reservation-lifecycle); [`physical-provisioning` companion, "Proof-driven release"](../../../specs/physical-provisioning/architecture.md#proof-driven-release); [`ARCHITECTURE.md`, "Recovery workers"](../../../../docs/development/ARCHITECTURE.md#recovery-workers) |
+| D3 — A pool states a deadline, nothing, or none | [`resource-pool-management/spec.md`, "A pool states its delivery deadline, nothing, or none"](../../../specs/resource-pool-management/spec.md#requirement-a-pool-states-its-delivery-deadline-nothing-or-none); [`resource-pool-management/spec.md`, "Providers declare a default delivery deadline"](../../../specs/resource-pool-management/spec.md#requirement-providers-declare-a-default-delivery-deadline); [`resource-pool-management/spec.md`, "The pool authority answers the site's pool facts"](../../../specs/resource-pool-management/spec.md#requirement-the-pool-authority-answers-the-sites-pool-facts); [`site-capacity/spec.md`, "The site authority reads pool facts through an injected port"](../../../specs/site-capacity/spec.md#requirement-the-site-authority-reads-pool-facts-through-an-injected-port); [`resource-pool-management` companion, "Capacity bounds and listing terms"](../../../specs/resource-pool-management/architecture.md#capacity-bounds-and-listing-terms); [`resource-pool-management/configuration.md`, "Pool definitions"](../../../specs/resource-pool-management/configuration.md#pool-definitions); [`site-capacity` companion, "Declared capacity and connection identity"](../../../specs/site-capacity/architecture.md#declared-capacity-and-connection-identity); [`site-capacity/testing.md`, "Activation deadline and the expiry claim"](../../../specs/site-capacity/testing.md#activation-deadline-and-the-expiry-claim); [`ARCHITECTURE.md`, "Resource pools"](../../../../docs/development/ARCHITECTURE.md#resource-pools); [operator handbook, "Pool definitions"](../../../../docs/operator-handbook.md#pool-definitions) |
+| D4 — An end calculated from what a deal has funded is `end-delivery-when-funding-runs-out`'s | No permanent destination: a boundary between two changes, held in this design and in `end-delivery-when-funding-runs-out`'s; the roadmap's Goal 8 keeps that change's gap |
+| D5 — An activation lapse is lease-end evidence, and the deadline is shown | [`physical-provisioning/spec.md`, "An activation lapse is reported as an intended lease end"](../../../specs/physical-provisioning/spec.md#requirement-an-activation-lapse-is-reported-as-an-intended-lease-end); [`compute-provisioning-contract/spec.md`, "A lease view shows the lease's activation deadline"](../../../specs/compute-provisioning-contract/spec.md#requirement-a-lease-view-shows-the-leases-activation-deadline); [`deal-lifecycle/spec.md`, "A site's activation-lapse report is classified by its cause and its phase"](../../../specs/deal-lifecycle/spec.md#requirement-a-sites-activation-lapse-report-is-classified-by-its-cause-and-its-phase); [`deal-lifecycle/spec.md`, "A storefront acknowledges a lease-end report of a reservation outside its deals"](../../../specs/deal-lifecycle/spec.md#requirement-a-storefront-acknowledges-a-lease-end-report-of-a-reservation-outside-its-deals); [`deal-lifecycle/spec.md`, "End service keeps the earliest final request"](../../../specs/deal-lifecycle/spec.md#requirement-end-service-keeps-the-earliest-final-request); [`deal-lifecycle/spec.md`, "The recorded end retains cause and source"](../../../specs/deal-lifecycle/spec.md#requirement-the-recorded-end-retains-cause-and-source); [`site-capacity` companion, "Intended-end evidence"](../../../specs/site-capacity/architecture.md#intended-end-evidence); [`physical-provisioning` companion, "Lease-end report delivery"](../../../specs/physical-provisioning/architecture.md#lease-end-report-delivery); [`deal-lifecycle` companion, "Site evidence and retention"](../../../specs/deal-lifecycle/architecture.md#site-evidence-and-retention); [`deal-lifecycle` companion, "One end instant, transactional admission"](../../../specs/deal-lifecycle/architecture.md#one-end-instant-transactional-admission) |
+| D6 — The storefront sends the accepted deadline, and reads the pool's value from the projection | [`compute-delivery/spec.md`, "Delivery commits the Agreement window"](../../../specs/compute-delivery/spec.md#requirement-delivery-commits-the-agreement-window); [`site-capacity/spec.md`, "Resource-pool projection metadata"](../../../specs/site-capacity/spec.md#requirement-resource-pool-projection-metadata); [`compute-delivery` companion, "Commit and hold adoption"](../../../specs/compute-delivery/architecture.md#commit-and-hold-adoption); [`compute-delivery` companion, "Position"](../../../specs/compute-delivery/architecture.md#position), with the diagram [`delivery-path.svg`](../../../specs/compute-delivery/delivery-path.svg) beside its source [`delivery-path.drawio`](../../../specs/compute-delivery/delivery-path.drawio); [`compute-delivery` companion, "The end hand-off"](../../../specs/compute-delivery/architecture.md#the-end-hand-off); [`storefront-publication` companion, "The pool's delivery deadline"](../../../specs/storefront-publication/architecture.md#the-pools-delivery-deadline), under "Compute terms of sale" |
+| D7 — A compute option publishes its clause's deadline, capped at its pool's | [`storefront-publication/spec.md`, "A compute option's delivery deadline is its clause's, capped at its pool's"](../../../specs/storefront-publication/spec.md#requirement-a-compute-options-delivery-deadline-is-its-clauses-capped-at-its-pools); [`deal-lifecycle/spec.md`, "The delivery deadline is the availability term the clause sets within the site's ceiling"](../../../specs/deal-lifecycle/spec.md#requirement-the-delivery-deadline-is-the-availability-term-the-clause-sets-within-the-sites-ceiling); [`deal-lifecycle/spec.md`, "Lifecycle terms are part of the selected option"](../../../specs/deal-lifecycle/spec.md#requirement-lifecycle-terms-are-part-of-the-selected-option); [`storefront-publication` companion, "One per-clause step for both compute domains"](../../../specs/storefront-publication/architecture.md#one-per-clause-step-for-both-compute-domains); [`settlement-configuration/configuration.md`, "Settlement consumer configuration and cutover"](../../../specs/settlement-configuration/configuration.md#settlement-consumer-configuration-and-cutover); [seller quickstart, "Offering on-demand and spot"](../../../../docs/seller-quickstart.md#offering-on-demand-and-spot); [`ROADMAP.md`, Goal 8](../../../../docs/development/ROADMAP.md#goal-8--sell-compute-by-the-period-until-either-party-stops) (current state and accepted limitations) |
+| D8 — What `marketplace-v0.4.0` is owed, and the ordering left for the first major release | [operator handbook, "What the upgrade from v0.3.0 changes"](../../../../docs/operator-handbook.md#what-the-upgrade-from-v030-changes) (written in implementation). The release's notes are its release pull request's description, written at release from the archived changes and the operator handbook's upgrade notes ([release handbook, "The release pull request"](../../../../docs/release-handbook.md#the-release-pull-request)); closeout writes none. The ordering for the first major release stays in this design |
+| D9 — The bare-metal storefront's commitment instant comes from its time source | No permanent destination: a defect fixed under [`implementation.md`, "One time source per process"](../../../../docs/guidance/engineering/implementation.md#one-time-source-per-process), already written |
