@@ -163,9 +163,11 @@ def test_a_code_is_redeemed_once_and_its_reuse_revokes_what_it_was_redeemed_for(
     world = _World()
     code = world.code()
     refresh_token = str(world.exchange(code)["refresh_token"])
+    rotated = world.refresh(refresh_token)
 
     assert _refused(lambda: world.exchange(code)).error == "invalid_grant"
     assert _refused(lambda: world.refresh(refresh_token)).error == "invalid_grant"
+    assert _refused(lambda: world.refresh(str(rotated["refresh_token"]))).error == "invalid_grant"
 
 
 def test_a_failed_redemption_spends_the_code() -> None:
@@ -196,13 +198,38 @@ def test_a_grant_covers_the_resources_its_authorization_named() -> None:
 # --- refresh ---------------------------------------------------------------------
 
 
-def test_a_refresh_answers_an_access_token_and_no_refresh_token() -> None:
+def test_a_refresh_answers_an_access_token_and_a_new_refresh_token() -> None:
     world = _World()
     refresh_token = str(world.exchange(world.code())["refresh_token"])
 
     answer = world.refresh(refresh_token)
 
-    assert set(answer) == {"access_token", "token_type", "expires_in"}
+    assert set(answer) == {"access_token", "token_type", "expires_in", "refresh_token"}
+    assert answer["refresh_token"] != refresh_token
+    assert world.refresh(str(answer["refresh_token"]))["access_token"]
+
+
+@pytest.mark.parametrize("expire_before_reuse", [False, True])
+def test_retry_during_the_grace_rotates_without_extending_it(expire_before_reuse: bool) -> None:
+    world = _World()
+    original = str(world.exchange(world.code())["refresh_token"])
+    rotated = world.refresh(original, world.writeback)
+    grace = world.service.fixture.refresh_reuse_grace_seconds
+    world.time.set(T0 + grace)
+
+    retry = world.refresh(original, world.writeback)
+
+    assert retry["refresh_token"] not in (original, rotated["refresh_token"])
+    if expire_before_reuse:
+        assert world.service.end_refresh_tokens(SUBJECT, revoke=False).ended == 3
+        assert world.service.writeback(f"Bearer {retry['access_token']}", query=b"", body=b"")
+    world.time.set(T0 + grace + 1)
+    assert _refused(lambda: world.refresh(original)).error == "invalid_grant"
+    for reply in (rotated, retry):
+        assert _refused(lambda: world.refresh(str(reply["refresh_token"]))).error == "invalid_grant"
+        with pytest.raises(WritebackRefused) as refused:
+            world.service.writeback(f"Bearer {reply['access_token']}", query=b"", body=b"")
+        assert refused.value.error == "invalid_token"
 
 
 def test_a_refresh_outside_the_grant_or_after_thirty_days_is_refused() -> None:
@@ -212,6 +239,32 @@ def test_a_refresh_outside_the_grant_or_after_thirty_days_is_refused() -> None:
     assert _refused(lambda: world.refresh(refresh_token, world.writeback)).error == "invalid_target"
     world.time.set(T0 + 30 * 86400)
     assert _refused(lambda: world.refresh(refresh_token)).error == "invalid_grant"
+
+
+@pytest.mark.parametrize("revoke", [False, True])
+def test_ending_refresh_sessions_ends_all_their_rotated_tokens(revoke: bool) -> None:
+    world = _World()
+    original = str(world.exchange(world.code())["refresh_token"])
+    answer = world.refresh(original, world.writeback)
+
+    assert world.service.end_refresh_tokens(SUBJECT, revoke=revoke).ended == 2
+    for token in (original, str(answer["refresh_token"])):
+        assert _refused(lambda: world.refresh(token)).error == "invalid_grant"
+
+
+def test_revoking_a_superseded_token_ends_only_its_own_session() -> None:
+    world = _World()
+    original = str(world.exchange(world.code())["refresh_token"])
+    answer = world.refresh(original, world.writeback)
+    other_session = str(world.exchange(world.code())["refresh_token"])
+
+    world.service.revoke({"client_id": [CLIENT], "token": [original]})
+
+    assert _refused(lambda: world.refresh(str(answer["refresh_token"]))).error == "invalid_grant"
+    with pytest.raises(WritebackRefused) as refused:
+        world.service.writeback(f"Bearer {answer['access_token']}", query=b"", body=b"")
+    assert refused.value.error == "invalid_token"
+    assert world.refresh(other_session)["access_token"]
 
 
 # --- the device grant ----------------------------------------------------------------

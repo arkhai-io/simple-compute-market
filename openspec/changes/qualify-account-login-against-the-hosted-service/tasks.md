@@ -21,13 +21,13 @@ and "The account login runs in the VM lane against the account double"
 (`test-compatibility`, added, the double's half). Touches `tools/account-lane-double/`
 and, through its in-process use, `core/buyer/tests/integration/`.
 
-- [ ] 1.1 Add `refresh_reuse_grace_seconds` to the double's fixture: a whole number of
+- [x] 1.1 Add `refresh_reuse_grace_seconds` to the double's fixture: a whole number of
       seconds, at least 0, in `tools/account-lane-double/fixtures/service.toml` (10, a
       public development value) and read by `account_lane_double.fixture`, which
       refuses a missing, negative or non-integer value naming it (D3, D11). Verify:
       `tools/account-lane-double/tests/unit/test_fixture.py` cases for the value read
       and each refusal.
-- [ ] 1.2 Rotate in `account_lane_double.service`: the refresh grant issues a new
+- [x] 1.2 Rotate in `account_lane_double.service`: the refresh grant issues a new
       refresh token beside the access token, for the same account, resources and
       session, and records the presented token as superseded at the double's instant;
       a superseded token presented no later than its supersession plus the grace is
@@ -44,27 +44,59 @@ and, through its in-process use, `core/buyer/tests/integration/`.
       answer carrying `refresh_token`, the next refresh with it succeeding, and the
       superseded one refused `invalid_grant` once the double's injected time passes the
       grace.
-- [ ] 1.3 Keep the contract vectors as they are: they cover the market's own surfaces
+- [x] 1.3 Keep the contract vectors as they are: they cover the market's own surfaces
       (metadata, writeback, reconciliation), and rotation is the standard refresh
       grant's (RFC 6749, RFC 9700), held by the double's suite and the requirement
       (D3; `marketplace-identity/architecture.md`, "Protocol ownership"). Verify:
       `tests/integration/test_contract_vectors.py` passes unchanged.
-- [ ] 1.4 Run the buyer CLI's login suites against the rotating double, in process
+- [x] 1.4 Run the buyer CLI's login suites against the rotating double, in process
       (`core/buyer/tests/integration/account_double.py`): login's writeback refresh now
       rotates, so `test_account_login.py` asserts the session holds the token the
       writeback refresh returned, not the sign-in's, which was proven at unit level
       only (D3). Verify: `core/buyer` integration suites pass; the new assertion fails
       on the commit before this section (`change-workflow run test-before`).
-- [ ] 1.5 Document the rotation, the grace and the revocation on reuse in
+- [x] 1.5 Document the rotation, the grace and the revocation on reuse in
       `tools/account-lane-double/README.md`, "What it serves" (the token endpoint) and
       "Controls and time" (the grace on lane time) (D3, D12). Verify: the README states
       the fixture value's name and the `invalid_grant` refusal.
-- [ ] 1.6 Verification point: `make -C tools/account-lane-double test` (type check;
+- [x] 1.6 Verification point: `make -C tools/account-lane-double test` (type check;
       unit; application integration over HTTP) and `make -C core/buyer test`
       (integration against the double in process) pass; `change-workflow run
       pre-commit qualify-account-login-against-the-hosted-service` reports no failure.
       End-to-end: `e2e_account_login` (VM lane), whose login now runs the double's
       rotating writeback refresh; its new stages are section 4's.
+
+### Notes
+
+- The account double uses one refresh session for each code or device grant. A
+  refresh makes a new current token. An allowed retry can supersede the current
+  token without changing the earlier token's grace. Past-grace reuse and
+  revocation end the session's writeback tokens, including after refresh expiry.
+  The expire and revoke controls still count individual live refresh tokens.
+- The published vectors and their assertions are unchanged. The contract-vector
+  test's fixture adapter now supplies the required grace setting. The double's
+  wheel moves to 0.2.0 for that incompatible fixture change, and the buyer
+  integration suite requires that version.
+- `make -C tools/account-lane-double test` passed strict mypy and 145 tests
+  across unit and HTTP application integration. `make -C core/buyer test` passed
+  280 unit and integration tests, including login against the rotating double
+  in process. The regression check against the section's starting commit
+  with its original account-double wheel failed at the assertion that the
+  writeback grant returns a replacement token. A fresh compliance check found
+  that reuse after expiry still needs revocation and that the controls' count
+  must include superseded tokens still in grace. Both cases are covered and the
+  updated diff had no remaining findings.
+- The in-process double accepts an explicit fixture, so concurrency tests can
+  choose zero grace without changing a global.
+- The local gate exposed two existing fixtures that depended on timing. The VM
+  storefront's exact-retry test now sets the escrow expiry once for its two
+  calls. On the starting commit, advancing the injected time by one second
+  reproduced the changed signed-body refusal, and setting the expiry once made
+  that test pass under the same clock advance. The harness wait test now joins
+  its worker before checking the thread's exit: its earlier assertion saw
+  `ended=True` and a successful result while the worker was still exiting.
+- End-to-end: `e2e_account_login` (VM lane) exercises the rotating writeback
+  refresh as part of login. Section 4 adds the rotation and logout stages.
 
 ## 2. The CLI serializes its refreshes per profile
 

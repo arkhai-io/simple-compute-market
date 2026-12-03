@@ -4,7 +4,7 @@ requires-python = ">=3.12"
 
 [[package]]
 name = "account-lane-double"
-version = "0.1.0"
+version = "0.2.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -17,7 +17,7 @@ dependencies = [
     { name = "uvicorn" },
 ]
 wheels = [
-    { path = "account_lane_double-0.1.0-py3-none-any.whl" },
+    { path = "account_lane_double-0.2.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -108,7 +108,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "account-lane-double", specifier = ">=0.1.0" },
+    { name = "account-lane-double", specifier = ">=0.2.0" },
     { name = "keyring", specifier = ">=25.5" },
     { name = "lane-double-controls", specifier = ">=0.3.0" },
     { name = "pytest", specifier = ">=8.3.4,<9.0.0" },

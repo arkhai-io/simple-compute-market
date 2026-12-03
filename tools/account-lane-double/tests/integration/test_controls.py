@@ -128,7 +128,7 @@ def test_ending_an_accounts_refresh_tokens_refuses_their_next_refresh(revoke: bo
         refresh_token = double.sign_in()["refresh_token"]
         writeback = double.access_token(refresh_token, double.writeback_endpoint)
         end = controls.revoke_refresh_tokens if revoke else controls.expire_refresh_tokens
-        assert end(SUBJECT).ended == 1
+        assert end(SUBJECT).ended == 2
         assert end(SUBJECT).ended == 0
 
     with double.oauth() as client, pytest.raises(ClientOAuthError) as refused:

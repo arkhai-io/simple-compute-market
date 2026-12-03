@@ -129,8 +129,27 @@ def test_a_refresh_gives_an_access_token_for_each_resource(double: Double) -> No
     with double.oauth() as client:
         market = client.refresh_token(double.url("/token"), refresh_token=refresh_token,
                                       resource=MARKET_RESOURCE)
-    writeback = _written_back(double, refresh_token)
+    writeback = _written_back(double, market["refresh_token"])
     assert claims_of(market["access_token"])["sub"] == writeback["sub"] == SUBJECT
+
+
+def test_a_refresh_rotates_and_reuse_past_the_grace_ends_the_session(double: Double) -> None:
+    original = double.sign_in()["refresh_token"]
+    endpoint = double.url("/token")
+    with double.oauth() as client:
+        first = client.refresh_token(endpoint, refresh_token=original)
+        second = client.refresh_token(endpoint, refresh_token=first["refresh_token"])
+    assert len({original, first["refresh_token"], second["refresh_token"]}) == 3
+    assert claims_of(second["access_token"])["sub"] == SUBJECT
+
+    with double.controls() as controls:
+        controls.set_time(T0 + double.fixture.refresh_reuse_grace_seconds + 1)
+    with double.oauth() as client, pytest.raises(ClientOAuthError) as refused:
+        client.refresh_token(endpoint, refresh_token=original)
+    assert refused.value.error == "invalid_grant"
+    with double.oauth() as client, pytest.raises(ClientOAuthError) as ended:
+        client.refresh_token(endpoint, refresh_token=second["refresh_token"])
+    assert ended.value.error == "invalid_grant"
 
 
 def test_a_certificate_is_dated_by_the_doubles_time(double: Double) -> None:

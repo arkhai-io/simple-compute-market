@@ -54,7 +54,7 @@ client is registered, `arkhai-market-cli`; a request naming another is refused
   characters, another response type, a resource the double does not serve, no
   account programmed (`access_denied`) — goes back to the redirect. A code lasts
   ten minutes and is redeemed once: a failed redemption spends it too, and a code
-  presented again revokes the refresh token it was redeemed for (RFC 6749
+  presented again revokes the refresh session it was redeemed for (RFC 6749
   §4.1.2). A code verifier not of RFC 7636's form (43 to 128 unreserved
   characters) is `invalid_request`.
 - `POST /device_authorization`: the device grant (RFC 8628), its device code
@@ -66,8 +66,11 @@ client is registered, `arkhai-market-cli`; a request naming another is refused
   8707) — `urn:arkhai:market`, or the writeback endpoint's URL — or the market's
   when it names none; more than one, or one the grant does not cover, is
   `invalid_target`. A grant covers the resources its authorization request named,
-  or both when it named none. The code and device grants add a refresh token,
-  lasting thirty days; a refresh adds none. The market's access token is the
+  or both when it named none. Every grant adds a new refresh token, and the
+  session's refresh tokens last at most thirty days from the first grant. A
+  refresh supersedes the current token. Reuse past the configured grace answers
+  `invalid_grant` and revokes the session's refresh and writeback tokens.
+  The market's access token is the
   account certificate: an RFC 9068 JWT, `typ` `at+jwt`, `alg` `EdDSA`, signed with
   the fixture's key under its `kid`, carrying `iss`, `sub` (the account),
   `aud` `urn:arkhai:market`, `client_id`, `iat`, `exp` thirty minutes later, `jti`
@@ -83,8 +86,9 @@ client is registered, `arkhai-market-cli`; a request naming another is refused
   `403 insufficient_scope`. An empty query (`/writeback?`) is no query: the
   server cannot tell it from none.
 - `POST /revoke`: RFC 7009 revocation, answering `200` for any token, one already
-  invalid among them. Revoking a refresh token revokes the writeback tokens issued
-  under it; a certificate is self-contained and lasts its thirty minutes.
+  invalid among them. Revoking any refresh token revokes its session with the
+  writeback tokens issued under it; a certificate is self-contained and lasts
+  its thirty minutes.
 - `GET /health`.
 
 An account holds one key. Programmed without one, the account's key derives from
@@ -107,7 +111,8 @@ on the API port and authenticated by the fixture's control token:
   `404 device_code_not_found` for a user code never issued,
   `409 device_code_not_pending` for one approved already or expired.
 - `POST /test/accounts/{subject}/refresh-tokens/expire` and `.../revoke` end every
-  live refresh token of the account, answering how many; revoking ends the
+  live refresh token of the account, including tokens still within the reuse
+  grace, answering how many. Revoking ends the
   writeback tokens issued under them too. An account never programmed is
   `404 account_not_found`.
 - Rules (`POST /test/rules`) match an endpoint's `route` — `metadata`,
@@ -128,7 +133,9 @@ The double reads one time source, the time component's
 `ACCOUNT_LANE_DOUBLE_TIME_SOURCE`: `"wall"` by default, `"injected"` in a lane
 whose every party shares one time the scenario sets, so its certificates are dated
 by the lane's time, which the lane's registries check them against. Under injected
-time the instant holds until `POST /test/time` sets it forward.
+time the instant holds until `POST /test/time` sets it forward. The fixture's
+`refresh_reuse_grace_seconds` sets how many seconds of this same time a
+superseded token is still accepted, including the endpoint of the grace.
 
 ## Fixtures
 

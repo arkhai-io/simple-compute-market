@@ -1,6 +1,6 @@
 [project]
 name = "account-lane-double"
-version = "0.1.0"
+version = "0.2.0"
 license = "MIT"
 description = "An HTTPS double of the account service for the VM end-to-end lane: OAuth sign-in, key writeback and account certificates"
 readme = "README.md"

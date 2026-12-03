@@ -13,6 +13,9 @@ issuer = "https://account-double:8443"
 # The one OAuth public client the double serves.
 client_id = "arkhai-market-cli"
 
+# Superseded refresh tokens are accepted for this many seconds of lane time.
+refresh_reuse_grace_seconds = 10
+
 # The seed the double signs account certificates with: the SHA-256 of the label
 # "arkhai.market account lane double issuer key lane-2026-12-a". The key it
 # yields, which a lane's registry pins under kid below, is stated beside it, and

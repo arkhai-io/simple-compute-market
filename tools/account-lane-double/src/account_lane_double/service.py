@@ -74,7 +74,7 @@ WRITEBACK_TOKEN_SECONDS = 300
 CODE_SECONDS = 600
 #: The interval a device client polls at (RFC 8628 §3.2).
 DEVICE_INTERVAL_SECONDS = 5
-#: A refresh token's lifetime; a control ends one sooner.
+#: The lifetime of a session's refresh tokens; a control ends them sooner.
 REFRESH_SECONDS = 30 * 86400
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 # RFC 7636 §4.1: a code verifier is 43 to 128 unreserved characters; an S256
@@ -127,8 +127,8 @@ class _Code:
     resources: frozenset[str]
     expires_at: int
     used: bool = False
-    #: The refresh token the code was redeemed for, revoked if the code is reused.
-    refresh_token: str | None = None
+    #: The session the code was redeemed for, revoked if the code is reused.
+    session: _Session | None = None
 
 
 @dataclass
@@ -140,13 +140,20 @@ class _DeviceCode:
     consumed: bool = False
 
 
-@dataclass
-class _RefreshToken:
+@dataclass(eq=False)
+class _Session:
     subject: str
     resources: frozenset[str]
     expires_at: int
     revoked: bool = False
+    current_refresh: _RefreshToken | None = None
     access_tokens: list[str] = field(default_factory=list)
+
+
+@dataclass
+class _RefreshToken:
+    session: _Session
+    superseded_at: int | None = None
 
 
 @dataclass
@@ -307,7 +314,7 @@ class AccountService:
     def token(self, params: Mapping[str, Sequence[str]]) -> dict[str, Any]:
         """Answer a token request: the code, device code or refresh token grant,
         each giving an access token for the one resource requested — the market's
-        when none is — and the first two a refresh token besides."""
+        when none is — and a refresh token besides."""
 
         self._client(params)
         grant_type = _single(params, "grant_type")
@@ -327,12 +334,10 @@ class AccountService:
                                  f"the grant type {grant_type!r} is not served")
             if resource not in resources:
                 raise OAuthError(400, "invalid_target", "the grant does not cover the resource")
-            refresh_token = secrets.token_urlsafe(32)
-            refresh = self._refresh_tokens[refresh_token] = _RefreshToken(
-                subject=subject, resources=resources, expires_at=now + REFRESH_SECONDS)
+            session = _Session(subject=subject, resources=resources, expires_at=now + REFRESH_SECONDS)
             if code is not None:
-                code.refresh_token = refresh_token
-            return self._access(refresh, resource, now) | {"refresh_token": refresh_token}
+                code.session = session
+            return self._grant(session, resource, now)
 
     def writeback(self, authorization: str | None, *, query: bytes, body: bytes) -> dict[str, Any]:
         """The account's key, exactly as the contract's writeback answer carries it,
@@ -357,8 +362,8 @@ class AccountService:
                             "d": _private_d(key)}}
 
     def revoke(self, params: Mapping[str, Sequence[str]]) -> None:
-        """Revoke a refresh or writeback access token (RFC 7009), and a refresh
-        token's access tokens with it; a token the double does not hold, a
+        """Revoke a refresh session or a writeback access token (RFC 7009), and the
+        session's writeback tokens with it; a token the double does not hold, a
         certificate among them, is answered alike, as already invalid."""
 
         self._client(params)
@@ -368,7 +373,7 @@ class AccountService:
         with self._lock:
             refresh = self._refresh_tokens.get(token)
             if refresh is not None:
-                self._end(refresh, revoke=True)
+                self._end(refresh.session, revoke=True)
             elif (access := self._access_tokens.get(token)) is not None:
                 access.revoked = True
 
@@ -416,10 +421,10 @@ class AccountService:
                 raise ControlError(404, "account_not_found", f"no account {subject} is programmed")
             now = self._clock()
             live = [refresh for refresh in self._refresh_tokens.values()
-                    if refresh.subject == subject and not refresh.revoked
-                    and now < refresh.expires_at]
-            for refresh in live:
-                self._end(refresh, revoke=revoke)
+                    if refresh.session.subject == subject and not refresh.session.revoked
+                    and now < refresh.session.expires_at and self._within_reuse_grace(refresh, now)]
+            for session in {refresh.session for refresh in live}:
+                self._end(session, revoke=revoke)
             return RefreshTokensEnded(subject=subject, ended=len(live))
 
     # --- the grants ------------------------------------------------------------
@@ -429,10 +434,10 @@ class AccountService:
         verifier = _single(params, "code_verifier")
         if verifier is None or not _VERIFIER.match(verifier):
             raise OAuthError(400, "invalid_request", "a code verifier of RFC 7636's form is required")
-        if code is not None and code.used and code.refresh_token is not None:
+        if code is not None and code.used and code.session is not None:
             # A code presented twice may have been intercepted, so what it was
             # redeemed for is revoked (RFC 6749 §4.1.2).
-            self._end(self._refresh_tokens[code.refresh_token], revoke=True)
+            self._end(code.session, revoke=True)
         if code is None or code.used or now >= code.expires_at:
             raise OAuthError(400, "invalid_grant", "the code is not valid")
         # A failed redemption spends the code too, so a verifier cannot be guessed.
@@ -459,21 +464,40 @@ class AccountService:
     def _refresh(self, params: Mapping[str, Sequence[str]], resource: str,
                  now: int) -> dict[str, Any]:
         refresh = self._refresh_tokens.get(_single(params, "refresh_token") or "")
-        if refresh is None or refresh.revoked or now >= refresh.expires_at:
+        if refresh is None or refresh.session.revoked:
             raise OAuthError(400, "invalid_grant", "the refresh token is not valid")
-        if resource not in refresh.resources:
+        session = refresh.session
+        if not self._within_reuse_grace(refresh, now):
+            self._end(session, revoke=True)
+            raise OAuthError(400, "invalid_grant", "the refresh token is not valid")
+        if now >= session.expires_at:
+            raise OAuthError(400, "invalid_grant", "the refresh token is not valid")
+        if resource not in session.resources:
             raise OAuthError(400, "invalid_target", "the grant does not cover the resource")
-        return self._access(refresh, resource, now)
+        return self._grant(session, resource, now)
 
-    def _access(self, refresh: _RefreshToken, resource: str, now: int) -> dict[str, Any]:
+    def _within_reuse_grace(self, refresh: _RefreshToken, now: int) -> bool:
+        return (refresh.superseded_at is None
+                or now <= refresh.superseded_at + self.fixture.refresh_reuse_grace_seconds)
+
+    def _grant(self, session: _Session, resource: str, now: int) -> dict[str, Any]:
+        # An accepted retry still replaces the current token. A token that was
+        # already superseded keeps the original end of its grace.
+        if session.current_refresh is not None:
+            session.current_refresh.superseded_at = now
+        token = secrets.token_urlsafe(32)
+        session.current_refresh = self._refresh_tokens[token] = _RefreshToken(session)
+        return self._access(session, resource, now) | {"refresh_token": token}
+
+    def _access(self, session: _Session, resource: str, now: int) -> dict[str, Any]:
         if resource == MARKET_RESOURCE:
-            token, lifetime = self._certificate(refresh.subject, now), CERTIFICATE_SECONDS
+            token, lifetime = self._certificate(session.subject, now), CERTIFICATE_SECONDS
             self._certificates.add(token)
         else:
             token, lifetime = secrets.token_urlsafe(32), WRITEBACK_TOKEN_SECONDS
-            self._access_tokens[token] = _AccessToken(subject=refresh.subject,
+            self._access_tokens[token] = _AccessToken(subject=session.subject,
                                                       expires_at=now + lifetime)
-            refresh.access_tokens.append(token)
+            session.access_tokens.append(token)
         return {"access_token": token, "token_type": "Bearer", "expires_in": lifetime}
 
     def _certificate(self, subject: str, now: int) -> str:
@@ -488,13 +512,13 @@ class AccountService:
              "jti": secrets.token_urlsafe(16), "cnf": {"jkt": thumbprint}},
             signing, algorithms=["EdDSA"])
 
-    def _end(self, refresh: _RefreshToken, *, revoke: bool) -> None:
+    def _end(self, session: _Session, *, revoke: bool) -> None:
         if revoke:
-            refresh.revoked = True
-            for token in refresh.access_tokens:
+            session.revoked = True
+            for token in session.access_tokens:
                 self._access_tokens[token].revoked = True
         else:
-            refresh.expires_at = self._clock()
+            session.expires_at = self._clock()
 
     # --- request parts -----------------------------------------------------------
 

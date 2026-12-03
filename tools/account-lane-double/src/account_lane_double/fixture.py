@@ -34,6 +34,8 @@ class ServiceFixture:
     signing_key: jwk.OKPKey
     #: The bearer token of the control routes.
     control_token: str
+    #: Seconds after a refresh token was superseded that it may still be used.
+    refresh_reuse_grace_seconds: int
 
 
 def load_fixture(path: Path) -> ServiceFixture:
@@ -51,6 +53,7 @@ def parse_fixture(document: Mapping[str, Any]) -> ServiceFixture:
         seed = _seed(document, "signing_seed")
         stated = _text(document, "signing_key_x")
         control_token = _token(document, "control_token")
+        grace = document["refresh_reuse_grace_seconds"]
     except KeyError as missing:
         raise FixtureError(f"service fixture is missing {missing.args[0]!r}") from None
     parts = urlsplit(issuer)
@@ -62,10 +65,12 @@ def parse_fixture(document: Mapping[str, Any]) -> ServiceFixture:
         Encoding.Raw, PublicFormat.Raw))
     if stated != x:
         raise FixtureError("signing_key_x is not the key of signing_seed")
+    if type(grace) is not int or grace < 0:
+        raise FixtureError("refresh_reuse_grace_seconds must be a nonnegative integer")
     key = jwk.OKPKey.import_key(
         {"kty": "OKP", "crv": "Ed25519", "kid": kid, "x": x, "d": _b64(seed)})
     return ServiceFixture(issuer=issuer, client_id=client_id, signing_key=key,
-                          control_token=control_token)
+                          control_token=control_token, refresh_reuse_grace_seconds=grace)
 
 
 def _b64(raw: bytes) -> str:

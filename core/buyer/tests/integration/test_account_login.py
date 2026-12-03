@@ -19,6 +19,7 @@ import stat
 from collections.abc import Iterator
 from importlib.resources import files
 from pathlib import Path
+from urllib.parse import parse_qs
 
 import httpx
 import injected_time
@@ -137,6 +138,28 @@ def test_a_device_login_by_the_device_grant_creates_the_profile(
     assert any("enter the code" in message for message in shown)
     assert "/device_authorization" in double.paths()
     assert "/authorize" not in double.paths()
+
+
+def test_login_stores_the_refresh_token_returned_by_the_writeback_grant(
+    tmp_path: Path, memory_keyring: MemoryKeyring
+) -> None:
+    double = AccountDouble()
+    token_answers: dict[str, dict] = {}
+
+    def remember_grant(response: httpx.Response) -> None:
+        request = response.request
+        if request.url.path == "/token":
+            grant_type, = parse_qs(request.content.decode())["grant_type"]
+            response.read()
+            token_answers[grant_type] = response.json()
+
+    double.http.event_hooks["response"].append(remember_grant)
+    result, _ = _login(double, tmp_path)
+
+    renewed = token_answers["refresh_token"].get("refresh_token")
+    assert renewed, "the writeback grant did not return a rotated refresh token"
+    assert renewed != token_answers["authorization_code"]["refresh_token"]
+    assert memory_keyring.entries[("arkhai-market", f"{result.profile.profile_id}/session")] == renewed
 
 
 @pytest.mark.parametrize(
@@ -466,9 +489,10 @@ def test_local_logout_ends_the_session_without_revoking(
     assert list(memory_keyring.entries) == [("arkhai-market", f"{profile.profile_id}/key")]
     assert not cache.exists()
     assert double.sent == []
-    # The refresh token was not revoked at the issuer.
+    # The issuer still accepts both the writeback refresh's current token and,
+    # during the grace, the sign-in token that it superseded.
     with double.controls() as controls:
-        assert controls.revoke_refresh_tokens(SUBJECT).ended == 1
+        assert controls.revoke_refresh_tokens(SUBJECT).ended == 2
 
 
 def test_login_after_logout_names_the_session_again(
