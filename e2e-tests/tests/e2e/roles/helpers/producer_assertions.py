@@ -69,6 +69,9 @@ import math
 from dataclasses import dataclass
 from typing import Any, Mapping
 
+from market_identity import AccountCheck, AccountIssuer, Identity, verify_account_certificate
+from market_identity.accounts import account_thumbprint
+
 
 class _Absent:
     """A field the output does not carry."""
@@ -123,6 +126,59 @@ def field(data: Any, path: str) -> Any:
         else:
             return ABSENT
     return value
+
+
+def _jwt_object(part: str, name: str) -> dict[str, Any]:
+    try:
+        value = json.loads(base64.b64decode(
+            part + "=" * (-len(part) % 4), altchars=b"-_", validate=True,
+        ))
+    except (ValueError, binascii.Error):
+        value = ABSENT
+    if not isinstance(value, dict):
+        raise AssertionError(f"account certificate {name}: expected an object, got {type(value).__name__}")
+    return value
+
+
+def assert_account_login(
+    profile: Mapping[str, Any],
+    certificate: str,
+    *,
+    principal: Identity,
+    issuer: AccountIssuer,
+    subject: str,
+    now: int,
+) -> None:
+    """Compare the login's profile and issuer-signed account certificate.
+
+    Exact: the profile's issuer, subject and current principal, and the
+    certificate's type, algorithm, issuer, audience and subject. By relation:
+    the thumbprint of the written-back key and a lifetime of 30 minutes from
+    issue. The pinned key verifies the certificate at the harness's instant.
+    The key id, token id and client id have no expected value.
+    """
+    parts = certificate.split(".")
+    require("account certificate", [Check("compact parts", len(parts), 3)])
+    header, claims = _jwt_object(parts[0], "header"), _jwt_object(parts[1], "claims")
+    issued_at, expires_at = field(claims, "iat"), field(claims, "exp")
+    lifetime = expires_at - issued_at if type(issued_at) is int and type(expires_at) is int else ABSENT
+    require("account login", [
+        Check("profile.account.issuer", field(profile, "account.issuer"), issuer.issuer),
+        Check("profile.account.subject", field(profile, "account.subject"), subject),
+        Check("profile.primary_principal", field(profile, "primary_principal"),
+              principal.model_dump(mode="json"), "the written-back key"),
+        Check("certificate.typ", field(header, "typ"), "at+jwt"),
+        Check("certificate.alg", field(header, "alg"), "EdDSA"),
+        Check("certificate.iss", field(claims, "iss"), issuer.issuer),
+        Check("certificate.aud", field(claims, "aud"), "urn:arkhai:market"),
+        Check("certificate.sub", field(claims, "sub"), subject),
+        Check("certificate.cnf.jkt", field(claims, "cnf.jkt"),
+              account_thumbprint(principal), "the written-back key's thumbprint"),
+        Check("certificate.exp - iat", lifetime, 1800, "seconds since issue"),
+    ])
+    verified = verify_account_certificate(certificate, principal=principal, issuers=(issuer,), now=now)
+    verdict = verified.value if isinstance(verified, AccountCheck) else "valid"
+    require("account login", [Check("certificate verification", verdict, "valid")])
 
 
 def amount(value: Any) -> Any:

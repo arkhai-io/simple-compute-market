@@ -411,7 +411,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-e2e-tests"
-version = "0.3.3"
+version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "alkahest-py" },
@@ -449,6 +449,7 @@ dependencies = [
     { name = "eth-account" },
     { name = "eth-typing" },
     { name = "httpx" },
+    { name = "joserfc" },
     { name = "jsonschema" },
     { name = "lane-double-controls" },
     { name = "pydantic" },
@@ -510,6 +511,7 @@ requires-dist = [
     { name = "eth-typing", specifier = ">=4.0" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "isort", marker = "extra == 'dev'", specifier = ">=5.13" },
+    { name = "joserfc", specifier = ">=1.7" },
     { name = "jsonschema", specifier = ">=4.21" },
     { name = "lane-double-controls", specifier = ">=0.3.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.8" },

@@ -176,7 +176,7 @@ lane against the account double" (`test-compatibility`, added). Touches
 in the `e2e-tests` package, `e2e-tests/config/config-vms-lane.yml`, and
 `e2e-tests/tests/unit/`.
 
-- [ ] 3.1 Add the shared login assertion to `producer_assertions.py`, stating which
+- [x] 3.1 Add the shared login assertion to `producer_assertions.py`, stating which
       fields it compares exactly, by relation and not at all, as its neighbours do
       (D1, D10): the account-bound profile bound to the configured issuer and the
       subject, its key's principal the profile's primary; the certificate's `typ`
@@ -190,7 +190,7 @@ in the `e2e-tests` package, `e2e-tests/config/config-vms-lane.yml`, and
       on a certificate the double's fixture key signs; each exact field altered, a
       thumbprint of another key, an `exp − iat` of 1200, and a certificate no pinned key
       verifies each fail naming the field and both values.
-- [ ] 3.2 Add the harness browser command (D6): an executable in the `e2e-tests`
+- [x] 3.2 Add the harness browser command (D6): an executable in the `e2e-tests`
       package that `BROWSER` names as `<command> %s`, which requests the URL and follows
       its redirects, trusting the CA bundle the run names or the system roots, until a
       redirect names an IP loopback URI, which it requests once and exits 0; any other
@@ -198,7 +198,7 @@ in the `e2e-tests` package, `e2e-tests/config/config-vms-lane.yml`, and
       the last URL's origin and status, never its query. Verify: unit cases in
       `e2e-tests/tests/unit/` against a local stand-in redirecting to a loopback
       listener the test runs, and for each failure.
-- [ ] 3.3 State the lane's account settings in `config-vms-lane.yml`'s `account`
+- [x] 3.3 State the lane's account settings in `config-vms-lane.yml`'s `account`
       section (D11): `refresh_reuse_grace_seconds`, restating the double's fixture, and
       `issuer_entry`, restating `dev-env/registry/config-account-lane.env`'s
       `REGISTRY_ACCOUNT_ISSUERS` entry; and hold every value the section restates —
@@ -206,10 +206,30 @@ in the `e2e-tests` package, `e2e-tests/config/config-vms-lane.yml`, and
       new unit test, `test_account_lane_settings`, in `e2e-tests/tests/unit/`, which the section's
       comment has claimed and no test held. Verify: the test passes, and fails naming
       the value when either side is altered.
-- [ ] 3.4 Verification point: `make -C e2e-tests test-unit` (unit) passes;
+- [x] 3.4 Verification point: `make -C e2e-tests test-unit` (unit) passes;
       `change-workflow run pre-commit qualify-account-login-against-the-hosted-service`
       reports no failure.
       End-to-end: none yet; section 4's `e2e_account_login` stages use all three.
+
+### Notes
+
+- The shared assertion compares the profile, exact claims and their relations
+  and verifies the certificate using the registry verifier and pinned issuer.
+  Its tests use the identity kit's signing fixture and prove that disagreements
+  report the field and values instead of disclosing the compact certificate.
+- The browser entry point sends the HTTPS issuer request using the runner's
+  proxy environment and reaches the CLI's IP loopback directly. It bounds
+  both skipping redirects and network calls. The shipped harness wheel moves
+  to 0.4.0 for the new command.
+- `make -C e2e-tests test-unit` passed 1,636 tests with one skip in preparation.
+  Final focused checks passed 60 tests, including signed-claim comparisons,
+  custom CA trust, direct loopback callbacks, proxy routing, error redaction
+  and both sources of lane-setting drift. Local network stand-ins prove
+  the browser's HTTP exchanges and TLS configuration. Fresh compliance
+  checks led to the shared signing fixture, explicit profile mismatch cases,
+  proxy isolation and exercised CA trust.
+- End-to-end: Section 4 adds these helpers to `e2e_account_login` in the VM
+  lane. This section alone exercises them only within the harness suite.
 
 ## 4. The lane twin's shared stages: code grant, rotation, device grant and logout
 

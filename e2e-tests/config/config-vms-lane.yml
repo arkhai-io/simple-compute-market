@@ -15,13 +15,22 @@ payments:
   seller_marketplace_credential: "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a"
 
 # The account service the lane's buyer logs in to: the account lane double, its
-# issuer and client restating tools/account-lane-double/fixtures/service.toml,
-# reached under the lane CA, and its control token for the scenario's controls.
-# Public development values, never for a public network; a repository test holds
-# them to the fixture.
+# issuer, client and grace restating tools/account-lane-double/fixtures/service.toml,
+# with the issuer entry the lane's registry pins. A repository test compares the
+# copies. The double is reached under the lane CA. These public development
+# values must never be used on a public network.
 account:
   issuer: "https://account-double:8443"
   client_id: arkhai-market-cli
+  refresh_reuse_grace_seconds: 10
+  issuer_entry:
+    issuer: "https://account-double:8443"
+    audience: urn:arkhai:market
+    keys:
+      - kty: OKP
+        crv: Ed25519
+        kid: lane-2026-12-a
+        x: sJNa-Vb3aiq5-b1eVM1RPMmSGzXzyHyP6UzQfaORhtE
   ca_bundle_path: /run/lane-doubles/lane-ca.pem
   control_token: account-lane-double-control-public-development-token
 

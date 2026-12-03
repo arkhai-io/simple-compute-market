@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "arkhai-e2e-tests"
-version = "0.3.3"
+version = "0.4.0"
 license = "MIT"
 description = "End-to-end integration tests for Arkhai deployed blockchain environments"
 requires-python = ">=3.13,<3.14"
@@ -29,6 +29,7 @@ dependencies = [
     "pydantic>=2.0",
     # The SSH access helper generates each run's buyer keys with it.
     "cryptography>=42.0",
+    "joserfc>=1.7",
     "python-dotenv>=1.0",
     "rich>=13.0",
     "httpx>=0.27",            # used by storefront smoke and canonical service clients
@@ -112,6 +113,9 @@ dependencies = [
 ]
 
 [tool.uv]
+
+[project.scripts]
+arkhai-e2e-account-browser = "e2e_harness.account_browser:main"
 
 [project.optional-dependencies]
 dev = [
