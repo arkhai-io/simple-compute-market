@@ -38,7 +38,8 @@ waits on this change.
   - **Logout** (D8): `market logout` revokes the session, and the revoked token is refused.
   - **The web client** (D5): a version 3 request the hosted web client signed for the test
     account verifies under the CLI's written-back principal, carrying no certificate, and
-    the market authority's signed answer admits it.
+    the authority the run names answered it 2xx, in a signed answer the topology pairs
+    with it.
 - **The account service rotates refresh tokens** (D3): the contract obliges rotation on
   every refresh, admits a grace the service fixes, and refuses a superseded token past
   it. The account double rotates with a configured grace and revokes the session on
@@ -55,9 +56,9 @@ waits on this change.
 - **Topology requirements, built outside this repository** (D4, D5, D9, D12): an approval
   policy signing the test account in for a dedicated test client by both grants, the
   issuer entry the registries pin, the test account and the account the web client acts
-  for, the reuse grace, the web client's evidence file, and one SCM revision across the
-  services, the CLI and the web client's corpus. This repository states what the scenario
-  needs; the deployment builds it.
+  for, the reuse grace, the web client's evidence file and its answer's pairing, and one
+  SCM revision across the services, the CLI and the web client's corpus. This repository
+  states what the scenario needs; the deployment builds it.
 - **Roadmap and index** (D14): Goal 9's open gaps and "Done when" name this change as the
   qualification the MVP waits on.
 

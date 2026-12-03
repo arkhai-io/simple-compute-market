@@ -71,7 +71,7 @@ modules share, and no stage the twin runs after that output runs live:
 | `market login`, by the authorization code grant (D6) and by the device grant (D4) | the account-bound profile, the written-back key, and the certificate |
 | a refresh through the CLI's certificate source (D3) | a new certificate and a rotated refresh token; the superseded token refused once the grace has passed |
 | `market logout` (D8) | the revoked refresh token refused |
-| the web client's signed request (D5) | its verification under the CLI's principal, and the market's signed answer admitting it |
+| the web client's signed request (D5) | its verification under the CLI's principal, and a signed 2xx answer from the authority the run names to a request of its ID, paired with it by the topology |
 
 The certificate is compared exactly on `typ` (`at+jwt`), `alg` (`EdDSA`), `iss` (the
 configured issuer), `aud` (`urn:arkhai:market`) and `sub` (the test account); by relation
@@ -158,14 +158,25 @@ small and understood, fixed here
 
 The lane twin gains the rotation stages, shared with the live module: a refresh stores a
 new token; the next refresh succeeds with it; and the superseded token, presented through
-the CLI's own client once the grace has passed, is refused `invalid_grant`. A stage
-reaches "the rotating refresh's answer, plus the grace, plus one second" through
-`LaneTime.reach`: lane time in the lane, and live a bounded wall-clock wait for an instant
-the scenario's own request and a stated offset fix
+the CLI's own client once the grace has passed, is refused `invalid_grant`. The instant
+past the grace is the `iat` of the certificate the rotating refresh issued, plus the
+grace, plus one second: that certificate is the access token of the very grant that
+rotated the token, a record the issuer signs as the effect of the scenario's own request,
+verified against the pinned issuer entry, so a stage reaches the instant through
+`LaneTime.reach` as one an authority recorded (`recorded_by_authority`) — lane time in the
+lane, where the double stamps `iat` with lane time, and live a bounded wall-clock wait
 ([`system-tests.md`, "Time a test does not control"](../../../docs/guidance/engineering/system-tests.md#time-a-test-does-not-control)).
-The superseded-token probe runs after the next refresh succeeds and before logout, since
-reuse detection may revoke the session; logout's revocation answers `200` regardless (RFC
-7009).
+The second covers `iat`'s truncation to whole seconds and the grant's own processing
+(design review 10 F2: the instant the harness received the answer is neither one an
+agreement fixes nor one an authority recorded, so the wall-time helper would skip it).
+
+The rotation stages and the superseded-token probe run on the session the code-grant
+login opens, before the device-grant login (D6), and logout runs on the session the
+device-grant login opens (D8). Each probe needs a session the other has not ended: reuse
+detection may revoke every token of the probed session, so a logout after it on the same
+session would see its token refused whatever its revocation did, which answers `200`
+regardless (RFC 7009); and a logout before the probe would make the superseded token's
+refusal trivial (design review 10 F1).
 
 Rejected: the contract permitting rotation without requiring it, which loosens what the
 double proves while the hosted service rotates anyway; the contract staying silent and
@@ -255,15 +266,26 @@ the run's setting, never the request's own audience, which the web client chose.
 account's key never rotates before devices hold their own keys, so a record made earlier
 in the deployment compares the same way.
 
-This proves that the custody signer uses the key the service wrote back, that the web
-client's signature verifies under the revision's kit (D2), and that a deployed market
-authority admitted it — the audience, freshness and replay checks offline verification
-skips. No lane has a double of the web client, so nothing else proves its requests are
-admitted. A missing or unreadable file, or one of another `format`, is a blocked skip
-naming the requirement; a request verifying under another principal or carrying an
-`account`, or an answer that does not verify or is not a 2xx, fails the observation.
+This proves that the custody signer uses the key the service wrote back and that the web
+client's signature verifies under the revision's kit (D2). The answer shows that the
+authority the run names answered 2xx a request bearing that request ID, method and
+operation; that it is the answer to this very request — that the request passed the
+audience, freshness and replay checks offline verification skips — is the topology's
+attestation, a topology requirement as `ACCOUNT.SUBJECT`'s account is. A version 3
+response signs the answered request's method, operation, resource and request ID but
+nothing of its principal, proof or digest, so the run cannot bind the two itself (design
+review 10 F3). No lane has a double of the web client, so this observation is the live
+module's alone (D10). A missing or unreadable file, or one of another `format`, is a
+blocked skip naming the requirement; a request verifying under another principal or
+carrying an `account`, or an answer that does not verify or is not a 2xx, fails the
+observation.
 
-Rejected: the request record alone, which leaves the admission unshown; the web client's
+Rejected: the request record alone, which leaves unshown that any deployed authority
+answered it; a trusted capture seam recording the answer from the same exchange, which
+binds them at the cost of a contract with the web client; the authority's signed response
+binding a digest of the request, a change of the version 3 protocol at every authority —
+both out of proportion to what the qualification needs, the one key the custody signer
+uses, which the request alone proves; the web client's
 own unsigned report, which proves only what it says; the scenario driving the web client
 through its interface, which brings that interface's knowledge and a browser into this
 repository; an authority keeping evidence of buyers' requests for the run to read, which is
@@ -282,8 +304,9 @@ serving no page. Both modules run `market login` with the `BROWSER` environment 
 naming a harness command that requests the URL and follows its redirects to the CLI's
 loopback listener; Python's `webbrowser`, which the CLI opens the browser through, reads
 it first, so nothing for testing ships in the CLI. The code-grant stage runs first, against
-a fresh state directory, and the device grant's login of the same account then also shows
-that a repeated login changes nothing else.
+a fresh state directory, and its session carries the rotation stages (D3); the device
+grant's login of the same account then opens a fresh session, and also shows that a
+repeated login changes nothing else.
 
 Rejected: leaving the browser step proven in process against the double, which leaves the
 default login's interoperability unobserved until a buyer meets it; observing it live but
@@ -307,7 +330,10 @@ A shared stage copies the stored refresh token from the profile's session secret
 `market logout`, and asserts it exits 0, the session reference becomes `null`, and the key
 and the account binding remain; it then presents the copied token through the CLI's own
 client code, `AccountServiceClient.access_token`, and asserts a refusal naming
-`invalid_grant`. It runs after D3's superseded-token probe.
+`invalid_grant`. It runs on the session the device-grant login opened, which no reuse
+probe has touched (D3), so the refusal is logout's revocation; that login's own writeback
+refresh showed the session live, and no probe before logout is made, since presenting the
+token would rotate it and leave the copy superseded.
 
 Rejected: probing with raw HTTP, since the input the form asks for is the repository's own
 client code; leaving the refusal out.
@@ -315,10 +341,13 @@ client code; leaving the refusal out.
 ### D9 — The test account is the deployment's, and nothing is reset between runs
 
 The test account is signed up and used through the web client by the deployment before a
-run; the scenario signs nobody up. Each run's CLI state is a fresh temporary home, each run
-ends its sessions at its logout, and the account's key is stable by contract, so nothing is
-reset at the account. A run failing before logout leaves sessions the caller may revoke and
-the next run does not need revoked.
+run; the scenario signs nobody up. Each run's CLI state is a fresh temporary home and the
+account's key is stable by contract, so nothing is reset at the account. A run's
+device-grant session ends at its logout; its code-grant session ends at the reuse probe
+where the service revokes the session on reuse, and otherwise lapses under the service's
+lifetimes, since a repeated login replaces the stored token without revoking the one
+before. Those sessions, and any a run failing before logout leaves, the caller may revoke,
+and the next run does not need revoked.
 
 Rejected: a reset step in the scenario, which needs knowledge only the account service
 holds, while the account's key must not change.
@@ -369,7 +398,8 @@ requirements are prose beside its description in `e2e-tests/README.md`, "Live
 verification", naming no infrastructure
 ([`test-compatibility`, "Each live verification scenario states its topology requirements"](../../specs/test-compatibility/spec.md#requirement-each-live-verification-scenario-states-its-topology-requirements)):
 the approval policy for both grants (D4, D6), the issuer entry, the test account and the
-test client, the one SCM revision (D2), the web client's evidence file (D5) and the grace.
+test client, the one SCM revision (D2), the web client's evidence file with its answer the
+authority's answer to its request (D5), and the grace.
 `TESTING.md`'s "Live verification" and "Private Service Dependencies" and the double's
 README describe the result.
 
