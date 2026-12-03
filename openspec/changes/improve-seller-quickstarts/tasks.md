@@ -55,13 +55,48 @@ Deliver the independently usable real disposable-host procedure and preserve its
 
 End-to-end: `e2e_bare_metal_deal` is the related real whole-host lifecycle scenario, and `e2e_bare_metal_introduction` covers the introduction path; the standard pipeline does not supply the disposable-host acceptance. Neither a VM nor mock provisioning run proves this guide's host access, teardown, or revocation.
 
+### Section 2 handoff notes
+
+- The authored procedure and scoped documentation checks do not qualify a
+  physical host. No disposable-host rehearsal has been performed; 2.3 remains
+  open until a qualified or scheduled operator-owned venue is available.
+- `e2e_bare_metal_deal` and `e2e_bare_metal_introduction` are related source
+  evidence, not a rehearsal of this public guide. Mock provisioning is not a
+  bare-metal acceptance substitute.
+- Independent R4 review accepted all four reported corrections and the guide's
+  12 links. The tested checks were documentation citations, change index,
+  task structure, and whitespace only; no live command or rental was run.
+- Section 3.1 remains: compare and reconcile shared credential wording, TEST
+  configuration and billing language, lifecycle pause/restart semantics,
+  preview limits, rerun identity handling, read-back and targeted-close checks.
+  Expected domain-specific interfaces remain distinct: VM uses capacity
+  projection refresh and `market listing` commands; bare metal uses the
+  `site-projections` lifecycle step and `market bare-metal` commands.
+
 ## 3. Cross-guide consistency
 
 Reconcile shared terminology and navigation after both guide slices (D1, D5); edit only `docs/seller-quickstart.md` and `docs/bare-metal-seller-quickstart.md` in this section, including the exact headings named in sections 1 and 2.
 
-- [ ] 3.1 Align the two guides' seller/registry/site/payment credential boundaries, safe rerun identity guidance, lifecycle pause and restart semantics, preview limits, signed registry read-back, timeout handling, troubleshooting cases, and targeted-close preservation checks while retaining each guide's distinct host and evidence scope; verify the complete changed-document set with `make check-doc-citations CHANGE=improve-seller-quickstarts` and `change-workflow check index`.
+- [x] 3.1 Align the two guides' seller/registry/site/payment credential boundaries, safe rerun identity guidance, lifecycle pause and restart semantics, preview limits, signed registry read-back, timeout handling, troubleshooting cases, and targeted-close preservation checks while retaining each guide's distinct host and evidence scope; verify the complete changed-document set with `make check-doc-citations CHANGE=improve-seller-quickstarts` and `change-workflow check index`.
 
 End-to-end: `e2e_vm_real_provisioning`, `e2e_bare_metal_deal`, and `e2e_bare_metal_introduction` are related scenarios described above; they do not exercise the two public walkthroughs as a whole. No existing pipeline scenario is evidence of the guide rehearsals, and no CI workflow is owed for this documentation-only slice.
+
+### Section 3 handoff notes
+
+- Independent review of the exact frozen four-file source passed with no findings
+  (review receipt SHA-256 `cf621de822c55dc16e2660ba49a3cd755c52e3122662ec6f061e70f1c29ebda8`).
+  It accepted the cross-guide consistency and additive VM prerequisite correction
+  without replacing the distinct VM/KVM and physical-host procedures.
+- `make check-doc-citations CHANGE=improve-seller-quickstarts`,
+  `change-workflow check index`, `change-workflow check tasks
+  improve-seller-quickstarts`, `change-workflow check round-view`, and
+  `git diff --check` passed on the frozen source. No functional tests or live
+  seller rehearsal were run for this documentation-only task.
+- The end-to-end scenarios named above are related evidence, not full guide
+  rehearsals. Tasks 1.3 and 2.3 remain unchecked and open; neither the real KVM
+  walkthrough nor the disposable physical-host walkthrough was performed.
+- This documentation-only section creates no push-only CI evidence
+  obligation.
 
 ## 4. Closeout
 
