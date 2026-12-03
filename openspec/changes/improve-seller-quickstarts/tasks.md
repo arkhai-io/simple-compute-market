@@ -4,11 +4,46 @@
 
 Deliver the independently usable real KVM/Ansible VM procedure and its scoped mock-evidence distinction (D2–D4); edit `docs/seller-quickstart.md` only in this section. Target the existing `## 2. Configure`, `## 4. Prepare your KVM hosts`, `## 5. Bring it up`, `## 6. Preview and publish`, `## Offering on-demand and spot`, and `## Common pitfalls` headings. The related public acceptance is the clean KVM-capable Linux VM walkthrough; qualification may use an already qualified, scheduled, or otherwise approved safe venue under its applicable controls.
 
-- [ ] 1.1 Update `docs/seller-quickstart.md` with the approved-seller prerequisites and credential ownership, real `compose/seller.yml` SSH/Ansible path, introduction-only offer followed by a reserved TEST rental, buyer discovery, and On-demand/Spot follow-ons including billing, buyer stop, and seller preemption; verify every command and endpoint against its CLI help, route, or source and retain the documented host smoke check as a real Ansible ping.
-- [ ] 1.2 Document safe staging and targeted retirement in `docs/seller-quickstart.md`: start/restart without eligible capacity, pause and confirm lifecycle status, stage inventory, refresh through `POST /api/v1/admin/capacity/projections/refresh`, confirm the configured site and fresh loaded source generation, check effective terms, preview the intended candidate while paused and confirm no candidate was published, then resume and verify its signed listing; on incomplete, stale, invalid, or unavailable inputs remain paused. Include process-local pause/restart behavior, captured seller/listing IDs, authoritative `market listing show` read-back after authenticated targeted close, and preservation checks for other listings and existing deals. Verify these steps against the documented routes, version/status fields, CLI commands, and listing-close controller; do not imply dry-run pauses loops or reports all settlement terms.
-- [ ] 1.3 Independently follow the VM guide from clean preparation through introduction and reserved TEST paths, signed registry read-back, restart, and one targeted close using the supported real KVM/Ansible flow; record step results and venue provenance, or leave live acceptance explicitly open if no already qualified or scheduled venue matches. Keep `PROVISIONING_MODE=mock docker compose -p simple-market-service -f compose.vms.yml -f compose.vms-local.yml up -d` as separately scoped development evidence and verify the guide says it proves mock delivery only, not a real KVM rental. Verify the VM guide's command/source links resolve with `make check-doc-citations CHANGE=improve-seller-quickstarts`.
+- [x] 1.1 Update `docs/seller-quickstart.md` with the approved-seller prerequisites and credential ownership, real `compose/seller.yml` SSH/Ansible path, introduction-only offer followed by a reserved TEST rental, buyer discovery, and On-demand/Spot follow-ons including billing, buyer stop, and seller preemption; verify every command and endpoint against its CLI help, route, or source and retain the documented host smoke check as a real Ansible ping. **Note:** the real Ansible path, mock-only command, `pool-override` commands (including required `--site`, `--pool`, and `--mode` arguments), VM introduction command, buyer listing commands, reserved TEST `market buy`, and deal stop commands were checked against source and the buyer/operator guides; the enabled contact profile, priority, per-site contact, and Secret-overlay custody keyset were checked against the capability configuration docs. The mock stack is explicitly scoped to development delivery and its committed identities are not for public networks.
+- [x] 1.2 Document safe staging and targeted retirement in `docs/seller-quickstart.md`: start/restart without eligible capacity, pause and confirm lifecycle status, stage inventory, refresh through `POST /api/v1/admin/capacity/projections/refresh`, confirm the configured site and fresh loaded source generation, check effective terms, preview the intended candidate while paused and confirm no candidate was published, then resume and verify its signed listing; on incomplete, stale, invalid, or unavailable inputs remain paused. Include process-local pause/restart behavior, captured seller/listing IDs, authoritative `market listing show` read-back after authenticated targeted close, and preservation checks for other listings and existing deals. Verify these steps against the documented routes, version/status fields, CLI commands, and listing-close controller; do not imply dry-run pauses loops or reports all settlement terms. **Note:** source checks covered lifecycle pause/resume and projection refresh in `domains/vms/storefront/src/market_storefront/controllers/admin_controller.py`, lifecycle fields in `domains/vms/storefront/src/market_storefront/services/system_service.py`, version routes in `kit/site/src/market_site/router.py`, and targeted close/read-back in the controller and buyer CLI. A restart retains existing signed registry records, so the guide compares those by captured ID and only expects an unlisted new candidate to remain absent.
+- [ ] 1.3 Independently follow the VM guide from clean preparation through introduction and reserved TEST paths, signed registry read-back, restart, and one targeted close using the supported real KVM/Ansible flow; record step results and venue provenance, or leave live acceptance explicitly open if no already qualified or scheduled venue matches. Keep `PROVISIONING_MODE=mock docker compose -p simple-market-service -f compose.vms.yml -f compose.vms-local.yml up -d` as separately scoped development evidence and verify the guide says it proves mock delivery only, not a real KVM rental. Verify the VM guide's command/source links resolve with `make check-doc-citations CHANGE=improve-seller-quickstarts`. **Note:** all 22 local Markdown links and headings were resolved with a direct filesystem/anchor check; `make check-doc-citations CHANGE=improve-seller-quickstarts` also passed. The public walkthrough is still unrun.
 
-End-to-end: `e2e_vm_real_provisioning` is the related real-provisioning scenario when run in its protected lane; it is not evidence that the public quickstart rehearsal ran. Existing VM mock-mode evidence remains separately scoped and is not a substitute for that rehearsal.
+End-to-end: `e2e_vm_real_provisioning` is the related real-provisioning scenario when run in its protected lane; it is not evidence that the public quickstart rehearsal ran. Existing VM mock-mode evidence remains separately scoped and is not a substitute for that rehearsal. Owed by validation: none.
+
+### Section 1 handoff notes
+
+- `e2e_vm_real_provisioning` is related real-provisioning evidence, not a
+  rehearsal of this public walkthrough. No live KVM venue was used in this
+  section. Task 1.3 remains open until the guide is independently followed on a
+  qualified or scheduled KVM venue; keep mock-mode evidence scoped to mock
+  delivery only.
+- This documentation-only section has no push-only CI evidence obligation.
+- The first independent section review found three issues in the frozen draft:
+  the override read command lacked required identity flags, introduction
+  configuration omitted the enabled/profile/priority/custody details, and the
+  restart wording treated existing signed records as expected absent. Those
+  points were corrected in the guide; the reviewer is rerunning against the
+  refreshed freeze.
+- The second independent pass confirmed those repairs and found one remaining
+  introduction sequencing gap. The guide now configures contact and custody
+  before initial startup, installs the introduction-only override while held
+  before first resume, and suppresses newly eligible supply before a
+  configuration-changing restart. The same-held sequence remains the next step
+  after restart.
+- Independent R3 re-verification accepted the section 1 documentation slice.
+  The real KVM walkthrough in 1.3 remains open because no qualified or
+  scheduled venue has been used.
+- A later clean-shell Compose render exposed six required public identity
+  fields, two private signer environment-file references, and the missing
+  storefront Secret overlay mount in the base seller stack. Section 5 now
+  documents those inputs and a local
+  read-only overlay for `storefront.secrets.toml`. The inert `config --quiet`
+  render parses configuration only; it does not start a container or rehearse
+  a host. Tasks 1.3 and 2.3 remain open.
+- Reconciled the guide against current `origin/dev` (`e0a8cc3057af287c6e23ec9473e59189f85ee7c5`). The seller Compose file, VM storefront image configuration, and settings schema are unchanged; the updated upstream VM guide's pool-resolved delivery-deadline and site-reclaim wording is carried here. Upstream buyer account-certificate support leaves the documented introduction command unchanged and is described by the buyer quickstart on the current DEV base.
+- The first pre-commit attempt picked Anaconda Python 3.10 and failed because
+  `tomllib` was unavailable. Rerunning with the workflow tool's Python 3.13
+  environment first on `PATH` passed the full pre-commit.
 
 ## 2. Bare-metal seller quickstart
 
