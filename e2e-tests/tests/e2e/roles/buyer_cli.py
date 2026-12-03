@@ -343,8 +343,9 @@ class BuyerCli:
         *,
         background: bool = False,
         timeout: float = 180.0,
+        extra_environment: Mapping[str, str] | None = None,
     ) -> MarketRun:
-        """Spawn ``market <args>``.
+        """Spawn ``market <args>``, applying the call's environment overrides last.
 
         Foreground (``background=False``): block until exit; the returned
         :class:`MarketRun` has ``completed`` set and ``returncode``
@@ -362,7 +363,7 @@ class BuyerCli:
             p.stem for p in self.run_dir.glob("*.jsonl")
         ) if self.run_dir.exists() else frozenset()
 
-        env = {**os.environ, **self.environment()}
+        env = {**os.environ, **self.environment(), **(extra_environment or {})}
 
         cmd = [str(self.binary), "--config", str(self.config_path), *args_list]
         log.info("[buyer_cli] %s", " ".join(cmd))

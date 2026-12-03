@@ -699,7 +699,11 @@ class BuyerProfileService:
             set_account_session(current, value.profile_id, None),
             expected_revision=current.revision,
         )
-        certificate_cache.unlink(missing_ok=True)
+        try:
+            certificate_cache.unlink(missing_ok=True)
+        except NotADirectoryError:
+            # A file occupying a parent directory means no certificate was cached.
+            pass
         self.providers.delete(session)
         return written.profile(value.profile_id)
 

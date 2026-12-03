@@ -236,22 +236,36 @@ in the `e2e-tests` package, `e2e-tests/config/config-vms-lane.yml`, and
 Delivers `e2e_account_login` restructured onto shared stages: a code-grant login whose
 session carries rotation and the superseded-token probe, then a device-grant login
 opening a fresh session, the lane's own registry reads, and logout on the device-grant
-session. Implements D3 (the rotation stages and their order), D6, D8, D10;
-requirement "The account login runs in the VM lane against the account double"
-(`test-compatibility`, added). Touches
+session. Implements D1 (reading the actual grant certificate), D3 (the rotation
+stages and their order), D6, D8, D10. Requirements "Login writes the account key into
+an account-bound profile" (`marketplace-identity`, modified) and "The account login
+runs in the VM lane against the account double" (`test-compatibility`, added).
+Touches the buyer CLI and its integration tests in `core/buyer/`,
 a new stage module, `account_login_stages`, in `e2e-tests/tests/e2e/roles/helpers/`,
 `e2e-tests/tests/e2e/roles/scenarios/vms/test_account_login.py`, and
 `e2e-tests/pyproject.toml`.
 
-- [ ] 4.1 Create the shared stage module `account_login_stages.py` beside the other
+- [x] 4.1 After reconciliation and session storage, cache the exact sign-in grant's
+      market certificate in the existing owner-only XDG cache under the profile's
+      session lock (D1, D3, D6). Take the lock before publishing the profile on first
+      login. A cache write failure leaves the login successful. Keep certificate
+      bytes out of CLI output and profile metadata. Verify: buyer integration cases
+      for the exact certificate from both grants, the owner-only mode, the lock at
+      first profile publication, a refused login, a failed cache write, and logout
+      deletion. The concurrent-refresh fixture clears the login cache before
+      exercising rotation.
+- [x] 4.2 Create the shared stage module `account_login_stages.py` beside the other
       stage helpers, its bodies touching no double control (D10; `test-doubles.md`,
       "Shared stages never depend on a double"): the code-grant login, running `market
       login` with `BROWSER` naming 3.2's command; the device-grant login, running
-      `market login --device`, reading and logging the user code and handing it to an
-      approval callable the module supplies (the lane's control; live, none, D4) before
-      waiting for the CLI within a bound; each followed by 3.1's assertion; the
+      `market login --device`, reading and logging the user code before waiting for
+      the CLI within a bound. Between those steps the lane approves through its own
+      control, while the live deployment approves independently (D4).
+      Each login starts without a cached certificate
+      and applies 3.1's assertion to the certificate that login cached. Add the
       rotation stages, refreshing in the harness's process through the CLI's own
-      `AccountCertificateSource` pointed at the buyer's home (D10) — a refresh storing a
+      `AccountCertificateSource` pointed at the buyer's home (D10), clearing the
+      disposable cache before each refresh. Show a refresh storing a
       new token, the next refresh succeeding with it — and the superseded-token probe,
       reaching the `iat` of the certificate the rotating refresh issued plus the grace
       plus one second through `LaneTime.reach(..., recorded_by_authority=True)` and
@@ -263,24 +277,50 @@ a new stage module, `account_login_stages`, in `e2e-tests/tests/e2e/roles/helper
       token's fingerprint, never a token. Verify: unit cases in `e2e-tests/tests/unit/`
       for the pure parts — the instant computed from a certificate's `iat` and the
       grace, and the fingerprint logged in place of a token.
-- [ ] 4.2 Restructure `test_account_login.py` onto the stages, in D3's order: the
+- [x] 4.3 Restructure `test_account_login.py` onto the stages, in D3's order: the
       double programs a fresh account and the registry's descriptor lists its issuer
       (lane-only); the code-grant login; rotation and the superseded-token probe on its
       session; the device-grant login, approving through `approve_device` in a stage of
-      the lane's alone, and its assertion that only the session's token changed; the
+      the lane's alone, and its assertion that the session's token is replaced while
+      profile metadata and the key are unchanged; the
       lane's registry reads with the broken certificate refused (lane-only, as today);
       logout on the device-grant session (D3, D6, D8, D10). Its docstring states the
       stages and which are the lane's alone. Verify: the module collects under
       `e2e_account_login`, and `make -C e2e-tests test-e2e-vm` passes it.
-- [ ] 4.3 Correct the `e2e_account_login` marker's description in
+- [x] 4.4 Correct the `e2e_account_login` marker's description in
       `e2e-tests/pyproject.toml`, which names the code grant alone and no rotation or
-      logout, to the stages 4.2 runs. Verify: the description names both grants,
+      logout, to the stages 4.3 runs. Verify: the description names both grants,
       rotation and logout.
-- [ ] 4.4 Verification point: `make -C e2e-tests test-unit` (unit) and `make -C
-      e2e-tests test-e2e-vm` (system, the VM lane) pass;
+- [x] 4.5 Verification point: `make -C core/buyer test` (unit and integration against
+      the double in process), `make -C e2e-tests test-unit` (unit), and `make -C
+      e2e-tests test-e2e-vm` (system, the VM lane) pass.
       `change-workflow run pre-commit qualify-account-login-against-the-hosted-service`
       reports no failure.
       End-to-end: `e2e_account_login` (VM lane).
+
+### Notes
+
+- Successful login keeps its exact sign-in certificate in the owner-only XDG
+  cache after reconciliation and session storage, under the same session lock.
+  The profile and key remain unchanged on repeat login. The CLI does not print
+  the certificate. Both grant responses are checked against the cached bytes.
+  An unusable cache leaves a login that can refresh in memory and still remove
+  its token on logout. The buyer suite passed 294 unit and integration tests.
+- The device stage clears the prior disposable certificate before launching the
+  grant, and the rotation stages clear it before each forced refresh. They
+  prove stored replacement tokens, verified certificate issue time, and
+  invalid_grant on reuse after grace. Separate device login and logout show a
+  fresh session and revocation of the token actually held at logout.
+- The harness suite passed 1,640 tests with one skip during preparation.
+  The isolated VM Compose lane collected and passed all 12
+  `e2e_account_login` tests against the account double and registry. Its runner
+  used the candidate's wheelhouse digest. The last rerun kept the same
+  service and runner images and mounted the corrected test scenario. The VM
+  plugin presents listings as a human view, while a fan-in can still exit
+  successfully after a registry refusal. The lane checks for that error
+  explicitly and exercises the authenticated refusal for a broken signature.
+- End-to-end: `e2e_account_login` (VM lane). The account scenario uses mock
+  provisioning and proves no hosted account-service behavior.
 
 ## 5. The web client's evidence and the live run's settings
 
@@ -446,11 +486,13 @@ change's directory under `docs/attachments/`.
 - [ ] 8.9 Promotion: write the permanent documents and complete the design-promotion
       record in `design.md`:
       - D1: `docs/development/TESTING.md`, "Live verification" (the account login's
-        live verification and its observations); the owner's principle choosing the
-        live verification form by default to
-        `docs/guidance/engineering/system-tests.md`, "Locally verifiable and
-        external-topology scenarios", stated with a neutral example;
-        `test-compatibility/spec.md` by the archive's merge.
+        live verification and its observations), and `test-compatibility/spec.md`
+        by the archive's merge. Promote the account login's use of the disposable
+        cache to `marketplace-identity/spec.md` by the archive's merge and
+        `marketplace-identity/architecture.md`, "Account login and the account
+        service". Promote the owner's principle choosing the live verification form
+        by default to `docs/guidance/engineering/system-tests.md`, "Locally
+        verifiable and external-topology scenarios", stated with a neutral example.
       - D2: `docs/development/TESTING.md`, "Live verification" — a live run uses any
         revision the deployment puts in the development environment, labelled as its
         source revision, with no release candidate.

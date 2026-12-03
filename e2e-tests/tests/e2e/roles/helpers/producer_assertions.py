@@ -148,14 +148,15 @@ def assert_account_login(
     issuer: AccountIssuer,
     subject: str,
     now: int,
-) -> None:
+) -> int:
     """Compare the login's profile and issuer-signed account certificate.
 
     Exact: the profile's issuer, subject and current principal, and the
     certificate's type, algorithm, issuer, audience and subject. By relation:
     the thumbprint of the written-back key and a lifetime of 30 minutes from
     issue. The pinned key verifies the certificate at the harness's instant.
-    The key id, token id and client id have no expected value.
+    The key id, token id and client id have no expected value. Return the
+    signed issue instant once every assertion holds.
     """
     parts = certificate.split(".")
     require("account certificate", [Check("compact parts", len(parts), 3)])
@@ -179,6 +180,7 @@ def assert_account_login(
     verified = verify_account_certificate(certificate, principal=principal, issuers=(issuer,), now=now)
     verdict = verified.value if isinstance(verified, AccountCheck) else "valid"
     require("account login", [Check("certificate verification", verdict, "valid")])
+    return int(issued_at)
 
 
 def amount(value: Any) -> Any:

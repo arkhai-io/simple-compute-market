@@ -73,6 +73,14 @@ modules share, and no stage the twin runs after that output runs live:
 | `market logout` (D8) | the revoked refresh token refused |
 | the web client's signed request (D5) | its verification under the CLI's principal, and a signed 2xx answer from the authority the run names to a request of its ID, paired with it by the topology |
 
+The login assertion reads the exact market certificate returned by the CLI's sign-in
+grant from the account profile's owner-only XDG certificate cache. After reconciling
+the written-back key and storing the session, login writes that certificate to the
+existing disposable cache on a best-effort basis. The assertion reads the cache
+immediately after each login, starting with no cached certificate for that login.
+A missing entry fails the assertion. A later refresh would present a different
+grant's certificate and cannot establish this observation.
+
 The certificate is compared exactly on `typ` (`at+jwt`), `alg` (`EdDSA`), `iss` (the
 configured issuer), `aud` (`urn:arkhai:market`) and `sub` (the test account); by relation
 on `cnf.jkt`, the written-back key's thumbprint, and `exp − iat`, 1800 seconds; and not at
@@ -155,6 +163,13 @@ stores last can leave a superseded token, which the next refresh past the grace 
 as reuse, ending the session. This is a defect rotation with reuse detection exposes,
 small and understood, fixed here
 (the workflow's "Defects found during a change").
+
+Login holds the same profile session lock while writing the session and caching the
+sign-in certificate (D1). A first login takes the lock before publishing the profile
+so a command that discovers it can refresh only after the cache write. Login succeeds
+if the cache cannot be written. A subsequent command can obtain a certificate from
+the stored session. The rotation stages clear the disposable cache to require a
+refresh through the certificate source at each step.
 
 The lane twin gains the rotation stages, shared with the live module: a refresh stores a
 new token; the next refresh succeeds with it; and the superseded token, presented through
@@ -304,9 +319,11 @@ serving no page. Both modules run `market login` with the `BROWSER` environment 
 naming a harness command that requests the URL and follows its redirects to the CLI's
 loopback listener; Python's `webbrowser`, which the CLI opens the browser through, reads
 it first, so nothing for testing ships in the CLI. The code-grant stage runs first, against
-a fresh state directory, and its session carries the rotation stages (D3); the device
-grant's login of the same account then opens a fresh session, and also shows that a
-repeated login changes nothing else.
+a fresh state directory, and its session carries the rotation stages (D3). The
+device-grant login of the same account opens a fresh session and replaces its refresh
+token at the existing reference. It writes its own grant certificate to the same
+disposable cache and leaves the profile metadata and key unchanged. The shared assertion
+checks each grant's own certificate as D1 describes.
 
 Rejected: leaving the browser step proven in process against the double, which leaves the
 default login's interoperability unobserved until a buyer meets it; observing it live but
@@ -390,8 +407,9 @@ module naming it, as the live modules do.
 
 ### D12 — Where the requirements land
 
-`marketplace-identity` gains the account service's rotation obligation and the CLI's
-serialized refresh (D3). `test-compatibility` gains the lane account login, with its
+`marketplace-identity` gains the account service's rotation obligation, the CLI's
+serialized refresh (D3), and login's best-effort cache write (D1).
+`test-compatibility` gains the lane account login, with its
 code-grant, rotation and logout stages and the double's rotation, and the live
 verification of the account login with its observations. Each live module's topology
 requirements are prose beside its description in `e2e-tests/README.md`, "Live

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import stat
 from concurrent.futures import Future
 from dataclasses import replace
@@ -10,11 +11,19 @@ from threading import Barrier, Thread
 from urllib.parse import parse_qs
 
 import httpx
-from market_identity import AccountIssuer, AccountView, verify_account_certificate
+import pytest
+from market_identity import (
+    AccountIssuer,
+    AccountView,
+    ProfileRepository,
+    ProfileStore,
+    verify_account_certificate,
+)
 
 from account_double import FIXTURE, SUBJECT, AccountDouble, login_client, profile_service, state_environ
 from core_buyer.account_certificates import AccountCertificateSource, CertificateCache
 from core_buyer.account_login import MARKET_RESOURCE, AccountLogin, CredentialChoice, certificate_cache_path
+from core_buyer.profile_service import BuyerProfileService
 
 
 def test_the_cache_is_written_owner_only_in_an_owner_only_directory(tmp_path: Path) -> None:
@@ -38,6 +47,32 @@ def test_a_cache_others_can_read_or_a_link_is_not_read(tmp_path: Path) -> None:
     target.chmod(0o600)
     cache.path.symlink_to(target)
     assert cache.load() is None
+
+
+def test_a_new_profile_is_published_with_its_session_locked(tmp_path: Path) -> None:
+    class ObservedRepository(ProfileRepository):
+        def replace(self, candidate: ProfileStore, *, expected_revision: int) -> ProfileStore:
+            written = super().replace(candidate, expected_revision=expected_revision)
+            published = ProfileRepository(self.path).load().selected()
+            lock_path = self.path.with_name(f".{published.profile_id}.session.lock")
+            with lock_path.open("rb") as lock, pytest.raises(BlockingIOError):
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return written
+
+    profiles = BuyerProfileService(
+        repository=ObservedRepository(tmp_path / "data" / "profiles.json"),
+        run_logs_directory=tmp_path / "runs",
+    )
+    login = AccountLogin(
+        login_client(AccountDouble()), profiles, environ=state_environ(tmp_path)
+    ).login(
+        profile_name=None,
+        device=False,
+        credential=CredentialChoice.KEYRING,
+        credential_file=tmp_path / "key",
+        show=lambda _message: None,
+    )
+    assert login.created
 
 
 class _RendezvousCache(CertificateCache):
@@ -75,6 +110,7 @@ def test_concurrent_refreshes_reuse_one_certificate_and_keep_the_rotated_session
     assert account is not None and account.session is not None
     first_token = profiles.load_secret(account.session).decode()
     cache_path = certificate_cache_path(profile.profile_id, environ)
+    cache_path.unlink()
     rendezvous = Barrier(2)
     warnings: list[str] = []
     refreshes: list[tuple[str, dict]] = []

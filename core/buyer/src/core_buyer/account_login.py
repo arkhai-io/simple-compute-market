@@ -30,7 +30,6 @@ from __future__ import annotations
 import base64
 import binascii
 import json
-import os
 import ssl
 import threading
 import time
@@ -53,6 +52,7 @@ from market_config.config_loader import get_dotted
 from market_identity import (
     AccountBinding,
     BuyerProfile,
+    CredentialProviderError,
     CredentialProviderKind,
     CredentialReference,
     Ed25519Signer,
@@ -61,6 +61,7 @@ from market_identity import (
     require_https_issuer,
 )
 
+from core_buyer.certificate_cache import CertificateCache, certificate_cache_path
 from core_buyer.profile_service import BuyerProfileService
 
 #: The resource indicator of the market's access token, the account certificate.
@@ -783,18 +784,6 @@ def account_references(
     )
 
 
-def certificate_cache_path(
-    profile_id: uuid.UUID, environ: Mapping[str, str] | None = None
-) -> Path:
-    """The path of a profile's cached market certificate, in the CLI's XDG state
-    directory; logout deletes it with the session."""
-
-    values = environ if environ is not None else os.environ
-    state = values.get("XDG_STATE_HOME")
-    base = Path(state) if state else Path.home() / ".local" / "state"
-    return (base / "arkhai" / "buyer" / "certificates" / f"{profile_id}.jwt").absolute()
-
-
 @dataclass(frozen=True, slots=True)
 class LoginResult:
     profile: BuyerProfile
@@ -850,7 +839,10 @@ class AccountLogin:
             with self.profiles.session_lock(bound.profile_id):
                 bound, _ = self.profiles.bound_profile(bound.profile_id)
                 key, refresh_token = self._writeback(metadata, signed_in)
-                return self._renew(bound, key, claims, refresh_token, profile_name, issuer=metadata.issuer)
+                return self._renew(
+                    bound, key, claims, refresh_token, profile_name,
+                    issuer=metadata.issuer, certificate=signed_in.certificate,
+                )
         key, refresh_token = self._writeback(metadata, signed_in)
         reconcile(key, claims)
         # Another first login may establish the binding while writeback runs.
@@ -858,7 +850,10 @@ class AccountLogin:
         if bound is not None:
             with self.profiles.session_lock(bound.profile_id):
                 bound, _ = self.profiles.bound_profile(bound.profile_id)
-                return self._renew(bound, key, claims, refresh_token, profile_name, issuer=metadata.issuer)
+                return self._renew(
+                    bound, key, claims, refresh_token, profile_name,
+                    issuer=metadata.issuer, certificate=signed_in.certificate,
+                )
         account = AccountBinding(issuer=metadata.issuer, subject=key.subject, session=None)
         name = profile_name or DEFAULT_PROFILE_NAME
         existing = self.profiles.profile_named(name)
@@ -872,15 +867,19 @@ class AccountLogin:
         key_reference, session_reference = account_references(
             profile_id, credential=credential, credential_file=credential_file
         )
-        result = self.profiles.create_account_profile(
-            profile_id=profile_id,
-            name=name,
-            principal=key.principal,
-            key_reference=key_reference,
-            key_secret=key.secret,
-            account=account.model_copy(update={"session": session_reference}),
-            refresh_token=refresh_token,
-        )
+        # Hold the lock before publishing the profile so its first reader cannot
+        # refresh the session and cache a newer certificate before login caches its own.
+        with self.profiles.session_lock(profile_id):
+            result = self.profiles.create_account_profile(
+                profile_id=profile_id,
+                name=name,
+                principal=key.principal,
+                key_reference=key_reference,
+                key_secret=key.secret,
+                account=account.model_copy(update={"session": session_reference}),
+                refresh_token=refresh_token,
+            )
+            self._cache_certificate(profile_id, signed_in.certificate)
         return LoginResult(profile=result.profile, created=True, selected=result.selected)
 
     def _renew(
@@ -892,6 +891,7 @@ class AccountLogin:
         name: str | None,
         *,
         issuer: str,
+        certificate: str,
     ) -> LoginResult:
         reconcile(key, claims, bound_primary=bound.primary_principal)
         if name is not None and name.casefold() != bound.name.casefold():
@@ -900,7 +900,15 @@ class AccountLogin:
                 f"to profile {bound.name!r}, not {name!r}"
             )
         result = self.profiles.renew_account_session(bound.profile_id, refresh_token=refresh_token)
+        self._cache_certificate(bound.profile_id, certificate)
         return LoginResult(profile=result.profile, created=False, selected=result.selected)
+
+    def _cache_certificate(self, profile_id: uuid.UUID, certificate: str) -> None:
+        try:
+            CertificateCache(certificate_cache_path(profile_id, self._environ)).store(certificate)
+        except (OSError, CredentialProviderError, ValueError):
+            # A later command can obtain a certificate from the stored session.
+            pass
 
     def _writeback(
         self, metadata: IssuerMetadata, signed_in: SignedIn

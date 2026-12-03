@@ -40,6 +40,7 @@ from account_double import (
     profile_service,
     state_environ,
 )
+from core_buyer.account_certificates import AccountCertificateSource
 from core_buyer.account_login import (
     MARKET_RESOURCE,
     AccountLogin,
@@ -49,7 +50,9 @@ from core_buyer.account_login import (
     RevocationFailed,
     certificate_cache_path,
 )
+from core_buyer.certificate_cache import CertificateCache
 from market_identity import (
+    BuyerProfile,
     CredentialProviderKind,
     CredentialReference,
     Ed25519Signer,
@@ -59,6 +62,20 @@ from market_identity import (
 )
 
 runner = CliRunner()
+
+
+def _grant_answers(double: AccountDouble) -> dict[str, dict]:
+    answers: dict[str, dict] = {}
+
+    def remember_grant(response: httpx.Response) -> None:
+        request = response.request
+        if request.url.path == "/token":
+            grant_type, = parse_qs(request.content.decode())["grant_type"]
+            response.read()
+            answers[grant_type] = response.json()
+
+    double.http.event_hooks["response"].append(remember_grant)
+    return answers
 
 
 def _login_service(double: AccountDouble, tmp_path: Path) -> AccountLogin:
@@ -100,7 +117,9 @@ def _store(tmp_path: Path) -> dict:
 def test_a_browser_login_by_the_code_grant_creates_a_selected_account_profile(
     tmp_path: Path, memory_keyring: MemoryKeyring
 ) -> None:
-    result, shown = _login(double := AccountDouble(), tmp_path)
+    double = AccountDouble()
+    grants = _grant_answers(double)
+    result, shown = _login(double, tmp_path)
 
     assert result.created and result.selected
     profile = result.profile
@@ -113,6 +132,12 @@ def test_a_browser_login_by_the_code_grant_creates_a_selected_account_profile(
         provider=CredentialProviderKind.KEYRING,
         locator=f"arkhai-market/{profile.profile_id}/session",
     )
+    certificate = grants["authorization_code"]["access_token"]
+    cache = certificate_cache_path(profile.profile_id, state_environ(tmp_path))
+    assert cache.read_text(encoding="ascii") == certificate
+    assert stat.S_IMODE(cache.stat().st_mode) == 0o600
+    assert stat.S_IMODE(cache.parent.stat().st_mode) == 0o700
+    assert certificate not in json.dumps(_store(tmp_path))
     # The keyring holds the written-back key, whose principal is the profile's, and
     # the refresh token, which the double accepts.
     seed = memory_keyring.entries[("arkhai-market", f"{profile.profile_id}/key")]
@@ -132,6 +157,7 @@ def test_a_device_login_by_the_device_grant_creates_the_profile(
     tmp_path: Path, memory_keyring: MemoryKeyring
 ) -> None:
     double = AccountDouble()
+    grants = _grant_answers(double)
     result, shown = _login(double, tmp_path, device=True)
 
     assert result.created
@@ -139,22 +165,17 @@ def test_a_device_login_by_the_device_grant_creates_the_profile(
     assert any("enter the code" in message for message in shown)
     assert "/device_authorization" in double.paths()
     assert "/authorize" not in double.paths()
+    cache = certificate_cache_path(result.profile.profile_id, state_environ(tmp_path))
+    assert cache.read_text(encoding="ascii") == grants[
+        "urn:ietf:params:oauth:grant-type:device_code"
+    ]["access_token"]
 
 
 def test_login_stores_the_refresh_token_returned_by_the_writeback_grant(
     tmp_path: Path, memory_keyring: MemoryKeyring
 ) -> None:
     double = AccountDouble()
-    token_answers: dict[str, dict] = {}
-
-    def remember_grant(response: httpx.Response) -> None:
-        request = response.request
-        if request.url.path == "/token":
-            grant_type, = parse_qs(request.content.decode())["grant_type"]
-            response.read()
-            token_answers[grant_type] = response.json()
-
-    double.http.event_hooks["response"].append(remember_grant)
+    token_answers = _grant_answers(double)
     result, _ = _login(double, tmp_path)
 
     renewed = token_answers["refresh_token"].get("refresh_token")
@@ -248,6 +269,7 @@ def test_a_written_back_key_the_certificate_does_not_bind_stores_nothing(
         _login(double, tmp_path)
     assert memory_keyring.entries == {}
     assert not (tmp_path / "data" / "profiles.json").exists()
+    assert not (tmp_path / "state" / "arkhai" / "buyer" / "certificates").exists()
 
 
 def test_a_writeback_naming_another_account_stores_nothing(
@@ -284,14 +306,17 @@ def test_a_first_login_into_a_secret_file_stores_owner_only_files(tmp_path: Path
     assert create_signer(IdentityScheme.ED25519, key_file.read_bytes()).identity == profile.primary_principal
 
 
-def test_a_repeated_login_replaces_only_the_refresh_token(
+def test_a_repeated_login_replaces_the_session_token_and_cached_certificate(
     tmp_path: Path, memory_keyring: MemoryKeyring
 ) -> None:
     double = AccountDouble()
+    grants = _grant_answers(double)
     first, _ = _login(double, tmp_path)
     written = (tmp_path / "data" / "profiles.json").read_bytes()
     session = ("arkhai-market", f"{first.profile.profile_id}/session")
     first_token = memory_keyring.entries[session]
+    cache = certificate_cache_path(first.profile.profile_id, state_environ(tmp_path))
+    first_certificate = cache.read_text(encoding="ascii")
     observed = _observe_session_lock(double, tmp_path, first.profile.profile_id, "/token", "/writeback")
 
     second, _ = _login(double, tmp_path)
@@ -301,7 +326,55 @@ def test_a_repeated_login_replaces_only_the_refresh_token(
     assert second.profile == first.profile
     assert (tmp_path / "data" / "profiles.json").read_bytes() == written
     assert memory_keyring.entries[session] != first_token
+    assert cache.read_text(encoding="ascii") == grants["authorization_code"]["access_token"]
+    assert cache.read_text(encoding="ascii") != first_certificate
     assert len(memory_keyring.entries) == 2
+
+
+@pytest.mark.parametrize("state", ("blocked", "unnormalized"))
+def test_login_keeps_the_session_when_the_certificate_cannot_be_cached(
+    tmp_path: Path, memory_keyring: MemoryKeyring, state: str
+) -> None:
+    state_path = tmp_path / "state"
+    if state == "blocked":
+        state_path.write_text("occupied")
+    else:
+        state_path = state_path / ".."
+    double = AccountDouble()
+    grants = _grant_answers(double)
+    profiles = profile_service(tmp_path)
+    login = AccountLogin(
+        login_client(double), profiles, environ={"XDG_STATE_HOME": str(state_path)}
+    )
+    result = login.login(
+        profile_name=None,
+        device=False,
+        credential=CredentialChoice.KEYRING,
+        credential_file=None,
+        show=lambda _message: None,
+    )
+
+    profile, account = profiles.bound_profile(result.profile.profile_id)
+    assert profile == result.profile
+    assert account.session is not None
+    first = grants["refresh_token"]["refresh_token"]
+    assert profiles.load_secret(account.session).decode() == first
+    cache = CertificateCache(certificate_cache_path(
+        profile.profile_id, {"XDG_STATE_HOME": str(state_path)},
+    ))
+    assert cache.load() is None
+    source = AccountCertificateSource(
+        profile, account, client=lambda: login_client(double),
+        profiles=profiles, cache=cache, now=double.time.now, warn=lambda _message: None,
+    )
+    assert source.certificate() == grants["refresh_token"]["access_token"]
+    previous = profiles.load_secret(account.session).decode()
+    assert previous == grants["refresh_token"]["refresh_token"] and previous != first
+    assert cache.load() is None
+
+    ended = login.logout(profile=None, local=False)
+    assert ended.revoked and ended.profile.account.session is None
+    assert ("arkhai-market", f"{profile.profile_id}/session") not in memory_keyring.entries
 
 
 def test_login_renews_a_binding_established_during_first_writeback(
@@ -350,6 +423,8 @@ def test_a_repeated_login_receiving_another_key_stores_nothing(
     first, _ = _login(double, tmp_path)
     entries = dict(memory_keyring.entries)
     store = _store(tmp_path)
+    cache = certificate_cache_path(first.profile.profile_id, state_environ(tmp_path))
+    certificate = cache.read_bytes()
     other = Ed25519Signer(b"r" * 32)
     with double.controls() as controls:
         controls.program_account(
@@ -367,6 +442,7 @@ def test_a_repeated_login_receiving_another_key_stores_nothing(
     assert first.profile.primary_principal.identifier in message
     assert memory_keyring.entries == entries
     assert _store(tmp_path) == store
+    assert cache.read_bytes() == certificate
 
 
 def test_login_naming_a_profile_holding_another_key_refuses(
@@ -458,21 +534,18 @@ def test_an_unusable_credential_file_is_refused_before_any_request(tmp_path: Pat
 # --- logout ----------------------------------------------------------------------
 
 
-def _logged_in(
-    tmp_path: Path, memory_keyring: MemoryKeyring
-) -> tuple[AccountDouble, object, Path]:
+def _logged_in(tmp_path: Path) -> tuple[AccountDouble, BuyerProfile, Path]:
     double = AccountDouble()
     result, _ = _login(double, tmp_path)
     cache = certificate_cache_path(result.profile.profile_id, state_environ(tmp_path))
-    cache.parent.mkdir(parents=True, mode=0o700)
-    cache.write_text("cached-certificate", encoding="utf-8")
+    assert cache.is_file()
     return double, result.profile, cache
 
 
 def test_logout_revokes_then_deletes_the_session_keeping_the_profile(
     tmp_path: Path, memory_keyring: MemoryKeyring
 ) -> None:
-    double, profile, cache = _logged_in(tmp_path, memory_keyring)
+    double, profile, cache = _logged_in(tmp_path)
     observed = _observe_session_lock(double, tmp_path, profile.profile_id, "/revoke")
 
     result = _login_service(double, tmp_path).logout(profile=None, local=False)
@@ -494,7 +567,7 @@ def test_logout_revokes_then_deletes_the_session_keeping_the_profile(
 def test_logout_whose_revocation_fails_changes_nothing(
     tmp_path: Path, memory_keyring: MemoryKeyring, failure: str
 ) -> None:
-    double, profile, cache = _logged_in(tmp_path, memory_keyring)
+    double, profile, cache = _logged_in(tmp_path)
     entries, store = dict(memory_keyring.entries), _store(tmp_path)
     if failure == "unreachable":
         def unreachable(request: httpx.Request) -> httpx.Response:
@@ -523,7 +596,7 @@ def test_logout_whose_revocation_fails_changes_nothing(
 def test_local_logout_ends_the_session_without_revoking(
     tmp_path: Path, memory_keyring: MemoryKeyring
 ) -> None:
-    double, profile, cache = _logged_in(tmp_path, memory_keyring)
+    double, profile, cache = _logged_in(tmp_path)
     double.sent.clear()
 
     result = _login_service(double, tmp_path).logout(profile="account", local=True)
@@ -542,7 +615,7 @@ def test_local_logout_ends_the_session_without_revoking(
 def test_login_after_logout_names_the_session_again(
     tmp_path: Path, memory_keyring: MemoryKeyring
 ) -> None:
-    double, profile, _cache = _logged_in(tmp_path, memory_keyring)
+    double, profile, _cache = _logged_in(tmp_path)
     _login_service(double, tmp_path).logout(profile=None, local=False)
 
     again, _ = _login(double, tmp_path)
@@ -600,10 +673,12 @@ def test_market_login_and_logout(
     tmp_path: Path, memory_keyring: MemoryKeyring, command: AccountDouble
 ) -> None:
     config = _config(tmp_path, _ACCOUNT)
+    grants = _grant_answers(command)
     logged_in = runner.invoke(cli.build_app(domains=[]), ["--config", str(config), "login", "--json"])
     assert logged_in.exit_code == 0, _output(logged_in)
     shown = json.loads(logged_in.stdout.strip().splitlines()[-1])
     assert shown["account"]["subject"] == SUBJECT and shown["selected"] is True
+    assert grants["authorization_code"]["access_token"] not in _output(logged_in)
 
     logged_out = runner.invoke(cli.build_app(domains=[]), ["--config", str(config), "logout"])
     assert logged_out.exit_code == 0, _output(logged_out)

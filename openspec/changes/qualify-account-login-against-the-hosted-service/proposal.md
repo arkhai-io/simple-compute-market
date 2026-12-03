@@ -29,9 +29,10 @@ waits on this change.
   outputs through assertions the two modules share. Its observations:
   - **Code-grant login** (D6) and **device-grant login** (D4): `market login` against the
     hosted issuer with no CA bundle; the account-bound profile, its key reconciling with
-    the certificate's `sub` and `cnf.jkt`, `sub` the test account, and the certificate
-    verifying against the issuer entry the deployment's registries pin. The second login
-    of the same account changes nothing else.
+    the actual grant certificate's `sub` and `cnf.jkt`, `sub` the test account, and the
+    certificate verifying against the issuer entry the deployment's registries pin.
+    The second login of the same account replaces the refresh token and cached
+    certificate while preserving the profile metadata and key.
   - **Rotation** (D3): a refresh stores a new refresh token, the next refresh succeeds
     with it, and the superseded token is refused `invalid_grant` once the service's grace,
     read from the topology, has passed.
@@ -45,6 +46,10 @@ waits on this change.
   it. The account double rotates with a configured grace and revokes the session on
   reuse, and the CLI serializes its refreshes per profile, so two processes refreshing at
   once never leave a superseded token stored.
+- **Login caches the grant certificate** (D1, D3): after reconciling the written-back key
+  and storing the session, the CLI writes the sign-in grant's exact market certificate
+  to the existing owner-only cache on a best-effort basis. Both modules read the
+  certificate directly from this cache for their login assertions.
 - **The lane twin gains stages** shared with the live module (D3, D6, D8, D10): the code
   grant through a harness browser command, rotation, and logout; its approval through the
   double's control becomes a stage of the lane's alone.
@@ -80,14 +85,16 @@ None.
 ### Modified Capabilities
 
 - `marketplace-identity`: the account service rotates refresh tokens and refuses a
-  superseded one past its grace; the CLI serializes its refreshes per profile.
+  superseded one past its grace. The CLI serializes its refreshes per profile and
+  caches the sign-in grant certificate on successful login.
 - `test-compatibility`: the lane account login with its new stages and the double's
   rotation, and the live verification of the account login.
 
 ## Impact
 
 - **Buyer CLI** (`core/buyer`): a per-profile lock around the session's refresh, in the
-  certificate source and login.
+  certificate source and login, and a shared certificate cache populated at login
+  and refresh.
 - **Account double** (`tools/account-lane-double`): rotation, a configured reuse grace,
   and the session revoked on reuse.
 - **e2e harness**: a shared stage module, the shared login assertion, a harness browser
@@ -110,7 +117,9 @@ None.
 
 - D1: the hosted account login's live verification and its observations to
   `openspec/specs/test-compatibility/spec.md` (archive) and
-  `docs/development/TESTING.md`, "Live verification"; the owner's principle choosing the
+  `docs/development/TESTING.md`, "Live verification". Login's use of the cache to
+  `openspec/specs/marketplace-identity/spec.md` (archive) and its `architecture.md`,
+  "Account login and the account service". The owner's principle choosing the
   live verification form by default — it proves only that external parties behave as
   their doubles did and re-proves none of the lanes' glue, the complete form chosen where
   one run is cheaper than several — to `docs/guidance/engineering/system-tests.md`,
