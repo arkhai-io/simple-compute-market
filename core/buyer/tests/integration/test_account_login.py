@@ -14,6 +14,7 @@ answer at the transport.
 from __future__ import annotations
 
 import base64
+import fcntl
 import json
 import stat
 from collections.abc import Iterator
@@ -291,14 +292,55 @@ def test_a_repeated_login_replaces_only_the_refresh_token(
     written = (tmp_path / "data" / "profiles.json").read_bytes()
     session = ("arkhai-market", f"{first.profile.profile_id}/session")
     first_token = memory_keyring.entries[session]
+    observed = _observe_session_lock(double, tmp_path, first.profile.profile_id, "/token", "/writeback")
 
     second, _ = _login(double, tmp_path)
 
+    assert observed == ["/token", "/writeback"]
     assert not second.created
     assert second.profile == first.profile
     assert (tmp_path / "data" / "profiles.json").read_bytes() == written
     assert memory_keyring.entries[session] != first_token
     assert len(memory_keyring.entries) == 2
+
+
+def test_login_renews_a_binding_established_during_first_writeback(
+    tmp_path: Path, memory_keyring: MemoryKeyring,
+) -> None:
+    double = AccountDouble()
+    concurrent = []
+
+    def another_login(response: httpx.Response) -> None:
+        if response.request.url.path == "/writeback":
+            double.http.event_hooks["response"].remove(another_login)
+            result, _ = _login(double, tmp_path)
+            concurrent.append(result)
+
+    double.http.event_hooks["response"].append(another_login)
+    main, _ = _login(double, tmp_path)
+
+    first, = concurrent
+    assert first.created and not main.created
+    assert first.profile == main.profile
+    assert len(memory_keyring.entries) == 2
+
+
+def _observe_session_lock(double, base: Path, profile_id, *endpoints: str) -> list[str]:
+    observed: list[str] = []
+
+    def observe(request: httpx.Request) -> None:
+        if request.url.path == "/token":
+            fields = parse_qs(request.content.decode())
+            if fields.get("grant_type") != ["refresh_token"]:
+                return
+        if request.url.path in endpoints:
+            lock_path = base / "data" / f".{profile_id}.session.lock"
+            with lock_path.open("ab") as lock, pytest.raises(BlockingIOError):
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            observed.append(request.url.path)
+
+    double.http.event_hooks["request"].append(observe)
+    return observed
 
 
 def test_a_repeated_login_receiving_another_key_stores_nothing(
@@ -431,9 +473,11 @@ def test_logout_revokes_then_deletes_the_session_keeping_the_profile(
     tmp_path: Path, memory_keyring: MemoryKeyring
 ) -> None:
     double, profile, cache = _logged_in(tmp_path, memory_keyring)
+    observed = _observe_session_lock(double, tmp_path, profile.profile_id, "/revoke")
 
     result = _login_service(double, tmp_path).logout(profile=None, local=False)
 
+    assert observed == ["/revoke"]
     assert result.revoked and result.ended
     assert result.profile.account.session is None
     assert result.profile.account.subject == SUBJECT

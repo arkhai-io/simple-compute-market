@@ -844,27 +844,22 @@ class AccountLogin:
             ) from None
         metadata = client.metadata()
         signed_in = client.sign_in(metadata, device=device, show=show)
-        writeback = client.access_token(
-            metadata, signed_in.refresh_token, metadata.writeback_endpoint
-        )
-        # The session keeps the newest refresh token the issuer handed out.
-        refresh_token = writeback.refresh_token or signed_in.refresh_token
-        key = client.write_back(metadata, writeback.value)
         claims = certificate_claims(signed_in.certificate)
-        bound = self.profiles.account_profile(metadata.issuer, key.subject)
-        reconcile(key, claims, bound_primary=bound.primary_principal if bound else None)
-        account = AccountBinding(issuer=metadata.issuer, subject=key.subject, session=None)
+        bound = self.profiles.account_profile(metadata.issuer, claims.subject)
         if bound is not None:
-            if profile_name is not None and profile_name.casefold() != bound.name.casefold():
-                raise AccountLoginError(
-                    f"login refused: account {key.subject} at {metadata.issuer} is bound "
-                    f"to profile {bound.name!r}, not {profile_name!r}"
-                )
-            result = self.profiles.renew_account_session(
-                bound.profile_id,
-                refresh_token=refresh_token.encode("utf-8"),
-            )
-            return LoginResult(profile=result.profile, created=False, selected=result.selected)
+            with self.profiles.session_lock(bound.profile_id):
+                bound, _ = self.profiles.bound_profile(bound.profile_id)
+                key, refresh_token = self._writeback(metadata, signed_in)
+                return self._renew(bound, key, claims, refresh_token, profile_name, issuer=metadata.issuer)
+        key, refresh_token = self._writeback(metadata, signed_in)
+        reconcile(key, claims)
+        # Another first login may establish the binding while writeback runs.
+        bound = self.profiles.account_profile(metadata.issuer, key.subject)
+        if bound is not None:
+            with self.profiles.session_lock(bound.profile_id):
+                bound, _ = self.profiles.bound_profile(bound.profile_id)
+                return self._renew(bound, key, claims, refresh_token, profile_name, issuer=metadata.issuer)
+        account = AccountBinding(issuer=metadata.issuer, subject=key.subject, session=None)
         name = profile_name or DEFAULT_PROFILE_NAME
         existing = self.profiles.profile_named(name)
         if existing is not None:
@@ -884,32 +879,65 @@ class AccountLogin:
             key_reference=key_reference,
             key_secret=key.secret,
             account=account.model_copy(update={"session": session_reference}),
-            refresh_token=refresh_token.encode("utf-8"),
+            refresh_token=refresh_token,
         )
         return LoginResult(profile=result.profile, created=True, selected=result.selected)
 
-    def logout(self, *, profile: str | None, local: bool) -> LogoutResult:
-        bound, account = self.profiles.bound_profile(profile)
-        if account.session is None:
-            return LogoutResult(profile=bound, revoked=False, ended=False)
-        if not local:
-            client = self._client()
-            if account.issuer != client.settings.issuer:
-                raise AccountLoginError(
-                    f"profile {bound.name!r} is bound to {account.issuer}, but [Account] "
-                    f"issuer is {client.settings.issuer}; configure that issuer to "
-                    "log out, or run `market logout --local`"
-                )
-            try:
-                metadata = client.metadata()
-            except AccountLoginError as exc:
-                raise RevocationFailed(str(exc)) from exc
-            refresh_token = self.profiles.load_secret(account.session).decode("utf-8")
-            client.revoke(metadata, refresh_token)
-        ended = self.profiles.end_account_session(
-            bound.profile_id,
-            certificate_cache=certificate_cache_path(bound.profile_id, self._environ),
+    def _renew(
+        self,
+        bound: BuyerProfile,
+        key: WrittenBackKey,
+        claims: CertificateClaims,
+        refresh_token: bytes,
+        name: str | None,
+        *,
+        issuer: str,
+    ) -> LoginResult:
+        reconcile(key, claims, bound_primary=bound.primary_principal)
+        if name is not None and name.casefold() != bound.name.casefold():
+            raise AccountLoginError(
+                f"login refused: account {key.subject} at {issuer} is bound "
+                f"to profile {bound.name!r}, not {name!r}"
+            )
+        result = self.profiles.renew_account_session(bound.profile_id, refresh_token=refresh_token)
+        return LoginResult(profile=result.profile, created=False, selected=result.selected)
+
+    def _writeback(
+        self, metadata: IssuerMetadata, signed_in: SignedIn
+    ) -> tuple[WrittenBackKey, bytes]:
+        client = self._client()
+        writeback = client.access_token(
+            metadata, signed_in.refresh_token, metadata.writeback_endpoint
         )
+        refresh_token = writeback.refresh_token or signed_in.refresh_token
+        return client.write_back(metadata, writeback.value), refresh_token.encode("utf-8")
+
+    def logout(self, *, profile: str | None, local: bool) -> LogoutResult:
+        bound, _ = self.profiles.bound_profile(profile)
+        # Revoke the current token and remove its local session before another
+        # operation can refresh it or replace it with a new login.
+        with self.profiles.session_lock(bound.profile_id):
+            bound, account = self.profiles.bound_profile(bound.profile_id)
+            if account.session is None:
+                return LogoutResult(profile=bound, revoked=False, ended=False)
+            if not local:
+                client = self._client()
+                if account.issuer != client.settings.issuer:
+                    raise AccountLoginError(
+                        f"profile {bound.name!r} is bound to {account.issuer}, but [Account] "
+                        f"issuer is {client.settings.issuer}; configure that issuer to "
+                        "log out, or run `market logout --local`"
+                    )
+                try:
+                    metadata = client.metadata()
+                except AccountLoginError as exc:
+                    raise RevocationFailed(str(exc)) from exc
+                refresh_token = self.profiles.load_secret(account.session).decode("utf-8")
+                client.revoke(metadata, refresh_token)
+            ended = self.profiles.end_account_session(
+                bound.profile_id,
+                certificate_cache=certificate_cache_path(bound.profile_id, self._environ),
+            )
         return LogoutResult(profile=ended, revoked=not local, ended=True)
 
     def _client(self) -> AccountServiceClient:

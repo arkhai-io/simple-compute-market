@@ -192,7 +192,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-bare-metal-buyer"
-version = "0.10.1"
+version = "0.10.2"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-bare-metal" },
@@ -216,7 +216,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_bare_metal_buyer-0.10.1-py3-none-any.whl" },
+    { path = "arkhai_bare_metal_buyer-0.10.2-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -340,7 +340,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-core-buyer"
-version = "0.10.0"
+version = "0.10.1"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -357,7 +357,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_core_buyer-0.10.0-py3-none-any.whl" },
+    { path = "arkhai_core_buyer-0.10.1-py3-none-any.whl" },
 ]
 
 [[package]]

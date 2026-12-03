@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import base64
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from unittest.mock import MagicMock
 
 import httpx
 import injected_time
 import pytest
-from market_identity import AccountBinding, CredentialProviderKind, CredentialReference
+from market_identity import AccountBinding, CredentialProviderKind, CredentialReference, ProfileStoreError
 from market_identity import RequestBinding, TrustedIdentitySet
 from market_identity.fixtures.messages import (
     build_signed_response,
@@ -88,6 +90,8 @@ def _source(
     profiles.load_secret.return_value = b"refresh-token"
     warnings: list[str] = []
     profile = _profile(session)
+    profiles.bound_profile.return_value = (profile, profile.account)
+    profiles.session_lock.side_effect = lambda _profile_id: nullcontext()
     cache = _Cache(cached, fails=cache_fails)
     source = AccountCertificateSource(
         profile,
@@ -131,6 +135,57 @@ def test_a_certificate_with_at_least_the_margin_left_is_sent_as_cached() -> None
 
     assert source.certificate() == cached
     client.metadata.assert_not_called()
+
+
+def test_a_certificate_obtained_while_waiting_for_the_lock_is_used() -> None:
+    source, client, profiles, warnings, cache = _source(cached=_certificate(_NOW - 1))
+    fresh = _certificate(_NOW + 1800)
+
+    @contextmanager
+    def session_lock(_profile_id: str) -> Iterator[None]:
+        cache.store(fresh)
+        yield
+
+    profiles.session_lock.side_effect = session_lock
+
+    assert source.certificate() == fresh
+    profiles.bound_profile.assert_called_once_with(source.profile.profile_id)
+    profiles.load_secret.assert_not_called()
+    client.metadata.assert_not_called()
+    assert warnings == []
+
+
+def test_refresh_presents_the_token_in_the_session_read_under_the_lock() -> None:
+    source, client, profiles, warnings, _cache = _source()
+    updated = _profile(CredentialReference(
+        provider=CredentialProviderKind.KEYRING, locator="arkhai-market/profile/updated-session"
+    ))
+
+    @contextmanager
+    def session_lock(_profile_id: str) -> Iterator[None]:
+        profiles.bound_profile.return_value = (updated, updated.account)
+        profiles.load_secret.return_value = b"current-token"
+        yield
+
+    profiles.session_lock.side_effect = session_lock
+
+    assert source.certificate() == _certificate(_NOW + 1800)
+    profiles.load_secret.assert_called_once_with(updated.account.session)
+    assert client.access_token.call_args.args[1:] == ("current-token", "urn:arkhai:market")
+    assert warnings == []
+
+
+def test_refresh_refuses_a_session_ended_while_waiting_for_the_lock() -> None:
+    source, client, profiles, warnings, _cache = _source(cached=_certificate(_NOW - 1))
+    ended = _profile(session=None)
+    profiles.bound_profile.return_value = (ended, ended.account)
+
+    refused = source.certificate()
+
+    assert isinstance(refused, NoCertificate) and "no session" in refused.reason
+    profiles.load_secret.assert_not_called()
+    client.metadata.assert_not_called()
+    assert len(warnings) == 1
 
 
 def test_an_unreachable_issuer_gives_no_certificate_and_one_warning() -> None:
@@ -189,14 +244,31 @@ def test_a_certificate_that_cannot_be_cached_is_still_sent() -> None:
     assert warnings == []
 
 
-def test_a_rotated_refresh_token_that_cannot_be_kept_warns_and_the_certificate_is_sent() -> None:
+@pytest.mark.parametrize(
+    "failure", [ProfileServiceError("no live session"), ProfileStoreError("store unreadable")]
+)
+def test_a_rotated_refresh_token_that_cannot_be_kept_warns_and_the_certificate_is_sent(
+    failure: Exception,
+) -> None:
     source, _client, profiles, warnings, _cache = _source(
         issued=AccessToken(value=_certificate(_NOW + 1800), refresh_token="rotated")
     )
-    profiles.store_session_token.side_effect = ProfileServiceError("no live session")
+    profiles.store_session_token.side_effect = failure
     assert source.certificate() == _certificate(_NOW + 1800)
     (warning,) = warnings
     assert _ISSUER in warning and "market login" in warning
+
+
+def test_a_lock_that_cannot_be_acquired_prevents_refresh() -> None:
+    source, client, profiles, warnings, _cache = _source()
+    profiles.session_lock.side_effect = ProfileStoreError("could not acquire the profile lock")
+
+    refused = source.certificate()
+
+    assert isinstance(refused, NoCertificate) and "profile lock" in refused.reason
+    profiles.load_secret.assert_not_called()
+    client.metadata.assert_not_called()
+    assert len(warnings) == 1
 
 
 def test_a_rotated_refresh_token_replaces_the_session_s() -> None:

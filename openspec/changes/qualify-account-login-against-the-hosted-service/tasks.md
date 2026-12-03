@@ -105,17 +105,17 @@ session's refresh token, refreshing and storing what the refresh returned, with 
 session and the cached certificate read again once the lock is held. Implements D3;
 requirement "The account service rotates refresh tokens and the CLI keeps the newest"
 (`marketplace-identity`, added, the CLI's half). Touches `core/buyer/src/core_buyer/`
-(`profile_service.py`, `account_certificates.py`, `account_login.py`) and, where the
-profile store's lock lives, `kit/identity/src/market_identity/profiles.py`.
+(`profile_service.py`, `account_certificates.py` and `account_login.py`).
 
-- [ ] 2.1 Give the profile service a per-profile session lock: an exclusive `flock` on a
+- [x] 2.1 Give the profile service a per-profile session lock: an exclusive `flock` on a
       lock file named for the profile's UUID beside the profile store, owner-only, as
       `ProfileRepository._locked` takes the store's own lock, held as a context manager
       and released on every exit (D3). It is not the store's lock, so a refresh holding
-      it never blocks another profile's work or the store's own commits. Verify: unit
-      cases in `core/buyer/tests/unit/test_profile_service.py` for the lock file's
-      place and mode and its release after an exception.
-- [ ] 2.2 Refresh under the lock in `AccountCertificateSource._refresh`: take the lock,
+      it never blocks another profile's work or the store's own commits. Verify: library
+      integration in `core/buyer/tests/integration/test_account_profiles.py` for
+      lock file placement, mode and release after an exception, through the OS.
+      It also refuses a symlink and a directory writable by other users.
+- [x] 2.2 Refresh under the lock in `AccountCertificateSource._refresh`: take the lock,
       read the session and the certificate cache again, answer a cached certificate
       another process stored meanwhile while it has the refresh margin left, and
       otherwise refresh with the token read under the lock and store the rotated token
@@ -124,7 +124,7 @@ profile store's lock lives, `kit/identity/src/market_identity/profiles.py`.
       Verify: unit cases in `core/buyer/tests/unit/test_account_certificates.py` for
       the re-read answering the other process's certificate and for the token read
       under the lock being the one presented.
-- [ ] 2.3 Prove two refreshes at once: two certificate sources of one profile, each
+- [x] 2.3 Prove two refreshes at once: two certificate sources of one profile, each
       with its own lock descriptor, refreshing concurrently against the double in
       process with rotation and a grace of 0, leave the session holding the newest
       token the double issued, both answer a valid certificate, and the double records
@@ -132,13 +132,38 @@ profile store's lock lives, `kit/identity/src/market_identity/profiles.py`.
       `core/buyer/tests/integration/test_certificate_cache.py` or a new
       `test_concurrent_refresh.py` beside it. Verify: the test passes, and fails on the
       commit before this section (`change-workflow run test-before`).
-- [ ] 2.4 Verification point: `make -C core/buyer test` (unit; integration against the
+- [x] 2.4 Verification point: `make -C core/buyer test` (unit; integration against the
       double in process) and, where 2.1 touched it, the identity kit's suite pass;
       `change-workflow run pre-commit qualify-account-login-against-the-hosted-service`
       reports no failure.
       End-to-end: `e2e_account_login` (VM lane), its refreshes through `market`; the
       concurrent case is the integration test's alone, since no lane stage runs two
       processes at once.
+
+### Notes
+
+- The buyer profile service uses an owner-only lock named for the profile UUID
+  beside the store. The store-wide lock cannot protect this operation since
+  refresh can write profile metadata while it holds the session lock. The
+  identity kit remains unchanged. The buyer package moves to 0.10.1, and the
+  bare-metal buyer moves to 0.10.2 with a lower bound on the fixed buyer package.
+- Sources reread both the session and the cache under the lock. If there is
+  still a live session and another process kept a fresh certificate, the source
+  shares it without another request. Repeat writeback, logout and account
+  deletion also hold the lock through the session mutation. The repeated
+  login rechecks bindings after first writeback, where a concurrent sign-in
+  can have created one.
+- `make -C core/buyer test` passed 291 unit and integration tests, including
+  real filesystem probes and a simultaneous two-caller case against the
+  rotating double with zero grace. The latter returned one shared certificate
+  and left the issuer's replacement token in the local store. Against the
+  section's starting tree, the same case made two issuer requests and failed
+  its one-refresh assertion. Fresh compliance checks led to the final lock
+  path, ownership checks, deletion and repeat-login protection, bounded
+  concurrency probes, and wire probes that check the lock during rotation,
+  writeback and revocation.
+- End-to-end: `e2e_account_login` (VM lane) uses the serialized refresh. The
+  concurrent case is exercised by the buyer integration suite only.
 
 ## 3. The shared login assertion, the harness browser and the lane's account settings
 

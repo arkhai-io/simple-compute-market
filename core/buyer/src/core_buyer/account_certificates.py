@@ -31,6 +31,7 @@ from market_identity import (
     CredentialProviderError,
     CredentialProviderKind,
     CredentialReference,
+    ProfileStoreError,
     SecretFileCredentialProvider,
 )
 from registry_client import AdmissionRequiredError, CertificateSource, NoCertificate
@@ -126,11 +127,9 @@ class AccountCertificateSource:
     def certificate(self) -> str | NoCertificate:
         # The session decides whether the profile presents as its account: with none,
         # a certificate still cached is not sent.
-        cached = self._cache.load() if self.account.session is not None else None
+        cached = self._fresh_cached() if self.account.session is not None else None
         if cached is not None:
-            expiry = certificate_expiry(cached)
-            if expiry is not None and expiry - self._now() >= REFRESH_MARGIN_SECONDS:
-                return cached
+            return cached
         if self._refused is None:
             refreshed = self._refresh()
             if isinstance(refreshed, str):
@@ -143,14 +142,34 @@ class AccountCertificateSource:
             )
         return self._refused
 
+    def _fresh_cached(self) -> str | None:
+        cached = self._cache.load()
+        if cached is not None:
+            expiry = certificate_expiry(cached)
+            if expiry is not None and expiry - self._now() >= REFRESH_MARGIN_SECONDS:
+                return cached
+        return None
+
     def _refresh(self) -> str | NoCertificate:
+        try:
+            with self._profiles.session_lock(self.profile.profile_id):
+                profile, account = self._profiles.bound_profile(self.profile.profile_id)
+                if account.session is None:
+                    return NoCertificate(
+                        f"profile {profile.name!r} has no session at {account.issuer}"
+                    )
+                cached = self._fresh_cached()
+                if cached is not None:
+                    return cached
+                return self._refresh_session(account.session)
+        except (ProfileServiceError, ProfileStoreError) as exc:
+            return NoCertificate(str(exc))
+
+    def _refresh_session(self, session: CredentialReference) -> str | NoCertificate:
         issuer = self.account.issuer
-        session = self.account.session
-        if session is None:
-            return NoCertificate(f"profile {self.profile.name!r} has no session at {issuer}")
         try:
             refresh_token = self._profiles.load_secret(session).decode("utf-8")
-        except CredentialProviderError:
+        except (CredentialProviderError, UnicodeDecodeError):
             return NoCertificate(f"the session for {issuer} cannot be read")
         try:
             client = self._client()
@@ -168,7 +187,7 @@ class AccountCertificateSource:
                 self._profiles.store_session_token(
                     self.profile.profile_id, token.refresh_token.encode("utf-8")
                 )
-            except (CredentialProviderError, ProfileServiceError) as exc:
+            except (CredentialProviderError, ProfileServiceError, ProfileStoreError) as exc:
                 self._warn(
                     f"the refreshed session for {issuer} could not be kept ({exc}); run "
                     "`market login` if later commands send no account certificate"
