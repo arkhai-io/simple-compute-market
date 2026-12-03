@@ -436,6 +436,11 @@ Two rounds, each reviewed before the next:
   `TESTING.md`. The change then pauses for the coordinator's evidence before pre-closeout
   (D2).
 
+The topology prose in `e2e-tests/README.md` lands in round 2, since the coordinator reads it
+before the run; `TESTING.md`'s description of the result is written at closeout's promotion,
+where the workflow places promotion, once the evidence it describes exists. The pause is
+implemented as a section of its own, receiving and evaluating the summary, after round 2.
+
 Round 1 fixes the stages and the assertion the live module consumes, so its review catches
 an error in them while only the lane uses them; it is also the only round changing a
 production package.
