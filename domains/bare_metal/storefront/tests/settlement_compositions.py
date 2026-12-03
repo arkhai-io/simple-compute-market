@@ -142,7 +142,6 @@ def alkahest_composition(
         registry=registry,
         config=registry.resolve(raw, role="seller"),
         resources={
-            "marketplace_signer": signer,
             "claimant_principal": signer.identity,
             "wallet": wallet,
             "clients": dict(chain_clients),

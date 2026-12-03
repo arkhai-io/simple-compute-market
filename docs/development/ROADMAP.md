@@ -438,8 +438,8 @@ companion records that variable-cost metering is not established.
 What is reusable is real and specific. The settlement runtime, the negotiation
 runtime, the storefront composition seam (`kit/storefront`), the
 capacity/publication kit, and the registry are domain-neutral and need nothing. The credits authority's consumption routes
-charge a key whose first grant pins no request charge the amount sent, under an
-optional idempotency key, and refuse, at any other amount, a key whose first
+charge a key whose first grant pins no request charge the amount sent, and
+refuse, at any other amount, a key whose first
 grant pins one, as every inference key's does; so a charge measured from usage
 needs routes of its own. Issuance — the immutable request with its digest, the deterministic
 fulfillment identity, the client, the rollback, the signed evidence — is generic

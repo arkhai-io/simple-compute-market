@@ -2187,7 +2187,6 @@ def _alkahest_and_contact(signer, *, chain_probe=None, contact=CONTACT_ELSEWHERE
             "contact": contact,
         },
         resources={
-            "marketplace_signer": signer,
             "claimant_principal": signer.identity,
             "wallet": SELLER_WALLET,
             "clients": {"anvil": object()},

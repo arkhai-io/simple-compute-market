@@ -48,10 +48,14 @@ MUST NOT admit a charge on a verification the authority has since refused. The
 authority MUST refuse, uncharged and naming the refusal `charge_mismatch`, a
 `consume` or a batched consume item whose amount differs from the request
 charge pinned on the key's first grant; a key whose first grant pins none MUST
-be charged the amount sent. It MUST apply that refusal after the refusals of
-the key itself — unknown, revoked, or out of scope — and before recognising
-an idempotent replay or weighing the balance, and the refusal MUST carry the
-key's balance.
+be charged the amount sent. The authority MUST answer a consume whose
+idempotency key is already recorded for its key as a duplicate, charging
+nothing, when its amount is the amount recorded under it or its key's first
+grant pins none, after refusing an unknown or out-of-scope key and before judging the
+key's status. It MUST apply the `charge_mismatch` refusal after the refusals
+of the key itself — unknown, out of scope, or revoked — and before weighing
+the balance, to a repeat at another amount under a recorded idempotency key
+as to any other consume, and the refusal MUST carry the key's balance.
 
 #### Scenario: A key is topped up from another listing
 
@@ -86,6 +90,13 @@ key's balance.
 - **WHEN** a trusted caller repeats an applied consume under the same
   idempotency key at an amount other than the key's pinned charge
 - **THEN** the authority refuses it as `charge_mismatch`, not as a duplicate
+
+#### Scenario: A pinned key's consume is retried after its key was revoked
+
+- **WHEN** a consume at a key's pinned charge applies, its acknowledgement is
+  lost, the key is then revoked, and the consume's exact retry arrives
+- **THEN** the authority answers it as a duplicate, charging nothing, rather
+  than refusing it as revoked
 
 #### Scenario: A batch carries one mismatched item
 

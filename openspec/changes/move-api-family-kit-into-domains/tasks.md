@@ -653,6 +653,25 @@ Delivers D10, D12, the reason D7 states, and D4's consequence for the roadmap. T
       macOS-only bare-metal provisioning IaC suites. The fresh-context check
       found the helper's annotation too narrow for the queue's coroutine,
       fixed, and nothing else.
+      *Note (pre-closeout triage, 08 F3):* outside the plan. The VM and
+      bare-metal storefronts put `marketplace_signer` into the settlement
+      resources they hand the mechanism registry, which no mechanism, kit or
+      core code reads, as the API-credits and inference storefronts did
+      before review 04 F2's fix. The entry is removed from
+      `domains/vms/storefront/src/market_storefront/settlement_composition.py`,
+      from both mappings in
+      `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/runtime.py`,
+      and from the bare-metal test helpers
+      `tests/settlement_compositions.py` and `tests/test_publication_cycle.py`.
+      No test is added: the entry was dead data, so no test fails before the
+      fix. Unit and integration: the VM storefront suite 661 passed, the
+      bare-metal storefront suite 697 passed, and `test_publication_cycle.py`
+      79 passed after the last removal. `change-workflow run pre-commit
+      --base origin/dev`: the relock changed nothing, `check-packaging` and
+      every repository check passed; its local `make test` stopped at the
+      macOS-only bare-metal provisioning IaC suites. The fresh-context check
+      found the entry left in `test_publication_cycle.py`, removed, and the
+      triage's document edits' wording, corrected.
 
 ## 7. Closeout
 

@@ -119,12 +119,34 @@ is named `charge_mismatch`, a single consume answers `409`, and a batched item
 is an outcome in its place that leaves the other items applied. Nothing is
 debited.
 
-The check runs after the refusals of the key — not found, revoked, out of
-scope — and before the idempotency lookup and the balance check. A caller
-therefore always learns a key refusal first, and a request repeated under its
-idempotency key at another amount is a mismatch, not a duplicate. The refusal
-carries the key's balance, as the revoked refusal does: the caller has already
-shown its scope.
+The order is amended at the pre-closeout triage (08 F1), since the landing
+branch requires an idempotency key on every consume and answers one already
+recorded for its key as a duplicate before the key's status, so a retry whose key was
+revoked after it applied still learns it applied. `consume` and each batched
+item are judged in this order:
+
+1. an unknown key;
+2. a key out of scope, which carries no balance, so a caller for another
+   offering learns nothing of the key by repeating a recorded idempotency key;
+3. a recorded repeat — the idempotency key is recorded for the key at the
+   same amount, or at any amount on an unpinned key — answered as a duplicate;
+4. a revoked key;
+5. `charge_mismatch` — a pinned key sent another amount, which includes a
+   repeat under a recorded idempotency key at another amount;
+6. the balance.
+
+A caller therefore learns a refusal of its key before a mismatch, a changed
+repeat on a pinned key is a mismatch, not a duplicate, and no request reaches
+the ledger's insert under an idempotency key already recorded. An unpinned
+key's repeat at another amount stays a duplicate, as the landing branch's
+API-credits requirement has it. The refusal carries the key's balance, as the
+revoked refusal does: the caller has already shown its scope. The merge of the
+landing branch carries the order into `consume` and `consume_batch`, with the
+required idempotency key in the contracts and clients, and narrows that
+branch's API-credits sentence on a recorded idempotency key, through this
+change's `api-credits` delta, to a repeat at the recorded amount or on a key
+whose first grant pins no charge, which every API-credits key is, so the two
+requirements agree on the one authority.
 
 The reason is declared in the contracts package beside the others and outside
 `CONSUME_REFUSALS`, which is the refusals of a key or its credit; the consume
@@ -153,7 +175,14 @@ adds hold and settle routes with server-side pricing but does not retire
 `consume` for inference, and its non-goals leave API-credits consumption,
 which shares the route, untouched; the gap could outlive it. Rejected: the
 authority debiting the pinned charge whatever amount is sent, which hides a
-defective caller instead of refusing it.
+defective caller instead of refusing it. Rejected at the amendment: the order
+before it, mismatch before the idempotency lookup, which contradicts the
+landing branch's duplicate before the key's status; an exact repeat alone
+recognised first, which sends an unpinned key's changed repeat to the ledger's
+unique constraint as a server error; the landing branch's order whole, which
+answers a pinned key's changed repeat as a duplicate; and refusing every
+changed repeat, which changes the API-credits requirement and is recorded as
+an unowned gap.
 
 ### D5 — The selling library takes the stage-event emitter by injection
 
@@ -287,9 +316,11 @@ names are unchanged, so a database an API-credits deployment adopts from a
 release is unaffected.
 
 No version step is owed for the family's packages, which do not exist on the
-branch this change lands on, nor a further one for the API-credits storefront
-and buyer, which have each taken their step on this branch. This holds while
-the change lands with the branch that introduces the family.
+branch this change lands on. The packages this change alters that exist there
+in shipped code — the API-credits, VM and bare-metal storefronts — take their
+step at the merge of that branch, one step above that branch's version, as
+every package both sides stepped does where the merged contents differ
+(amended at the pre-closeout triage, 08 F2 and F3).
 
 ### D12 — What leaves this change is named where it lands
 

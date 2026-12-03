@@ -805,7 +805,6 @@ def build_vm_settlement_composition(
     disputes = RegistryDisputePolicy.from_document(storefront_config.settings.as_dict())
     mechanism_resources: dict[str, Any] = {
         "disputes": disputes,
-        "marketplace_signer": marketplace_signer,
         "clients": alkahest_clients,
         "get_client": lambda chain: alkahest_clients.get(chain or ""),
         "chains": storefront_config.CHAINS,

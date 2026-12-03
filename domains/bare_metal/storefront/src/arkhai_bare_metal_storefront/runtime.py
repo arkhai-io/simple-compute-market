@@ -850,7 +850,7 @@ def build_runtime_from_configuration(
     try:
         section_check = BareMetalStorefrontSettlementComposition.from_raw_config(
             settlement_config,
-            resources={"marketplace_signer": signer, "claimant_principal": principal},
+            resources={"claimant_principal": principal},
         )
     except ReleaseModelError as exc:
         # A section selecting contradictory release models is incoherent: the
@@ -922,7 +922,6 @@ def build_runtime_from_configuration(
         disputes=RegistryDisputePolicy.from_document(active.model_dump()),
         default_penalty_periods=active.pricing.default_premature_stop_penalty_periods,
         resources={
-            "marketplace_signer": signer,
             "claimant_principal": principal,
             # Bare metal signs its settlement transactions with this key, so
             # readiness reports a missing key or chain; the composition's
