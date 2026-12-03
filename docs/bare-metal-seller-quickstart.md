@@ -20,13 +20,16 @@ buyer-side escrow requirements.
 
 - Docker/Podman with Compose v2.24 or later on a Linux host.
 - The staged internal wheels and the images built from this checkout.
-- Canonical marketplace principals and matching service-scoped signer files for
-  the registry, storefront, and selected-site provisioning authority.
+- A marketplace seller approved by the registry operator, with canonical
+  principals and separate service-scoped signer files for the registry,
+  storefront, and selected-site provisioning authority. Agree which registry
+  and settlement authority the buyer will use before publishing.
 - A host definitions document declaring a real whole-host SSH target, and a
   dedicated provisioning SSH private-key file.
 - A Resource Pool document that explicitly declares `bare_metal`; absence is
   not a permissive default.
 - One strict shared settlement configuration, the `[Settlement]` section of the storefront's configuration. A storefront settling through Alkahest requires chain configuration and the wallet key in its Secret overlay, whose account, funded, is the public seller address. A payments-only storefront uses public service, account, and receipt-trust settings without wallet or RPC inputs. Never put a wallet private key, payment credential, or provider object in Compose, the public configuration file, or this document.
+- For a paid rehearsal, a separate buyer identity and tenant SSH key, and a TEST payer with funding confirmed by the selected payments authority. Keep the buyer key separate from the seller's Ansible key. Agree a bounded disposable host, price, maximum duration, and cleanup window with the host owner before inviting a buyer.
 
 The installed `arkhai-bare-metal-buyer` contribution supplies `market bare-metal` discovery, negotiation, contact introduction, and physical lifecycle commands. A running seller stack is not end-to-end evidence until the public path also observes authenticated access, teardown, and access revocation against a disposable host.
 
@@ -383,7 +386,8 @@ curl -fsS http://localhost:8080/health
 
 Register the same host as one exclusive Physical Resource through
 `SiteCapacityAdminClient.register_resource` using the configured provisioning
-administrator signer and exact provisioning-authority trust. The authenticated
+administrator signer and exact provisioning-authority trust. Begin with its
+publication disabled so startup cannot expose a candidate. The authenticated
 `PUT /api/v1/capacity/resources/<physical-resource-id>` body is:
 
 ```json
@@ -397,11 +401,11 @@ administrator signer and exact provisioning-authority trust. The authenticated
     "physical_host_id": "<provider-stable-host-id>",
     "allocation_mode": "exclusive",
     "bare_metal_publication": {
-      "enabled": true,
+      "enabled": false,
       "access_methods": ["ssh"]
     }
   },
-  "enabled": true
+  "enabled": false
 }
 ```
 
@@ -510,6 +514,200 @@ settlement or fulfillment, so a settle request is answered 409 and its fulfillme
 routes 404. A pool whose clauses leave such a listing no option refuses it, as the
 cycle below describes.
 
+### First offers and buyer discovery
+
+The unbacked example above is an introduction-only advertisement arranged
+outside marketplace fulfillment. It is not a route to a reserved rental. For a
+real buyer journey, use the backed whole-host pool and the enabled pinned SSH
+host described above. Prepare contact exchange and its custody key before the
+storefront's first startup: a configured `[Settlement.contact]` section requires
+a usable `[introduction_custody] keyset` in the Secret overlay even when the
+contact mechanism is temporarily disabled. Use an operator-generated Tink
+AES-256-GCM keyset; the committed development keysets are public and must not
+protect real seller or buyer contacts.
+
+For the single configured site, add the following public settings to
+`storefront.toml`, merging them into the existing `[Settlement]` table and
+keeping all enabled mechanisms in its priority list:
+
+```toml
+[Settlement]
+# Include every currently enabled mechanism; add payments when configured.
+priority = ["contact-exchange.v1", "arkhai.payments.v1", "alkahest.v1"]
+
+[Settlement.arkhai_payments]
+enabled = true
+service_url = "https://<APPROVED_TEST_PAYMENTS_SERVICE>"
+service_identity = { scheme = "ed25519", identifier = "<TEST_RECEIPT_SIGNER>" }
+fee_bps = 250 # example policy; use the seller-approved fee
+livemode = false
+# api_key belongs only in storefront.secrets.toml.
+
+[Settlement.contact]
+enabled = true
+contact_payload = { email = "<SELLER_CONTACT>" }
+
+[Settlement.contact.profiles.default]
+channel = "email"
+terms = "<PUBLIC_RESPONSE_TERMS>"
+```
+
+For one site, `contact_payload` is the seller's contact. With multiple sites,
+use `[Settlement.contact.origins.<site_id>] contact_payload` for each site
+instead. `terms` and `channel` are public; the contact is not published. Put the
+valid keyset in `storefront.secrets.toml`:
+
+```toml
+# storefront.secrets.toml
+[introduction_custody]
+# keyset = '''<operator-generated valid Tink AES-256-GCM JSON keyset>'''
+```
+
+The placeholders are deployment inputs, not literal configuration values.
+The TEST payments section belongs in `storefront.toml`; its API key belongs in
+`storefront.secrets.toml` as `[Settlement.arkhai_payments] api_key`. Use the
+payment service's TEST receipt identity and set `livemode = false` for the
+buyer and seller. For the buyer, configure `[bare_metal]` with the registry
+URL, registry authority and signing principal, and TEST payer account; configure
+its nested `[bare_metal.arkhai_payments]` with the same TEST service URL and
+receipt identity, `enabled = true`, `livemode = false`, and an `api_key_env`
+whose environment variable contains the buyer's TEST API key. Never put that
+key in the buyer TOML. See
+[`contact-exchange configuration`](../openspec/specs/contact-exchange-settlement/configuration.md#contact-exchange-contacts),
+[`introduction custody configuration`](../openspec/specs/introduction-custody/configuration.md#the-keyset),
+and the operator handbook's
+[storefront custody procedure](operator-handbook.md#introduction-custody-on-a-storefront).
+Keep the contact exchange configuration enabled before startup; use a pool
+override to select only the introduction for the first offer. For example,
+write this JSON to an owner-only `override.json`, substituting the actual site
+and backed pool IDs:
+
+```json
+{
+  "site_id": "california-1",
+  "pool_id": "whole-host-california",
+  "offering_mode": "bare_metal",
+  "settlements": [
+    {"mechanism": "contact-exchange.v1", "asset": "introduction", "mechanism_input": {"profile": "default"}}
+  ]
+}
+```
+
+With lifecycle loops held, apply and read the exact scoped override:
+
+```bash
+bare-metal-storefront pool-override set --file override.json
+bare-metal-storefront pool-override get --site california-1 \
+  --pool whole-host-california --mode bare_metal
+```
+
+The buyer discovers the signed listing and chooses its advertised introduction
+option. Use the buyer's configured registry profile for both command scopes:
+
+```bash
+market --config <buyer.toml> bare-metal list --config <buyer.toml>
+market --config <buyer.toml> bare-metal show <listing-id> --config <buyer.toml>
+market --config <buyer.toml> bare-metal request-introduction <listing-id> \
+  --option-id <introduction-option-id> --config <buyer.toml>
+```
+
+This action exchanges contacts without payment, reservation, or host
+provisioning. Retain the returned buyer run ID and captured listing ID in the
+restricted rehearsal record. The buyer command verifies that the selected
+option is the exact rateless contact option advertised by the listing.
+
+Before changing the offer, confirm that the paid path uses an authorized TEST
+payments service, that `[Settlement.arkhai_payments].livemode = false`, that
+the buyer's TEST funding is attributed and sufficient, and that the buyer sees
+the exact signed option. Configure `[Settlement.arkhai_payments]` with the
+TEST service URL, its receipt-signing identity, fee policy, and `livemode =
+false`; add `arkhai.payments.v1` to `[Settlement].priority`. Keep `api_key` only
+in `[Settlement.arkhai_payments]` in `storefront.secrets.toml`. The pool's selected settlement clause names the
+TEST asset, price, payee account, approval window, delivery deadline, and
+dispute window. Use the payment authority's current TEST configuration and
+its documented asset; do not copy lane-double credentials from development
+fixtures. Configure the payment mechanism before selecting it in the pool
+override. `pool-override set` replaces that pool's whole override, so retain
+every term the new offer needs. Never publish an Alkahest option as TEST unless
+its configured chain and token are the approved test deployment.
+
+For the reserved TEST follow-on, this is the supported one-time payment clause
+shape for `override.json`. `USD/6`, rate `2.5`, and the timing values mirror the
+source fixture's shape only; replace them with the approved TEST authority's
+actual asset, rate, seller account, deadline, and minimum dispute window:
+
+```json
+{
+  "site_id": "california-1",
+  "pool_id": "whole-host-california",
+  "offering_mode": "bare_metal",
+  "settlements": [
+    {
+      "mechanism": "arkhai.payments.v1",
+      "asset": "USD/6",
+      "rate": "2.5",
+      "per": "hour",
+      "mechanism_input": {
+        "asset": "USD/6",
+        "payee_account": "<TEST_PAYEE_ACCOUNT>",
+        "window": "PT5M",
+        "delivery_deadline_seconds": 1800,
+        "dispute_window_seconds": 604800
+      }
+    }
+  ]
+}
+```
+
+Apply and verify the replacement while lifecycle loops are held:
+
+```bash
+bare-metal-storefront pool-override set --file override.json
+bare-metal-storefront pool-override get --site california-1 \
+  --pool whole-host-california --mode bare_metal
+```
+
+After the buyer completes the introduction, switch the backed pool's override
+while lifecycle loops are held. Read it back with the required site, pool, and
+mode arguments, then preview and verify that the signed listing advertises the
+TEST option before inviting the funded buyer. If payment configuration was
+added after startup, first follow the guarded restart and projection steps in
+[Stage, preview, publish, and retire one listing](#stage-preview-publish-and-retire-one-listing); do not change the effective settlement mechanism only in
+the JSON while the running storefront still has different payment settings. The shipped buyer syntax is:
+
+```bash
+market --config <buyer.toml> bare-metal list --config <buyer.toml>
+market --config <buyer.toml> bare-metal show <listing-id> --config <buyer.toml>
+market --config <buyer.toml> bare-metal buy <listing-id> \
+  --config <buyer.toml> --option-id <test-option-id> \
+  --ssh-public-key <tenant-public-key> --duration-seconds <bounded-duration>
+market --config <buyer.toml> bare-metal result --run-id <run-id> --config <buyer.toml>
+market --config <buyer.toml> bare-metal access --run-id <run-id> --config <buyer.toml>
+```
+
+Use only the public tenant key with `buy`; the matching private key stays with
+the buyer. Verify the returned host and strict host-key pin before connecting.
+The signed listing, accepted TEST receipt, and completed negotiation are
+separate observations; a listing alone is not a rental. Keep the introduction
+and paid options distinct: an introduction does not reserve capacity or prove
+that payment, access, or fulfillment works.
+
+For later recurring Arkhai payments offers, publish only after the payment
+authority, seller, and default buyer support the declared treatment. The
+storefront must declare `[Settlement.rate_servicing.arkhai_payments]` and
+`[pricing].default_max_duration_seconds`; each recurring clause states the
+billing period, reserve-ahead interval, account, asset, approval window,
+delivery deadline, and dispute window. A clause with
+`recurring.payee_notice_seconds` is Spot; without it, it is On-demand. The
+buyer is billed per period from prepaid TEST balance. The buyer's
+`market --config <buyer.toml> bare-metal end --run-id <run-id> --config
+<buyer.toml>` requests its stop under the accepted terms. For Spot only, the seller's notice command is
+`bare-metal-storefront deals preempt <negotiation-id> --operation-key <stable-key>`;
+retry with the same key and do not use it to end an On-demand deal. The buyer
+quickstart's [On-demand and spot](buyer-quickstart.md#7-on-demand-and-spot)
+section explains reserves, period treatment, and notices. Do not describe a
+TEST configuration as safe for LIVE payments.
+
 The stack persists registry, Redis, provisioning, and storefront state in
 separate named volumes. Do not treat an HTTP 200 alone as deal readiness:
 inspect the storefront health projection and stop if database, fulfillment, or
@@ -602,6 +800,123 @@ different site or resource.
 
 While the configuration has an Alkahest section, enabled or not, it settles with at least one `[Chains.<name>]` and the overlay's `[Wallet].private_key`, since a disabled section still services accepted deals; Alkahest readiness names each one missing. The key's account is the seller's address, so `[Wallet].address` is optional, and one naming another account is a blocker too. With no Alkahest section they must be absent, or the storefront refuses to start. Payments-only startup constructs no wallet, RPC, chain, or Alkahest client, and with Alkahest configured, startup constructs no chain client either: the `alkahest-chain-probe` loop builds each and probes each chain every `[Settlement.alkahest].probe_interval_seconds`, so the storefront starts while a chain is down and its Alkahest listings wait for it. The public `[Settlement]` section contains service, account, and trust settings only. An Alkahest listing advertises the release condition its escrow will use on each chain, the recipient arbiter paying the seller's wallet by default; configured for the interruptible release model, which bare metal cannot deliver, the storefront refuses to start. The runtime composes obligation servicing for Alkahest and contact exchange, and receipt-based settlement and reconciliation for Arkhai payments.
 
+### Stage, preview, publish, and retire one listing
+
+Start with no eligible bare-metal publication declaration. Leave the backed
+Physical Resource disabled or set its `bare_metal_publication.enabled` to
+`false`; a configured site can otherwise publish eligible capacity
+automatically. Start or restart the Compose services, then use the authenticated
+storefront administrator client to call `POST
+/api/v1/admin/lifecycle/pause`. Read `GET /api/v1/system/status` through the
+same client and confirm every lifecycle loop is paused. This is process-local;
+a restart clears it. It pauses lifecycle loops, not buyer negotiations, and a
+dry run alone does not stop publication.
+
+While held, stage the intended host and backed `bare_metal` pool declaration,
+then enable the one Physical Resource for publication. Confirm the configured
+site ID and read the site's current projection identity through its signed
+site client:
+
+```text
+GET /api/v1/capacity/site-resource-pools/version
+GET /api/v1/capacity/site-capacity-buckets/version
+```
+
+Bare-metal publication reads the resource-pool projection; record any relevant
+capacity-bucket version only when the site configuration uses it. Still while
+held, explicitly load the site's updated projections:
+
+```text
+POST /api/v1/admin/lifecycle/site-projections/run-cycle
+```
+
+Require the response and authenticated system-status view to identify the
+configured site, show the resource-pool family as `loaded`, and report a
+revision and digest matching the site's post-change version plus a
+`fetched_at` later than the staged change. The bare-metal storefront reads the
+resource-pool projection for its publication source; capacity buckets are not a
+required family for this bare-metal path. If a relevant family is absent,
+`stale`, invalid, unavailable, or has a mismatched identity, keep the loops
+paused and resolve the source problem. Do not interpret an unloaded projection
+as an empty pool.
+
+Before preview, verify the effective site declaration and
+`bare-metal-storefront pool-override get --site <site_id> --pool <pool_id>
+--mode bare_metal`. The preview does not show every settlement term. Record
+current signed listing IDs and deal IDs from the intended registry before
+making the change. Then preview while held:
+
+```bash
+bare-metal-storefront publish --dry-run
+```
+
+Require the report to identify the intended candidate and source. Check the
+configured registry with the buyer's authenticated client: a newly eligible
+candidate must not yet be published while loops are held, while previously
+signed records are compared by captured ID and are not expected to disappear.
+If the candidate or source is omitted, or any required input is incomplete,
+stale, invalid, or unavailable, remain paused. Only after these checks pass,
+call `POST /api/v1/admin/lifecycle/resume` with the authenticated administrator
+client, then use `market --config <buyer.toml> bare-metal list --config <buyer.toml>` and
+`market --config <buyer.toml> bare-metal show <listing-id> --config
+<buyer.toml>` to verify the signed listing, publisher, backing, host access
+method, and the selected settlement option in the intended registry.
+
+Repeat the complete held sequence after every restart. Before a restart that
+changes currently eligible supply, first suppress that new supply at the site,
+then restart; immediately pause and confirm status before restoring or staging
+eligible declarations. Compare existing signed records to their captured state.
+Never assume the old process's pause survived.
+
+For the paid rehearsal, record the buyer's run ID and reservation identity.
+If the response is lost before the buyer prints a run ID, use that buyer's same
+profile and state directory: `market logs runs` lists run IDs and start times;
+inspect each plausible run with `market logs show <run-id> --raw`. Match the
+buyer profile and principal, `domain = bare_metal`, the intended `listing_id`,
+and the operation time. Do not select `tail` or assume the newest run is the
+right one. If no single run matches, keep the operation's outcome unknown and
+reconcile the authorized seller, site, and payment records before any new
+purchase. The `delivery` command requires an accepted deal context; only read it
+for the matching run with its accepted Agreement. If no accepted deal exists or
+its identity is ambiguous, keep the outcome unknown instead of retrying.
+
+For a matching accepted deal, read result, access, and live delivery state
+independently:
+
+```bash
+market --config <buyer.toml> bare-metal result --run-id <run-id> --config <buyer.toml>
+market --config <buyer.toml> bare-metal access --run-id <run-id> --config <buyer.toml>
+market --config <buyer.toml> bare-metal delivery --run-id <run-id> --config <buyer.toml>
+```
+
+`result` and `access` do not provide capacity-release state. `delivery` reads
+the buyer's current deal, site reports, authority progress, watchdog status,
+and any final funding stop. Connect only to the disclosed host using the pinned
+host key, and verify the tenant identity and authorized access. End the rental
+through the buyer's bounded recovery command or let the agreed term expire:
+
+```bash
+market --config <buyer.toml> bare-metal end --run-id <run-id> \
+  --wait-timeout 300 --config <buyer.toml>
+market --config <buyer.toml> bare-metal delivery --run-id <run-id> --config <buyer.toml>
+```
+
+The `end` response includes end progress, a delivery read, and capacity-release
+state. If its bounded wait expires, inspect `delivery` and continue recovery
+under the same run before concluding. Verify access revocation by attempting
+the same pinned key against the same reachable host. A timeout, unreachable
+host, or host-key mismatch is not proof of revocation. Do not close the listing
+while a deal or teardown remains recoverable.
+
+To retire one selected listing, capture its signed registry ID and seller
+identity, then call the authenticated seller `POST
+/api/v1/listings/{listing_id}/close` for that exact ID. Read the same ID back
+from the configured registry with `market --config <buyer.toml> bare-metal show <listing-id> --config
+<buyer.toml>` and confirm its closed state. Re-read the other captured listings and existing deal
+records and confirm they remain unchanged. After an uncertain response, read
+the authoritative registry before retrying the same close. Do not use
+`bare-metal-storefront publish --abort-all`, which closes every open listing.
+
 ### Resetting the storefront database
 
 The bare-metal storefront refuses to start against a database written under a
@@ -664,6 +979,25 @@ host-key mismatch fails the scenario instead. A mock job, unit result, Compose
 render, health response, or provisioning database row is not substitute evidence.
 
 ## Operational rules
+
+### Troubleshooting the published option
+
+- **The listing appears in the wrong registry.** Compare the seller's active
+  `[registry].urls` and matching `[registry.authorities]` pins with the buyer's
+  configured bare-metal registry URL and authority. Verify the captured listing
+  ID with signed read-back from that registry; storefront health alone does not
+  prove which registry received it.
+- **A recurring option is missing.** Check that
+  `[Settlement.rate_servicing.arkhai_payments]` declares the treatment, the
+  selected pool override exposes the intended clause, and `[pricing]` has a
+  finite `default_max_duration_seconds` (or the override supplies a finite
+  `max_duration_seconds`). Publish only after the payment authority and the
+  default buyer support the configured treatment.
+- **The buyer rejects a duration or the window is too short.** Check the
+  signed listing's maximum duration and the selected clause's approval window,
+  delivery deadline, and billing period together. The finite maximum must leave
+  room for approval, delivery, and a whole period; do not increase the bound
+  beyond the host owner's agreed rental and cleanup window.
 
 - Keep Physical Resource, Resource Pool, site, listing, negotiation, and
   fulfillment identities stable through recovery.
