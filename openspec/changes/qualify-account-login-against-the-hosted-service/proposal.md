@@ -4,70 +4,71 @@
 
 `add-buyer-account-login` closed out against the account service's double. Its Q1,
 qualification against the hosted account service, was left blocked on that service
-existing, and no change owns it: the change index's row and Goal 9's "Done when" in
-[`ROADMAP.md`](../../../docs/development/ROADMAP.md) both record it only as blocked. The
-lane's `e2e_account_login` proves the CLI against a double that mirrors the published
-contract. It cannot prove that the hosted service keeps that contract, that a registry
-pinning the hosted issuer admits its certificates, or that the account the CLI signs in
-to is the same account, with the same one key, that the account's other clients sign
-with.
+existing, and no change owned it. The lane's `e2e_account_login` proves the CLI and the
+registry against a double that mirrors the published contract. It cannot prove that the
+hosted service keeps that contract, nor that the account the CLI signs in to is the same
+account, with the same one key, that the account's other clients sign with.
 
 Two paths stay unproven at system level. The double does not rotate refresh tokens, so
-the CLI storing a rotated token at its session reference is proven at unit level only
-(`add-buyer-account-login`, "Implementation notes"). And the account service holds each
-account's one key, so a hosted web client of the same account signs through the
-service's custody rather than holding the key. That the CLI's written-back key and the
-custodial signatures verify as one principal, under one account, at the market's
-authorities, rests on no observation.
+the CLI storing a rotated token at its session reference is proven at unit level only,
+while the hosted service rotates on every refresh and detects reuse. And the account
+service holds each account's one key, so a hosted web client of the same account signs
+through the service's custody rather than holding the key; that its signatures verify as
+the CLI's written-back key, under one account, rests on no observation.
 
-The owner's direction: the goal's MVP does not proceed until live evidence shows the
-CLI's login, the hosted account service and a hosted web client of the same account
-working together. `add-buyer-compute-rfqs` builds its account-granted writes on this
-login, so it waits on this change.
+The owner's direction: the goal's MVP does not proceed until live evidence shows the CLI's
+login, the hosted account service and a hosted web client of the same account working
+together. `add-buyer-compute-rfqs` builds its account-granted writes on this login, so it
+waits on this change.
 
 ## What Changes
 
-- **An external-topology account login scenario.** A live verification scenario in the
-  form [`TESTING.md`, "Live verification"](../../../docs/development/TESTING.md#live-verification)
-  describes extends `e2e_account_login`'s stages against a configured hosted account
-  service and a registry whose account issuers pin that service's issuer key. The
-  observations below run through the same CLI and assertions as the lane twin. Where the
-  lane gives the double an input through its controls, the scenario gives the hosted
-  service that input through a real sign-in of a dedicated test account.
-- **Observations the scenario owes:**
-  - **Metadata and TLS.** The configured issuer's metadata states that issuer exactly.
-    Every endpoint it names, writeback included, is `https` and verifies against the
-    system roots, with no `[Account] ca_bundle_path`.
-  - **Login.** `market login --device` obtains its tokens. The written-back key lands in
-    an account-bound profile, and its `sub` and thumbprint reconcile with the market
-    certificate's `sub` and `cnf.jkt`.
-  - **Certificate admission.** A signed read at the registry carries the certificate and
-    is admitted as the account. The same read carrying the certificate with its
-    signature broken is refused with `account_certificate_refused`.
-  - **Refresh rotation.** A refresh after the hosted service rotates the refresh token
-    stores the new token at the session reference, and the next refresh succeeds with
-    it. The superseded token presented after the service's reuse grace is refused.
-  - **Logout.** `market logout` revokes the session at the issuer, and the revoked
-    refresh token is refused afterwards.
-  - **One account across clients.** The test account is also signed up and used through
-    a hosted web client that signs through the account service's custody. A version 3
-    request that client signs for the account is admitted at a market authority under
-    the same principal as the CLI's written-back key. Both requests' account
-    certificates name the same `sub`.
-- **Candidate binding and evidence.** The scenario runs against a loaded release
-  candidate deployed to the development environment, as the other live verification
-  scenarios do. Its summary is committed as an attachment, naming each hosted build
-  outside this repository by an opaque label, and is labelled live evidence. An
-  observation whose topology input is missing is a blocked skip naming the requirement,
-  and unproven.
-- **Topology requirements, built outside this repository.** A hosted account service at
-  an `https` issuer in the development environment. Its issuer key pinned in the
-  development registry's account issuers. The registry's descriptor listing that issuer.
-  A dedicated test account that a scenario can sign in to without a person. A hosted web
-  client of that account speaking the version 3 profile to the market's authorities.
-  This repository states what the scenario needs; the deployment builds it.
-- **Roadmap and index.** Goal 9's "Done when" and the index's MVP note name this change
-  as the qualification the MVP waits on, in place of "blocked on that service".
+- **A live verification scenario** (design D1), `e2e_account_login_live`, extends
+  `e2e_account_login` in the live verification form: it gives the hosted account service
+  the inputs the lane gives the double, through the CLI's own code, and compares the
+  outputs through assertions the two modules share. Its observations:
+  - **Code-grant login** (D6) and **device-grant login** (D4): `market login` against the
+    hosted issuer with no CA bundle; the account-bound profile, its key reconciling with
+    the certificate's `sub` and `cnf.jkt`, `sub` the test account, and the certificate
+    verifying against the issuer entry the deployment's registries pin. The second login
+    of the same account changes nothing else.
+  - **Rotation** (D3): a refresh stores a new refresh token, the next refresh succeeds
+    with it, and the superseded token is refused `invalid_grant` once the service's grace,
+    read from the topology, has passed.
+  - **Logout** (D8): `market logout` revokes the session, and the revoked token is refused.
+  - **The web client** (D5): a version 3 request the hosted web client signed for the test
+    account verifies under the CLI's written-back principal, carrying no certificate, and
+    the market authority's signed answer admits it.
+- **The account service rotates refresh tokens** (D3): the contract obliges rotation on
+  every refresh, admits a grace the service fixes, and refuses a superseded token past
+  it. The account double rotates with a configured grace and revokes the session on
+  reuse, and the CLI serializes its refreshes per profile, so two processes refreshing at
+  once never leave a superseded token stored.
+- **The lane twin gains stages** shared with the live module (D3, D6, D8, D10): the code
+  grant through a harness browser command, rotation, and logout; its approval through the
+  double's control becomes a stage of the lane's alone.
+- **Live verification is a pause before pre-closeout** (D2): an external coordinator
+  deploys the hosted account service, the hosted web client and this repository's services
+  together in the development environment, on one SCM revision, runs the module, and
+  commits a sanitized summary to this change (D13). Every observation is required. No
+  release candidate or release is named.
+- **Topology requirements, built outside this repository** (D4, D5, D9, D12): an approval
+  policy signing the test account in for a dedicated test client by both grants, the
+  issuer entry the registries pin, the test account and the account the web client acts
+  for, the reuse grace, the web client's evidence file, and one SCM revision across the
+  services, the CLI and the web client's corpus. This repository states what the scenario
+  needs; the deployment builds it.
+- **Roadmap and index** (D14): Goal 9's open gaps and "Done when" name this change as the
+  qualification the MVP waits on.
+
+## Non-goals
+
+- A registry stage against the hosted issuer, or a refusal of an unpinned issuer live
+  (D1, D7): both are the market's own code, proven in the lane.
+- Account certificates for the hosted web client. Its requests are admitted under their
+  principal; whether it should ever make writes a route grants to accounts, such as an RFQ
+  posted from the web, is an owner decision outside this change.
+- Any test control or approval route in the account service's published contract (D4).
 
 ## Capabilities
 
@@ -77,35 +78,71 @@ None.
 
 ### Modified Capabilities
 
-- `test-compatibility`: the account login's external-topology scenario and its
-  observations, if the design places them there.
-
-Deltas wait for the design.
-
-## Questions for design
-
-- How the scenario approves the device code against the real sign-in without a browser
-  or a person. The options: a test account the identity provider signs in through an
-  API, a development-only approval route at the account service, or an operator step
-  that makes the observation's input outside the run.
-- Whether the authorization code grant's browser step is observed live, or stays proven
-  in process against the double.
-- How the web client's request is observed: which authority receives it, and whether the
-  authority's retained version 3 evidence record or the client's own report establishes
-  the principal and the certificate's `sub`.
-- Whether the scenario also observes the registry's refusal of a certificate from an
-  issuer it does not pin, against the live issuer.
-- How the test account's state is reset between runs, given that the service holds the
-  account's one key and must not rotate it.
+- `marketplace-identity`: the account service rotates refresh tokens and refuses a
+  superseded one past its grace; the CLI serializes its refreshes per profile.
+- `test-compatibility`: the lane account login with its new stages and the double's
+  rotation, and the live verification of the account login.
 
 ## Impact
 
-- **e2e harness:** a new live verification module beside `e2e_account_login`. Its
-  settings read the hosted issuer, the test account's credentials from a secret profile,
-  and the authority the web client's request reaches.
-- **Docs:** `TESTING.md`'s live verification section, Goal 9 in `ROADMAP.md`, and the
-  change index.
-- **Dependencies outside this repository:** the hosted account service and the hosted
-  web client reaching the development environment, and the deployment's topology for
-  them. Until they exist, the change can be designed and its scenario built, but not
-  run.
+- **Buyer CLI** (`core/buyer`): a per-profile lock around the session's refresh, in the
+  certificate source and login.
+- **Account double** (`tools/account-lane-double`): rotation, a configured reuse grace,
+  and the session revoked on reuse.
+- **e2e harness**: a shared stage module, the shared login assertion, a harness browser
+  command, the lane twin's new stages, the live module, and the `ACCOUNT` and `LIVE`
+  settings (D11).
+- **Docs**: `e2e-tests/README.md`'s "Live verification", `TESTING.md`, the double's README,
+  Goal 9 in `ROADMAP.md`, and the change index.
+- **Dependencies outside this repository**: the hosted account service, the hosted web
+  client, and the deployment's topology for them. Until they exist the change can be
+  designed and its scenario built, but not run.
+
+## Permanent documentation impact
+
+- [ ] The repository's architecture document
+- [x] Existing subsystem specification
+- [ ] New subsystem specification
+- [ ] No permanent documentation change
+
+### Knowledge to promote
+
+- D1: the hosted account login's live verification and its observations to
+  `openspec/specs/test-compatibility/spec.md` (archive) and
+  `docs/development/TESTING.md`, "Live verification"; the owner's principle choosing the
+  live verification form by default — it proves only that external parties behave as
+  their doubles did and re-proves none of the lanes' glue, the complete form chosen where
+  one run is cheaper than several — to `docs/guidance/engineering/system-tests.md`,
+  "Locally verifiable and external-topology scenarios".
+- D2: live verification as a pause before pre-closeout needs no permanent home beyond
+  this design; that a live run may use any revision the deployment puts in the
+  development environment, labelled as its source revision, with no release candidate, to
+  `docs/development/TESTING.md`, "Live verification".
+- D3: the rotation obligation and the CLI's serialized refresh to
+  `openspec/specs/marketplace-identity/spec.md` (archive) and its `architecture.md`,
+  "Account certificates"; the double's rotation and grace to
+  `tools/account-lane-double/README.md` and `docs/development/TESTING.md`, "Private Service
+  Dependencies"; the lane's rotation stages to `test-compatibility/spec.md` (archive).
+- D4: the approval policy as a topology requirement to `e2e-tests/README.md`, "Live
+  verification", and `test-compatibility/spec.md` (archive).
+- D5: the web client's evidence file and its offline verification to
+  `e2e-tests/README.md`, "Live verification", and `test-compatibility/spec.md` (archive);
+  the hosted web client signing through custody, beside what the account service is
+  relied on for, to `marketplace-identity/architecture.md`, "Account login and the
+  account service".
+- D6: the code grant observed through a harness browser command to
+  `docs/development/TESTING.md`, "Private Service Dependencies", and
+  `test-compatibility/spec.md` (archive).
+- D7: no permanent destination — it observes nothing; the reason is D1's principle,
+  promoted there.
+- D8: logout and the revoked token's refusal in both modules to
+  `test-compatibility/spec.md` (archive) and `docs/development/TESTING.md`.
+- D9: the test account and what the caller owes between runs to `e2e-tests/README.md`,
+  "Live verification".
+- D10: the shared stages and assertion to `docs/development/TESTING.md`, "Private Service
+  Dependencies", and the stage module's own docstring.
+- D11: the run settings and provenance to `e2e-tests/README.md`, "Live verification".
+- D12: no permanent destination — it places the other decisions' requirements.
+- D13: the summary under `docs/attachments/`, in a directory named for this change, cited from `docs/development/ROADMAP.md`, Goal 9.
+- D14: `docs/development/ROADMAP.md`, Goal 9, and the change index.
+- D15: no permanent destination — it orders this change's implementation.

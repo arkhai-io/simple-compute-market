@@ -1,0 +1,39 @@
+## ADDED Requirements
+
+### Requirement: The account login runs in the VM lane against the account double
+
+The VM lane MUST run `e2e_account_login` against the account double, whose refresh token grant MUST rotate the refresh token, accept a superseded token within a reuse grace its configuration states, and past that grace refuse it with `invalid_grant` and revoke every token of the session. The scenario MUST log a buyer in by the authorization code grant, its browser step taken by a harness command the `BROWSER` environment variable names, which follows the authorization endpoint's redirects to the CLI's loopback listener, and then log the same account in again by the device grant, approving its user code through the double's control in a stage of the lane's alone. After each login it MUST hold the account-bound profile and the certificate to the assertion it shares with the live verification of the account login: the profile bound to the issuer and the account, its key reconciling with the certificate's `sub` and `cnf.jkt`, the certificate's claims, and the certificate verifying against the issuer entry the lane's registries pin. It MUST make signed reads at the lane's registry carrying the certificate, one with the cached certificate's signature broken refused with `account_certificate_refused`. It MUST refresh through the CLI's certificate source, show the new refresh token stored and the next refresh succeed, and, once lane time passes the grace, show the superseded token refused `invalid_grant`. It MUST then run `market logout` and show the revoked refresh token refused through the CLI's own client. The rotation, logout and login stages MUST be the stages the live verification runs, sharing their bodies.
+
+#### Scenario: The lane logs in by both grants
+
+- **WHEN** the VM lane runs `e2e_account_login`
+- **THEN** the code-grant login creates the account-bound profile, the device-grant login of the same account changes nothing but the session's refresh token, and each passes the shared login assertion
+
+#### Scenario: The lane rotates and logs out
+
+- **WHEN** the scenario refreshes, refreshes again, passes the grace on lane time and presents the superseded token, then logs out
+- **THEN** the second refresh succeeds with the rotated token, the superseded token is refused `invalid_grant`, and after logout the revoked token is refused
+
+### Requirement: The account login is verified live against a prepared topology
+
+`e2e_account_login_live` MUST extend `e2e_account_login` in the live verification form against a hosted account service, on wall time, in no lane, run by a deployment through `make -C e2e-tests test-module`. It MUST make five observations, each through the stages it shares with its lane twin: the code-grant login and the device-grant login, each passing the shared login assertion with the certificate's `sub` the topology's test account and the buyer's `[Account]` naming no CA bundle; rotation, a refresh storing a new token, the next refresh succeeding, and the superseded token refused `invalid_grant` once the reuse grace the topology states has passed after the rotating refresh's answer; logout, the revoked token refused; and the web client, from a file the topology names holding a version 3 request the hosted web client signed for the test account and the market authority's signed answer, the request verifying offline under exactly the CLI's written-back principal with role `buyer` and no `account`, and the answer verifying under exactly the authority the run names, among the request's audience, with a 2xx status and the request's request ID. It MUST run no registry stage. It MUST NOT approve a login itself: a login the topology's approval policy does not approve within the run's bound MUST be a blocked skip naming that policy. A missing provenance setting or web-client evidence file MUST be a blocked skip naming it, and a missing required setting MUST fail the module naming it. Its topology requirements MUST be stated in prose beside its description in `e2e-tests/README.md`, naming no infrastructure: the approval policy for the test client by both grants, the issuer entry the deployment's registries pin, the test account, the reuse grace, the web client's evidence file and the authority it addresses, and one SCM revision across the deployed services, the CLI under test and the web client's corpus. Its evidence MUST be labelled live with the source revision, the target's alias and opaque labels of the account service's and the web client's builds.
+
+#### Scenario: The hosted service answers as the double did
+
+- **WHEN** the live module logs in by both grants, rotates, logs out and verifies the web client's records against a topology meeting its requirements, and every output agrees with the shared assertions
+- **THEN** each of the five observations is made, and no registry stage runs
+
+#### Scenario: The hosted certificate differs from the expectation
+
+- **WHEN** the hosted account service issues a certificate whose `exp` lies other than 1800 seconds after its `iat`, or that no key of the pinned issuer entry verifies
+- **THEN** the login observation fails naming the field and both values
+
+#### Scenario: The topology approves no login
+
+- **WHEN** no approval policy approves the test client's device authorization within the run's bound
+- **THEN** the device-grant login is a blocked skip naming the approval policy, and its observation is unproven
+
+#### Scenario: The web client's request was signed by another key
+
+- **WHEN** the web client's request record verifies only under a principal other than the CLI's written-back key, or carries an `account`
+- **THEN** the web client observation fails
