@@ -119,7 +119,6 @@ async def _publish_other_listing() -> str:
         published = await storefront.authenticated_request(
             "POST", "/api/v1/listings/publish-from-quota",
             role="seller", operation="create_listing",
-            resource=f"{seller.identity.scheme.value}:{seller.identity.identifier}",
             body={
                 "resource_id": OTHER_QUOTA,
                 "accepted_escrows": [{

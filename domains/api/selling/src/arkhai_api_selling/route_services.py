@@ -12,10 +12,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
-from core_storefront.auth import AuthenticatedPrincipal
 from core_storefront.models.listing_models import (
     CloseListingResponse,
     ListingListResponse,
@@ -221,20 +220,16 @@ class ListingRoutes:
         return CloseListingResponse(**result)
 
 
-def _replayed(auth: AuthenticatedPrincipal) -> Any | None:
-    """A recorded exact retry's successful payload, or None when the request is new.
+def _require_buyer(principal: Identity, buyer: Identity) -> None:
+    """A negotiation is the buyer's it names: another signer is refused."""
+    if principal != buyer:
+        raise RouteRefusal(403, "Request principal is not the negotiation's buyer")
 
-    A recorded refusal is re-raised as it was served; a retry whose first
-    dispatch has not finished is refused as pending.
-    """
-    if not auth.exact_retry:
-        return None
-    if auth.recorded_outcome is None:
-        raise RouteRefusal(409, "request retry is pending")
-    status_code, payload = auth.recorded_outcome
-    if status_code >= 400:
-        raise RouteRefusal(status_code, payload)
-    return payload
+
+def _require_settlement_buyer(principal: Identity, buyer: Identity) -> None:
+    """A settlement is its buyer's to settle and read: another signer is refused."""
+    if principal != buyer:
+        raise RouteRefusal(403, "Request principal is not the settlement's buyer")
 
 
 class NegotiateRoutes:
@@ -261,10 +256,9 @@ class NegotiateRoutes:
             self._runtime(), "storefront negotiation is unavailable"
         )
 
-    async def new(self, body: NegotiateNewRequest, auth: AuthenticatedPrincipal) -> NegotiateNewResponse:
-        replayed = _replayed(auth)
-        if replayed is not None:
-            return NegotiateNewResponse.model_validate(replayed)
+    async def new(self, body: NegotiateNewRequest, principal: Identity) -> NegotiateNewResponse:
+        """Open a negotiation for ``principal``, the admitted signer, who must be its buyer."""
+        _require_buyer(principal, body.buyer_principal)
         seller_principal = self._seller_principal()
         db, runtime = self._composed()
         try:
@@ -273,7 +267,7 @@ class NegotiateRoutes:
                 listing_id=body.listing_id,
                 buyer_principal=body.buyer_principal,
                 seller_principal=seller_principal,
-                actor_principal=auth.principal,
+                actor_principal=principal,
                 terms=body.provision_terms,
                 proposal=opening_proposal(body.proposal, body.settlement_selection),
                 seller_agent_url=self._storefront_url() or "",
@@ -330,11 +324,9 @@ class NegotiateRoutes:
             raise RouteRefusal(500, str(exc)) from exc
 
     async def continue_negotiation(
-        self, neg_id: str, body: NegotiateContinueRequest, auth: AuthenticatedPrincipal
+        self, neg_id: str, body: NegotiateContinueRequest, principal: Identity
     ) -> NegotiateContinueResponse:
-        replayed = _replayed(auth)
-        if replayed is not None:
-            return NegotiateContinueResponse.model_validate(replayed)
+        _require_buyer(principal, body.buyer_principal)
         seller_principal = self._seller_principal()
         db, runtime = self._composed()
         if (
@@ -376,7 +368,7 @@ class NegotiateRoutes:
                 buyer_proposal=proposal_payload,
                 buyer_reason=body.reason,
                 buyer_principal=body.buyer_principal,
-                actor_principal=auth.principal,
+                actor_principal=principal,
                 actor_role="buyer",
                 seller_principal=seller_principal,
             )
@@ -589,7 +581,11 @@ class SettleRoutes:
             "thread": thread,
         }
 
-    async def settle(self, escrow_uid: str, body: QuotaSettleRequest) -> SettleOutcome:
+    async def settle(
+        self, escrow_uid: str, body: QuotaSettleRequest, principal: Identity
+    ) -> SettleOutcome:
+        """Settle for ``principal``, the admitted signer, who must be the deal's buyer."""
+        _require_settlement_buyer(principal, body.buyer_principal)
         stage, context = await self._context(body.negotiation_id, escrow_uid, body)
         try:
             async with self._lock(body.negotiation_id):
@@ -603,18 +599,12 @@ class SettleRoutes:
             raise RouteRefusal(502, "settlement authority is unavailable") from exc
         return SettleOutcome(result.status_code, result.payload)
 
-    async def status(
-        self,
-        escrow_uid: str,
-        *,
-        verify_buyer: Callable[[Identity], Awaitable[Any]],
-    ) -> SettleStatusResponse:
-        """The deal's settlement status, once ``verify_buyer`` has admitted the thread's buyer.
+    async def status(self, escrow_uid: str, principal: Identity) -> SettleStatusResponse:
+        """The deal's settlement status, for ``principal`` only when it is the thread's buyer.
 
-        The buyer is known only from the thread the reference resolves, so the
-        route resolves state before it authenticates. A payment settlement is
-        keyed by negotiation ID and may have no issuance progress yet; other
-        references resolve through their progress row.
+        The buyer is known only from the thread the reference resolves. A
+        payment settlement is keyed by negotiation ID and may have no issuance
+        progress yet; other references resolve through their progress row.
         """
         db = _required(self._repository())
         row = await db.load_issuance_progress(reference=escrow_uid)
@@ -623,7 +613,7 @@ class SettleRoutes:
         if thread is None:
             raise RouteRefusal(404, "settlement progress is unavailable")
         buyer = Identity.model_validate(thread["buyer_principal"])
-        await verify_buyer(buyer)
+        _require_settlement_buyer(principal, buyer)
         body = QuotaSettleRequest(negotiation_id=negotiation_id, buyer_principal=buyer)
         stage, context = await self._context(negotiation_id, escrow_uid, body)
         try:
@@ -635,20 +625,17 @@ class SettleRoutes:
             raise RouteRefusal(404, "settlement progress is unavailable")
         return SettleStatusResponse(**result.payload)
 
-    @staticmethod
-    async def wait_resource(escrow_uid: str, stated_timeout: str | None) -> str:
-        """The resource an administrator's wait signs: the reference and the timeout as sent.
+    async def wait(
+        self, escrow_uid: str, *, timeout: float, stated_timeout: str | None
+    ) -> SettleWaitResponse:
+        """Long-poll until the settlement reaches a terminal state.
 
-        The canonical client signs the timeout exactly as it sends it, so the
-        wait it authorizes cannot be lengthened by rewriting the query; a wait
-        stating none is refused before it is authenticated.
+        ``stated_timeout`` is the timeout as the request sent it. It is stated,
+        never defaulted, and the signature covers the query, so the wait the
+        administrator authorized cannot be lengthened.
         """
         if stated_timeout is None:
             raise RouteRefusal(400, "admin settlement wait requires explicit timeout")
-        return f"{escrow_uid}?timeout={stated_timeout}"
-
-    async def wait(self, escrow_uid: str, *, timeout: float) -> SettleWaitResponse:
-        """Long-poll until the settlement reaches a terminal state."""
         db = _required(self._repository())
 
         async def by_reference(settlement_ref: str):
@@ -721,32 +708,32 @@ class SystemRoutes:
             **await service.status(paused=self._trading_pause.paused, loops=self._loops())
         )
 
-    @staticmethod
-    async def events_resource(query: Iterable[tuple[str, str]]) -> str:
-        """The resource the administrator's event read signs, rebuilt from the query."""
-        try:
-            return StageEventRouteService.signed_resource(query)
-        except LifecycleRouteError as exc:
-            raise _kit_refusal(exc) from exc
-
     async def events(
         self,
         *,
         since_id: int,
-        last_event_id: str | None,
         limit: int,
-        stream: bool,
+        stream: str | None,
         stage: str | None,
         listing_id: str | None,
         negotiation_id: str | None,
-    ) -> Any | AsyncIterator[str]:
-        """A page of stage events, or the stream a binding serves as server-sent events."""
-        events = StageEventRouteService(_required(self._repository()))
-        since_id = events.resume_point(since_id, last_event_id)
-        filters = {"stage": stage, "listing_id": listing_id, "negotiation_id": negotiation_id}
-        if not stream:
-            return await events.page(since_id=since_id, limit=limit, **filters)
-        return events.stream(since_id=since_id, **filters)
+    ) -> Any:
+        """One page of stage events, chosen from the signed query alone.
+
+        A stream request is refused, since a signed answer is held whole before
+        it is sent.
+        """
+        try:
+            StageEventRouteService.check_stream(stream)
+        except LifecycleRouteError as exc:
+            raise _kit_refusal(exc) from exc
+        return await StageEventRouteService(_required(self._repository())).page(
+            since_id=since_id,
+            limit=limit,
+            stage=stage,
+            listing_id=listing_id,
+            negotiation_id=negotiation_id,
+        )
 
 
 __all__ = [

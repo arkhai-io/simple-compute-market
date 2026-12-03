@@ -152,6 +152,13 @@ companions that cite the path, and the active changes' documents that cite it.
       name `domains/api`, and the count of distributions matches the tree; the
       domain-anatomy diagram's source and its export carry the new labels (D1).
       Verify: `git grep -n "kit/api" -- docs` finds nothing.
+      *Note (merge of the landing branch):* that branch's `ARCHITECTURE.md`
+      keeps one capability's package detail in the capability's companion, so
+      the distribution table and its dependency paragraph moved to
+      `openspec/specs/api-family/architecture.md`, "Conceptual model", the
+      split rule's trigger sentence to
+      `docs/guidance/repository/family-kits.md`, and "Family kits" keeps a
+      paragraph naming the family at `domains/api`.
       *Note:* twelve citations in `ARCHITECTURE.md`; the table's eleven
       distributions match the tree. The diagram's label is replaced in
       place in its source and in both places its export carries it, as the
@@ -697,8 +704,9 @@ Delivers D10, D12, the reason D7 states, and D4's consequence for the roadmap. T
       `e2e_credits_deal` and `e2e_inference_deal` exercise the moved family.
 - [ ] 7.9 **Promotion.** Confirm what sections 2 and 6 wrote —
       `docs/guidance/repository/package-layers.md`, "Scope", the rule;
-      `docs/development/ARCHITECTURE.md`, "Family kits", its description of
-      the api family at `domains/api`;
+      `docs/development/ARCHITECTURE.md`, "Family kits", naming the api
+      family at `domains/api`, and `openspec/specs/api-family/architecture.md`,
+      "Conceptual model", describing its distributions;
       `docs/development/ROADMAP.md`'s inference goal;
       `openspec/specs/inference/architecture.md`, "Role composition over the
       family kit" — and write `openspec/specs/api-family/architecture.md`:
@@ -721,7 +729,7 @@ Delivers D10, D12, the reason D7 states, and D4's consequence for the roadmap. T
 
 | Accepted decision | Permanent location |
 |---|---|
-| D1: a family kit lives under its family's directory | `docs/guidance/repository/package-layers.md`, "Scope", the rule's home; `docs/development/ARCHITECTURE.md`, "Family kits", which describes the api family at `domains/api` and states no placement rule; `openspec/specs/api-family/spec.md`; `openspec/specs/market-composition/spec.md`; `openspec/specs/api-credits/spec.md` |
+| D1: a family kit lives under its family's directory | `docs/guidance/repository/package-layers.md`, "Scope", the rule's home; `docs/development/ARCHITECTURE.md`, "Family kits", which names the api family at `domains/api` and states no placement rule; `openspec/specs/api-family/architecture.md`, "Conceptual model", which describes its distributions; `openspec/specs/api-family/spec.md`; `openspec/specs/market-composition/spec.md`; `openspec/specs/api-credits/spec.md` |
 | D4: the authority refuses a pinned key's consumption at another amount | `openspec/specs/api-family/spec.md`, "A key is scoped to its first grant"; `openspec/specs/api-family/architecture.md`, "The gate" |
 | D5: the selling library takes the stage-event emitter by injection | `openspec/specs/api-family/architecture.md`, "Current limits" |
 | D7: the selling library assembles the settlement composition; inference composes no dispute policy | `openspec/specs/api-family/architecture.md`, "Mechanism stages"; `openspec/specs/inference/architecture.md`, "Role composition over the family kit" |

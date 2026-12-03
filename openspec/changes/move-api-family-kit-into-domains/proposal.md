@@ -109,8 +109,11 @@ None.
 
 ## Permanent documentation impact
 
-- [x] `docs/development/ARCHITECTURE.md` — the family kits section, the
-  vocabulary paragraph, and the domain-anatomy diagram.
+- [x] `docs/development/ARCHITECTURE.md` — the family kits section and the
+  vocabulary paragraph; the domain-anatomy diagram under
+  `docs/development/diagrams/`.
+- [x] `openspec/specs/api-family/architecture.md` — "Conceptual model", the
+  family's distributions.
 - [x] Existing subsystem specification — `openspec/specs/api-family/spec.md`
   and its companion; `openspec/specs/market-composition/spec.md`;
   `openspec/specs/api-credits/spec.md`;
@@ -131,7 +134,9 @@ None.
   specialization — `docs/guidance/repository/package-layers.md`, "Scope";
   `openspec/specs/api-family/spec.md`;
   `openspec/specs/market-composition/spec.md`. `docs/development/ARCHITECTURE.md`,
-  "Family kits", describes the api family at `domains/api`.
+  "Family kits", names the api family at `domains/api`, and
+  `openspec/specs/api-family/architecture.md`, "Conceptual model", describes
+  its distributions.
 - D2: no permanent destination — the modules do not move;
   `move-escrow-into-alkahest` records its own outcome.
 - D3: no permanent destination — nothing changes.

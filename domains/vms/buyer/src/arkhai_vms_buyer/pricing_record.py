@@ -13,10 +13,26 @@ from arkhai_vms_negotiation.amounts import (
 )
 from market_core.schemas import Agreement, BillingProjection, agreed_price
 from market_policy.scalar_policies import parse_wire_amount
+from market_deal_lifecycle_buyer import retained_message
 from market_identity import (
-    AuthenticatedRequest, AuthenticatedResponse, Identity, TrustedIdentitySet,
-    verify_request, verify_response,
+    Identity, TrustedIdentitySet, VerificationCode, verify_request_evidence, verify_response_evidence,
 )
+
+#: The listing fields a pricing record keeps. ``publication`` and ``updates`` are
+#: the seller's signed publication and updates as the registry serves them; a
+#: record may hold them as ``publisher_publication`` and ``publisher_updates``, the
+#: names it was retained under, and still verifies.
+_RETAINED_FIELDS = (
+    "listing_id", "storefront_url", "seller_principal", "listing_resource",
+    "pricing", "rate_structure", "settlement_options", "accepted_escrows",
+    "publication", "updates", "publisher_publication", "publisher_updates",
+    "publisher_principals", "publisher_id", "source_registry_url",
+    "source_registry_authority",
+)
+
+#: The resource a seller's signed publish names: none under version 3, where a
+#: publish has no target, or the constant ``listings`` a version 2 publish signed.
+_PUBLISH_RESOURCES = (None, "listings")
 
 
 def retained_pricing_record(listing: Mapping[str, Any]) -> dict[str, Any]:
@@ -26,20 +42,16 @@ def retained_pricing_record(listing: Mapping[str, Any]) -> dict[str, Any]:
     bytes and request context that a reconstructed listing subset cannot prove.
     Copy nested values so later selection or listing edits cannot rewrite them.
     """
-    return deepcopy({key: listing[key] for key in (
-        "listing_id", "storefront_url", "seller_principal", "listing_resource",
-        "pricing", "rate_structure", "settlement_options",
-        "accepted_escrows", "publisher_publication", "publisher_updates",
-        "publisher_principals", "publisher_id", "source_registry_url",
-        "source_registry_authority",
-    ) if key in listing})
+    return deepcopy({key: listing[key] for key in _RETAINED_FIELDS if key in listing})
 
 
 def verified_pricing_publication(record: Mapping[str, Any]) -> dict[str, Any]:
-    """Verify retained publication context at its own signed timestamp.
+    """Verify the retained seller publication through the request evidence verifier.
 
-    Historical evidence is not a live request and has no transport-freshness
-    window. Accepted trust and signed bytes must remain together; a current
+    The publication's request is a version 3 record or a version 2 envelope,
+    which the verifier tells apart by its ``protocol``, checked against the
+    listing's publisher principals with no freshness: historical evidence is not a
+    live request. Accepted trust and signed bytes must remain together; a current
     registry listing cannot replace either the publication or its pricing.
 
     A publication carries its listing-level prices in one ``pricing`` object,
@@ -49,17 +61,20 @@ def verified_pricing_publication(record: Mapping[str, Any]) -> dict[str, Any]:
     derive from rates the seller never published.
     """
     try:
-        proof = record["publisher_publication"]
-        body = json.loads(base64.b64decode(proof["body_base64"], validate=True))
-        request = AuthenticatedRequest.model_validate(proof["request"])
+        proof = record.get("publication")
+        if proof is None:
+            proof = record["publisher_publication"]
+        signed = base64.b64decode(proof["body_base64"], validate=True)
+        body = json.loads(signed)
         trust = TrustedIdentitySet.model_validate(record["publisher_principals"])
-        checked = verify_request(
-            request, body=body, now=request.timestamp, max_skew=0,
-            expected_principals=trust, expected_role="seller", expected_method="POST",
-            expected_operation="listing.publish", expected_resource="listings",
+        checked = verify_request_evidence(
+            proof["request"], body=signed, trusted=trust,
+            expected_role="seller", expected_operation="listing.publish",
         )
         if not checked.verified:
             raise ValueError(f"seller publication verification failed: {checked.code.value}")
+        if checked.evidence is None or checked.evidence.resource not in _PUBLISH_RESOURCES:
+            raise ValueError("seller publication verification failed: context_mismatch")
         for key in ("listing_id", "storefront_url", "listing_resource", "pricing", "settlement_options"):
             if key not in body or body[key] != record.get(key):
                 raise ValueError(f"retained pricing differs from seller publication: {key}")
@@ -122,30 +137,34 @@ def verify_recovered_pricing(
     record: Mapping[str, Any], agreement: Agreement, agreement_bytes: str,
     evidence: Any, *, project_billing: BillingProjection,
 ) -> None:
-    """Require the archived seller acceptance, not an unsigned reconstructed pin."""
-    seller = Identity.model_validate(agreement.seller)
-    buyer = Identity.model_validate(agreement.buyer)
+    """Require the archived seller acceptance, not an unsigned reconstructed pin.
+
+    The buyer store's signed messages are read through the evidence verifiers,
+    which tell a version 3 record from a version 2 envelope by its ``protocol``,
+    against the Agreement's parties alone, with no freshness: a retained message
+    is not a live answer.
+    """
+    seller = TrustedIdentitySet(identities=(Identity.model_validate(agreement.seller),))
+    buyer = TrustedIdentitySet(identities=(Identity.model_validate(agreement.buyer),))
     previous_counter = None
     for item in evidence.items:
-        if item.kind != "signed_response":
+        retained = retained_message(item)
+        if item.kind != "signed_response" or retained is None:
             continue
         reply = json.loads(item.body)
-        context = {key: value for key, value in item.context.items() if key in AuthenticatedResponse.model_fields}
-        response = AuthenticatedResponse.model_validate(context)
-        operation = response.operation
+        operation = retained.get("operation")
         if operation not in {"negotiate_new", "negotiate_continue"}:
             continue
         if (operation == "negotiate_new" and reply.get("negotiation_id") != agreement.negotiation_id or
-                operation == "negotiate_continue" and response.resource != agreement.negotiation_id):
+                operation == "negotiate_continue" and retained.get("resource") != agreement.negotiation_id):
             continue
         resource = agreement.listing_id if operation == "negotiate_new" else agreement.negotiation_id
-        checked = verify_response(
-            response, body=reply, now=response.timestamp, max_skew=0,
-            expected_role="seller", expected_principals=TrustedIdentitySet(identities=(seller,)),
-            expected_method="POST", expected_operation=operation, expected_resource=resource,
-            expected_request_id=response.request_id,
+        checked = verify_response_evidence(
+            retained, body=item.body, trusted=seller,
+            expected_operation=operation, expected_resource=resource,
         )
-        if not checked.verified or not 200 <= response.status < 300:
+        response = checked.evidence
+        if checked.code != VerificationCode.VERIFIED or response is None or not 200 <= response.status < 300:
             raise ValueError("retained pricing response signature/context is invalid")
         verify_pricing_reply(record, reply)
         scalar = parse_wire_amount(((reply.get("proposal") or {}).get("fields") or {}).get("amount"))
@@ -158,17 +177,17 @@ def verify_recovered_pricing(
                 reply.get("buyer_principal") != agreement.buyer or reply.get("seller_principal") != agreement.seller):
             raise ValueError("retained pricing acceptance differs from accepted Agreement")
         for request_item in evidence.items:
-            if request_item.kind != "signed_request" or request_item.context.get("request_id") != response.request_id:
+            request = retained_message(request_item)
+            if (request_item.kind != "signed_request" or request is None
+                    or request.get("request_id") != response.request_id):
                 continue
-            context = {key: value for key, value in request_item.context.items() if key in AuthenticatedRequest.model_fields}
-            request = AuthenticatedRequest.model_validate(context)
-            request_body = json.loads(request_item.body)
-            checked = verify_request(
-                request, body=request_body, now=request.timestamp, max_skew=0,
-                expected_role="buyer", expected_principals=TrustedIdentitySet(identities=(buyer,)),
-                expected_method="POST", expected_operation=operation, expected_resource=resource,
+            request_checked = verify_request_evidence(
+                request, body=request_item.body, trusted=buyer, expected_role="buyer",
+                expected_operation=operation, expected_resource=resource,
             )
-            if not checked.verified or request_body.get("buyer_principal") != agreement.buyer:
+            request_body = json.loads(request_item.body)
+            if (request_checked.code != VerificationCode.VERIFIED
+                    or request_body.get("buyer_principal") != agreement.buyer):
                 raise ValueError("retained pricing request signature/context is invalid")
             if scalar is None:
                 scalar = previous_counter if request_body.get("action") == "accept" else parse_wire_amount(

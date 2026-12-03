@@ -37,9 +37,7 @@ from .conftest import (
     mount_unless_served,
 )
 from compute_provisioning_service.identity import ProvisioningIdentityContext
-from compute_provisioning_service.middleware.auth import (
-    SqlAlchemyProvisioningReplayStore,
-)
+from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
 from compute_provisioning_service.services.principal_authority import (
     SqlAlchemyProvisioningPrincipalAuthority,
 )
@@ -47,7 +45,7 @@ from compute_provisioning_service.services.principal_authority import (
 from compute_provisioning_service import container as _container_module
 from compute_provisioning_service.controllers import test_jobs_controller
 from compute_provisioning_service.db.database import create_db_engine
-from compute_provisioning_service.main import _vm_mock_router, app
+from compute_provisioning_service.main import _vm_mock_router, api, app
 from vm_provisioning_operator.models import CreateVmRequest
 from compute_provisioning_ansible.runner import AnsibleRunner
 from vm_provisioning_adapter.codec import VmAnsibleCodec
@@ -112,6 +110,7 @@ def programmable_mock() -> MockAnsibleRunner:
 
 @pytest_asyncio.fixture
 async def client_and_queue(
+    db_engine,
     session_factory,
     programmable_mock,
     monkeypatch,
@@ -142,10 +141,10 @@ async def client_and_queue(
         session_factory,
         identity_context,
     )
-    replay_store = SqlAlchemyProvisioningReplayStore(session_factory)
-    app.container.identity_context.override(identity_context)
-    app.container.principal_authority.override(principal_authority)
-    app.container.provisioning_replay_store.override(replay_store)
+    replay_store = sqlalchemy_replay_store(db_engine)
+    api.container.identity_context.override(identity_context)
+    api.container.principal_authority.override(principal_authority)
+    api.container.authenticated_request_replay_store.override(replay_store)
 
     host_authority = HostAuthority(
         session_factory,
@@ -201,23 +200,23 @@ async def client_and_queue(
         teardown_rerun_policy=None,
     )
 
-    app.container.vm_runtime.override(vm_runtime)
-    app.container.ansible_service.override(programmable_mock)
-    app.container.job_engine.override(job_engine)
-    app.container.session_factory.override(session_factory)
-    app.container.host_authority.override(host_authority)
+    api.container.vm_runtime.override(vm_runtime)
+    api.container.ansible_service.override(programmable_mock)
+    api.container.job_engine.override(job_engine)
+    api.container.session_factory.override(session_factory)
+    api.container.host_authority.override(host_authority)
 
     _container_module.resolved_job_engine = job_engine
     _container_module.resolved_session_factory = session_factory
     _container_module.resolved_ansible_service = programmable_mock
     _container_module.resolved_host_authority = host_authority
 
-    mount_unless_served(app, test_jobs_controller.router)
-    mount_unless_served(app, _vm_mock_router())
+    mount_unless_served(api, test_jobs_controller.router)
+    mount_unless_served(api, _vm_mock_router())
 
     _container_module.resolved_job_queue = job_queue
-    _container_module.resolved_vm_operations_service = app.container.vm_operations_service()
-    _container_module.resolved_host_operations_service = app.container.host_operations_service()
+    _container_module.resolved_vm_operations_service = api.container.vm_operations_service()
+    _container_module.resolved_host_operations_service = api.container.host_operations_service()
 
     processing_task = asyncio.create_task(
         job_queue.start(job_engine.process_job),
@@ -237,14 +236,14 @@ async def client_and_queue(
     except asyncio.CancelledError:
         pass
 
-    app.container.vm_runtime.reset_override()
-    app.container.identity_context.reset_override()
-    app.container.principal_authority.reset_override()
-    app.container.provisioning_replay_store.reset_override()
-    app.container.ansible_service.reset_override()
-    app.container.job_engine.reset_override()
-    app.container.session_factory.reset_override()
-    app.container.host_authority.reset_override()
+    api.container.vm_runtime.reset_override()
+    api.container.identity_context.reset_override()
+    api.container.principal_authority.reset_override()
+    api.container.authenticated_request_replay_store.reset_override()
+    api.container.ansible_service.reset_override()
+    api.container.job_engine.reset_override()
+    api.container.session_factory.reset_override()
+    api.container.host_authority.reset_override()
     _container_module.resolved_vm_operations_service = None
     _container_module.resolved_host_operations_service = None
 

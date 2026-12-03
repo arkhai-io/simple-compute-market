@@ -2170,52 +2170,64 @@
       }
     },
     "securitySchemes": {
-      "MarketplaceIdentityIdentifier": {
-        "description": "Part of the body-bound arkhai.market-request-signature.v2 authentication envelope.",
+      "MarketplaceAudience": {
+        "description": "Part of the arkhai.market-request-signature.v3 HTTP message signature.",
         "in": "header",
-        "name": "X-Market-Identity-Identifier",
+        "name": "Market-Audience",
         "type": "apiKey"
       },
-      "MarketplaceIdentityScheme": {
-        "description": "Part of the body-bound arkhai.market-request-signature.v2 authentication envelope.",
+      "MarketplaceContentDigest": {
+        "description": "Part of the arkhai.market-request-signature.v3 HTTP message signature.",
         "in": "header",
-        "name": "X-Market-Identity-Scheme",
+        "name": "Content-Digest",
+        "type": "apiKey"
+      },
+      "MarketplaceOperation": {
+        "description": "Part of the arkhai.market-request-signature.v3 HTTP message signature.",
+        "in": "header",
+        "name": "Market-Operation",
         "type": "apiKey"
       },
       "MarketplaceRequestId": {
-        "description": "Part of the body-bound arkhai.market-request-signature.v2 authentication envelope.",
+        "description": "Part of the arkhai.market-request-signature.v3 HTTP message signature.",
         "in": "header",
-        "name": "X-Market-Request-ID",
+        "name": "Market-Request-ID",
+        "type": "apiKey"
+      },
+      "MarketplaceRequestOrigin": {
+        "description": "Part of the arkhai.market-request-signature.v3 HTTP message signature.",
+        "in": "header",
+        "name": "Market-Request-Origin",
+        "type": "apiKey"
+      },
+      "MarketplaceResource": {
+        "description": "Part of the arkhai.market-request-signature.v3 HTTP message signature.",
+        "in": "header",
+        "name": "Market-Resource",
         "type": "apiKey"
       },
       "MarketplaceRole": {
-        "description": "Part of the body-bound arkhai.market-request-signature.v2 authentication envelope.",
+        "description": "Part of the arkhai.market-request-signature.v3 HTTP message signature.",
         "in": "header",
-        "name": "X-Market-Role",
+        "name": "Market-Role",
         "type": "apiKey"
       },
       "MarketplaceSignature": {
-        "description": "Part of the body-bound arkhai.market-request-signature.v2 authentication envelope.",
+        "description": "Part of the arkhai.market-request-signature.v3 HTTP message signature.",
         "in": "header",
-        "name": "X-Market-Signature",
+        "name": "Signature",
         "type": "apiKey"
       },
-      "MarketplaceSignatureVersion": {
-        "description": "Part of the body-bound arkhai.market-request-signature.v2 authentication envelope.",
+      "MarketplaceSignatureInput": {
+        "description": "Part of the arkhai.market-request-signature.v3 HTTP message signature.",
         "in": "header",
-        "name": "X-Market-Signature-Version",
-        "type": "apiKey"
-      },
-      "MarketplaceTimestamp": {
-        "description": "Part of the body-bound arkhai.market-request-signature.v2 authentication envelope.",
-        "in": "header",
-        "name": "X-Market-Timestamp",
+        "name": "Signature-Input",
         "type": "apiKey"
       }
     }
   },
   "info": {
-    "description": "Seller-side storefront for the Arkhai API-credits marketplace.\n\nAdmin and authenticated endpoints require the shared scheme-tagged marketplace request-signature version 2 headers.",
+    "description": "Seller-side storefront for the Arkhai API-credits marketplace.\n\nAdmin and authenticated endpoints require the marketplace request signature, version 3.",
     "title": "Arkhai API-Credits Storefront",
     "version": "1.0.0"
   },
@@ -2223,7 +2235,7 @@
   "paths": {
     "/api/v1/admin/lifecycle/pause": {
       "post": {
-        "description": "Hold every timer loop at its next cycle boundary; trading is unaffected.\\n\\nRequires all marketplace v2 signature headers with `X-Market-Role: admin`.",
+        "description": "Hold every timer loop at its next cycle boundary; trading is unaffected.\\n\\nRequires the arkhai.market-request-signature.v3 signature with `Market-Role: admin`.",
         "operationId": "pause_lifecycle_loops_api_v1_admin_lifecycle_pause_post",
         "responses": {
           "200": {
@@ -2241,13 +2253,14 @@
         },
         "security": [
           {
-            "MarketplaceIdentityIdentifier": [],
-            "MarketplaceIdentityScheme": [],
+            "MarketplaceAudience": [],
+            "MarketplaceContentDigest": [],
+            "MarketplaceOperation": [],
             "MarketplaceRequestId": [],
+            "MarketplaceRequestOrigin": [],
             "MarketplaceRole": [],
             "MarketplaceSignature": [],
-            "MarketplaceSignatureVersion": [],
-            "MarketplaceTimestamp": []
+            "MarketplaceSignatureInput": []
           }
         ],
         "summary": "Pause Lifecycle Loops",
@@ -2259,7 +2272,7 @@
     },
     "/api/v1/admin/lifecycle/resume": {
       "post": {
-        "description": "Return every timer loop to work.\\n\\nRequires all marketplace v2 signature headers with `X-Market-Role: admin`.",
+        "description": "Return every timer loop to work.\\n\\nRequires the arkhai.market-request-signature.v3 signature with `Market-Role: admin`.",
         "operationId": "resume_lifecycle_loops_api_v1_admin_lifecycle_resume_post",
         "responses": {
           "200": {
@@ -2277,13 +2290,14 @@
         },
         "security": [
           {
-            "MarketplaceIdentityIdentifier": [],
-            "MarketplaceIdentityScheme": [],
+            "MarketplaceAudience": [],
+            "MarketplaceContentDigest": [],
+            "MarketplaceOperation": [],
             "MarketplaceRequestId": [],
+            "MarketplaceRequestOrigin": [],
             "MarketplaceRole": [],
             "MarketplaceSignature": [],
-            "MarketplaceSignatureVersion": [],
-            "MarketplaceTimestamp": []
+            "MarketplaceSignatureInput": []
           }
         ],
         "summary": "Resume Lifecycle Loops",
@@ -2295,7 +2309,7 @@
     },
     "/api/v1/admin/lifecycle/{loop}/dry-run": {
       "post": {
-        "description": "Report the loop's next cycle without applying it, where it offers a preview.\\n\\nRequires all marketplace v2 signature headers with `X-Market-Role: admin`.",
+        "description": "Report the loop's next cycle without applying it, where it offers a preview.\\n\\nRequires the arkhai.market-request-signature.v3 signature with `Market-Role: admin`.",
         "operationId": "dry_run_lifecycle_cycle_api_v1_admin_lifecycle__loop__dry_run_post",
         "parameters": [
           {
@@ -2334,13 +2348,14 @@
         },
         "security": [
           {
-            "MarketplaceIdentityIdentifier": [],
-            "MarketplaceIdentityScheme": [],
+            "MarketplaceAudience": [],
+            "MarketplaceContentDigest": [],
+            "MarketplaceOperation": [],
             "MarketplaceRequestId": [],
+            "MarketplaceRequestOrigin": [],
             "MarketplaceRole": [],
             "MarketplaceSignature": [],
-            "MarketplaceSignatureVersion": [],
-            "MarketplaceTimestamp": []
+            "MarketplaceSignatureInput": []
           }
         ],
         "summary": "Dry Run Lifecycle Cycle",
@@ -2352,7 +2367,7 @@
     },
     "/api/v1/admin/lifecycle/{loop}/run-cycle": {
       "post": {
-        "description": "Run exactly the cycle the loop's timer runs, whether or not loops are held.\\n\\nRequires all marketplace v2 signature headers with `X-Market-Role: admin`.",
+        "description": "Run exactly the cycle the loop's timer runs, whether or not loops are held.\\n\\nRequires the arkhai.market-request-signature.v3 signature with `Market-Role: admin`.",
         "operationId": "run_lifecycle_cycle_api_v1_admin_lifecycle__loop__run_cycle_post",
         "parameters": [
           {
@@ -2391,13 +2406,14 @@
         },
         "security": [
           {
-            "MarketplaceIdentityIdentifier": [],
-            "MarketplaceIdentityScheme": [],
+            "MarketplaceAudience": [],
+            "MarketplaceContentDigest": [],
+            "MarketplaceOperation": [],
             "MarketplaceRequestId": [],
+            "MarketplaceRequestOrigin": [],
             "MarketplaceRole": [],
             "MarketplaceSignature": [],
-            "MarketplaceSignatureVersion": [],
-            "MarketplaceTimestamp": []
+            "MarketplaceSignatureInput": []
           }
         ],
         "summary": "Run Lifecycle Cycle",
@@ -2409,7 +2425,7 @@
     },
     "/api/v1/admin/pause": {
       "post": {
-        "description": "Refuse new negotiations until resumed or the process restarts.\\n\\nRequires all marketplace v2 signature headers with `X-Market-Role: admin`.",
+        "description": "Refuse new negotiations until resumed or the process restarts.\\n\\nRequires the arkhai.market-request-signature.v3 signature with `Market-Role: admin`.",
         "operationId": "pause_api_v1_admin_pause_post",
         "responses": {
           "200": {
@@ -2425,13 +2441,14 @@
         },
         "security": [
           {
-            "MarketplaceIdentityIdentifier": [],
-            "MarketplaceIdentityScheme": [],
+            "MarketplaceAudience": [],
+            "MarketplaceContentDigest": [],
+            "MarketplaceOperation": [],
             "MarketplaceRequestId": [],
+            "MarketplaceRequestOrigin": [],
             "MarketplaceRole": [],
             "MarketplaceSignature": [],
-            "MarketplaceSignatureVersion": [],
-            "MarketplaceTimestamp": []
+            "MarketplaceSignatureInput": []
           }
         ],
         "summary": "Pause",
@@ -2443,7 +2460,7 @@
     },
     "/api/v1/admin/resume": {
       "post": {
-        "description": "Open new negotiations again.\\n\\nRequires all marketplace v2 signature headers with `X-Market-Role: admin`.",
+        "description": "Open new negotiations again.\\n\\nRequires the arkhai.market-request-signature.v3 signature with `Market-Role: admin`.",
         "operationId": "resume_api_v1_admin_resume_post",
         "responses": {
           "200": {
@@ -2459,13 +2476,14 @@
         },
         "security": [
           {
-            "MarketplaceIdentityIdentifier": [],
-            "MarketplaceIdentityScheme": [],
+            "MarketplaceAudience": [],
+            "MarketplaceContentDigest": [],
+            "MarketplaceOperation": [],
             "MarketplaceRequestId": [],
+            "MarketplaceRequestOrigin": [],
             "MarketplaceRole": [],
             "MarketplaceSignature": [],
-            "MarketplaceSignatureVersion": [],
-            "MarketplaceTimestamp": []
+            "MarketplaceSignatureInput": []
           }
         ],
         "summary": "Resume",
@@ -2477,7 +2495,7 @@
     },
     "/api/v1/admin/settle/{escrow_uid}/wait": {
       "get": {
-        "description": "\\n\\nRequires all marketplace v2 signature headers with `X-Market-Role: admin`.",
+        "description": "\\n\\nRequires the arkhai.market-request-signature.v3 signature with `Market-Role: admin`.",
         "operationId": "AdminSettleController_wait_for_settlement_api_v1_admin_settle__escrow_uid__wait_get",
         "parameters": [
           {
@@ -2528,13 +2546,14 @@
         },
         "security": [
           {
-            "MarketplaceIdentityIdentifier": [],
-            "MarketplaceIdentityScheme": [],
+            "MarketplaceAudience": [],
+            "MarketplaceContentDigest": [],
+            "MarketplaceOperation": [],
             "MarketplaceRequestId": [],
+            "MarketplaceRequestOrigin": [],
             "MarketplaceRole": [],
             "MarketplaceSignature": [],
-            "MarketplaceSignatureVersion": [],
-            "MarketplaceTimestamp": []
+            "MarketplaceSignatureInput": []
           }
         ],
         "summary": "Long-poll until settlement reaches a terminal state (admin)",
@@ -2764,7 +2783,7 @@
     },
     "/api/v1/listings/{listing_id}/negotiations": {
       "get": {
-        "description": "\\n\\nRequires all marketplace v2 signature headers with `X-Market-Role: admin`.",
+        "description": "\\n\\nRequires the arkhai.market-request-signature.v3 signature with `Market-Role: admin`.",
         "operationId": "NegotiationsController_list_negotiations_api_v1_listings__listing_id__negotiations_get",
         "parameters": [
           {
@@ -2872,13 +2891,14 @@
         },
         "security": [
           {
-            "MarketplaceIdentityIdentifier": [],
-            "MarketplaceIdentityScheme": [],
+            "MarketplaceAudience": [],
+            "MarketplaceContentDigest": [],
+            "MarketplaceOperation": [],
             "MarketplaceRequestId": [],
+            "MarketplaceRequestOrigin": [],
             "MarketplaceRole": [],
             "MarketplaceSignature": [],
-            "MarketplaceSignatureVersion": [],
-            "MarketplaceTimestamp": []
+            "MarketplaceSignatureInput": []
           }
         ],
         "summary": "List negotiations for a listing (admin)",
@@ -2891,7 +2911,7 @@
     },
     "/api/v1/listings/{listing_id}/negotiations/{neg_id}": {
       "get": {
-        "description": "\\n\\nRequires all marketplace v2 signature headers with `X-Market-Role: admin`.",
+        "description": "\\n\\nRequires the arkhai.market-request-signature.v3 signature with `Market-Role: admin`.",
         "operationId": "NegotiationsController_get_negotiation_api_v1_listings__listing_id__negotiations__neg_id__get",
         "parameters": [
           {
@@ -2937,13 +2957,14 @@
         },
         "security": [
           {
-            "MarketplaceIdentityIdentifier": [],
-            "MarketplaceIdentityScheme": [],
+            "MarketplaceAudience": [],
+            "MarketplaceContentDigest": [],
+            "MarketplaceOperation": [],
             "MarketplaceRequestId": [],
+            "MarketplaceRequestOrigin": [],
             "MarketplaceRole": [],
             "MarketplaceSignature": [],
-            "MarketplaceSignatureVersion": [],
-            "MarketplaceTimestamp": []
+            "MarketplaceSignatureInput": []
           }
         ],
         "summary": "Get negotiation detail (admin)",
@@ -2956,7 +2977,7 @@
     },
     "/api/v1/listings/{listing_id}/negotiations/{neg_id}/advance": {
       "post": {
-        "description": "\\n\\nRequires all marketplace v2 signature headers with `X-Market-Role: admin`.",
+        "description": "\\n\\nRequires the arkhai.market-request-signature.v3 signature with `Market-Role: admin`.",
         "operationId": "NegotiationsController_advance_negotiation_api_v1_listings__listing_id__negotiations__neg_id__advance_post",
         "parameters": [
           {
@@ -3012,13 +3033,14 @@
         },
         "security": [
           {
-            "MarketplaceIdentityIdentifier": [],
-            "MarketplaceIdentityScheme": [],
+            "MarketplaceAudience": [],
+            "MarketplaceContentDigest": [],
+            "MarketplaceOperation": [],
             "MarketplaceRequestId": [],
+            "MarketplaceRequestOrigin": [],
             "MarketplaceRole": [],
             "MarketplaceSignature": [],
-            "MarketplaceSignatureVersion": [],
-            "MarketplaceTimestamp": []
+            "MarketplaceSignatureInput": []
           }
         ],
         "summary": "Drive one negotiation round (admin)",
@@ -3031,7 +3053,7 @@
     },
     "/api/v1/listings/{listing_id}/negotiations/{neg_id}/force-accept": {
       "post": {
-        "description": "\\n\\nRequires all marketplace v2 signature headers with `X-Market-Role: admin`.",
+        "description": "\\n\\nRequires the arkhai.market-request-signature.v3 signature with `Market-Role: admin`.",
         "operationId": "NegotiationsController_force_accept_negotiation_api_v1_listings__listing_id__negotiations__neg_id__force_accept_post",
         "parameters": [
           {
@@ -3087,13 +3109,14 @@
         },
         "security": [
           {
-            "MarketplaceIdentityIdentifier": [],
-            "MarketplaceIdentityScheme": [],
+            "MarketplaceAudience": [],
+            "MarketplaceContentDigest": [],
+            "MarketplaceOperation": [],
             "MarketplaceRequestId": [],
+            "MarketplaceRequestOrigin": [],
             "MarketplaceRole": [],
             "MarketplaceSignature": [],
-            "MarketplaceSignatureVersion": [],
-            "MarketplaceTimestamp": []
+            "MarketplaceSignatureInput": []
           }
         ],
         "summary": "Force-accept a negotiation (admin)",
@@ -3106,7 +3129,7 @@
     },
     "/api/v1/listings/{listing_id}/pause": {
       "post": {
-        "description": "\\n\\nRequires all marketplace v2 signature headers with `X-Market-Role: admin`.",
+        "description": "\\n\\nRequires the arkhai.market-request-signature.v3 signature with `Market-Role: admin`.",
         "operationId": "ListingsController_pause_listing_api_v1_listings__listing_id__pause_post",
         "parameters": [
           {
@@ -3143,13 +3166,14 @@
         },
         "security": [
           {
-            "MarketplaceIdentityIdentifier": [],
-            "MarketplaceIdentityScheme": [],
+            "MarketplaceAudience": [],
+            "MarketplaceContentDigest": [],
+            "MarketplaceOperation": [],
             "MarketplaceRequestId": [],
+            "MarketplaceRequestOrigin": [],
             "MarketplaceRole": [],
             "MarketplaceSignature": [],
-            "MarketplaceSignatureVersion": [],
-            "MarketplaceTimestamp": []
+            "MarketplaceSignatureInput": []
           }
         ],
         "summary": "Pause a listing (admin)",
@@ -3162,7 +3186,7 @@
     },
     "/api/v1/listings/{listing_id}/resume": {
       "post": {
-        "description": "\\n\\nRequires all marketplace v2 signature headers with `X-Market-Role: admin`.",
+        "description": "\\n\\nRequires the arkhai.market-request-signature.v3 signature with `Market-Role: admin`.",
         "operationId": "ListingsController_resume_listing_api_v1_listings__listing_id__resume_post",
         "parameters": [
           {
@@ -3199,13 +3223,14 @@
         },
         "security": [
           {
-            "MarketplaceIdentityIdentifier": [],
-            "MarketplaceIdentityScheme": [],
+            "MarketplaceAudience": [],
+            "MarketplaceContentDigest": [],
+            "MarketplaceOperation": [],
             "MarketplaceRequestId": [],
+            "MarketplaceRequestOrigin": [],
             "MarketplaceRole": [],
             "MarketplaceSignature": [],
-            "MarketplaceSignatureVersion": [],
-            "MarketplaceTimestamp": []
+            "MarketplaceSignatureInput": []
           }
         ],
         "summary": "Resume a listing and publish to registry (admin)",
@@ -3218,7 +3243,7 @@
     },
     "/api/v1/negotiate/new": {
       "post": {
-        "description": "Requires shared body-bound marketplace signature version 2 headers.",
+        "description": "Requires the buyer's marketplace request signature, version 3.",
         "operationId": "NegotiateController_negotiate_new_api_v1_negotiate_new_post",
         "requestBody": {
           "content": {
@@ -3261,7 +3286,7 @@
     },
     "/api/v1/negotiate/{neg_id}": {
       "post": {
-        "description": "Requires shared body-bound marketplace signature version 2 headers.",
+        "description": "Requires the buyer's marketplace request signature, version 3.",
         "operationId": "NegotiateController_negotiate_continue_api_v1_negotiate__neg_id__post",
         "parameters": [
           {
@@ -3315,7 +3340,7 @@
     },
     "/api/v1/settle/{escrow_uid}": {
       "post": {
-        "description": "Buyer-facing. Requires marketplace request-signature version 2 headers.",
+        "description": "Buyer-facing. Requires the buyer's marketplace request signature, version 3. Its answer carries the buyer's API key, so an exact retry re-runs and is answered from the settlement, never a recorded body.",
         "operationId": "SettleController_settle_escrow_api_v1_settle__escrow_uid__post",
         "parameters": [
           {
@@ -3369,7 +3394,7 @@
     },
     "/api/v1/settle/{escrow_uid}/status": {
       "get": {
-        "description": "Buyer-facing. Requires marketplace request-signature version 2 headers.",
+        "description": "Buyer-facing. Requires the buyer's marketplace request signature, version 3.",
         "operationId": "SettleController_settle_status_api_v1_settle__escrow_uid__status_get",
         "parameters": [
           {
@@ -3413,7 +3438,7 @@
     },
     "/api/v1/settlements/{negotiation_id}/refund": {
       "post": {
-        "description": "Seller-facing. Requires the storefront's own seller v2 signature. A mechanism with seller refunds reverses the deal's still-held payment and records it refunded so issuance cannot start; credits already issued are left in place. Other mechanisms refund through their own path (409).",
+        "description": "Seller-facing. Requires the storefront's own seller signature. A mechanism with seller refunds reverses the deal's still-held payment and records it refunded so issuance cannot start; credits already issued are left in place. Other mechanisms refund through their own path (409).",
         "operationId": "refund_settlement_api_v1_settlements__negotiation_id__refund_post",
         "parameters": [
           {
@@ -3456,8 +3481,8 @@
     },
     "/api/v1/system/events": {
       "get": {
-        "description": "\\n\\nRequires all marketplace v2 signature headers with `X-Market-Role: admin`.",
-        "operationId": "SystemController_stream_events_api_v1_system_events_get",
+        "description": "\\n\\nRequires the arkhai.market-request-signature.v3 signature with `Market-Role: admin`.",
+        "operationId": "SystemController_read_events_api_v1_system_events_get",
         "parameters": [
           {
             "in": "query",
@@ -3487,9 +3512,15 @@
             "name": "stream",
             "required": false,
             "schema": {
-              "default": false,
-              "title": "Stream",
-              "type": "boolean"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Stream"
             }
           },
           {
@@ -3563,13 +3594,14 @@
         },
         "security": [
           {
-            "MarketplaceIdentityIdentifier": [],
-            "MarketplaceIdentityScheme": [],
+            "MarketplaceAudience": [],
+            "MarketplaceContentDigest": [],
+            "MarketplaceOperation": [],
             "MarketplaceRequestId": [],
+            "MarketplaceRequestOrigin": [],
             "MarketplaceRole": [],
             "MarketplaceSignature": [],
-            "MarketplaceSignatureVersion": [],
-            "MarketplaceTimestamp": []
+            "MarketplaceSignatureInput": []
           }
         ],
         "summary": "Stage event log",

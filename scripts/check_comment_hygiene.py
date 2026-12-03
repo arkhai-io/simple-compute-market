@@ -23,7 +23,10 @@ has a legitimate, unrelated meaning (a soft-delete marker row) in this codebase,
 and a pattern cannot tell the two apart; the tombstone convention stays a
 judgement-call check.
 
-No line is exempt: no script here reads a change document by its file name. This
+One file is exempt from the first scan, `scripts/check_citations.py`, the change
+workflow's citation check as this repository keeps it, which reads each unarchived
+change's proposal for the paths it lists as new (`HISTORY_EXEMPT_FILES`); no other
+script reads a change document by its file name. This
 script and its test are scanned like any other file, so neither spells out what the
 first scan looks for: the pattern is written as a pattern, and the test builds its
 samples at run time.
@@ -44,6 +47,9 @@ HISTORY_PATTERN = re.compile(
 HISTORY_SUFFIXES = (".py", ".yml", ".yaml")
 HISTORY_EXCLUDED_DIRS = frozenset(
     {"openspec", ".git", "__pycache__", ".venv", ".dist", "node_modules", "build"})
+
+# Read change documents by name, as the change workflow's own checks do.
+HISTORY_EXEMPT_FILES = frozenset({"scripts/check_citations.py"})
 
 NAME_SUFFIXES = (".py", ".toml", ".yml", ".yaml")
 NAME_EXCLUDED_DIRS = HISTORY_EXCLUDED_DIRS | {"docs", ".claude"}
@@ -78,6 +84,8 @@ def change_history_matches(root: Path = ROOT) -> list[str]:
     document, as `./path:line:text`."""
     matches: list[str] = []
     for path in _files(root, HISTORY_SUFFIXES, HISTORY_EXCLUDED_DIRS):
+        if path.relative_to(root).as_posix() in HISTORY_EXEMPT_FILES:
+            continue
         for number, line in enumerate(_lines(path), start=1):
             if HISTORY_PATTERN.search(line):
                 matches.append(_shown(root, path, number, line))

@@ -1,6 +1,12 @@
-"""Drive the mounted lifecycle router with the shipped signed client."""
+"""Drive the mounted lifecycle router with the shipped signed client.
+
+The router is mounted as a storefront mounts it, under an admission core over the
+storefront's database, which verifies every request, reserves it and signs every
+answer.
+"""
 
 import asyncio
+import sqlite3
 import time
 import uuid
 from pathlib import Path
@@ -8,18 +14,18 @@ from tempfile import TemporaryDirectory
 
 import httpx
 from fastapi import FastAPI
+from market_authenticated_requests import (
+    SQLITE_REPLAY_TABLE_MIGRATION, AdmissionCore, Unauthenticated, install, sqlite_replay_store,
+)
 from market_deal_lifecycle.adapters import DisputeAdapterTable, PaymentAdapterTable, PaymentSelector
 from market_deal_lifecycle_client import LifecycleClient, LifecycleClientError
 from market_deal_lifecycle_contracts.models import Accepted, CommitMessage, HintMessage, SubmitResponse
-from market_identity import (
-    EMPTY_BODY, Ed25519Signer, RequestEnvelope, TrustedIdentitySet, canonical_body_hash,
-    canonical_json, sign_request,
-)
+from market_identity import Ed25519Signer, MarketRequest, TrustedIdentitySet, canonical_json, sign_market_request
 
 from market_deal_servicing import (
     DealWatch, DeliveryIngress, DeliveryRecord, EndService, EndSession, PhysicalResult, VerifiedSiteEnd, LifecycleRouteBinding, LifecycleRouteServices,
     SellerDeal, SellerServicing, SellerSession, create_lifecycle_router, create_payment_observations,
-    create_schema,
+    create_schema, lifecycle_outcome_capture,
 )
 from market_deal_servicing.evidence import transaction
 
@@ -44,6 +50,7 @@ async def main():
             # The storefront chain's migrations, which no session runs.
             create_schema(conn)
             create_payment_observations(conn)
+            SQLITE_REPLAY_TABLE_MIGRATION.apply(conn)
             EndSession(conn).register(DeliveryRecord(
                 negotiation_id="example", seller=seller.identity, commitment_ref="fixture-commitment",
                 start_at=now, committed_at=now, term_end=now + 1000, progress="active",
@@ -77,13 +84,25 @@ async def main():
         )
         end = EndService(path, Physical(), clock=lambda: int(time.time()))
         services = LifecycleRouteServices(
-            seller=servicing, binding=binding, signer=seller,
-            administrators=TrustedIdentitySet(identities=(admin.identity,)), peer=peer,
-            ingress=ingress, end=end,
+            seller=servicing, binding=binding, peer=peer, ingress=ingress, end=end,
         )
-        app = FastAPI()
-        app.include_router(create_lifecycle_router(lambda _: services))
-        transport = httpx.ASGITransport(app=app)
+        administrators = TrustedIdentitySet(identities=(admin.identity,))
+
+        class AnyVerifiedPrincipal:
+            # The buyer role admits any verified principal; each buyer route
+            # admits only its Agreement's buyer.
+            def allows(self, identity):
+                return True
+
+        core = AdmissionCore(
+            signer=lambda: seller,
+            trust=lambda role: administrators if role == "admin" else AnyVerifiedPrincipal(),
+            store=sqlite_replay_store(lambda: sqlite3.connect(path)),
+            on_signed_outcome=lifecycle_outcome_capture(lambda: services),
+        )
+        router_app = FastAPI()
+        router_app.include_router(create_lifecycle_router(lambda: services, core=core))
+        transport = httpx.ASGITransport(app=install(router_app, core, unauthenticated=Unauthenticated.of()))
         trust = TrustedIdentitySet(identities=(seller.identity,))
         captures = []
         async with LifecycleClient("http://fixture", buyer, trust, transport=transport,
@@ -103,26 +122,20 @@ async def main():
             else:
                 raise AssertionError("wrong buyer was admitted")
 
-        async def raw(signer, role, operation, resource, body, method, url):
-            envelope = sign_request(signer=signer, envelope=RequestEnvelope(
-                role=role, principal=signer.identity, method=method, operation=operation,
-                resource=resource, request_id=uuid.uuid4().hex,
-                timestamp=now, body_hash=canonical_body_hash(body),
-            ))
-            headers = {
-                "X-Market-Signature-Version": envelope.protocol,
-                "X-Market-Identity-Scheme": envelope.principal.scheme.value,
-                "X-Market-Identity-Identifier": envelope.principal.identifier,
-                "X-Market-Role": role, "X-Market-Request-ID": envelope.request_id,
-                "X-Market-Timestamp": str(now), "X-Market-Signature": envelope.proof.value,
-            }
+        async def raw(signer, role, operation, resource, body, method, url, query=""):
+            content = b"" if body is None else canonical_json(body)
+            signed = sign_market_request(
+                signer=signer, request=MarketRequest(
+                    method=method, role=role, operation=operation, resource=resource,
+                    request_id=uuid.uuid4().hex, origin=now,
+                ), body=content, created=now, query=query, audience=trust,
+            )
             async with httpx.AsyncClient(transport=transport, base_url="http://fixture") as http:
-                return await http.request(method, url, headers=headers,
-                                          content=None if body is EMPTY_BODY else canonical_json(body))
+                return await http.request(method, url + query, headers=signed.headers, content=content or None)
 
         admin_url = "/api/v1/admin/lifecycle"
-        assert (await raw(admin, "admin", "lifecycle_list", "", EMPTY_BODY, "GET", admin_url)).status_code == 200
-        assert (await raw(buyer, "admin", "lifecycle_list", "", EMPTY_BODY, "GET", admin_url)).status_code == 403
+        assert (await raw(admin, "admin", "lifecycle_list", None, None, "GET", admin_url)).status_code == 200
+        assert (await raw(buyer, "admin", "lifecycle_list", None, None, "GET", admin_url)).status_code == 403
         relay = await raw(buyer, "buyer", "lifecycle_peer", "example", {
             "kind": "stop", "negotiation_id": "example", "operation_key": "relay",
         }, "POST", "/api/v1/negotiations/example/lifecycle")
@@ -149,10 +162,10 @@ async def main():
         async with LifecycleClient("http://fixture", buyer, trust, transport=transport) as client:
             kept = await client.read("example")
             assert kept.delivery.site_reports[0].body == report
-        assert (await raw(stranger, "buyer", "lifecycle_buyer_read", "example", EMPTY_BODY, "GET", url)).status_code == 403
+        assert (await raw(stranger, "buyer", "lifecycle_buyer_read", "example", None, "GET", url)).status_code == 403
         assert len(captures) == 6
         print("receipt-time surrender and retry keep one physical intent; supplied times and introduction refuse; exact site bytes are owner-only")
-        print("mounted typed-client commit/hint/read; wrong buyer/admin and authority relay refused; six exact signed envelopes")
+        print("mounted typed-client commit/hint/read; wrong buyer/admin and authority relay refused; six exact signed records")
 
 
 if __name__ == "__main__":

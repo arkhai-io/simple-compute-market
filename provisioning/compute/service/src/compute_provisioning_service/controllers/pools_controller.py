@@ -12,9 +12,9 @@ Handles all pool-registry operations:
     POST   /api/v1/pools/validate         Dry-run the same import, no writes
 
 No ``/admin`` prefix and no per-route authentication dependency: the
-provisioning boundary authenticates its exact configured storefront principal
-and seller role centrally with the body-bound version 2 marketplace contract.
-This mirrors ``/api/v1/hosts/``, the other fully operator-owned resource in
+service's admission core admits every request centrally, under the
+marketplace's version 3 request profile, in the roles each route's contract
+names. This mirrors ``/api/v1/hosts/``, the other fully operator-owned resource in
 this service.
 
 A write that would change a pool's relay while its hosts hold leases is

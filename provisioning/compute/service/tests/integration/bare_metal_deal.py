@@ -10,6 +10,7 @@ at the site, are made on the composed ledger.
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timedelta, timezone
 
 from compute_provisioning_ansible import ssh_connection
@@ -80,6 +81,7 @@ def committed_reservation(escrow_uid: str, *, lease_end: datetime | None = None)
     """A storefront's committed reservation of the machine."""
     ledger = _container_module.resolved_capacity_ledger_service
     reserved = ledger.reserve(
+        placement_key=f"placement-{uuid.uuid4()}",
         claim={
             "offering_mode": "bare_metal",
             "physical_host_id": PHYSICAL_HOST_ID,

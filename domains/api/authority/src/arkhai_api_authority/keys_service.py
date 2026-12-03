@@ -513,8 +513,11 @@ class KeysService:
             "units": quantity,
         }
         # The quota ledger's correlation field is named escrow_uid; its value
-        # here is the neutral fulfillment ID, not a settlement reference.
+        # here is the neutral fulfillment ID, not a settlement reference. The
+        # issuance is the fulfillment's one placement, so a retry of it is
+        # answered with the reservation it made.
         reserved = self._ledger.reserve(
+            placement_key=f"{fulfillment_id}:issuance",
             claim=claim,
             deal_ref={
                 "escrow_uid": fulfillment_id,
@@ -568,17 +571,19 @@ class KeysService:
         *,
         key_id: str,
         amount: int,
-        idempotency_key: str | None = None,
+        idempotency_key: str,
         service: str | None = None,
         resource_id: str | None = None,
     ) -> dict[str, Any]:
         """Decrement ``amount`` credits. Outcome dict, never raises for
-        market-state conditions; a named ``service`` or ``resource_id`` the
-        key's first grant does not match refuses as ``key_out_of_scope``
-        before any balance change. A key whose first grant pins a request
-        charge is refused any other ``amount`` as ``charge_mismatch``, after
-        the key's own refusals and before an idempotent replay is recognised;
-        an unpinned key is charged the amount sent:
+        market-state conditions. Judged in order: an unknown key; a named
+        ``service`` or ``resource_id`` the key's first grant does not match,
+        ``key_out_of_scope`` with no balance; a repeat of a recorded
+        ``idempotency_key``, at the recorded amount or on a key whose first
+        grant pins no charge, answered as a duplicate; a revoked key; an
+        ``amount`` other than a pinned key's request charge, a repeat at
+        another amount included, ``charge_mismatch``; the balance. An unpinned
+        key is charged the amount sent:
 
         - ``{"ok": True, "consumed": N, "balance": B}``
         - ``{"ok": True, "consumed": 0, "balance": B, "duplicate": True}``
@@ -593,37 +598,38 @@ class KeysService:
             key = db.get(ApiKey, key_id)
             if key is None:
                 return {"ok": False, "reason": KEY_NOT_FOUND, "balance": 0}
+            first, first_terms = _first_grant(db, key_id)
+            if not _in_scope(first, service=service, resource_id=resource_id):
+                return {"ok": False, "reason": KEY_OUT_OF_SCOPE, "balance": 0}
+            seen = (
+                db.query(ConsumptionEvent)
+                .filter(
+                    ConsumptionEvent.key_id == key_id,
+                    ConsumptionEvent.idempotency_key == idempotency_key,
+                )
+                .first()
+            )
+            if seen is not None and (first_terms is None or int(seen.amount) == amount):
+                return {
+                    "ok": True,
+                    "consumed": 0,
+                    "duplicate": True,
+                    "balance": int(key.balance or 0),
+                }
             if key.status != "active":
                 return {
                     "ok": False,
                     "reason": KEY_REVOKED,
                     "balance": int(key.balance or 0),
                 }
-            first, first_terms = _first_grant(db, key_id)
-            if not _in_scope(first, service=service, resource_id=resource_id):
-                return {"ok": False, "reason": KEY_OUT_OF_SCOPE, "balance": 0}
-            if first_terms is not None and amount != int(first_terms.request_charge):
+            if first_terms is not None and (
+                seen is not None or amount != int(first_terms.request_charge)
+            ):
                 return {
                     "ok": False,
                     "reason": CHARGE_MISMATCH,
                     "balance": int(key.balance or 0),
                 }
-            if idempotency_key is not None:
-                seen = (
-                    db.query(ConsumptionEvent)
-                    .filter(
-                        ConsumptionEvent.key_id == key_id,
-                        ConsumptionEvent.idempotency_key == idempotency_key,
-                    )
-                    .first()
-                )
-                if seen is not None:
-                    return {
-                        "ok": True,
-                        "consumed": 0,
-                        "duplicate": True,
-                        "balance": int(key.balance or 0),
-                    }
             balance = int(key.balance or 0)
             if balance < amount:
                 return {
@@ -649,7 +655,7 @@ class KeysService:
             self.consume(
                 key_id=str(item["key_id"]),
                 amount=int(item["amount"]),
-                idempotency_key=item.get("idempotency_key"),
+                idempotency_key=str(item["idempotency_key"]),
                 service=item.get("service"),
                 resource_id=item.get("resource_id"),
             )

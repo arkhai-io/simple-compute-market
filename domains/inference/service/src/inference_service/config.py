@@ -9,6 +9,7 @@ from arkhai_api_authority import AuthorityConfig, CapacityProfile
 from arkhai_inference.label import INFERENCE_LABEL
 from arkhai_inference.listings import INFERENCE_OFFERING_MODE
 from dynaconf import Dynaconf
+from market_authenticated_requests import AuthenticatedRequestsSettings
 from market_resource_pools import DEFAULT_POOL_ID
 from market_resource_pools_contracts import BACKED
 
@@ -29,6 +30,18 @@ class Settings:
     @property
     def is_sqlite(self) -> bool:
         return str(self._source.database_url).startswith("sqlite")
+
+    @property
+    def authenticated_requests(self) -> AuthenticatedRequestsSettings:
+        """The admission core's retention of recorded outcomes and its sweep
+        interval, each 24 hours unless ``authenticated_requests`` states it.
+
+        A value that is not a positive whole number of seconds is refused,
+        naming the key.
+        """
+        section = self._source.get("authenticated_requests")
+        stated = {str(key).lower(): value for key, value in section.items()} if hasattr(section, "items") else {}
+        return AuthenticatedRequestsSettings.model_validate(stated)
 
     @property
     def configured_time_source(self) -> object | None:

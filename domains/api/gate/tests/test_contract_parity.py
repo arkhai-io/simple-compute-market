@@ -51,7 +51,7 @@ def test_each_route_is_spelled_as_declared(name, operation, path, resource):
     assert declaration.get("path_resource") == resource, f"[{name}] signed resource"
     assert declaration.get("body_resource") is None, f"[{name}] signed resource"
     if resource is None:
-        assert client.BATCH_RESOURCE == "", f"[{name}] signed resource"
+        assert client.BATCH_RESOURCE is None, f"[{name}] signed resource"
 
 
 def test_the_refusal_reasons_are_the_declared_ones():

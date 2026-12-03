@@ -9,7 +9,9 @@ Three consumers deliver them: the event-sink consumer, what the deployment's
 routes select to the sinks ``[Events.sinks]`` enables, and the storefront
 peer's two, the lease-end reports and the capacity-released callbacks.
 ``EventDeliveryWorker`` runs them, then prunes, on its own timer, with a pause
-and a manual cycle that runs the same production cycle. A route or sink the
+and a manual cycle that runs the same production cycle; the pause holds a
+producer's own delivery too, so a paused service sends nothing until a cycle
+is asked for. A route or sink the
 eventing component refuses refuses the service's start.
 """
 
@@ -197,8 +199,14 @@ class EventDeliveryWorker:
     wait for the timer. Each consumer waits only for its own cycles, never for
     another consumer's deliveries or for pruning. The timer waits out its
     interval through an event a pause sets, so a pause is observed at once,
-    and holds at its gate while paused; a pause holds the timer only, not a
-    cycle asked for.
+    and holds at its gate while paused.
+
+    A pause holds the timer and every ``deliver`` asked for after it, so a
+    paused service sends nothing to another until a cycle is asked for:
+    ``run_cycle`` runs whether or not the worker is paused. A ``deliver``
+    already under way when the pause lands completes; the gate counts timer
+    cycles only, since the pause serves a caller that takes it before any
+    traffic, or an operator who needs no in-flight send drained.
     """
 
     def __init__(
@@ -241,17 +249,30 @@ class EventDeliveryWorker:
 
     async def deliver(self, *names: str) -> dict[str, Any]:
         """Run the cycles of the consumers ``names`` names now, off the event
-        loop, and report each; pruning waits for the next full cycle."""
+        loop, and report each; pruning waits for the next full cycle.
+
+        While paused it runs none and reports none: what the producer recorded
+        stays for the next cycle. The pause is read here, on the event loop
+        that serves the pause route, before anything is handed off.
+        """
+        self._known(names)
+        if self.is_paused:
+            logger.info(
+                "[EVENT_DELIVERY] Paused: %s left for the next cycle", ", ".join(names)
+            )
+            return {}
         return await asyncio.to_thread(self._deliver, names)
 
     def _cycle(self) -> dict[str, Any]:
         consumers = {consumer.name: self._run(consumer) for consumer in self._consumers}
         return {"consumers": consumers, "pruned": self._pruner.prune().removed}
 
-    def _deliver(self, names: Sequence[str]) -> dict[str, Any]:
+    def _known(self, names: Sequence[str]) -> None:
         unknown = sorted(set(names) - set(self._cycles))
         if unknown:
             raise LookupError(f"no consumer named {', '.join(unknown)}")
+
+    def _deliver(self, names: Sequence[str]) -> dict[str, Any]:
         return {
             consumer.name: self._run(consumer)
             for consumer in self._consumers

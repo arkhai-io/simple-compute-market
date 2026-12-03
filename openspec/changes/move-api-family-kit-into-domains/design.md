@@ -37,8 +37,11 @@ change. The family's `directory` in `docs/development/ARCHITECTURE.toml` names
 and the test asserting the loosened reading is removed.
 `package-layers.md`, "Scope", states the rule again: a package several
 domains of a family share goes under the family's directory, and `kit/` holds
-no specialization. `ARCHITECTURE.md`, "Family kits", describes the api
-family at `domains/api` and states no placement rule.
+no specialization. `ARCHITECTURE.md`, "Family kits", names the api family
+at `domains/api` and states no placement rule, and the `api-family` companion,
+"Conceptual model", describes its distributions (placed there at the merge of
+the landing branch, whose `ARCHITECTURE.md` keeps one capability's package
+detail in that capability's companion).
 
 This supersedes the placement recorded when commit `e87f744f3` put the family
 under `kit/`, whose reason was that a family is not a listing schema a buyer shops for. That

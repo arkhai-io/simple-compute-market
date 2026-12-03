@@ -13,6 +13,7 @@ from arkhai_api.issuance import KeyDisposition, accepted_terms_digest, fulfillme
 from arkhai_api_authority import IssuanceError, KeysService, derive_key_id, initialize, migrate_database
 from market_identity import Identity, IdentityScheme
 from market_resource_pools import ResourcePoolFacts
+from market_site.db import CapacityReservation
 from market_site.ledger import CapacityLedgerService, UndeclaredOfferingModeError
 
 from tests.integration.profiles import CHAIN, CONFIG, LABEL, PROFILE, config_for
@@ -166,7 +167,7 @@ def test_issue_is_idempotent_on_negotiation_id(service, ledger):
 
     # Once the key has consumed, the buyer evidently holds the secret:
     # no rotation, nothing returned.
-    service.consume(key_id=key_id, amount=1)
+    service.consume(key_id=key_id, amount=1, idempotency_key="c1")
     third = _issue(service, negotiation_id="0xe2", quantity=50, key_mode="new", **BUYER)
     assert third["secret"] is None
     assert service.verify(key_id=key_id, secret=again["secret"])["valid"] is True
@@ -291,6 +292,7 @@ def test_issue_requires_a_complete_canonical_owner(service):
 
 def test_issue_commits_negotiation_hold_instead_of_reserving(service, ledger):
     hold = ledger.reserve(
+        placement_key="0xheld:hold",
         claim={"offering_mode": PROFILE.offering_mode, "units": 200},
         deal_ref={"negotiation_id": "0xheld"},
         ttl_seconds=900,
@@ -311,6 +313,7 @@ def test_issue_commits_negotiation_hold_instead_of_reserving(service, ledger):
 
 def test_quota_hold_is_bound_to_purchase(service, ledger):
     hold = ledger.reserve(
+        placement_key="neg-other:hold",
         claim={"offering_mode": PROFILE.offering_mode, "units": 1},
         deal_ref={"negotiation_id": "neg-other"},
         ttl_seconds=900,
@@ -333,6 +336,7 @@ def test_quota_hold_is_bound_to_purchase(service, ledger):
 
 def test_expired_hold_replaced_and_replay_does_not_commit_twice(service, ledger):
     hold = ledger.reserve(
+        placement_key="neg-expired:hold",
         claim={"offering_mode": PROFILE.offering_mode, "units": 200},
         deal_ref={"negotiation_id": "neg-expired"},
         ttl_seconds=-1,
@@ -360,6 +364,17 @@ def test_expired_hold_replaced_and_replay_does_not_commit_twice(service, ledger)
     assert ledger.snapshot()[0]["available_units"] == 800
 
 
+def test_a_fresh_issuance_is_placed_under_its_fulfillment(service, ledger):
+    """With no hold to commit, issuance reserves under the fulfillment's own
+    placement, so a retry of it is recognised by that key."""
+    result = _issue(service, negotiation_id="0xplaced", quantity=50, key_mode="new", **BUYER)
+
+    with ledger._session_factory() as db:
+        row = db.get(CapacityReservation, result["capacity_reservation_id"])
+        assert row.placement_key == f"{result['fulfillment_id']}:issuance"
+        assert row.escrow_uid == result["fulfillment_id"]
+
+
 def test_issue_quota_exhausted_persists_nothing(service, ledger):
     with pytest.raises(IssuanceError) as exc:
         _issue(service, negotiation_id="0xbig", quantity=2000, key_mode="new", **BUYER)
@@ -374,12 +389,12 @@ def test_consume_decrements_with_402_and_idempotency(service):
     new = _issue(service, negotiation_id="0xc1", quantity=3, key_mode="new", **BUYER)
     key_id = new["key_id"]
 
-    assert service.consume(key_id=key_id, amount=2) == {
+    assert service.consume(key_id=key_id, amount=2, idempotency_key="c2") == {
         "ok": True,
         "consumed": 2,
         "balance": 1,
     }
-    short = service.consume(key_id=key_id, amount=2)
+    short = service.consume(key_id=key_id, amount=2, idempotency_key="c3")
     assert short == {"ok": False, "reason": "insufficient_credits", "balance": 1}
 
     # Idempotent flushes: the same key applies once.
@@ -388,12 +403,28 @@ def test_consume_decrements_with_402_and_idempotency(service):
     dup = service.consume(key_id=key_id, amount=1, idempotency_key="req-1")
     assert dup == {"ok": True, "consumed": 0, "duplicate": True, "balance": 0}
 
-    assert service.consume(key_id="ak_missing", amount=1)["reason"] == "key_not_found"
+    assert service.consume(key_id="ak_missing", amount=1, idempotency_key="c4")["reason"] == "key_not_found"
     service.revoke(key_id)
-    assert service.consume(key_id=key_id, amount=1)["reason"] == "key_revoked"
+    assert service.consume(key_id=key_id, amount=1, idempotency_key="c5")["reason"] == "key_revoked"
 
     with pytest.raises(ValueError):
-        service.consume(key_id=key_id, amount=0)
+        service.consume(key_id=key_id, amount=0, idempotency_key="c6")
+
+
+def test_a_recorded_consumption_is_a_duplicate_before_the_keys_status(service):
+    """A repeat applied before the revocation is answered as applied and
+    charges nothing, while a new consumption is refused as revoked."""
+    new = _issue(service, negotiation_id="0xc2", quantity=3, key_mode="new", **BUYER)
+    key_id = new["key_id"]
+    service.consume(key_id=key_id, amount=1, idempotency_key="before-revoke")
+    service.revoke(key_id)
+
+    repeated = service.consume(key_id=key_id, amount=1, idempotency_key="before-revoke")
+    refused = service.consume(key_id=key_id, amount=1, idempotency_key="after-revoke")
+
+    assert repeated == {"ok": True, "consumed": 0, "duplicate": True, "balance": 2}
+    assert refused == {"ok": False, "reason": "key_revoked", "balance": 2}
+    assert [event["idempotency_key"] for event in service.list_usage(key_id)] == ["before-revoke"]
 
 
 def test_consume_batch_keeps_order_and_isolates_failures(service):
@@ -401,9 +432,9 @@ def test_consume_batch_keeps_order_and_isolates_failures(service):
     results = service.consume_batch(
         [
             {"key_id": a["key_id"], "amount": 3, "idempotency_key": "r1"},
-            {"key_id": "ak_missing", "amount": 1},
-            {"key_id": a["key_id"], "amount": 3},  # only 2 left
-            {"key_id": a["key_id"], "amount": 2},
+            {"key_id": "ak_missing", "amount": 1, "idempotency_key": "i1"},
+            {"key_id": a["key_id"], "amount": 3, "idempotency_key": "i2"},  # only 2 left
+            {"key_id": a["key_id"], "amount": 2, "idempotency_key": "i3"},
         ]
     )
     assert [r["ok"] for r in results] == [True, False, False, True]
@@ -488,6 +519,7 @@ def test_a_reservation_under_the_profiles_mode_is_committed_and_another_mode_ref
     ledger, service, _ = _composed(config)
 
     hold = ledger.reserve(
+        placement_key="neg-own-mode:hold",
         claim={"offering_mode": "inference", "units": 5},
         deal_ref={"negotiation_id": "neg-own-mode"},
         ttl_seconds=900,
@@ -499,6 +531,7 @@ def test_a_reservation_under_the_profiles_mode_is_committed_and_another_mode_ref
     # The seeded pool declares only the profile's mode, so the other mode is refused at admission.
     with pytest.raises(UndeclaredOfferingModeError):
         ledger.reserve(
+            placement_key="neg-other-mode:hold",
             claim={"offering_mode": "api_credits", "units": 5},
             deal_ref={"negotiation_id": "neg-other-mode"},
             ttl_seconds=900,
@@ -509,6 +542,7 @@ def test_a_hold_under_another_mode_conflicts_with_the_purchase():
     config = config_for("inference")
     ledger, service, _ = _composed(config)
     hold = ledger.reserve(
+        placement_key="neg-other:hold",
         claim={"offering_mode": "inference", "units": 5},
         deal_ref={"negotiation_id": "neg-other"},
         ttl_seconds=900,
@@ -638,7 +672,7 @@ def test_verify_and_consume_outside_the_keys_scope_refuse_uncharged(service, sco
     assert service.verify(key_id=key["key_id"], secret=_secret_of(key), **scope) == {
         "valid": False, "status": "key_out_of_scope", "balance": 0,
     }
-    assert service.consume(key_id=key["key_id"], amount=1, **scope) == {
+    assert service.consume(key_id=key["key_id"], amount=1, **scope, idempotency_key="c7") == {
         "ok": False, "reason": "key_out_of_scope", "balance": 0,
     }
     assert service.get_key(key["key_id"])["balance"] == 10
@@ -672,8 +706,8 @@ def test_verify_and_consume_inside_or_without_a_scope_admit_and_charge(service):
     scope = {"service": "test-service", "resource_id": "svc-quota"}
 
     assert service.verify(key_id=key["key_id"], secret=_secret_of(key), **scope)["valid"] is True
-    assert service.consume(key_id=key["key_id"], amount=1, **scope) == {"ok": True, "consumed": 1, "balance": 9}
-    assert service.consume(key_id=key["key_id"], amount=1) == {"ok": True, "consumed": 1, "balance": 8}
+    assert service.consume(key_id=key["key_id"], amount=1, **scope, idempotency_key="c8") == {"ok": True, "consumed": 1, "balance": 9}
+    assert service.consume(key_id=key["key_id"], amount=1, idempotency_key="c9") == {"ok": True, "consumed": 1, "balance": 8}
     assert service.verify(key_id=key["key_id"], secret="wrong", **scope) == {
         "valid": False, "status": "active", "balance": 8,
     }
@@ -685,7 +719,7 @@ def test_verify_and_consume_inside_or_without_a_scope_admit_and_charge(service):
 def test_a_pinned_key_charged_another_amount_is_refused_carrying_its_unchanged_balance(service):
     key = _pinned_key(service)
 
-    assert service.consume(key_id=key["key_id"], amount=2) == {
+    assert service.consume(key_id=key["key_id"], amount=2, idempotency_key="c10") == {
         "ok": False, "reason": "charge_mismatch", "balance": 10,
     }
     assert service.get_key(key["key_id"])["balance"] == 10
@@ -695,7 +729,7 @@ def test_a_pinned_key_charged_another_amount_is_refused_carrying_its_unchanged_b
 def test_a_mismatch_beyond_the_balance_is_a_mismatch_not_insufficient_credits(service):
     key = _pinned_key(service)
 
-    assert service.consume(key_id=key["key_id"], amount=11) == {
+    assert service.consume(key_id=key["key_id"], amount=11, idempotency_key="c11") == {
         "ok": False, "reason": "charge_mismatch", "balance": 10,
     }
 
@@ -703,11 +737,11 @@ def test_a_mismatch_beyond_the_balance_is_a_mismatch_not_insufficient_credits(se
 def test_a_key_refusal_precedes_a_mismatch(service):
     key = _pinned_key(service)
 
-    assert service.consume(key_id=key["key_id"], amount=2, service="other-service") == {
+    assert service.consume(key_id=key["key_id"], amount=2, service="other-service", idempotency_key="c12") == {
         "ok": False, "reason": "key_out_of_scope", "balance": 0,
     }
     service.revoke(key["key_id"])
-    assert service.consume(key_id=key["key_id"], amount=2) == {
+    assert service.consume(key_id=key["key_id"], amount=2, idempotency_key="c13") == {
         "ok": False, "reason": "key_revoked", "balance": 10,
     }
 
@@ -746,5 +780,86 @@ def test_a_batch_refuses_its_mismatched_item_in_place_and_applies_the_others(ser
 def test_an_unpinned_key_is_charged_the_amount_sent(service):
     key = _issue(service, negotiation_id="0xu1", quantity=10, key_mode="new", **BUYER)
 
-    assert service.consume(key_id=key["key_id"], amount=3) == {"ok": True, "consumed": 3, "balance": 7}
-    assert service.consume(key_id=key["key_id"], amount=1) == {"ok": True, "consumed": 1, "balance": 6}
+    assert service.consume(key_id=key["key_id"], amount=3, idempotency_key="c14") == {"ok": True, "consumed": 3, "balance": 7}
+    assert service.consume(key_id=key["key_id"], amount=1, idempotency_key="c15") == {"ok": True, "consumed": 1, "balance": 6}
+
+
+# The order a consumption is judged in
+
+
+def test_a_recorded_key_repeated_out_of_scope_is_refused_without_a_balance(service):
+    key = _pinned_key(service)
+    service.consume(key_id=key["key_id"], amount=1, idempotency_key="r1")
+
+    assert service.consume(key_id=key["key_id"], amount=1, idempotency_key="r1", service="other-service") == {
+        "ok": False, "reason": "key_out_of_scope", "balance": 0,
+    }
+
+
+def test_a_pinned_keys_repeat_at_its_charge_is_a_duplicate_after_revocation(service):
+    key = _pinned_key(service)
+    service.consume(key_id=key["key_id"], amount=1, idempotency_key="r1")
+    service.revoke(key["key_id"])
+
+    assert service.consume(key_id=key["key_id"], amount=1, idempotency_key="r1") == {
+        "ok": True, "consumed": 0, "duplicate": True, "balance": 9,
+    }
+
+
+def test_a_revocation_precedes_a_pinned_keys_changed_repeat(service):
+    key = _pinned_key(service)
+    service.consume(key_id=key["key_id"], amount=1, idempotency_key="r1")
+    service.revoke(key["key_id"])
+
+    assert service.consume(key_id=key["key_id"], amount=2, idempotency_key="r1") == {
+        "ok": False, "reason": "key_revoked", "balance": 9,
+    }
+
+
+def test_an_unpinned_keys_repeat_at_another_amount_is_a_duplicate(service):
+    key = _issue(service, negotiation_id="0xu2", quantity=10, key_mode="new", **BUYER)
+    service.consume(key_id=key["key_id"], amount=3, idempotency_key="r1")
+
+    assert service.consume(key_id=key["key_id"], amount=5, idempotency_key="r1") == {
+        "ok": True, "consumed": 0, "duplicate": True, "balance": 7,
+    }
+    service.revoke(key["key_id"])
+    assert service.consume(key_id=key["key_id"], amount=5, idempotency_key="r1")["duplicate"] is True
+
+
+def test_a_mismatch_precedes_the_balance(service):
+    key = _pinned_key(service)
+    for index in range(10):
+        service.consume(key_id=key["key_id"], amount=1, idempotency_key=f"spend-{index}")
+
+    assert service.consume(key_id=key["key_id"], amount=2, idempotency_key="over") == {
+        "ok": False, "reason": "charge_mismatch", "balance": 0,
+    }
+    assert service.consume(key_id=key["key_id"], amount=1, idempotency_key="over") == {
+        "ok": False, "reason": "insufficient_credits", "balance": 0,
+    }
+
+
+def test_a_batch_judges_each_item_in_the_consume_order(service):
+    pinned = _pinned_key(service)
+    unpinned = _issue(service, negotiation_id="0xu3", quantity=10, key_mode="new", **BUYER)
+    service.consume(key_id=pinned["key_id"], amount=1, idempotency_key="p1")
+    service.consume(key_id=unpinned["key_id"], amount=2, idempotency_key="u1")
+
+    results = service.consume_batch(
+        [
+            {"key_id": "ak_missing", "amount": 1, "idempotency_key": "p1"},
+            {"key_id": pinned["key_id"], "amount": 1, "idempotency_key": "p1", "service": "other-service"},
+            {"key_id": pinned["key_id"], "amount": 1, "idempotency_key": "p1"},
+            {"key_id": pinned["key_id"], "amount": 2, "idempotency_key": "p1"},
+            {"key_id": unpinned["key_id"], "amount": 4, "idempotency_key": "u1"},
+        ]
+    )
+
+    assert results == [
+        {"ok": False, "reason": "key_not_found", "balance": 0},
+        {"ok": False, "reason": "key_out_of_scope", "balance": 0},
+        {"ok": True, "consumed": 0, "duplicate": True, "balance": 9},
+        {"ok": False, "reason": "charge_mismatch", "balance": 9},
+        {"ok": True, "consumed": 0, "duplicate": True, "balance": 8},
+    ]

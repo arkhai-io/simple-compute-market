@@ -4,7 +4,7 @@ The listing advertises a legacy escrow at 100 per token beside an Arkhai
 payments option at 70 per credit. The buyer selects the payment option, so
 its opening and the agreed amount are priced from that option's rate, not
 from the escrow advertised first. The real command runs against the real
-negotiation routes, authentication middleware and API-credit negotiation
+negotiation routes, the admission core and API-credit negotiation
 runtime, served on loopback: the buyer negotiates through the production
 signed client in `core_buyer`, as it does in service. Registry discovery, the
 buyer's identity and configuration, the quota hold, and payment settlement
@@ -45,6 +45,7 @@ from apicredits_storefront.controllers.negotiate_controller import (
 from apicredits_storefront.domain_runtime import get_market_domain_contract
 from apicredits_storefront.server import build_api_credit_negotiation_runtime
 from apicredits_storefront.container import SELLER_STAGES
+from tests.admission import admitted
 from tests._settings_overrides import settings_overrides
 from tests.integration.credit_negotiation import (
     BUYER_SIGNER,
@@ -112,7 +113,6 @@ async def storefront(db, fake_capacity, key_records, monkeypatch):
         settlement_options=[payment_option(_PAYMENT_RATE).model_dump(mode="json")],
     )
     app = FastAPI()
-    app.middleware("http")(container.AUTH.sign_responses)
     app.include_router(negotiate_router)
     with settings_overrides(
         **{
@@ -121,7 +121,7 @@ async def storefront(db, fake_capacity, key_records, monkeypatch):
             "capacity.hold_ttl_seconds": 300,
         }
     ):
-        with serving(app) as base_url:
+        with serving(admitted(app)) as base_url:
             yield SimpleNamespace(base_url=base_url, db=db, holds=holds)
 
 

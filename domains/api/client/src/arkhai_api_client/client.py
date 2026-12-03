@@ -1,24 +1,33 @@
 """The authority's typed client, binding each request from its route declaration.
 
 Every method looks its route up by operation name in ``arkhai_api_contracts``
-and takes the method, the path, and the signed resource from that one
+and takes the method, the path, and the resource it acts on from that one
 declaration, so the request this client signs is the request the authority's
 authentication reads. With a signer and a trusted authority set, each request
-carries a marketplace identity v2 envelope in the caller's role, the
-storefront's ``seller`` unless an operator's ``admin`` is given, and every
-response, refusals included, is verified as the authority's; without them the
-client presents the shared ``X-Admin-Key`` an authority with no identity
-provisioned accepts. Every timestamp signed and every freshness check reads
-the process time source (``injected_time``). ``AuthorityClient`` runs over an
-async transport and ``SyncAuthorityClient`` over a sync one, with identical
-methods.
+is signed under the marketplace's version 3 request profile in the caller's
+role, the storefront's ``seller`` unless an operator's ``admin`` is given,
+naming the expected authorities as its audience, and every answer, refusals
+included, is verified as coming from one of them; without them the client
+presents the shared ``X-Admin-Key`` an authority with no identity provisioned
+accepts. Every instant signed and every freshness check reads the process time
+source (``injected_time``). ``AuthorityClient`` runs over an async transport
+and ``SyncAuthorityClient`` over a sync one, with identical methods.
+
+Every method takes an optional ``request_id``. A request signed without one
+gets a fresh ID. An exact retry passes the ID of the request it repeats and is
+signed again with that request's origin, so the authority resolves it as the
+route declares; reusing an ID for other content raises ``ValueError`` before
+anything is sent. A client remembers its last :data:`REMEMBERED_REQUESTS`
+signed requests. An unsigned client ignores the ID.
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import uuid
+from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -26,30 +35,18 @@ from typing import Any
 import httpx
 import injected_time
 from market_identity import (
-    EMPTY_BODY,
-    RESPONSE_PROTOCOL,
-    AuthenticatedResponse,
-    Identity,
-    RequestEnvelope,
-    SignatureProof,
+    MarketRequest,
+    RequestBinding,
     Signer,
     TrustedIdentitySet,
-    canonical_body_hash,
+    VerificationCode,
     canonical_json,
-    sign_request,
-    verify_response,
+    encode_query,
+    sign_market_request,
+    verify_market_response,
 )
 
 from arkhai_api_contracts import operations
-from arkhai_api_contracts.headers import (
-    IDENTITY_IDENTIFIER_HEADER,
-    IDENTITY_SCHEME_HEADER,
-    REQUEST_ID_HEADER,
-    ROLE_HEADER,
-    SIGNATURE_HEADER,
-    SIGNATURE_VERSION_HEADER,
-    TIMESTAMP_HEADER,
-)
 from arkhai_api_contracts.models import (
     IssuanceLabel,
     IssuanceRequest,
@@ -57,12 +54,16 @@ from arkhai_api_contracts.models import (
     issuance_request_model,
     issuance_result_model,
 )
-from arkhai_api_contracts.routes import SELLER_ROLE, SERVICE_ROLE, route
+from arkhai_api_contracts.routes import SELLER_ROLE, route
 
 logger = logging.getLogger(__name__)
 
 ADMIN_KEY_HEADER = "X-Admin-Key"
 _PATH_PARAMETER = re.compile(r"\(\?P<(\w+)>[^)]*\)")
+
+#: How many signed requests a client remembers for their exact retries, the
+#: oldest forgotten first.
+REMEMBERED_REQUESTS = 1024
 
 
 class AuthorityError(RuntimeError):
@@ -87,7 +88,7 @@ class _Call:
     method: str
     path: str
     operation: str
-    resource: str
+    resource: str | None
     body: Any | None
     params: Mapping[str, Any] | None
     timeout: float
@@ -101,21 +102,42 @@ def _call(
     params: Mapping[str, Any] | None = None,
     **path_params: str,
 ) -> _Call:
-    """One request bound from its declaration: method, path, and signed resource."""
+    """One request bound from its declaration: method, path, and the resource it acts on."""
 
     declaration = route(operation)
     path = _PATH_PARAMETER.sub(lambda match: str(path_params[match.group(1)]), declaration["path"])
     if re.fullmatch(declaration["path"], path) is None:
         raise ValueError(f"{operation}: path parameters do not bind {declaration['path']!r}")
-    resource = ""
+    resource: str | None = None
     if (name := declaration.get("path_resource")) is not None:
         resource = str(path_params[name])
     elif (name := declaration.get("body_resource")) is not None:
         value = (body or {}).get(name)
-        if value is None and not declaration.get("optional_body_resource", False):
+        if not value:
             raise ValueError(f"{operation}: the request body names no {name}")
-        resource = str(value or "")
+        resource = str(value)
     return _Call(declaration["method"], path, operation, resource, body, params, timeout)
+
+
+class _SignedRequests:
+    """Each remembered request ID's content digest and origin."""
+
+    def __init__(self) -> None:
+        self._entries: OrderedDict[str, tuple[str, int]] = OrderedDict()
+
+    def origin(self, request_id: str, digest: str, now: int) -> int:
+        """The origin a request under ``request_id`` is signed with: the first
+        signing's for an exact retry, else ``now``."""
+        recorded = self._entries.get(request_id)
+        if recorded is not None:
+            if recorded[0] != digest:
+                raise ValueError("request_id was reused with changed request content")
+            self._entries.move_to_end(request_id)
+            return recorded[1]
+        self._entries[request_id] = (digest, now)
+        if len(self._entries) > REMEMBERED_REQUESTS:
+            self._entries.popitem(last=False)
+        return now
 
 
 @dataclass(frozen=True)
@@ -124,137 +146,91 @@ class _Prepared:
     headers: dict[str, str]
     content: bytes | None
     json: Any | None
-    request_id: str | None
+    params: Mapping[str, Any] | None
+    binding: RequestBinding | None
 
 
 def _prepare(
-    call: _Call, *, service_url: str, admin_key: str, signer: Signer | None, caller_role: str
+    call: _Call,
+    *,
+    service_url: str,
+    admin_key: str,
+    signer: Signer | None,
+    expected_authorities: TrustedIdentitySet | None,
+    caller_role: str,
+    signed_requests: _SignedRequests,
+    request_id: str | None,
 ) -> _Prepared:
     """The request as sent: signed from the declaration, or under the shared secret.
 
-    On the signed path the canonical bytes hashed into the envelope are the
-    bytes sent, because the authority recomputes the body hash from what it
-    receives. Query parameters are outside the envelope: the authority matches
-    the route, and so the operation and resource it verifies, on the path alone.
+    On the signed path the bytes signed are the bytes sent: the body serialized
+    once, and the query built through the profile's one query encoding, which
+    the signature covers.
     """
 
     url = f"{service_url}{call.path}"
     if signer is None:
         headers = {ADMIN_KEY_HEADER: admin_key} if admin_key else {}
-        return _Prepared(url, headers, None, call.body, None)
-    request_id = uuid.uuid4().hex
-    authenticated = sign_request(
-        signer=signer,
-        envelope=RequestEnvelope(
-            role=caller_role,
-            principal=signer.identity,
-            method=call.method,
-            operation=call.operation,
-            resource=call.resource,
-            request_id=request_id,
-            timestamp=injected_time.now(),
-            body_hash=canonical_body_hash(EMPTY_BODY if call.body is None else call.body),
-        ),
+        return _Prepared(url, headers, None, call.body, call.params, None)
+    content = b"" if call.body is None else canonical_json(call.body)
+    suffix = encode_query(
+        (key, str(value)) for key, value in (call.params or {}).items() if value is not None
     )
-    headers = {
-        "Accept": "application/json",
-        SIGNATURE_VERSION_HEADER: authenticated.protocol,
-        IDENTITY_SCHEME_HEADER: authenticated.principal.scheme.value,
-        IDENTITY_IDENTIFIER_HEADER: authenticated.principal.identifier,
-        ROLE_HEADER: authenticated.role,
-        REQUEST_ID_HEADER: authenticated.request_id,
-        TIMESTAMP_HEADER: str(authenticated.timestamp),
-        SIGNATURE_HEADER: authenticated.proof.value,
-    }
-    content = None if call.body is None else canonical_json(call.body)
-    if content is not None:
+    now = injected_time.now()
+    resolved_request_id = request_id or uuid.uuid4().hex
+    digest = hashlib.sha256(
+        canonical_json([call.method.upper(), call.operation, call.resource, suffix]) + b"\n" + content
+    ).hexdigest()
+    request = MarketRequest(
+        method=call.method,
+        role=caller_role,
+        operation=call.operation,
+        resource=call.resource,
+        request_id=resolved_request_id,
+        origin=signed_requests.origin(resolved_request_id, digest, now),
+    )
+    signed = sign_market_request(
+        signer=signer,
+        request=request,
+        body=content,
+        created=now,
+        query=suffix,
+        audience=expected_authorities,
+    )
+    headers = {"Accept": "application/json", **signed.headers}
+    if call.body is not None:
         headers["Content-Type"] = "application/json"
-    return _Prepared(url, headers, content, None, request_id)
-
-
-def _required_header(headers: Mapping[str, str], name: str) -> str:
-    value = headers.get(name)
-    if value is None:
-        raise KeyError(name)
-    return str(value)
-
-
-def _signed_body(response: httpx.Response) -> Any:
-    # A bodyless response hashes as EMPTY_BODY, as the authority signs one; non-JSON
-    # text passes through so a malformed answer fails verification, not parsing.
-    if not response.content:
-        return EMPTY_BODY
-    try:
-        return response.json()
-    except ValueError:
-        return response.text
+    return _Prepared(url + suffix, headers, content or None, None, None, request.binding)
 
 
 def _verify(
     response: httpx.Response,
-    call: _Call,
+    binding: RequestBinding,
     *,
-    request_id: str,
     expected_authorities: TrustedIdentitySet,
     max_skew: int,
 ) -> None:
     """Establish that a trusted authority answered the request that was signed.
 
-    Verified against the operation, resource, and request id that were sent,
-    never values recovered from the response, so a substituted answer cannot
-    nominate the question it is answering. The authority signs in the
-    ``service`` role whatever role this client signs in.
+    Verified against the request as it was signed, never values recovered from
+    the answer, so a substituted answer cannot nominate the question it is
+    answering.
     """
 
-    body = _signed_body(response)
-    try:
-        protocol = _required_header(response.headers, SIGNATURE_VERSION_HEADER)
-        if protocol != RESPONSE_PROTOCOL:
-            raise AuthorityAuthenticationError(
-                "unsupported_response_signature_version", protocol, status_code=response.status_code
-            )
-        scheme = _required_header(response.headers, IDENTITY_SCHEME_HEADER)
-        authenticated = AuthenticatedResponse(
-            protocol=protocol,
-            role=_required_header(response.headers, ROLE_HEADER),
-            principal=Identity(
-                scheme=scheme,
-                identifier=_required_header(response.headers, IDENTITY_IDENTIFIER_HEADER),
-            ),
-            method=call.method,
-            operation=call.operation,
-            resource=call.resource,
-            request_id=_required_header(response.headers, REQUEST_ID_HEADER),
-            timestamp=int(_required_header(response.headers, TIMESTAMP_HEADER)),
-            status=response.status_code,
-            body_hash=canonical_body_hash(body),
-            proof=SignatureProof(
-                scheme=scheme, value=_required_header(response.headers, SIGNATURE_HEADER)
-            ),
-        )
-    except AuthorityAuthenticationError:
-        raise
-    except (KeyError, TypeError, ValueError) as exc:
-        raise AuthorityAuthenticationError(
-            "missing_or_malformed_response_authentication",
-            f"HTTP {response.status_code}",
-            status_code=response.status_code,
-        ) from exc
-    result = verify_response(
-        authenticated,
-        body=body,
+    result = verify_market_response(
+        status=response.status_code,
+        headers=response.headers,
+        body=response.content,
+        request=binding,
+        expected_principals=expected_authorities,
         now=injected_time.now(),
         max_skew=max_skew,
-        expected_role=SERVICE_ROLE,
-        expected_principals=expected_authorities,
-        expected_method=call.method,
-        expected_operation=call.operation,
-        expected_resource=call.resource,
-        expected_request_id=request_id,
     )
-    if not result.verified:
+    if result.code != VerificationCode.VERIFIED:
         raise AuthorityAuthenticationError(
-            "response_authentication_failed", result.code.value, status_code=response.status_code
+            "unauthenticated_service",
+            f"HTTP {response.status_code}: authority response authentication failed: {result.code.value}",
+            status_code=response.status_code,
         )
 
 
@@ -415,6 +391,7 @@ class AuthorityClient:
         self._caller_role = caller_role
         self._request_model = issuance_request_model(label)
         self._result = issuance_result_model(label)
+        self._signed_requests = _SignedRequests()
         self._http: httpx.AsyncClient | None = None
 
     @property
@@ -427,13 +404,16 @@ class AuthorityClient:
             await self._http.aclose()
             self._http = None
 
-    async def _request(self, call: _Call) -> httpx.Response:
+    async def _request(self, call: _Call, request_id: str | None) -> httpx.Response:
         prepared = _prepare(
             call,
             service_url=self._service_url,
             admin_key=self._admin_key,
             signer=self._signer,
+            expected_authorities=self._expected_authorities,
             caller_role=self._caller_role,
+            signed_requests=self._signed_requests,
+            request_id=request_id,
         )
         # One HTTP client for this client's lifetime: closing one per call would
         # close the transport the caller supplied with it.
@@ -445,63 +425,79 @@ class AuthorityClient:
             json=prepared.json,
             content=prepared.content,
             headers=prepared.headers,
-            params=call.params,
+            params=prepared.params,
             timeout=call.timeout,
         )
-        if prepared.request_id is not None:
+        if prepared.binding is not None:
             assert self._expected_authorities is not None
             _verify(
                 response,
-                call,
-                request_id=prepared.request_id,
+                prepared.binding,
                 expected_authorities=self._expected_authorities,
                 max_skew=self._max_response_skew,
             )
         return response
 
-    async def submit_issuance(self, request: IssuanceRequest, *, timeout: float = 30.0) -> IssuanceResult:
+    async def submit_issuance(
+        self, request: IssuanceRequest, *, timeout: float = 30.0, request_id: str | None = None
+    ) -> IssuanceResult:
         """Commit, or retrieve on an exact retry, the immutable issuance request.
 
         The request is bound to this client's label before anything is sent, so
         another label's command never reaches the authority.
         """
         bound = self._request_model.model_validate(request.model_dump(mode="json"))
-        return _issued(self._result, await self._request(_issue(bound, timeout)))
+        return _issued(self._result, await self._request(_issue(bound, timeout), request_id))
 
-    async def get_issuance(self, fulfillment_id: str, *, timeout: float = 10.0) -> IssuanceResult | None:
+    async def get_issuance(
+        self, fulfillment_id: str, *, timeout: float = 10.0, request_id: str | None = None
+    ) -> IssuanceResult | None:
         """One committed grant, without its secret, or None when unknown."""
-        return _found_issuance(self._result, await self._request(_issuance_get(fulfillment_id, timeout)))
+        return _found_issuance(self._result, await self._request(_issuance_get(fulfillment_id, timeout), request_id))
 
-    async def get_key(self, key_id: str, *, timeout: float = 10.0) -> dict[str, Any] | None:
+    async def get_key(
+        self, key_id: str, *, timeout: float = 10.0, request_id: str | None = None
+    ) -> dict[str, Any] | None:
         """The key's ownership claim and status, or None when unknown."""
-        return _found(await self._request(_key_get(key_id, timeout)))
+        return _found(await self._request(_key_get(key_id, timeout), request_id))
 
     async def list_keys(
-        self, *, status: str | None = None, owner_id: str | None = None, timeout: float = 10.0
+        self, *, status: str | None = None, owner_id: str | None = None, timeout: float = 10.0,
+        request_id: str | None = None
     ) -> dict[str, Any]:
-        return _json(await self._request(_keys_list(status, owner_id, timeout)))
+        return _json(await self._request(_keys_list(status, owner_id, timeout), request_id))
 
-    async def list_key_grants(self, key_id: str, *, timeout: float = 10.0) -> dict[str, Any]:
-        return _json(await self._request(_key_grants_list(key_id, timeout)))
+    async def list_key_grants(
+        self, key_id: str, *, timeout: float = 10.0, request_id: str | None = None
+    ) -> dict[str, Any]:
+        return _json(await self._request(_key_grants_list(key_id, timeout), request_id))
 
     async def list_key_usage(
-        self, key_id: str, *, after_id: int = 0, limit: int = 500, timeout: float = 10.0
+        self, key_id: str, *, after_id: int = 0, limit: int = 500, timeout: float = 10.0,
+        request_id: str | None = None
     ) -> dict[str, Any]:
-        return _json(await self._request(_key_usage_list(key_id, after_id, limit, timeout)))
+        return _json(await self._request(_key_usage_list(key_id, after_id, limit, timeout), request_id))
 
-    async def revoke_key(self, key_id: str, *, timeout: float = 10.0) -> dict[str, Any]:
-        return _json(await self._request(_key_revoke(key_id, timeout)))
+    async def revoke_key(
+        self, key_id: str, *, timeout: float = 10.0, request_id: str | None = None
+    ) -> dict[str, Any]:
+        return _json(await self._request(_key_revoke(key_id, timeout), request_id))
 
     async def adjust_key_balance(
-        self, key_id: str, *, delta: int, reason: str, timeout: float = 10.0
+        self, key_id: str, *, delta: int, reason: str, timeout: float = 10.0,
+        request_id: str | None = None
     ) -> dict[str, Any]:
-        return _json(await self._request(_key_adjust(key_id, delta, reason, timeout)))
+        return _json(await self._request(_key_adjust(key_id, delta, reason, timeout), request_id))
 
-    async def get_system_status(self, *, timeout: float = 10.0) -> dict[str, Any]:
+    async def get_system_status(
+        self, *, timeout: float = 10.0, request_id: str | None = None
+    ) -> dict[str, Any]:
         """The authority's status, ``{"time": {...}}``; the ``admin`` role alone reads it."""
-        return _answered(await self._request(_system_status(timeout)))
+        return _answered(await self._request(_system_status(timeout), request_id))
 
-    async def set_time(self, now: int, *, timeout: float = 10.0) -> dict[str, Any]:
+    async def set_time(
+        self, now: int, *, timeout: float = 10.0, request_id: str | None = None
+    ) -> dict[str, Any]:
         """Set an injected authority's time to ``now``, in Unix seconds, sent as given.
 
         The ``admin`` role alone may; the authority refuses anything but an
@@ -511,7 +507,7 @@ class AuthorityClient:
         request is signed at this process's instant, which an injected
         authority admits outside the signing skew for this operation alone.
         """
-        return _answered(await self._request(_set_time(now, timeout)))
+        return _answered(await self._request(_set_time(now, timeout), request_id))
 
     async def rollback_issuance(
         self, *, settlement_ref: str, issuance: Mapping[str, Any], key_mode: str
@@ -563,6 +559,7 @@ class SyncAuthorityClient:
         self._caller_role = caller_role
         self._request_model = issuance_request_model(label)
         self._result = issuance_result_model(label)
+        self._signed_requests = _SignedRequests()
         self._http: httpx.Client | None = None
 
     @property
@@ -575,13 +572,16 @@ class SyncAuthorityClient:
             self._http.close()
             self._http = None
 
-    def _request(self, call: _Call) -> httpx.Response:
+    def _request(self, call: _Call, request_id: str | None) -> httpx.Response:
         prepared = _prepare(
             call,
             service_url=self._service_url,
             admin_key=self._admin_key,
             signer=self._signer,
+            expected_authorities=self._expected_authorities,
             caller_role=self._caller_role,
+            signed_requests=self._signed_requests,
+            request_id=request_id,
         )
         if self._http is None:
             self._http = httpx.Client(transport=self._transport)
@@ -591,61 +591,77 @@ class SyncAuthorityClient:
             json=prepared.json,
             content=prepared.content,
             headers=prepared.headers,
-            params=call.params,
+            params=prepared.params,
             timeout=call.timeout,
         )
-        if prepared.request_id is not None:
+        if prepared.binding is not None:
             assert self._expected_authorities is not None
             _verify(
                 response,
-                call,
-                request_id=prepared.request_id,
+                prepared.binding,
                 expected_authorities=self._expected_authorities,
                 max_skew=self._max_response_skew,
             )
         return response
 
-    def submit_issuance(self, request: IssuanceRequest, *, timeout: float = 30.0) -> IssuanceResult:
+    def submit_issuance(
+        self, request: IssuanceRequest, *, timeout: float = 30.0, request_id: str | None = None
+    ) -> IssuanceResult:
         """Commit, or retrieve on an exact retry, the immutable issuance request; see ``AuthorityClient``."""
         bound = self._request_model.model_validate(request.model_dump(mode="json"))
-        return _issued(self._result, self._request(_issue(bound, timeout)))
+        return _issued(self._result, self._request(_issue(bound, timeout), request_id))
 
-    def get_issuance(self, fulfillment_id: str, *, timeout: float = 10.0) -> IssuanceResult | None:
+    def get_issuance(
+        self, fulfillment_id: str, *, timeout: float = 10.0, request_id: str | None = None
+    ) -> IssuanceResult | None:
         """One committed grant, without its secret, or None when unknown."""
-        return _found_issuance(self._result, self._request(_issuance_get(fulfillment_id, timeout)))
+        return _found_issuance(self._result, self._request(_issuance_get(fulfillment_id, timeout), request_id))
 
-    def get_key(self, key_id: str, *, timeout: float = 10.0) -> dict[str, Any] | None:
+    def get_key(
+        self, key_id: str, *, timeout: float = 10.0, request_id: str | None = None
+    ) -> dict[str, Any] | None:
         """The key's ownership claim and status, or None when unknown."""
-        return _found(self._request(_key_get(key_id, timeout)))
+        return _found(self._request(_key_get(key_id, timeout), request_id))
 
     def list_keys(
-        self, *, status: str | None = None, owner_id: str | None = None, timeout: float = 10.0
+        self, *, status: str | None = None, owner_id: str | None = None, timeout: float = 10.0,
+        request_id: str | None = None
     ) -> dict[str, Any]:
-        return _json(self._request(_keys_list(status, owner_id, timeout)))
+        return _json(self._request(_keys_list(status, owner_id, timeout), request_id))
 
-    def list_key_grants(self, key_id: str, *, timeout: float = 10.0) -> dict[str, Any]:
-        return _json(self._request(_key_grants_list(key_id, timeout)))
+    def list_key_grants(
+        self, key_id: str, *, timeout: float = 10.0, request_id: str | None = None
+    ) -> dict[str, Any]:
+        return _json(self._request(_key_grants_list(key_id, timeout), request_id))
 
     def list_key_usage(
-        self, key_id: str, *, after_id: int = 0, limit: int = 500, timeout: float = 10.0
+        self, key_id: str, *, after_id: int = 0, limit: int = 500, timeout: float = 10.0,
+        request_id: str | None = None
     ) -> dict[str, Any]:
-        return _json(self._request(_key_usage_list(key_id, after_id, limit, timeout)))
+        return _json(self._request(_key_usage_list(key_id, after_id, limit, timeout), request_id))
 
-    def revoke_key(self, key_id: str, *, timeout: float = 10.0) -> dict[str, Any]:
-        return _json(self._request(_key_revoke(key_id, timeout)))
+    def revoke_key(
+        self, key_id: str, *, timeout: float = 10.0, request_id: str | None = None
+    ) -> dict[str, Any]:
+        return _json(self._request(_key_revoke(key_id, timeout), request_id))
 
     def adjust_key_balance(
-        self, key_id: str, *, delta: int, reason: str, timeout: float = 10.0
+        self, key_id: str, *, delta: int, reason: str, timeout: float = 10.0,
+        request_id: str | None = None
     ) -> dict[str, Any]:
-        return _json(self._request(_key_adjust(key_id, delta, reason, timeout)))
+        return _json(self._request(_key_adjust(key_id, delta, reason, timeout), request_id))
 
-    def get_system_status(self, *, timeout: float = 10.0) -> dict[str, Any]:
+    def get_system_status(
+        self, *, timeout: float = 10.0, request_id: str | None = None
+    ) -> dict[str, Any]:
         """The authority's status; see ``AuthorityClient``."""
-        return _answered(self._request(_system_status(timeout)))
+        return _answered(self._request(_system_status(timeout), request_id))
 
-    def set_time(self, now: int, *, timeout: float = 10.0) -> dict[str, Any]:
+    def set_time(
+        self, now: int, *, timeout: float = 10.0, request_id: str | None = None
+    ) -> dict[str, Any]:
         """Set an injected authority's time to ``now``; see ``AuthorityClient``."""
-        return _answered(self._request(_set_time(now, timeout)))
+        return _answered(self._request(_set_time(now, timeout), request_id))
 
     def rollback_issuance(
         self, *, settlement_ref: str, issuance: Mapping[str, Any], key_mode: str

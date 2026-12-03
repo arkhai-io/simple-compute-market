@@ -47,8 +47,10 @@ destination would hand one seller's buyers' contacts to another. Every routed na
 must be enabled, every enabled instance routed, and every origin the table names
 must be one of the storefront's sites; a site the table does not name receives no
 seller-side delivery. A buyer may not route. With
-`sign = true` a webhook request carries a v2 marketplace signature its receiver
-verifies against the storefront principal. The installable `apprise` sink
+`sign = true` a webhook request carries a version 3 marketplace signature covering
+the webhook's URL as its target URI, which its receiver verifies against the
+storefront principal and its own endpoint, so a delivery made for one endpoint fails
+at another. The installable `apprise` sink
 (`arkhai-kit-delivery-apprise`, in both storefront images) reaches any service an
 Apprise URL names. Credentials — a webhook's `url` and `headers`, an SMTP
 `password`, Apprise `urls` — are secret settings: they belong in the secrets overlay,

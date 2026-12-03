@@ -49,17 +49,32 @@ def test_a_route_refuses_parameters_it_does_not_take() -> None:
 def test_each_party_serves_its_own_controls() -> None:
     payments = set(routes.routes_for("payments", time_settable=True))
     mediation = set(routes.routes_for("mediation", time_settable=True))
+    account = set(routes.routes_for("account", time_settable=True))
     sample_app = set(routes.routes_for("sample-app", time_settable=True))
 
     assert {routes.FUNDING, routes.SIGNER_ROTATE, routes.RESERVE} <= payments - mediation
     assert {routes.CASE_LIST, routes.CASE_DECIDE, routes.CASE_CLOSE,
             routes.RULE_RESUME} <= mediation - payments
     assert {routes.RULES, routes.RULE_LIST, routes.RULE_DELETE, routes.TIME,
-            routes.STATUS} <= payments & mediation
+            routes.STATUS} <= payments & mediation & account
+    assert account == {routes.RULES, routes.RULE_LIST, routes.RULE_DELETE, routes.TIME,
+                       routes.STATUS, routes.ACCOUNT_PROGRAM, routes.DEVICE_APPROVE,
+                       routes.REFRESH_EXPIRE, routes.REFRESH_REVOKE}
     assert sample_app == {routes.TIME, routes.STATUS}
 
 
-@pytest.mark.parametrize("party", ["payments", "mediation", "sample-app"])
+def test_the_account_controls_name_the_user_code_and_the_subject_in_their_paths() -> None:
+    subject = "7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77"
+
+    assert routes.DEVICE_APPROVE.url(user_code="WDJB-MJHT") == (
+        "/test/device-authorizations/WDJB-MJHT/approve")
+    assert routes.REFRESH_EXPIRE.url(subject=subject) == (
+        f"/test/accounts/{subject}/refresh-tokens/expire")
+    assert routes.REFRESH_REVOKE.url(subject=subject) == (
+        f"/test/accounts/{subject}/refresh-tokens/revoke")
+
+
+@pytest.mark.parametrize("party", ["payments", "mediation", "account", "sample-app"])
 def test_a_party_on_wall_time_serves_no_time_route(party: str) -> None:
     settable = set(routes.routes_for(party, time_settable=True))  # type: ignore[arg-type]
     wall = set(routes.routes_for(party, time_settable=False))  # type: ignore[arg-type]

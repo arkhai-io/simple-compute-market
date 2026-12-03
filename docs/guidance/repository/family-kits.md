@@ -6,7 +6,7 @@ tags: [repository, architecture, dependencies]
 
 What a family kit is here, when a capability belongs in one, and what it may depend
 on: the scope rule of [`package-layers.md`](package-layers.md#scope) applied to a
-market family. The compute family's kits are
+market family. The families' kits are named in
 [`ARCHITECTURE.md`, "Family kits"](../../development/ARCHITECTURE.md#family-kits).
 
 A family kit owns reusable mechanism, authority, and optionally persistence for concepts whose scope is one market family rather than every market or one concrete domain. It is the operational counterpart to a family vocabulary package. Unqualified "kit" in this repository's documents means a repository-wide kit capability, whose abstractions are family-neutral; a family kit is not one, because it speaks its family's vocabulary.
@@ -15,7 +15,7 @@ A capability belongs in a family kit when it belongs intrinsically to the family
 
 A family kit is a specialization with the family alone in its scope, so the scope rule says what it may depend on: its family's vocabulary package, repository-wide kits, core, and lower-level family-kit distributions of the same family — never a concrete domain, another family, a role implementation, or a deployed service. It may own durable state, workers, and authority lifecycles for its family. Dependencies among a family's kit distributions must be acyclic: an optional implementation distribution may depend on the family's base mechanisms and authorities, and those base distributions must not depend back on an optional implementation.
 
-Domains define the values, codecs, hooks, and registrations a family kit consumes; composition roots select and assemble those contributions, provide configuration and external resources, and wire runtime instances. A family kit never discovers or imports its domains. A family may split its kit into more than one distribution where dependency weight or an optional implementation technology would otherwise force unrelated consumers to install dependencies they do not use; such optional implementation distributions are not a further layer.
+Domains define the values, codecs, hooks, and registrations a family kit consumes; composition roots select and assemble those contributions, provide configuration and external resources, and wire runtime instances. A family kit never discovers or imports its domains. A family may split its kit into more than one distribution where dependency weight or an optional implementation technology would otherwise force unrelated consumers to install dependencies they do not use; such optional implementation distributions are not a further layer. A split a future consumer would force is recorded with its trigger rather than made ahead of it.
 
 Family vocabulary packages are specialization libraries: they define a family's shared names, schemas, identifiers, and value semantics, own no authority or persistence, and never depend on a family kit.
 

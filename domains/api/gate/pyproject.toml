@@ -18,7 +18,7 @@ dependencies = [
 # a missing install as configuration.
 [project.optional-dependencies]
 signed = [
-  "arkhai-kit-identity",
+  "arkhai-kit-identity>=0.6.0",
 ]
 
 [dependency-groups]

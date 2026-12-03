@@ -101,3 +101,12 @@ policies = []
 
 [pricing]
 default_min_price = ""
+
+# Signed request admission, in [authenticated_requests]. Each key is a positive
+# whole number of seconds, 86400 (24 hours) when unstated; anything else refuses
+# startup naming the key.
+#   recorded_outcome_retention_seconds
+#     How long, from a request's first signing, an exact retry of a recorded
+#     route is answered with its outcome; after it, a signed 410.
+#   replay_prune_interval_seconds
+#     The time between sweeps of expired replay rows, after the one at startup.

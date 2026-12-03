@@ -4,8 +4,10 @@
     "v0_3_0_baseline_apicredits_service",
     "v0_3_0_baseline_site",
     "20261106_002_reservation_placement_key",
+    "20261201_001_reservation_activation_deadline",
     "20261126_001_capacity_bucket_host_index",
-    "20261109_001_grant_terms"
+    "20261109_001_grant_terms",
+    "authenticated_requests_0001_replay_table"
   ],
   "tables": {
     "api_keys": {
@@ -80,6 +82,111 @@
         }
       ],
       "sql": "CREATE TABLE api_keys (\n        key_id VARCHAR NOT NULL,\n        secret_hash VARCHAR NOT NULL,\n        owner_scheme VARCHAR,\n        owner_id VARCHAR,\n        status VARCHAR NOT NULL,\n        balance INTEGER NOT NULL,\n        created_at DATETIME NOT NULL,\n        updated_at DATETIME NOT NULL,\n        PRIMARY KEY (key_id)\n    )",
+      "triggers": []
+    },
+    "authenticated_request_replay": {
+      "columns": [
+        {
+          "default": null,
+          "name": "principal",
+          "not_null": true,
+          "primary_key": 1,
+          "type": "VARCHAR(512)"
+        },
+        {
+          "default": null,
+          "name": "request_id",
+          "not_null": true,
+          "primary_key": 2,
+          "type": "VARCHAR(128)"
+        },
+        {
+          "default": null,
+          "name": "request_hash",
+          "not_null": true,
+          "primary_key": 0,
+          "type": "VARCHAR(128)"
+        },
+        {
+          "default": null,
+          "name": "resolution",
+          "not_null": true,
+          "primary_key": 0,
+          "type": "VARCHAR(16)"
+        },
+        {
+          "default": null,
+          "name": "origin",
+          "not_null": true,
+          "primary_key": 0,
+          "type": "INTEGER"
+        },
+        {
+          "default": null,
+          "name": "expires_at",
+          "not_null": true,
+          "primary_key": 0,
+          "type": "INTEGER"
+        },
+        {
+          "default": null,
+          "name": "lease_until",
+          "not_null": false,
+          "primary_key": 0,
+          "type": "INTEGER"
+        },
+        {
+          "default": null,
+          "name": "lease_owner",
+          "not_null": false,
+          "primary_key": 0,
+          "type": "VARCHAR(64)"
+        },
+        {
+          "default": null,
+          "name": "outcome_status",
+          "not_null": false,
+          "primary_key": 0,
+          "type": "INTEGER"
+        },
+        {
+          "default": null,
+          "name": "outcome_headers",
+          "not_null": false,
+          "primary_key": 0,
+          "type": "TEXT"
+        },
+        {
+          "default": null,
+          "name": "outcome_body",
+          "not_null": false,
+          "primary_key": 0,
+          "type": "BLOB"
+        }
+      ],
+      "foreign_keys": [],
+      "indexes": [
+        {
+          "columns": [
+            "expires_at"
+          ],
+          "name": "ix_authenticated_request_replay_expires_at",
+          "origin": "c",
+          "sql": "CREATE INDEX ix_authenticated_request_replay_expires_at ON authenticated_request_replay (expires_at)",
+          "unique": false
+        },
+        {
+          "columns": [
+            "principal",
+            "request_id"
+          ],
+          "name": "sqlite_autoindex_authenticated_request_replay_1",
+          "origin": "pk",
+          "sql": null,
+          "unique": true
+        }
+      ],
+      "sql": "CREATE TABLE authenticated_request_replay (principal VARCHAR(512) NOT NULL, request_id VARCHAR(128) NOT NULL, request_hash VARCHAR(128) NOT NULL, resolution VARCHAR(16) NOT NULL, origin INTEGER NOT NULL, expires_at INTEGER NOT NULL, lease_until INTEGER, lease_owner VARCHAR(64), outcome_status INTEGER, outcome_headers TEXT, outcome_body BLOB, PRIMARY KEY (principal, request_id))",
       "triggers": []
     },
     "capacity_buckets": {
@@ -538,6 +645,13 @@
           "not_null": false,
           "primary_key": 0,
           "type": "JSON"
+        },
+        {
+          "default": null,
+          "name": "activation_deadline_utc",
+          "not_null": false,
+          "primary_key": 0,
+          "type": "VARCHAR"
         }
       ],
       "foreign_keys": [],
@@ -588,7 +702,7 @@
           "unique": true
         }
       ],
-      "sql": "CREATE TABLE capacity_reservations (\n        capacity_reservation_id VARCHAR NOT NULL,\n        settlement_resource_id VARCHAR,\n        units INTEGER NOT NULL,\n        dimensions JSON,\n        claim_attributes JSON,\n        state VARCHAR NOT NULL,\n        deal_ref JSON,\n        escrow_uid VARCHAR,\n        hold_expires_at VARCHAR,\n        offering_mode VARCHAR,\n        executor_target VARCHAR,\n        release_job_id VARCHAR,\n        executor_ref JSON,\n        lease_start_utc VARCHAR,\n        lease_end_utc VARCHAR,\n        create_job_id VARCHAR,\n        failure_reason VARCHAR,\n        failure_message TEXT,\n        released_at VARCHAR,\n        release_requested_at VARCHAR,\n        activated_at_utc VARCHAR,\n        created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,\n        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL, placement_key VARCHAR, placement_request JSON,\n        PRIMARY KEY (capacity_reservation_id)\n    )",
+      "sql": "CREATE TABLE capacity_reservations (\n        capacity_reservation_id VARCHAR NOT NULL,\n        settlement_resource_id VARCHAR,\n        units INTEGER NOT NULL,\n        dimensions JSON,\n        claim_attributes JSON,\n        state VARCHAR NOT NULL,\n        deal_ref JSON,\n        escrow_uid VARCHAR,\n        hold_expires_at VARCHAR,\n        offering_mode VARCHAR,\n        executor_target VARCHAR,\n        release_job_id VARCHAR,\n        executor_ref JSON,\n        lease_start_utc VARCHAR,\n        lease_end_utc VARCHAR,\n        create_job_id VARCHAR,\n        failure_reason VARCHAR,\n        failure_message TEXT,\n        released_at VARCHAR,\n        release_requested_at VARCHAR,\n        activated_at_utc VARCHAR,\n        created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,\n        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL, placement_key VARCHAR, placement_request JSON, activation_deadline_utc VARCHAR,\n        PRIMARY KEY (capacity_reservation_id)\n    )",
       "triggers": []
     },
     "consumption_events": {

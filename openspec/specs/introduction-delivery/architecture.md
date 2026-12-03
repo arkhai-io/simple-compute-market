@@ -16,17 +16,19 @@ Seller-side delivery is never something a counterparty can trigger. A buyer repe
 
 ## The claim is its own table
 
-The claim is a row in `contact_introduction_seller_dispatches`, keyed by the introduction's obligation reference, and taking it is an insert that succeeds for one caller (`claim_seller_dispatch` in `market_contact_exchange.migrations`, passed to `IntroductionRouteService` as its `claim_seller_dispatch` callback). It is not a column on `contact_introductions`: that table's `contact_introductions_redaction_only` trigger refuses every update but the one-way payload redaction, which is how a revealed row is kept from being rewritten or un-redacted, and the claim leaves that trigger untouched.
+The claim is a row in `contact_introduction_seller_dispatches`, keyed by the introduction's obligation reference, which is the identifier [introduction custody](../introduction-custody/architecture.md) holds the introduction under, and taking it is an insert that succeeds for one caller (`claim_seller_dispatch` in `market_contact_exchange_storefront.migrations`, taken through `SQLiteSellerDispatchClaims` on the storefront's own SQLite connection and passed to `IntroductionRouteService` as its `claim_seller_dispatch` callback). The table is contact exchange's, created in the storefront's migration chain by `kit/contact-exchange-storefront` and kept beside custody rather than in it: custody is the mechanism-neutral layer that holds every host's introduction contacts and holds no delivery state, and a claim there would put one host's delivery concern into a layer other hosts deliver nothing through. Nor is the claim a column on `custody_introductions`: that table's `custody_introductions_one_way` trigger refuses every update but the one-way redaction and a re-encryption under another key, which is how a revealed row is kept from being rewritten or un-redacted, and the claim leaves that trigger untouched.
 
 The table is created empty. That is correct only because no deployment holds an introduction revealed before the table exists: such an introduction would hold no claim, and the next start for it would announce it to its seller again.
 
 ## Completing an interrupted reveal is the buyer's
 
-An interrupted reveal is completed by the buyer's new start. Completion is local, idempotent bookkeeping, and a new start carries a fresh request identity, as the buyer client gives every start, so it reaches completion; the 503 a failed start answers says that starting the introduction again completes it. An exact replay of the failed request answers its recorded 503 and completes nothing, as every route answers an exact replay: resuming completion on a replay would break that rule for a case a new start already handles. A sweep that completes and delivers without the buyer was rejected: it would hand the seller the buyer's contact while the buyer saw a 503.
+An interrupted reveal is completed by the buyer's next start: a new start, which carries a fresh request identity as the buyer client gives every start, or an exact retry of the failed one. Completion is local, idempotent bookkeeping, and the 503 a failed start answers says that starting the introduction again completes it. The introduction routes are declared `RERUN` under the admission core ([marketplace identity, "Exact-retry resolution"](../marketplace-identity/architecture.md#exact-retry-resolution)), so an exact retry is not answered with an outcome recorded for its first attempt: it runs the start again under current authorization, finds the introduction custody already holds, completes the reveal and claims the seller-side delivery, as a new start does. Dispatch stays at most once whichever start completes the reveal, because only the start that wins the claim dispatches, and no answer is recorded, so no copy of the revealed contact is kept for replay. Completion stays the buyer's, by a start of its own or its exact retry. Nothing completes and delivers without the buyer: a sweep doing so would hand the seller the buyer's contact while the buyer saw a 503.
 
 ## Deletion during a reveal
 
 A start that completed the reveal from payloads it read before a deletion committed preceded that deletion, so the one dispatch it claims is still its own, sent from the record it holds. After the deletion no later start or re-delivery sends anything: re-delivery reads the durable reveal rather than reconstructing one, and once the payloads are gone there is nothing it may send.
+
+A copy already delivered falls outside the introduction retention boundary: `delete_introduction`, as every deletion, governs what the marketplace persists, not what a recipient's own mailbox or file already holds.
 
 ## One sink layer
 
@@ -41,3 +43,4 @@ Introduction delivery stays outside the eventing system. Its seller-side dispatc
 ## Related contracts
 
 - [Contact-exchange settlement](../contact-exchange-settlement/spec.md)
+- [Introduction custody](../introduction-custody/spec.md)

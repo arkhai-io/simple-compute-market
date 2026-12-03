@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 import pytest
+from market_identity import ExactRetry
 
 from arkhai_api_contracts import operations
 from arkhai_api_contracts.routes import AUTHORITY_ROUTES, route
@@ -21,10 +22,9 @@ def _as_recorded(declaration: dict) -> dict:
     return {
         "allowed_roles": sorted(declaration["roles"]),
         "body_resource": declaration.get("body_resource"),
-        "exact_retry_safe": declaration.get("exact_retry_safe", True),
+        "exact_retry": ExactRetry(declaration["exact_retry"]).value,
         "method": declaration["method"],
         "operation": declaration["operation"],
-        "optional_body_resource": declaration.get("optional_body_resource", False),
         "path_resource": declaration.get("path_resource"),
         "pattern": declaration["path"],
     }
@@ -59,7 +59,10 @@ def test_each_operation_is_declared_once_and_looked_up_by_name():
     assert sorted(declared) == sorted(
         value for name, value in vars(operations).items() if name.isupper()
     )
-    assert route(operations.KEY_ADJUST)["exact_retry_safe"] is False
+    assert route(operations.KEY_ADJUST)["exact_retry"] is ExactRetry.RECORDED
+    assert all(
+        d["exact_retry"] is ExactRetry.RERUN for d in AUTHORITY_ROUTES if d["operation"] != operations.KEY_ADJUST
+    )
     assert route(operations.ISSUE)["body_resource"] == "fulfillment_id"
     # No role named: request authentication admits the administrator alone.
     assert route(operations.SYSTEM_STATUS)["roles"] == ()

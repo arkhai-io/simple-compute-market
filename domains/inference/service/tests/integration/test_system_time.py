@@ -19,14 +19,14 @@ from arkhai_api_contracts import operations
 from arkhai_api_contracts.routes import ADMIN_ROLE, SERVICE_ROLE
 from arkhai_inference.label import INFERENCE_LABEL
 from injected_time import InjectedTime
-from market_identity import EMPTY_BODY, TrustedIdentitySet, canonical_json
+from market_identity import TrustedIdentitySet
 
 from tests.integration.signed_service import (
     AUTHORITY,
     GATEWAY_SIGNER,
     OPERATOR_SIGNER,
     load_signed_app,
-    signed_headers,
+    signed_request,
     unload_service_modules,
 )
 
@@ -98,28 +98,21 @@ async def test_the_composed_service_admits_the_time_setting_alone_outside_the_sk
     app = composed("injected")
     injected_time.install(InjectedTime(start=T))
 
-    def ahead(method: str, operation: str, body=EMPTY_BODY) -> dict[str, str]:
-        return signed_headers(
+    def ahead(method: str, operation: str, body=None) -> tuple[dict[str, str], bytes]:
+        return signed_request(
             signer=OPERATOR_SIGNER, role=ADMIN_ROLE, method=method, operation=operation,
-            resource="", body=body, timestamp=T + 900,
+            resource=None, body=body, at=T + 900,
         )
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://inference-service"
     ) as raw:
-        status = await raw.get(
-            "/api/v1/system/status", headers=ahead("GET", operations.SYSTEM_STATUS)
-        )
-        setting = await raw.post(
-            "/api/v1/system/time",
-            content=canonical_json({"now": T + 900}),
-            headers={
-                "Content-Type": "application/json",
-                **ahead("POST", operations.SYSTEM_TIME, {"now": T + 900}),
-            },
-        )
+        headers, _ = ahead("GET", operations.SYSTEM_STATUS)
+        status = await raw.get("/api/v1/system/status", headers=headers)
+        headers, content = ahead("POST", operations.SYSTEM_TIME, {"now": T + 900})
+        setting = await raw.post("/api/v1/system/time", content=content, headers=headers)
 
-    assert status.status_code == 403
+    assert status.status_code == 401
     assert setting.status_code == 200
     assert injected_time.now() == T + 900
 

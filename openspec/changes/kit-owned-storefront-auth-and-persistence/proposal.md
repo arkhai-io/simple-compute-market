@@ -26,7 +26,7 @@ metal 1,723, API credits 252). Part of each is domain tables; part reimplements
 access to core-owned market state, and the boundary between the two is not stated.
 
 API credits' storefront authentication and its persistence client are the api
-family's: `StorefrontAuth` in `domains/api/selling/src/arkhai_api_selling/auth.py`
+family's: `StorefrontAdmission` in `domains/api/selling/src/arkhai_api_selling/admission.py`
 and `StorefrontSQLiteClient` in `persistence.py`, which API credits composes.
 This change also owns the `layer` exception row for `arkhai-api-selling` on
 `arkhai-core-storefront` in `docs/development/ARCHITECTURE.toml`. The row's
@@ -68,6 +68,12 @@ None.
   and accept it once they check the contracts it signs.
 - Do not migrate persisted data; the boundary is stated and code moves, tables stay.
 - Do not extract the shell or the lifecycles — sibling changes.
+
+## New paths
+
+The paths this change creates, each marked possible where its design decides whether it does:
+
+- `kit/storefront-contracts`
 
 ## Impact
 

@@ -2,8 +2,8 @@
 
 The authority here is an httpx transport handler: it matches each request to
 the contracts' declaration the way the real authentication does, verifies the
-seller's envelope over the resource that declaration binds, answers a script,
-and signs its answer. A client that signed something else fails here as a
+seller's signed request and the operation and resource that declaration binds,
+answers a script, and signs its answer. A client that signed something else fails here as a
 signature that cannot verify, which is how it would fail against the service.
 """
 
@@ -19,30 +19,17 @@ import httpx
 import pytest
 from market_identity import (
     EMPTY_BODY,
-    AuthenticatedRequest,
     Ed25519Signer,
     Identity,
-    ResponseEnvelope,
-    SignatureProof,
     TrustedIdentitySet,
-    canonical_body_hash,
-    sign_response,
-    verify_request,
+    sign_market_response,
+    verify_market_request,
 )
 
 from arkhai_api.issuance import issuance_request
 from arkhai_api_client import ADMIN_KEY_HEADER, AuthorityAuthenticationError, AuthorityClient, AuthorityError, SyncAuthorityClient
-from arkhai_api_contracts.headers import (
-    IDENTITY_IDENTIFIER_HEADER,
-    IDENTITY_SCHEME_HEADER,
-    REQUEST_ID_HEADER,
-    ROLE_HEADER,
-    SIGNATURE_HEADER,
-    SIGNATURE_VERSION_HEADER,
-    TIMESTAMP_HEADER,
-)
 from arkhai_api_contracts.models import IssuanceLabel, KeyDisposition
-from arkhai_api_contracts.routes import AUTHORITY_ROUTES, SERVICE_ROLE
+from arkhai_api_contracts.routes import AUTHORITY_ROUTES
 
 LABEL = IssuanceLabel("example")
 OTHER_LABEL = IssuanceLabel("other")
@@ -97,12 +84,12 @@ def _declaration(method: str, path: str) -> dict:
     return declaration
 
 
-def _bound_resource(declaration: dict, path: str, body: Any) -> str:
+def _bound_resource(declaration: dict, path: str, body: Any) -> str | None:
     if (name := declaration.get("path_resource")) is not None:
         return re.fullmatch(declaration["path"], path).group(name)
     if (name := declaration.get("body_resource")) is not None:
         return str((body if isinstance(body, dict) else {}).get(name) or "")
-    return ""
+    return None
 
 
 class ScriptedAuthority:
@@ -121,6 +108,7 @@ class ScriptedAuthority:
         self.trusted_sellers = trusted_sellers
         self.sign_answers = sign_answers
         self.requests: list[httpx.Request] = []
+        self.roles: list[str] = []
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self)
@@ -133,64 +121,38 @@ class ScriptedAuthority:
         if self.signer is None:
             status, payload = self.script(request, body)
             return httpx.Response(status, json=payload)
-        headers = request.headers
-        envelope = AuthenticatedRequest(
-            protocol=headers[SIGNATURE_VERSION_HEADER],
-            role=headers[ROLE_HEADER],
-            principal=Identity(
-                scheme=headers[IDENTITY_SCHEME_HEADER], identifier=headers[IDENTITY_IDENTIFIER_HEADER]
-            ),
+        query = request.url.query.decode()
+        verified = verify_market_request(
             method=request.method,
-            operation=declaration["operation"],
-            resource=resource,
-            request_id=headers[REQUEST_ID_HEADER],
-            timestamp=int(headers[TIMESTAMP_HEADER]),
-            body_hash=canonical_body_hash(body),
-            proof=SignatureProof(scheme=headers[IDENTITY_SCHEME_HEADER], value=headers[SIGNATURE_HEADER]),
+            headers=request.headers,
+            body=request.content,
+            query=f"?{query}" if query else "",
         )
-        verified = verify_request(
-            envelope,
-            body=body,
-            now=int(time.time()),
-            max_skew=300,
-            expected_role=headers[ROLE_HEADER],
-            expected_method=request.method,
-            expected_operation=declaration["operation"],
-            expected_resource=resource,
-            expected_principals=self.trusted_sellers,
+        stated = verified.request
+        assert stated is not None, verified.code
+        self.roles.append(stated.role)
+        admitted = (
+            stated.operation == declaration["operation"]
+            and stated.resource == resource
+            and stated.addressed_to(self.signer.identity)
+            and stated.principal in self.trusted_sellers.identities
+            and stated.role in declaration["roles"]
         )
-        if not verified.verified or headers[ROLE_HEADER] not in declaration["roles"]:
-            status, payload = 401, {"error": "unauthenticated", "detail": verified.code.value}
-        else:
+        if admitted:
             status, payload = self.script(request, body)
+        else:
+            status, payload = 401, {"error": "unauthenticated"}
         response = httpx.Response(status, json=payload)
         if not self.sign_answers:
             return response
-        signed = sign_response(
+        signed = sign_market_response(
             signer=self.signer,
-            envelope=ResponseEnvelope(
-                role=SERVICE_ROLE,
-                principal=self.signer.identity,
-                method=request.method,
-                operation=declaration["operation"],
-                resource=resource,
-                request_id=headers[REQUEST_ID_HEADER],
-                timestamp=int(time.time()),
-                status=status,
-                body_hash=canonical_body_hash(json.loads(response.content)),
-            ),
+            status=status,
+            body=response.content,
+            request=stated.binding,
+            created=int(time.time()),
         )
-        response.headers.update(
-            {
-                SIGNATURE_VERSION_HEADER: signed.protocol,
-                IDENTITY_SCHEME_HEADER: signed.principal.scheme.value,
-                IDENTITY_IDENTIFIER_HEADER: signed.principal.identifier,
-                ROLE_HEADER: signed.role,
-                REQUEST_ID_HEADER: signed.request_id,
-                TIMESTAMP_HEADER: str(signed.timestamp),
-                SIGNATURE_HEADER: signed.proof.value,
-            }
-        )
+        response.headers.update(signed.headers)
         return response
 
 
@@ -380,7 +342,7 @@ async def test_signed_calls_verify_against_the_declaration_on_both_sides():
     assert (await async_client.submit_issuance(request)).key_id == "k1"
     assert sync_client.submit_issuance(request).key_id == "k1"
     assert all(ADMIN_KEY_HEADER not in r.headers for r in authority.requests)
-    assert {r.headers[ROLE_HEADER] for r in authority.requests} == {"seller"}
+    assert set(authority.roles) == {"seller"}
 
 
 async def test_a_signed_refusal_is_read_rather_than_failing_authentication():
@@ -416,7 +378,7 @@ async def test_an_unsigned_or_impostor_answer_is_refused_by_the_client():
     async_client, sync_client = _signed_clients(unsigned)
     with pytest.raises(AuthorityAuthenticationError) as missing:
         await async_client.get_key("k1")
-    assert missing.value.reason == "missing_or_malformed_response_authentication"
+    assert missing.value.reason == "unauthenticated_service"
     with pytest.raises(AuthorityAuthenticationError):
         sync_client.get_key("k1")
 
@@ -428,4 +390,26 @@ async def test_an_unsigned_or_impostor_answer_is_refused_by_the_client():
     async_client, _ = _signed_clients(impostor)
     with pytest.raises(AuthorityAuthenticationError) as forged:
         await async_client.get_key("k1")
-    assert forged.value.reason == "response_authentication_failed"
+    assert forged.value.reason == "unauthenticated_service"
+
+
+async def test_an_exact_retry_under_its_request_id_reaches_the_authority_with_its_first_origin():
+    authority = ScriptedAuthority(
+        lambda _r, _b: (200, {"key_id": "k1", "status": "revoked"}),
+        signer=AUTHORITY,
+        trusted_sellers=TrustedIdentitySet(identities=(SELLER.identity,)),
+    )
+    async_client, sync_client = _signed_clients(authority)
+
+    await async_client.revoke_key("k1", request_id="revoke-1")
+    await async_client.revoke_key("k1", request_id="revoke-1")
+    with pytest.raises(ValueError, match="changed request content"):
+        await async_client.revoke_key("k2", request_id="revoke-1")
+    sync_client.revoke_key("k1", request_id="revoke-1")
+
+    stated = [
+        verify_market_request(method=r.method, headers=r.headers, body=r.content).request
+        for r in authority.requests
+    ]
+    assert [s.request_id for s in stated] == ["revoke-1"] * 3
+    assert stated[0].origin == stated[1].origin

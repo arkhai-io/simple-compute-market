@@ -91,8 +91,11 @@ _SCOPE_FIELDS = ("service", "resource_id")
 
 
 class ConsumeRequest(BaseModel):
+    """One consumption. Its idempotency key is required: the service recognises
+    a repeat of the consumption by it and charges it once."""
+
     amount: int = Field(ge=1)
-    idempotency_key: str | None = None
+    idempotency_key: str = Field(min_length=1, max_length=255)
     service: str | None = Field(default=None, min_length=1, max_length=255)
     resource_id: str | None = Field(default=None, min_length=1, max_length=255)
 
@@ -105,7 +108,7 @@ class ConsumeRequest(BaseModel):
 class ConsumeBatchItem(BaseModel):
     key_id: str = Field(min_length=1)
     amount: int = Field(ge=1)
-    idempotency_key: str | None = None
+    idempotency_key: str = Field(min_length=1, max_length=255)
     service: str | None = Field(default=None, min_length=1, max_length=255)
     resource_id: str | None = Field(default=None, min_length=1, max_length=255)
 

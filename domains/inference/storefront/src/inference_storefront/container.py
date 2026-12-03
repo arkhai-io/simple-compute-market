@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
-from arkhai_api_selling.auth import StorefrontAuth
+from arkhai_api_selling.admission import StorefrontAdmission
 from arkhai_api_selling.capacity import QuotaCapacity
 from arkhai_api_selling.contributions import ConsumptionRule, SellingContributions
 from arkhai_api_selling.evidence_store import IssuanceEvidenceService, PrivateResultRepository
@@ -190,11 +190,17 @@ STOREFRONT_LOOPS = StorefrontLoops(
     listing_seed=lambda: resolved_listing_seed,
 )
 
-AUTH = StorefrontAuth(
-    replay_store=lambda: resolved_sqlite_client,
+def _database_path() -> str | None:
+    db = resolved_sqlite_client
+    return None if db is None else str(db.db_path)
+
+
+ADMISSION = StorefrontAdmission(
     signer=lambda: resolved_marketplace_signer,
-    admin_principals=lambda: config.resolve_admin_identities(),
+    database_path=_database_path,
+    administrators=lambda: config.resolve_admin_identities(),
     seller_principal=lambda: config.resolve_identity_config().principal,
+    settings=config.authenticated_requests(),
 )
 
 LISTING_ROUTES = ListingRoutes(

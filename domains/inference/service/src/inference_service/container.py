@@ -1,6 +1,8 @@
-"""Composition root: ``init()`` runs once in the FastAPI lifespan; routers read the singletons per request."""
+"""Composition root: ``init()`` runs once in the FastAPI lifespan; routers and the admission core read the singletons per request."""
 
 from __future__ import annotations
+
+from typing import TYPE_CHECKING
 
 from arkhai_api_authority import (
     AuthorityRouteService,
@@ -9,6 +11,7 @@ from arkhai_api_authority import (
     create_db_engine,
     create_session_factory,
     initialize,
+    replay_store,
     require_migrated,
 )
 from market_resource_pools import ResourcePoolFacts
@@ -19,11 +22,15 @@ from sqlalchemy.orm import Session, sessionmaker
 from inference_service.config import authority_config, settings
 from inference_service.migrate import CHAIN
 
+if TYPE_CHECKING:
+    from request_replay import ReplayStore
+
 resolved_session_factory: "sessionmaker[Session] | None" = None
 resolved_capacity_ledger_service: "CapacityLedgerService | None" = None
 resolved_keys_service: "KeysService | None" = None
 resolved_route_service: "AuthorityRouteService | None" = None
 resolved_system_service: "SystemRouteService | None" = None
+resolved_replay_store: "ReplayStore | None" = None
 
 
 def initialise_database(engine: Engine) -> None:
@@ -39,9 +46,11 @@ def build_capacity_ledger(
 
     Its pool reader is the pool authority's, over the ``resource_pools`` table
     the service seeds, with no host requirement: a quota is delivered through
-    no host, so no pool needs one and admission is host-agnostic. No
-    eligibility invariant either, since quota resources carry no host, and a
-    quota is counted in the ledger's neutral ``units``.
+    no host, so no pool needs one and admission is host-agnostic. Its provider
+    declares no default delivery deadline, and a quota commit names no lease
+    end, so the ledger records no activation deadline on one. No eligibility
+    invariant either, since quota resources carry no host, and a quota is
+    counted in the ledger's neutral ``units``.
     """
     return CapacityLedgerService(
         session_factory=session_factory,
@@ -56,10 +65,12 @@ def init() -> None:
     global resolved_keys_service
     global resolved_route_service
     global resolved_system_service
+    global resolved_replay_store
 
     engine = create_db_engine(authority_config.database_url, settings.is_sqlite)
     initialise_database(engine)
     resolved_session_factory = create_session_factory(engine)
+    resolved_replay_store = replay_store(engine)
     resolved_capacity_ledger_service = build_capacity_ledger(resolved_session_factory)
     resolved_keys_service = KeysService(
         session_factory=resolved_session_factory,

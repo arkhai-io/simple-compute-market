@@ -18,6 +18,12 @@ allows, and a contract that carries its own version is versioned rather than cha
 in place; the rule lapses at 1.0.0. Before a package reaches 1.0.0, the meaning of a
 configuration key it reads may change incompatibly in a minor release too.
 
+Before 1.0.0 no interface owes backward compatibility: clients and CLIs upgrade with
+every release, so an incompatible interface takes its version bump and no
+compatibility path. State owes roll-forward migration only: what a user or a service
+holds migrates to what the new release expects, and nothing is deleted or started
+fresh.
+
 ## Versioning policy
 
 This repository's packages follow

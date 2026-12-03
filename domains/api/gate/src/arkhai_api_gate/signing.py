@@ -1,21 +1,19 @@
-"""Marketplace identity v2 mapping for the gate's outbound calls.
+"""Marketplace identity mapping for the gate's outbound calls.
 
-The authority authenticates every non-health route against a signed
-request envelope and signs every response, including refusals. A gated
-application calls it in the ``service`` role: it may spend and check
-credits, but not mint grants or revoke keys.
+The authority authenticates every route but health and the version probe
+under ``kit/identity``'s version 3 request profile, and signs every answer naming
+a request, refusals included. A gated application calls it in the ``service``
+role: it may spend and check credits, but not mint grants or revoke keys.
 
 Why this module exists here rather than being imported:
 
-``core/storefront-client`` already owns an equivalent mapping
-(``build_authenticated_request``), and ``kit/site-client`` and
-``compute_provisioning`` each own another. This package cannot use any of
-them. It is a *published* library embedded in third-party seller
-applications, so it must not acquire a dependency on a marketplace
-storefront client to make an HTTP call. ``market_identity`` is a
-different matter: it is the identity contract itself, is transport
-neutral, and is the smallest thing that can produce a signature the
-authority will accept.
+``core/storefront-client`` already owns an equivalent mapping, and
+``kit/site-client`` and ``compute_provisioning`` each own another. This package
+cannot use any of them. It is a *published* library embedded in third-party
+seller applications, so it must not acquire a dependency on a marketplace
+storefront client to make an HTTP call. ``market_identity`` is a different
+matter: it is the identity contract itself, is transport neutral, and is the
+smallest thing that can produce a signature the authority will accept.
 
 ``market_identity`` is an optional dependency
 (``arkhai-api-gate[signed]``). Unsigned deployments keep the
@@ -23,42 +21,33 @@ light dependency set, httpx and the standard-library time component, so the
 import is deferred to the point of use and a missing install is reported as
 configuration rather than as an ``ImportError`` from inside a request.
 
-Every timestamp this module signs and every freshness check it makes reads the
+Every instant this module signs and every freshness check it makes reads the
 process time source its host installs (``injected_time``); the gate has
 no time control of its own.
-
-Header names are repeated here rather than imported for the same
-packaging reason. They are protocol constants, fixed by the wire format.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
+from collections import OrderedDict
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any
 
 import injected_time
-
-SIGNATURE_VERSION_HEADER = "X-Market-Signature-Version"
-IDENTITY_SCHEME_HEADER = "X-Market-Identity-Scheme"
-IDENTITY_IDENTIFIER_HEADER = "X-Market-Identity-Identifier"
-ROLE_HEADER = "X-Market-Role"
-REQUEST_ID_HEADER = "X-Market-Request-ID"
-TIMESTAMP_HEADER = "X-Market-Timestamp"
-SIGNATURE_HEADER = "X-Market-Signature"
 
 #: The role the gate presents. Narrower than the storefront's
 #: ``seller`` on purpose: a compromised gated app must not be able to mint
 #: grants or revoke keys, which one shared admin secret could not express.
 GATED_APP_ROLE = "service"
 
-#: The role the authority signs its *responses* with. Distinct from
-#: ``GATED_APP_ROLE`` despite the identical string: one describes the
-#: caller, the other the responder. See `market_site.auth._signed_headers`.
-AUTHORITY_RESPONSE_ROLE = "service"
-
 DEFAULT_MAX_RESPONSE_SKEW = 300
+
+#: How many signed requests a signing remembers for their exact retries, the
+#: oldest forgotten first.
+REMEMBERED_REQUESTS = 1024
 
 _INSTALL_HINT = (
     "signed authentication to the authority requires the 'signed' "
@@ -71,7 +60,7 @@ class SigningConfigurationError(RuntimeError):
 
 
 class ResponseAuthenticationError(RuntimeError):
-    """The authority's response did not satisfy the identity v2 contract.
+    """The authority's answer did not verify under the identity contract.
 
     Raised rather than returned because the gate's callers already treat an
     unusable answer as a denial. Letting this surface as a distinct type
@@ -82,6 +71,7 @@ class ResponseAuthenticationError(RuntimeError):
 
 def _identity_module() -> Any:
     try:
+        # A deliberate lazy load: the identity kit is the optional `signed` extra.
         import market_identity
     except ImportError as exc:  # pragma: no cover - exercised by config tests
         raise SigningConfigurationError(_INSTALL_HINT) from exc
@@ -90,28 +80,26 @@ def _identity_module() -> Any:
 
 @dataclass(frozen=True)
 class SignedCall:
-    """The signed envelope fields one request was built with.
+    """One signed request: its headers, the exact bytes to send, and the request
+    binding its answer is verified against."""
 
-    Retained so the response can be verified against the *same* operation,
-    resource and request id that were signed, rather than against values
-    recomputed from the response.
-    """
-
-    method: str
-    operation: str
-    resource: str
-    request_id: str
+    binding: Any
     headers: dict[str, str]
     content: bytes | None
 
 
 class AuthoritySigning:
-    """Signs requests to one authority and verifies its responses.
+    """Signs requests to one authority and verifies its answers.
 
     Constructed from already-resolved values rather than from environment
     or settings, so the same object serves a deployment reading a mounted
     credential and a test passing a generated one. ``authority_label``
     names the authority in a verification failure's message.
+
+    A request signed without a request ID gets a fresh one. An exact retry
+    names the ID of the request it repeats and is signed again with that
+    request's origin; reusing an ID for other content raises ``ValueError``.
+    The last :data:`REMEMBERED_REQUESTS` signed requests are remembered.
     """
 
     def __init__(
@@ -140,6 +128,8 @@ class AuthoritySigning:
         self._expected_authorities = expected_authorities
         self._max_response_skew = max_response_skew
         self._authority_label = authority_label
+        # Each remembered request ID's content digest and origin.
+        self._signed_requests: OrderedDict[str, tuple[str, int]] = OrderedDict()
 
     @property
     def principal_identifier(self) -> str:
@@ -151,54 +141,58 @@ class AuthoritySigning:
         *,
         method: str,
         operation: str,
-        resource: str,
+        resource: str | None,
         body: Any = None,
+        request_id: str | None = None,
     ) -> SignedCall:
         """Build the signed headers and the exact bytes to send.
 
-        The body hash is taken over RFC 8785 canonical JSON, so those exact
-        bytes must be transmitted. Serializing once here and sending
-        ``content=`` is what keeps the hash the authority recomputes equal to
-        the one that was signed -- an httpx ``json=`` re-serialization is
-        not guaranteed to agree.
+        ``resource`` names the key the operation acts on, or ``None`` for an
+        operation with no target. The signature's digest covers the bytes
+        sent, so the body is serialized once here and sent as ``content=``;
+        the request names the authorities whose answer it accepts as its
+        audience. ``request_id`` names the request an exact retry repeats.
         """
         identity = self._identity
-        envelope_body = identity.EMPTY_BODY if body is None else body
         content = None if body is None else identity.canonical_json(body)
-        request_id = uuid.uuid4().hex
-        authenticated = identity.sign_request(
-            signer=self._signer,
-            envelope=identity.RequestEnvelope(
-                role=GATED_APP_ROLE,
-                principal=self._signer.identity,
-                method=method,
-                operation=operation,
-                resource=resource,
-                request_id=request_id,
-                timestamp=injected_time.now(),
-                body_hash=identity.canonical_body_hash(envelope_body),
-            ),
+        now = injected_time.now()
+        resolved_request_id = request_id or uuid.uuid4().hex
+        digest = hashlib.sha256(
+            identity.canonical_json([method.upper(), operation, resource]) + b"\n" + (content or b"")
+        ).hexdigest()
+        request = identity.MarketRequest(
+            method=method,
+            role=GATED_APP_ROLE,
+            operation=operation,
+            resource=resource,
+            request_id=resolved_request_id,
+            origin=self._origin(resolved_request_id, digest, now),
         )
-        headers = {
-            "Accept": "application/json",
-            SIGNATURE_VERSION_HEADER: authenticated.protocol,
-            IDENTITY_SCHEME_HEADER: authenticated.principal.scheme.value,
-            IDENTITY_IDENTIFIER_HEADER: authenticated.principal.identifier,
-            ROLE_HEADER: authenticated.role,
-            REQUEST_ID_HEADER: authenticated.request_id,
-            TIMESTAMP_HEADER: str(authenticated.timestamp),
-            SIGNATURE_HEADER: authenticated.proof.value,
-        }
+        signed = identity.sign_market_request(
+            signer=self._signer,
+            request=request,
+            body=content or b"",
+            created=now,
+            audience=self._expected_authorities,
+        )
+        headers = {"Accept": "application/json", **signed.headers}
         if content is not None:
             headers["Content-Type"] = "application/json"
-        return SignedCall(
-            method=authenticated.method,
-            operation=authenticated.operation,
-            resource=authenticated.resource,
-            request_id=authenticated.request_id,
-            headers=headers,
-            content=content,
-        )
+        return SignedCall(binding=request.binding, headers=headers, content=content)
+
+    def _origin(self, request_id: str, digest: str, now: int) -> int:
+        """The origin a request under ``request_id`` is signed with: the first
+        signing's for an exact retry, else ``now``."""
+        recorded = self._signed_requests.get(request_id)
+        if recorded is not None:
+            if recorded[0] != digest:
+                raise ValueError("request_id was reused with changed request content")
+            self._signed_requests.move_to_end(request_id)
+            return recorded[1]
+        self._signed_requests[request_id] = (digest, now)
+        if len(self._signed_requests) > REMEMBERED_REQUESTS:
+            self._signed_requests.popitem(last=False)
+        return now
 
     def verify(
         self,
@@ -206,9 +200,9 @@ class AuthoritySigning:
         *,
         headers: Mapping[str, str],
         status: int,
-        body: Any = None,
+        body: bytes,
     ) -> None:
-        """Verify one response came from a trusted authority, or raise.
+        """Verify one answer came from a trusted authority, or raise.
 
         Applies to refusals as much as to successes. A 402 for an exhausted
         key is an authority decision the gate acts on, so it has to be
@@ -216,72 +210,20 @@ class AuthoritySigning:
         anything on the path can deny service, or grant it.
         """
         identity = self._identity
-        verified_body = identity.EMPTY_BODY if body is None else body
-        try:
-            scheme = _required(headers, IDENTITY_SCHEME_HEADER)
-            protocol = _required(headers, SIGNATURE_VERSION_HEADER)
-            if protocol != identity.RESPONSE_PROTOCOL:
-                raise ResponseAuthenticationError(
-                    f"HTTP {status}: unsupported response signature version"
-                )
-            principal = identity.Identity(
-                scheme=scheme,
-                identifier=_required(headers, IDENTITY_IDENTIFIER_HEADER),
-            )
-            authenticated = identity.AuthenticatedResponse(
-                protocol=protocol,
-                role=_required(headers, ROLE_HEADER),
-                principal=principal,
-                method=call.method,
-                operation=call.operation,
-                resource=call.resource,
-                request_id=_required(headers, REQUEST_ID_HEADER),
-                timestamp=int(_required(headers, TIMESTAMP_HEADER)),
-                status=status,
-                body_hash=identity.canonical_body_hash(verified_body),
-                proof=identity.SignatureProof(
-                    scheme=scheme,
-                    value=_required(headers, SIGNATURE_HEADER),
-                ),
-            )
-        except ResponseAuthenticationError:
-            raise
-        except (KeyError, TypeError, ValueError) as exc:
-            raise ResponseAuthenticationError(
-                f"HTTP {status}: missing or malformed {self._authority_label} "
-                "response authentication"
-            ) from exc
-
-        result = identity.verify_response(
-            authenticated,
-            body=verified_body,
+        result = identity.verify_market_response(
+            status=status,
+            headers=headers,
+            body=body,
+            request=call.binding,
+            expected_principals=self._expected_authorities,
             now=injected_time.now(),
             max_skew=self._max_response_skew,
-            expected_role=AUTHORITY_RESPONSE_ROLE,
-            expected_principals=self._expected_authorities,
-            expected_method=call.method,
-            expected_operation=call.operation,
-            expected_resource=call.resource,
-            expected_request_id=call.request_id,
         )
-        if not result.verified:
+        if result.code != identity.VerificationCode.VERIFIED:
             raise ResponseAuthenticationError(
                 f"HTTP {status}: {self._authority_label} response authentication "
                 f"failed: {result.code.value}"
             )
-
-
-def _required(headers: Mapping[str, str], name: str) -> str:
-    value = headers.get(name)
-    if value is None:
-        lowered = name.lower()
-        for key, candidate in headers.items():
-            if str(key).lower() == lowered:
-                value = candidate
-                break
-    if value is None:
-        raise KeyError(name)
-    return str(value)
 
 
 def build_signer(credential: str, scheme: str = "ed25519") -> Any:

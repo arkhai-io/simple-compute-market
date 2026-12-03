@@ -3,7 +3,7 @@
 The buyer's standalone command and the storefront's negotiation routes must
 agree on the wire: the signed opening, the selection's bargained amount, the
 response signatures and the accepted state the command records. Here the real
-command runs against the real routes, authentication middleware and API-credit
+command runs against the real routes, the admission core and API-credit
 negotiation runtime, served on loopback. The registry lookup, the buyer's
 identity and configuration, the capacity snapshot and the quota hold are
 controlled at the seams they resolve through. A payment-only deal needs no
@@ -45,6 +45,7 @@ import apicredits_storefront.container as container
 from apicredits_storefront.controllers.negotiate_controller import (
     router as negotiate_router,
 )
+from tests.admission import admitted
 from tests._settings_overrides import settings_overrides
 from tests.integration.credit_negotiation import (
     BUYER_SIGNER,
@@ -99,7 +100,6 @@ async def storefront(db, fake_capacity, key_records, monkeypatch):
         settlement_options=[payment_option().model_dump(mode="json")],
     )
     app = FastAPI()
-    app.middleware("http")(container.AUTH.sign_responses)
     app.include_router(negotiate_router)
     with settings_overrides(
         **{
@@ -108,7 +108,7 @@ async def storefront(db, fake_capacity, key_records, monkeypatch):
             "capacity.hold_ttl_seconds": 300,
         }
     ):
-        with serving(app) as base_url:
+        with serving(admitted(app)) as base_url:
             yield SimpleNamespace(base_url=base_url, db=db, holds=holds)
 
 
@@ -197,3 +197,4 @@ async def test_payment_negotiation_is_accepted_and_recorded(
         "key_id": None,
     }
     assert [claim["units"] for claim in storefront.holds.claims] == [3]
+    assert storefront.holds.placement_keys == [f"{negotiation_id}:hold"]

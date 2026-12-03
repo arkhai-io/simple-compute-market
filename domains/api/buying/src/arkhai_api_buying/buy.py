@@ -149,7 +149,8 @@ def register(
 
     Pricing flags are not defined here: the configured negotiation
     policy contributes its own parameter surface at app-assembly time
-    (ARCHITECTURE.md, "Buyer negotiation policy surface") — the scalar
+    (openspec/specs/buyer-orchestration/architecture.md, "Ownership of buyer inputs")
+    — the scalar
     policies contribute --initial-price/--max-price/--price-markup
     (per-token rates), plus the --policy-param escape hatch.
     """

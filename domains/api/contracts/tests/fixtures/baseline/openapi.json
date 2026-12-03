@@ -83,6 +83,19 @@
             "title": "Deal Ref",
             "type": "object"
           },
+          "delivery_deadline_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The deal's accepted delivery deadline, in seconds. A first commit naming a lease end records the lease's activation deadline that long after the later of the site's commit and the lease start, and is refused as a conflict when it exceeds the deadline the reservation's pool resolves. Omit it to leave the deadline to the pool. The commit carries no commitment instant: the anchor is the site's own commit or the lease start the commit records.",
+            "title": "Delivery Deadline Seconds"
+          },
           "idempotency_ref": {
             "anyOf": [
               {
@@ -141,15 +154,10 @@
             "type": "integer"
           },
           "idempotency_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Idempotency Key"
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
           },
           "key_id": {
             "minLength": 1,
@@ -185,7 +193,8 @@
         },
         "required": [
           "key_id",
-          "amount"
+          "amount",
+          "idempotency_key"
         ],
         "title": "ConsumeBatchItem",
         "type": "object"
@@ -224,6 +233,7 @@
         "type": "object"
       },
       "ConsumeRequest": {
+        "description": "One consumption. Its idempotency key is required: the service recognises\na repeat of the consumption by it and charges it once.",
         "properties": {
           "amount": {
             "minimum": 1.0,
@@ -231,15 +241,10 @@
             "type": "integer"
           },
           "idempotency_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Idempotency Key"
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
           },
           "resource_id": {
             "anyOf": [
@@ -269,7 +274,8 @@
           }
         },
         "required": [
-          "amount"
+          "amount",
+          "idempotency_key"
         ],
         "title": "ConsumeRequest",
         "type": "object"
@@ -684,23 +690,12 @@
         "type": "object"
       },
       "ReleaseRequest": {
-        "description": "Body accepted by ``POST /api/v1/capacity/releases``.\n\nIdentify the reservation either directly or by the deal ref it was\nreserved under (escrow_uid).",
+        "description": "Body accepted by ``POST /api/v1/capacity/releases``, naming the\nreservation it releases.",
         "properties": {
           "capacity_reservation_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Capacity Reservation Id"
-          },
-          "deal_ref": {
-            "additionalProperties": true,
-            "title": "Deal Ref",
-            "type": "object"
+            "minLength": 1,
+            "title": "Capacity Reservation Id",
+            "type": "string"
           },
           "failure_message": {
             "anyOf": [
@@ -726,6 +721,9 @@
             "title": "Failure Reason"
           }
         },
+        "required": [
+          "capacity_reservation_id"
+        ],
         "title": "ReleaseRequest",
         "type": "object"
       },
@@ -778,7 +776,7 @@
           },
           "deal_ref": {
             "additionalProperties": true,
-            "description": "Opaque storefront bookkeeping keys (listing_id, escrow_uid, owner callback), recorded on the reservation so deal-scoped events route back to the owning storefront. A placement_key, '<negotiation_id>:<placement>', makes the reserve replayable: a repeat under the same key returns the reservation it recorded, in its current state, and one asking for a different claim or lease window is refused.",
+            "description": "Opaque storefront bookkeeping keys (listing_id, escrow_uid, owner callback), recorded on the reservation so deal-scoped events route back to the owning storefront.",
             "title": "Deal Ref",
             "type": "object"
           },
@@ -807,6 +805,12 @@
             "description": "Requested lease start. Omit/null means now.",
             "title": "Lease Start Utc"
           },
+          "placement_key": {
+            "description": "The one placement this reserve makes, e.g. '<negotiation_id>:<placement>': a repeat under the same key returns the reservation it recorded, in its current state, and one asking for a different claim or lease window is refused.",
+            "minLength": 1,
+            "title": "Placement Key",
+            "type": "string"
+          },
           "ttl_seconds": {
             "anyOf": [
               {
@@ -821,6 +825,9 @@
             "title": "Ttl Seconds"
           }
         },
+        "required": [
+          "placement_key"
+        ],
         "title": "ReserveRequest",
         "type": "object"
       },
@@ -1098,7 +1105,7 @@
     }
   },
   "info": {
-    "description": "Keys, prepaid credit grants, and consumption accounting for token-gated services sold on the marketplace, plus this site's quota ledger.\n\n## Authentication\n\nEvery non-health request carries a marketplace signature, and every response is signed in return -- refusals included. Callers are authorised by role: `seller` for the storefront selling these credits, `service` for the gated application spending them, and `admin` for manual operation.\n\nA deployment with no identity provisioned falls back to the `X-Admin-Key` shared-secret gate.\n\nCallers are the seller's storefront (issuance, guard lookups, capacity) and the gated service's middlewares (consume/verify). `/health`, `/docs`, and `/redoc` bypass authentication.",
+    "description": "Keys, prepaid credit grants, and consumption accounting for token-gated services sold on the marketplace, plus this site's quota ledger.\n\n## Authentication\n\nEvery request but health, the version probe and the OpenAPI pages carries a marketplace signature under the version 3 request profile, and every answer naming a request is signed in return -- refusals included. Callers are authorised by role: `seller` for the storefront selling these credits, `service` for the gated application spending them, and `admin` for manual operation.\n\nA deployment with no identity provisioned falls back to the `X-Admin-Key` shared-secret gate.\n\nCallers are the seller's storefront (issuance, guard lookups, capacity) and the gated service's middlewares (consume/verify). `/health`, `/api/v1/system/health`, `/api/v1/system/version` and the OpenAPI pages bypass authentication.",
     "title": "API-Credits Service",
     "version": "0.1.0"
   },
@@ -1206,7 +1213,7 @@
     },
     "/api/v1/capacity/releases": {
       "post": {
-        "description": "Release by capacity_reservation_id or by deal ref (escrow_uid).\n\nIdempotent: releasing an already-released or unknown reservation\nreturns ``reservation: null``.",
+        "description": "Release the reservation ``capacity_reservation_id`` names.\n\nIdempotent: releasing an already-released reservation answers it as\nreleased. An unknown reservation, one not held, and one the release\nguard refuses answer ``reservation: null``.",
         "operationId": "release_api_v1_capacity_releases_post",
         "requestBody": {
           "content": {

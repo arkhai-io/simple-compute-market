@@ -9,11 +9,8 @@ they cannot record negotiation state any other way.
 
 from __future__ import annotations
 
-import asyncio
-import json
-from collections.abc import AsyncIterator, Callable, Iterable
+from collections.abc import Callable
 from typing import Any
-from urllib.parse import quote, urlencode
 
 from core_storefront.models.listing_models import (
     EvaluateNegotiateRequest,
@@ -53,59 +50,37 @@ def opening_proposal(proposal: Any, settlement_selection: Any) -> Any:
     return payload
 
 
-#: The query parameters an event read may carry, each bound into what is signed.
-_EVENT_QUERY = frozenset(
-    {"limit", "since_id", "stream", "listing_id", "negotiation_id", "stage"}
-)
+#: The only ``stream`` value an event read admits besides none: the read answers
+#: one page, never a stream.
+_NO_STREAM = "false"
 
 
 class StageEventRouteService:
-    """Read one storefront's stage-event log as a page or a server-sent stream."""
+    """Read one storefront's stage-event log one page at a time.
+
+    The page is chosen from the request's query alone, which the request's
+    signature covers, so no request header moves it. A stream is never served:
+    every answer is held whole and signed before it is sent, so an admitted
+    stream would never reach its caller, and a reader polls the page instead.
+    """
 
     @staticmethod
-    def signed_resource(query: Iterable[tuple[str, str]]) -> str:
-        """The resource the canonical client signs for an event read with ``query``.
+    def check_stream(stream: str | None) -> None:
+        """Refuse an event read asking for a stream.
 
-        Every parameter the client may send is bound, with its defaults made
-        explicit, so a signed read cannot be replayed with another filter. A
-        parameter the resource does not bind, or one given twice, could change
-        what is read without changing what was signed, and is refused; so is a
-        stream, which a signed response cannot carry.
+        A storefront calls this after the request is admitted and before
+        :meth:`page`, so the refusal is signed and no log is read. ``stream`` is
+        the request's ``stream`` query value as sent; only its absence or exactly
+        ``false`` is admitted.
         """
 
-        values: dict[str, str] = {}
-        for name, value in query:
-            if name not in _EVENT_QUERY or name in values:
-                raise DealControlRouteError(
-                    400, "system event query contains an unauthenticated alias"
-                )
-            values[name] = value
-        stream = values.get("stream", "false").lower()
-        if stream != "false":
+        if stream is not None and stream != _NO_STREAM:
             raise DealControlRouteError(
-                400, "signed event streaming is unsupported; use authenticated polling"
+                400, "event streaming is unsupported; poll the page read"
             )
-        values.setdefault("limit", "100")
-        values.setdefault("since_id", "0")
-        values["stream"] = stream
-        return "system-events?" + urlencode(
-            sorted(values.items()), quote_via=quote, safe=""
-        )
 
-    def __init__(self, repository: Any, *, poll_seconds: float = 0.2) -> None:
+    def __init__(self, repository: Any) -> None:
         self._db = repository
-        self._poll_seconds = poll_seconds
-
-    @staticmethod
-    def resume_point(since_id: int, last_event_id: str | None) -> int:
-        """A stream client's ``Last-Event-ID`` header wins over ``since_id``."""
-
-        if last_event_id:
-            try:
-                return int(last_event_id)
-            except (TypeError, ValueError):
-                pass
-        return since_id
 
     async def page(
         self,
@@ -131,31 +106,6 @@ class StageEventRouteService:
             negotiation_id=negotiation_id,
         )
         return StageEventResponse(events=rows, count=len(rows), truncated=truncated)
-
-    async def stream(
-        self,
-        *,
-        since_id: int,
-        stage: str | None = None,
-        listing_id: str | None = None,
-        negotiation_id: str | None = None,
-    ) -> AsyncIterator[str]:
-        """Server-sent events from ``since_id`` onward, indefinitely."""
-
-        cursor = since_id
-        while True:
-            rows = await self._db.list_stage_events(
-                after_id=cursor,
-                limit=50,
-                stage=stage,
-                listing_id=listing_id,
-                negotiation_id=negotiation_id,
-            )
-            for row in rows:
-                cursor = row["id"]
-                yield f"id: {cursor}\ndata: {json.dumps(row, default=str)}\n\n"
-            if not rows:
-                await asyncio.sleep(self._poll_seconds)
 
 
 class NegotiationControlRouteService:

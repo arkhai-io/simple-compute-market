@@ -7,6 +7,8 @@ SiteCapacityClient will speak — payload shapes here are the wire contract.
 from __future__ import annotations
 from compute_provisioning_ansible import ssh_connection
 
+import itertools
+import uuid
 from typing import Any
 
 import pytest
@@ -59,6 +61,10 @@ def _site_capacity_client(base_url: str, *, transport):
     )
 
 
+#: Every reserve names its own placement unless a test names one.
+_PLACEMENTS = itertools.count(1)
+
+
 class CapacityApi:
     """The capacity surface as the canonical typed clients present it.
 
@@ -104,10 +110,21 @@ class CapacityApi:
         return await self.site.probe(claim=claim)
 
     async def reserve(
-        self, claim: dict, deal_ref: dict, ttl_seconds: float | None = None
+        self,
+        claim: dict,
+        deal_ref: dict,
+        ttl_seconds: float | None = None,
+        *,
+        placement_key: Any = None,
     ) -> dict | None:
+        """Reserve under ``placement_key``, or a placement of its own."""
         return await self.site.reserve(
-            claim=claim, deal_ref=deal_ref, ttl_seconds=ttl_seconds
+            placement_key=(
+                f"placement-{next(_PLACEMENTS)}" if placement_key is None else placement_key
+            ),
+            claim=claim,
+            deal_ref=deal_ref,
+            ttl_seconds=ttl_seconds,
         )
 
     async def commit(
@@ -267,7 +284,9 @@ async def test_reserve_commit_release_lifecycle(capacity: CapacityApi):
     truncated = await capacity.truncate(reserved["capacity_reservation_id"], "2026-06-01 00:00")
     assert truncated["lease_end_utc"] == "2026-06-01 00:00"
 
-    released = await capacity.release(deal_ref={"escrow_uid": "0xesc"})
+    released = await capacity.release(
+        capacity_reservation_id=reserved["capacity_reservation_id"]
+    )
     assert released["state"] == "released"
     assert (await capacity.snapshot())[0]["available_units"] == 8
 
@@ -296,8 +315,9 @@ async def test_a_placement_key_replays_through_the_canonical_client(
         attributes={},
     )
     request = {
+        "placement_key": "neg-4c1e:settlement",
         "claim": {"offering_mode": "vm", "gpu_count": 1, "host_id": "kvm1"},
-        "deal_ref": {"placement_key": "neg-4c1e:settlement"},
+        "deal_ref": {"negotiation_id": "neg-4c1e"},
         "lease_start_utc": "2099-01-01T00:00:00Z",
         "lease_duration_seconds": 3600,
     }
@@ -323,11 +343,11 @@ async def test_a_placement_key_replays_through_the_canonical_client(
 
 
 @pytest.mark.asyncio
-async def test_a_reserve_naming_another_offering_mode_for_its_escrow_is_a_conflict(
+async def test_a_reserve_for_an_escrow_another_placement_holds_is_a_conflict(
     capacity: CapacityApi,
 ):
-    """A repeat reserve for an escrow whose held reservation was admitted for
-    another offering mode is refused as a conflict, not a server error."""
+    """A reserve for an escrow whose held reservation another placement made
+    is refused as a conflict, not a server error, and writes nothing."""
     await capacity.register_hosts("kvm1")
     await capacity.register(
         "site-escrow-mode-1", pool_id="default", total_units=4, host_id="kvm1",
@@ -359,7 +379,7 @@ async def test_a_placement_key_that_is_not_a_string_is_refused_as_invalid(
 
     with pytest.raises(SiteCapacityClientError) as refused:
         await capacity.reserve(
-            {"offering_mode": "vm", "gpu_count": 1}, {"placement_key": 7}
+            {"offering_mode": "vm", "gpu_count": 1}, {}, placement_key=7
         )
 
     assert refused.value.status_code == 422
@@ -623,6 +643,69 @@ async def test_site_resource_pools_projection_surfaces_pool_metadata(
         r for r in pool_row["resources"] if r["physical_resource_id"] == "compute-kvm1-001"
     )
     assert resource_row["attributes"]["gpu_model"] == "H200"
+
+
+@pytest.mark.asyncio
+async def test_the_projection_carries_the_deadline_each_pool_resolves_and_commits_meet(
+    capacity: CapacityApi, client_and_queue,
+):
+    """The projected deadline is the one the ledger bounds a commit with: a VM
+    pool stating nothing projects its provider's default, a pool stating
+    ``none`` projects no key, and a commit above the projected value is refused
+    while one at it is recorded."""
+    provisioning_client, _ = client_and_queue
+    for pool_id, tags in (
+        ("vm-defaulted", {}),
+        ("vm-unbounded", {"delivery_deadline_seconds": "none"}),
+    ):
+        await provisioning_client.pools.create_pool(
+            PoolCreate(
+                id=pool_id,
+                label=pool_id,
+                provider="vm.ansible",
+                policy_tags={
+                    "advertisable_modes": ["vm"],
+                    "deliverable_modes": ["vm"],
+                    "capacity_backing": "backed",
+                    **tags,
+                },
+                provider_config={"playbook_path": "playbooks/vm-operations.yaml"},
+            )
+        )
+    await capacity.register_hosts("kvm-deadline-1", "kvm-deadline-2")
+    await capacity.register(
+        "deadline-defaulted-001", pool_id="vm-defaulted", total_units=8,
+        host_id="kvm-deadline-1",
+    )
+    await capacity.register(
+        "deadline-unbounded-001", pool_id="vm-unbounded", total_units=8,
+        host_id="kvm-deadline-2",
+    )
+
+    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    data = await remote.resource_pool_projection()
+    validate_resource_pool_projection(data)
+    metadata = {row["pool_id"]: row["pool_metadata"] for row in data["resource_pools"]}
+
+    projected = metadata["vm-defaulted"]["delivery_deadline_seconds"]
+    assert projected == 1800
+    assert "delivery_deadline_seconds" not in metadata["vm-unbounded"]
+
+    async def commit(accepted: int) -> dict:
+        reserved = await capacity.site.reserve(
+            placement_key=f"placement-{uuid.uuid4()}",
+            claim={"offering_mode": "vm", "gpu_count": 1, "pool_id": "vm-defaulted"},
+        )
+        return await capacity.site.commit(
+            capacity_reservation_id=reserved["capacity_reservation_id"],
+            lease_end_utc="2099-01-01T00:00:00+00:00",
+            delivery_deadline_seconds=accepted,
+        )
+
+    with pytest.raises(SiteCapacityClientError) as refused:
+        await commit(projected + 1)
+    assert refused.value.status_code == 409
+    assert (await commit(projected))["activation_deadline_utc"] is not None
 
 
 @pytest.mark.asyncio

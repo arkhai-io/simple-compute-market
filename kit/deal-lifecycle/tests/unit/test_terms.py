@@ -7,8 +7,8 @@ import pytest
 from market_core.schemas import derive_settlement_option_id
 
 from market_deal_lifecycle.terms import (
-    AuthorityRequirements, DisputeAuthority, TermContext, decode_terms, encode_terms,
-    partial_period, validate_terms,
+    AuthorityRequirements, DisputeAuthority, DisputeWindowBeforeDeadline, TermContext, decode_terms,
+    encode_terms, partial_period, validate_terms,
 )
 
 
@@ -106,6 +106,24 @@ def test_window_includes_the_delivery_deadline_and_authority_minimum(deadline, w
     data["adjudication"]["dispute_window_seconds"] = 59
     with pytest.raises(ValueError, match="dispute window"):
         validate_terms(data, context(compute=False))
+
+
+def test_only_a_compute_deadline_the_window_cannot_cover_is_refused_as_its_own_kind():
+    """A seller's publication refuses that option alone by its type; a window
+    short of the authority's minimum with no deadline is a plain refusal."""
+    short = change(terms(), "adjudication.dispute_window_seconds", 119)
+    with pytest.raises(DisputeWindowBeforeDeadline):
+        validate_terms(short, context(compute=True))
+    # A non-compute option's window answers to the authority's minimum alone.
+    with pytest.raises(ValueError, match="dispute window") as refused:
+        validate_terms(change(terms(), "adjudication.dispute_window_seconds", 59), context(compute=False))
+    assert not isinstance(refused.value, DisputeWindowBeforeDeadline)
+    no_deadline = terms()
+    del no_deadline["delivery_deadline_seconds"]
+    no_deadline["adjudication"]["dispute_window_seconds"] = 59
+    with pytest.raises(ValueError) as refused:
+        validate_terms(no_deadline, context(compute=True))
+    assert not isinstance(refused.value, DisputeWindowBeforeDeadline)
 
 
 @pytest.mark.parametrize("changes,reason", [

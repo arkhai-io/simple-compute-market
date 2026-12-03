@@ -17,8 +17,10 @@ each enabled domain contribution from staged `.dist` wheels. Public
 configuration contains a non-empty `storefront_domains` list; every row names
 one contribution, exact offering mode, domain identity, and contract version.
 Trusted provisioning authorities remain separately configured site bindings.
-The Helm chart and Compose profile run one storefront process against one
-single-writer SQLite volume; they do not start one container per domain. Under
+The umbrella chart's storefront agent and the VM Compose stack run that image
+as one storefront process against one single-writer SQLite volume, however many
+rows the list holds; the bare-metal and API-credit storefronts are images,
+charts, and stacks of their own. Under
 Helm the list is each agent's `config.storefront_domains`, passed through as
 written (see
 [`DEPLOYMENT_AND_CONFIG.md`, "Storefront agents: pass-through configuration"](../../../docs/development/DEPLOYMENT_AND_CONFIG.md#storefront-agents-pass-through-configuration)).
@@ -36,7 +38,25 @@ next resolves it.
 The storefront builds its services for the `vm` registration. A row naming
 another installed contribution is validated at startup and reported in system
 status, and serves nothing
-([`ARCHITECTURE.md`, "Capacity publication and multi-domain storefront composition"](../../../docs/development/ARCHITECTURE.md#capacity-publication-and-multi-domain-storefront-composition)).
+([market composition architecture, "Frozen storefront registry and executable ownership"](architecture.md#frozen-storefront-registry-and-executable-ownership)).
+
+## What the storefronts share about configuration
+
+`kit/config`, a foundation kit, holds what the storefronts share about their own
+configuration, so neither compute storefront depends on the other for it. Its
+setting types are `PositiveSeconds`, a positive, finite number of seconds, at
+least a microsecond, that can be applied to an instant without leaving
+`datetime`'s range, and `SiteAuthorityUrl`, a site authority's HTTP(S) origin,
+parsed by the WHATWG URL standard through pydantic and carrying no credentials,
+path, query, or fragment. Each is a pydantic annotated type over a plain
+function, so an untyped read applies the same rule.
+
+Its values-schema generator turns a storefront's typed configuration models into
+the definition its chart's values schema carries. Each storefront passes in its
+own sections, settlement registrations, and discovered delivery sinks, so the
+kit depends on neither the delivery kit nor a storefront, and each storefront
+writes only its own chart's schema with its own drift test
+([`chart-render-tests.md`](../../../docs/guidance/repository/chart-render-tests.md)).
 
 ## The storefront's time source
 

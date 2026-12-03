@@ -973,6 +973,7 @@ _REGISTRY_SETTINGS = {
     "REGISTRY_AUTHORITY_IDENTIFIER",
     "REGISTRY_AUTHORITY_CREDENTIAL_FILE",
     "REGISTRY_FILTER_SPEC_PATH",
+    "REGISTRY_ACCOUNT_ISSUERS",
     "REGISTRY_DESCRIPTOR_BASE_URL",
     "REGISTRY_DESCRIPTOR_DISPLAY_NAME",
     "REGISTRY_DESCRIPTOR_OPERATOR_IDENTITY",
@@ -1020,6 +1021,7 @@ def test_each_registry_renders_its_settings_as_a_profile_and_sets_only_the_resol
         assert profile["PORT"] == _service_url(manifest, name).rsplit(":", 1)[1]
         assert profile["REGISTRY_REQUIRE_READ_API_KEY"] == profile["REGISTRY_REQUIRE_WRITE_API_KEY"] == "false"
         assert profile["ROOT_PATH"] == "" and profile["HOST"] == "0.0.0.0" and profile["LOG_LEVEL"] == "info"
+        assert profile["REGISTRY_ACCOUNT_ISSUERS"] == "[]"
         # The credential file the profile names is the Secret key the pod mounts.
         mount = re.search(r'- name: registry-identity\n\s+mountPath: "?([^"\n]+)"?', deployment)
         item = re.search(r"- name: registry-identity\n\s+secret:\n.*?\n\s+path: \"?([^\"\n]+)\"?", deployment, re.DOTALL)
@@ -1137,13 +1139,24 @@ print(json.dumps(settings))
 """
 
 
+# The identity kit's development account issuer, as an operator pins it with a
+# bound of the minimum: a public development fixture, never for a public network.
+_ACCOUNT_ISSUER = {
+    "issuer": "https://accounts.example.net",
+    "audience": "urn:arkhai:market",
+    "keys": [{"kty": "OKP", "crv": "Ed25519", "kid": "development-2026-12-a",
+              "x": "KC3b4dm2N575QvchJOvTJlCX_RAwpMGXVXGsfKjsMcg"}],
+    "max_lifetime_seconds": 2100,
+}
+
+
 def test_the_rendered_registry_profile_loads_with_the_registry_loader() -> None:
     """Release 1's rendered profile, and a secret profile after it, read by the
     registry's own loader. Every rendered setting differs from the registry's
     default, so a line it dropped would show; the display name holds a newline
     and the sequences a single-quoted dotenv value decodes, a backslash pair and
-    a backslashed quote. Each value arrives as given, the dispute authorities as
-    the list, and the secret profile both adds a key and overrides one the
+    a backslashed quote. Each value arrives as given, the dispute authorities and
+    the account issuers each as the list, and the secret profile both adds a key and overrides one the
     rendered profile states. The migration's loader reads the same database URL
     and log level from them."""
     python = os.environ.get("REGISTRY_PYTHON")
@@ -1155,7 +1168,12 @@ def test_the_rendered_registry_profile_loads_with_the_registry_loader() -> None:
         "registry": {
             "descriptor": {"displayName": awkward, "accessAcquisitionPointer": "https://registry.example/access"},
             "service": {"port": 8081},
-            "config": {"rootPath": "/registry", "logLevel": "debug", "requireReadApiKey": True, "requireWriteApiKey": True},
+            "config": {
+                "rootPath": "/registry", "logLevel": "debug", "requireReadApiKey": True, "requireWriteApiKey": True,
+                "accountIssuers": {
+                    _ACCOUNT_ISSUER["issuer"]: {key: value for key, value in _ACCOUNT_ISSUER.items() if key != "issuer"},
+                },
+            },
         }
     }
     manifest = _release_one(overlay)
@@ -1196,6 +1214,7 @@ def test_the_rendered_registry_profile_loads_with_the_registry_loader() -> None:
     assert settings["registry_descriptor_access_acquisition_pointer"] == "https://registry.example/access"
     assert settings["port"] == 8081 and settings["root_path"] == "/registry"
     assert settings["require_read_api_key"] is True and settings["require_write_api_key"] is True
+    assert settings["account_issuers"] == [_ACCOUNT_ISSUER]
     # The secret profile, layered after the rendered one, adds the key and wins
     # on the setting both state.
     assert profile["LOG_LEVEL"] == "debug" and settings["log_level"] == "warning"

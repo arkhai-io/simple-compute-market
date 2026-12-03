@@ -270,7 +270,7 @@ async def running(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Clients]:
         ) as seller, StorefrontClient("http://seller", transport=transport) as public:
             yield Clients(
                 seller=ListingClient(
-                    seller, seller=SELLER_SIGNER.identity, request_model=PublishFromQuotaRequest
+                    seller, request_model=PublishFromQuotaRequest
                 ),
                 public=public,
             )

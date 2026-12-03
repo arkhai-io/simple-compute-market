@@ -73,6 +73,10 @@ LIVE_GATES = {
     LIVE / "test_term_end.py": (*_LIVE_PREREQUISITES, "funded_buyer"),
     LIVE / "test_seller_filing.py": (*_LIVE_DISPUTE_PREREQUISITES, "funded_buyer"),
     LIVE / "test_buyer_contested_case.py": (*_LIVE_DISPUTE_PREREQUISITES, "funded_buyer"),
+    LIVE / "test_earlier_evidence.py": (
+        "payments_config", "mediation_target", "mechanical_revisions", "live_provenance",
+        "mock_provisioning", "funded_buyer",
+    ),
 }
 
 _FIXTURE_LINE = re.compile(r"^\s+(SETUP|TEARDOWN)\s+M (\S+)(?: \(fixtures used: (.*)\))?$")

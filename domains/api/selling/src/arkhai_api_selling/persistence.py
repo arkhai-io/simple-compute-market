@@ -207,6 +207,10 @@ class StorefrontSQLiteClient(CoreSQLiteClient):
                     raise ValueError(
                         f"escrow {escrow_uid} is already bound to a different obligation"
                     )
+                if existing_ref is not None:
+                    # The same binding again writes nothing, so a re-run settle is a no-op.
+                    conn.rollback()
+                    return
                 conn.execute(
                     "UPDATE escrows SET obligation_ref = ?, obligation_index = ?, "
                     "updated_at = ? WHERE escrow_uid = ?",

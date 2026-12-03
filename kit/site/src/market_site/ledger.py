@@ -1,7 +1,7 @@
 """Site-authority capacity ledger.
 
 The authoritative resource ledger for this site
-(docs/development/ARCHITECTURE.md, "Capacity and the Site Authority"):
+(docs/development/ARCHITECTURE.md, "Site authority"):
 unit-counted resources, reservation holds with their lease tail, and the
 anonymous versioned capacity-event feed. Storefronts reach it through
 the ``/api/v1/capacity`` HTTP surface, which mirrors the
@@ -62,6 +62,7 @@ from .events import (
     capacity_released_draft,
     lease_ended_draft,
 )
+from .lease_observation import LeaseObservation
 from .pool_facts import PoolFacts, PoolFactsReader
 from .db import (
     HELD_RESERVATION_STATES,
@@ -247,18 +248,14 @@ def _requested_offering_mode(
     return raw
 
 
-def _placement_key(deal_ref: Mapping[str, Any]) -> str | None:
-    """The placement key a reserve's ``deal_ref`` carries, if any.
+def _placement_key(raw: Any) -> str:
+    """A reserve's placement key, refused unless a non-empty string.
 
-    The key is opaque to the site: it names a deal and the purpose of one
-    placement for it, and the site uses it only to find the reservation that
-    placement recorded.
+    The key is opaque to the site: it names one placement, and the site uses
+    it only to find the reservation that placement recorded.
     """
-    raw = deal_ref.get("placement_key")
-    if raw is None:
-        return None
     if not isinstance(raw, str) or not raw.strip():
-        raise ValueError("deal_ref.placement_key must be a non-empty string")
+        raise ValueError("placement_key must be a non-empty string")
     return raw
 
 
@@ -1255,6 +1252,7 @@ class CapacityLedgerService:
     def reserve(
         self,
         *,
+        placement_key: str,
         claim: Mapping[str, Any] | None = None,
         deal_ref: Mapping[str, Any] | None = None,
         ttl_seconds: float | None = None,
@@ -1263,32 +1261,20 @@ class CapacityLedgerService:
     ) -> dict[str, Any] | None:
         """Atomically check-and-reserve capacity matching ``claim``.
 
-        Idempotent by ``deal_ref["placement_key"]`` when present: a replay
+        Idempotent by ``placement_key``, which names one placement: a replay
         under a recorded key returns that reservation in whatever state it
         has reached -- held, committed, released, or lapsed -- and admits
         nothing, and a replay that asks for anything the recorded
         reservation was not admitted for is refused with
-        :class:`CapacityConflictError` and nothing written. Unlike the
-        escrow lookup below, a released reservation still answers its key:
-        a caller whose acknowledgement was lost must learn that its own
-        placement lapsed, not receive a fresh hold in its place, and a new
-        placement for the same deal names a new key. A keyed reserve whose
-        escrow already holds a reservation placed without a key adopts that
-        reservation under its key; one held under another key is refused.
-
-        Otherwise idempotent by ``deal_ref["escrow_uid"]`` when present: a repeat
-        call for the same escrow_uid returns the existing held reservation
-        (``reserved``/``provisioning``/``leased``/etc. -- anything in
-        ``HELD_RESERVATION_STATES``) rather than minting a second one. This
-        closes the gap a caller retrying ``reserve()`` after a crash would
-        otherwise hit -- without it, a retry before the first reservation's
-        identity was durably recorded elsewhere would reserve a second,
-        orphaned unit of capacity for the same deal. An escrow_uid whose
-        prior reservation already expired or was released is not found
-        here (``_expire_stale_holds`` above already moved it out of
-        ``HELD_RESERVATION_STATES``), so a genuinely new attempt after
-        expiry still reserves fresh, correctly.
+        :class:`CapacityConflictError` and nothing written. A released
+        reservation still answers its key: a caller whose acknowledgement was
+        lost must learn that its own placement lapsed, not receive a fresh
+        hold in its place, and a new placement for the same deal names a new
+        key. ``deal_ref`` is bookkeeping recorded on the reservation; a
+        reserve whose ``escrow_uid`` another held reservation already holds
+        is refused.
         """
+        placement_key = _placement_key(placement_key)
         requested = _requested_dimensions(
             claim,
             unit_claim_keys=self._unit_claim_keys,
@@ -1310,18 +1296,13 @@ class CapacityLedgerService:
         )
         deal = dict(deal_ref or {})
         escrow_uid = deal.get("escrow_uid")
-        placement_key = _placement_key(deal)
-        placement_request = (
-            _placement_request(
-                resource_kind=resource_kind,
-                claim_attributes=claim_attributes,
-                requested=requested,
-                requested_mode=requested_mode,
-                lease_start_utc=lease_start_utc,
-                lease_duration_seconds=lease_duration_seconds,
-            )
-            if placement_key is not None
-            else None
+        placement_request = _placement_request(
+            resource_kind=resource_kind,
+            claim_attributes=claim_attributes,
+            requested=requested,
+            requested_mode=requested_mode,
+            lease_start_utc=lease_start_utc,
+            lease_duration_seconds=lease_duration_seconds,
         )
         window_start, window_end = _lease_window(
             lease_start_utc=lease_start_utc,
@@ -1330,41 +1311,28 @@ class CapacityLedgerService:
         with self.serialized(), self._session_factory() as db:
             self._expire_stale_holds(db)
             _begin_decision_transaction(db)
-            if placement_key is not None:
-                recorded = (
-                    db.query(CapacityReservation)
-                    .filter(CapacityReservation.placement_key == placement_key)
-                    .one_or_none()
-                )
-                if recorded is not None:
-                    if recorded.placement_request != placement_request:
-                        raise CapacityConflictError(
-                            f"placement {placement_key!r} was reserved for a "
-                            "different claim, offering mode or lease window"
-                        )
-                    return self._reservation_payload_for_reserve(db, recorded)
+            recorded = (
+                db.query(CapacityReservation)
+                .filter(CapacityReservation.placement_key == placement_key)
+                .one_or_none()
+            )
+            if recorded is not None:
+                if recorded.placement_request != placement_request:
+                    raise CapacityConflictError(
+                        f"placement {placement_key!r} was reserved for a "
+                        "different claim, offering mode or lease window"
+                    )
+                return self._reservation_payload_for_reserve(db, recorded)
             if escrow_uid:
+                # The escrow's held reservation belongs to another placement:
+                # it is not this one's to answer with, nor to hold beside.
                 existing = self._find_reservation(db, escrow_uid=escrow_uid)
                 if existing is not None:
-                    if existing.offering_mode != requested_mode:
-                        raise CapacityConflictError(
-                            "offering_mode does not match the existing reservation"
-                        )
-                    if placement_key is not None:
-                        # The escrow's held reservation belongs to another
-                        # placement, or to none. Another placement's row is not
-                        # this one's to answer with; a row placed without a key
-                        # is adopted under this one, so its replay finds the row
-                        # once it is released rather than admitting a fresh one.
-                        if existing.placement_key is not None:
-                            raise CapacityConflictError(
-                                f"escrow {escrow_uid!r} is held by placement "
-                                f"{existing.placement_key!r}, not {placement_key!r}"
-                            )
-                        existing.placement_key = placement_key
-                        existing.placement_request = placement_request
-                        db.commit()
-                    return self._reservation_payload_for_reserve(db, existing)
+                    raise CapacityConflictError(
+                        f"escrow {escrow_uid!r} is held by reservation "
+                        f"{existing.capacity_reservation_id!r}, not by "
+                        f"placement {placement_key!r}"
+                    )
             match = self._find_candidate(db, claim, requested, window_start, window_end)
             if match is None:
                 return None
@@ -1691,6 +1659,7 @@ class CapacityLedgerService:
         lease_end_utc: str | None = None,
         idempotency_ref: str | None = None,
         deal_ref: Mapping[str, Any] | None = None,
+        delivery_deadline_seconds: int | None = None,
     ) -> dict[str, Any] | None:
         """Confirm a reservation into an active lease, once.
 
@@ -1705,6 +1674,24 @@ class CapacityLedgerService:
         failed to release, or has handed to an operator is refused, so a commit
         cannot undo what the lifecycle recorded. ``lease_end_utc=None`` commits
         an open-ended hold (no lease tail — the watchdog never sees it).
+
+        The first commit of a lease, one naming a lease end, records its
+        activation deadline on the site's own clock: the later of the commit's
+        instant and the lease start, plus ``delivery_deadline_seconds``, the
+        deal's accepted deadline, where the commit carries one, else plus the
+        delivery deadline the reservation's pool resolves. The committer
+        supplies no commitment instant: the anchor is the site's own commit or
+        the lease start the commit records, so a storefront can only shorten
+        its own deal's deadline, never move the site's. The pool
+        read is that of the bucket the reservation is bound to, in this
+        decision's transaction; an accepted deadline above what the pool
+        resolves is refused as a conflict with nothing written, and a pool
+        that resolves none bounds nothing. A commit naming no lease end records
+        no deadline, since a deadline is a lease's. A repeat returns the
+        recorded deadline, judged against nothing: refusing it would answer a
+        deal already dispatched as though its commit had failed. See
+        openspec/specs/site-capacity/spec.md, "Commit records an activation
+        deadline on the site's own clock".
 
         ``deal_ref`` correlates the reservation with the deal it now serves:
         an escrow it names is recorded where the reservation has none, as
@@ -1728,6 +1715,7 @@ class CapacityLedgerService:
             lease_end_utc=lease_end_utc,
         )
         with self.serialized(), self._session_factory() as db:
+            _begin_decision_transaction(db)
             reservation = self._find_reservation(
                 db,
                 capacity_reservation_id=capacity_reservation_id,
@@ -1749,6 +1737,21 @@ class CapacityLedgerService:
             if reservation.state == ReservationState.leased.value:
                 db.commit()
                 return self._reservation_payload(reservation)
+            committed_at = injected_time.now_datetime()
+            if window_start is not None:
+                lease_start = window_start
+            else:
+                lease_start = parse_utc(reservation.lease_start_utc) or committed_at
+            activation_deadline = (
+                self._activation_deadline(
+                    db,
+                    reservation,
+                    anchor=max(committed_at, lease_start),
+                    accepted_seconds=delivery_deadline_seconds,
+                )
+                if window_end is not None
+                else None
+            )
             reservation.state = ReservationState.leased.value
             if window_end is not None:
                 reservation.lease_end_utc = str(lease_end_utc)
@@ -1756,7 +1759,11 @@ class CapacityLedgerService:
             if window_start is not None:
                 reservation.lease_start_utc = window_start.isoformat()
             elif not reservation.lease_start_utc:
-                reservation.lease_start_utc = injected_time.now_datetime().isoformat()
+                reservation.lease_start_utc = committed_at.isoformat()
+            if activation_deadline is not None:
+                reservation.activation_deadline_utc = activation_deadline.astimezone(
+                    timezone.utc
+                ).isoformat()
             db.add(
                 CapacityEvent(
                     kind="committed",
@@ -1768,16 +1775,65 @@ class CapacityLedgerService:
             db.commit()
             return self._reservation_payload(reservation)
 
+    def _observation_differs(
+        self, reservation: CapacityReservation, observed: LeaseObservation | None
+    ) -> bool:
+        """Whether ``observed`` is given and the lease differs from it."""
+        return observed is not None and observed != LeaseObservation.of(
+            self._reservation_payload(reservation)
+        )
+
+    def _activation_deadline(
+        self,
+        db: Session,
+        reservation: CapacityReservation,
+        *,
+        anchor: datetime,
+        accepted_seconds: int | None,
+    ) -> datetime | None:
+        """The activation deadline a first commit records, or None for none.
+
+        Raises :class:`CapacityConflictError` before anything is written when
+        the accepted deadline exceeds the one the reservation's pool resolves,
+        or when the deadline lies past any instant the site can record.
+        """
+        bucket = self._bucket_for_reservation(db, reservation.capacity_reservation_id)
+        pool_seconds = (
+            self._pool_facts.pool_facts(db, bucket.pool_id).delivery_deadline_seconds
+            if bucket is not None and bucket.pool_id is not None
+            else None
+        )
+        if (
+            accepted_seconds is not None
+            and pool_seconds is not None
+            and accepted_seconds > pool_seconds
+        ):
+            raise CapacityConflictError(
+                f"reservation {reservation.capacity_reservation_id}: accepted "
+                f"delivery deadline {accepted_seconds}s exceeds the "
+                f"{pool_seconds}s its pool resolves"
+            )
+        seconds = accepted_seconds if accepted_seconds is not None else pool_seconds
+        if seconds is None:
+            return None
+        try:
+            return anchor + timedelta(seconds=seconds)
+        except OverflowError:
+            raise CapacityConflictError(
+                f"reservation {reservation.capacity_reservation_id}: a delivery "
+                f"deadline of {seconds}s ends past any instant the site records"
+            ) from None
+
     def release(
         self,
         *,
-        capacity_reservation_id: str | None = None,
-        deal_ref: Mapping[str, Any] | None = None,
+        capacity_reservation_id: str,
         forced: bool = False,
         failure_reason: str | None = None,
         failure_message: str | None = None,
         end_context: Mapping[str, Any] | None = None,
         lease_lifecycle: bool = False,
+        observed: LeaseObservation | None = None,
     ) -> dict[str, Any] | None:
         """Return a held reservation's capacity to the pool, if the guard permits.
 
@@ -1785,23 +1841,21 @@ class CapacityLedgerService:
         ``forced``: an operator's override, which is not guarded and alone frees
         an ``unmanaged`` reservation, one an operator has taken over from the
         lease lifecycle. Returns ``None`` when no reservation matches, when it
-        is not held, and when the release guard refuses; a refusal changes
-        nothing. ``lease_lifecycle`` marks the release's ``site.capacity_released``
-        as the lease lifecycle's, made through the site authority port.
+        is not held, when the release guard refuses, and when ``observed`` is
+        given and the lease differs from it; a refusal changes nothing.
+        ``lease_lifecycle`` marks the release's ``site.capacity_released`` as
+        the lease lifecycle's, made through the site authority port.
         """
         state = (
             ReservationState.force_released.value
             if forced
             else ReservationState.released.value
         )
-        escrow_uid = dict(deal_ref or {}).get("escrow_uid")
         with self.serialized(), self._session_factory() as db:
             reservation = self._find_reservation(
-                db,
-                capacity_reservation_id=capacity_reservation_id,
-                escrow_uid=None if capacity_reservation_id else escrow_uid,
+                db, capacity_reservation_id=capacity_reservation_id
             )
-            if reservation is None:
+            if reservation is None or self._observation_differs(reservation, observed):
                 return None
             if reservation.state in {
                 ReservationState.released.value,
@@ -2108,7 +2162,18 @@ class CapacityLedgerService:
     # ------------------------------------------------------------------
 
     def list_lease_due(self, now: datetime) -> list[dict[str, Any]]:
-        """Leased reservations whose lease_end_utc has passed."""
+        """Leased reservations due at ``now``, as views stating what made each due.
+
+        A lease is due once its lease end has passed, or, with an activation
+        deadline and no recorded activation, once the earlier of the two has; an
+        instant equal to ``now`` counts. A lease with a recorded activation, or
+        with no deadline, is due only at its end, so a null ``activated_at_utc``
+        alone never makes a lease due. Each view carries the lease's end, its
+        deadline and its activation, which a caller may pass back, as a
+        :class:`LeaseObservation`, with the transition it makes, so the ledger
+        refuses it where the lease changed. Admission still accounts a due
+        lease's whole window until its release succeeds.
+        """
         if now.tzinfo is None:
             now = now.replace(tzinfo=timezone.utc)
         due: list[dict[str, Any]] = []
@@ -2122,8 +2187,15 @@ class CapacityLedgerService:
                 .all()
             )
             for reservation in rows:
-                lease_end = parse_utc(reservation.lease_end_utc)
-                if lease_end is not None and lease_end <= now:
+                due_at = parse_utc(reservation.lease_end_utc)
+                deadline = parse_utc(reservation.activation_deadline_utc)
+                if (
+                    due_at is not None
+                    and deadline is not None
+                    and reservation.activated_at_utc is None
+                ):
+                    due_at = min(due_at, deadline)
+                if due_at is not None and due_at <= now:
                     due.append(self._reservation_payload(reservation))
         return due
 
@@ -2133,6 +2205,7 @@ class CapacityLedgerService:
         *,
         release_job_id: str | None = None,
         end_context: Mapping[str, Any] | None = None,
+        observed: LeaseObservation | None = None,
     ) -> dict[str, Any] | None:
         """Move a reservation into ``releasing``, if its state still allows it.
 
@@ -2141,8 +2214,9 @@ class CapacityLedgerService:
         from ``reserved``, ``leased``, and ``release_failed`` (a retry); a
         reservation already ``releasing`` under the same handle is
         returned unchanged. ``None`` means the transition was refused (an
-        ``unmanaged`` or released reservation, or one releasing under another
-        handle) and nothing was written; the caller re-reads it.
+        ``unmanaged`` or released reservation, one releasing under another
+        handle, or a lease that differs from ``observed``) and nothing was
+        written; the caller re-reads it.
 
         Entering ``releasing`` records when this release attempt began. No
         capacity event: releasing still holds the units — the workload may not
@@ -2150,7 +2224,7 @@ class CapacityLedgerService:
         """
         with self.serialized(), self._session_factory() as db:
             reservation = db.get(CapacityReservation, capacity_reservation_id)
-            if reservation is None:
+            if reservation is None or self._observation_differs(reservation, observed):
                 return None
             if reservation.state == ReservationState.releasing.value:
                 if release_job_id is not None and reservation.release_job_id not in (
@@ -2179,6 +2253,7 @@ class CapacityLedgerService:
         release_job_id: str | None = None,
         end_context: Mapping[str, Any] | None = None,
         event: EventDraft | None = None,
+        observed: LeaseObservation | None = None,
     ) -> dict[str, Any] | None:
         """Record that a release failed, if the reservation is still releasable.
 
@@ -2186,8 +2261,18 @@ class CapacityLedgerService:
         ``releasing``; a ``releasing`` reservation must still be
         releasing under ``release_job_id`` when one is given. A stale failure
         cannot reach a reservation an operator took over or force-released, nor
-        one already released. ``None`` means refused, and nothing was written.
-        No capacity event: a failed release still holds the units.
+        one already released, nor a lease that differs from ``observed``.
+        ``None`` means refused, and nothing was written. No capacity event: a
+        failed release still holds the units.
+
+        ``end_context`` describes the end the failed release followed. Its
+        failure report states cause ``release_failed`` with that end's claimed
+        deadline and phase. A failure taking a lease straight out of ``leased``
+        first records, in this transaction, the end's own report under the key
+        a release and ``begin_releasing`` record it under, as entering
+        ``releasing`` would have: a failure never stands as the only report of
+        the end it follows, so a storefront reading the failure as an echo
+        always has the end it echoes.
 
         ``event`` is the caller's prepared event, recorded in this transaction
         when the transition is accepted, without the site reading its kind; a
@@ -2197,15 +2282,23 @@ class CapacityLedgerService:
             reservation = db.get(CapacityReservation, capacity_reservation_id)
             if reservation is None or reservation.state not in _RECORD_RELEASE_FAILED_FROM:
                 return None
+            if self._observation_differs(reservation, observed):
+                return None
             if (
                 reservation.state == ReservationState.releasing.value
                 and release_job_id is not None
                 and reservation.release_job_id != release_job_id
             ):
                 return None
+            if end_context is not None and reservation.state == ReservationState.leased.value:
+                self._record_lease_end(db, reservation, context=end_context)
             self._record_lease_end(
-                db, reservation, transition_key="release_failure", context=end_context,
-                cause="release_failed", reason=message or reason,
+                db, reservation, transition_key="release_failure",
+                context={
+                    **(end_context or {}),
+                    "cause": "release_failed",
+                    "reason": message or reason,
+                },
             )
             reservation.state = ReservationState.release_failed.value
             reservation.failure_reason = reason
@@ -2935,6 +3028,7 @@ class CapacityLedgerService:
             "released_at": reservation.released_at,
             "release_requested_at": reservation.release_requested_at,
             "activated_at_utc": reservation.activated_at_utc,
+            "activation_deadline_utc": reservation.activation_deadline_utc,
         }
 
     def _reservation_payload_for_reserve(

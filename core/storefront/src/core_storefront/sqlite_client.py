@@ -23,9 +23,8 @@ from typing import Any
 
 import injected_time
 from market_core import DomainIdentity
-from market_identity import Identity, ReplayIdentity, ReplayReservation
+from market_identity import Identity
 
-from core_storefront.auth import ReplayClaim
 from core_storefront.domain_registry import (
     PreparedStorefrontDomainArtifact,
     StorefrontDomainBinding,
@@ -2022,38 +2021,48 @@ class SQLiteClient:
     # ------------------------------------------------------------------
 
     async def latest_heartbeat(self, deal_ref: str) -> dict | None:
-        def _load() -> dict | None:
-            conn = sqlite3.connect(self.db_path)
-            try:
-                cur = conn.execute(
-                    """
-                    SELECT deal_ref, buyer_scheme, buyer_identifier,
-                           seller_scheme, seller_identifier,
-                           sent_at_unix, payload, received_at_unix
-                    FROM deal_heartbeats WHERE deal_ref = ?
-                    ORDER BY sent_at_unix DESC LIMIT 1
-                    """,
-                    (deal_ref,),
-                )
-                row = cur.fetchone()
-                if row is None:
-                    return None
-                return {
-                    "deal_ref": row[0],
-                    "buyer_principal": _principal_value(
-                        row[1], row[2], field="heartbeat buyer"
-                    ),
-                    "seller_principal": _principal_value(
-                        row[3], row[4], field="heartbeat seller"
-                    ),
-                    "sent_at_unix": row[5],
-                    "payload": json.loads(row[6]) if row[6] else {},
-                    "received_at_unix": row[7],
-                }
-            finally:
-                conn.close()
+        return await asyncio.to_thread(
+            self._load_heartbeat,
+            "WHERE deal_ref = ? ORDER BY sent_at_unix DESC LIMIT 1",
+            (deal_ref,),
+        )
 
-        return await asyncio.to_thread(_load)
+    async def stored_heartbeat(self, deal_ref: str, sent_at_unix: float) -> dict | None:
+        return await asyncio.to_thread(
+            self._load_heartbeat,
+            "WHERE deal_ref = ? AND sent_at_unix = ? ORDER BY id LIMIT 1",
+            (deal_ref, float(sent_at_unix)),
+        )
+
+    def _load_heartbeat(self, where: str, parameters: tuple[Any, ...]) -> dict | None:
+        conn = sqlite3.connect(self.db_path)
+        try:
+            row = conn.execute(
+                """
+                SELECT deal_ref, buyer_scheme, buyer_identifier,
+                       seller_scheme, seller_identifier,
+                       sent_at_unix, payload, received_at_unix
+                FROM deal_heartbeats
+                """
+                + where,
+                parameters,
+            ).fetchone()
+            if row is None:
+                return None
+            return {
+                "deal_ref": row[0],
+                "buyer_principal": _principal_value(
+                    row[1], row[2], field="heartbeat buyer"
+                ),
+                "seller_principal": _principal_value(
+                    row[3], row[4], field="heartbeat seller"
+                ),
+                "sent_at_unix": row[5],
+                "payload": json.loads(row[6]) if row[6] else {},
+                "received_at_unix": row[7],
+            }
+        finally:
+            conn.close()
 
     async def insert_heartbeat(self, record: dict) -> None:
         buyer = Identity.model_validate(record.get("buyer_principal"))
@@ -2103,224 +2112,6 @@ class SQLiteClient:
                 conn.close()
 
         return await asyncio.to_thread(_count)
-
-    async def get_replay_reservation(
-        self,
-        principal: Identity,
-        request_id: str,
-    ) -> ReplayReservation | None:
-        scheme, identifier = _principal_columns(principal)
-
-        def _load() -> ReplayReservation | None:
-            conn = sqlite3.connect(self.db_path)
-            try:
-                row = conn.execute(
-                    """
-                    SELECT request_hash
-                    FROM auth_replay_reservations
-                    WHERE principal_scheme = ?
-                      AND principal_identifier = ?
-                      AND request_id = ?
-                    """,
-                    (scheme, identifier, request_id),
-                ).fetchone()
-                if row is None:
-                    return None
-                return ReplayReservation(
-                    identity=ReplayIdentity(
-                        principal=principal,
-                        request_id=request_id,
-                    ),
-                    request_hash=row[0],
-                )
-            finally:
-                conn.close()
-
-        return await asyncio.to_thread(_load)
-
-    async def claim_replay(
-        self,
-        reservation: ReplayReservation,
-        *,
-        now: int,
-        lease_seconds: int,
-    ) -> ReplayClaim:
-        principal = reservation.identity.principal
-        scheme, identifier = _principal_columns(principal)
-        attempt_token = uuid.uuid4().hex
-
-        def _claim() -> ReplayClaim:
-            conn = sqlite3.connect(self.db_path)
-            try:
-                conn.execute("BEGIN IMMEDIATE")
-                row = conn.execute(
-                    """
-                    SELECT request_hash, response_status, response_body,
-                           attempt_token, lease_until
-                    FROM auth_replay_reservations
-                    WHERE principal_scheme = ?
-                      AND principal_identifier = ?
-                      AND request_id = ?
-                    """,
-                    (scheme, identifier, reservation.identity.request_id),
-                ).fetchone()
-                if row is None:
-                    conn.execute(
-                        """
-                        INSERT INTO auth_replay_reservations (
-                          principal_scheme, principal_identifier, request_id,
-                          request_hash, response_status, response_body,
-                          attempt_token, lease_until, created_at
-                        ) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?)
-                        """,
-                        (
-                            scheme,
-                            identifier,
-                            reservation.identity.request_id,
-                            reservation.request_hash,
-                            attempt_token,
-                            now + lease_seconds,
-                            store_timestamp(),
-                        ),
-                    )
-                    conn.commit()
-                    return ReplayClaim(
-                        state="dispatch",
-                        reservation=reservation,
-                        attempt_token=attempt_token,
-                    )
-                if row[0] != reservation.request_hash:
-                    conn.commit()
-                    return ReplayClaim(state="changed", reservation=reservation)
-                if row[1] is not None and row[2] is not None:
-                    outcome = (int(row[1]), json.loads(row[2]))
-                    conn.commit()
-                    return ReplayClaim(
-                        state="completed",
-                        reservation=reservation,
-                        recorded_outcome=outcome,
-                    )
-                lease_until = int(row[4]) if row[4] is not None else 0
-                if lease_until > now:
-                    conn.commit()
-                    return ReplayClaim(state="pending", reservation=reservation)
-                cursor = conn.execute(
-                    """
-                    UPDATE auth_replay_reservations
-                    SET attempt_token=?, lease_until=?
-                    WHERE principal_scheme=?
-                      AND principal_identifier=?
-                      AND request_id=?
-                      AND request_hash=?
-                      AND response_status IS NULL
-                      AND response_body IS NULL
-                      AND (lease_until IS NULL OR lease_until <= ?)
-                    """,
-                    (
-                        attempt_token,
-                        now + lease_seconds,
-                        scheme,
-                        identifier,
-                        reservation.identity.request_id,
-                        reservation.request_hash,
-                        now,
-                    ),
-                )
-                if cursor.rowcount != 1:
-                    raise RuntimeError("replay reservation claim changed unexpectedly")
-                conn.commit()
-                return ReplayClaim(
-                    state="dispatch",
-                    reservation=reservation,
-                    attempt_token=attempt_token,
-                )
-            except Exception:
-                conn.rollback()
-                raise
-            finally:
-                conn.close()
-
-        return await asyncio.to_thread(_claim)
-
-    async def record_replay_outcome(
-        self,
-        reservation: ReplayReservation,
-        *,
-        status: int,
-        body: Any,
-        attempt_token: str,
-    ) -> None:
-        principal = reservation.identity.principal
-        scheme, identifier = _principal_columns(principal)
-        encoded = json.dumps(
-            body,
-            ensure_ascii=False,
-            separators=(",", ":"),
-            sort_keys=True,
-        )
-
-        def _record() -> None:
-            conn = sqlite3.connect(self.db_path)
-            try:
-                cursor = conn.execute(
-                    """
-                    UPDATE auth_replay_reservations
-                    SET response_status = ?, response_body = ?, lease_until = NULL
-                    WHERE principal_scheme = ?
-                      AND principal_identifier = ?
-                      AND request_id = ?
-                      AND request_hash = ?
-                      AND attempt_token = ?
-                      AND response_status IS NULL
-                      AND response_body IS NULL
-                    """,
-                    (
-                        status,
-                        encoded,
-                        scheme,
-                        identifier,
-                        reservation.identity.request_id,
-                        reservation.request_hash,
-                        attempt_token,
-                    ),
-                )
-                if cursor.rowcount != 1:
-                    raise RuntimeError(
-                        "replay attempt is unknown, completed, or superseded"
-                    )
-                conn.commit()
-            finally:
-                conn.close()
-
-        await asyncio.to_thread(_record)
-
-    async def load_replay_outcome(
-        self,
-        principal: Identity,
-        request_id: str,
-    ) -> tuple[int, Any] | None:
-        scheme, identifier = _principal_columns(principal)
-
-        def _load() -> tuple[int, Any] | None:
-            conn = sqlite3.connect(self.db_path)
-            try:
-                row = conn.execute(
-                    """
-                    SELECT response_status, response_body
-                    FROM auth_replay_reservations
-                    WHERE principal_scheme = ?
-                      AND principal_identifier = ?
-                      AND request_id = ?
-                    """,
-                    (scheme, identifier, request_id),
-                ).fetchone()
-                if row is None or row[0] is None or row[1] is None:
-                    return None
-                return int(row[0]), json.loads(row[1])
-            finally:
-                conn.close()
-
-        return await asyncio.to_thread(_load)
 
     async def insert_escrow(
         self,
@@ -4337,7 +4128,8 @@ class SQLiteClient:
         Parameters
         ----------
         after_id:
-            Return only rows with id > after_id (for SSE cursor-based tailing).
+            Return only rows with id > after_id: the cursor a reader polling
+            the page read passes to fetch the next page.
         limit:
             Maximum rows to return (capped at ``STAGE_EVENT_PAGE_CAP``).
         stage:

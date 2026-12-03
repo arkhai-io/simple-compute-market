@@ -97,3 +97,27 @@ def test_the_resource_pool_projection_carries_the_system_pools_declarations(engi
     pool = reading.resolved[DEFAULT_POOL_ID]
     assert pool.backing is BACKED
     assert pool.advertises("example") and pool.enabled
+
+
+def test_the_projection_carries_the_deadline_a_pool_resolves(engine):
+    # The authority declares no provider default, so a pool stating nothing
+    # projects no deadline, and one stating a number projects that number,
+    # the ceiling its commits are judged against.
+    initialize(engine, PROFILE)
+    session_factory = create_session_factory(engine)
+
+    def projected() -> dict:
+        (row,) = resource_pool_projection(
+            [{"resource_id": "quota-1", "pool_id": DEFAULT_POOL_ID, "capacity": {"units": 5}}],
+            pool_metadata=load_pool_directory(session_factory),
+        )
+        return row["pool_metadata"]
+
+    assert "delivery_deadline_seconds" not in projected()
+
+    with Session(engine) as session:
+        pool = session.get(ResourcePool, DEFAULT_POOL_ID)
+        pool.policy_tags = {**pool.policy_tags, "delivery_deadline_seconds": 1800}
+        session.commit()
+
+    assert projected()["delivery_deadline_seconds"] == 1800

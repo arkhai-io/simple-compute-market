@@ -4,10 +4,11 @@ import json
 import re
 from pathlib import Path
 
-from arkhai_api_authority import site_route_contracts
+from arkhai_api_authority import route_table, site_route_contracts
 from arkhai_api_contracts import operations
 from arkhai_api_contracts.routes import AUTHORITY_ROUTES
-from market_site.auth import SiteRouteContract
+from market_identity import ExactRetry
+from market_site.auth import CAPACITY_ROUTE_CONTRACTS, SiteRouteContract
 
 RECORDED = json.loads(
     (
@@ -21,10 +22,9 @@ def _as_recorded(contract: SiteRouteContract) -> dict:
     return {
         "allowed_roles": sorted(contract.allowed_roles),
         "body_resource": contract.body_resource,
-        "exact_retry_safe": contract.exact_retry_safe,
+        "exact_retry": contract.exact_retry.value,
         "method": contract.method,
         "operation": contract.operation,
-        "optional_body_resource": contract.optional_body_resource,
         "path_resource": contract.path_resource,
         "pattern": contract.pattern.pattern,
     }
@@ -39,9 +39,8 @@ def test_the_adapted_contracts_are_the_declarations_field_for_field_in_order():
         assert contract.allowed_roles == frozenset(declaration["roles"])
         assert contract.path_resource == declaration.get("path_resource")
         assert contract.body_resource == declaration.get("body_resource")
-        assert contract.optional_body_resource == declaration.get("optional_body_resource", False)
-        assert contract.exact_retry_safe == declaration.get("exact_retry_safe", True)
-        assert contract.permits("admin")
+        assert contract.exact_retry is declaration["exact_retry"]
+        assert "admin" in contract.roles
 
 
 def test_the_adapted_contracts_equal_the_services_recorded_table():
@@ -52,6 +51,45 @@ def test_the_status_and_time_contracts_admit_the_administrator_alone():
     contracts = {c.operation: c for c in site_route_contracts()}
     for operation in (operations.SYSTEM_STATUS, operations.SYSTEM_TIME):
         contract = contracts[operation]
-        assert contract.permits("admin")
-        assert not contract.permits("seller") and not contract.permits("service")
+        assert contract.roles == {"admin"}
         assert contract.path_resource is None and contract.body_resource is None
+
+
+#: Operation -> (exact-retry resolution, whether its operation has a target). A
+#: relative balance adjustment is the one recorded route: its domain cannot
+#: recognise a repeat as applied. Consume and consume-batch are keyed by their
+#: required idempotency key, issuance by its fulfillment and request digest,
+#: revoke and the time-set only move forward, and the rest are reads.
+DESIGNED = {
+    operations.KEY_ADJUST: (ExactRetry.RECORDED, True),
+    operations.KEY_CONSUME: (ExactRetry.RERUN, True),
+    operations.KEY_CONSUME_BATCH: (ExactRetry.RERUN, False),
+    operations.ISSUE: (ExactRetry.RERUN, True),
+    operations.KEY_REVOKE: (ExactRetry.RERUN, True),
+    operations.SYSTEM_TIME: (ExactRetry.RERUN, False),
+    operations.KEY_VERIFY: (ExactRetry.RERUN, True),
+    operations.ISSUANCE_GET: (ExactRetry.RERUN, True),
+    operations.KEY_GRANTS_LIST: (ExactRetry.RERUN, True),
+    operations.KEY_USAGE_LIST: (ExactRetry.RERUN, True),
+    operations.KEYS_LIST: (ExactRetry.RERUN, False),
+    operations.KEY_GET: (ExactRetry.RERUN, True),
+    operations.SYSTEM_STATUS: (ExactRetry.RERUN, False),
+}
+
+
+def test_every_route_resolves_an_exact_retry_as_designed():
+    declared = {c.operation: (c.exact_retry, c.has_target) for c in site_route_contracts()}
+
+    assert declared == DESIGNED
+
+
+def test_issuance_targets_the_fulfillment_its_body_names():
+    (issue,) = [c for c in site_route_contracts() if c.operation == operations.ISSUE]
+
+    assert (issue.body_resource, issue.path_resource) == ("fulfillment_id", None)
+
+
+def test_the_route_table_holds_the_authoritys_contracts_then_the_sites():
+    table = route_table()
+
+    assert table.contracts == site_route_contracts() + CAPACITY_ROUTE_CONTRACTS

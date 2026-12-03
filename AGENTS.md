@@ -6,8 +6,9 @@ tags: [repository]
 
 The entry for every agent working in this repository: that it works its changes
 through the change workflow, what every session reads, where each layer of its
-guidance lives and where its tags are, the exceptions to shared guidance that span
-its systems, and the rules for any agent's actions here, whatever the task. It holds
+guidance lives and where its tags are, what each document under `docs/development/`
+may contain, the exceptions to shared guidance that span its systems, and the rules
+for any agent's actions here, whatever the task. It holds
 only what can be nowhere else: a topic's repository rules are in its file under
 `docs/guidance/repository/`, its description in `docs/development/`, and a check's
 scope sits beside the check.
@@ -78,8 +79,10 @@ handbook](docs/release-handbook.md), and the installed workflow's handbook.
 | repository | [`docs/development/TESTING.md`](docs/development/TESTING.md) |
 | repository | [`docs/development/DEPLOYMENT_AND_CONFIG.md`](docs/development/DEPLOYMENT_AND_CONFIG.md) |
 
-What each repository document holds is
-[`openspec/README.md`, "Documentation placement"](openspec/README.md#documentation-placement).
+Where each kind of knowledge goes is
+[`openspec/README.md`, "Documentation placement"](openspec/README.md#documentation-placement),
+and what each document under `docs/development/` may contain is
+"[Documentation placement](#documentation-placement)" below.
 
 Three of the roles the workflow's guidance names, found from here; the capability
 index and the cross-system documents are named in `openspec/README.md`:
@@ -93,6 +96,29 @@ index and the cross-system documents are named in `openspec/README.md`:
 This repository's tags are the table in
 [`docs/guidance/repository/README.md`, "Tags"](docs/guidance/repository/README.md#tags),
 beside the shared layers' tables.
+
+## Documentation placement
+
+The documents under `docs/development/` describe the system or hold a developer's
+procedures, each one kind of material
+([`documentation.md`, "A document holds one kind of material"](docs/guidance/engineering/documentation.md#a-document-holds-one-kind-of-material)).
+Every session loads the three description documents whole, so each holds only what
+this table gives it and links everything else.
+
+| Document | Holds | Held elsewhere |
+|---|---|---|
+| [`ARCHITECTURE.md`](docs/development/ARCHITECTURE.md) | The description of the system across its capabilities: its shape and who operates it, its package layers and kit areas as a map, its runtime services, which party or component is the authority for each kind of state, the shared vocabulary and identifiers, each major flow as a short sequence across services, and the deployment topology | One capability's description, rules, and procedures, as [`ARCHITECTURE.md`, "What this document holds"](docs/development/ARCHITECTURE.md#what-this-document-holds) places them |
+| [`TESTING.md`](docs/development/TESTING.md) | The description of the tests: where each level runs, the end-to-end lanes, the canonical deal, and the doubles | A rule for writing or placing a test, in the testing files under `docs/guidance/repository/`; one capability's tests, in its `testing.md`; the commands that run them, in the validation runbook |
+| [`DEPLOYMENT_AND_CONFIG.md`](docs/development/DEPLOYMENT_AND_CONFIG.md) | The description of how services resolve their configuration and are deployed: the stacks, the charts, the release topology, persistence, and migrations at startup | A rule for configuration, a stack, a chart or a migration, in its file under `docs/guidance/repository/`; one capability's configuration keys, in its `configuration.md`; what an operator does, in the operator handbook |
+| [`ROADMAP.md`](docs/development/ROADMAP.md) | The goals pursued and completed, the value each delivers, what is true of each today, what completes it, and which change owns each open gap | Readiness, sequencing and tasks, in the changes and their index; what the system is, in the description documents |
+| [`VALIDATION_RUNBOOK.md`](docs/development/VALIDATION_RUNBOOK.md) | A developer's procedures: running the lanes and the full validation, rendering the charts, qualifying a purchase | Description and rules, which it links |
+| [`ISSUE_DISCOVERY.md`](docs/development/ISSUE_DISCOVERY.md) | The issue-discovery harness: its commands, its artifacts, and how it files what it finds | Everything else |
+
+Beside them, `ARCHITECTURE.toml` is the data `make check-architecture` holds the
+package rules with
+([`package-layers.md`](docs/guidance/repository/package-layers.md)), and `diagrams/`
+holds the description documents' diagrams, each source beside its export
+([`diagrams.md`](docs/guidance/repository/diagrams.md)).
 
 ## Exceptions to shared guidance
 
@@ -108,8 +134,8 @@ rule is no exception: it is deferred work, recorded where "Deferred work" below 
 |---|---|---|---|
 | [`repository-content.md`, "In a public repository"](docs/guidance/engineering/repository-content.md#in-a-public-repository) | selects | This repository is public, its local development configuration included, which is public by design | It is published openly, and what enters it stays readable after a later edit removes it |
 | [`configuration.md`, "Secrets travel in a secret profile or overlay file"](docs/guidance/engineering/configuration.md#secrets-travel-in-a-secret-profile-or-overlay-file) | overrides | The storefronts and the provisioning service take their signing credential, `ARKHAI_IDENTITY_CREDENTIAL`, from an environment variable sourced from a Secret; the registries read theirs from a mounted file their profile names, as the rule asks | The [identity specification](openspec/specs/marketplace-identity/spec.md) keeps the credential from the configuration loader |
-| [`documentation.md`, "Citations resolve"](docs/guidance/engineering/documentation.md#citations-resolve) | overrides | One cited path need not exist on the branch: the change workflow's local configuration, `.agents/workflow.local.toml`, which Git ignores; `make check-doc-citations` admits that path alone (`LOCAL_ONLY` in `scripts/check_doc_citations.py`) | The file is each checkout's own by design, written from the committed `.agents/workflow.local.template.toml`, so no branch holds it, and the documents describing it must still name where it is |
-| [`repository-content.md`, "In a public repository"](docs/guidance/engineering/repository-content.md#in-a-public-repository), its run artifacts | overrides | One run artifact is admitted: a marketplace release's bill of materials, committed at the cut as `manifests/release-bom.cdx.json` on its release branch ([`ARCHITECTURE.md`, "The bill of materials"](docs/development/ARCHITECTURE.md#the-bill-of-materials)). It holds content identities only — versions, digests, the source revision and the public repository link — and names no registry host, project or path, and `make check-release-record` refuses any field or URL its layout does not admit ([`published-packages.md`, "The release record"](docs/guidance/repository/published-packages.md#the-release-record)) | A release is recorded in the repository it was built from, and the record is enforced to hold nothing the public case refuses rather than promised to |
+| [`documentation.md`, "Citations resolve"](docs/guidance/engineering/documentation.md#citations-resolve) | overrides | Two cited paths need not exist on the branch: the change workflow's local configuration, `.agents/workflow.local.toml`, which Git ignores, and a release's bill of materials, `manifests/release-bom.cdx.json`, which only its release branch holds; `make check-doc-citations` admits the first alone (`LOCAL_ONLY` in `scripts/check_doc_citations.py`), and `make check-citations` the second (`RELEASE_ONLY` in `scripts/check_citations.py`) | The local configuration is each checkout's own by design, written from the committed `.agents/workflow.local.template.toml`, and the bill of materials is committed only at a release's cut, so no development branch holds either, and the documents describing them must still name where they are |
+| [`repository-content.md`, "In a public repository"](docs/guidance/engineering/repository-content.md#in-a-public-repository), its run artifacts | overrides | One run artifact is admitted: a marketplace release's bill of materials, committed at the cut as `manifests/release-bom.cdx.json` on its release branch ([`published-packages.md`, "The bill of materials"](docs/guidance/repository/published-packages.md#the-bill-of-materials)). It holds content identities only — versions, digests, the source revision and the public repository link — and names no registry host, project or path, and `make check-release-record` refuses any field or URL its layout does not admit ([`published-packages.md`, "The release record"](docs/guidance/repository/published-packages.md#the-release-record)) | A release is recorded in the repository it was built from, and the record is enforced to hold nothing the public case refuses rather than promised to |
 
 ## Rules for every agent here
 

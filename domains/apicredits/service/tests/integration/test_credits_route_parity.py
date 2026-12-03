@@ -21,15 +21,14 @@ gated app signs against, and because the comparison needs `fastapi` and
 from __future__ import annotations
 
 import pytest
+from arkhai_api_authority import site_route_contracts
 from arkhai_api_contracts.routes import SELLER_ROLE
 from arkhai_api_gate import client
-
-from apicredits_service.main import CREDITS_ROUTE_CONTRACTS
 
 
 @pytest.fixture(scope="module")
 def contracts():
-    return {c.operation: c for c in CREDITS_ROUTE_CONTRACTS}
+    return {c.operation: c for c in site_route_contracts()}
 
 
 @pytest.fixture(scope="module")
@@ -86,17 +85,13 @@ def test_keyed_gate_routes_sign_the_path_key(contracts, gate_client):
         )
 
 
-def test_batch_route_signs_the_empty_resource(contracts, gate_client):
-    """The batch route names no single key, so the client signs "".
-
-    Asserted against the contract declaring no resource of its own: if the
-    service ever gave this route a resource, the client's empty string
-    would stop verifying.
-    """
+def test_the_batch_route_has_no_target(contracts, gate_client):
+    """The batch route names no single key, so its operation has no target and
+    the client's request states no resource; a resource stated for it would be
+    refused as an operation mismatch."""
     contract = contracts[gate_client.CONSUME_BATCH_OPERATION]
-    assert getattr(contract, "path_resource", None) is None
-    assert getattr(contract, "body_resource", None) is None
-    assert gate_client.BATCH_RESOURCE == ""
+    assert not contract.has_target
+    assert gate_client.BATCH_RESOURCE is None
 
 
 def test_the_two_clients_do_not_claim_each_others_roles(gate_client):

@@ -1,12 +1,25 @@
-"""Shared marketplace-v2 OpenAPI customization for storefront applications."""
+"""Shared marketplace identity OpenAPI customization for storefront applications."""
 
 from __future__ import annotations
 
 from typing import Any
 
+from market_identity.wire import (
+    CONTENT_DIGEST,
+    MARKET_AUDIENCE,
+    MARKET_OPERATION,
+    MARKET_REQUEST_ID,
+    MARKET_REQUEST_ORIGIN,
+    MARKET_RESOURCE,
+    MARKET_ROLE,
+    REQUEST_PROFILE,
+    SIGNATURE,
+    SIGNATURE_INPUT,
+)
+
 
 def install_marketplace_identity_openapi(app: Any, root_path: str = "") -> None:
-    """Document the complete v2 identity envelope and gateway root path."""
+    """Document the version 3 request signature's header fields and the gateway root path."""
     from fastapi.openapi.utils import get_openapi
 
     def _custom_openapi() -> dict[str, Any]:
@@ -19,14 +32,17 @@ def install_marketplace_identity_openapi(app: Any, root_path: str = "") -> None:
             routes=app.routes,
         )
         schema.setdefault("components", {})
+        # ``Market-Resource`` is sent only for an operation acting on one object.
         identity_headers = {
-            "MarketplaceSignatureVersion": "X-Market-Signature-Version",
-            "MarketplaceIdentityScheme": "X-Market-Identity-Scheme",
-            "MarketplaceIdentityIdentifier": "X-Market-Identity-Identifier",
-            "MarketplaceRole": "X-Market-Role",
-            "MarketplaceRequestId": "X-Market-Request-ID",
-            "MarketplaceTimestamp": "X-Market-Timestamp",
-            "MarketplaceSignature": "X-Market-Signature",
+            "MarketplaceRole": MARKET_ROLE,
+            "MarketplaceOperation": MARKET_OPERATION,
+            "MarketplaceResource": MARKET_RESOURCE,
+            "MarketplaceAudience": MARKET_AUDIENCE,
+            "MarketplaceRequestId": MARKET_REQUEST_ID,
+            "MarketplaceRequestOrigin": MARKET_REQUEST_ORIGIN,
+            "MarketplaceContentDigest": CONTENT_DIGEST,
+            "MarketplaceSignatureInput": SIGNATURE_INPUT,
+            "MarketplaceSignature": SIGNATURE,
         }
         security_schemes = schema["components"].setdefault("securitySchemes", {})
         for name, header in identity_headers.items():
@@ -34,12 +50,9 @@ def install_marketplace_identity_openapi(app: Any, root_path: str = "") -> None:
                 "type": "apiKey",
                 "in": "header",
                 "name": header,
-                "description": (
-                    "Part of the body-bound arkhai.market-request-signature.v2 "
-                    "authentication envelope."
-                ),
+                "description": f"Part of the {REQUEST_PROFILE} HTTP message signature.",
             }
-        signature_requirement = {name: [] for name in identity_headers}
+        signature_requirement = {name: [] for name in identity_headers if name != "MarketplaceResource"}
         service_callbacks = {
             "/api/v1/admin/fulfillment/events/capacity-released",
         }
@@ -64,8 +77,8 @@ def install_marketplace_identity_openapi(app: Any, root_path: str = "") -> None:
                     operation["x-market-role"] = required_role
                     operation["description"] = (
                         (operation.get("description") or "")
-                        + "\\n\\nRequires all marketplace v2 signature headers with "
-                        + f"`X-Market-Role: {required_role}`."
+                        + f"\\n\\nRequires the {REQUEST_PROFILE} signature with "
+                        + f"`{MARKET_ROLE}: {required_role}`."
                     ).strip()
         # The gateway prefix as the OpenAPI server URL so Swagger UI builds
         # correct "try it out" requests. The app's root_path drives the docs

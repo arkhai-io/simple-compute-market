@@ -10,6 +10,13 @@ payments commits a mandate bound to the JCS hash of that Agreement; Alkahest
 commits arbiter and DemandData. The buyer derives and checks the form before
 committing. No universal cross-mechanism agreement digest exists.
 
+Settle is the post-commitment hand-off to the seller, not another protocol step.
+Information known and binding before agreement belongs in the Agreement; secrets
+and personal delivery information are exchanged after commitment. Later
+information is evidence, kept by each party rather than committed by core:
+authority-created facts stay in authority records, and fulfillment-created facts
+in delivery results.
+
 A deal's dispute authority is independent of its payment authority. The accepted
 option pins interface, origin, account, record key and interface-owned params.
 Configuration selects new offers, not authorities for running deals. Full identity
@@ -95,17 +102,36 @@ by the shared loop controller; the site has no payment dependency or credential.
 | Seller end physical delivery | Its own storefront/end service |
 | Dispute authority extend, lift and remedy effects | Payment authority, outside SCM |
 
+Each authority is trusted for its own records, never inferred from a peer's hint
+([`adversarial-design.md`, "An authority speaks for its own records and nothing else"](../../../docs/guidance/engineering/adversarial-design.md#an-authority-speaks-for-its-own-records-and-nothing-else)).
+The buyer's protection is its own action at an authority and the evidence and
+case it keeps, not the counterparty's cooperation or an assumption that the
+seller runs SCM
+([`adversarial-design.md`, "No party's protection depends on its counterparty"](../../../docs/guidance/engineering/adversarial-design.md#no-partys-protection-depends-on-its-counterparty)).
+Signed claim formats and a commitment each mechanism defines keep other dispute
+authorities possible.
+
 Commands have stable operation keys and accepted/rejected/pending/unknown outcomes.
-Unknown is not failure or success: read and same-key retry resolve it. Payment and
-dispute records have separate sequence/cursor domains; no global order is inferred.
-Exact signed records are retained separately from each refresh's current outcome.
+Unknown is not failure or success: read and same-key retry resolve it
+([`adversarial-design.md`, "An unknown outcome is neither success nor failure"](../../../docs/guidance/engineering/adversarial-design.md#an-unknown-outcome-is-neither-success-nor-failure)). Payment and
+dispute records have separate sequence/cursor domains; no global order is inferred
+([`adversarial-design.md`, "One authority's sequence orders its own decisions"](../../../docs/guidance/engineering/adversarial-design.md#one-authoritys-sequence-orders-its-own-decisions)).
+Exact signed records are retained separately from each refresh's current outcome
+([`adversarial-design.md`, "Evidence is kept as the exact bytes received, apart from current state"](../../../docs/guidance/engineering/adversarial-design.md#evidence-is-kept-as-the-exact-bytes-received-apart-from-current-state)).
 Snapshot verification checks mode, deal/mandate/receipt binding, identity validity
 windows and the durable minimum sequence before state consumption. A failed refresh
 does not turn an old verified view into current successful observation.
 
 **The kit owns each deal's servicing order.** Each compute storefront's
 `deal-servicing` loop runs `ServicingCycle.cycle` (`market_deal_servicing.servicing`),
-which services one page of deals per cycle in one order. It first runs respondent
+which services one page of deals per cycle in one order. It first drives the physical
+end of every deal on the page, each deal in its own error handler, so a failed
+teardown skips no other deal's. An end recorded before the cycle — a site's pushed
+report, a buyer's `end_delivery`, an administrator's interruption, a teardown that
+failed — so waits behind no authority read, which can take an authority client's whole
+timeout, and behind no earlier deal's steps. A deal with no pending end costs that pass
+one local transaction, since the physical end calls the site only for a pending
+`terminate` or `truncate` intent. It then runs respondent
 discovery once per dispute authority on the page, since the respondent listing is
 scoped by the authority's one credential: a `RespondentPoller` built per cycle over its
 durable cursor, whose record is derived from the authority's identity alone. A deal
@@ -115,8 +141,11 @@ its local deal and dispute adapter by commitment; a case naming no local deal is
 skipped, and one whose Agreement digest differs from the local deal's raises, so it
 stays a respondent repair naming the mismatch. Then, for each deal in order: the
 authorities read, the domain's recovery steps, the physical end, local reconciliation,
-site-report correction, filing dispatch and the physical end again, run twice because
-reconciliation, correction and filing can record an end the first drive could not see.
+site-report correction, filing dispatch and the physical end again. The deal's own
+steps drive its physical end twice because its authorities read and recovery, and then
+its reconciliation, correction and filing, can each record an end the drive before them
+could not see; an end a deal's own steps discover is torn down within those steps,
+before the next deal's.
 Every step, each authority's discovery included, runs in its own error handler and is
 logged naming the domain, the step and the deal or authority, so a failed step skips
 nothing after it. A domain contributes only its steps — its site-report recovery and
@@ -139,8 +168,9 @@ and one stopped mid-page services that page again.
 
 End service retains every final request: stable source identity, actor, cause,
 instant, evidence and controlling source, including equal-time/superseded requests.
-Earliest instant wins; stable identity orders ties (buyer-surrender/payment-stop
-sources sort before site-event echoes). There is one delivery end, not separate
+The earliest instant among the requests that echo no other wins; stable identity orders ties (buyer-surrender/payment-stop
+sources sort before site-event echoes)
+([`adversarial-design.md`, "Ties are broken by a stated rule"](../../../docs/guidance/engineering/adversarial-design.md#ties-are-broken-by-a-stated-rule)). There is one delivery end, not separate
 local financial and physical end decisions. Ruling attribution uses the pinned
 dispute-record signer; payment account-to-principal mapping is injected from
 accepted identities and never inferred from account syntax.
@@ -152,6 +182,15 @@ share admission's transaction. Async database units run on workers, including
 negotiation capture and report ingress; borrowed-session methods remain synchronous
 for their transaction owner. Constructors do not initialize databases.
 
+![A payer's stop before disclosure: the local end refuses the disclosure](diagrams/rate-deal-stop-before-disclosure.svg)
+
+This companion's rate-deal sequence diagrams draw the buyer client, end service, the
+site, the payment authority and the dispute authority as lifelines. Numbered arrows
+give the order, an arrow to its own lifeline is a local transition, and end service's
+steps are marked P for its physical work and F for its authority work, the filings and
+the records of rulings. A diagram draws the system's order, not a run: one may combine
+on a single deal steps the lanes prove on separate deals.
+
 `record_end` atomically keeps the request and required filing or pending
 classification slot. Classified lawful ends include verified entitled stops,
 terms, rulings and surrender. Seller failures include unentitled withdrawal and
@@ -162,6 +201,25 @@ second fault. `resolve_correction` validates and adopts that controller in the s
 journal without rewriting the immutable report. A later source is only evidence
 once the selected end is classified; a pending selected report cannot discharge an
 independently established seller failure's filing.
+
+**An echo is never the deal's end.** The deal's end is the earliest request that
+echoes no other: `EndSession.selected_end` (`kit/deal-servicing`'s `journal.py`) skips
+every request naming a controlling end, whatever its instant, and the lifecycle read,
+the delivery path's end hand-off and admission all read the end through it. A
+controlling end precedes the report it controls, which `_validate_controlling`
+enforces, with one exception: the journal's own missed delivery deadline may control
+a site report naming an earlier instant. A site report's instant is on the site's
+clock and the storefront's ends on its own, and the journal orders them by those
+numbers together, so a site clock behind the storefront's by more than the gap
+between approval and commit names an earlier instant for an activation lapse the
+storefront's missed deadline preceded in real time. The report still echoes that
+failure, so the echo neither moves the end nor files again. No other echo precedes
+its controlling end; where one shares its controlling end's instant and its source
+identity sorts first, as a site's release-failure report beside its lapse report
+does, the rule moves only the attribution to the controlling end, never the end's
+instant. Leaving such a report pending instead would make an unclassified report
+the deal's end at the site's instant, since the journal selects the earliest
+request.
 
 **One compute-family classifier for every payment stop.** `classify_payment_stop`
 (`arkhai_compute.end_classification`), beside the site classifier and `payment_actor`,
@@ -188,9 +246,15 @@ Non-delivery is established at the earlier of term end and the accepted delivery
 deadline after max(commitment, Agreement start), without durable timely available
 evidence. Site activation is not buyer delivery. Never-delivered correction fixes
 Agreement start as its basis: journal now, wait until start if future, and never
-future-date or recompute a filing. A later lawful stop cannot erase prior failure.
+future-date or recompute a filing. A later lawful stop cannot erase prior failure
+([`adversarial-design.md`, "A recorded fact is not undone by a later one"](../../../docs/guidance/engineering/adversarial-design.md#a-recorded-fact-is-not-undone-by-a-later-one)).
 A seller exceptional end journals a cause=payee case and sends no stop/reverse for
-that remedy. Physical teardown does not wait for filing, classification or ruling.
+that remedy. Physical teardown does not wait for filing, classification or ruling
+([`adversarial-design.md`, "Work a party can do alone does not wait for others"](../../../docs/guidance/engineering/adversarial-design.md#work-a-party-can-do-alone-does-not-wait-for-others)),
+nor for an authority read: each servicing cycle drives the physical end of every deal
+on its page before it reads any authority, and an end a deal's own steps record is torn
+down within them ("The kit owns each deal's servicing order" in
+[Package and counterpart boundaries](#package-and-counterpart-boundaries)).
 
 Due ends terminate now; future ends truncate at second precision or finer.
 Before dispatch, release only behind the site's guard; in-flight create is adopted
@@ -213,7 +277,8 @@ revision, end service returns `pending`, its reason naming the journaled answer 
 changed one, and journals nothing; the delivery path drives a pending phase again later.
 Answers are compared by status alone, since a fresh read's evidence references differ
 every time. A changed answer can therefore only hold a phase back, never advance one, as
-financial evidence only narrows admission. The watch's record of an end moves the
+financial evidence only narrows admission
+([`adversarial-design.md`, "Pending never allows, and later evidence only narrows"](../../../docs/guidance/engineering/adversarial-design.md#pending-never-allows-and-later-evidence-only-narrows)). The watch's record of an end moves the
 revision, and admission then answers `ended`; an end already due by now is admission's
 own refusal and is returned as it is, not as a changed answer. Teardown follows the end
 the watch records, never an authorization.
@@ -225,7 +290,8 @@ is a courtesy lost while the storefront is down, so end service learns of the st
 only when the payment watch
 records the authority's final stop. For a deal that is not once-only, admission's
 missed-deadline branch therefore acts only on a successful payment observation made
-at or after the deadline that shows no lawful end effective at or before it. Until
+at or after the deadline that shows no lawful end effective at or before it
+([`adversarial-design.md`, "A decision's outcome is learned from its authority, after its deadline"](../../../docs/guidance/engineering/adversarial-design.md#a-decisions-outcome-is-learned-from-its-authority-after-its-deadline)). Until
 one is made admission answers `awaiting_observation` at the unchanged revision; end
 service keeps an answer that admits nothing and turns an allow into pending, so
 nothing is recorded or filed. The servicing cycle reads the payment authority before
@@ -236,15 +302,21 @@ An authority outage delays the setup's return while the buyer's money stays held
 the authority. Once-only deals keep the rule without the barrier, since their buyer
 ends at the storefront and nothing earlier can go unobserved.
 
+![A rate deal never delivered, filed at the Agreement's start](diagrams/rate-deal-delivery-deadline.svg)
+
+![A rate deal activated but never available, filed at the Agreement's start once its deadline passes](diagrams/rate-deal-started-never-available.svg)
+
 **When a deal is ended.** A recorded end is physical and local, so the seller's `list`
 shows a deal with a recorded end `ended` only when it has ended physically, at the
 payment authority and at the dispute authority: its physical progress is `released`; every payment part in its saved payment view has a
 final stop or an `end_at` at or before now, and a deal that is not once-only, whose
 rate parts the payment authority's view lists started or not, is still billing when
-that view lists no part or none is saved; and, when it names a dispute authority, a
-view of that authority is saved and shows no case open. Otherwise it is `ending`, and
+that view lists no part or none is saved; when it names a dispute authority, a
+view of that authority is saved and shows no case open; and every `delivery_end`
+filing its end journal holds has been answered. Otherwise it is `ending`, and
 `DealSummary.ending` names each outstanding condition from the closed codes
-`release_pending`, `payment_running`, `case_open` and `case_unobserved`.
+`release_pending`, `payment_running`, `case_open`, `case_unobserved` and
+`filing_unanswered`.
 `kit/deal-lifecycle-contracts` carries each code's text in `ENDING_TEXT`, which
 `DealSummary.ending_reasons` pairs with the codes, so every reader renders the same
 words and a new code arrives with its text. A repair-required deal is listed
@@ -252,6 +324,18 @@ words and a new code arrives with its text. A repair-required deal is listed
 reads the views the servicing cycle's authorities read saves, so a case filed after a
 deal is listed `ended` returns it to `ending` with `case_open` once the next read saves
 it.
+
+`filing_unanswered` is computed at read time from the end journal, not from a saved
+view: it names a journaled `delivery_end` filing intent the dispute authority has
+neither accepted nor rejected — unsent, waiting for the Agreement's start, held behind
+an earlier filing, pending or of unknown outcome — since such a filing may yet open a
+case no saved view shows. A rejected filing shows repair required instead, and a
+revision, which the authority accepts at once, shows `case_open` while it waits to be
+ruled. The dispatcher journals no answer for a filing it holds back, for the
+Agreement's start or behind an earlier filing, so the list's `filings` report one never
+yet sent as `delivery-end filing has not been attempted`. The report of open
+deals a storefront cannot service applies the same rule, so such a deal stays reported
+while a filing of its own is unanswered.
 
 A view is saved only from an accepted read. The authority learns an Agreement from its
 first filing, and the mediation adapter (`kit/arkhai-mediation`) takes its first-page
@@ -292,10 +376,25 @@ client in both domains, with recorded profile signer and storefront trust;
 `market bare-metal teardown` is its deprecated alias, printing a notice naming `end`.
 For a once-only deal `end` is the surrender below.
 end_delivery has no supplied at: the seller signs its durable receipt time and
-preserves it on retry. It ends delivery immediately, even before fulfillment or
+preserves it on retry
+([`adversarial-design.md`, "A decision about time is made on its authority's clock"](../../../docs/guidance/engineering/adversarial-design.md#a-decision-about-time-is-made-on-its-authoritys-clock); [`adversarial-design.md`, "A recorded instant does not move"](../../../docs/guidance/engineering/adversarial-design.md#a-recorded-instant-does-not-move)). It ends delivery immediately, even before fulfillment or
 without a financial adapter. Once-only/Alkahest surrender invents no refund or stop;
 outside-settlement introductions refuse it. Reads return delivery evidence even
 when the authority view is explicitly unsupported or unavailable.
+
+The storefront signs its `end_delivery` answer with the version 3 response
+signature under the Agreement's `seller` principal, so the end-delivery receipt
+verifies against the Agreement alone. The receipt holds the buyer's request
+record with its exact body and the seller's response record with its exact body.
+`verify_end_acknowledgement`, from the buyer's ending and deal-servicing's
+self-check, verifies both offline through `kit/identity`'s evidence verifiers:
+the request against the Agreement's buyer, under the `buyer` role, and the
+response with the Agreement's seller as its one trusted principal, which alone
+binds its signer, each naming the lifecycle peer operation and the negotiation;
+the response must answer the request's ID with a success status. No freshness
+applies, since a kept receipt is not a live request. A receipt a buyer's end
+journal stored under version 2 holds the version 2 envelopes, still read and
+verified by their `protocol`.
 
 When surrender is the selected end, its receipt embeds the dispute adapter's
 SignedDeliveryEndClaim(cause=payer, delivered=true) for that receipt instant.
@@ -304,7 +403,8 @@ the one assertion the authority rules on without a person, and only because of i
 direction: signing "the buyer surrendered at T" or "I never delivered" can only
 cost the payee, so there is nothing to weigh; an assertion the seller could gain by
 is evidence a person weighs against the buyer's own records, and silence rules
-nothing. An uncertain surrender
+nothing
+([`adversarial-design.md`, "A party lies to gain, never to lose"](../../../docs/guidance/engineering/adversarial-design.md#a-party-lies-to-gain-never-to-lose)). An uncertain surrender
 is retried under the same key before a claim is fixed; a selected earlier seller
 end suppresses automatic payer filing. Delivery acknowledgement, payment command
 and case protection are distinct outcomes.
@@ -312,7 +412,8 @@ and case protection are distinct outcomes.
 A rate deal's normal end is the buyer's own stop: `end` journals the payer's stop at
 the payment authority, then sends a stable-key `hint`. With a nonzero payer notice it
 sends no `end_delivery`, and delivery continues until watch observes the effective
-stop and end service acts. A hint or read failure never changes the stop's outcome.
+stop and end service acts. A hint or read failure never changes the stop's outcome
+([`adversarial-design.md`, "A courtesy message carries no weight"](../../../docs/guidance/engineering/adversarial-design.md#a-courtesy-message-carries-no-weight)).
 When the payment authority cannot be reached, the buyer half keeps the journaled stop
 and retries it under the same key, and billing runs until it lands; the storefront is
 never a buyer payment-command relay and cannot stop the buyer's billing.
@@ -321,16 +422,51 @@ before the paid notice expires, and escalation reuses the original stop. The buy
 watchdog sends the same stop
 ([buyer orchestration, "The buyer's watchdog"](../buyer-orchestration/architecture.md#the-buyers-watchdog)).
 
+![An on-demand rate deal from approval to the seller's list](diagrams/rate-deal-baseline.svg)
+
+![A buyer's end while the payment authority is unreachable: the stop retried under one key, the receipt filed as concurrence](diagrams/rate-deal-buyer-end-payments-down.svg)
+
 Case payloads include exact Agreement, commitment, terms, fixed claim and ordered
 exact evidence; no payment attachment is required. The mediation adapter alone
-owns interface requests and claim framing. Online/operator callers reserve one
-original semantic filing in caller-owned storage; others adopt one equivalent
-signed filed record. Unresolved ownership is pending. Ambiguous originals and
-unsupported linked revisions require repair, not a fresh key or append-as-amendment.
-Initial missing history permits the original filing, never an acknowledgement without
-a signed filed entry; an ordinary read takes it as an accepted, unverified empty record
-("When a deal is ended" in
+owns interface requests and claim framing. Before filing a `delivery_end` it reads
+the Agreement's record, and a claim equal to one already filed there, by either party,
+adopts that case's signed filed record. Any other claim is filed at once, as a plain
+`delivery_end` case naming no earlier case, under a single-writer reservation of its
+own fixed claim in caller-owned storage: only the claim's first caller writes it while
+its result is uncertain, its filing key derived from the claim, and another caller
+answers pending until it can adopt the signed case. A filing is never retried under a
+fresh key, and an append never amends a claim. The caller's claims also hold numbered
+order slots in that storage, in the order it first sent them, and a changed claim stays
+`Pending` while the caller's own earlier claim is of unknown outcome, since one sent
+after it but accepted first would reverse the order in which the authority reads them
+as revisions; an earlier claim the authority refused outright holds it back the same
+way, the refusal terminal and the deal repair required. The buyer kit files through
+the same adapter, so its `delivery_end` filed after a seller's case is filed as a case
+of its own, for the authority to route. Initial missing history permits the original
+filing, never an acknowledgement without a signed filed entry; an ordinary read takes
+it as an accepted, unverified empty record ("When a deal is ended" in
 [One end instant, transactional admission](#one-end-instant-transactional-admission)).
+Deals a storefront of marketplace 0.4.0 already
+answered `repair required` for a changed claim keep that terminal rejection, as every
+rejected filing does; the operator handbook gives the procedure for raising such a
+deal with the authority by hand
+([operator handbook, "What each dispute outcome shows"](../../../docs/operator-handbook.md#what-each-dispute-outcome-shows)).
+
+The storefront's dispatcher sends a deal's journaled filings in the order it journaled
+them, and a later one only once every earlier one is accepted or rejected, reporting it
+pending until then. The hold is checked filing by filing, so a later filing goes out in
+the same pass once the earlier one is answered, and a filing waiting for the
+Agreement's start holds the later ones, which wait for the same start. The adapter's
+order rests on that hold for a store marketplace 0.4.0's adapter wrote: that adapter
+recorded one writer per Agreement, an operation's owner digest naming no claim, and the
+record's actors are accounts the adapter cannot tell apart, since no route says which
+account a credential authenticates. In such a store only that writer's own operation
+goes on to the order slots, and every other claim waits until a `delivery_end` is on
+the record; every other store holds a `slotted` marker in that writer's place, written
+by the first claim to look. Once the other party's case is on the record the adapter
+cannot tell whether the original is there, and an original whose attempt failed at its
+read of the authority never reached the order slots, so only the dispatcher's hold
+keeps a changed claim behind it.
 
 An existing case read preserves the authority's protection outcome envelope.
 Accepted protection must name the requested case, Agreement and transaction;
@@ -371,6 +507,8 @@ lifecycle client, printing the authority's outcome unchanged. An on-demand refus
 names `delivery_end` as the path for actual seller non-delivery only, and files
 nothing.
 
+![A spot seller's notice and an earlier buyer stop, the earliest pending stop winning at the payment authority](diagrams/rate-deal-spot-notice.svg)
+
 Administrator interruption states its cause, `interruption_kind = preemption |
 failure`, beside a free-text reason. `kit/deal-servicing`'s seller half classifies it,
 and both compute storefronts mount the administrator route over that classification:
@@ -389,12 +527,59 @@ push to the storefront is a separately acknowledged consumer of that event. Stor
 signed wrappers
 survive retries and signer changes; authenticated lease reads recover the same
 bytes. Both parties retain obtained reports. The site report is independent
-signed evidence, not a payment stop, delivery attestation or proof of free capacity.
+signed evidence, not a payment stop, delivery attestation or proof of free capacity
+([`adversarial-design.md`, "A signed record is its signer's claim"](../../../docs/guidance/engineering/adversarial-design.md#a-signed-record-is-its-signers-claim)).
 A buyer verifies it directly only with independent trust in the site signer;
 otherwise it keeps the bytes for adjudication. A seller can withhold a report,
-so buyer protection cannot depend on receiving it.
+so buyer protection cannot depend on receiving it
+([`adversarial-design.md`, "The party a record protects keeps it"](../../../docs/guidance/engineering/adversarial-design.md#the-party-a-record-protects-keeps-it)).
 See [site capacity](../site-capacity/architecture.md#intended-end-evidence) and
 [physical provisioning](../physical-provisioning/architecture.md#lease-end-report-delivery).
+
+**An activation lapse is classified by its cause and its phase.** A site that claims
+an unactivated lease at its activation deadline reports cause `activation_lapsed`,
+phase `activation` and the deadline as its claimed deadline, beside the phases `lease`
+and `reservation`. The site's deadline is its capacity safeguard, recorded from its
+own commit, not the buyer's: the deadline is met by the storefront's durable
+`available` record, and the storefront's own deadline rule and its `delivery_end`
+filing never wait for the report. `classify_site_end`
+(`arkhai_compute.end_classification`) reads an activation-phase report by its cause
+alone, from the deal's classified ends (`ClassifiedEnd`, which `site_classification`
+builds from the journal's requests and their classifications), its own `deadline`,
+and whether a payment observation is still awaited:
+
+| Report | Classification |
+|---|---|
+| `activation_lapsed`, the storefront's own missed `delivery_deadline` end recorded | an echo of it, whichever instant is earlier |
+| `activation_lapsed`, a lawful end recorded at or before its instant | an echo of the earliest such end |
+| `activation_lapsed`, the deal's own deadline passed strictly before its instant and not yet recorded | pending: end service records that missed deadline with its filing at its next admission, and the report then echoes it, so classifying it first would file one failure twice |
+| `activation_lapsed`, nothing available and no payment observation awaited | `activation_lapse`, the seller's failure, with its never-delivered filing |
+| `activation_lapsed`, otherwise | pending |
+| `release_failed` with phase `activation` | an echo of the `lease_ended` end classified at the same instant; pending until that end is classified |
+| any other cause with phase `activation` | pending |
+
+A deadline passes only after its instant, as end service counts it, so a lapse at the
+deal's own deadline is the seller's: pending there, it would wait for a missed
+deadline end service never records behind a report already ending the deal at that
+instant. A report naming the activation phase while something is available stays
+pending, since the storefront recorded availability the site never saw activated.
+Whether a payment observation is awaited is end service's own rule, which its
+deadline barrier applies: `payment_unobserved(session, record, instant)`, exported by
+`kit/deal-servicing`'s journal, answers true for a deal that is not once-only until a
+payment observation is made at or after the instant, and false for a once-only deal or
+one with no seller projection. Both storefronts' callers of the classifier — the VM
+storefront's `end_classification.py` and the bare-metal storefront's `lifecycle.py` —
+ask it at the report's instant. A site failing a direct release out of `leased`
+records the end report its claim names first, in the same transaction, so a release
+failure never stands as a lapse's only report ([site capacity](../site-capacity/architecture.md#intended-end-evidence)).
+
+**A report outside every deal is acknowledged.** The site records a lease-end report
+for every release, an administrator's reservation's included, and parks a destination
+that answers 404 as one that takes no reports. Both compute storefronts therefore
+answer a report pushed by the reporting site's own service peer for a reservation none
+of their deals holds with `{"status": "no_deal"}` and record nothing, after checking the
+caller and that the path names the report's reservation, so one administrative release
+never stops the site's later reports to the storefront.
 
 Evidence is keyed by negotiation because acceptance precedes commitment. Both
 parties keep the counterparty's signed acceptance-path message, peer envelopes,
@@ -418,6 +603,14 @@ that SCM implements or a claim that a particular hosted deployment runs them.
 Only those authorities decide/apply money; SCM derives authorized inputs, verifies
 and reports their records, and ends delivery from a recorded delivery ruling.
 
+SCM's interface to the dispute authority ends where the authority's public client
+ends — filing, appends, the respondent listing and record reads — and SCM depends
+on no endpoint that client lacks, such as the authority's private operator API.
+The interface, credential, errors and policy are the authority's own: SCM files,
+appends and observes, and never decides or applies a case. An operator's ruling,
+and the interaction between mediation and payments, are qualified by the payments
+service's own live tests.
+
 Payments is a per-part ledger: reverse can partially/repeatedly return held money;
 release/fees are its own. A case protects only money for which payments accepted
 the authority's idempotent extend, before payout. Extensions have independent refs;
@@ -430,8 +623,9 @@ The published per-part contract carries authorities per part — `{stop: [{accou
 notice, partialPeriod}], reverse, extend, start}`, `start` on rate parts — and
 `partialPeriod` ∈ `charged | returned | prorated | chosen` on stop entries, on every
 part end and on the pending and final stop records. An entitled stop takes effect at
-`max(at ?? now, now + senderNotice)` at authority receipt and is never backdated; the
-earliest pending stop wins and cannot be withdrawn; no stop privilege is implied by a
+`max(at ?? now, now + senderNotice)` at authority receipt and is never backdated
+([`adversarial-design.md`, "A decision about time is made on its authority's clock"](../../../docs/guidance/engineering/adversarial-design.md#a-decision-about-time-is-made-on-its-authoritys-clock); [`adversarial-design.md`, "A recorded instant does not move"](../../../docs/guidance/engineering/adversarial-design.md#a-recorded-instant-does-not-move)).
+The earliest pending stop wins and cannot be withdrawn; no stop privilege is implied by a
 role, and there is no payee waiver of payer notice or payer early release. Approval
 reserves the first batch; periods begin at the payee's `start` but stay reserved until
 the period ends or the part stops. Exhaustion stops every co-funded part at
@@ -455,29 +649,81 @@ is delivery_end {ended_at, delivered, cause=payee|payer}. Signed concurrence bin
 the Agreement digest, exact claim and Agreement seller, framed through identity
 under arkhai.mediation.delivery-end-claim.v1 for ed25519/eip191. Mechanical rulings
 require payee filing or valid seller concurrence, clean Agreement mapping,
-non-prestart time and no prior mechanical delivery-end ruling. Other cases remain
+non-prestart time and no prior mechanical delivery-end ruling, a revision apart
+(below). Other cases remain
 human-triaged; silence never rules. Signed basis is payee_filed/payee_signed/operator.
 No response bound is asked of the authority and none is a gate: a binding bound ends
 cases filed faster than they can be ruled in default judgements against someone, and
-one large enough to avoid that is no bound. Parties agree to their authority before
+one large enough to avoid that is no bound
+([`adversarial-design.md`, "A ruling is bounded in time where records decide it, and in cost where they do not"](../../../docs/guidance/engineering/adversarial-design.md#a-ruling-is-bounded-in-time-where-records-decide-it-and-in-cost-where-they-do-not)). Parties agree to their authority before
 the deal, and a seller mistreated by one chooses another for its next deals; the
 marketplace does not protect a party from its own chosen mediator. An advisory
 expected time to rule, if the authority publishes one, is shown as advisory.
 
-For cause=payee the authority stops rates now returned, reverses held earnings
-since the fixed end and non-setup once unserved share, then caps the penalty at
-remaining held earnings in mandate order: a 2400 minor-unit penalty with only 900
-of earned amounts still held after refunds reverses 900, not 2400 or money already
-paid out. A never-delivered rate deal whose billing started before the deadline
+For cause=payee the authority stops rates now returned, and reverses held earnings
+since the fixed end and non-setup once unserved share. It then caps the penalty at
+remaining held earnings in mandate order
+([`adversarial-design.md`, "A ruling reaches only what its authority has jurisdiction over"](../../../docs/guidance/engineering/adversarial-design.md#a-ruling-reaches-only-what-its-authority-has-jurisdiction-over)):
+a 2400 minor-unit penalty with only 900 of earned amounts still held after refunds
+reverses 900, not 2400 or money already paid out. A never-delivered rate deal whose billing started before the deadline
 has everything earned since the Agreement start reversed, so its buyer's net charge
 is zero. For cause=payer it preserves priced
 notice/treatment, nets prior accepted/pending stops/effects, keeps non-setup once
 and applies no penalty. Missing/chosen payer entry goes to an operator. Past
-remedies use present stop plus held-money adjustment, never a backdated stop.
+remedies use present stop plus held-money adjustment, never a backdated stop
+([`adversarial-design.md`, "A recorded instant does not move"](../../../docs/guidance/engineering/adversarial-design.md#a-recorded-instant-does-not-move)).
 Setup is once with encoded end at/before Agreement start and returns iff
 delivered=false for either cause. Effects/extension lifts belong to the authority.
 Its filing response reports each part's protection or its own pending/error,
 not a payments response passed through. No SCM computed remedy substitutes.
+
+**What SCM relies on the dispute authority for in a revision.** A storefront that
+records an earlier seller failure after a `delivery_end` case is already on the
+Agreement files the changed claim at once, as a plain `delivery_end` case naming no
+earlier case
+([Buyer surrender and cases](#buyer-surrender-and-cases)), and relies on the dispute
+authority for four things:
+
+- **R1.** A payee-endorsed `delivery_end(cause=payee)` filed on an Agreement holding
+  an earlier `delivery_end` case is a revision of the latest such case, in the order
+  the authority accepted them, when its `ended_at` is no later than that case's claim,
+  whichever party filed that case. A revision is ruled mechanically, outside the
+  once-per-Agreement guard on mechanical rulings, at most once per revised case. A
+  claim with a later end, or one the payee did not endorse, goes to an operator.
+- **R2.** A revision's effects are its own claim's, net of what every earlier case on
+  the Agreement applied: rate stops and reversals as for any later case, once parts
+  only the unserved share not already reversed, and the premature-stop penalty at most
+  once per Agreement. The operator's default effects net the same way.
+- **R3.** A revision is accepted and protected at once, and ruled only after every
+  earlier case on the Agreement has closed or applied all its effects.
+- **R4.** The authority's advertisement says so, its `automatic_rulings.delivery_end`
+  naming `revisions`, and its published vectors carry a trace of a payee revision ruled
+  against an earlier mechanical ruling.
+
+R1 keeps the endorsement principle above: the authority rules without a person only on
+a claim endorsed by the side it costs, and moving the end earlier costs the payee, who
+files it. The authority identifies the revised case from its own record, so nothing
+beyond the published filing goes on the wire: against an authority without R1–R4 the
+same filing is an ordinary second case on the Agreement, which its policy sends to an
+operator. Either way the deal shows `case_open` while the revision waits, and the
+storefront records the delivery end the revision's ruling applies as it records any
+ruling's, sending no stop or reversal of its own.
+
+![The site's end the storefront has not heard of, the buyer's case, then the payee's revision](diagrams/rate-deal-site-end-unheard.svg)
+
+![Interrupted case effects, and a revision ruled net of the earlier case](diagrams/rate-deal-interrupted-effects.svg)
+
+SCM's VM live verification observed the revision against a dispute authority
+advertising `revisions`: the seller's `delivery_end` ruled at a later end, then the
+storefront's revision to the site's earlier end, which it recorded only once event
+delivery and servicing were stepped, ruled mechanically with basis `payee_filed`,
+`end_delivery` at the earlier end and a stop whose reversal returned only the earnings
+between the two ends, the case closed. Its option owed no premature-stop penalty, so
+that the penalty is taken at most once per Agreement rests on the producer's
+`payee-revision-after-payee-ruling` trace, and a revision following the `payee_signed`
+ruling of a buyer's case is not run live
+(its summary is linked from
+[`ROADMAP.md`, Goal 8](../../../docs/development/ROADMAP.md#goal-8--sell-compute-by-the-period-until-either-party-stops)).
 
 ## Current limits
 
@@ -510,8 +756,11 @@ not a payments response passed through. No SCM computed remedy substitutes.
   in-process authorities and the lane doubles; against deployed authorities only
   VM's payment outputs and dispute filings are compared live, in mock provisioning,
   each a boundary comparison testing nothing downstream of the authority's output.
-  Revised-remedy execution, bare metal and the consolidated rate and ruling matrix
-  are not qualified against a deployed authority.
+  Of a revision, only a payee's revision after a payee's ruling, on an option owing no
+  penalty, is observed live
+  ([External authorities](#external-authorities)); the premature-stop penalty taken at
+  most once per Agreement, a revision after a `payee_signed` ruling, bare metal and the
+  consolidated rate and ruling matrix are not qualified against a deployed authority.
 - API-credit options carry authorities/holds and validate authority identity, but
   their roles compose no lifecycle evidence/watch/respondent or buyer filing path.
   Reversal consequences for already-issued credits are unspecified.

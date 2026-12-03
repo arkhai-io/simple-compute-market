@@ -118,7 +118,8 @@ def register(
     """Register the group's `negotiate` command.
 
     Pricing flags come from the configured negotiation policy
-    (ARCHITECTURE.md, "Buyer negotiation policy surface"), injected at
+    (openspec/specs/buyer-orchestration/architecture.md, "Ownership of buyer inputs"),
+    injected at
     app assembly — the scalar policies contribute --initial-price/
     --max-price/--price-markup, plus the --policy-param escape hatch.
     """

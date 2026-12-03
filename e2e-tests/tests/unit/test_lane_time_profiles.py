@@ -35,7 +35,7 @@ PARTIES = {
             ("bob-provisioning", "provisioning"), ("alice-provisioning", "provisioning"),
             ("registry-a", "registry"), ("registry-b", "registry"),
             ("payments-double", "control"), ("mediation-double", "control"),
-            ("anvil", "chain"), ("buyer-file", "buyer")],
+            ("account-double", "control"), ("anvil", "chain"), ("buyer-file", "buyer")],
     "bare-metal": [("bare-metal-storefront", "storefront"),
                    ("bare-metal-provisioning", "provisioning"),
                    ("bare-metal-registry", "registry"),
@@ -64,6 +64,8 @@ CONFIGURED = {
         "alice-provisioning": ("provisioning", "compose.vms-lane.yml", "alice-provisioning"),
         "registry-a": ("registry", "compose.vms-lane.yml", "registry"),
         "registry-b": ("registry", "compose.vms-lane.yml", "registry-b"),
+        "account-double": ("environment", "compose.vms-lane.yml", "account-double",
+                           "ACCOUNT_LANE_DOUBLE_TIME_SOURCE"),
     },
     "bare-metal": {
         "bare-metal-storefront": ("storefront", "compose.bare-metal-local.yml",
@@ -261,6 +263,9 @@ def test_each_double_s_control_token_is_its_fixture_s(lane: str) -> None:
         "mediation-double": tomllib.loads(
             (REPO / "tools/mediation-lane-double/fixtures/authority.toml").read_text()),
     }
+    if lane == "vms":
+        tokens["account-double"] = tomllib.loads(
+            (REPO / "tools/account-lane-double/fixtures/service.toml").read_text())
     parties = _parties(lane)
 
     for name, fixture in tokens.items():

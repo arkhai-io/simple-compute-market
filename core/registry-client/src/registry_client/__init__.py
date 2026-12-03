@@ -8,12 +8,17 @@ Two clients with identical method signatures:
 Both accept a ``transport=`` kwarg for in-process test injection.
 """
 
-from registry_client.client import RegistryClient, SyncRegistryClient
+from registry_client.client import FILTER_SPEC_ETAG_PARAM, RegistryClient, SyncRegistryClient
 from market_core import RegistryDescriptor
 from registry_client.auth import (
+    AdmissionRequiredError,
+    CertificateSource,
+    NoCertificate,
     RegistryClientError,
-    authenticate_request,
-    authentication_headers,
+    SignedRegistryRequest,
+    request_route,
+    sign_registry_request,
+    verify_registry_response,
 )
 from registry_client.models import (
     AdminStatusResponse,
@@ -43,9 +48,15 @@ __all__ = [
     "RegistryClient",
     "SyncRegistryClient",
     "RegistryClientError",
+    "AdmissionRequiredError",
+    "CertificateSource",
+    "NoCertificate",
     "RegistryDescriptor",
-    "authenticate_request",
-    "authentication_headers",
+    "FILTER_SPEC_ETAG_PARAM",
+    "SignedRegistryRequest",
+    "request_route",
+    "sign_registry_request",
+    "verify_registry_response",
     "AdminStatusResponse",
     "FilterSpecResponse",
     "HealthResponse",

@@ -1,0 +1,85 @@
+{
+  "items": [
+    {
+      "body": "ewogICJuZWdvdGlhdGlvbl9pZCI6ICJuZWctMSIsCiAgImFjdGlvbiI6ICJhY2NlcHQiLAogICJhZ3JlZW1lbnRfYnl0ZXMiOiAiZTMwPSIKfQ==",
+      "classification": "seller_assertion",
+      "context": {
+        "body_hash": "55b568077090a278e0fe7f5cabf442285383ed6849522f62eb2821be01300af5",
+        "digest": "98da985aeb9fa9adf328b56725cdd7321698c041ac55b87ba41ea765b37a6f2d",
+        "expected_principals": {
+          "identities": [
+            {
+              "identifier": "oJql9HpnWYAv-VX43C0qFKXJnSO-l_hkEn_5ODRVpPA",
+              "scheme": "ed25519"
+            }
+          ]
+        },
+        "method": "POST",
+        "operation": "negotiate_continue",
+        "principal": {
+          "identifier": "oJql9HpnWYAv-VX43C0qFKXJnSO-l_hkEn_5ODRVpPA",
+          "scheme": "ed25519"
+        },
+        "producer": {
+          "identifier": "oJql9HpnWYAv-VX43C0qFKXJnSO-l_hkEn_5ODRVpPA",
+          "scheme": "ed25519"
+        },
+        "proof": {
+          "scheme": "ed25519",
+          "value": "R2I1_thDJN_vKh5RXmFgFzK8DqfOTqOhfHR5_iIxvCIYUuiuJDUbrFM6IOrEJRAo-8AySN85PLfi12QFxRfmAA"
+        },
+        "protocol": "arkhai.market-response-signature.v2",
+        "request_id": "request-1",
+        "resource": "neg-1",
+        "role": "seller",
+        "status": 200,
+        "timestamp": 2001
+      },
+      "evidence_id": "53e01caf15ba10fe6354fdfb0241ed935571673d833e6d6f8cea399ca457b479",
+      "headers": {
+        "X-Market-Signature": "R2I1_thDJN_vKh5RXmFgFzK8DqfOTqOhfHR5_iIxvCIYUuiuJDUbrFM6IOrEJRAo-8AySN85PLfi12QFxRfmAA"
+      },
+      "kind": "signed_response",
+      "recorded_at": 2001
+    },
+    {
+      "body": "eyJuZWdvdGlhdGlvbl9pZCI6ICJuZWctMSIsICJhY3Rpb24iOiAiYWNjZXB0In0=",
+      "classification": "buyer_observation",
+      "context": {
+        "body_hash": "c04fa8605884bbf1e34e3b6fd98ab29e1c7df864d6659343b1c1517512eea761",
+        "digest": "4f5ca2f8c0295d98fff4805ca917771d0005a0304abb3875a214dabfd4a1d944",
+        "expected_principals": {
+          "identities": [
+            {
+              "identifier": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+              "scheme": "ed25519"
+            }
+          ]
+        },
+        "method": "POST",
+        "operation": "negotiate_continue",
+        "principal": {
+          "identifier": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+          "scheme": "ed25519"
+        },
+        "producer": {
+          "identifier": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+          "scheme": "ed25519"
+        },
+        "proof": {
+          "scheme": "ed25519",
+          "value": "1-xLsjf7TiKqgjbz3kJYdBK13-bFwwn4bk5702QBi5oS50etGK5DuLAAbDq0-xkDd8s5vekt7Jq65is2R93sBw"
+        },
+        "protocol": "arkhai.market-request-signature.v2",
+        "request_id": "request-1",
+        "resource": "neg-1",
+        "role": "buyer",
+        "timestamp": 2000
+      },
+      "evidence_id": "0bce63ea1325fcc9447d1b0b1ece3fdb45c14fb1d4513969778f9556ab835c91",
+      "headers": {},
+      "kind": "signed_request",
+      "recorded_at": 2000
+    }
+  ]
+}

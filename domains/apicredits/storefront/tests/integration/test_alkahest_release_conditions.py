@@ -195,9 +195,7 @@ async def _started(settlement: dict, *, probed: bool = True, seams=None, migrate
                 transport=transport,
             ) as admin:
                 yield ListingClient(
-                    seller,
-                    seller=SELLER_SIGNER.identity,
-                    request_model=container.PublishFromQuotaRequest,
+                    seller, request_model=container.PublishFromQuotaRequest
                 ), public, admin
 
 

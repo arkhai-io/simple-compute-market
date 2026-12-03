@@ -2,9 +2,15 @@
 
 Each declaration is what request authentication and the typed client both
 read: ``method``, ``path`` (a regular expression the whole path must match),
-``operation``, ``roles``, and the resource the signature covers, named by
-``path_resource`` or ``body_resource``. ``exact_retry_safe`` is false only
-where re-executing a signed request would apply a relative change twice.
+``operation``, ``roles``, the resource the signature covers, named by
+``path_resource`` or ``body_resource``, and ``exact_retry``, how an exact retry
+of a request the authority has seen is resolved. Adjust applies a relative
+delta its domain cannot recognise as applied, so it is ``recorded``. Consume
+and consume-batch carry a required idempotency key, a recorded key answered as
+a duplicate before the key's status; issuance is keyed by its fulfillment and
+request digest, a re-run superseding an unused key's secret rather than
+recording it; revoke only moves forward, as the time-set does; the rest are
+reads. Each of those is ``rerun``.
 
 Two caller roles: ``seller`` is the storefront, which issues against settled
 deals and administers keys; ``service`` is the gated application, which only
@@ -15,6 +21,8 @@ role, admit the operator alone.
 """
 
 from __future__ import annotations
+
+from market_identity import ExactRetry
 
 from arkhai_api_contracts import operations
 
@@ -28,6 +36,9 @@ _GATED = (SERVICE_ROLE,)
 _SELLER_OR_GATED = (SELLER_ROLE, SERVICE_ROLE)
 _ADMIN_ONLY: tuple[str, ...] = ()
 
+_RERUN = ExactRetry.RERUN
+_RECORDED = ExactRetry.RECORDED
+
 AUTHORITY_ROUTES: tuple[dict, ...] = (
     {
         "method": "POST",
@@ -35,7 +46,7 @@ AUTHORITY_ROUTES: tuple[dict, ...] = (
         "operation": operations.ISSUE,
         "roles": _SELLER,
         "body_resource": "fulfillment_id",
-        "optional_body_resource": True,
+        "exact_retry": _RERUN,
     },
     {
         "method": "GET",
@@ -43,12 +54,14 @@ AUTHORITY_ROUTES: tuple[dict, ...] = (
         "operation": operations.ISSUANCE_GET,
         "roles": _SELLER,
         "path_resource": "fulfillment_id",
+        "exact_retry": _RERUN,
     },
     {
         "method": "POST",
         "path": r"/api/v1/keys/consume-batch",
         "operation": operations.KEY_CONSUME_BATCH,
         "roles": _GATED,
+        "exact_retry": _RERUN,
     },
     {
         "method": "POST",
@@ -56,6 +69,7 @@ AUTHORITY_ROUTES: tuple[dict, ...] = (
         "operation": operations.KEY_CONSUME,
         "roles": _GATED,
         "path_resource": "key_id",
+        "exact_retry": _RERUN,
     },
     {
         "method": "POST",
@@ -63,6 +77,7 @@ AUTHORITY_ROUTES: tuple[dict, ...] = (
         "operation": operations.KEY_VERIFY,
         "roles": _SELLER_OR_GATED,
         "path_resource": "key_id",
+        "exact_retry": _RERUN,
     },
     {
         "method": "POST",
@@ -70,6 +85,7 @@ AUTHORITY_ROUTES: tuple[dict, ...] = (
         "operation": operations.KEY_REVOKE,
         "roles": _SELLER,
         "path_resource": "key_id",
+        "exact_retry": _RERUN,
     },
     {
         "method": "POST",
@@ -77,8 +93,7 @@ AUTHORITY_ROUTES: tuple[dict, ...] = (
         "operation": operations.KEY_ADJUST,
         "roles": _SELLER,
         "path_resource": "key_id",
-        # A relative delta with no idempotency key: an exact retry would apply it twice.
-        "exact_retry_safe": False,
+        "exact_retry": _RECORDED,
     },
     {
         "method": "GET",
@@ -86,6 +101,7 @@ AUTHORITY_ROUTES: tuple[dict, ...] = (
         "operation": operations.KEY_GRANTS_LIST,
         "roles": _SELLER,
         "path_resource": "key_id",
+        "exact_retry": _RERUN,
     },
     {
         "method": "GET",
@@ -93,20 +109,29 @@ AUTHORITY_ROUTES: tuple[dict, ...] = (
         "operation": operations.KEY_USAGE_LIST,
         "roles": _SELLER,
         "path_resource": "key_id",
+        "exact_retry": _RERUN,
     },
-    {"method": "GET", "path": r"/api/v1/keys", "operation": operations.KEYS_LIST, "roles": _SELLER},
+    {
+        "method": "GET",
+        "path": r"/api/v1/keys",
+        "operation": operations.KEYS_LIST,
+        "roles": _SELLER,
+        "exact_retry": _RERUN,
+    },
     {
         "method": "GET",
         "path": r"/api/v1/keys/(?P<key_id>[^/]+)",
         "operation": operations.KEY_GET,
         "roles": _SELLER,
         "path_resource": "key_id",
+        "exact_retry": _RERUN,
     },
     {
         "method": "GET",
         "path": r"/api/v1/system/status",
         "operation": operations.SYSTEM_STATUS,
         "roles": _ADMIN_ONLY,
+        "exact_retry": _RERUN,
     },
     # Mounted only under injected time; a wall-time authority serves no such
     # route. Its requests alone are verified without their timestamp's freshness.
@@ -115,6 +140,7 @@ AUTHORITY_ROUTES: tuple[dict, ...] = (
         "path": r"/api/v1/system/time",
         "operation": operations.SYSTEM_TIME,
         "roles": _ADMIN_ONLY,
+        "exact_retry": _RERUN,
     },
 )
 

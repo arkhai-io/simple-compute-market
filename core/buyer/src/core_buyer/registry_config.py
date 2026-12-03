@@ -13,7 +13,9 @@ from dataclasses import dataclass
 
 from market_core import RegistryDescriptor
 from market_identity import Identity, Signer, TrustedIdentitySet
-from registry_client import SyncRegistryClient
+from registry_client import CertificateSource, SyncRegistryClient
+
+from core_buyer.account_certificates import registry_certificates
 
 
 @dataclass(frozen=True)
@@ -127,6 +129,34 @@ def resolve_registry_api_keys() -> dict[str, str]:
     }
 
 
+def registry_account_certificates(
+    url: str,
+    *,
+    signer: Signer,
+    registry_authority: RegistryAuthority,
+    timeout: float,
+    api_key: str | None,
+) -> CertificateSource | None:
+    """The certificate source a buyer's client of the pinned registry at ``url``
+    carries: the selected profile's, where the registry's signed descriptor lists
+    the profile's issuer, read once per command before the first signed request
+    there by a client of its own, as the public read it is."""
+
+    def read_descriptor() -> RegistryDescriptor:
+        with SyncRegistryClient(
+            url,
+            signer=signer,
+            caller_role="buyer",
+            expected_registries=registry_authority.principals,
+            registry_authority=registry_authority.authority,
+            timeout=timeout,
+            api_key=api_key,
+        ) as client:
+            return client.get_registry_descriptor()
+
+    return registry_certificates(url, read_descriptor=read_descriptor)
+
+
 #: Per-process cache of each pinned registry's declared schema id.
 _SCHEMA_ID_CACHE: dict[tuple[str, TrustedIdentitySet], str | None] = {}
 
@@ -163,6 +193,17 @@ def registry_schema_id(
                 else resolve_discovery_timeout()
             ),
             api_key=api_key,
+            certificates=registry_account_certificates(
+                base_url,
+                signer=signer,
+                registry_authority=registry_authority,
+                timeout=(
+                    timeout
+                    if timeout is not None and timeout > 0
+                    else resolve_discovery_timeout()
+                ),
+                api_key=api_key,
+            ),
         ) as client:
             declared = client.get_filter_spec().schema_id
     except Exception:

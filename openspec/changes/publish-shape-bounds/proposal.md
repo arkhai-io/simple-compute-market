@@ -170,7 +170,7 @@ every form below as it stands on the development branch.
 
 ## Permanent documentation impact
 
-- [x] `docs/development/ARCHITECTURE.md`: "Discovery and negotiation".
+- [ ] `docs/development/ARCHITECTURE.md`
 - [x] Existing subsystem specification: the capabilities above.
 - [ ] New subsystem specification
 - [ ] No permanent documentation change

@@ -34,7 +34,7 @@ async def test_a_service_missing_either_half_of_its_identity_refuses_to_start(tm
     try:
         main = _main(tmp_path, monkeypatch, credential=credential)
         with pytest.raises(main.MissingSiteIdentity, match="site_signing_key_file"):
-            async with main.app.router.lifespan_context(main.app):
+            async with main.api.router.lifespan_context(main.api):
                 pass
         assert not (tmp_path / "inference.db").exists()
     finally:
@@ -44,7 +44,8 @@ async def test_a_service_missing_either_half_of_its_identity_refuses_to_start(tm
 async def test_a_service_with_its_identity_starts_and_serves_health(tmp_path, monkeypatch):
     try:
         app = load_signed_app(tmp_path, monkeypatch)
-        async with app.router.lifespan_context(app):
+        api = importlib.import_module("inference_service.main").api
+        async with api.router.lifespan_context(api):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://inference-service") as client:
                 assert (await client.get("/health")).status_code == 200
         assert (tmp_path / "inference.db").exists()

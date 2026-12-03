@@ -3,9 +3,9 @@
     python tls/generate.py [OUTPUT_DIRECTORY]
 
 writes ``lane-ca.pem``, and ``<service>.pem`` and ``<service>.key.pem`` for each
-double's service name, ``payments-double`` and ``mediation-double``, into the
-directory, by default the one this file is in. One CA issues both leaves, so a
-caller trusts both doubles through one CA bundle. Every input is fixed — each key
+double's service name, ``payments-double``, ``mediation-double`` and
+``account-double``, into the directory, by default the one this file is in. One CA
+issues every leaf, so a caller trusts every double through one CA bundle. Every input is fixed — each key
 comes from a seed below, the serials and validity are constants, and an Ed25519
 signature is deterministic — so the output is the same bytes on every run. The
 certificates are committed, and ``make check-tls`` holds them to this output. The
@@ -45,6 +45,7 @@ LOOPBACK_ADDRESSES = ("127.0.0.1",)
 LEAVES = {
     "payments-double": (bytes([0xD0]) * 32, 2),
     "mediation-double": (bytes([0xD1]) * 32, 3),
+    "account-double": (bytes([0xD2]) * 32, 4),
 }
 
 

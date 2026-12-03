@@ -1,6 +1,7 @@
 {
   "environment_variables": [
     "ACTIVE_PROFILES",
+    "APICREDITS_AUTHENTICATED_REQUESTS",
     "APICREDITS_DATABASE_URL",
     "APICREDITS_HOST",
     "APICREDITS_LOG_LEVEL",
@@ -20,6 +21,7 @@
   "envvar_prefix": "APICREDITS",
   "envvar_separator": "__",
   "settings_keys": [
+    "authenticated_requests",
     "database_url",
     "host",
     "log_level",

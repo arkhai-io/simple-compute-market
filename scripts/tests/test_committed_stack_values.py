@@ -5,7 +5,8 @@ registry and site profiles, and secret overlays, and several of those restate a
 value whose source is another file: a registry's or site's pinned identity, the
 key that signs as it; a storefront's payments key, the payments double's
 fixtures; the lanes' recommended dispute authority and each compute lane
-storefront's credential toward it, the mediation double's fixture; a CA bundle path, where its overlay binds
+storefront's credential toward it, the mediation double's fixture; the VM lane
+registries' account issuer, the account double's fixture; a CA bundle path, where its overlay binds
 the lane CA. Each test here fails naming both sides when one drifts. Every value
 involved is a public development value, never for a public network.
 """
@@ -27,6 +28,7 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DOUBLE_FIXTURES = REPO_ROOT / "tools/payments-lane-double/fixtures"
 MEDIATION_AUTHORITY = REPO_ROOT / "tools/mediation-lane-double/fixtures/authority.toml"
+ACCOUNT_DOUBLE_FIXTURE = REPO_ROOT / "tools/account-lane-double/fixtures/service.toml"
 # The mediation double's fixture keys a registry recommends: the authority's
 # identity, params and advertisement. The rest are the double's own seeds and
 # tokens.
@@ -176,6 +178,19 @@ def test_the_lane_profile_recommends_the_mediation_double() -> None:
     assert json.loads(recommended["REGISTRY_DESCRIPTOR_RECOMMENDED_DISPUTE_AUTHORITIES"]) == [
         {key: authority[key] for key in RECOMMENDED_KEYS}
     ]
+
+
+def test_the_account_lane_profile_pins_the_account_double_s_issuer_and_key() -> None:
+    pinned = _dotenv(REGISTRY_PROFILES / "config-account-lane.env")
+    fixture = _toml(ACCOUNT_DOUBLE_FIXTURE)
+    assert set(pinned) == {"REGISTRY_ACCOUNT_ISSUERS"}
+    # The audience is the market's resource, which every account certificate names.
+    assert json.loads(pinned["REGISTRY_ACCOUNT_ISSUERS"]) == [{
+        "issuer": fixture["issuer"],
+        "audience": "urn:arkhai:market",
+        "keys": [{"kty": "OKP", "crv": "Ed25519", "kid": fixture["signing_kid"],
+                  "x": fixture["signing_key_x"]}],
+    }]
 
 
 def test_the_mediation_double_acts_at_the_payments_double_as_the_authority_account() -> None:

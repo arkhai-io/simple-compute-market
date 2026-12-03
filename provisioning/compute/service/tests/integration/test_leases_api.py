@@ -17,12 +17,14 @@ refusals, and the wire shape.
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport
 from market_fulfillment import SettlementRecord, SettlementRecordState
+from market_site.db import CapacityReservation
 
 from compute_provisioning_client import (
     ComputeProvisioningAuthenticationError,
@@ -78,6 +80,7 @@ def _committed(escrow_uid: str, *, offering_mode: str = "vm", end: datetime = _E
     """A storefront's committed reservation: commit begins its lease."""
     ledger = _seeded()
     reserved = ledger.reserve(
+        placement_key=f"placement-{uuid.uuid4()}",
         claim={"offering_mode": offering_mode, "gpu_count": 1, "host_id": "kvm1"},
         deal_ref={"escrow_uid": escrow_uid},
     )
@@ -180,6 +183,7 @@ class TestWrites:
         clients, _ = client_and_queue
         ledger = _seeded()
         hold = ledger.reserve(
+            placement_key=f"placement-{uuid.uuid4()}",
             claim={"offering_mode": "vm", "gpu_count": 1, "host_id": "kvm1"},
             deal_ref={"listing_id": "listing-hold"},
         )
@@ -209,6 +213,7 @@ class TestReads:
         reservation_id = _committed("0xget")
         ledger = _container_module.resolved_capacity_ledger_service
         hold = ledger.reserve(
+            placement_key=f"placement-{uuid.uuid4()}",
             claim={"offering_mode": "vm", "gpu_count": 1, "host_id": "kvm1"},
             deal_ref={"escrow_uid": "0xhold"},
         )
@@ -247,6 +252,7 @@ class TestReads:
 
         async def committed(escrow_uid: str) -> str:
             reserved = await clients.site.reserve(
+                placement_key=f"placement-{uuid.uuid4()}",
                 claim={"offering_mode": offering_mode, "gpu_count": 1, "host_id": "kvm1"},
                 deal_ref={"escrow_uid": escrow_uid},
             )
@@ -274,6 +280,41 @@ class TestReads:
         assert listed[activated_lease].activated_at_utc == recorded
         assert (await seller.get_lease(unactivated)).activated_at_utc is None
         assert listed[unactivated].activated_at_utc is None
+
+    async def test_a_lease_shows_the_activation_deadline_its_commit_recorded(
+        self, client_and_queue, seller
+    ):
+        """A lease committed with an accepted deadline reads with the instant the
+        site recorded, through the seller's get and the operator's list; a lease
+        on which the site recorded none reads with none, never a default."""
+        clients, _ = client_and_queue
+        _seeded()
+        reserved = await clients.site.reserve(
+            placement_key=f"placement-{uuid.uuid4()}",
+            claim={"offering_mode": "vm", "gpu_count": 1, "host_id": "kvm1"},
+            deal_ref={"escrow_uid": "0xdeadline"},
+        )
+        committed = await clients.site.commit(
+            capacity_reservation_id=reserved["capacity_reservation_id"],
+            lease_start_utc=_START.isoformat(),
+            lease_end_utc=_END.isoformat(),
+            delivery_deadline_seconds=900,
+        )
+        with_deadline = reserved["capacity_reservation_id"]
+        recorded = datetime.fromisoformat(committed["activation_deadline_utc"])
+        without_deadline = _committed("0xno-deadline")
+        # A lease committed before the site recorded deadlines carries none.
+        with _container_module.resolved_session_factory() as db, db.begin():
+            db.get(CapacityReservation, without_deadline).activation_deadline_utc = None
+
+        assert (await seller.get_lease(with_deadline)).activation_deadline_utc == recorded
+        listed = {
+            lease.capacity_reservation_id: lease
+            for lease in (await clients.family.list_leases()).leases
+        }
+        assert listed[with_deadline].activation_deadline_utc == recorded
+        assert (await seller.get_lease(without_deadline)).activation_deadline_utc is None
+        assert listed[without_deadline].activation_deadline_utc is None
 
 
 class TestRelease:

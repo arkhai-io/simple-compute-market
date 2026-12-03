@@ -1,5 +1,6 @@
 """The api family's authority: keys, grants, consumption, and quota as capacity, composed by a service root."""
 
+from arkhai_api_authority.admission import ResolvedReplayStore, admission_core, replay_store, route_table
 from arkhai_api_authority.database import (
     IncompatibleDatabase,
     check_database,
@@ -22,8 +23,10 @@ __all__ = [
     "IncompatibleDatabase",
     "IssuanceError",
     "KeysService",
+    "ResolvedReplayStore",
     "RouteRefusal",
     "SystemRouteService",
+    "admission_core",
     "authority_chain",
     "check_database",
     "create_db_engine",
@@ -32,6 +35,8 @@ __all__ = [
     "initialize",
     "load_pool_directory",
     "migrate_database",
+    "replay_store",
     "require_migrated",
+    "route_table",
     "site_route_contracts",
 ]

@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import json
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 from unittest.mock import patch
 
 from market_core.schemas import Agreement, SettlementOption, derive_settlement_option_id
@@ -27,10 +28,10 @@ from arkhai_api_buying.guards import (  # noqa: F401 — registers the middlewar
 from market_alkahest.schemas import EscrowProposal
 from market_identity import (
     Eip191Signer,
-    ResponseEnvelope,
+    Signer,
     TrustedIdentitySet,
-    canonical_body_hash,
-    sign_response,
+    sign_market_response,
+    verify_market_request,
 )
 
 
@@ -85,9 +86,30 @@ class _MockResponse:
         pass
 
 
-def _request_header(req, name: str) -> str:
-    lowered = name.lower()
-    return next(value for key, value in req.header_items() if key.lower() == lowered)
+def _signed_answer(req, signer: Signer, payload: dict, *, operation: str, resource: str) -> _MockResponse:
+    """The seller's signed answer to ``req``, which it first verifies as the
+    storefront does: a version 3 request for ``operation`` on ``resource``,
+    addressed to the seller."""
+
+    query = urlsplit(req.full_url).query
+    verified = verify_market_request(
+        method=req.get_method(),
+        headers=dict(req.header_items()),
+        body=req.data or b"",
+        query="?" + query if query else "",
+    )
+    assert verified.verified and verified.request is not None, verified.code
+    assert (verified.request.operation, verified.request.resource) == (operation, resource)
+    assert verified.request.addressed_to(signer.identity)
+    text = json.dumps(payload)
+    signed = sign_market_response(
+        signer=signer,
+        status=200,
+        body=text.encode("utf-8"),
+        request=verified.request.binding,
+        created=verified.request.created,
+    )
+    return _MockResponse(status=200, text=text, headers=signed.headers)
 
 
 def _urlopen_fake(responses, captured=None):
@@ -163,30 +185,7 @@ def _urlopen_fake(responses, captured=None):
             if is_opening
             else req.full_url.rsplit("/", 1)[-1]
         )
-        signed = sign_response(
-            signer=_SELLER_SIGNER,
-            envelope=ResponseEnvelope(
-                role="seller",
-                principal=_SELLER_SIGNER.identity,
-                method=req.get_method(),
-                operation=operation,
-                resource=resource,
-                request_id=_request_header(req, "X-Market-Request-ID"),
-                timestamp=int(_request_header(req, "X-Market-Timestamp")),
-                status=200,
-                body_hash=canonical_body_hash(payload),
-            ),
-        )
-        headers = {
-            "X-Market-Signature-Version": signed.protocol,
-            "X-Market-Identity-Scheme": signed.principal.scheme.value,
-            "X-Market-Identity-Identifier": signed.principal.identifier,
-            "X-Market-Role": signed.role,
-            "X-Market-Request-ID": signed.request_id,
-            "X-Market-Timestamp": str(signed.timestamp),
-            "X-Market-Signature": signed.proof.value,
-        }
-        return _MockResponse(status=200, text=json.dumps(payload), headers=headers)
+        return _signed_answer(req, _SELLER_SIGNER, payload, operation=operation, resource=resource)
 
     return _fn
 

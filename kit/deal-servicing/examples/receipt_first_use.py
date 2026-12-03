@@ -1,12 +1,16 @@
 """Drive shipped receipts with both published claim signature schemes."""
 
 import asyncio
+import sqlite3
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import httpx
 from fastapi import FastAPI
+from market_authenticated_requests import (
+    SQLITE_REPLAY_TABLE_MIGRATION, AdmissionCore, Unauthenticated, install, sqlite_replay_store,
+)
 from market_arkhai_mediation.adapter import MediationAdapter
 from market_arkhai_mediation.client import MediationClient, MediationCredential
 from market_arkhai_mediation.fixtures import market_signer
@@ -23,7 +27,7 @@ from pydantic import SecretStr
 from market_deal_servicing import (
     DealWatch, DeliveryIngress, DeliveryRecord, EndService, EndSession, LifecycleRouteBinding,
     LifecycleRouteServices, PhysicalResult, SellerDeal, SellerServicing, SellerSession, create_lifecycle_router,
-    create_payment_observations, create_schema,
+    create_payment_observations, create_schema, lifecycle_outcome_capture,
 )
 from market_deal_servicing.evidence import transaction
 
@@ -65,6 +69,7 @@ async def main():
                     # The storefront chain's migrations, which no session runs.
                     create_schema(conn)
                     create_payment_observations(conn)
+                    SQLITE_REPLAY_TABLE_MIGRATION.apply(conn)
                     EndSession(conn).register(DeliveryRecord(
                         negotiation_id="example", seller=seller.identity, commitment_ref=commitment,
                         start_at=now - 100, committed_at=now - 100, term_end=now + 1000, progress="active",
@@ -84,11 +89,18 @@ async def main():
                 services = LifecycleRouteServices(
                     seller=svc, binding=lambda _: LifecycleRouteBinding(
                         buyer=buyer.identity, seller=seller.identity, settlement=True,
-                    ), signer=seller, administrators=TrustedIdentitySet(identities=(seller.identity,)),
-                    peer=peer_handler, ingress=ingress, end=end,
+                    ), peer=peer_handler, ingress=ingress, end=end,
                 )
-                app = FastAPI()
-                app.include_router(create_lifecycle_router(lambda _: services))
+                # The storefront's admission core: the seller signs, and the
+                # buyer route admits only its Agreement's buyer.
+                core = AdmissionCore(
+                    signer=lambda: seller, trust=lambda _role: TrustedIdentitySet(identities=(buyer.identity,)),
+                    store=sqlite_replay_store(lambda: sqlite3.connect(path)),
+                    on_signed_outcome=lifecycle_outcome_capture(lambda: services),
+                )
+                router_app = FastAPI()
+                router_app.include_router(create_lifecycle_router(lambda: services, core=core))
+                app = install(router_app, core, unauthenticated=Unauthenticated.of())
                 async with LifecycleClient(
                     "http://fixture", buyer, TrustedIdentitySet(identities=(seller.identity,)),
                     transport=httpx.ASGITransport(app=app),

@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from compute_provisioning_service import container as _container_module
 from compute_provisioning_service.controllers.route_errors import routed, routed_async
+from compute_provisioning_service.admission import admitted_principal
 
 router = APIRouter(prefix="/contract/leases", tags=["leases"])
 
@@ -59,7 +60,7 @@ async def terminate_lease(
     service: LeaseRouteService = Depends(_service),
 ) -> LeaseView:
     return await routed_async(lambda: service.terminate(
-        capacity_reservation_id, body, caller=request.state.marketplace_principal.model_dump(mode="json"),
+        capacity_reservation_id, body, caller=admitted_principal(request).model_dump(mode="json"),
     ))
 
 
@@ -101,5 +102,5 @@ async def force_release(
     service: LeaseRouteService = Depends(_service),
 ) -> LeaseView:
     return await routed_async(lambda: service.force_release(
-        capacity_reservation_id, body, caller=request.state.marketplace_principal.model_dump(mode="json"),
+        capacity_reservation_id, body, caller=admitted_principal(request).model_dump(mode="json"),
     ))

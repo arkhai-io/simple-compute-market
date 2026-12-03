@@ -1,8 +1,9 @@
 # lane-double-controls
 
 The control contract of the end-to-end lanes' doubles, the payments double
-(`tools/payments-lane-double`) and the mediation double
-(`tools/mediation-lane-double`), and of the API-credits lane's sample app
+(`tools/payments-lane-double`), the mediation double
+(`tools/mediation-lane-double`) and the account double
+(`tools/account-lane-double`), and of the API-credits lane's sample app
 (`domains/apicredits/sample-app`), which serves its time control alone: the
 contract a party serves and a scenario calls. The inference lane's gateway
 (`domains/inference/gateway-service`), a published package, serves the time
@@ -26,9 +27,9 @@ behind their tokens and outside their metering gates.
 
 | Route | Parties | Control |
 |---|---|---|
-| `POST /test/rules` | both doubles | install a when→then rule |
-| `GET /test/rules` | both doubles | list rules with their matched and waiting counts |
-| `DELETE /test/rules/{rule_id}` | both doubles | remove a rule, whatever its state |
+| `POST /test/rules` | every double | install a when→then rule |
+| `GET /test/rules` | every double | list rules with their matched and waiting counts |
+| `DELETE /test/rules/{rule_id}` | every double | remove a rule, whatever its state |
 | `POST /test/rules/{rule_id}/resume` | mediation | release a ruling held before its effects |
 | `POST /test/time` | every party, under injected time | set the party's injected time forward |
 | `GET /test/status` | every party | the party's time and the installed contract hashes |
@@ -38,6 +39,10 @@ behind their tokens and outside their metering gates.
 | `GET /test/cases?transaction=…` | mediation | list a transaction's cases |
 | `POST /test/cases/{case_ref}/decide` | mediation | an operator's ruling on an open case |
 | `POST /test/cases/{case_ref}/close` | mediation | close an open case without ruling |
+| `POST /test/accounts` | account | program the account that signs in, with its key or one derived from its subject |
+| `POST /test/device-authorizations/{user_code}/approve` | account | approve a pending device code for the programmed account |
+| `POST /test/accounts/{subject}/refresh-tokens/expire` | account | expire every live refresh token of an account |
+| `POST /test/accounts/{subject}/refresh-tokens/revoke` | account | revoke every live refresh token of an account, and the access tokens issued under them |
 
 Each party reads the time of the world from one source, the time component's
 ([`tools/injected-time`](../injected-time/README.md)), installed from its own
@@ -69,6 +74,15 @@ at least one part: a transaction
 with no running rate part is refused, so a reservation stage run too early or
 against the wrong deal fails where it runs.
 
+The account double signs in the last account programmed (`AccountProgram`,
+`{"subject": <UUID>, "key": <Ed25519 private JWK>}`, the key optional), answering
+its subject and public key (`AccountView`); programming a subject it holds with
+another key replaces that key, which an account service never does, so a scenario
+can have an account's key written back differ from the one written back before. A device
+approval answers the user code and the subject (`DeviceApproved`), and ending an
+account's refresh tokens how many it ended (`RefreshTokensEnded`), so a scenario
+expiring or revoking before any login is told it ended none.
+
 A rule (`Rule`) names a `rule_id`, a `match`, and exactly one action:
 
 - `refusal` `{status, code}` answers a matching call with that published error;
@@ -77,7 +91,9 @@ A rule (`Rule`) names a `rule_id`, a `match`, and exactly one action:
 - `unavailable` abandons every API response while it is installed;
 - `filing_answer` answers a matching mediation filing `pending`, `error` with a
   contract failure code, or `rejected` with a contract refusal reason;
-- `ruling` `{basis, delivery_end, effects, close}` rules a matching mediation
+- `ruling` `{basis, delivery_end, effects, close}`, with an optional
+  `delivery_end_at` stating the delivery end's instant, the ruling's time where it
+  states none, rules a matching mediation
   case, optionally held at `pause_before_effects` until resumed. The gate holds
   the delivery end with the other effects, recorded `prepared`; since the
   marketplace's watch records an end from a delivery-end effect whatever its
@@ -88,7 +104,9 @@ A call matches when every `match` entry equals the call's property of that name.
 `match` is always stated: `{}` is every call of the double, and a rule without
 one is refused. An `unavailable` rule's `match` is `{}`. The payments double
 matches on `route`, `account`, `event` and `transaction`; the mediation double on
-`operation`, `filer`, `kind`, `cause` and `transaction`. A ruling's basis and
+`operation`, `filer`, `kind`, `cause` and `transaction`; the account double on its
+endpoint's `route`, its refusals naming an OAuth or bearer error code, and it takes
+neither filing answers nor rulings. A ruling's basis and
 effects are validated against the vendored mediation contract, through
 `market_arkhai_mediation.contract`; its delivery end is the `delivery_end` flag,
 never an effect, and an empty effect list is a ruling that moves no money.
@@ -113,6 +131,11 @@ wire as `ControlError`:
 | reserving a transaction the payments double does not hold | `404 transaction_not_found`; nothing changes |
 | reserving a transaction with no started, unstopped rate part | `409 no_running_rate_part`; nothing changes |
 | a reservation whose transaction or body is malformed | `422 invalid_request`; nothing changes |
+| approving a device code with no account programmed | `409 no_account_programmed`; nothing changes |
+| approving a user code the account double never issued | `404 device_code_not_found` |
+| approving a device code approved already or expired | `409 device_code_not_pending`; nothing changes |
+| programming an account with a key whose `x` is not the public key of its `d` | `422 invalid_request`; nothing is programmed |
+| ending the refresh tokens of an account never programmed | `404 account_not_found` |
 | setting the time of a wall-time double | `404 invalid_request`, no such control route |
 
 Deleting a rule that has matched is cleanup and answers `204`; listing a
@@ -143,11 +166,11 @@ threads at once and guards its own state.
 
 `tls/generate.py` derives the lane CA's key and each double's leaf key from fixed
 seeds and writes the CA certificate (`lane-ca.pem`), and for each double its leaf
-certificate and key: `payments-double.pem` and `mediation-double.pem`, each for
-its service name, `localhost` and `127.0.0.1`, with `.key.pem` keys. Serials and
-validity, ending 9999-12-31, are fixed and Ed25519 signatures are deterministic,
-so the output is the same bytes on every run. One CA issues both leaves, so a
-caller trusts both doubles through one CA bundle.
+certificate and key: `payments-double.pem`, `mediation-double.pem` and
+`account-double.pem`, each for its service name, `localhost` and `127.0.0.1`, with
+`.key.pem` keys. Serials and validity, ending 9999-12-31, are fixed and Ed25519
+signatures are deterministic, so the output is the same bytes on every run. One CA
+issues every leaf, so a caller trusts every double through one CA bundle.
 
 Every seed, the CA and the leaves are public development values, for lanes and
 local releases: the CA's private key is never written to a file, but its seed is

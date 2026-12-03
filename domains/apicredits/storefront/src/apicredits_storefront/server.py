@@ -2,7 +2,8 @@
 
 The lifespan resolves the container's singletons and starts the background
 tasks; the controllers, bindings of the selling library's route services,
-mount after the module-level app exists.
+mount after the module-level app exists. Every authenticated route admits
+through the storefront's admission core, which wraps the whole application.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
+from arkhai_api_selling.admission import UNAUTHENTICATED_PATHS
 from arkhai_api_selling.lifecycle import (
     ListingSeed,
     loop_controller,
@@ -544,8 +546,8 @@ def build_api_credits_storefront_app(
                 description=(
                     "Seller-side storefront for the Arkhai API-credits "
                     "marketplace.\n\n"
-                    "Admin and authenticated endpoints require the shared "
-                    "scheme-tagged marketplace request-signature version 2 headers."
+                    "Admin and authenticated endpoints require the marketplace "
+                    "request signature, version 3."
                 ),
                 version="1.0.0",
                 root_path=settings.gateway.root_path,
@@ -569,7 +571,8 @@ def build_api_credits_storefront_app(
                     trading_pause_router,
                     *((time_router,) if StorefrontTimeRouteService().mounted else ()),
                 ),
-                middleware=(_container.AUTH.sign_responses,),
+                admission=_container.ADMISSION.core,
+                unauthenticated=UNAUTHENTICATED_PATHS,
             ),
         )
     )

@@ -17,19 +17,8 @@ import logging
 
 import pytest
 
-import uuid
-from datetime import datetime, timezone
-
-from market_identity import (
-    EMPTY_BODY,
-    Identity,
-    RequestEnvelope,
-    TrustedIdentitySet,
-    canonical_body_hash,
-    create_signer,
-    sign_request,
-)
-from storefront_client import SyncStorefrontClient
+from market_identity import Identity, TrustedIdentitySet, create_signer
+from storefront_client import SyncStorefrontClient, build_authenticated_request
 
 log = logging.getLogger(__name__)
 
@@ -66,11 +55,12 @@ def seller_client(seller_api_url: str, seller_settings: dict) -> SyncStorefrontC
 
 
 def _signed_status_headers(seller_settings: dict) -> dict[str, str]:
-    """v2 headers for GET /api/v1/system/status as the storefront administrator.
+    """Version 3 headers for GET /api/v1/system/status as the storefront administrator.
 
-    The route is an administrator operation, so a raw probe has to sign like
-    any other caller. Kept as a helper because two checks below read the
-    response directly rather than through the typed client.
+    The route is an administrator operation with no target, so a raw probe signs
+    like any other caller, addressed to the storefront's own principal. Kept as a
+    helper because two checks below read a degraded 503's body, which the typed
+    client raises on.
     """
     credential = seller_settings.get("admin_credential", "")
     if not credential:
@@ -81,28 +71,14 @@ def _signed_status_headers(seller_settings: dict) -> dict[str, str]:
     signer = create_signer(
         str(seller_settings.get("admin_scheme") or "eip191"), str(credential)
     )
-    authenticated = sign_request(
+    publisher = create_signer("eip191", seller_settings["private_key"]).identity
+    return build_authenticated_request(
         signer=signer,
-        envelope=RequestEnvelope(
-            role="admin",
-            principal=signer.identity,
-            method="GET",
-            operation="admin_system_status",
-            resource="system/status",
-            request_id=uuid.uuid4().hex,
-            timestamp=int(datetime.now(timezone.utc).timestamp()),
-            body_hash=canonical_body_hash(EMPTY_BODY),
-        ),
-    )
-    return {
-        "X-Market-Signature-Version": authenticated.protocol,
-        "X-Market-Identity-Scheme": authenticated.principal.scheme.value,
-        "X-Market-Identity-Identifier": authenticated.principal.identifier,
-        "X-Market-Role": authenticated.role,
-        "X-Market-Request-ID": authenticated.request_id,
-        "X-Market-Timestamp": str(authenticated.timestamp),
-        "X-Market-Signature": authenticated.proof.value,
-    }
+        role="admin",
+        method="GET",
+        operation="admin_system_status",
+        audience=TrustedIdentitySet(identities=(publisher,)),
+    ).headers
 
 
 @pytest.mark.storefront

@@ -105,7 +105,7 @@ def test_an_unknown_issuance_or_key_is_the_recorded_404():
 )
 def test_a_refused_consumption_is_recorded_status_and_body(record, outcome):
     service = AuthorityRouteService(_Keys(consume=outcome))
-    status, body = _refusal(lambda: service.consume("k", amount=1, idempotency_key=None))
+    status, body = _refusal(lambda: service.consume("k", amount=1, idempotency_key="r0"))
     assert {"status": status, "body": body} == REFUSALS[record]
 
 
@@ -113,7 +113,7 @@ def test_an_admitted_consumption_and_a_batch_pass_through():
     outcome = {"ok": True, "consumed": 1, "balance": 4}
     service = AuthorityRouteService(_Keys(consume=outcome, consume_batch=[outcome, {"ok": False}]))
     assert service.consume("k", amount=1, idempotency_key="r1") == outcome
-    assert service.consume_batch([{"key_id": "k", "amount": 1}]) == {"results": [outcome, {"ok": False}]}
+    assert service.consume_batch([{"key_id": "k", "amount": 1, "idempotency_key": "b1"}]) == {"results": [outcome, {"ok": False}]}
 
 
 def test_an_adjustment_below_zero_is_the_recorded_409():
@@ -173,13 +173,13 @@ def test_a_scope_or_terms_refusal_of_issuance_names_its_reason(reason, status):
 
 def test_a_consumption_outside_the_keys_scope_is_a_403():
     routes = AuthorityRouteService(_Keys(consume={"ok": False, "reason": "key_out_of_scope", "balance": 0}))
-    assert _refusal(lambda: routes.consume("ak_1", amount=1, idempotency_key=None, service="svc")) == (
+    assert _refusal(lambda: routes.consume("ak_1", amount=1, idempotency_key="r2", service="svc")) == (
         403, {"error": "key_out_of_scope", "balance": 0},
     )
 
 
 def test_a_consumption_at_another_amount_than_the_pinned_charge_is_a_409_carrying_the_balance():
     routes = AuthorityRouteService(_Keys(consume={"ok": False, "reason": "charge_mismatch", "balance": 10}))
-    assert _refusal(lambda: routes.consume("ak_1", amount=2, idempotency_key=None)) == (
+    assert _refusal(lambda: routes.consume("ak_1", amount=2, idempotency_key="r3")) == (
         409, {"error": "charge_mismatch", "balance": 10},
     )

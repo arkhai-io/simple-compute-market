@@ -36,7 +36,7 @@ dev = [
     "arkhai-api>=0.2.0",
     "arkhai-api-client>=0.1.0",
     "arkhai-kit-site-client",
-    "arkhai-kit-identity==0.5.0",
+    "arkhai-kit-identity==0.7.0",
 ]
 
 [tool.pytest.ini_options]

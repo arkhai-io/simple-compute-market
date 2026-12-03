@@ -4,7 +4,8 @@ The chain begins with one baseline per package whose tables the database
 holds, each fixed DDL, composed in foreign-key order: the resource pools, the
 authority's keys, grants and consumption, and the site ledger it hosts as its
 quota ledger. The site ledger's later migrations follow, then its repair of a
-bucket's host index, then the authority's own. The baselines reproduce the
+bucket's host index, then the authority's own, then the admission core's
+replay table. The baselines reproduce the
 database the marketplace v0.3.0 release's API-credit service built at startup,
 but for that index, which the site ledger's baseline names and that release,
 building the ledger from its models, left out; the repair creates it on an
@@ -22,6 +23,7 @@ See openspec/specs/deployment-state/spec.md#requirement-service-owned-migration-
 
 from __future__ import annotations
 
+from market_authenticated_requests.sqlalchemy_support import SQLALCHEMY_REPLAY_TABLE_MIGRATION
 from market_resource_pools.migrations import BASELINE as POOLS_BASELINE
 from market_schema_migrations import Chain, Floor, Migration
 from market_site.migrations import BASELINE as SITE_BASELINE
@@ -129,6 +131,11 @@ def authority_chain(*, service: str, command: str, floor: Floor) -> Chain[Connec
         service=service,
         command=command,
         baselines=(POOLS_BASELINE, AUTHORITY_BASELINE, SITE_BASELINE),
-        migrations=(*SITE_MIGRATIONS, CAPACITY_BUCKET_HOST_INDEX, *MIGRATIONS),
+        migrations=(
+            *SITE_MIGRATIONS,
+            CAPACITY_BUCKET_HOST_INDEX,
+            *MIGRATIONS,
+            SQLALCHEMY_REPLAY_TABLE_MIGRATION,
+        ),
         floor=floor,
     )

@@ -1,126 +1,137 @@
-"""Every route FastAPI actually registered is either excluded or has a signed contract."""
+"""Every mounted route is declared by a contract or marked unauthenticated.
+
+Checked against the routes the application registered, through the admission
+core's own inventory, the check that refuses the service's startup: a route
+neither table declares nor any mark covers is refused at startup, so it fails
+here first. The other direction is checked too: a contract no mounted route
+serves reads as coverage of a route that does not exist.
+
+The application is composed under injected time, so the time-setting route is
+mounted and its contract served.
+"""
 
 from __future__ import annotations
 
+import importlib
+import sys
+from collections.abc import Iterator
+from types import ModuleType
+
+import injected_time
 import pytest
-from market_site.auth import (
-    CAPACITY_ROUTE_CONTRACTS,
-    EXCLUDED_PATHS,
-    resolve_site_route,
+from market_authenticated_requests import (
+    DOCUMENTATION_PATHS,
+    RouteInventoryError,
+    Unauthenticated,
+    install,
+    undeclared_routes,
 )
-from arkhai_api_contracts.operations import SYSTEM_TIME
-from starlette.routing import Route
+from arkhai_api_authority import site_route_contracts
+from market_authenticated_requests.application import served_routes
+from market_site.auth import CAPACITY_ROUTE_CONTRACTS, SiteRouteTable
 
-from inference_service import main
-from inference_service.main import INFERENCE_ROUTE_CONTRACTS
-
+INFERENCE_ROUTE_CONTRACTS = site_route_contracts()
 ALL_CONTRACTS = INFERENCE_ROUTE_CONTRACTS + CAPACITY_ROUTE_CONTRACTS
 
-#: Substituted for each templated path segment.
-_SAMPLE_SEGMENT = "sample-id"
+#: The paths served without authentication: liveness, the versioned health and
+#: version probes an orchestrator holding no credential reads, and the OpenAPI
+#: pages.
+UNAUTHENTICATED_PATHS = frozenset(
+    {
+        "/health",
+        "/api/v1/system/health",
+        "/api/v1/system/version",
+        "/docs",
+        "/docs/oauth2-redirect",
+        "/openapi.json",
+        "/redoc",
+    }
+)
 
-#: `kit/site`'s defaults plus the docs' OAuth2 redirect and the health/version
-#: pair an orchestrator probes without a credential.
-_UNSIGNED_PATHS = EXCLUDED_PATHS | {
-    "/docs/oauth2-redirect",
-    "/api/v1/system/health",
-    "/api/v1/system/version",
-}
-
-
-def _iter_api_routes(routes, prefix: str = "") -> "list[tuple[str, object]]":
-    """Flatten included routers, whether spliced into `app.routes` or kept in a wrapper.
-
-    Both shapes are walked so the test cannot pass enumerating only the docs routes.
-    """
-    flattened: list[tuple[str, object]] = []
-    for route in routes:
-        if isinstance(route, Route):
-            flattened.append((prefix, route))
-            continue
-        original = getattr(route, "original_router", None)
-        if original is None or not getattr(original, "routes", None):
-            continue
-        # In this shape the wrapper, not the child route, carries the mount prefix.
-        context = getattr(route, "include_context", None)
-        child_prefix = prefix + (getattr(context, "prefix", "") or "")
-        flattened.extend(_iter_api_routes(original.routes, child_prefix))
-    return flattened
-
-
-def _mounted_routes(app) -> list[tuple[str, str]]:
-    mounted: list[tuple[str, str]] = []
-    api_routes = _iter_api_routes(app.routes)
-    assert api_routes, "no routes enumerated; this test would check nothing"
-    for route_prefix, route in api_routes:
-        full_path = route_prefix + route.path
-        if full_path in _UNSIGNED_PATHS:
-            continue
-        concrete = full_path
-        while "{" in concrete:
-            start = concrete.index("{")
-            end = concrete.index("}", start)
-            concrete = concrete[:start] + _SAMPLE_SEGMENT + concrete[end + 1 :]
-        for method in sorted(route.methods or ()):
-            if method in {"HEAD", "OPTIONS"}:
-                continue
-            mounted.append((method, concrete))
-    return mounted
+_MODULES = (
+    "inference_service.main",
+    "inference_service.admission",
+    "inference_service.identity",
+    "inference_service.config",
+    "inference_service.container",
+)
 
 
 @pytest.fixture(scope="module")
-def mounted():
-    return _mounted_routes(main.app)
+def main() -> Iterator[ModuleType]:
+    before = injected_time.installed()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("INFERENCE_TIME__SOURCE", "injected")
+        for name in _MODULES:
+            sys.modules.pop(name, None)
+        yield importlib.import_module("inference_service.main")
+    for name in _MODULES:
+        sys.modules.pop(name, None)
+    injected_time.install(before)
 
 
-def test_every_mounted_route_resolves_to_a_contract(mounted):
-    unmatched = []
-    for method, path in mounted:
-        try:
-            resolve_site_route(method, path, {}, contracts=ALL_CONTRACTS)
-        except ValueError:
-            unmatched.append(f"{method} {path}")
-    assert not unmatched, (
-        "routes are mounted with no signed contract, so the middleware will "
-        f"refuse them as unknown: {unmatched}"
-    )
+def _mounted(main: ModuleType) -> list[tuple[str, str]]:
+    mounted = [
+        (method, route.path)
+        for route in served_routes(main.api)
+        for method in sorted(getattr(route, "methods", None) or ())
+        if method not in {"HEAD", "OPTIONS"}
+    ]
+    assert mounted, "no routes enumerated; this test would check nothing"
+    return mounted
 
 
-def test_every_authority_contract_matches_a_mounted_route(mounted):
-    """An unreachable contract reads as coverage while a real route at another path goes unsigned."""
-    reachable = set()
-    for method, path in mounted:
-        for contract in INFERENCE_ROUTE_CONTRACTS:
-            try:
-                if contract.match(method, path, {}) is not None:
-                    reachable.add(contract.operation)
-            except ValueError:
-                # A body-resource contract matched, but the probe sent no body.
-                reachable.add(contract.operation)
-    # The time-setting route is mounted only under injected time, whichever
-    # source this process composed the service under.
-    conditional = {SYSTEM_TIME}
-    declared = {contract.operation for contract in INFERENCE_ROUTE_CONTRACTS}
-    assert declared - conditional == reachable - conditional, (
-        f"contracts matching no mounted route: {sorted(declared - reachable)}"
-    )
+def test_the_service_marks_exactly_its_probes_and_the_openapi_pages(main: ModuleType) -> None:
+    assert main.UNAUTHENTICATED.paths == UNAUTHENTICATED_PATHS
+    assert set(DOCUMENTATION_PATHS) <= UNAUTHENTICATED_PATHS
 
 
-def test_operations_are_unique_across_both_tables():
-    """A caller signs the operation, so a shared name would let one route's signature verify for another."""
+def test_every_mounted_route_is_declared_or_marked(main: ModuleType) -> None:
+    assert undeclared_routes(main.api, routes=SiteRouteTable(ALL_CONTRACTS), unauthenticated=main.UNAUTHENTICATED) == []
+
+
+def test_each_mark_names_a_mounted_route(main: ModuleType) -> None:
+    served = {path for _, path in _mounted(main)}
+
+    assert UNAUTHENTICATED_PATHS <= served
+
+
+def test_every_contract_serves_a_mounted_route(main: ModuleType) -> None:
+    mounted = _mounted(main)
+    unserved = [
+        contract.operation
+        for contract in ALL_CONTRACTS
+        if not any(contract.serves_template(method, path) for method, path in mounted)
+    ]
+
+    assert unserved == []
+
+
+def test_the_core_refuses_to_start_over_an_unmarked_version_probe(main: ModuleType) -> None:
+    """Without its mark, the version probe is a route the core neither admits
+    nor serves unauthenticated, and the core refuses the composition naming it."""
+    unmarked = Unauthenticated.of("/health", "/api/v1/system/health")
+
+    with pytest.raises(RouteInventoryError) as refused:
+        install(main.api, main.inference_core, routes=SiteRouteTable(ALL_CONTRACTS), unauthenticated=unmarked)
+
+    assert "/api/v1/system/version" in str(refused.value)
+
+
+def test_operations_are_unique_across_both_tables() -> None:
+    """One operation name per route, across the tables composed together: the
+    operation is what a caller signs, so two routes sharing one would let a
+    signature for one verify against the other."""
     operations = [contract.operation for contract in ALL_CONTRACTS]
     duplicates = {name for name in operations if operations.count(name) > 1}
     assert not duplicates, f"duplicate signed operation names: {duplicates}"
 
 
-def test_consume_is_reachable_by_the_gateway_only():
-    """The gateway may spend request credits but not mint or revoke them."""
-    by_operation = {c.operation: c for c in INFERENCE_ROUTE_CONTRACTS}
+def test_consume_is_reachable_by_the_gateway_only() -> None:
+    """The gateway may spend request credits but not mint or revoke them; the
+    storefront mints and revokes but does not spend."""
+    by_operation = {contract.operation: contract for contract in INFERENCE_ROUTE_CONTRACTS}
     for operation in ("credits_key_consume", "credits_key_consume_batch"):
-        contract = by_operation[operation]
-        assert contract.permits("service")
-        assert not contract.permits("seller")
+        assert by_operation[operation].roles == {"service", "admin"}, operation
     for operation in ("credits_issue", "credits_key_revoke", "credits_key_adjust"):
-        contract = by_operation[operation]
-        assert contract.permits("seller")
-        assert not contract.permits("service")
+        assert by_operation[operation].roles == {"seller", "admin"}, operation

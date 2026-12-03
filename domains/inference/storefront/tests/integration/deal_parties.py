@@ -134,7 +134,7 @@ async def running(monkeypatch, chain: ScriptedChain, authority: ScriptedAuthorit
             yield Parties(
                 seller=seller,
                 listings=ListingClient(
-                    seller, seller=SELLER_SIGNER.identity, request_model=PublishFromQuotaRequest
+                    seller, request_model=PublishFromQuotaRequest
                 ),
                 buyer=buyer,
                 admin=admin,

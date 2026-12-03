@@ -37,3 +37,16 @@ provider are in the operator handbook's
 A pool absent from the document is **disabled**: the document declares what the
 deployment offers, and a pool it does not name should not be scheduled
 ([`definition-documents.md`, "What a document does to entries it stops naming"](../../../docs/guidance/engineering/definition-documents.md#what-a-document-does-to-entries-it-stops-naming)).
+
+A pool's `policy_tags` may state `delivery_deadline_seconds`, in a pool document or
+through the pool API alike: a positive whole number of seconds, or the word `none`.
+Any other value refuses the write with the stored pool unchanged, a document entry
+reporting `invalid_delivery_deadline` at the tag's path. A pool stating nothing
+resolves its provider's declared default — 1800 seconds for `vm.ansible`, 7200 for
+`bare_metal.ansible`, none for a provider declaring none, as the API-credits provider
+does — and a pool stating `none` resolves none. The defaults are each provisioning
+adapter's data, not a service setting, and no setting turns the resolved value on or
+off ([architecture](architecture.md#capacity-bounds-and-listing-terms)). What the
+resolved value bounds, and what a change to the tag does to leases already committed,
+are the operator handbook's
+["Pool definitions"](../../../docs/operator-handbook.md#pool-definitions).

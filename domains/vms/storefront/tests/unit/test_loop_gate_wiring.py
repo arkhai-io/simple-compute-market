@@ -370,41 +370,55 @@ class TestCapacityEventPollers:
         )
 
 
-class TestIntroductionRetention:
+class TestIntroductionCustodyLoops:
 
-    async def test_the_sweep_is_registered_while_contact_exchange_is_composed(
-        self, long_intervals, collaborators, monkeypatch
-    ):
-        retention = SimpleNamespace(
-            policy=SimpleNamespace(sweep_interval_seconds=_LONG_INTERVAL)
-        )
+    @staticmethod
+    def _composed(monkeypatch, sweep_interval_seconds: float) -> None:
+        section = SimpleNamespace(retention_sweep_interval_seconds=sweep_interval_seconds)
         monkeypatch.setattr(
             container,
             "resolved_contact_exchange",
-            SimpleNamespace(retention=lambda: retention),
+            SimpleNamespace(config=lambda: section),
         )
-        lifecycle.controller().request_pause(True)
-        startup._start_lifecycle_loops()
-        await asyncio.wait_for(lifecycle.await_quiescence(), timeout=_PROMPTLY)
+
+    async def test_the_sweep_and_rekey_are_registered_while_contact_exchange_is_composed(
+        self, long_intervals, collaborators, monkeypatch
+    ):
+        self._composed(monkeypatch, _LONG_INTERVAL)
+        with settings_overrides(
+            **{"introduction_custody.rekey_interval_seconds": _LONG_INTERVAL}
+        ):
+            lifecycle.controller().request_pause(True)
+            startup._start_lifecycle_loops()
+            await asyncio.wait_for(lifecycle.await_quiescence(), timeout=_PROMPTLY)
 
         assert set(lifecycle.registered_loop_names()) == {
             *_TIMED_LOOPS,
             lifecycle.CAPACITY_EVENTS_POLLER,
             lifecycle.INTRODUCTION_RETENTION,
+            lifecycle.INTRODUCTION_REKEY,
         }
         assert lifecycle.loop_states()[lifecycle.INTRODUCTION_RETENTION] == "paused"
+        assert lifecycle.loop_states()[lifecycle.INTRODUCTION_REKEY] == "paused"
 
     async def test_an_unusable_sweep_interval_refuses_startup_by_its_key(
         self, long_intervals, collaborators, monkeypatch
     ):
         """Checked before any loop registers, so none starts."""
-        retention = SimpleNamespace(policy=SimpleNamespace(sweep_interval_seconds=10**11))
-        monkeypatch.setattr(
-            container,
-            "resolved_contact_exchange",
-            SimpleNamespace(retention=lambda: retention),
-        )
+        self._composed(monkeypatch, 10**11)
         with pytest.raises(ValueError, match="retention_sweep_interval_seconds"):
             startup._start_lifecycle_loops()
+
+        assert lifecycle.registered_loop_names() == []
+
+    @pytest.mark.parametrize("interval", [0, -5, 10**11, "soon"])
+    async def test_an_unusable_rekey_interval_refuses_startup_by_its_key(
+        self, long_intervals, collaborators, monkeypatch, interval
+    ):
+        """Checked before any loop registers, so none starts."""
+        self._composed(monkeypatch, _LONG_INTERVAL)
+        with settings_overrides(**{"introduction_custody.rekey_interval_seconds": interval}):
+            with pytest.raises(ValueError, match="introduction_custody.rekey_interval_seconds"):
+                startup._start_lifecycle_loops()
 
         assert lifecycle.registered_loop_names() == []

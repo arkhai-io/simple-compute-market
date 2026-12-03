@@ -12,7 +12,7 @@ from conftest import TLS
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 
-SERVICES = ("payments-double", "mediation-double")
+SERVICES = ("payments-double", "mediation-double", "account-double")
 
 
 @pytest.fixture

@@ -148,7 +148,8 @@ deal alive past the removal of the retiring entry, which ends the cutover. Each 
 optional but required on a retiring entry, and `retiring` (default false). A nonempty list must include the
 current `service_identity` as a non-retiring entry. With no list, that identity
 alone remains trusted. Receipt signatures are checked at `approvedAt`; snapshot
-signatures at `observedAt`. A valid current-key snapshot may attest an embedded
+signatures at `observedAt`
+([`adversarial-design.md`, "A record is verified as of the time it claims"](../../../docs/guidance/engineering/adversarial-design.md#a-record-is-verified-as-of-the-time-it-claims)). A valid current-key snapshot may attest an embedded
 receipt from a configured retiring identity valid at its approval, without
 rewriting the receipt or its proof. Callers pass their durable minimum event
 sequence to the shared snapshot verifier; wrong mode, deal or regressing state
@@ -160,7 +161,8 @@ storefront's clock and still decide a rate delivery phase; a snapshot observed a
 of that clock is fresh. The payment authority's clock and the storefront's are
 independent claims, so the window is a liveness allowance for skew and latency, not an
 ordering: every stop, end and funding bound is still checked at the storefront's own
-clock, and a staler snapshot answers pending until it is refreshed.
+clock, and a staler snapshot answers pending until it is refreshed
+([`adversarial-design.md`, "Freshness is a tolerance, not an order"](../../../docs/guidance/engineering/adversarial-design.md#freshness-is-a-tolerance-not-an-order)).
 
 Agreement attachment is set on each side. A buyer's `attach_agreement` (default `false`)
 attaches the exact Agreement when it approves a payment; setting it in a seller
@@ -209,15 +211,22 @@ period with the capped penalty; an operator's ruling of a buyer's contested case
 unproven there, since no topology applied a ruling policy
 ([live verification summary](../../../docs/attachments/switch-on-hosted-per-period-vm/live-verification.md)).
 
-A recurring option's delivery deadline is the payments clause's
-`delivery_deadline_seconds` while no composition supplies a pool's deadline, which
-none does, and publication refuses a clause whose `dispute_window_seconds` does not
-cover that deadline plus the dispute authority's advertised minimum window
-(`dispute_window_before_delivery_deadline`). A default buyer refuses an option
-promising no deadline. The storefront enforces the deadline, recording a deal
-undelivered by then as the seller's non-delivery; the site does not, so a lease
-whose storefront stops servicing it keeps its capacity until an operator ends it or
-the term ends
+A compute option's delivery deadline, once or recurring, is the payments clause's
+`delivery_deadline_seconds` capped at the delivery deadline the candidate's pool
+resolves, and the pool's value where the clause states none; with neither, the
+option carries no deadline, and a default buyer refuses it
+([storefront publication, "One per-clause step for both compute domains"](../storefront-publication/architecture.md#one-per-clause-step-for-both-compute-domains)).
+A lowered clause value is reported in the storefront's derivation log as
+`delivery_deadline_capped_by_pool`. Publication refuses an option whose
+`dispute_window_seconds` does not cover its published deadline plus the dispute
+authority's advertised minimum window (`dispute_window_before_delivery_deadline`),
+that option alone. The storefront enforces the deadline, recording a deal undelivered
+by then as the seller's non-delivery; the site reclaims a lease never activated by the
+deadline the deal accepted, from its own commit, so a lease whose storefront stops
+before delivery frees its capacity at that deadline
+([operator handbook, "Leases the storefront has not delivered"](../../../docs/operator-handbook.md#leases-the-storefront-has-not-delivered)).
+A lease whose storefront stops after activation keeps its capacity until an operator
+ends it or the term ends
 ([operator handbook, "Serving rate deals"](../../../docs/operator-handbook.md#serving-rate-deals)).
 
 A buyer's root refuses `rate_servicing`, and a

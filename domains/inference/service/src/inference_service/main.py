@@ -5,18 +5,15 @@ from contextlib import asynccontextmanager
 
 import injected_time
 import uvicorn
-from arkhai_api_authority import load_pool_directory, site_route_contracts
-from arkhai_api_contracts import operations
+from arkhai_api_authority import load_pool_directory, route_table
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from market_site.auth import (
-    CAPACITY_ROUTE_CONTRACTS,
-    EXCLUDED_PATHS,
-    SiteAuthMiddleware,
-)
+from market_authenticated_requests import Unauthenticated, install
+from market_site.auth import HEALTH_PATH
 from market_site.router import make_capacity_router
 
 import inference_service.container as _container_module
+from inference_service.admission import inference_core
 from inference_service.config import settings
 from inference_service.controllers.keys_controller import make_keys_router
 from inference_service.controllers.system_controller import (
@@ -24,14 +21,7 @@ from inference_service.controllers.system_controller import (
     make_system_router,
     make_time_router,
 )
-from inference_service.identity import (
-    expected_principals,
-    require_signer,
-    signed_authentication_enabled,
-)
-
-# The authority's routes, adapted from the declarations its clients sign from.
-INFERENCE_ROUTE_CONTRACTS = site_route_contracts()
+from inference_service.identity import signed_authentication_enabled
 
 
 logging.basicConfig(
@@ -82,23 +72,29 @@ async def lifespan(_: FastAPI):
     require_signed_authentication()
     _container_module.init()
     logger.info("Database initialised")
-    yield
+    async with inference_core.sweeping():
+        yield
     logger.info("Shutdown complete")
 
 
-app = FastAPI(
+# The FastAPI application; the admission core wraps it as ``app`` below, once
+# every route is mounted.
+api = FastAPI(
     title="Inference Service",
     version="0.1.0",
     description=(
         "Keys, prepaid request-credit grants, and consumption accounting for "
         "inference sold on the marketplace, plus this site's quota ledger.\n\n"
         "## Authentication\n\n"
-        "Every non-health request carries a marketplace signature, and "
-        "every response is signed in return -- refusals included. Callers "
+        "Every request but health, the version probe and the OpenAPI pages "
+        "carries a marketplace signature under the version 3 request "
+        "profile, and every answer naming a request is signed in return -- "
+        "refusals included. Callers "
         "are authorised by role: `seller` for the inference storefront, "
         "`service` for the inference gateway spending request credits, and "
         "`admin` for manual operation. A key's bearer secret authenticates "
-        "no route. `/health`, `/docs`, and `/redoc` bypass authentication."
+        "no route. `/health`, `/api/v1/system/health`, "
+        "`/api/v1/system/version` and the OpenAPI pages bypass authentication."
     ),
     openapi_tags=[
         {
@@ -120,24 +116,16 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Paths served without a signature: liveness and documentation only.
-_UNSIGNED_PATHS = EXCLUDED_PATHS | {
-    "/docs/oauth2-redirect",
+# Paths served without a signature: liveness, and the versioned health and
+# version pair an orchestrator probes holding no credential. The core marks the
+# OpenAPI pages itself.
+UNAUTHENTICATED = Unauthenticated.of(
+    HEALTH_PATH,
     "/api/v1/system/health",
     "/api/v1/system/version",
-}
-
-# A route mounted without a contract is refused rather than waved through.
-app.add_middleware(
-    SiteAuthMiddleware,
-    signer_provider=require_signer,
-    expected_principals=expected_principals,
-    contracts=INFERENCE_ROUTE_CONTRACTS + CAPACITY_ROUTE_CONTRACTS,
-    max_timestamp_skew=int(settings.get("max_timestamp_skew", 300)),
-    excluded_paths=_UNSIGNED_PATHS,
-    time_setting_operation=operations.SYSTEM_TIME,
 )
-app.add_middleware(
+
+api.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_credentials=True,
@@ -145,16 +133,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(make_health_router())
-app.include_router(
+api.include_router(make_health_router())
+api.include_router(
     make_system_router(lambda: _container_module.resolved_system_service),
     prefix="/api/v1",
 )
-app.include_router(
+api.include_router(
     make_keys_router(lambda: _container_module.resolved_route_service),
     prefix="/api/v1",
 )
-app.include_router(
+api.include_router(
     make_capacity_router(
         lambda: _container_module.resolved_capacity_ledger_service,
         # The resource-pool projection carries each pool's declarations, which
@@ -167,10 +155,14 @@ app.include_router(
 )
 # Mounted only under injected time; a wall-time service serves no such route.
 if injected_time.TimeRouteService(injected_time.installed()).settable:
-    app.include_router(
+    api.include_router(
         make_time_router(lambda: _container_module.resolved_system_service),
         prefix="/api/v1",
     )
+
+# The authority's contracts and the site's capacity contracts under the
+# admission core, which refuses to start over a route neither declares nor marks.
+app = install(api, inference_core, routes=route_table(), unauthenticated=UNAUTHENTICATED)
 
 
 if __name__ == "__main__":

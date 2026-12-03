@@ -1,6 +1,6 @@
 """API-credit agreement settlement and refunds through the canonical typed client.
 
-Routes, authentication and response-signing middleware, SQLite persistence, the
+Routes, the admission core, SQLite persistence, the
 payment settlement service and the failure policy are real. The credits issuance
 authority is a controlled fake, and the payments service is the kit's fake
 injected at ``PaymentsClient`` through the seller stage. Payment deals keep
@@ -35,6 +35,7 @@ from storefront_client import StorefrontClient, StorefrontClientError
 import apicredits_storefront.container as _container
 from apicredits_storefront.controllers.settle_controller import router, settlements_router
 from apicredits_storefront.domain_runtime import get_market_domain_contract
+from tests.admission import admitted
 from apicredits_storefront.services.fulfillment_service import build_api_credit_failure_policy
 from apicredits_storefront.container import SELLER_STAGES
 from apicredits_storefront.container import storefront_sqlite_client
@@ -181,8 +182,7 @@ async def harness(tmp_path):
         app = FastAPI()
         app.include_router(router)
         app.include_router(settlements_router)
-        app.middleware("http")(_container.AUTH.sign_responses)
-        transport = httpx.ASGITransport(app=app)
+        transport = httpx.ASGITransport(app=admitted(app))
         publishers = TrustedIdentitySet(identities=(SELLER.identity,))
         built = SimpleNamespace(
             db=db,

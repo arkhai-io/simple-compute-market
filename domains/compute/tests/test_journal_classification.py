@@ -13,14 +13,14 @@ def test_shared_journal_matching_and_pending_selection_preserve_controlling_fail
     event = SimpleNamespace(event_id="echo", effective_at=100, reason="command", caller="seller",
                             cause="termination", source_state="active", deadline_phase=None,
                             claimed_deadline=None)
-    failure = SimpleNamespace(kind="provisioning_failure", evidence_refs=["failure-proof"])
+    failure = SimpleNamespace(kind="provisioning_failure", evidence_refs=["failure-proof"], lawful=False)
     requests = [SimpleNamespace(source_ref="failure", source="fulfillment_failure", ended_at=100),
                 SimpleNamespace(source_ref="site-event:echo", source="lease_ended", ended_at=100)]
     classes = {"failure": failure, "site-event:echo": None}
 
     def classify(event):
         return site_classification(
-            event, seller="seller", term_end=200, available=True,
+            event, seller="seller", term_end=200, deadline=None, available=True, payment_unobserved=False,
             intents=[SimpleNamespace(intent_ref="command", kind="terminate", payload={"at": 100})],
             requests=requests, classifications=classes, termination_ref="command",
         )

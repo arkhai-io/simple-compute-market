@@ -1,12 +1,12 @@
 [project]
 name = "arkhai-compute-provisioning-service"
-version = "0.29.1"
+version = "0.30.1"
 license = "MIT"
 description = "Deployable cross-domain compute provisioning service"
 requires-python = ">=3.12"
 dependencies = [
     # The job view carrying its structured failure.
-    "arkhai-compute-provisioning-contracts>=0.18.0",
+    "arkhai-compute-provisioning-contracts>=0.19.0",
     # The first version exporting the site-declaration reader its tests read the
     # projection through.
     "arkhai-kit-resource-pools-contracts>=0.5.0",
@@ -28,16 +28,20 @@ dependencies = [
     "arkhai-kit-resource-pools>=0.11.0",
     # The first version exporting its table baseline, which the migration
     # chain composes.
-    "arkhai-kit-fulfillment>=0.8.0",
+    "arkhai-kit-fulfillment>=0.9.1",
     # The job record's structured failure and its migration, which the
     # chain composes.
     "arkhai-compute-provisioning>=0.31.0",
     # The engine the chain runs on, over the service's SQLAlchemy engine.
     "arkhai-kit-schema-migrations[sqlalchemy]>=0.2.0",
+    # The admission core every signed route admits through, and its replay
+    # store over the service's database.
+    "arkhai-kit-authenticated-requests[sqlalchemy]>=0.2.0",
+    "arkhai-request-replay>=0.1.0",
     # The executor classifying a failed run through the codec's classify.
     "arkhai-compute-provisioning-ansible>=0.10.0",
-    "arkhai-core-storefront-client==0.31.0",
-    "arkhai-kit-identity==0.5.0",
+    "arkhai-core-storefront-client==0.31.2",
+    "arkhai-kit-identity==0.7.0",
     "dynaconf>=3.0.0",
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.34.0",
@@ -84,20 +88,20 @@ dev = [
     "arkhai-vms-provisioning-adapter>=0.22.0",
     # VM's typed operator client, which the integration suite drives VM's
     # routes with.
-    "arkhai-vms-provisioning-operator-client>=0.12.0",
+    "arkhai-vms-provisioning-operator-client>=0.13.0",
     "arkhai-bare-metal-provisioning-adapter>=0.16.0",
     # The bare-metal view's contract fixture, which the producer test validates
     # its projected views against.
     "arkhai-bare-metal>=0.13.0",
     # The canonical typed clients the integration suite drives every route with.
-    "arkhai-compute-provisioning-client>=0.13.0",
+    "arkhai-compute-provisioning-client>=0.14.0",
     "arkhai-kit-resource-pools-client>=0.1.0",
-    "arkhai-kit-site-client>=0.12.0",
+    "arkhai-kit-site-client>=0.14.0",
     # The storefront-side projection state and the aggregate it reads sites
     # through, which one integration test composes over the real site client
     # against this service.
-    "arkhai-kit-capacity-publication==0.12.2",
-    "arkhai-core-storefront>=0.14.0",
+    "arkhai-kit-capacity-publication==0.13.2",
+    "arkhai-core-storefront>=0.20.0",
     "pytest>=9.0.2",
     "pytest-asyncio>=0.23",
 ]

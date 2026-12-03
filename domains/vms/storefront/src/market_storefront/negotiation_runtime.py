@@ -933,11 +933,9 @@ async def _place_capacity_hold(
         return _HoldAttempt(
             await capacity_runtime.reserve(
                 binding,
+                placement_key=f"{acceptance.negotiation_id}:hold",
                 claim=claim,
-                deal_ref={
-                    **placement["deal_ref"],
-                    "placement_key": f"{acceptance.negotiation_id}:hold",
-                },
+                deal_ref=placement["deal_ref"],
                 ttl_seconds=capped_ttl,
                 lease_start_utc=acceptance.agreement.start_utc,
                 lease_duration_seconds=acceptance.agreement.duration_seconds,

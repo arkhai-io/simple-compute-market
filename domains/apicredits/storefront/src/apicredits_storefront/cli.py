@@ -234,9 +234,7 @@ def publish_cmd(
     try:
         with _open_storefront(url, signer) as client:
             result = SyncListingClient(
-                client,
-                seller=signer.identity,
-                request_model=_container.PublishFromQuotaRequest,
+                client, request_model=_container.PublishFromQuotaRequest
             ).publish_from_quota(request)
     except (StorefrontClientError, httpx.HTTPError) as exc:
         raise _refused(url, exc) from exc
@@ -254,16 +252,13 @@ def listings_cmd(
     """List the running storefront's local listings."""
     # Imported only once ``--config`` has run, as in ``publish``.
     import apicredits_storefront.container as _container
-    from apicredits_storefront.utils.config import resolve_identity_config
 
-    seller = resolve_identity_config().principal
     url = _storefront_url(storefront_url)
     try:
-        # The listing route is public, so the read needs no credential: the
-        # seller's public principal is all the listing client needs.
+        # The listing route is public, so the read needs no credential.
         with _open_storefront(url, None) as client:
             page = SyncListingClient(
-                client, seller=seller, request_model=_container.PublishFromQuotaRequest
+                client, request_model=_container.PublishFromQuotaRequest
             ).list_listings(status=status, limit=limit)
     except (StorefrontClientError, httpx.HTTPError) as exc:
         raise _refused(url, exc) from exc

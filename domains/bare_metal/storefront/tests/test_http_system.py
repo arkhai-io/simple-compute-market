@@ -11,19 +11,18 @@ import httpx
 import injected_time
 import pytest
 from compute_provisioning_contracts import COMPUTE_PROVISIONING_CONTRACT_VERSION
-from fastapi import Request
+from fastapi import APIRouter, Depends
+from market_authenticated_requests import AdmissionCore, RouteAdmission
 from market_alkahest import AlkahestChainProbe, ProbedChain
 from core_storefront.multi_registry_client import RegistryAuthorityTrust
 from fastapi.testclient import TestClient
-from market_identity import Eip191Signer, Identity, TrustedIdentitySet
+from market_identity import Eip191Signer, ExactRetry, Identity, TrustedIdentitySet
 
 from market_storefront_kit import StorefrontTimeRouteService
 from storefront_client import StorefrontClient
-from storefront_client.auth import build_authenticated_request
 from storefront_client.client import StorefrontClientError
 from storefront_client.models import HealthResponse
 
-from arkhai_bare_metal_storefront import api as storefront_api
 from arkhai_bare_metal_storefront.domain_runtime import get_market_domain_contract
 from arkhai_bare_metal_storefront.lifecycle_steps import (
     PUBLICATION,
@@ -49,6 +48,7 @@ from arkhai_bare_metal_storefront.site_clients import BareMetalSiteBinding
 from arkhai_bare_metal_storefront.sqlite_client import SQLiteClient
 from arkhai_bare_metal.fixtures.listing import LISTING_HARDWARE
 from held_loops import held_loop_controller
+from signed_requests import signed_request
 from settlement_compositions import alkahest_composition
 from site_trust import seeded_sites
 from test_publication_cycle import (
@@ -169,7 +169,7 @@ async def test_pause_is_admin_authenticated_and_process_local(tmp_path) -> None:
 
     # Rejection path: an unsigned request is refused before any state changes.
     with TestClient(first_app) as client:
-        assert client.post("/api/v1/admin/pause").status_code == 401
+        assert client.post("/api/v1/admin/pause").status_code == 400
     async with first_app.router.lifespan_context(first_app):
         async with _admin_client(first_app) as admin:
             paused = await admin.admin_pause()
@@ -195,45 +195,41 @@ async def _skewed_admin_requests(
 
     Raw requests, as a rejection-path test's are: the canonical client signs at
     the process's instant, the storefront's own, and cannot send a request
-    signed at another, so these are built with its request builder and only
-    their statuses are asserted. Under injected time the storefront's own time
-    route answers; under wall time it mounts none, so a stand-in behind the
-    storefront's administrator authentication, which only this module's route
-    helpers reach, takes its path, counting its calls.
+    signed at another. Under injected time the storefront's own time route
+    answers; under wall time it mounts none, so a stand-in admitting through the
+    storefront's core under the same declaration takes its path, counting its
+    calls.
     """
     runtime = _runtime(str(tmp_path / "storefront.db"))
-    app = _app(runtime)
     calls: list[int] = []
 
-    async def set_time(request: Request) -> dict[str, int]:
-        await storefront_api._admin(
-            request=request,
-            runtime=storefront_api._runtime(request),
-            operation="admin_time",
-            resource="time",
-            body=await storefront_api._request_body(request),
+    def stand_in(core: AdmissionCore) -> tuple[APIRouter, ...]:
+        if StorefrontTimeRouteService().mounted:
+            return ()
+        router = APIRouter()
+        admission = RouteAdmission(
+            core, operation="admin_time", roles={"admin"}, exact_retry=ExactRetry.RERUN
         )
-        calls.append(1)
-        return {"set": len(calls)}
 
-    if not StorefrontTimeRouteService().mounted:
-        app.add_api_route("/api/v1/admin/time", set_time, methods=["POST"])
-    setting = build_authenticated_request(
-        signer=ADMIN_SIGNER,
-        role="admin",
-        method="POST",
-        operation="admin_time",
-        resource="time",
-        body={"now": at},
-        timestamp=at,
+        @router.post("/api/v1/admin/time", dependencies=[Depends(admission)])
+        async def set_time() -> dict[str, int]:
+            calls.append(1)
+            return {"set": len(calls)}
+
+        return (router,)
+
+    app = build_bare_metal_storefront_app(
+        registry=build_bare_metal_storefront_registry(domain=runtime.domain),
+        runtime=runtime,
+        routers=stand_in,
     )
-    pause = build_authenticated_request(
-        signer=ADMIN_SIGNER,
-        role="admin",
-        method="POST",
-        operation="admin_pause",
-        resource="",
-        timestamp=at,
+    setting = signed_request(
+        ADMIN_SIGNER, role="admin", method="POST", operation="admin_time",
+        body={"now": at}, audience=SELLER_SIGNER, origin=at, created=at,
+    )
+    pause = signed_request(
+        ADMIN_SIGNER, role="admin", method="POST", operation="admin_pause",
+        audience=SELLER_SIGNER, origin=at, created=at,
     )
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(
@@ -241,9 +237,9 @@ async def _skewed_admin_requests(
         ) as raw:
             # The pause first: once the setting moves the time, an instant
             # skewed from the old one may be fresh.
-            pause_response = await raw.post("/api/v1/admin/pause", headers=pause.headers)
+            pause_response = await raw.post("/api/v1/admin/pause", headers=pause[0])
             set_response = await raw.post(
-                "/api/v1/admin/time", content=setting.content, headers=setting.headers
+                "/api/v1/admin/time", content=setting[1], headers=setting[0]
             )
     return set_response, pause_response, calls, runtime
 
@@ -258,9 +254,9 @@ async def test_under_injected_time_the_time_setting_operation_alone_is_admitted_
     setting, pause, _, runtime = await _skewed_admin_requests(tmp_path, at=start + skew)
 
     assert setting.status_code == status, setting.text
-    assert setting.headers["X-Market-Signature"]
+    assert setting.headers["Signature"]
     assert injected_source.now() == max(start, start + skew)
-    assert pause.status_code == 403
+    assert pause.status_code == 401
     assert runtime.trading_pause.paused is False
 
 
@@ -271,7 +267,7 @@ async def test_under_wall_time_the_time_setting_operation_keeps_its_freshness(
         tmp_path, at=injected_time.now() + 900
     )
 
-    assert setting.status_code == 403
+    assert setting.status_code == 401
     assert calls == []
 
 
@@ -451,7 +447,7 @@ async def test_the_publication_step_refuses_an_unsigned_request(tmp_path) -> Non
     with TestClient(app) as client:
         response = client.post("/api/v1/admin/lifecycle/publication/run-cycle")
 
-    assert response.status_code == 401
+    assert response.status_code == 400
     assert log == []
 
 
@@ -1089,7 +1085,7 @@ async def test_the_lifecycle_pause_refuses_an_unsigned_request(tmp_path) -> None
     with TestClient(app) as client:
         response = client.post("/api/v1/admin/lifecycle/pause")
 
-    assert response.status_code == 401
+    assert response.status_code == 400
     assert not runtime.loops.is_pause_requested()
 
 

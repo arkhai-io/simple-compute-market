@@ -40,6 +40,7 @@ from core_storefront.site_projections import (
     ProjectionIdentity,
     ProjectionState,
 )
+from market_resource_pools_contracts import projected_delivery_deadline
 
 from .capacity import CapacityBindingError, CapacityConfigurationError
 
@@ -136,6 +137,32 @@ class SiteProjectionState:
             if value is not None:
                 held[site_id] = list(value)
         return held
+
+    def pool_delivery_deadline(self, site_id: str, pool_id: str | None) -> int | None:
+        """The delivery deadline ``site_id`` projects for ``pool_id``, from its
+        held generation, or ``None`` where the pool projects none.
+
+        This is the deadline a composition caps its compute options' terms at,
+        read whenever it derives an option. A pool the site's held generation
+        does not carry resolves none. A site holding no generation is unknown,
+        not empty, so it raises :class:`CapacityBindingError` rather than let an
+        option publish its clause's deadline uncapped; so does a value present
+        but unreadable, as
+        :class:`~market_resource_pools_contracts.UnreadableDeliveryDeadline`,
+        whose pool publication already holds, since the declaration reader
+        marks it unresolvable.
+        """
+        if pool_id is None:
+            return None
+        pools = self.view(site_id, RESOURCE_POOL).value
+        if pools is None:
+            raise CapacityBindingError(
+                f"site {site_id!r} holds no resource-pool generation to read a delivery deadline from"
+            )
+        for pool in pools:
+            if str(pool.get("pool_id") or "").strip() == pool_id:
+                return projected_delivery_deadline(pool)
+        return None
 
     def view(self, site_id: str, family: str) -> ProjectionCacheView[Rows]:
         """State, identity, value, last error, and last confirmation of one family."""

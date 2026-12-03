@@ -97,6 +97,19 @@ def test_a_rule_the_module_deleted_itself_is_not_deleted_again() -> None:
     assert mediation.rules == {}
 
 
+def test_a_rule_is_installed_from_its_install_until_its_deletion_on_its_own_double() -> None:
+    payments, mediation = FakeDouble(), FakeDouble()
+
+    with rules_removed_after({"payments": payments.client(),
+                              "mediation": mediation.client()}) as rules:
+        assert not rules.installed("payments", "held")
+        rules.install("payments", _rule("held"))
+        assert rules.installed("payments", "held")
+        assert not rules.installed("mediation", "held")
+        rules.delete("payments", "held")
+        assert not rules.installed("payments", "held")
+
+
 def test_a_rule_left_holding_a_case_is_named_after_every_rule_is_deleted() -> None:
     payments, mediation = FakeDouble(), FakeDouble()
 

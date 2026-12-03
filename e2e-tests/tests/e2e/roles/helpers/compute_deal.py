@@ -58,8 +58,9 @@ def dry_run_storefront(storefront_admin_client, loop: str) -> dict:
 
 
 # A scenario that needs a shared service's timer held -- a storefront's
-# lifecycle loops, provisioning's fulfillment convergence or lease watchdog --
-# takes its lane's hold fixture for the whole module with `usefixtures`, listed
+# lifecycle loops, provisioning's fulfillment convergence, lease watchdog, event
+# delivery or capacity-reservation watchdog -- takes its lane's hold fixture for
+# the whole module with `usefixtures`, listed
 # first. Each fixture is one of the helpers below: the hold is taken before the
 # module's first stage, waits until every held loop reports itself at its gate,
 # and is released in a `finally` whatever the module's outcome. Stages assert a
@@ -216,6 +217,79 @@ def assert_lease_watchdog_held(provisioning_client) -> None:
         f"the lease watchdog is not held: {checks.get('lease_watchdog')!r}. The "
         "module takes its lane's `lease_watchdog_held` fixture with `usefixtures`."
     )
+
+
+@contextmanager
+def event_delivery_held(provisioning_client) -> Iterator[Any]:
+    """Hold a provisioning service's event delivery for a module, and release it after.
+
+    Event delivery is the only way the site reaches its storefront: a lease's
+    signed end report and its capacity-released callback. Held, a command or a
+    stepped lease cycle records them and sends nothing, so a stage that needs one
+    to reach the storefront steps one delivery cycle (`deliver_site_events`)
+    rather than finding it delivered, or not, by the time it looks. Yields the
+    worker's pause state once it is at its gate; resumed in the `finally`. See the
+    module-hold rule above.
+    """
+    try:
+        held = _until_held(
+            provisioning_client.pause_event_delivery,
+            lambda answer: answer.at_gate,
+            "event delivery",
+        )
+        log.info("[hold] event delivery held")
+        yield held
+    finally:
+        provisioning_client.resume_event_delivery()
+        log.info("[hold] event delivery resumed")
+
+
+def assert_event_delivery_held(provisioning_client) -> None:
+    """The module's event-delivery hold, read back through system status."""
+    checks = provisioning_client.get_system_status().checks
+    assert checks.get("event_delivery") == "paused", (
+        f"event delivery is not held: {checks.get('event_delivery')!r}. The module "
+        "takes its lane's `event_delivery_held` fixture with `usefixtures`."
+    )
+
+
+def deliver_site_events(provisioning_client) -> Any:
+    """Step the site's event delivery once: what the site recorded since the last
+    step -- a lease's end report, a capacity-released callback -- reaches its
+    storefront within this call, so the stage reads the storefront once after it.
+
+    In a held module this is the only way those sends leave. A stage shared with
+    a module that does not hold event delivery, such as one run by hand against
+    a real host, steps it the same way: a consumer's cycles run one at a time, so
+    this one waits for any timer cycle under way and finds nothing left to send
+    if the timer already sent it. A stage that runs only in held modules asserts
+    the hold first (`assert_event_delivery_held`).
+    """
+    cycle = provisioning_client.run_event_delivery_cycle()
+    log.info("[step] event delivery: %s", cycle.consumers)
+    return cycle
+
+
+@contextmanager
+def capacity_reservation_watchdog_held(provisioning_client) -> Iterator[Any]:
+    """Hold a provisioning service's capacity-reservation watchdog for a module.
+
+    Held, an uncommitted hold past its expiry lapses only when a stage steps the
+    watchdog or touches the ledger, never on the watchdog's own timer. Yields the
+    watchdog's pause state once it is at its gate; resumed in the `finally`. See
+    the module-hold rule above.
+    """
+    try:
+        held = _until_held(
+            provisioning_client.pause_capacity_reservation_watchdog,
+            lambda answer: answer.at_gate,
+            "the capacity-reservation watchdog",
+        )
+        log.info("[hold] capacity-reservation watchdog held")
+        yield held
+    finally:
+        provisioning_client.resume_capacity_reservation_watchdog()
+        log.info("[hold] capacity-reservation watchdog resumed")
 
 
 def wait_for_stage_event(
@@ -390,8 +464,10 @@ class SiteCapacity:
     def get_reservation(self, capacity_reservation_id: str) -> dict:
         return asyncio.run(self._client().get_reservation(capacity_reservation_id)) or {}
 
-    def reserve(self, *, claim: dict, deal_ref: dict) -> dict | None:
-        return asyncio.run(self._client().reserve(claim=claim, deal_ref=deal_ref))
+    def reserve(self, *, placement_key: str, claim: dict, deal_ref: dict) -> dict | None:
+        return asyncio.run(
+            self._client().reserve(placement_key=placement_key, claim=claim, deal_ref=deal_ref)
+        )
 
     def release(self, capacity_reservation_id: str) -> dict | None:
         """Release one reservation at the site, as its own lifecycle would."""

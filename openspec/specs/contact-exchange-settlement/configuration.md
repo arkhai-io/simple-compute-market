@@ -4,8 +4,9 @@ tags: [repository, configuration]
 
 # Contact-exchange configuration
 
-How a storefront composing `contact-exchange.v1` is given its seller's contacts and
-how long it keeps revealed ones, as this repository's instance of
+How a storefront composing `contact-exchange.v1` is given its seller's contacts, the
+keyset the revealed ones are held under, and how long it keeps them, as this
+repository's instance of
 [`configuration.md`](../../../docs/guidance/engineering/configuration.md). Where a
 revealed introduction is delivered is
 [`introduction-delivery`'s](../introduction-delivery/configuration.md).
@@ -46,6 +47,20 @@ never appear in a listing, an option, readiness, or an obligation. Readiness sta
 storefront-wide: the mechanism is unready only with no profiles or no contact in
 either form.
 
+## Contact-exchange custody
+
+A storefront holds its revealed introductions in introduction custody, so it takes
+custody's settings in the `[introduction_custody]` table: `keyset`, the cleartext
+Tink keyset custody encrypts both contacts under, in the Secret overlay
+`storefront.secrets.toml` and never in public configuration, and
+`rekey_interval_seconds`, how often custody re-encrypts contacts under the keyset's
+primary key. The VM storefront reads them while contact exchange is enabled, the
+bare-metal storefront while a `[Settlement.contact]` section is configured, enabled
+or not, and each refuses to start with no keyset, a keyset custody does not admit,
+or one lacking a key a stored contact names. What each setting admits, the
+refusals' messages, and the committed development keysets are
+[introduction custody's configuration](../introduction-custody/configuration.md).
+
 ## Contact-exchange retention
 
 Two seller-only settings in `[Settlement.contact]` bound how long revealed contacts
@@ -54,10 +69,17 @@ are kept:
 | Setting | Default | Meaning |
 |---|---|---|
 | `retention_seconds` | `2592000` (30 days) | How long both contact payloads of a revealed introduction are kept, counted from the reveal. A positive integer, or `"indefinite"` for no deletion. Zero and negative values are refused, so a typo cannot delete introductions moments after reveal. |
-| `retention_sweep_interval_seconds` | `3600` | How often the retention sweep runs. Positive. |
+| `retention_sweep_interval_seconds` | `3600` | How often the retention sweep runs. A positive integer. |
 
-The window is current policy, not a term of any deal: a storefront restarted with a
-shorter window deletes, on its next sweep, every introduction already past the new
-window, including those revealed under the longer one. The window is published to
-buyers; deletion and disclosure behaviour are specified in
-[contact-exchange settlement](spec.md).
+The window is introduction custody's retention policy, and custody's sweep applies
+it, registered as the storefront's `introduction_retention` lifecycle loop while
+contact exchange is enabled; its first cycle runs one interval after the storefront
+starts. The storefront also sweeps at startup, before it accepts requests, until no
+introduction past the window remains. The window is current policy, not a term of
+any deal: a storefront restarted with a shorter window deletes, before it serves
+introductions again, every introduction already past the new window, including
+those revealed under the longer one. The window is published to buyers as the
+`introduction_retention` readiness disclosure,
+`{"window_seconds", "basis": "current_policy", "scope": "introduction_record"}`,
+with `window_seconds` null for `"indefinite"`, and again in each reveal; deletion
+and disclosure behaviour are specified in [contact-exchange settlement](spec.md).

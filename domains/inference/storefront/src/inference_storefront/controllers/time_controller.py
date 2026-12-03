@@ -3,15 +3,16 @@
 Bound through the storefront kit's route service, so the path, the signed
 operation and the answers are the canonical storefront client's, the same on
 every storefront. The application mounts this router only while the process's
-source is injected time, and the request is authenticated without its
-timestamp's freshness, as the time-setting operation is.
+source is injected time, and the admission core admits the request without its
+freshness bounds, as the time-setting operation is.
 """
 
 from __future__ import annotations
 
-from core_storefront.auth import ADMIN_TIME_OPERATION, ADMIN_TIME_RESOURCE
+from core_storefront.admission import ADMIN_TIME_OPERATION
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
+from market_authenticated_requests import Admitted
 from market_storefront_kit import (
     StorefrontTimeRouteService,
     TimeRouteError,
@@ -24,11 +25,10 @@ router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
 
 @router.post("/time")
-async def set_time(request: Request) -> JSONResponse:
+async def set_time(
+    request: Request, admitted: Admitted = _container.ADMISSION.admission(ADMIN_TIME_OPERATION)
+) -> JSONResponse:
     """Set the storefront's injected time to the instant the body carries."""
-    await _container.AUTH.authenticate_admin(
-        request, operation=ADMIN_TIME_OPERATION, resource=ADMIN_TIME_RESOURCE
-    )
     try:
         answer = StorefrontTimeRouteService().set_time(await request.body())
     except TimeRouteError as error:

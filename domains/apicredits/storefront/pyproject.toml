@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-apicredits-storefront"
-version = "0.24.1"
+version = "0.24.2"
 license = "MIT"
 description = "Seller-side storefront for the API-credits domain: quota-backed listings, sync negotiation with ownership/quota guards, issuance-backed settlement."
 requires-python = ">=3.12,<3.14"
@@ -12,15 +12,16 @@ dependencies = [
     "arkhai-api-selling-alkahest>=0.2.0",
     "arkhai-api-selling-arkhai-payments>=0.1.0",
     "arkhai-apicredits-domain>=0.11.0",
-    "arkhai-core-storefront>=0.18.0",
+    "arkhai-core-storefront>=0.20.0",
+    "arkhai-kit-authenticated-requests>=0.2.0",
     "arkhai-injected-time>=0.1.0",
     "arkhai-kit-alkahest>=0.14.0",
     "arkhai-kit-arkhai-payments>=0.9.0",
     "arkhai-kit-config>=0.5.0",
-    "arkhai-kit-identity==0.5.0",
+    "arkhai-kit-identity==0.7.0",
     "arkhai-kit-settlement-runtime>=0.8.0",
     "arkhai-kit-schema-migrations>=0.2.0",
-    "arkhai-kit-storefront==0.12.0",
+    "arkhai-kit-storefront==0.13.1",
     "arkhai-kit-negotiation-runtime==0.7.0",
     "alkahest-py==1.1.2",
     "fastapi~=0.115.8",
@@ -49,20 +50,20 @@ dev = [
     # The production `market credits negotiate` and `market credits buy`
     # commands, which the negotiation integration tests drive against the
     # served storefront. Test-only; production code never imports it.
-    "arkhai-apicredits-buyer>=0.6.0",
+    "arkhai-apicredits-buyer>=0.9.0",
     # The buying library's modules those tests drive the commands through. Test-only.
     "arkhai-api-buying>=0.1.0",
     "arkhai-api-buying-arkhai-payments>=0.1.0",
     # Buyer orchestration and identity types the same tests drive and stand in
     # for directly: run results and the run log, the publisher-trust refresh,
     # the resolved buyer identity, and registry authorities. Test-only.
-    "arkhai-core-buyer>=0.5.0",
+    "arkhai-core-buyer>=0.9.0",
     # The resolved pool declarations the listing-binding helper binds listings under. Test-only.
     "arkhai-kit-resource-pools>=0.7.0",
     # The thread store and the quota site's client the negotiation and
     # publication tests stand up. Test-only.
     "arkhai-kit-policy>=0.5.0",
-    "arkhai-kit-site-client>=0.9.0",
+    "arkhai-kit-site-client>=0.14.0",
     # The site event cycle and reconcile context the lifecycle and publication
     # tests drive. Test-only.
     "arkhai-kit-capacity-publication>=0.10.4",
@@ -77,6 +78,8 @@ dev = [
     # Validate published listings against the API-credit registry's listing
     # schema, read from its filter specification.
     "jsonschema>=4.0",
+    # The double-dispatch harness the exact-retry tests prove re-run routes with.
+    "arkhai-request-replay>=0.1.0",
     "pyyaml>=6.0",
 ]
 

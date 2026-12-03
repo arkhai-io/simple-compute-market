@@ -436,11 +436,11 @@ lane row is lane-double evidence, and no live scenario is added (D8).
 
 | Accepted decision | Permanent location |
 |---|---|
-| D1 one rule in the kit, the site untouched | `openspec/specs/deal-lifecycle/spec.md` and `architecture.md`; `docs/development/ARCHITECTURE.md`, "Settlement servicing" |
+| D1 one rule in the kit, the site untouched | `openspec/specs/deal-lifecycle/spec.md` and `architecture.md` |
 | D2 nothing asked of the payments contract | `openspec/specs/deal-lifecycle/architecture.md`, "External authorities" |
 | D3 the calculation always runs | `openspec/specs/deal-lifecycle/spec.md`; `openspec/specs/deal-lifecycle/architecture.md`, "Current limits" |
 | D4 one port for every mechanism | `openspec/specs/deal-lifecycle/spec.md` and `architecture.md`; `openspec/specs/settlement-servicing/architecture.md` |
 | D5 the class is not an input | `openspec/specs/deal-lifecycle/architecture.md`, "Parts and terms" |
 | D6 a read before an end | `openspec/specs/deal-lifecycle/spec.md`; `openspec/specs/settlement-servicing/spec.md` |
-| D7 an instant, no money | `openspec/specs/settlement-servicing/spec.md`; `docs/development/ARCHITECTURE.md`, "Settlement servicing" |
+| D7 an instant, no money | `openspec/specs/settlement-servicing/spec.md` and `architecture.md` |
 | D8 Goal 8 waits for this change | `docs/development/ROADMAP.md`, Goal 8 |

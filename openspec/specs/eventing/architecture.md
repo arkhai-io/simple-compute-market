@@ -35,7 +35,9 @@ select to the operator's sinks. Which kinds the service records, and what each
 consumer does, are
 [physical provisioning's](../physical-provisioning/spec.md),
 [site capacity's](../site-capacity/spec.md) and
-[introduction delivery's](../introduction-delivery/spec.md) contracts.
+[introduction delivery's](../introduction-delivery/spec.md) contracts. The site's
+capacity-event feed and the storefronts' stage events are mechanisms of their own,
+outside the eventing system.
 
 ```text
 producer's transaction ── Recorder.record ──▶ eventing_events (sequence, envelope)

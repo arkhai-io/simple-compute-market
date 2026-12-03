@@ -17,25 +17,23 @@ from typing import Any
 import httpx
 import pytest
 from arkhai_api.issuance import KeyDisposition, issuance_request
-from arkhai_api_client import AuthorityClient
-from arkhai_api_gate.client import TokensClient
-from arkhai_api_gate.signing import AuthoritySigning, build_trusted_authorities
-from market_identity import EMPTY_BODY, Identity, TrustedIdentitySet
+from arkhai_api_authority import site_route_contracts
+from market_identity import Identity, canonical_json
 from market_site.auth import CAPACITY_ROUTE_CONTRACTS
-from market_site_client.client import SiteCapacityAdminClient
 from starlette.routing import Route
 
 from apicredits_service.config import ISSUANCE_LABEL
-from apicredits_service.main import _UNSIGNED_PATHS, CREDITS_ROUTE_CONTRACTS
-from tests.integration.signed_service import (
-    AUTHORITY,
+from tests.integration.composition import (
     GATED_SIGNER,
     IMPOSTOR_SIGNER,
-    REQUEST_ID_HEADER,
+    ROLES,
     STOREFRONT_SIGNER,
-    load_signed_app,
-    signed_headers,
-    unload_service_modules,
+    capacity_client,
+    compose,
+    forget_modules,
+    gated_client,
+    send_signed,
+    seller_client,
 )
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "baseline"
@@ -87,7 +85,7 @@ async def capture_openapi(client: httpx.AsyncClient) -> dict[str, Any]:
 
 
 
-def capture_route_contracts() -> dict[str, Any]:
+def capture_route_contracts(main) -> dict[str, Any]:
     def declare(contract) -> dict[str, Any]:
         return {
             "method": contract.method,
@@ -96,13 +94,12 @@ def capture_route_contracts() -> dict[str, Any]:
             "allowed_roles": sorted(contract.allowed_roles),
             "path_resource": contract.path_resource,
             "body_resource": contract.body_resource,
-            "optional_body_resource": contract.optional_body_resource,
-            "exact_retry_safe": contract.exact_retry_safe,
+            "exact_retry": contract.exact_retry.value,
         }
 
     return {
-        "unsigned_paths": sorted(_UNSIGNED_PATHS),
-        "credits": [declare(c) for c in CREDITS_ROUTE_CONTRACTS],
+        "unsigned_paths": sorted(main.UNAUTHENTICATED.paths),
+        "credits": [declare(c) for c in site_route_contracts()],
         "capacity": [declare(c) for c in CAPACITY_ROUTE_CONTRACTS],
     }
 
@@ -128,39 +125,9 @@ def _recorded(response: httpx.Response) -> dict[str, Any]:
     return {"status": response.status_code, "body": _normalize_body(body)}
 
 
-def _seller_client(app):
-    return AuthorityClient(
-        "http://credits-service",
-        label=ISSUANCE_LABEL,
-        transport=httpx.ASGITransport(app=app),
-        signer=STOREFRONT_SIGNER,
-        expected_authorities=TrustedIdentitySet(identities=(AUTHORITY.identity,)),
-    )
-
-
-def _gated_client(app):
-    return TokensClient(
-        service_url="http://credits-service",
-        http=httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://credits-service"
-        ),
-        signing=AuthoritySigning(
-            authority_label="credits-service",
-            signer=GATED_SIGNER,
-            expected_authorities=build_trusted_authorities(
-                [AUTHORITY.identity.model_dump(mode="json")]
-            ),
-        ),
-    )
-
-
-def _capacity_admin(app):
-    return SiteCapacityAdminClient(
-        "http://credits-service",
-        signer=STOREFRONT_SIGNER,
-        expected_authorities=TrustedIdentitySet(identities=(AUTHORITY.identity,)),
-        transport=httpx.ASGITransport(app=app),
-    )
+_seller_client = seller_client
+_gated_client = gated_client
+_capacity_admin = capacity_client
 
 
 def _issuance(negotiation_id: str, quantity: int, *, owner=BUYER, existing_key=None):
@@ -181,57 +148,48 @@ def _issuance(negotiation_id: str, quantity: int, *, owner=BUYER, existing_key=N
 
 
 async def capture_refusals(app, client: httpx.AsyncClient) -> dict[str, Any]:
-    # Rejection paths, signed by hand.
+    # Rejection paths, each signed by the profile over the exact bytes it carries.
     refusals: dict[str, Any] = {}
+    sent = iter(range(1_000_000))
 
-    def seller(method, operation, resource, body=EMPTY_BODY, request_id=None):
-        return signed_headers(
-            signer=STOREFRONT_SIGNER, role="seller", method=method,
-            operation=operation, resource=resource, body=body, request_id=request_id,
+    async def signed(method, path, operation, resource, *, signer, role, body=None, request_id=None, forged=False):
+        answer = await send_signed(
+            app, method=method, path=path, operation=operation, resource=resource, signer=signer, role=role,
+            body=b"" if body is None else canonical_json(body),
+            request_id=request_id or f"baseline-{next(sent)}", forged=forged,
+        )
+        return answer.response
+
+    async def seller(method, path, operation, resource, body=None, request_id=None, forged=False):
+        return await signed(
+            method, path, operation, resource, signer=STOREFRONT_SIGNER, role="seller", body=body,
+            request_id=request_id, forged=forged,
         )
 
-    def gated(method, operation, resource, body=EMPTY_BODY):
-        return signed_headers(
-            signer=GATED_SIGNER, role="service", method=method,
-            operation=operation, resource=resource, body=body,
-        )
+    async def gated(method, path, operation, resource, body=None):
+        return await signed(method, path, operation, resource, signer=GATED_SIGNER, role="service", body=body)
 
     refusals["unauthenticated"] = _recorded(await client.get("/api/v1/keys"))
     refusals["unknown_route"] = _recorded(await client.get("/api/v1/no-such-route"))
+    refusals["signed_unknown_route"] = _recorded(
+        await seller("GET", "/api/v1/no-such-route", "credits_no_such_route", None)
+    )
+    refusals["invalid_signature"] = _recorded(
+        await seller("GET", "/api/v1/keys", "credits_keys_list", None, forged=True)
+    )
     refusals["role_not_authorized"] = _recorded(
-        await client.post(
-            "/api/v1/issuance",
-            json={"fulfillment_id": "f-1"},
-            headers=gated("POST", "credits_issue", "f-1", {"fulfillment_id": "f-1"}),
-        )
+        await gated("POST", "/api/v1/issuance", "credits_issue", "f-1", {"fulfillment_id": "f-1"})
     )
     refusals["no_trusted_principal_for_role"] = _recorded(
-        await client.get(
-            "/api/v1/keys",
-            headers=signed_headers(
-                signer=IMPOSTOR_SIGNER, role="admin", method="GET",
-                operation="credits_keys_list", resource="",
-            ),
-        )
+        await signed("GET", "/api/v1/keys", "credits_keys_list", None, signer=IMPOSTOR_SIGNER, role="admin")
     )
     refusals["untrusted_principal"] = _recorded(
-        await client.get(
-            "/api/v1/keys",
-            headers=signed_headers(
-                signer=IMPOSTOR_SIGNER, role="seller", method="GET",
-                operation="credits_keys_list", resource="",
-            ),
-        )
+        await signed("GET", "/api/v1/keys", "credits_keys_list", None, signer=IMPOSTOR_SIGNER, role="seller")
     )
     reused = "baseline-reused-request-id"
-    assert (
-        await client.get("/api/v1/keys", headers=seller("GET", "credits_keys_list", "", request_id=reused))
-    ).status_code == 200
+    assert (await seller("GET", "/api/v1/keys", "credits_keys_list", None, request_id=reused)).status_code == 200
     refusals["changed_reuse"] = _recorded(
-        await client.get(
-            "/api/v1/keys/ak_missing",
-            headers=seller("GET", "credits_key_get", "ak_missing", request_id=reused),
-        )
+        await seller("GET", "/api/v1/keys/ak_missing", "credits_key_get", "ak_missing", request_id=reused)
     )
 
     await _capacity_admin(app).register_resource(
@@ -244,20 +202,12 @@ async def capture_refusals(app, client: httpx.AsyncClient) -> dict[str, Any]:
     issued = await _seller_client(app).submit_issuance(_issuance("neg-baseline-1", 3))
     tampered = {**_issuance("neg-baseline-2", 1).model_dump(mode="json"), "quantity": 2}
     refusals["issuance_invalid"] = _recorded(
-        await client.post(
-            "/api/v1/issuance",
-            json=tampered,
-            headers=seller("POST", "credits_issue", tampered["fulfillment_id"], tampered),
-        )
+        await seller("POST", "/api/v1/issuance", "credits_issue", tampered["fulfillment_id"], tampered)
     )
 
     async def issue(request):
         payload = request.model_dump(mode="json", exclude_none=True)
-        return await client.post(
-            "/api/v1/issuance",
-            json=payload,
-            headers=seller("POST", "credits_issue", payload["fulfillment_id"], payload),
-        )
+        return await seller("POST", "/api/v1/issuance", "credits_issue", payload["fulfillment_id"], payload)
 
     refusals["issuance_key_not_found"] = _recorded(
         await issue(_issuance("neg-baseline-3", 1, existing_key="ak_missing"))
@@ -272,67 +222,46 @@ async def capture_refusals(app, client: httpx.AsyncClient) -> dict[str, Any]:
         await issue(_issuance("neg-baseline-5", 100))
     )
     refusals["issuance_not_found"] = _recorded(
-        await client.get(
-            "/api/v1/issuance/no-such-fulfillment",
-            headers=seller("GET", "credits_issuance_get", "no-such-fulfillment"),
-        )
+        await seller("GET", "/api/v1/issuance/no-such-fulfillment", "credits_issuance_get", "no-such-fulfillment")
     )
 
     refusals["key_not_found"] = _recorded(
-        await client.get("/api/v1/keys/ak_missing", headers=seller("GET", "credits_key_get", "ak_missing"))
+        await seller("GET", "/api/v1/keys/ak_missing", "credits_key_get", "ak_missing")
     )
     refusals["revoke_key_not_found"] = _recorded(
-        await client.post(
-            "/api/v1/keys/ak_missing/revoke", headers=seller("POST", "credits_key_revoke", "ak_missing")
-        )
+        await seller("POST", "/api/v1/keys/ak_missing/revoke", "credits_key_revoke", "ak_missing")
     )
     below_zero = {"delta": -999, "reason": "baseline"}
     refusals["adjust_below_zero"] = _recorded(
-        await client.post(
-            f"/api/v1/keys/{issued.key_id}/adjust",
-            json=below_zero,
-            headers=seller("POST", "credits_key_adjust", issued.key_id, below_zero),
-        )
+        await seller("POST", f"/api/v1/keys/{issued.key_id}/adjust", "credits_key_adjust", issued.key_id, below_zero)
     )
     adjust = {"delta": 1, "reason": "baseline"}
     retried = "baseline-retried-adjust"
-    assert (
-        await client.post(
-            f"/api/v1/keys/{issued.key_id}/adjust",
-            json=adjust,
-            headers=seller("POST", "credits_key_adjust", issued.key_id, adjust, request_id=retried),
-        )
-    ).status_code == 200
-    refusals["exact_retry_refused"] = _recorded(
-        await client.post(
-            f"/api/v1/keys/{issued.key_id}/adjust",
-            json=adjust,
-            headers=seller("POST", "credits_key_adjust", issued.key_id, adjust, request_id=retried),
-        )
-    )
-    consume = {"amount": 1}
+    path = f"/api/v1/keys/{issued.key_id}/adjust"
+    first = await seller("POST", path, "credits_key_adjust", issued.key_id, adjust, request_id=retried)
+    # Adjust is recorded, so its exact retry is answered with the first outcome
+    # rather than refused.
+    retry = await seller("POST", path, "credits_key_adjust", issued.key_id, adjust, request_id=retried)
+    assert (first.status_code, retry.status_code, retry.json()) == (200, 200, first.json())
     refusals["consume_key_not_found"] = _recorded(
-        await client.post(
-            "/api/v1/keys/ak_missing/consume",
-            json=consume,
-            headers=gated("POST", "credits_key_consume", "ak_missing", consume),
+        await gated(
+            "POST", "/api/v1/keys/ak_missing/consume", "credits_key_consume", "ak_missing",
+            {"amount": 1, "idempotency_key": "baseline-consume-1"},
         )
     )
-    spent = await _gated_client(app).consume(key_id=issued.key_id, amount=4)
+    spent = await _gated_client(app).consume(key_id=issued.key_id, amount=4, idempotency_key="baseline-spend")
     assert spent.ok is True, spent
     refusals["consume_insufficient_credits"] = _recorded(
-        await client.post(
-            f"/api/v1/keys/{issued.key_id}/consume",
-            json=consume,
-            headers=gated("POST", "credits_key_consume", issued.key_id, consume),
+        await gated(
+            "POST", f"/api/v1/keys/{issued.key_id}/consume", "credits_key_consume", issued.key_id,
+            {"amount": 1, "idempotency_key": "baseline-consume-2"},
         )
     )
     await _seller_client(app).revoke_key(issued.key_id)
     refusals["consume_key_revoked"] = _recorded(
-        await client.post(
-            f"/api/v1/keys/{issued.key_id}/consume",
-            json=consume,
-            headers=gated("POST", "credits_key_consume", issued.key_id, consume),
+        await gated(
+            "POST", f"/api/v1/keys/{issued.key_id}/consume", "credits_key_consume", issued.key_id,
+            {"amount": 1, "idempotency_key": "baseline-consume-3"},
         )
     )
     return refusals
@@ -390,14 +319,15 @@ def capture_configuration() -> dict[str, Any]:
 
 
 
-async def capture_all(app) -> dict[str, Any]:
+async def capture_all(main) -> dict[str, Any]:
+    app = main.app
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://credits-service"
     ) as client:
         return {
-            "routes": capture_routes(app),
+            "routes": capture_routes(main.api),
             "openapi": await capture_openapi(client),
-            "route_contracts": capture_route_contracts(),
+            "route_contracts": capture_route_contracts(main),
             "refusals": await capture_refusals(app, client),
             "version": await capture_version(client),
             "configuration": capture_configuration(),
@@ -418,13 +348,22 @@ def load_record(name: str) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+#: The baseline's composition trusts no operator, so a principal signing as
+#: `admin` is one no trust set names.
+BASELINE_ROLES = {role: principals for role, principals in ROLES.items() if role != "admin"}
+
+
+def load_signed_main(directory: Path, monkeypatch: pytest.MonkeyPatch):
+    return compose(directory, monkeypatch, roles=BASELINE_ROLES)
+
+
 @pytest.fixture
 async def captured(tmp_path: Path, monkeypatch):
-    app = load_signed_app(tmp_path, monkeypatch)
+    main = load_signed_main(tmp_path, monkeypatch)
     try:
-        yield await capture_all(app)
+        yield await capture_all(main)
     finally:
-        unload_service_modules()
+        forget_modules()
 
 
 @pytest.mark.parametrize("record", RECORDS)
@@ -455,11 +394,11 @@ def main(argv: list[str]) -> int:
         return 1
     monkeypatch = pytest.MonkeyPatch()
     with TemporaryDirectory() as directory:
-        app = load_signed_app(Path(directory), monkeypatch)
+        main = load_signed_main(Path(directory), monkeypatch)
         try:
-            records = asyncio.run(capture_all(app))
+            records = asyncio.run(capture_all(main))
         finally:
-            unload_service_modules()
+            forget_modules()
             monkeypatch.undo()
     for name, value in records.items():
         path = fixture_path(name)

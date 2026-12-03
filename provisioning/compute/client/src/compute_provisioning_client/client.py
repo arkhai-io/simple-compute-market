@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import asyncio
 import time
-import uuid
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -57,6 +56,7 @@ from compute_provisioning_contracts import (
     PrincipalRotationResponse,
     ProvisioningRouteContract,
     RelayCreate,
+    RelayGrantKeyActivate,
     RelayGrantKeyStage,
     RelayLeaseListResponse,
     RelayListResponse,
@@ -72,7 +72,7 @@ from compute_provisioning_contracts import (
 from market_core import VersionedEnvelope
 from market_identity import EMPTY_BODY, RotationRequest, Signer
 
-from .base import AuthorityTrust, SigningBase, multipart_descriptor, wire_query
+from .base import AuthorityTrust, SigningBase
 from .errors import (
     ComputeProvisioningError,
     ComputeProvisioningJobError,
@@ -341,11 +341,11 @@ def _stage_relay_grant_key(relay_id: str, body: RelayGrantKeyStage) -> _Call:
     )
 
 
-def _activate_relay_grant_key(relay_id: str) -> _Call:
+def _activate_relay_grant_key(relay_id: str, body: RelayGrantKeyActivate) -> _Call:
     return _Call(
         "POST",
         f"/api/v1/relays/{relay_id}/grant-keys/activate",
-        {},
+        body,
         parse=_model(RelayResponse),
     )
 
@@ -458,6 +458,7 @@ def _rotate(role: str, rotation: RotationRequest) -> _Call:
 _CONVERGENCE = "/api/v1/system/fulfillment-convergence"
 _LEASE_WATCHDOG = "/api/v1/system/lease-watchdog"
 _EVENT_DELIVERY = "/api/v1/system/event-delivery"
+_CAPACITY_RESERVATION_WATCHDOG = "/api/v1/system/capacity-reservation-watchdog"
 _TERMINAL_FAILURES = frozenset({"failed", "cancelled"})
 
 
@@ -564,29 +565,22 @@ class ComputeProvisioningClient(SigningBase):
         The transport other owners' typed clients wrap: ``route`` names the
         declaration of a route this client has no method for, and without it
         the path resolves against the family's own routes. A multipart request
-        (``files``, ``data``) is signed over its content type and digest. The
-        response must carry a valid authority proof; a status outside 2xx and
+        (``files``, ``data``) is signed over the exact bytes sent. The answer
+        must verify against the request and an expected authority; a status outside 2xx and
         ``accepted_statuses`` then raises ``ComputeProvisioningError``.
         """
-        resolved_request_id = request_id or uuid.uuid4().hex
-        wire = wire_query(query)
-        if files is not None or data is not None:
-            request = self._client.build_request(method, path, files=files, data=data, params=wire or None)
-            signed_body = multipart_descriptor(request, await request.aread())
-            signed = self.sign(method, path, signed_body, request_id=resolved_request_id, route=route)
-            request.headers.update(signed.headers)
-        else:
-            payload = self.payload(body)
-            signed_body = self.canonical(method, path, payload, wire)
-            signed = self.sign(method, path, signed_body, request_id=resolved_request_id, route=route)
-            request = self._client.build_request(
-                method,
-                path,
-                headers=signed.headers,
-                params=wire or None,
-                **({"json": payload} if payload is not EMPTY_BODY else {}),
-            )
-        response = await self._client.send(request)
+        signed = self.build(
+            self._client.build_request,
+            method,
+            path,
+            body,
+            query=query,
+            files=files,
+            data=data,
+            request_id=request_id,
+            route=route,
+        )
+        response = await self._client.send(signed.request)
         return self.finish(response, signed, accepted_statuses=accepted_statuses)
 
     async def _run(self, call: _Call, request_id: str | None) -> Any:
@@ -821,10 +815,15 @@ class ComputeProvisioningClient(SigningBase):
         )
 
     async def activate_relay_grant_key(
-        self, relay_id: str, *, request_id: str | None = None
+        self,
+        relay_id: str,
+        body: RelayGrantKeyActivate,
+        *,
+        request_id: str | None = None,
     ) -> RelayResponse:
-        """Make the relay's staged grant key its active one, retiring the active one."""
-        return await self._run(_activate_relay_grant_key(relay_id), request_id)
+        """Make the staged grant key ``body.kid`` names the relay's active one,
+        retiring the active one; refused while another key, or none, is staged."""
+        return await self._run(_activate_relay_grant_key(relay_id, body), request_id)
 
     # The service's system and identity routes.
 
@@ -918,6 +917,30 @@ class ComputeProvisioningClient(SigningBase):
     async def resume_event_delivery(self, *, request_id: str | None = None) -> WorkerPauseResponse:
         return await self._run(_worker_pause(f"{_EVENT_DELIVERY}/resume"), request_id)
 
+    async def run_capacity_reservation_watchdog_cycle(
+        self, *, request_id: str | None = None
+    ) -> WorkerPauseResponse:
+        """Run one capacity-reservation watchdog cycle now, paused or not: every
+        hold past its expiry lapses. Answers the watchdog's pause state."""
+        return await self._run(
+            _worker_pause(f"{_CAPACITY_RESERVATION_WATCHDOG}/run-cycle"), request_id
+        )
+
+    async def pause_capacity_reservation_watchdog(
+        self, *, request_id: str | None = None
+    ) -> WorkerPauseResponse:
+        """Hold the capacity-reservation watchdog's timer; ``at_gate`` says whether it is held yet."""
+        return await self._run(
+            _worker_pause(f"{_CAPACITY_RESERVATION_WATCHDOG}/pause"), request_id
+        )
+
+    async def resume_capacity_reservation_watchdog(
+        self, *, request_id: str | None = None
+    ) -> WorkerPauseResponse:
+        return await self._run(
+            _worker_pause(f"{_CAPACITY_RESERVATION_WATCHDOG}/resume"), request_id
+        )
+
     async def set_time(self, now: int, *, request_id: str | None = None) -> TimeSettingResponse:
         """Set an injected service's time to ``now``, in Unix seconds.
 
@@ -975,25 +998,18 @@ class SyncComputeProvisioningClient(SigningBase):
         accepted_statuses: Collection[int] = (),
     ) -> Any:
         """Send one signed request; see ``ComputeProvisioningClient.authenticated_request``."""
-        resolved_request_id = request_id or uuid.uuid4().hex
-        wire = wire_query(query)
-        if files is not None or data is not None:
-            request = self._client.build_request(method, path, files=files, data=data, params=wire or None)
-            signed_body = multipart_descriptor(request, request.read())
-            signed = self.sign(method, path, signed_body, request_id=resolved_request_id, route=route)
-            request.headers.update(signed.headers)
-        else:
-            payload = self.payload(body)
-            signed_body = self.canonical(method, path, payload, wire)
-            signed = self.sign(method, path, signed_body, request_id=resolved_request_id, route=route)
-            request = self._client.build_request(
-                method,
-                path,
-                headers=signed.headers,
-                params=wire or None,
-                **({"json": payload} if payload is not EMPTY_BODY else {}),
-            )
-        response = self._client.send(request)
+        signed = self.build(
+            self._client.build_request,
+            method,
+            path,
+            body,
+            query=query,
+            files=files,
+            data=data,
+            request_id=request_id,
+            route=route,
+        )
+        response = self._client.send(signed.request)
         return self.finish(response, signed, accepted_statuses=accepted_statuses)
 
     def _run(self, call: _Call, request_id: str | None) -> Any:
@@ -1213,10 +1229,14 @@ class SyncComputeProvisioningClient(SigningBase):
         )
 
     def activate_relay_grant_key(
-        self, relay_id: str, *, request_id: str | None = None
+        self,
+        relay_id: str,
+        body: RelayGrantKeyActivate,
+        *,
+        request_id: str | None = None,
     ) -> RelayResponse:
         """See ``ComputeProvisioningClient.activate_relay_grant_key``."""
-        return self._run(_activate_relay_grant_key(relay_id), request_id)
+        return self._run(_activate_relay_grant_key(relay_id, body), request_id)
 
     # The service's system and identity routes.
 
@@ -1309,6 +1329,29 @@ class SyncComputeProvisioningClient(SigningBase):
 
     def resume_event_delivery(self, *, request_id: str | None = None) -> WorkerPauseResponse:
         return self._run(_worker_pause(f"{_EVENT_DELIVERY}/resume"), request_id)
+
+    def run_capacity_reservation_watchdog_cycle(
+        self, *, request_id: str | None = None
+    ) -> WorkerPauseResponse:
+        """See ``ComputeProvisioningClient.run_capacity_reservation_watchdog_cycle``."""
+        return self._run(
+            _worker_pause(f"{_CAPACITY_RESERVATION_WATCHDOG}/run-cycle"), request_id
+        )
+
+    def pause_capacity_reservation_watchdog(
+        self, *, request_id: str | None = None
+    ) -> WorkerPauseResponse:
+        """See ``ComputeProvisioningClient.pause_capacity_reservation_watchdog``."""
+        return self._run(
+            _worker_pause(f"{_CAPACITY_RESERVATION_WATCHDOG}/pause"), request_id
+        )
+
+    def resume_capacity_reservation_watchdog(
+        self, *, request_id: str | None = None
+    ) -> WorkerPauseResponse:
+        return self._run(
+            _worker_pause(f"{_CAPACITY_RESERVATION_WATCHDOG}/resume"), request_id
+        )
 
     def set_time(self, now: int, *, request_id: str | None = None) -> TimeSettingResponse:
         """See ``ComputeProvisioningClient.set_time``."""

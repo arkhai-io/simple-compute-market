@@ -211,6 +211,21 @@ real registry application, on SQLite and on PostgreSQL in a gate that runs both.
 scenario runs a buyer and two respondents from posting to introduction through the
 buyer CLI.
 
+Carried from `add-buyer-account-login` (its D14; the triage of its implementation review
+`40-implementation`, F1): no registry route granted a write to an account there, so its
+proof of an account grant runs on a route its tests mount, signed by hand and sent as raw
+HTTP, outside the registry's typed client — debt under
+[`integration-tests.md`, "No raw calls: the typed client is the contract"](../../../docs/guidance/engineering/integration-tests.md#no-raw-calls-the-typed-client-is-the-contract).
+This change's RFQ writes are the first routes granting to accounts, so its integration
+tests close that debt: through the registry's typed client and its certificate source,
+an RFQ write sent with a certificate and no key is admitted and attributed to that
+account, and one sent with no grant raises `AdmissionRequiredError` with `accepts` naming
+`write_key` and `account`; the buyer CLI's explanation of that refusal is proven against
+the composed registry. The mounted route's happy-path and policy cases in
+`core/registry/tests/integration/test_write_admission.py` then move onto the RFQ routes
+through the client; raw calls remain only as rejection-path tests asserting status codes
+alone, commented as such.
+
 ## Design promotion record
 
 | Accepted decision | Permanent location |

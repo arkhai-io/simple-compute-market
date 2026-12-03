@@ -29,7 +29,7 @@ None.
 
 - Do not claim arbitrary-deployment compatibility without a declared profile/version contract.
 - Do not break root CI or Helm e2e consumption before a versioned replacement exists.
-- Do not activate solely to clean stale nested docs/workflow; those may be corrected independently.
+- Do not activate solely to clean stale nested workflow documents; those may be corrected independently.
 
 ## Impact
 

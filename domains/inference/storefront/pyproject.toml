@@ -11,14 +11,15 @@ dependencies = [
     "arkhai-api-selling>=0.7.0",
     "arkhai-api-selling-alkahest>=0.2.0",
     "arkhai-inference-domain>=0.2.0",
-    "arkhai-core-storefront>=0.18.0",
+    "arkhai-core-storefront>=0.20.0",
+    "arkhai-kit-authenticated-requests>=0.2.0",
     "arkhai-injected-time>=0.1.0",
     "arkhai-kit-alkahest>=0.8.0",
     "arkhai-kit-config>=0.4.0",
-    "arkhai-kit-identity==0.5.0",
+    "arkhai-kit-identity==0.7.0",
     "arkhai-kit-schema-migrations>=0.2.0",
     "arkhai-kit-settlement-runtime>=0.8.0",
-    "arkhai-kit-storefront==0.12.0",
+    "arkhai-kit-storefront==0.13.1",
     "arkhai-kit-negotiation-runtime==0.7.0",
     "fastapi~=0.115.8",
     # [all] carries typing-inspect, which fastapi_utils.cbv imports
@@ -48,6 +49,8 @@ dev = [
     "arkhai-api-contracts>=0.5.0",
     # The registry client's listing models the publication tests plant. Test-only.
     "arkhai-core-registry-client>=0.12.1",
+    # The double-dispatch harness the exact-retry tests prove re-run routes with.
+    "arkhai-request-replay>=0.1.0",
 ]
 
 [tool.uv]

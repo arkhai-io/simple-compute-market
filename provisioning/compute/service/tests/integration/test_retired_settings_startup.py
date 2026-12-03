@@ -16,7 +16,7 @@ import pytest
 
 from compute_provisioning_service import config as config_module
 from compute_provisioning_service.config import RetiredSettingsError, settings
-from compute_provisioning_service.main import app
+from compute_provisioning_service.main import api
 
 
 def _configure(monkeypatch: pytest.MonkeyPatch, **environment: str) -> None:
@@ -40,7 +40,7 @@ async def test_the_application_refuses_the_retired_playbook_setting_before_any_s
     monkeypatch.delenv("ANSIBLE_CONFIG", raising=False)
 
     with pytest.raises(RetiredSettingsError, match="vm_playbook_path"):
-        async with app.router.lifespan_context(app):
+        async with api.router.lifespan_context(api):
             pass
 
     assert "ANSIBLE_CONFIG" not in os.environ
@@ -63,7 +63,7 @@ async def test_the_application_refuses_a_retired_inventory_setting_before_any_st
     monkeypatch.delenv("ANSIBLE_CONFIG", raising=False)
 
     with pytest.raises(RetiredSettingsError) as refused:
-        async with app.router.lifespan_context(app):
+        async with api.router.lifespan_context(api):
             pass
 
     setting = name.removeprefix("PROVISIONING_").lower()

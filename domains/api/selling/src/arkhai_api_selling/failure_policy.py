@@ -39,15 +39,20 @@ def build_failure_policy(
         binding = await listing_binding(db, str(context.get("listing_id") or ""))
         if binding is None:
             raise RuntimeError("capacity recovery requires a durable listing binding")
+        reservation_id = context.get("capacity_reservation_id")
+        if not reservation_id:
+            # The site releases only a reservation it is named; with none held
+            # there is nothing to release.
+            return {
+                "status": "succeeded",
+                "state": context.get("state"),
+                "resource_id": context.get("resource_id"),
+                "reopened_listing_ids": [],
+            }
         capacity = capacity_runtime(db)
         reservation = await capacity.release(
             binding,
-            capacity_reservation_id=context.get("capacity_reservation_id"),
-            deal_ref=(
-                {"negotiation_id": context["negotiation_id"]}
-                if context.get("negotiation_id")
-                else None
-            ),
+            capacity_reservation_id=str(reservation_id),
             failure_reason=context.get("reason"),
             failure_message=context.get("message"),
         )

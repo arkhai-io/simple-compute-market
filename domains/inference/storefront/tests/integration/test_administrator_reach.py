@@ -21,9 +21,9 @@ import pytest
 from arkhai_api_selling.publish_route import (
     PUBLISH_FROM_QUOTA_OPERATION,
     PUBLISH_FROM_QUOTA_PATH,
-    seller_resource,
 )
-from market_identity import EMPTY_BODY
+from market_identity import EMPTY_BODY, TrustedIdentitySet
+from storefront_client.auth import build_authenticated_request, verify_authenticated_response
 from storefront_client.client import StorefrontClientError
 
 from inference_storefront import container
@@ -43,6 +43,7 @@ from tests.integration.issuance_authority import ScriptedAuthority
 
 ADMIN = ADMIN_SIGNER.identity
 BUYER = BUYER_SIGNER.identity
+PUBLISHERS = TrustedIdentitySet(identities=(SELLER_SIGNER.identity,))
 
 
 @dataclass
@@ -113,7 +114,7 @@ async def test_negotiation_reads_are_refused_unsigned_and_signed_by_a_buyer(
                 listing,
                 role="buyer",
                 operation="admin_list_negotiations",
-                resource=f"{deal.listing_id}/negotiations?limit=50&offset=0",
+                resource=deal.listing_id,
                 params={"limit": 50, "offset": 0},
             )
         with pytest.raises(StorefrontClientError) as read:
@@ -125,9 +126,10 @@ async def test_negotiation_reads_are_refused_unsigned_and_signed_by_a_buyer(
                 resource=f"{deal.listing_id}/negotiations/{deal.negotiation_id}",
             )
 
-    assert (unsigned_list.status_code, unsigned_detail.status_code) == (401, 401)
-    assert listed.value.status_code in {401, 403}
-    assert read.value.status_code in {401, 403}
+    # A request carrying no signature states no profile the storefront accepts;
+    # a buyer's signature is admitted under no administrator route's roles.
+    assert (unsigned_list.status_code, unsigned_detail.status_code) == (400, 400)
+    assert (listed.value.status_code, read.value.status_code) == (403, 403)
 
 
 async def test_an_administrators_advance_is_recorded_as_the_administrators(
@@ -149,38 +151,56 @@ async def test_an_administrators_advance_is_recorded_as_the_administrators(
     }
 
 
-async def test_a_negotiation_list_query_the_signature_does_not_cover_is_refused(
+async def test_a_negotiation_list_whose_buyer_filter_was_altered_after_signing_is_refused(
     storefront, registries, monkeypatch
 ):
-    """Rejection-path tests: queries the typed client never builds, each
-    answered before anything is read; only their status is asserted."""
+    """Rejection path: the typed client sends exactly the query it signed, so the
+    read is signed through its request builder and sent with another buyer
+    filter, as an intermediary would; only its status and signature are
+    asserted."""
     async with countered(monkeypatch) as deal:
-        listing = f"/api/v1/listings/{deal.listing_id}/negotiations"
+        signed = build_authenticated_request(
+            signer=ADMIN_SIGNER, role="admin", method="GET",
+            operation="admin_list_negotiations", audience=PUBLISHERS, resource=deal.listing_id,
+            query={"limit": 50, "offset": 0, "buyer_scheme": BUYER.scheme.value,
+                   "buyer_identifier": BUYER.identifier},
+        )
+        altered = signed.query.replace(BUYER.identifier, ADMIN.identifier)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=deal.parties.app), base_url="http://seller"
-        ) as unsigned:
-            unknown = await unsigned.get(listing, params={"status": "open"})
-            repeated = await unsigned.get(f"{listing}?limit=5&limit=6")
+        ) as raw:
+            response = await raw.get(
+                f"/api/v1/listings/{deal.listing_id}/negotiations{altered}", headers=signed.headers
+            )
+
+    assert response.status_code == 401
+    verify_authenticated_response(
+        headers=response.headers, expected_publishers=PUBLISHERS, request=signed,
+        status=response.status_code, body=response.content,
+    )
+
+
+async def test_a_half_or_malformed_buyer_filter_is_refused(storefront, registries, monkeypatch):
+    """Rejection-path tests: filters the typed client never builds, signed
+    through its generic request; only their status is asserted."""
+    async with countered(monkeypatch) as deal:
+        listing = f"/api/v1/listings/{deal.listing_id}/negotiations"
         with pytest.raises(StorefrontClientError) as half_filter:
             await deal.parties.admin.authenticated_request(
                 "GET", listing, role="admin", operation="admin_list_negotiations",
-                resource=f"{deal.listing_id}/negotiations?buyer_scheme=ed25519&limit=50&offset=0",
+                resource=deal.listing_id,
                 params={"buyer_scheme": "ed25519", "limit": 50, "offset": 0},
             )
         with pytest.raises(StorefrontClientError) as malformed:
             await deal.parties.admin.authenticated_request(
                 "GET", listing, role="admin", operation="admin_list_negotiations",
-                resource=(
-                    f"{deal.listing_id}/negotiations?buyer_identifier=x"
-                    "&buyer_scheme=nope&limit=50&offset=0"
-                ),
+                resource=deal.listing_id,
                 params={
                     "buyer_identifier": "x", "buyer_scheme": "nope",
                     "limit": 50, "offset": 0,
                 },
             )
 
-    assert (unknown.status_code, repeated.status_code) == (400, 400)
     assert (half_filter.value.status_code, malformed.value.status_code) == (422, 422)
 
 
@@ -196,7 +216,7 @@ class PartyRoute:
     path: str
     role: str
     operation: str
-    resource: str
+    resource: str | None
     body: Any = field(default=EMPTY_BODY)
 
     @property
@@ -213,7 +233,7 @@ _ADMIN_AS_BUYER = ADMIN.model_dump(mode="json")
 PARTY_ROUTES = (
     PartyRoute(
         "POST", PUBLISH_FROM_QUOTA_PATH, "seller", PUBLISH_FROM_QUOTA_OPERATION,
-        seller_resource(SELLER_SIGNER.identity), {"resource_id": "svc-quota"},
+        None, {"resource_id": "svc-quota"},
     ),
     PartyRoute(
         "POST", "/api/v1/listings/{listing_id}/close", "seller", "close_listing", _LISTING,
@@ -344,5 +364,5 @@ async def test_a_party_route_refuses_the_administrator(storefront, registries, m
             )
         after = await _threads(listing)
 
-    assert refused.value.status_code in {401, 403}, refused.value
+    assert refused.value.status_code == 403, refused.value
     assert after == before

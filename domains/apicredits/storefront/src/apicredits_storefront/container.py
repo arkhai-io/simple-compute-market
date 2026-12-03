@@ -1,7 +1,7 @@
 """The storefront's dependency container.
 
 The selling bundle and the parts composed over it — the capacity runtime,
-publication, the seller stage table, the loops, authentication, and the route
+publication, the seller stage table, the loops, admission, and the route
 services — are fixed for the process; the ``resolved_*`` services are set once
 by the lifespan in ``server.py``, and each composed part reads them when a
 request or cycle runs.
@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from arkhai_api_selling.auth import StorefrontAuth
+from arkhai_api_selling.admission import StorefrontAdmission
 from arkhai_api_selling.capacity import QuotaCapacity
 from arkhai_api_selling.contributions import (
     ConsumptionRule,
@@ -244,11 +244,17 @@ STOREFRONT_LOOPS = StorefrontLoops(
     listing_seed=lambda: resolved_listing_seed,
 )
 
-AUTH = StorefrontAuth(
-    replay_store=lambda: resolved_sqlite_client,
+def _database_path() -> str | None:
+    db = resolved_sqlite_client
+    return None if db is None else str(db.db_path)
+
+
+ADMISSION = StorefrontAdmission(
     signer=lambda: resolved_marketplace_signer,
-    admin_principals=lambda: config.resolve_admin_identities(),
+    database_path=_database_path,
+    administrators=lambda: config.resolve_admin_identities(),
     seller_principal=lambda: config.resolve_identity_config().principal,
+    settings=config.authenticated_requests(),
 )
 
 LISTING_ROUTES = ListingRoutes(

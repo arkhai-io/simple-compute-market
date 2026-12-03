@@ -33,8 +33,10 @@ import injected_time
 from tests.e2e.roles.helpers.compute_deal import (
     advance_fulfillment_to,
     advance_storefront,
+    assert_event_delivery_held,
     assert_lease_watchdog_held,
     delete_mock_rules_if_present,
+    deliver_site_events,
     latest_stage_event_id,
     wait_for_stage_event,
 )
@@ -267,11 +269,13 @@ class Stage13c_ForwardDealEndedAndReleased:
         advance_fulfillment_to(provisioning_client, fulfillment_id, "torn_down")
         existing = storefront_admin_client.get_events(stage="fulfillment", limit=500)
         since_id = max((event.id for event in existing.events), default=0)
+        assert_event_delivery_held(provisioning_client)
         provisioning_client.check_leases()
-        wait_for_stage_event(
-            storefront_admin_client, "fulfillment", "capacity_released",
-            since_id=since_id, timeout=10.0,
-        )
+        deliver_site_events(provisioning_client)
+        assert [
+            event for event in storefront_admin_client.get_events(stage="fulfillment", limit=500).events
+            if event.event == "capacity_released" and event.id > since_id
+        ], "the storefront recorded no capacity_released after the release was delivered"
         assert provisioning_client.get_lease(reservation_id).status == "released"
         deal_state._forward_deal_released = True
 

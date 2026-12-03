@@ -15,6 +15,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import os
+import re
 import subprocess
 import sys
 from contextlib import asynccontextmanager
@@ -42,9 +43,10 @@ class _Recording(httpx.AsyncBaseTransport):
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         response = await self._inner.handle_async_request(request)
-        stamp = response.headers.get("X-Market-Timestamp")
+        # The signing instant is the response signature's ``created``.
+        stamp = re.search(r";created=(\d+)", response.headers.get("Signature-Input", ""))
         if stamp is not None:
-            self.timestamps.append(int(stamp))
+            self.timestamps.append(int(stamp.group(1)))
         return response
 
 

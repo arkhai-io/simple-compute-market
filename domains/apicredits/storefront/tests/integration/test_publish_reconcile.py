@@ -6,12 +6,10 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-import httpx
 import pytest
 import yaml
 from jsonschema import Draft202012Validator
 
-from core_storefront.auth import signed_response_headers
 from core_storefront.capacity import CapacityDelta
 from core_storefront.multi_registry_client import RegistryListings
 from market_alkahest import ALKAHEST_CONFIG_KEY, AlkahestSettlementConfig
@@ -33,55 +31,14 @@ from apicredits_storefront.container import (
     SELLING_CONTRIBUTIONS,
     storefront_sqlite_client,
 )
-from market_site_client import SiteCapacityClient
-from market_identity import Ed25519Signer, TrustedIdentitySet
+from market_identity import Ed25519Signer
 from market_settlement_runtime import MechanismReadiness, ReadinessBlocker
 from tests._settings_overrides import settings_overrides
 from tests.integration.credit_negotiation import payment_option
 from tests.listing_bindings import upsert_bound_listing
 
 _SELLER_SIGNER = Ed25519Signer(bytes.fromhex("22" * 32))
-_AUTHORITY_SIGNER = Ed25519Signer(bytes.fromhex("33" * 32))
 SELLER_PRINCIPAL = _SELLER_SIGNER.identity
-
-
-def _quota_remote(available_by_resource: dict[str, int]) -> SiteCapacityClient:
-    """A SiteCapacityClient whose snapshot is served from a dict."""
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/api/v1/capacity/snapshot":
-            body = {
-                "resources": [
-                    {
-                        "resource_id": rid,
-                        "resource_type": "api_credits",
-                        "total_units": 1000,
-                        "available_units": available,
-                    }
-                    for rid, available in available_by_resource.items()
-                ],
-            }
-            headers = signed_response_headers(
-                signer=_AUTHORITY_SIGNER,
-                role="service",
-                method=request.method,
-                operation="capacity_snapshot",
-                resource="",
-                request_id=request.headers["X-Market-Request-ID"],
-                status=200,
-                body=body,
-            )
-            return httpx.Response(200, json=body, headers=headers)
-        return httpx.Response(404, json={})
-
-    return SiteCapacityClient(
-        "http://tokens:8082",
-        signer=_SELLER_SIGNER,
-        expected_authorities=TrustedIdentitySet(
-            identities=(_AUTHORITY_SIGNER.identity,),
-        ),
-        transport=httpx.MockTransport(handler),
-    )
 
 
 class _QuotaRuntime:

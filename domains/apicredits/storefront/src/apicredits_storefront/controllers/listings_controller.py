@@ -13,14 +13,16 @@ from core_storefront.models.listing_models import (
     ListingResponse,
     PauseListingResponse,
 )
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Query
 from fastapi_utils.cbv import cbv
+from market_authenticated_requests import Admitted
 
 import apicredits_storefront.container as _container
 from apicredits_storefront.container import PublishFromQuotaRequest
 from apicredits_storefront.controllers.binding import serve
 
 router = APIRouter(prefix="/api/v1", tags=["listings"])
+admission = _container.ADMISSION.admission
 
 
 @cbv(router)
@@ -45,34 +47,40 @@ class ListingsController:
         "/listings/{listing_id}/pause",
         response_model=PauseListingResponse,
         summary="Pause a listing (admin)",
-        dependencies=[Depends(_container.AUTH.require_admin_principal)],
     )
-    async def pause_listing(self, listing_id: str) -> PauseListingResponse:
+    async def pause_listing(
+        self, listing_id: str, admitted: Admitted = admission("admin_pause_listing")
+    ) -> PauseListingResponse:
         return await serve(_container.LISTING_ROUTES.pause(listing_id))
 
     @router.post(
         "/listings/{listing_id}/resume",
         response_model=PauseListingResponse,
         summary="Resume a listing and publish to registry (admin)",
-        dependencies=[Depends(_container.AUTH.require_admin_principal)],
     )
-    async def resume_listing(self, listing_id: str) -> PauseListingResponse:
+    async def resume_listing(
+        self, listing_id: str, admitted: Admitted = admission("admin_resume_listing")
+    ) -> PauseListingResponse:
         return await serve(_container.LISTING_ROUTES.resume(listing_id))
 
     @router.post(
         PUBLISH_FROM_QUOTA_PATH.removeprefix(router.prefix),
         response_model=PublishFromQuotaResponse,
         summary="Create + publish a listing backed by a quota resource (seller auth)",
-        dependencies=[Depends(_container.AUTH.seller_dependency(PUBLISH_FROM_QUOTA_OPERATION))],
     )
-    async def publish_from_quota(self, body: PublishFromQuotaRequest) -> PublishFromQuotaResponse:
+    async def publish_from_quota(
+        self,
+        body: PublishFromQuotaRequest,
+        admitted: Admitted = admission(PUBLISH_FROM_QUOTA_OPERATION),
+    ) -> PublishFromQuotaResponse:
         return await serve(_container.LISTING_ROUTES.publish_from_quota(body))
 
     @router.post(
         "/listings/{listing_id}/close",
         response_model=CloseListingResponse,
         summary="Close a listing (seller auth)",
-        dependencies=[Depends(_container.AUTH.seller_dependency("close_listing"))],
     )
-    async def close_listing(self, listing_id: str) -> CloseListingResponse:
+    async def close_listing(
+        self, listing_id: str, admitted: Admitted = admission("close_listing")
+    ) -> CloseListingResponse:
         return await serve(_container.LISTING_ROUTES.close(listing_id))

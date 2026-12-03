@@ -14,21 +14,24 @@
   },
   "invalid_signature": {
     "body": {
-      "detail": "Invalid marketplace signature"
+      "detail": "Invalid request proof"
     },
-    "status": 403
+    "status": 401
   },
   "role_not_authorized": {
     "body": {
-      "detail": "Marketplace authentication role, principal, or route does not match"
+      "detail": "Marketplace role is not authorized"
     },
     "status": 403
   },
   "unauthenticated": {
     "body": {
-      "detail": "Missing X-Market-Signature-Version header"
+      "code": "unsupported_protocol",
+      "supported": [
+        "arkhai.market-request-signature.v3"
+      ]
     },
-    "status": 401
+    "status": 400
   },
   "unknown_lifecycle_loop": {
     "body": {
@@ -38,7 +41,7 @@
   },
   "untrusted_principal": {
     "body": {
-      "detail": "Marketplace principal is not active for this subject"
+      "detail": "Request principal is not trusted"
     },
     "status": 403
   }

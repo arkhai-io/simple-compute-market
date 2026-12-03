@@ -58,6 +58,7 @@ from .query_dsl import (
     validate_query,
 )
 from .registry_descriptor import (
+    MAX_ACCOUNT_ISSUERS,
     KeyGatedRegistryAccess,
     PublicRegistryAccess,
     RegistryAccess,
@@ -65,6 +66,7 @@ from .registry_descriptor import (
     RegistryDescriptor,
     RegistryPrincipal,
     RegistrySchemaDescriptor,
+    RegistryWriteAdmission,
 )
 
 __all__ = [
@@ -125,7 +127,9 @@ __all__ = [
     "PublicRegistryAccess",
     "RegistryAccess",
     "RegistryAuthorityDescriptor",
+    "MAX_ACCOUNT_ISSUERS",
     "RegistryDescriptor",
     "RegistryPrincipal",
     "RegistrySchemaDescriptor",
+    "RegistryWriteAdmission",
 ]

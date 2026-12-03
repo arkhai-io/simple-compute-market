@@ -7,8 +7,8 @@
     "name": "pause_lifecycle_loops",
     "operation": "admin_pause_lifecycle_loops",
     "path": "/api/v1/admin/lifecycle/pause",
-    "probe": "unsigned request answered 401",
-    "resource": "lifecycle",
+    "probe": "unsigned request answered 400",
+    "resource": null,
     "role": "admin"
   },
   {
@@ -19,8 +19,8 @@
     "name": "resume_lifecycle_loops",
     "operation": "admin_resume_lifecycle_loops",
     "path": "/api/v1/admin/lifecycle/resume",
-    "probe": "unsigned request answered 401",
-    "resource": "lifecycle",
+    "probe": "unsigned request answered 400",
+    "resource": null,
     "role": "admin"
   },
   {
@@ -31,7 +31,7 @@
     "name": "dry_run_lifecycle_cycle",
     "operation": "admin_dry_run_lifecycle_cycle",
     "path": "/api/v1/admin/lifecycle/{loop}/dry-run",
-    "probe": "unsigned request answered 401",
+    "probe": "unsigned request answered 400",
     "resource": "settlement-servicing",
     "role": "admin"
   },
@@ -43,7 +43,7 @@
     "name": "run_lifecycle_cycle",
     "operation": "admin_run_lifecycle_cycle",
     "path": "/api/v1/admin/lifecycle/{loop}/run-cycle",
-    "probe": "unsigned request answered 401",
+    "probe": "unsigned request answered 400",
     "resource": "settlement-servicing",
     "role": "admin"
   },
@@ -55,8 +55,8 @@
     "name": "pause",
     "operation": "admin_pause",
     "path": "/api/v1/admin/pause",
-    "probe": "unsigned request answered 401",
-    "resource": "",
+    "probe": "unsigned request answered 400",
+    "resource": null,
     "role": "admin"
   },
   {
@@ -67,8 +67,8 @@
     "name": "resume",
     "operation": "admin_resume",
     "path": "/api/v1/admin/resume",
-    "probe": "unsigned request answered 401",
-    "resource": "",
+    "probe": "unsigned request answered 400",
+    "resource": null,
     "role": "admin"
   },
   {
@@ -79,8 +79,8 @@
     "name": "AdminSettleController.wait_for_settlement",
     "operation": "admin_settle_wait",
     "path": "/api/v1/admin/settle/{escrow_uid}/wait",
-    "probe": "unsigned request answered 401",
-    "resource": "0xbaseline?timeout=5",
+    "probe": "unsigned request answered 400",
+    "resource": "0xbaseline",
     "role": "admin"
   },
   {
@@ -100,8 +100,8 @@
     "name": "ListingsController.publish_from_quota",
     "operation": "create_listing",
     "path": "/api/v1/listings/publish-from-quota",
-    "probe": "unsigned request answered 401",
-    "resource": "ed25519:yFOtDwzSthmuqSzuxP1Wok1kmdWEznklfkXP2BObYKc",
+    "probe": "unsigned request answered 400",
+    "resource": null,
     "role": "seller"
   },
   {
@@ -121,7 +121,7 @@
     "name": "ListingsController.close_listing",
     "operation": "close_listing",
     "path": "/api/v1/listings/{listing_id}/close",
-    "probe": "unsigned request answered 401",
+    "probe": "unsigned request answered 400",
     "resource": "L-baseline",
     "role": "seller"
   },
@@ -133,8 +133,8 @@
     "name": "NegotiationsController.list_negotiations",
     "operation": "admin_list_negotiations",
     "path": "/api/v1/listings/{listing_id}/negotiations",
-    "probe": "unsigned request answered 401",
-    "resource": "L-baseline/negotiations?limit=50&offset=0",
+    "probe": "unsigned request answered 400",
+    "resource": "L-baseline",
     "role": "admin"
   },
   {
@@ -145,7 +145,7 @@
     "name": "NegotiationsController.get_negotiation",
     "operation": "admin_get_negotiation",
     "path": "/api/v1/listings/{listing_id}/negotiations/{neg_id}",
-    "probe": "unsigned request answered 401",
+    "probe": "unsigned request answered 400",
     "resource": "L-baseline/negotiations/N-baseline",
     "role": "admin"
   },
@@ -157,7 +157,7 @@
     "name": "NegotiationsController.advance_negotiation",
     "operation": "admin_advance_negotiation",
     "path": "/api/v1/listings/{listing_id}/negotiations/{neg_id}/advance",
-    "probe": "unsigned request answered 401",
+    "probe": "unsigned request answered 400",
     "resource": "L-baseline/N-baseline",
     "role": "admin"
   },
@@ -169,7 +169,7 @@
     "name": "NegotiationsController.force_accept_negotiation",
     "operation": "admin_force_accept_negotiation",
     "path": "/api/v1/listings/{listing_id}/negotiations/{neg_id}/force-accept",
-    "probe": "unsigned request answered 401",
+    "probe": "unsigned request answered 400",
     "resource": "L-baseline/N-baseline",
     "role": "admin"
   },
@@ -179,10 +179,10 @@
     ],
     "method": "POST",
     "name": "ListingsController.pause_listing",
-    "operation": "ListingsController.pause_listing",
+    "operation": "admin_pause_listing",
     "path": "/api/v1/listings/{listing_id}/pause",
-    "probe": "unsigned request answered 401",
-    "resource": "/api/v1/listings/L-baseline/pause",
+    "probe": "unsigned request answered 400",
+    "resource": "L-baseline",
     "role": "admin"
   },
   {
@@ -191,10 +191,10 @@
     ],
     "method": "POST",
     "name": "ListingsController.resume_listing",
-    "operation": "ListingsController.resume_listing",
+    "operation": "admin_resume_listing",
     "path": "/api/v1/listings/{listing_id}/resume",
-    "probe": "unsigned request answered 401",
-    "resource": "/api/v1/listings/L-baseline/resume",
+    "probe": "unsigned request answered 400",
+    "resource": "L-baseline",
     "role": "admin"
   },
   {
@@ -205,7 +205,7 @@
     "name": "NegotiateController.negotiate_new",
     "operation": "negotiate_new",
     "path": "/api/v1/negotiate/new",
-    "probe": "unsigned request answered 401",
+    "probe": "unsigned request answered 400",
     "resource": "L-baseline",
     "role": "buyer"
   },
@@ -217,7 +217,7 @@
     "name": "NegotiateController.negotiate_continue",
     "operation": "negotiate_continue",
     "path": "/api/v1/negotiate/{neg_id}",
-    "probe": "unsigned request answered 401",
+    "probe": "unsigned request answered 400",
     "resource": "N-baseline",
     "role": "buyer"
   },
@@ -229,16 +229,19 @@
     "name": "SettleController.settle_escrow",
     "operation": "settle_escrow",
     "path": "/api/v1/settle/{escrow_uid}",
-    "probe": "unsigned request answered 401",
+    "probe": "unsigned request answered 400",
     "resource": "0xbaseline",
     "role": "buyer"
   },
   {
+    "admitted_roles": [
+      "buyer"
+    ],
     "method": "GET",
     "name": "SettleController.settle_status",
     "operation": "settle_status",
     "path": "/api/v1/settle/{escrow_uid}/status",
-    "probe": "state resolved before authentication; recorded from the contract",
+    "probe": "unsigned request answered 400",
     "resource": "0xbaseline",
     "role": "buyer"
   },
@@ -250,7 +253,7 @@
     "name": "refund_settlement",
     "operation": "refund_settlement",
     "path": "/api/v1/settlements/{negotiation_id}/refund",
-    "probe": "unsigned request answered 401",
+    "probe": "unsigned request answered 400",
     "resource": "N-baseline",
     "role": "seller"
   },
@@ -259,11 +262,11 @@
       "admin"
     ],
     "method": "GET",
-    "name": "SystemController.stream_events",
+    "name": "SystemController.read_events",
     "operation": "admin_system_events",
     "path": "/api/v1/system/events",
-    "probe": "unsigned request answered 401",
-    "resource": "system-events?limit=100&since_id=0&stream=false",
+    "probe": "unsigned request answered 400",
+    "resource": null,
     "role": "admin"
   },
   {
@@ -283,8 +286,8 @@
     "name": "SystemController.system_status",
     "operation": "admin_system_status",
     "path": "/api/v1/system/status",
-    "probe": "unsigned request answered 401",
-    "resource": "system/status",
+    "probe": "unsigned request answered 400",
+    "resource": null,
     "role": "admin"
   },
   {

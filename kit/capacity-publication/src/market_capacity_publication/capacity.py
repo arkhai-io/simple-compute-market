@@ -222,15 +222,18 @@ class CapacityEffects:
         self,
         binding: PublicationBinding,
         *,
+        placement_key: str,
         claim: Mapping[str, Any],
         deal_ref: Mapping[str, Any] | None = None,
         ttl_seconds: float | None = None,
         lease_start_utc: str | None = None,
         lease_duration_seconds: int | None = None,
     ) -> dict[str, Any] | None:
-        """Reserve only at the candidate's recorded authority."""
+        """Reserve only at the candidate's recorded authority, for the one
+        placement ``placement_key`` names."""
         self.require_binding(binding, "reserve")
         reserved = await self._client.reserve(
+            placement_key=placement_key,
             claim=claim,
             deal_ref=deal_ref,
             ttl_seconds=ttl_seconds,
@@ -252,12 +255,16 @@ class CapacityEffects:
         lease_end_utc: str | None = None,
         idempotency_ref: str | None = None,
         deal_ref: Mapping[str, Any] | None = None,
+        delivery_deadline_seconds: int | None = None,
     ) -> dict[str, Any] | None:
         """Commit directly at the recorded site, including after restart.
 
         Returns the reservation as the site recorded it; a repeat commit
-        returns the window the first one recorded. ``deal_ref`` correlates the
-        reservation with its deal.
+        returns the window and the ``activation_deadline_utc`` the first one
+        recorded. ``deal_ref`` correlates the reservation with its deal.
+        ``delivery_deadline_seconds`` is the deal's accepted delivery deadline,
+        omitted where the deal accepted none; the site anchors it at its own
+        commit, so no commitment instant is sent.
         """
         self.require_binding(binding, "commit")
         committed = await self._client.commit(
@@ -267,6 +274,7 @@ class CapacityEffects:
             lease_end_utc=lease_end_utc,
             idempotency_ref=idempotency_ref,
             deal_ref=deal_ref,
+            delivery_deadline_seconds=delivery_deadline_seconds,
             site_id=binding.site_id,
         )
         return _at_site(committed, binding)
@@ -276,7 +284,6 @@ class CapacityEffects:
         binding: PublicationBinding,
         *,
         capacity_reservation_id: str,
-        deal_ref: Mapping[str, Any] | None = None,
         failure_reason: str | None = None,
         failure_message: str | None = None,
     ) -> dict[str, Any] | None:
@@ -284,7 +291,6 @@ class CapacityEffects:
         self.require_binding(binding, "release")
         released = await self._client.release(
             capacity_reservation_id=capacity_reservation_id,
-            deal_ref=deal_ref,
             failure_reason=failure_reason,
             failure_message=failure_message,
             site_id=binding.site_id,
@@ -421,9 +427,11 @@ class CapacityRuntime:
         return view
 
     async def reserve(
-        self, binding: PublicationBinding, **kwargs: Any
+        self, binding: PublicationBinding, *, placement_key: str, **kwargs: Any
     ) -> dict[str, Any] | None:
-        return await self.effects().reserve(binding, **kwargs)
+        return await self.effects().reserve(
+            binding, placement_key=placement_key, **kwargs
+        )
 
     async def commit(
         self, binding: PublicationBinding, **kwargs: Any

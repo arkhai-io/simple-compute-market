@@ -26,7 +26,8 @@ pushed to are read from Git.
 This repository adopts the workflow as any tool it installs: by its distribution,
 `arkhai-change-workflow`, within the versions its committed configuration accepts
 (`[workflow] version`), which every engine command reading the configuration checks,
-naming the installed version and the range when they disagree (MCW-9k0c). It holds no
+naming the installed version and the range when they disagree (MCW-9k0c). One version
+of the workflow is installed per machine. This repository holds no
 copy of the workflow — engine, skills, outcome schema, guidance, specification, or
 handbook — and cites it in prose, by requirement id and section, since an id and a
 section mean the same in every version the range admits, where a link pinned to a
@@ -332,6 +333,7 @@ workflow's or the engineering guidance's.
 | Strict OpenSpec validation (`change-workflow openspec validate <change> --strict`) | a change's delta requirements are well formed and carry scenarios (`arkhai-change-workflow`'s guidance, "Capability documentation pattern") | workflow | the default checks; closeout's "Documentation citations", last before the archive |
 | Comment hygiene (`make check-comment-hygiene`) | no change id, section or task number, change document's name, or change directory's name in code (`arkhai-change-workflow`'s guidance, "Change references"), over the file types and exclusions [The closing checks](#the-closing-checks) names | workflow; its file types the repository's | `make check-repository`; closeout's "Comment hygiene" |
 | Documentation citations (`make check-doc-citations`) | a cited path resolves and is no tombstone ([`documentation.md`, "Citations resolve"](../../../docs/guidance/engineering/documentation.md#citations-resolve)), over the directories and documents [The closing checks](#the-closing-checks) names, but the checkout's local workflow configuration, `.agents/workflow.local.toml`, which Git ignores and no branch holds | engineering; its directories the repository's | `make check-repository`, scoped to the change; closeout's "Documentation citations"; run unscoped, it needs no workflow |
+| Citations (`make check-citations`) | every citation resolves — a cited path, a link and its anchor, a test's node id, a requirement id, a workflow guidance section — as the workflow's default citation check reads them, over every document but the archive, the changes' `reviews/`, and `docs/attachments/`, each attachment a record of the revision it names | workflow, run from this repository's copy of its check, `scripts/check_citations.py`, while `.agents/workflow.toml` turns the default off because its documents cannot be configured | `make check-repository`, scoped to what the change wrote or broke since the merge-base |
 | History wording (`make check-history-wording`) | a comment or docstring the change adds describes no history ([`comments.md`, "Comments describe the current system"](../../../docs/guidance/engineering/comments.md#comments-describe-the-current-system)) | engineering | `make check-repository`, against the merge-base with the landing branch |
 | Version bumps (`make check-version-bumps`) | a package's version moves at most one step from the landing branch's ([`versioning.md`, "One bump per unit of work"](../../../docs/guidance/engineering/versioning.md#one-bump-per-unit-of-work)) | engineering | `make check-repository`, against the merge-base |
 | Local imports (`make check-local-imports`) | an import added inside a function gives its reason ([`dependencies-python.md`, "Imports go at module level"](../../../docs/guidance/engineering/dependencies-python.md#imports-go-at-module-level)) | engineering | `make check-repository`, against the merge-base; closeout's "Import placement" |
@@ -368,7 +370,8 @@ no check runs twice and the familiar target is never partial.
 
 `make check-repository CHANGE=<change> CHANGE_BASE=<branch>`
 (`scripts/check_change.py`) prints only failures and one pass line. It runs comment
-hygiene and the change's documentation citations, and holds five of the rules
+hygiene, the change's documentation citations, and the workflow's citation check as
+`scripts/check_citations.py` keeps it (`make check-citations`), and holds five of the rules
 beside them (MCW-c4ek); the sixth, each `### D<n>` decision under `design.md`'s
 `## Decisions` having a bullet starting `D<n>` in `proposal.md`'s "Knowledge to
 promote", `D<n>: no permanent destination — <reason>` where it has nothing to
@@ -592,7 +595,9 @@ repository's committed workflow configuration, `.agents/workflow.toml`, of each
 checkout's local configuration, or what neither holds. This repository keeps no test
 of the statement (MCW-5tgp): review holds it complete when a change edits `[workflow]
 version`, `.agents/workflow.toml`, this statement, or a make target it names, and a
-provision broken between those shows when the step running it fails. The workflow's
+provision broken between those shows when the step running it fails. It keeps no test
+of its configuration of the workflow either: the engine checks both configuration
+files whenever it reads them. The workflow's
 own test holds its companion's roles to `roles`, which keeps the workflow consistent
 with itself but reads no adopter's statement, and that its skills name no adopting
 repository's targets or paths is the workflow's to verify (CW-n8tr). This repository

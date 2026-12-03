@@ -32,11 +32,11 @@
     },
     "status": 403
   },
-  "exact_retry_refused": {
+  "invalid_signature": {
     "body": {
-      "detail": "This operation cannot be safely retried under the same request ID. Reissue it with a new request ID once the outcome of the first attempt is known."
+      "detail": "Invalid request proof"
     },
-    "status": 409
+    "status": 401
   },
   "issuance_fulfillment_conflict": {
     "body": {
@@ -94,7 +94,7 @@
   },
   "no_trusted_principal_for_role": {
     "body": {
-      "detail": "No trusted principal is configured for this role"
+      "detail": "Request principal is not trusted"
     },
     "status": 403
   },
@@ -110,21 +110,31 @@
     },
     "status": 403
   },
+  "signed_unknown_route": {
+    "body": {
+      "code": "operation_not_served",
+      "operation": "credits_no_such_route"
+    },
+    "status": 404
+  },
   "unauthenticated": {
     "body": {
-      "detail": "Missing X-Market-Signature-Version header"
+      "code": "unsupported_protocol",
+      "supported": [
+        "arkhai.market-request-signature.v3"
+      ]
     },
-    "status": 401
+    "status": 400
   },
   "unknown_route": {
     "body": {
-      "detail": "no authenticated site contract for GET /api/v1/no-such-route"
+      "detail": "Not Found"
     },
     "status": 404
   },
   "untrusted_principal": {
     "body": {
-      "detail": "Invalid marketplace authentication"
+      "detail": "Request principal is not trusted"
     },
     "status": 403
   }

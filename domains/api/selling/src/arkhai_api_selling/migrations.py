@@ -2,7 +2,7 @@
 
 The chain composes core storefront's baseline, the settlement runtime's, and
 the family's own, in that order, followed by core storefront's later
-migrations. The family's tables are named from the domain's table prefix, a
+migrations, the family's own, and the admission core's replay table. The family's tables are named from the domain's table prefix, a
 constant of the composing storefront and not a setting, so one storefront's
 database migrates to one schema under any configuration. The composing
 storefront also names the family baseline's identifier: compatibility is the
@@ -173,7 +173,9 @@ def storefront_chain(
             settlement_migrations.BASELINE,
             storefront_baseline(table_prefix, baseline_id=baseline_id),
         ),
-        migrations=(*core_migrations.MIGRATIONS, *MIGRATIONS),
+        migrations=(
+            *core_migrations.MIGRATIONS, *MIGRATIONS, *core_migrations.ADMISSION_MIGRATIONS
+        ),
         floor=floor,
     )
 

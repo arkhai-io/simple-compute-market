@@ -226,6 +226,7 @@ async def recurring_world(
     serve: bool = False,
     payments_section: bool = True,
     registry_recommendations: bool = False,
+    projected: Mapping[str, Any] | None = None,
 ) -> AsyncIterator[RecurringWorld]:
     """The running bare-metal app over one bounded pool, publishing the configured
     Alkahest clause beside the three payment clauses of ``payment_clauses``.
@@ -235,8 +236,12 @@ async def recurring_world(
     ``[Settlement].rate_servicing`` does. ``default_penalty_periods`` is the
     composition's configured penalty multiple. ``pool_deadline`` is the pool's
     effective delivery deadline, ``None`` where the pool supplies none, as in a
-    deployed composition, which wires no pool port; ``clause_deadline`` is the one
-    each payment clause configures. ``payments`` is the payments service the
+    composition built with no pool port; ``clause_deadline`` is the one each
+    payment clause configures. ``projected`` instead wires the port as the
+    storefront's runtime does, to its site projection state, and maps each pool
+    the site projects, one machine each, to the ``delivery_deadline_seconds`` its
+    metadata carries, ``None`` for none and any other value as written; the
+    world's pool is the first. ``payments`` is the payments service the
     composition's stage reads receipts and snapshots from, the in-process
     engine a buyer approves at, so a deal can settle through the app; a test
     restarting the app over the same ``tmp_path`` passes the same one, since the
@@ -255,12 +260,18 @@ async def recurring_world(
     becomes available.
     """
     declarations: dict[str, RateServicingDeclaration] = {}
-    site = Site(pool(POOL_ID, member("r1", POOL_ID), policy_tags={"capacity_bounds": {
-        "bare_metal": {
-            "max_duration_seconds": MAX_DURATION_SECONDS,
-            "available_until_utc": AVAILABLE_UNTIL,
-        },
-    }}))
+    pools = []
+    for index, (pool_id, deadline) in enumerate((projected or {POOL_ID: None}).items(), start=1):
+        row = pool(pool_id, member(f"r{index}", pool_id), policy_tags={"capacity_bounds": {
+            "bare_metal": {
+                "max_duration_seconds": MAX_DURATION_SECONDS,
+                "available_until_utc": AVAILABLE_UNTIL,
+            },
+        }})
+        if deadline is not None:
+            row["pool_metadata"]["delivery_deadline_seconds"] = deadline
+        pools.append(row)
+    site = Site(*pools)
     capacity = WorldSite(site)
     provisioning = WorldProvisioning()
     with MonkeyPatch.context() as patches:
@@ -288,7 +299,10 @@ async def recurring_world(
             # composition's wiring reads the authorities it was built with.
             rate_preset_helpers=None,
             rate_term_projections=None,
-            delivery_deadline_for_pool=lambda _site, _pool: pool_deadline,
+            delivery_deadline_for_pool=(
+                runtime.site_projections.pool_delivery_deadline
+                if projected is not None else (lambda _site, _pool: pool_deadline)
+            ),
             default_penalty_periods=default_penalty_periods,
             payments_client_for_owner=payments,
         )

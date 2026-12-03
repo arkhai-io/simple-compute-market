@@ -109,9 +109,12 @@ ca_bundle_path = "/run/lane-doubles/lane-ca.pem"
 # payment authority. It lets publication and acceptance admit the shipped
 # recurring presets on a listing whose clauses select one, as the recurring
 # purchase scenario's does, so the lane approves, commits and delivers a
-# per-period Agreement against the payments double.
+# per-period Agreement against the payments double. `setup` admits a recurring
+# clause pricing a setup charge, which only the lane's setup rows list; every
+# other row's option carries none.
 [Settlement.rate_servicing.arkhai_payments]
 treatments = ["charged", "returned"]
+setup = true
 
 # Seller-side delivery of each revealed buyer contact. Mailpit receives it in
 # this lane; scenarios read it back through Mailpit's API.

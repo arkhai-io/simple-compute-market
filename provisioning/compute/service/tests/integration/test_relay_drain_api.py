@@ -20,6 +20,7 @@ ones, none connected to, and the token is a development fixture.
 from __future__ import annotations
 
 import asyncio
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -117,7 +118,7 @@ class Site:
 
     async def vm_hold(self) -> str:
         """A committed VM reservation on the declaration, with a lease end."""
-        reserved = await self.site.reserve(claim=VM_CLAIM, deal_ref={})
+        reserved = await self.site.reserve(placement_key=f"placement-{uuid.uuid4()}", claim=VM_CLAIM, deal_ref={})
         assert reserved is not None, "the VM declaration could not be reserved"
         start = datetime.now(timezone.utc)
         await self.site.commit(

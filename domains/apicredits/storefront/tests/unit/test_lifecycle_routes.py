@@ -1,8 +1,8 @@
 """The API-credit lifecycle routes, driven through the canonical storefront client.
 
 A component test, not an integration test: it mounts only the lifecycle router,
-with this storefront's response-signing middleware and administrator
-authentication over a real SQLite replay store, on an application it assembles
+behind this storefront's admission core over a real SQLite replay store, on an
+application it assembles
 itself, and starts the loops itself rather than through the storefront's
 lifespan. The loops are the storefront's own registrations -- each sweep's
 timer on the controller over the step its route runs, and the capacity-event
@@ -43,7 +43,7 @@ from arkhai_api_selling.lifecycle import (
 from apicredits_storefront.container import storefront_sqlite_client
 from arkhai_api_selling.migrations import migrate_storefront_database
 from apicredits_storefront.migrate import CHAIN
-from apicredits_storefront.utils import config as storefront_config
+from tests.admission import admitted, trust_administrators
 from tests._settings_overrides import settings_overrides
 
 # Deterministic development keys for this test only; never used on any network.
@@ -131,11 +131,7 @@ async def start_storefront(tmp_path, monkeypatch):
     monkeypatch.setattr(container, "resolved_sqlite_client", db)
     monkeypatch.setattr(container, "resolved_marketplace_signer", STOREFRONT_SIGNER)
     monkeypatch.setattr(container, "resolved_settlement_composition", None)
-    monkeypatch.setattr(
-        storefront_config,
-        "resolve_admin_identities",
-        lambda: TrustedIdentitySet(identities=(ADMIN_SIGNER.identity,)),
-    )
+    trust_administrators(monkeypatch, ADMIN_SIGNER.identity)
     started: list = []
 
     def start(*, servicing_interval: float = _LONG_INTERVAL, sites: _QuotaSites | None = None):
@@ -157,9 +153,8 @@ async def start_storefront(tmp_path, monkeypatch):
         capacity_aggregate = loops.start_loops()[CAPACITY_EVENTS_POLLER]
         started.append(loops)
         app = FastAPI()
-        app.middleware("http")(container.AUTH.sign_responses)
         app.include_router(router)
-        return _Storefront(app, loops, obligations, capacity_aggregate)
+        return _Storefront(admitted(app), loops, obligations, capacity_aggregate)
 
     yield start
     for loops in started:
@@ -226,10 +221,11 @@ async def test_a_loop_without_a_preview_offers_none(storefront):
 
 async def test_an_unsigned_pause_is_refused(storefront):
     app, loops = storefront.app, storefront.loops
-    # Rejection path: an unsigned request is refused before any loop is held.
+    # Rejection path: an unsigned request states no profile the storefront
+    # accepts, and is refused before any loop is held.
     with TestClient(app) as client:
         response = client.post("/api/v1/admin/lifecycle/pause")
-    assert response.status_code == 401
+    assert response.status_code == 400
     assert not loops.is_pause_requested()
 
 

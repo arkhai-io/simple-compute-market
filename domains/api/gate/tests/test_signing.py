@@ -6,19 +6,12 @@ import time
 
 import httpx
 import pytest
-from market_identity import (
-    EMPTY_BODY,
-    Ed25519Signer,
-    ResponseEnvelope,
-    canonical_body_hash,
-    sign_response,
-)
+from market_identity import Ed25519Signer, sign_market_response
 
 from arkhai_api_gate.client import TokensClient, VerifyUnavailable
 from arkhai_api_gate.config import GateConfig
 from arkhai_api_gate.gate import TokenGate
 from arkhai_api_gate.signing import (
-    AUTHORITY_RESPONSE_ROLE,
     AuthoritySigning,
     ResponseAuthenticationError,
     build_trusted_authorities,
@@ -40,29 +33,10 @@ def _signing() -> AuthoritySigning:
 
 
 def _headers(signer: Ed25519Signer, call, status: int) -> dict[str, str]:
-    signed = sign_response(
-        signer=signer,
-        envelope=ResponseEnvelope(
-            role=AUTHORITY_RESPONSE_ROLE,
-            principal=signer.identity,
-            method=call.method,
-            operation=call.operation,
-            resource=call.resource,
-            request_id=call.request_id,
-            timestamp=int(time.time()),
-            status=status,
-            body_hash=canonical_body_hash(EMPTY_BODY),
-        ),
+    signed = sign_market_response(
+        signer=signer, status=status, body=b"", request=call.binding, created=int(time.time())
     )
-    return {
-        "X-Market-Signature-Version": signed.protocol,
-        "X-Market-Identity-Scheme": signed.principal.scheme.value,
-        "X-Market-Identity-Identifier": signed.principal.identifier,
-        "X-Market-Role": signed.role,
-        "X-Market-Request-ID": signed.request_id,
-        "X-Market-Timestamp": str(signed.timestamp),
-        "X-Market-Signature": signed.proof.value,
-    }
+    return dict(signed.headers)
 
 
 def _call(signing: AuthoritySigning):
@@ -73,14 +47,14 @@ def test_a_response_from_the_trusted_authority_verifies():
     signing = _signing()
     call = _call(signing)
 
-    signing.verify(call, headers=_headers(AUTHORITY, call, 200), status=200)
+    signing.verify(call, headers=_headers(AUTHORITY, call, 200), status=200, body=b"")
 
 
 def test_a_response_without_authentication_names_the_deployments_authority():
     signing = _signing()
 
-    with pytest.raises(ResponseAuthenticationError, match=rf"^HTTP 200: missing or malformed {LABEL} response authentication$"):
-        signing.verify(_call(signing), headers={}, status=200)
+    with pytest.raises(ResponseAuthenticationError, match=rf"^HTTP 200: {LABEL} response authentication failed: "):
+        signing.verify(_call(signing), headers={}, status=200, body=b"")
 
 
 def test_a_response_signed_by_an_untrusted_key_names_the_deployments_authority():
@@ -88,7 +62,7 @@ def test_a_response_signed_by_an_untrusted_key_names_the_deployments_authority()
     call = _call(signing)
 
     with pytest.raises(ResponseAuthenticationError, match=rf"^HTTP 402: {LABEL} response authentication failed: "):
-        signing.verify(call, headers=_headers(IMPOSTOR, call, 402), status=402)
+        signing.verify(call, headers=_headers(IMPOSTOR, call, 402), status=402, body=b"")
 
 
 async def test_an_unsigned_outage_answer_to_a_verification_is_unavailable_and_records_nothing():

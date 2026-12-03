@@ -18,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from market_authenticated_requests.sqlalchemy_support import SQLALCHEMY_REPLAY_TABLE_MIGRATION
 from market_resource_pools.db import Base as PoolsBase
 from market_schema_migrations import (
     Chain,
@@ -109,8 +110,13 @@ def _behind(path: Path) -> Path:
 
 
 class TestTheChain:
-    def test_the_site_ledgers_migrations_precede_the_authoritys_own(self):
-        assert CHAIN.migrations == (*SITE_MIGRATIONS, CAPACITY_BUCKET_HOST_INDEX, GRANT_TERMS)
+    def test_the_site_ledgers_migrations_precede_the_authoritys_own_then_the_replay_table(self):
+        assert CHAIN.migrations == (
+            *SITE_MIGRATIONS,
+            CAPACITY_BUCKET_HOST_INDEX,
+            GRANT_TERMS,
+            SQLALCHEMY_REPLAY_TABLE_MIGRATION,
+        )
 
     def test_each_root_names_its_own_service_and_command(self):
         other = authority_chain(

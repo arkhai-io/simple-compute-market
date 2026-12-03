@@ -82,7 +82,12 @@ gives obtaining one).
   profile mounts but not its signer credential, over the application's data
   volume, and that the application container states its own command; in the
   umbrella with the `api-credits-registry` alias enabled both instances render the
-  same, and with it disabled nothing of the alias renders.
+  same, and with it disabled nothing of the alias renders. It also asserts the
+  account issuers: the default renders `REGISTRY_ACCOUNT_ISSUERS='[]'`; the umbrella
+  rendered with an issuer carries its key in plain text in exactly one document, the
+  registry's ConfigMap, whose profile line decodes to the entry as given, the issuer
+  URL that keys it becoming its `issuer`; and an overlay adding a key to one of two
+  issuers and setting the other to `null` renders the one issuer with both keys.
   `helm/charts/provisioning/tests/test_render.py` asserts the same of
   `compute-provisioning-migrate`, and that the application container mounts the
   SSH key from the Secret `sshKey.secretName` names only without `mockMode`,
@@ -119,9 +124,12 @@ gives obtaining one).
   renders its settings as the profile `config-production.env`, sets only
   `CONFIG_DIRECTORY` and `ACTIVE_PROFILES` in the pod environment, layers a
   `secretProfile` after it, and refuses the retired `auth.*KeySecret` values
-  naming `secretProfile`. Through the interpreter `REGISTRY_PYTHON` names, which
-  `test-render.sh` sets when `core/registry/.venv` exists, it loads the rendered
-  profile with the registry's own loader; without it that check reports a skip.
+  naming `secretProfile`; its exact set of a registry's rendered settings includes
+  `REGISTRY_ACCOUNT_ISSUERS`, `[]` for each registry of release one. Through the
+  interpreter `REGISTRY_PYTHON` names, which `test-render.sh` sets when
+  `core/registry/.venv` exists, it loads the rendered profile with the registry's
+  own loader, release one rendered with an account issuer at the minimum lifetime
+  bound parsing to the same entry; without it that check reports a skip.
 - Release tooling (`make test-release-tooling`) reads back the secret overlays
   `topology-secrets` writes: the seller payments key in each storefront's
   runtime overlay, and Bob's `[[DisputeCredential]]` equal to his Compose

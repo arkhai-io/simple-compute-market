@@ -9,13 +9,14 @@ from arkhai_api.issuance import KeyDisposition, accepted_terms_digest, issuance_
 from arkhai_api_client import AuthorityError
 
 from apicredits_service.config import ISSUANCE_LABEL
-from tests.integration.signed_service import load_signed_app, unload_service_modules
-from tests.integration.test_compat_baseline import (
-    BUYER,
-    _capacity_admin,
-    _gated_client,
-    _seller_client,
+from tests.integration.composition import (
+    capacity_client as _capacity_admin,
+    compose,
+    forget_modules,
+    gated_client as _gated_client,
+    seller_client as _seller_client,
 )
+from tests.integration.test_compat_baseline import BUYER
 
 TERMS = {"attestation": None, "rate_card": {"asset": "USD/6", "request_credits": 2}}
 SCOPE = {"service": "weather-api", "resource_id": "weather-quota"}
@@ -23,7 +24,7 @@ SCOPE = {"service": "weather-api", "resource_id": "weather-quota"}
 
 @pytest.fixture
 async def app(tmp_path: Path, monkeypatch):
-    app = load_signed_app(tmp_path, monkeypatch)
+    app = compose(tmp_path, monkeypatch).app
     try:
         await _capacity_admin(app).register_resource(
             "weather-quota",
@@ -34,7 +35,7 @@ async def app(tmp_path: Path, monkeypatch):
         )
         yield app
     finally:
-        unload_service_modules()
+        forget_modules()
 
 
 def _request(negotiation_id: str, *, pinned: bool, existing_key: str | None = None, terms=TERMS):

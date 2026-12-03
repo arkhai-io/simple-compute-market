@@ -6,6 +6,16 @@
       "dist": "arkhai-injected-time"
     },
     {
+      "key": "keyset-aead",
+      "path": "tools/keyset-aead",
+      "dist": "arkhai-keyset-aead"
+    },
+    {
+      "key": "request-replay",
+      "path": "tools/request-replay",
+      "dist": "arkhai-request-replay"
+    },
+    {
       "key": "eventing",
       "path": "tools/eventing",
       "dist": "arkhai-eventing"
@@ -19,6 +29,11 @@
       "key": "kit-identity",
       "path": "kit/identity",
       "dist": "arkhai-kit-identity"
+    },
+    {
+      "key": "kit-authenticated-requests",
+      "path": "kit/authenticated-requests",
+      "dist": "arkhai-kit-authenticated-requests"
     },
     {
       "key": "api",
@@ -171,9 +186,24 @@
       "dist": "arkhai-kit-capacity-publication"
     },
     {
+      "key": "kit-introduction-custody-contracts",
+      "path": "kit/introduction-custody-contracts",
+      "dist": "arkhai-kit-introduction-custody-contracts"
+    },
+    {
+      "key": "kit-introduction-custody",
+      "path": "kit/introduction-custody",
+      "dist": "arkhai-kit-introduction-custody"
+    },
+    {
       "key": "kit-contact-exchange",
       "path": "kit/contact-exchange",
       "dist": "arkhai-kit-contact-exchange"
+    },
+    {
+      "key": "kit-contact-exchange-storefront",
+      "path": "kit/contact-exchange-storefront",
+      "dist": "arkhai-kit-contact-exchange-storefront"
     },
     {
       "key": "kit-fulfillment",

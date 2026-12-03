@@ -156,7 +156,8 @@ def select_escrow_entry(
     """Return one accepted escrow entry to negotiate against.
 
     ``compatible`` is the configured buyer policy's format predicate
-    (ARCHITECTURE.md, "Buyer negotiation policy surface"): entries the policy cannot
+    (openspec/specs/buyer-orchestration/architecture.md, "Ownership of buyer inputs"):
+    entries the policy cannot
     negotiate are never offered. Noninteractive ``preference`` sees only the
     constrained candidates and runs before balance and list-order fallback.
     """

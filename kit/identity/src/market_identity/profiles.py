@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -10,26 +11,44 @@ import re
 import stat
 import tempfile
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import injected_time
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    TypeAdapter,
+    ValidationInfo,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
+from market_identity.accounts import require_https_issuer
 from market_identity.canonical import canonical_rotation_bytes
 from market_identity.models import Identity, RotationRequest
 from market_identity.verification import verify_rotation
 
-PROFILE_STORE_VERSION = 1
+PROFILE_STORE_VERSION = 2
+# The one earlier store version, which only the migration reads.
+_PREVIOUS_STORE_VERSION = 1
 PROFILE_ROTATION_AUTHORITY = "arkhai.local-buyer-profile.v1"
 _PROFILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_. -]{0,63}$")
 _ENVIRONMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,255}$")
 _ENV_LOCATOR = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
-_KEYRING_LOCATOR = re.compile(r"^[A-Za-z0-9_.-]{1,128}/[A-Za-z0-9_.:@-]{1,256}$")
+# ``service/entry``: the keyring provider splits at the first ``/``, so the entry
+# may itself hold ``/``-separated segments, such as ``<profile id>/session``.
+_KEYRING_LOCATOR = re.compile(
+    r"^[A-Za-z0-9_.-]{1,128}/(?=.{1,256}$)[A-Za-z0-9_.:@-]+(?:/[A-Za-z0-9_.:@-]+)*$"
+)
+_ACCOUNT_SUBJECT = re.compile(r"^[\x21-\x7e]{1,256}$")
 _FORBIDDEN_BINDING_MARKERS = (
     "client_secret",
     "paymentmethod",
@@ -203,6 +222,39 @@ class AuthorityPayerBinding(ProfileModel):
         return value
 
 
+class AccountBinding(ProfileModel):
+    """The account service issuer and account subject a profile's primary key
+    belongs to, and the reference of the account session's refresh token.
+
+    ``session`` references the refresh token through the profile's own provider,
+    or is ``null`` while no session is live; it is a required member either way,
+    so a binding always states all three.
+    """
+
+    issuer: str = Field(min_length=9, max_length=2048)
+    subject: str = Field(min_length=1, max_length=256)
+    session: CredentialReference | None
+
+    @field_validator("issuer")
+    @classmethod
+    def validate_issuer(cls, value: str) -> str:
+        return require_https_issuer(value)
+
+    @field_validator("subject")
+    @classmethod
+    def validate_subject(cls, value: str) -> str:
+        if not _ACCOUNT_SUBJECT.fullmatch(value):
+            raise ValueError("account subject must be a bounded printable token")
+        return value
+
+    def redacted(self) -> dict[str, Any]:
+        return {
+            "issuer": self.issuer,
+            "subject": self.subject,
+            "session": self.session.redacted() if self.session is not None else None,
+        }
+
+
 class BuyerProfile(ProfileModel):
     """One durable local buyer identity aggregate."""
 
@@ -212,8 +264,24 @@ class BuyerProfile(ProfileModel):
     primary_principal: Identity
     principal_history: tuple[ProfilePrincipal, ...] = Field(min_length=1)
     authority_payer_bindings: tuple[AuthorityPayerBinding, ...] = ()
+    # Absent, never ``null``, on a profile bound to no account.
+    account: AccountBinding | None = None
     created_at: str = Field(min_length=20, max_length=64)
     updated_at: str = Field(min_length=20, max_length=64)
+
+    @field_validator("account", mode="before")
+    @classmethod
+    def refuse_null_account(cls, value: Any) -> Any:
+        if value is None:
+            raise ValueError("a profile with no account binding carries no account member")
+        return value
+
+    @model_serializer(mode="wrap")
+    def omit_absent_account(self, handler: SerializerFunctionWrapHandler) -> Any:
+        value = handler(self)
+        if self.account is None and isinstance(value, dict):
+            value.pop("account", None)
+        return value
 
     @field_validator("name")
     @classmethod
@@ -252,6 +320,21 @@ class BuyerProfile(ProfileModel):
                 and self.state is ProfileState.RETIRED
             ):
                 raise ValueError("retired profile cannot retain an active binding")
+        if self.account is not None and self.account.session is not None:
+            session = self.account.session
+            key_references = [item.credential_reference for item in self.principal_history]
+            primary_reference = next(
+                (
+                    item.credential_reference
+                    for item in self.principal_history
+                    if item.principal == self.primary_principal
+                ),
+                None,
+            )
+            if primary_reference is None or session.provider is not primary_reference.provider:
+                raise ValueError("account session must use the primary key's provider")
+            if session in key_references:
+                raise ValueError("account session must not reference a profile key")
         return self
 
     def history_entry(self, principal: Identity) -> ProfilePrincipal:
@@ -266,6 +349,8 @@ class BuyerProfile(ProfileModel):
             exclude={"principal_history": {"__all__": {"credential_reference"}}},
         )
         value["principal_history"] = [item.redacted() for item in self.principal_history]
+        if self.account is not None:
+            value["account"] = self.account.redacted()
         value["selected"] = selected
         return value
 
@@ -365,7 +450,14 @@ class ProfileRetentionError(ProfileStoreError):
 
 
 class ProfileRepository:
-    """Serialized, revisioned, fsynced atomic access to one profile document."""
+    """Serialized, revisioned, fsynced atomic access to one profile document.
+
+    Only version 2 is read at runtime. A version 1 document is migrated once, under
+    the store's lock and through the same validated atomic replacement as any
+    mutation, by the first load or mutation that finds it; a migration that fails
+    leaves the version 1 document as it was and refuses the load, so no buyer work
+    proceeds on a store it could not migrate.
+    """
 
     def __init__(self, path: Path) -> None:
         if not path.is_absolute():
@@ -376,19 +468,20 @@ class ProfileRepository:
     def load(self) -> ProfileStore:
         if not self.path.exists():
             return ProfileStore.empty()
-        return self._load_existing()
+        payload = self._read_payload()
+        if _previous_version_document(payload) is not None:
+            return self.migrate()
+        return _parse_store(payload)
+
+    def migrate(self) -> ProfileStore:
+        """Bring a version 1 store to version 2, returning the version 2 store."""
+
+        with self._locked():
+            return self._load_current()
 
     def replace(self, candidate: ProfileStore, *, expected_revision: int) -> ProfileStore:
-        self._ensure_directory()
-        lock_fd = os.open(
-            self.lock_path,
-            os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0),
-            0o600,
-        )
-        try:
-            os.fchmod(lock_fd, 0o600)
-            fcntl.flock(lock_fd, fcntl.LOCK_EX)
-            current = self._load_existing() if self.path.exists() else ProfileStore.empty()
+        with self._locked():
+            current = self._load_current()
             if current.revision != expected_revision:
                 raise ProfileRevisionConflict(
                     f"profile-store revision changed from {expected_revision} "
@@ -406,11 +499,6 @@ class ProfileRepository:
             )
             self._write_atomic(validated)
             return validated
-        finally:
-            try:
-                fcntl.flock(lock_fd, fcntl.LOCK_UN)
-            finally:
-                os.close(lock_fd)
 
     def update(
         self,
@@ -418,16 +506,8 @@ class ProfileRepository:
         *,
         expected_revision: int | None = None,
     ) -> ProfileStore:
-        self._ensure_directory()
-        lock_fd = os.open(
-            self.lock_path,
-            os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0),
-            0o600,
-        )
-        try:
-            os.fchmod(lock_fd, 0o600)
-            fcntl.flock(lock_fd, fcntl.LOCK_EX)
-            current = self._load_existing() if self.path.exists() else ProfileStore.empty()
+        with self._locked():
+            current = self._load_current()
             if expected_revision is not None and current.revision != expected_revision:
                 raise ProfileRevisionConflict(
                     f"profile-store revision changed from {expected_revision} "
@@ -439,11 +519,51 @@ class ProfileRepository:
             validated = ProfileStore.model_validate(candidate.model_dump(mode="python"))
             self._write_atomic(validated)
             return validated
+
+    @contextlib.contextmanager
+    def _locked(self) -> Iterator[None]:
+        self._ensure_directory()
+        lock_fd = os.open(
+            self.lock_path,
+            os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0),
+            0o600,
+        )
+        try:
+            os.fchmod(lock_fd, 0o600)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            yield
         finally:
             try:
                 fcntl.flock(lock_fd, fcntl.LOCK_UN)
             finally:
                 os.close(lock_fd)
+
+    def _load_current(self) -> ProfileStore:
+        """Read the store under its lock, migrating a version 1 document first."""
+
+        if not self.path.exists():
+            return ProfileStore.empty()
+        payload = self._read_payload()
+        previous = _previous_version_document(payload)
+        if previous is None:
+            return _parse_store(payload)
+        migrated = _migrate_previous_version(previous)
+        try:
+            self._write_atomic(migrated)
+        except OSError as exc:
+            # The write can fail after its replacement committed, flushing the
+            # directory, so the store is said unchanged only where it is.
+            unchanged = self._read_payload() == payload
+            state = (
+                f"the version {_PREVIOUS_STORE_VERSION} store is unchanged"
+                if unchanged
+                else f"the version {PROFILE_STORE_VERSION} store may not be durable"
+            )
+            raise ProfileStoreError(
+                f"profile store could not be migrated to version {PROFILE_STORE_VERSION}; "
+                f"{state}"
+            ) from exc
+        return migrated
 
     def _ensure_directory(self) -> None:
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -453,7 +573,7 @@ class ProfileRepository:
         if stat.S_IMODE(directory.st_mode) & 0o022:
             raise ProfileStoreError("profile-store directory must deny group/other writes")
 
-    def _load_existing(self) -> ProfileStore:
+    def _read_payload(self) -> bytes:
         flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
         nofollow = getattr(os, "O_NOFOLLOW", 0)
         if not nofollow:
@@ -480,11 +600,7 @@ class ProfileRepository:
                 chunks.append(chunk)
         finally:
             os.close(fd)
-        try:
-            payload = b"".join(chunks)
-            return ProfileStore.model_validate_json(payload)
-        except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
-            raise ProfileStoreError("profile store is malformed or unsupported") from exc
+        return b"".join(chunks)
 
     def _write_atomic(self, candidate: ProfileStore) -> None:
         payload = json.dumps(
@@ -516,12 +632,58 @@ class ProfileRepository:
             raise
 
 
+def _parse_store(payload: bytes) -> ProfileStore:
+    try:
+        return ProfileStore.model_validate_json(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
+        raise ProfileStoreError("profile store is malformed or unsupported") from exc
+
+
+# The parser every store version is read with, so the migration accepts exactly
+# the bytes the version 1 reader accepted and no other encoding of them.
+_DOCUMENT = TypeAdapter(dict[str, Any])
+
+
+def _previous_version_document(payload: bytes) -> dict[str, Any] | None:
+    """The parsed document when ``payload`` states the previous store version."""
+
+    try:
+        document = _DOCUMENT.validate_json(payload)
+    except ValueError:
+        return None
+    version = document.get("schema_version")
+    # ``True == 1`` in Python, so the version's type is checked as well.
+    if type(version) is int and version == _PREVIOUS_STORE_VERSION:
+        return document
+    return None
+
+
+def _migrate_previous_version(document: dict[str, Any]) -> ProfileStore:
+    """The version 2 store a version 1 document becomes: each profile unchanged and
+    with no account binding, the revision advanced, the whole validated."""
+
+    profiles = document.get("profiles")
+    # Version 1 profiles are closed, so one carrying ``account`` is malformed rather
+    # than an account binding to carry forward.
+    if isinstance(profiles, list) and any(
+        isinstance(profile, dict) and "account" in profile for profile in profiles
+    ):
+        raise ProfileStoreError("profile store is malformed or unsupported")
+    candidate = dict(document)
+    candidate["schema_version"] = PROFILE_STORE_VERSION
+    revision = document.get("revision")
+    if type(revision) is int:
+        candidate["revision"] = revision + 1
+    return _parse_store(json.dumps(candidate).encode("utf-8"))
+
+
 def new_profile(
     *,
     name: str,
     principal: Identity,
     credential_reference: CredentialReference,
     now: datetime | None = None,
+    account: AccountBinding | None = None,
 ) -> BuyerProfile:
     instant = _iso(now)
     entry = ProfilePrincipal(
@@ -530,13 +692,18 @@ def new_profile(
         state=PrincipalState.PRIMARY,
         added_at=instant,
     )
-    return BuyerProfile(
+    profile = BuyerProfile(
         profile_id=uuid.uuid4(),
         name=name,
         primary_principal=principal,
         principal_history=(entry,),
         created_at=instant,
         updated_at=instant,
+    )
+    if account is None:
+        return profile
+    return BuyerProfile.model_validate(
+        profile.model_dump(mode="python") | {"account": account.model_dump(mode="python")}
     )
 
 
@@ -791,12 +958,45 @@ def set_authority_binding(
     return _replace_profile(store, replacement)
 
 
+def set_account_session(
+    store: ProfileStore,
+    profile_id: uuid.UUID | str,
+    session: CredentialReference | None,
+    *,
+    now: datetime | None = None,
+) -> ProfileStore:
+    """Set an account-bound profile's session reference, ``None`` ending it.
+
+    The issuer, the subject and the key are left as they are: a profile's account
+    is fixed once bound, and only its session changes.
+    """
+
+    profile = store.profile(profile_id)
+    if profile.account is None:
+        raise ProfileStoreError("buyer profile is not bound to an account")
+    if profile.account.session == session:
+        return store
+    replacement = profile.model_copy(
+        update={
+            "account": profile.account.model_copy(update={"session": session}),
+            "updated_at": _iso(now),
+        }
+    )
+    return _replace_profile(store, replacement)
+
+
 def profile_credential_references(store: ProfileStore) -> tuple[CredentialReference, ...]:
+    """Every credential reference the store names: each profile's keys and live
+    account session."""
+
     unique: dict[tuple[str, str], CredentialReference] = {}
     for profile in store.profiles:
         for principal in profile.principal_history:
             reference = principal.credential_reference
             unique[(reference.provider.value, reference.locator)] = reference
+        if profile.account is not None and profile.account.session is not None:
+            session = profile.account.session
+            unique[(session.provider.value, session.locator)] = session
     return tuple(unique[key] for key in sorted(unique))
 
 

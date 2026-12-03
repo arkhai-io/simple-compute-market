@@ -6,7 +6,7 @@ The immutable public package is `arkhai-core-storefront-client==0.31.0`.
 ## Identity configuration
 
 Authenticated calls use the marketplace identity v2 contract from
-`arkhai-kit-identity==0.5.0`. Inject a scheme-neutral `market_identity.Signer`,
+`arkhai-kit-identity==0.6.0`. Inject a scheme-neutral `market_identity.Signer`,
 the one caller role used by that client, and the exact storefront publisher
 principal trusted to sign responses.
 
@@ -41,7 +41,8 @@ client whose configured role does not match the route contract:
 - `buyer`: negotiation and settlement calls.
 - `admin`: operator writes and reads, including events, negotiation inspection,
   inventory, and settlement evaluation.
-- `service`: system status and the capacity-released callback.
+- `service`: system status, the capacity-released callback, and the lease-ended
+  report callback.
 
 `get_health`, `list_listings`, and `get_listing` remain public reads and can be
 called by a client without identity configuration.
@@ -137,6 +138,14 @@ Every authenticated response must carry an
 seller response role and the exact request method, operation, resource, and
 request ID. Missing, legacy, unknown-version, stale, body-mutated, or
 principal-mismatched responses fail closed.
+
+A signed response the client refuses for its status raises
+`StorefrontClientError` with the status as `status_code` and the response's
+JSON as `body`, set only after its signature verified, so a refusal's detail —
+a stable code a typed method maps to its own error — is the storefront's own
+answer. `body` is `None` wherever no verified JSON exists: an unsigned,
+unverifiable or non-JSON response raises its verification or parsing error
+carrying no body, and a response to an unauthenticated request carries none.
 
 ## Versioning policy
 

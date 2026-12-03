@@ -111,7 +111,7 @@
   },
   {
     "method": "GET",
-    "name": "SystemController.stream_events",
+    "name": "SystemController.read_events",
     "path": "/api/v1/system/events"
   },
   {

@@ -39,5 +39,6 @@ def require_signer():
     return site_identity.require_signer()
 
 
-def expected_principals(role: str):
-    return site_identity.expected_principals(role)
+def trust(role: str):
+    """Whom this service trusts in one caller role, for the admission core."""
+    return site_identity.trust(role)

@@ -9,6 +9,7 @@ a ``MockTransport`` instead of a live authority.
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 from typing import Any
 
@@ -18,6 +19,7 @@ from .signing import (
     GATED_APP_ROLE,
     AuthoritySigning,
     ResponseAuthenticationError,
+    SignedCall,
 )
 
 
@@ -46,14 +48,15 @@ CREDITS_UNAVAILABLE = "credits_unavailable"
 #: locally so the gate depends on httpx alone. The authority signs over its
 #: own declarations, so any drift fails verification;
 #: `tests/test_contract_parity.py` holds them equal. The batch route names no
-#: single key, so it signs the empty resource.
+#: single key, so its operation has no target and its request states no
+#: resource.
 VERIFY_PATH = "/api/v1/keys/{key_id}/verify"
 CONSUME_PATH = "/api/v1/keys/{key_id}/consume"
 CONSUME_BATCH_PATH = "/api/v1/keys/consume-batch"
 VERIFY_OPERATION = "credits_key_verify"
 CONSUME_OPERATION = "credits_key_consume"
 CONSUME_BATCH_OPERATION = "credits_key_consume_batch"
-BATCH_RESOURCE = ""
+BATCH_RESOURCE = None
 
 #: Re-exported beside the operation table it pairs with: the role is what
 #: decides whether a verified signature is also permitted on the route.
@@ -131,12 +134,17 @@ class TokensClient:
     convenient but unpooled.
 
     ``signing`` selects how the authority is authenticated to. With it, each
-    request carries a marketplace identity v2 envelope signed in the
-    ``service`` role and every response — refusals included — is verified
-    as the authority's. Without it, the legacy ``X-Admin-Key`` shared
+    request is signed under the marketplace's version 3 request profile in the
+    ``service`` role and every answer — refusals included — is verified as the
+    authority's. Without it, the legacy ``X-Admin-Key`` shared
     secret is sent, which is all the TypeScript and Rust siblings can
     currently do. Both are supported because the authority accepts exactly
     one of them at a time, chosen by its own configuration.
+
+    Each call takes an optional ``request_id``: an exact retry passes the ID
+    of the signed request it repeats, with the same arguments -- for a
+    consumption, the same idempotency key -- and is signed with that
+    request's origin. Without signing the ID is ignored.
     """
 
     def __init__(
@@ -154,33 +162,39 @@ class TokensClient:
         self._http = http
         self._signing = signing
 
-    async def _post(
+    def _sign(
         self,
-        path: str,
         body: dict[str, Any],
         *,
-        operation: str | None = None,
-        resource: str = "",
-    ) -> httpx.Response:
-        """POST ``body`` to ``path``, signed when this client is configured to.
-
-        ``operation`` is required for a signed call and is the authority's own
-        name for the route, not a label chosen here.
-        """
-        url = self._base + path
+        operation: str,
+        resource: str | None,
+        request_id: str | None,
+    ) -> SignedCall | None:
+        """The signed call for ``body``, or ``None`` for a client presenting the
+        shared secret. A request ID reused for other content raises
+        ``ValueError`` here, before anything is sent."""
         if self._signing is None:
-            return await self._send(url, json=body, headers=self._headers)
-        if operation is None:
-            raise ValueError("a signed request requires its operation name")
-        call = self._signing.sign(
+            return None
+        return self._signing.sign(
             method="POST", operation=operation, resource=resource, body=body,
+            request_id=request_id,
         )
+
+    async def _post(
+        self, path: str, body: dict[str, Any], call: SignedCall | None,
+    ) -> httpx.Response:
+        """POST ``body`` to ``path``: the signed call and its verified answer, or
+        under the shared secret."""
+        url = self._base + path
+        if call is None:
+            return await self._send(url, json=body, headers=self._headers)
+        assert self._signing is not None
         response = await self._send(url, content=call.content, headers=call.headers)
         self._signing.verify(
             call,
             headers=response.headers,
             status=response.status_code,
-            body=_response_body(response),
+            body=response.content,
         )
         return response
 
@@ -197,14 +211,12 @@ class TokensClient:
         secret: str,
         service: str | None = None,
         resource_id: str | None = None,
+        request_id: str | None = None,
     ) -> VerifyResult:
+        body = {"secret": secret, **scope_fields(service, resource_id)}
+        call = self._sign(body, operation=VERIFY_OPERATION, resource=key_id, request_id=request_id)
         try:
-            resp = await self._post(
-                VERIFY_PATH.format(key_id=key_id),
-                {"secret": secret, **scope_fields(service, resource_id)},
-                operation=VERIFY_OPERATION,
-                resource=key_id,
-            )
+            resp = await self._post(VERIFY_PATH.format(key_id=key_id), body, call)
             if resp.status_code >= 500:
                 return _UNAVAILABLE
             if resp.status_code != 200:
@@ -236,19 +248,23 @@ class TokensClient:
         idempotency_key: str | None = None,
         service: str | None = None,
         resource_id: str | None = None,
+        request_id: str | None = None,
     ) -> ConsumeResult:
-        body: dict[str, Any] = {"amount": int(amount)}
-        if idempotency_key is not None:
-            body["idempotency_key"] = idempotency_key
+        """Spend ``amount`` of a key's credits.
+
+        The authority requires an idempotency key, by which it recognises a
+        repeat of this consumption and charges it once; one is minted where
+        the caller gives none.
+        """
+        body: dict[str, Any] = {
+            "amount": int(amount),
+            "idempotency_key": idempotency_key or _new_idempotency_key(),
+        }
         body.update(scope_fields(service, resource_id))
         unavailable = ConsumeResult(ok=False, balance=0, reason=CREDITS_UNAVAILABLE)
+        call = self._sign(body, operation=CONSUME_OPERATION, resource=key_id, request_id=request_id)
         try:
-            resp = await self._post(
-                CONSUME_PATH.format(key_id=key_id),
-                body,
-                operation=CONSUME_OPERATION,
-                resource=key_id,
-            )
+            resp = await self._post(CONSUME_PATH.format(key_id=key_id), body, call)
             data = resp.json() if resp.content else {}
             if not isinstance(data, dict):
                 return unavailable
@@ -273,16 +289,22 @@ class TokensClient:
             return unavailable
 
     async def consume_batch(
-        self, items: list[dict[str, Any]],
+        self, items: list[dict[str, Any]], *, request_id: str | None = None,
     ) -> list[ConsumeResult]:
-        """Settle ``items`` as given; each carries its own key, amount, idempotency key, and scope."""
+        """Settle ``items``; each carries its own key, amount, idempotency key, and scope.
+
+        An item without an idempotency key is given one.
+        """
+        items = [
+            item if item.get("idempotency_key") else {**item, "idempotency_key": _new_idempotency_key()}
+            for item in items
+        ]
+        body = {"items": items}
+        call = self._sign(
+            body, operation=CONSUME_BATCH_OPERATION, resource=BATCH_RESOURCE, request_id=request_id,
+        )
         try:
-            resp = await self._post(
-                CONSUME_BATCH_PATH,
-                {"items": items},
-                operation=CONSUME_BATCH_OPERATION,
-                resource=BATCH_RESOURCE,
-            )
+            resp = await self._post(CONSUME_BATCH_PATH, body, call)
         except ResponseAuthenticationError:
             return [
                 ConsumeResult(
@@ -322,17 +344,5 @@ class TokensClient:
         return out
 
 
-def _response_body(response: httpx.Response) -> Any:
-    """The body exactly as the signature covers it.
-
-    An empty body is ``None`` here and becomes ``EMPTY_BODY`` in the
-    envelope, matching how the authority hashes a bodyless response. A
-    non-JSON body is passed through as text so a malformed answer fails
-    verification rather than raising while being read.
-    """
-    if not response.content:
-        return None
-    try:
-        return response.json()
-    except ValueError:
-        return response.text
+def _new_idempotency_key() -> str:
+    return uuid.uuid4().hex

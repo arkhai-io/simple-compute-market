@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 from arkhai_api_authority import IncompatibleDatabase, authority_chain
+from market_authenticated_requests import REPLAY_TABLE, REPLAY_TABLE_MIGRATION_ID
 
 from inference_service import migrate as migrate_command
 from inference_service.migrate import CHAIN
@@ -104,3 +105,16 @@ def test_the_service_refuses_to_start_on_a_database_it_has_not_migrated(tmp_path
     assert f"`{COMMAND}`" in str(refused.value)
     assert container.resolved_keys_service is None
     assert not database.exists()
+
+
+def test_a_migrated_database_holds_the_admission_cores_replay_table_empty(tmp_path, command):
+    path = tmp_path / "inference.db"
+
+    assert command(path) == 0
+
+    assert CHAIN.ids[-1] == REPLAY_TABLE_MIGRATION_ID
+    connection = sqlite3.connect(path)
+    try:
+        assert connection.execute(f"SELECT COUNT(*) FROM {REPLAY_TABLE}").fetchone() == (0,)
+    finally:
+        connection.close()

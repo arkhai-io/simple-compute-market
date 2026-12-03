@@ -5,19 +5,19 @@ from __future__ import annotations
 import importlib
 import json
 import sys
-import time
 import uuid
 from base64 import urlsafe_b64encode
 from pathlib import Path
 from typing import Any
 
+import injected_time
 from arkhai_api_authority import create_db_engine, migrate_database
 from market_identity import (
-    EMPTY_BODY,
     Ed25519Signer,
-    RequestEnvelope,
-    canonical_body_hash,
-    sign_request,
+    MarketRequest,
+    TrustedIdentitySet,
+    canonical_json,
+    sign_market_request,
 )
 
 # Deterministic development seeds for these tests only; never used on any network.
@@ -27,17 +27,11 @@ STOREFRONT_SIGNER = Ed25519Signer(b"inference-storefront-seed-32-by!")
 GATEWAY_SIGNER = Ed25519Signer(b"inference-gateway-seed-32-bytes!")
 IMPOSTOR_SIGNER = Ed25519Signer(b"inference-impostor-seed-32-byte!")
 OPERATOR_SIGNER = Ed25519Signer(b"inference-operator-seed-32-byte!")
-
-SIGNATURE_VERSION_HEADER = "X-Market-Signature-Version"
-IDENTITY_SCHEME_HEADER = "X-Market-Identity-Scheme"
-IDENTITY_IDENTIFIER_HEADER = "X-Market-Identity-Identifier"
-ROLE_HEADER = "X-Market-Role"
-REQUEST_ID_HEADER = "X-Market-Request-ID"
-TIMESTAMP_HEADER = "X-Market-Timestamp"
-SIGNATURE_HEADER = "X-Market-Signature"
+AUTHORITIES = TrustedIdentitySet(identities=(AUTHORITY.identity,))
 
 _MODULES = (
     "inference_service.main",
+    "inference_service.admission",
     "inference_service.identity",
     "inference_service.config",
     "inference_service.container",
@@ -84,36 +78,31 @@ def unload_service_modules() -> None:
         sys.modules.pop(name, None)
 
 
-def signed_headers(
+def signed_request(
     *,
     signer: Ed25519Signer,
     role: str,
     method: str,
     operation: str,
-    resource: str,
-    body: Any = EMPTY_BODY,
+    resource: str | None,
+    body: Any = None,
     request_id: str | None = None,
-    timestamp: int | None = None,
-) -> dict[str, str]:
-    authenticated = sign_request(
-        signer=signer,
-        envelope=RequestEnvelope(
-            role=role,
-            principal=signer.identity,
-            method=method.upper(),
-            operation=operation,
-            resource=resource,
-            request_id=request_id or str(uuid.uuid4()),
-            timestamp=int(time.time()) if timestamp is None else timestamp,
-            body_hash=canonical_body_hash(body),
-        ),
+    at: int | None = None,
+) -> tuple[dict[str, str], bytes]:
+    """The headers and exact bytes of a request no typed client sends, signed by
+    the profile at ``at``, the process's instant unless given."""
+    content = b"" if body is None else canonical_json(body)
+    now = injected_time.now() if at is None else at
+    request = MarketRequest(
+        method=method.upper(),
+        role=role,
+        operation=operation,
+        resource=resource,
+        request_id=request_id or uuid.uuid4().hex,
+        origin=now,
     )
-    return {
-        SIGNATURE_VERSION_HEADER: authenticated.protocol,
-        IDENTITY_SCHEME_HEADER: authenticated.principal.scheme.value,
-        IDENTITY_IDENTIFIER_HEADER: authenticated.principal.identifier,
-        ROLE_HEADER: authenticated.role,
-        REQUEST_ID_HEADER: authenticated.request_id,
-        TIMESTAMP_HEADER: str(authenticated.timestamp),
-        SIGNATURE_HEADER: authenticated.proof.value,
-    }
+    signed = sign_market_request(signer=signer, request=request, body=content, created=now, audience=AUTHORITIES)
+    headers = dict(signed.headers)
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    return headers, content

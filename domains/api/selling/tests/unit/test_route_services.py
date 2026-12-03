@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any
 
 import pytest
 from core_storefront.models.negotiation_models import (
@@ -19,7 +18,7 @@ from market_negotiation_runtime import (
     OfferUnfulfillableError,
     StorefrontPausedError,
 )
-from market_storefront_kit import StageEventRouteService, TradingPause
+from market_storefront_kit import TradingPause
 from pydantic import ValidationError
 
 from arkhai_api_selling.issuance import SettlementRefusal, SettleResult
@@ -36,12 +35,6 @@ from arkhai_api_selling.route_services import (
 from tests.bundles import BUYER, CLAIMANT, EXAMPLE, STRANGER, accepted_agreement
 
 CLAIMANT_SIGNER = Ed25519Signer(bytes(range(2, 34)))
-
-
-def _auth(principal=BUYER, *, exact_retry=False, recorded=None) -> Any:
-    return SimpleNamespace(
-        principal=principal, exact_retry=exact_retry, recorded_outcome=recorded
-    )
 
 
 async def _refused(coro) -> RouteRefusal:
@@ -272,7 +265,7 @@ def _negotiate(runtime, db=None) -> NegotiateRoutes:
 async def test_an_opening_refusal_is_served_as_the_storefront_served_it(error, status, detail):
     routes = _negotiate(_Runtime(error=error))
 
-    refused = await _refused(routes.new(_new_request(), _auth()))
+    refused = await _refused(routes.new(_new_request(), BUYER))
 
     assert (refused.status_code, refused.detail) == (status, detail)
 
@@ -284,7 +277,7 @@ async def test_incompatible_terms_are_a_400_naming_the_buyers_terms():
         error = exc
     routes = _negotiate(_Runtime(error=error))
 
-    refused = await _refused(routes.new(_new_request(), _auth()))
+    refused = await _refused(routes.new(_new_request(), BUYER))
 
     assert refused.status_code == 400
     assert refused.detail["error"] == "incompatible_provision_terms"
@@ -303,7 +296,7 @@ async def test_an_opening_runs_the_runtime_with_the_actor_and_the_storefronts_ur
     db = object()
     routes = _negotiate(runtime, db)
 
-    response = await routes.new(_new_request(), _auth())
+    response = await routes.new(_new_request(), BUYER)
 
     assert (response.negotiation_id, response.action) == ("neg-1", "counter")
     (call,) = runtime.calls
@@ -314,26 +307,20 @@ async def test_an_opening_runs_the_runtime_with_the_actor_and_the_storefronts_ur
     assert call["proposal"] == {"fields": {"amount": 300}}
 
 
-async def test_an_exact_retry_answers_from_its_record_and_runs_nothing():
+async def test_a_signer_other_than_the_buyer_is_refused_and_runs_nothing():
     runtime = _Runtime()
-    routes = _negotiate(runtime)
-    recorded = {
-        "negotiation_id": "neg-1",
-        "action": "accept",
-        "buyer_principal": BUYER.model_dump(mode="json"),
-        "seller_principal": CLAIMANT.model_dump(mode="json"),
-    }
+    routes = _negotiate(runtime, _Threads(None))
+    detail = "Request principal is not the negotiation's buyer"
 
-    replayed = await routes.new(_new_request(), _auth(exact_retry=True, recorded=(200, recorded)))
-    assert replayed.negotiation_id == "neg-1"
-
-    pending = await _refused(routes.new(_new_request(), _auth(exact_retry=True)))
-    assert (pending.status_code, pending.detail) == (409, "request retry is pending")
-
-    recorded_refusal = await _refused(
-        routes.new(_new_request(), _auth(exact_retry=True, recorded=(404, "gone")))
+    opening = await _refused(routes.new(_new_request(), STRANGER))
+    continuation = await _refused(
+        routes.continue_negotiation(
+            "neg-1", NegotiateContinueRequest(action="accept", buyer_principal=BUYER), STRANGER
+        )
     )
-    assert (recorded_refusal.status_code, recorded_refusal.detail) == (404, "gone")
+
+    assert (opening.status_code, opening.detail) == (403, detail)
+    assert (continuation.status_code, continuation.detail) == (403, detail)
     assert runtime.calls == []
 
 
@@ -341,7 +328,7 @@ async def test_an_uncomposed_storefront_refuses_an_opening():
     routes = NegotiateRoutes(
         repository=lambda: None, runtime=lambda: None, signer=lambda: None, storefront_url=lambda: ""
     )
-    assert (await _refused(routes.new(_new_request(), _auth()))).status_code == 503
+    assert (await _refused(routes.new(_new_request(), BUYER))).status_code == 503
 
 
 class _Threads:
@@ -363,7 +350,7 @@ async def test_a_counter_needs_a_proposal_and_an_accept_keeps_its_opening_select
     routes = _negotiate(runtime, db)
 
     counter = await _refused(
-        routes.continue_negotiation("neg-1", NegotiateContinueRequest(action="counter", buyer_principal=BUYER), _auth())
+        routes.continue_negotiation("neg-1", NegotiateContinueRequest(action="counter", buyer_principal=BUYER), BUYER)
     )
     assert (counter.status_code, counter.detail) == (400, "'proposal' required for counter")
 
@@ -375,7 +362,7 @@ async def test_a_counter_needs_a_proposal_and_an_accept_keeps_its_opening_select
                 buyer_principal=BUYER,
                 settlement_selection={**pinned, "option_id": "b" * 64},
             ),
-            _auth(),
+            BUYER,
         )
     )
     assert (switched.status_code, switched.detail) == (
@@ -388,7 +375,7 @@ async def test_a_continuation_refusal_carries_no_hint():
     routes = _negotiate(_Runtime(error=OfferUnfulfillableError("capacity_taken", listing_id="L-1")), _Threads(None))
 
     refused = await _refused(
-        routes.continue_negotiation("neg-1", NegotiateContinueRequest(action="accept", buyer_principal=BUYER), _auth())
+        routes.continue_negotiation("neg-1", NegotiateContinueRequest(action="accept", buyer_principal=BUYER), BUYER)
     )
 
     assert refused.status_code == 409
@@ -533,6 +520,11 @@ def _settle_routes(db, stage, *, signer=CLAIMANT_SIGNER, composition=None) -> Se
     )
 
 
+def _settle(routes: SettleRoutes, request: QuotaSettleRequest):
+    """Settle ``request`` as admitted under its own buyer's signature."""
+    return routes.settle("0xescrow", request, request.buyer_principal)
+
+
 def _settle_request(**overrides) -> QuotaSettleRequest:
     values = {"negotiation_id": "neg-accepted", "buyer_principal": BUYER}
     values.update(overrides)
@@ -545,7 +537,7 @@ async def test_settle_runs_the_accepted_stage_with_the_routes_context():
     db = _SettleDb(thread)
     routes = _settle_routes(db, stage)
 
-    outcome = await routes.settle("0xescrow", _settle_request())
+    outcome = await _settle(routes, _settle_request())
 
     assert (outcome.status_code, outcome.payload) == (202, {"status": "provisioning"})
     (context,) = stage.contexts
@@ -567,7 +559,7 @@ async def test_settle_refuses_a_request_that_disagrees_with_the_agreement(reques
     stage = _Stage(settle=SettleResult(200, {}))
     routes = _settle_routes(_SettleDb(thread), stage, signer=signer)
 
-    refused = await _refused(routes.settle("0xescrow", _settle_request(**request_overrides)))
+    refused = await _refused(_settle(routes, _settle_request(**request_overrides)))
 
     assert (refused.status_code, refused.detail) == (status, detail)
     assert stage.contexts == []
@@ -576,17 +568,17 @@ async def test_settle_refuses_a_request_that_disagrees_with_the_agreement(reques
 async def test_settle_refuses_an_unaccepted_or_unsupported_deal():
     thread, _raw = _accepted_thread()
     unaccepted = _settle_routes(_SettleDb({**thread, "terminal_state": None}), _Stage())
-    refused = await _refused(unaccepted.settle("0xescrow", _settle_request()))
+    refused = await _refused(_settle(unaccepted, _settle_request()))
     assert (refused.status_code, refused.detail) == (409, "accepted Agreement is unavailable or invalid")
 
     unsupported = _settle_routes(_SettleDb(thread), _Stage(), composition=SimpleNamespace(stages={}))
-    refused = await _refused(unsupported.settle("0xescrow", _settle_request()))
+    refused = await _refused(_settle(unsupported, _settle_request()))
     assert (refused.status_code, refused.detail) == (400, "unsupported accepted settlement mechanism")
 
     uncomposed = SettleRoutes(
         repository=lambda: _SettleDb(thread), composition=lambda: None, coordinator=lambda: None, signer=lambda: None
     )
-    refused = await _refused(uncomposed.settle("0xescrow", _settle_request()))
+    refused = await _refused(_settle(uncomposed, _settle_request()))
     assert (refused.status_code, refused.detail) == (503, "settlement composition is not initialized")
 
 
@@ -602,12 +594,12 @@ async def test_a_stages_settle_failure_is_served_by_its_kind(error, status, deta
     thread, _raw = _accepted_thread()
     routes = _settle_routes(_SettleDb(thread), _Stage(settle=error))
 
-    refused = await _refused(routes.settle("0xescrow", _settle_request()))
+    refused = await _refused(_settle(routes, _settle_request()))
 
     assert (refused.status_code, refused.detail) == (status, detail)
 
 
-async def test_status_resolves_the_deal_then_admits_its_buyer_before_reporting():
+async def test_status_resolves_the_deal_then_reports_to_its_buyer_alone():
     thread, _raw = _accepted_thread()
     payload = {
         "escrow_uid": "0xescrow",
@@ -618,44 +610,38 @@ async def test_status_resolves_the_deal_then_admits_its_buyer_before_reporting()
     stage = _Stage(status=SettleResult(200, payload))
     db = _SettleDb(thread, progress={"negotiation_id": "neg-accepted"})
     routes = _settle_routes(db, stage)
-    admitted = []
 
-    async def verify(buyer):
-        admitted.append(buyer)
+    stranger = await _refused(routes.status("0xescrow", STRANGER))
+    assert (stranger.status_code, stranger.detail) == (
+        403, "Request principal is not the settlement's buyer"
+    )
+    assert stage.contexts == []
 
-    response = await routes.status("0xescrow", verify_buyer=verify)
+    response = await routes.status("0xescrow", BUYER)
 
-    assert admitted == [BUYER]
     assert response.status == "ready"
     (context,) = stage.contexts
     assert context["body"].negotiation_id == "neg-accepted"
     assert context["body"].buyer_principal == BUYER
 
 
-async def test_status_of_an_unknown_reference_is_not_found_before_authentication():
+async def test_status_of_an_unknown_reference_is_not_found_whoever_asks():
     routes = _settle_routes(_SettleDb(None), _Stage())
 
-    async def verify(buyer):
-        raise AssertionError("nothing to admit")
-
-    refused = await _refused(routes.status("0xunknown", verify_buyer=verify))
+    refused = await _refused(routes.status("0xunknown", STRANGER))
     assert (refused.status_code, refused.detail) == (404, "settlement progress is unavailable")
 
     thread, _raw = _accepted_thread()
     silent = _settle_routes(_SettleDb(thread), _Stage(status=None))
 
-    async def admit(buyer):
-        return None
-
-    refused = await _refused(silent.status("neg-accepted", verify_buyer=admit))
+    refused = await _refused(silent.status("neg-accepted", BUYER))
     assert (refused.status_code, refused.detail) == (404, "settlement progress is unavailable")
 
 
-async def test_a_wait_must_state_its_timeout_and_signs_it_as_sent():
+async def test_a_wait_must_state_its_timeout():
     routes = _settle_routes(_SettleDb(None), _Stage())
 
-    assert await routes.wait_resource("0xescrow", "5") == "0xescrow?timeout=5"
-    refused = await _refused(routes.wait_resource("0xescrow", None))
+    refused = await _refused(routes.wait("0xescrow", timeout=60.0, stated_timeout=None))
     assert (refused.status_code, refused.detail) == (400, "admin settlement wait requires explicit timeout")
 
 
@@ -663,7 +649,7 @@ async def test_a_wait_returns_once_the_progress_is_terminal():
     thread, _raw = _accepted_thread()
     routes = _settle_routes(_SettleDb(thread, progress={"status": "ready"}), _Stage())
 
-    waited = await routes.wait("0xescrow", timeout=1.0)
+    waited = await routes.wait("0xescrow", timeout=1.0, stated_timeout="1")
 
     assert (waited.ready, waited.status) == (True, "ready")
 
@@ -699,9 +685,11 @@ async def test_system_health_and_the_administrators_status():
 
     assert (await routes.health()).status == "ok"
     assert (await routes.status()).paused is True
-    query = [("since_id", "3"), ("stage", "negotiation")]
-    assert await routes.events_resource(query) == StageEventRouteService.signed_resource(query)
-    refused = await _refused(routes.events_resource([("stream", "true")]))
+    refused = await _refused(
+        routes.events(
+            since_id=0, limit=10, stream="true", stage=None, listing_id=None, negotiation_id=None
+        )
+    )
     assert refused.status_code == 400
 
     uncomposed = SystemRoutes(repository=lambda: None, system_service=lambda: None, trading_pause=pause, loops=lambda: None)

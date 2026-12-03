@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import subprocess
 import sys
 from contextlib import asynccontextmanager
@@ -42,7 +43,7 @@ T = 1794822300
 
 
 class _Recording(httpx.AsyncBaseTransport):
-    """The app's transport, keeping each response's signed timestamp."""
+    """The app's transport, keeping each signed response's ``created`` instant."""
 
     def __init__(self, app) -> None:
         self._inner = httpx.ASGITransport(app=app)
@@ -50,9 +51,9 @@ class _Recording(httpx.AsyncBaseTransport):
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         response = await self._inner.handle_async_request(request)
-        stamp = response.headers.get("X-Market-Timestamp")
+        stamp = re.search(r";created=(\d+)", response.headers.get("Signature-Input", ""))
         if stamp is not None:
-            self.timestamps.append(int(stamp))
+            self.timestamps.append(int(stamp.group(1)))
         return response
 
 

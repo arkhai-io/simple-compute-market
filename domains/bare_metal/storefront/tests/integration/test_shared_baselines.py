@@ -14,7 +14,7 @@ import sqlite3
 from pathlib import Path
 
 from core_storefront import migrations as core
-from market_contact_exchange import migrations as contact_exchange
+from market_contact_exchange_storefront import migrations as contact_exchange
 from market_pool_overrides import migrations as pool_overrides
 from market_schema_migrations import schema_snapshot
 from market_settlement_runtime import migrations as settlement

@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import difflib
+import importlib
 import json
 import re
 import sys
-import time
 import tomllib
 import uuid
 from pathlib import Path
@@ -20,20 +21,18 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 import httpx
+import injected_time
 import pytest
 from core_storefront.services.negotiation_service import NegotiationService
 from core_storefront.stage_log import stage_event
-from fastapi import Request
 from market_identity import (
-    EMPTY_BODY,
     Ed25519Signer,
-    RequestEnvelope,
+    MarketRequest,
     TrustedIdentitySet,
-    canonical_body_hash,
-    sign_request,
+    canonical_json,
+    sign_market_request,
 )
 from starlette.routing import Route
-from storefront_client.settlement_routes import SETTLE_STATUS
 
 import apicredits_storefront.container as container
 import apicredits_storefront.server as server
@@ -130,13 +129,8 @@ PROBE_QUERIES: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/admin/settle/{escrow_uid}/wait"): "timeout=5",
 }
 
-# Routes that resolve state before authenticating; recorded from their contract.
-UNPROBED: dict[tuple[str, str], dict[str, Any]] = {
-    ("GET", "/api/v1/settle/{escrow_uid}/status"): {
-        "operation": SETTLE_STATUS.operation,
-        "resource": SEGMENTS["escrow_uid"],
-    },
-}
+#: The storefront's own principal, the audience every probe names.
+AUDIENCE = TrustedIdentitySet(identities=(STOREFRONT_SIGNER.identity,))
 
 
 
@@ -164,25 +158,26 @@ class Probe:
             "resolve_admin_identities",
             lambda: TrustedIdentitySet(identities=(ADMIN_SIGNER.identity,)),
         )
-        self.observed: dict[str, dict[str, str] | None] = {}
+        self.observed: dict[str, dict[str, str | None]] = {}
+        observed = self.observed
+        core = container.ADMISSION.core
+        verify = core.verify
+
+        def observe(method, headers, body, *, query, route=None):
+            # A route's declared binding reaches verification before trust is decided.
+            if route is not None:
+                observed[headers.get("x-baseline-probe", "")] = {
+                    "operation": route.operation,
+                    "resource": route.resource,
+                }
+            return verify(method, headers, body, query=query, route=route)
+
+        monkeypatch.setattr(core, "verify", observe)
         self.app = server.build_api_credits_storefront_app(
             registry=server.build_api_credits_storefront_registry(
                 domain=get_market_domain_contract()
             )
         )
-
-        observed = self.observed
-
-        @self.app.middleware("http")
-        async def observe(request: Request, call_next):
-            response = await call_next(request)
-            context = getattr(request.state, "marketplace_response_auth", None)
-            observed[request.headers.get("x-baseline-probe", "")] = (
-                {"operation": context.operation, "resource": context.resource}
-                if context is not None
-                else None
-            )
-            return response
 
     def client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -254,18 +249,13 @@ async def _probe_routes(probe: Probe, client: httpx.AsyncClient, records: list) 
             key = (route["method"], route["path"])
             assert key in ROLES, f"{key} is mounted but has no stated caller role"
             record: dict[str, Any] = {**route, "role": ROLES[key]}
-            if key in UNPROBED:
-                record.update(UNPROBED[key])
-                record["probe"] = "state resolved before authentication; recorded from the contract"
-                records.append(record)
-                continue
             token = f"{route['method']} {route['path']}"
             url = _concrete(route["path"])
-            if key in PROBE_QUERIES:
-                url += "?" + PROBE_QUERIES[key]
+            query = "?" + PROBE_QUERIES[key] if key in PROBE_QUERIES else ""
             body = PROBE_BODIES.get(key)
+            content = b"" if body is None else canonical_json(body)
             response = await client.request(
-                route["method"], url, json=body, headers={"x-baseline-probe": token}
+                route["method"], url + query, content=content, headers=_unsigned(token, content)
             )
             bound = probe.observed.get(token)
             record.update(
@@ -280,15 +270,16 @@ async def _probe_routes(probe: Probe, client: httpx.AsyncClient, records: list) 
                 for role, signer in SIGNERS.items():
                     signed = await client.request(
                         route["method"],
-                        url,
-                        json=body,
+                        url + query,
+                        content=content,
                         headers=_headers(
                             signer,
                             role=role,
                             method=route["method"],
                             operation=bound["operation"],
                             resource=bound["resource"],
-                            body=EMPTY_BODY if body is None else body,
+                            query=query,
+                            body=content,
                         ),
                     )
                     if signed.status_code not in (401, 403):
@@ -302,38 +293,55 @@ async def _probe_routes(probe: Probe, client: httpx.AsyncClient, records: list) 
 
 
 
+def _unsigned(token: str, content: bytes) -> dict[str, str]:
+    headers = {"x-baseline-probe": token}
+    if content:
+        headers["Content-Type"] = "application/json"
+    return headers
+
+
 def _headers(
     signer: Ed25519Signer,
     *,
     role: str = "admin",
     method: str = "GET",
     operation: str = "admin_system_status",
-    resource: str = "system/status",
+    resource: str | None = None,
     request_id: str | None = None,
-    body: Any = EMPTY_BODY,
+    query: str = "",
+    body: bytes = b"",
 ) -> dict[str, str]:
-    signed = sign_request(
+    """The version 3 headers of a request signed now over the exact bytes it carries."""
+
+    now = injected_time.now()
+    signed = sign_market_request(
         signer=signer,
-        envelope=RequestEnvelope(
-            role=role,
-            principal=signer.identity,
+        request=MarketRequest(
             method=method,
+            role=role,
             operation=operation,
             resource=resource,
             request_id=request_id or str(uuid.uuid4()),
-            timestamp=int(time.time()),
-            body_hash=canonical_body_hash(body),
+            origin=now,
         ),
+        body=body,
+        created=now,
+        query=query,
+        audience=AUDIENCE,
     )
-    return {
-        "X-Market-Signature-Version": signed.protocol,
-        "X-Market-Identity-Scheme": signed.principal.scheme.value,
-        "X-Market-Identity-Identifier": signed.principal.identifier,
-        "X-Market-Role": signed.role,
-        "X-Market-Request-ID": signed.request_id,
-        "X-Market-Timestamp": str(signed.timestamp),
-        "X-Market-Signature": signed.proof.value,
-    }
+    headers = dict(signed.headers)
+    if body:
+        headers["Content-Type"] = "application/json"
+    return headers
+
+
+def _forged(headers: dict[str, str]) -> dict[str, str]:
+    """``headers`` with one byte of the signature's proof changed."""
+
+    label, _, value = headers["Signature"].partition("=:")
+    proof = bytearray(base64.b64decode(value.rstrip(":")))
+    proof[0] ^= 0xFF
+    return {**headers, "Signature": f"{label}=:{base64.b64encode(bytes(proof)).decode()}:"}
 
 
 def _recorded(response: httpx.Response) -> dict[str, Any]:
@@ -355,12 +363,12 @@ async def capture_refusals(client: httpx.AsyncClient) -> dict[str, Any]:
     refusals["role_not_authorized"] = _recorded(
         await client.get(status, headers=_headers(ADMIN_SIGNER, role="buyer"))
     )
-    tampered = _headers(ADMIN_SIGNER)
-    tampered["X-Market-Signature"] = tampered["X-Market-Signature"][:-4] + "AAAA"
-    refusals["invalid_signature"] = _recorded(await client.get(status, headers=tampered))
+    refusals["invalid_signature"] = _recorded(
+        await client.get(status, headers=_forged(_headers(ADMIN_SIGNER)))
+    )
 
     reused = "baseline-reused-request-id"
-    pause = _headers(ADMIN_SIGNER, method="POST", operation="admin_pause", resource="", request_id=reused)
+    pause = _headers(ADMIN_SIGNER, method="POST", operation="admin_pause", request_id=reused)
     try:
         first = await client.post("/api/v1/admin/pause", headers=pause)
         assert first.status_code == 200, first.text
@@ -368,9 +376,7 @@ async def capture_refusals(client: httpx.AsyncClient) -> dict[str, Any]:
         refusals["changed_reuse"] = _recorded(
             await client.post(
                 "/api/v1/admin/resume",
-                headers=_headers(
-                    ADMIN_SIGNER, method="POST", operation="admin_resume", resource="", request_id=reused
-                ),
+                headers=_headers(ADMIN_SIGNER, method="POST", operation="admin_resume", request_id=reused),
             )
         )
     finally:
@@ -411,7 +417,13 @@ _SETTINGS_ATTR = re.compile(r"settings\.([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*
 _ENVIRON = re.compile(
     r'environ\)?(?:\.get)?\(\s*"([A-Z_][A-Z0-9_]*)"|environ\["([A-Z_][A-Z0-9_]*)"\]'
 )
+#: A section read by a constant naming it, resolved from the module reading it.
+_SECTION_GET = re.compile(r"\.get\(\s*([A-Z][A-Z0-9_]*_SECTION)\s*\)")
 _SETTINGS_METHODS = {"as_dict", "get", "set", "unset", "toml"}
+
+
+def _module_name(module: Path) -> str:
+    return ".".join(module.relative_to(SOURCE.parent).with_suffix("").parts)
 
 
 def capture_configuration() -> dict[str, Any]:
@@ -424,6 +436,8 @@ def capture_configuration() -> dict[str, Any]:
         for attribute in _SETTINGS_ATTR.findall(text):
             if attribute.split(".")[0] not in _SETTINGS_METHODS:
                 read.add(attribute)
+        for constant in _SECTION_GET.findall(text):
+            read.add(getattr(importlib.import_module(_module_name(module)), constant))
         for first, second in _ENVIRON.findall(text):
             environment.add(first or second)
     keys = sorted({key.lower() for key in declared} | {key.lower() for key in read})

@@ -8,23 +8,23 @@ every storefront. Separate from the lifecycle pause, which holds the timer loops
 from __future__ import annotations
 
 from core_storefront.models.system_models import AdminPauseResponse
-from fastapi import APIRouter, Request
+from fastapi import APIRouter
+from market_authenticated_requests import Admitted
 from market_storefront_kit import TradingPauseRouteService
 
 import apicredits_storefront.container as _container
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
+admission = _container.ADMISSION.admission
 
 
 @router.post("/pause", response_model=AdminPauseResponse)
-async def pause(request: Request) -> AdminPauseResponse:
+async def pause(admitted: Admitted = admission("admin_pause")) -> AdminPauseResponse:
     """Refuse new negotiations until resumed or the process restarts."""
-    await _container.AUTH.authenticate_admin(request, operation="admin_pause", resource="")
     return TradingPauseRouteService(_container.trading_pause).pause()
 
 
 @router.post("/resume", response_model=AdminPauseResponse)
-async def resume(request: Request) -> AdminPauseResponse:
+async def resume(admitted: Admitted = admission("admin_resume")) -> AdminPauseResponse:
     """Open new negotiations again."""
-    await _container.AUTH.authenticate_admin(request, operation="admin_resume", resource="")
     return TradingPauseRouteService(_container.trading_pause).resume()

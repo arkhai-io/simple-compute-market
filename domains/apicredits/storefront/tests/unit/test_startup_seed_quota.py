@@ -19,9 +19,8 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-from core_storefront.auth import signed_response_headers
 from market_config.config_loader import ChainConfig
-from market_identity import Ed25519Signer, TrustedIdentitySet
+from market_identity import Ed25519Signer, TrustedIdentitySet, VerifiedRequest
 from market_site_client import (
     SiteCapacityAdminClient,
     SiteCapacityAdminClientError,
@@ -45,6 +44,7 @@ from arkhai_api_selling.publication import LISTING_PAGE
 from apicredits_storefront import server
 from apicredits_storefront.utils import config as storefront_config
 from tests._settings_overrides import settings_overrides
+from tests.site_authority import signed_site_answer, verified_site_request
 
 _SELLER_SIGNER = Ed25519Signer(bytes.fromhex("22" * 32))
 _AUTHORITY_SIGNER = Ed25519Signer(bytes.fromhex("33" * 32))
@@ -63,21 +63,13 @@ _SEED = {
 _ANVIL = ChainConfig(name="anvil", rpc_url="http://anvil.test", chain_id=31337)
 
 
-def _signed_response(request: httpx.Request, *, status: int, body) -> httpx.Response:
-    headers = signed_response_headers(
-        signer=_AUTHORITY_SIGNER,
-        role="service",
-        method=request.method,
+def _verified(request: httpx.Request) -> VerifiedRequest:
+    """The registration, verified as the credits service's site admits it."""
+    return verified_site_request(
+        request,
+        authority=_AUTHORITY_SIGNER,
         operation="capacity_resource_put",
         resource="demo-quota",
-        request_id=request.headers["X-Market-Request-ID"],
-        status=status,
-        body=body,
-    )
-    return (
-        httpx.Response(status, json=body, headers=headers)
-        if isinstance(body, dict)
-        else httpx.Response(status, text=body, headers=headers)
     )
 
 
@@ -102,15 +94,19 @@ async def test_the_quota_is_registered_through_the_typed_client():
     captured = {}
 
     def handle(request: httpx.Request) -> httpx.Response:
+        verified = _verified(request)
         captured["path"] = request.url.path
-        captured["headers"] = dict(request.headers)
+        captured["role"] = verified.role
+        captured["principal"] = verified.principal
         captured["body"] = json.loads(request.content)
-        return _signed_response(request, status=200, body={"resource_id": "demo-quota"})
+        return signed_site_answer(
+            verified, authority=_AUTHORITY_SIGNER, status=200, body={"resource_id": "demo-quota"}
+        )
 
     await _register(handle)
 
     assert captured["path"] == "/api/v1/capacity/resources/demo-quota"
-    assert captured["headers"]["x-market-role"] == "seller"
+    assert (captured["role"], captured["principal"]) == ("seller", _SELLER_SIGNER.identity)
     # Declared explicitly in the quota's own dimension, in its pool.
     assert captured["body"]["capacity"] == {"units": 100}
     assert captured["body"]["pool_id"] == "default"
@@ -120,7 +116,9 @@ async def test_the_quota_is_registered_through_the_typed_client():
 @pytest.mark.asyncio
 async def test_a_ledger_refusal_raises_the_clients_error():
     def handle(request: httpx.Request) -> httpx.Response:
-        return _signed_response(request, status=409, body="pool mismatch")
+        return signed_site_answer(
+            _verified(request), authority=_AUTHORITY_SIGNER, status=409, body="pool mismatch"
+        )
 
     with pytest.raises(SiteCapacityAdminClientError) as refused:
         await _register(handle)

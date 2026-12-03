@@ -35,11 +35,15 @@ from market_capacity_publication import (
 from market_contact_exchange import (
     MECHANISM as CONTACT_MECHANISM,
 )
-from market_contact_exchange import (
+from market_contact_exchange import ContactSettlementConfig
+from market_contact_exchange_storefront import (
+    INTRODUCTION_REKEY_INTERVAL_SECONDS,
     ContactExchangeComposition,
-    ContactSettlementConfig,
-    IntroductionRetentionService,
-    SQLiteIntroductionStore,
+    CustodyIntroductionStore,
+    IntroductionRekey,
+    IntroductionRetentionSweep,
+    SQLiteSellerDispatchClaims,
+    open_custody_store,
 )
 from compute_provisioning_contracts import COMPUTE_PROVISIONING_CONTRACT_VERSION
 from market_core import MarketDomainContract, validate_domain_contract
@@ -239,6 +243,14 @@ class BareMetalStorefrontRuntime:
     )
     chain_config_paths: Mapping[str, str | None] = field(default_factory=dict)
     introduction_delivery: Any | None = field(default=None, repr=False)
+    #: Introduction custody, where the storefront holds its introductions while
+    #: a contact-exchange section is configured, opened from
+    #: ``[introduction_custody] keyset``; None while none is.
+    introduction_custody: CustodyIntroductionStore | None = field(
+        default=None, repr=False, compare=False
+    )
+    #: Seconds between the re-encryption loop's cycles.
+    introduction_rekey_interval_seconds: float = float(INTRODUCTION_REKEY_INTERVAL_SECONDS)
     escrow_verifier: Callable[..., Awaitable[int]] = field(
         default_factory=lambda: create_alkahest_registration().settlement_verifier
     )
@@ -315,7 +327,8 @@ class BareMetalStorefrontRuntime:
                 # section whatever current enablement says; enablement governs
                 # only new admission and what the storefront discloses.
                 config=self.contact_servicing_config,
-                store=SQLiteIntroductionStore(self.db.db_path),
+                custody=self.introduction_custody,
+                claims=SQLiteSellerDispatchClaims(self.db.db_path),
                 load_thread=self._accepted_contact_thread,
                 load_obligation=repository.load_settlement_obligation,
                 load_origin=self._negotiation_origin,
@@ -570,15 +583,29 @@ class BareMetalStorefrontRuntime:
         section = composition.config.mechanism_config("contact")
         return section if isinstance(section, ContactSettlementConfig) else None
 
-    def introduction_retention(self) -> IntroductionRetentionService | None:
-        """Introduction retention while contact exchange is enabled, or None.
+    def introduction_retention_sweep(self) -> IntroductionRetentionSweep | None:
+        """Custody's retention sweep while contact exchange is enabled, or None.
 
-        The sweep and operator deletion follow enablement; a disabled section
-        still services the reveal of introductions already accepted.
+        The sweep, the re-encryption loop and the operator's deletion follow
+        enablement; a disabled section still services the reveal of
+        introductions already accepted.
         """
         if self.contact_settlement_config() is None:
             return None
-        return self.contact_exchange.retention()
+        return self.contact_exchange.retention_sweep()
+
+    def introduction_rekey(self) -> IntroductionRekey | None:
+        """Custody's re-encryption worker while contact exchange is enabled, or None."""
+        if self.contact_settlement_config() is None:
+            return None
+        return self.contact_exchange.rekey()
+
+    async def delete_introduction(self, obligation_ref: str) -> dict[str, Any] | None:
+        """The operator's deletion of one introduction while contact exchange is
+        enabled, through custody's one deletion operation; None while it is not."""
+        if self.contact_settlement_config() is None:
+            return None
+        return await self.contact_exchange.delete_introduction(obligation_ref)
 
     def pool_override_service(self) -> PoolOverrideService | None:
         """The storefront's pool-override service, or ``None`` without sites.
@@ -921,6 +948,11 @@ def build_runtime_from_configuration(
         settlement_config,
         disputes=RegistryDisputePolicy.from_document(active.model_dump()),
         default_penalty_periods=active.pricing.default_premature_stop_penalty_periods,
+        # Publication caps each compute option's delivery deadline at the one
+        # its pool's site projects, as the projection state built below holds it.
+        delivery_deadline_for_pool=lambda site_id, pool_id: site_projections.pool_delivery_deadline(
+            site_id, pool_id,
+        ),
         resources={
             "claimant_principal": principal,
             # Bare metal signs its settlement transactions with this key, so
@@ -963,6 +995,16 @@ def build_runtime_from_configuration(
     # chain is refused naming the command, and none is created.
     require_compatible_storefront_database(active.db_path)
     db = SQLiteClient(active.db_path, domain=selected_domain)
+    # Introductions are held in custody while a contact-exchange section is
+    # configured, enabled or not, since an accepted introduction is serviced
+    # either way. Custody refuses an absent or malformed keyset, and one
+    # lacking a key a stored contact names, so the storefront does not start.
+    contact_section = settlement_composition.config.mechanism_config("contact")
+    introduction_custody = (
+        open_custody_store(active.db_path, active.introduction_custody.keyset)
+        if isinstance(contact_section, ContactSettlementConfig)
+        else None
+    )
     # Built here and seeded when the server starts (``seed_service_peer_trust``),
     # so composing a runtime writes nothing to the identity state.
     service_peer_trust = ServicePeerTrust(db.db_path, active.service_peer_configs())
@@ -1006,6 +1048,8 @@ def build_runtime_from_configuration(
         default_available_until_utc=active.pricing.default_available_until_utc,
         payments_livemode=payments_livemode(settlement_config),
         introduction_delivery=introduction_delivery,
+        introduction_custody=introduction_custody,
+        introduction_rekey_interval_seconds=active.introduction_custody.rekey_interval_seconds,
         db=db,
         domain=selected_domain,
         seller_principal=principal,

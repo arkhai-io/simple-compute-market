@@ -24,6 +24,7 @@ from apicredits_storefront.controllers.negotiate_controller import router as neg
 from apicredits_storefront.domain_runtime import get_market_domain_contract
 from apicredits_storefront.server import build_api_credit_negotiation_runtime
 from tests._settings_overrides import settings_overrides
+from tests.admission import admitted
 from tests.integration.credit_negotiation import (
     BUYER_PRINCIPAL,
     BUYER_SIGNER,
@@ -76,9 +77,8 @@ async def served(db, fake_capacity, key_records, monkeypatch):
     monkeypatch.setattr(container, "resolved_negotiation_runtime", runtime)
     monkeypatch.setattr(container, "resolved_marketplace_signer", SELLER_SIGNER)
     app = FastAPI()
-    app.middleware("http")(container.AUTH.sign_responses)
     app.include_router(negotiate_router)
-    transport = _Recording(app)
+    transport = _Recording(admitted(app))
     with settings_overrides(
         **{"identity.scheme": "ed25519", "identity.identifier": SELLER_SIGNER.identity.identifier}
     ):

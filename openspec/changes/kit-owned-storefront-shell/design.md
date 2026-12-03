@@ -56,7 +56,11 @@ Design phase; not planned.
   fulfillment in the bare-metal domain package. Buyers then import those clients
   rather than owning them. This belongs here rather than earlier because the shell
   decides where those routes live; moving the clients first would move them twice.
-  Planning retires the interim test dependency.
+  Planning retires the interim test dependency. The introduction routes are
+  settled by `unify-introduction-custody` (its D31): they already live in
+  `kit/contact-exchange`'s route service, which every storefront binds, so their
+  buyer and seller clients move into contact exchange's own client package
+  without waiting for this change; the bare-metal fulfillment routes remain.
 - **Deal controls arrive as kit route services.** `bare-metal-mock-provisioned-deal`
   moves the stage-event read, evaluate-negotiate, force-accept, settle verify,
   evaluate-settle (with a per-domain fulfillment-preview hook), settle wait, admin
@@ -91,7 +95,7 @@ Design phase; not planned.
   own `[Settlement].alkahest` section and wallet configuration and calling
   `market_storefront_kit.build_alkahest_clients`
   (`vms/storefront/server.py`, `apicredits/storefront/server.py`,
-  `bare_metal/storefront/runtime.py`). That factory, `kit/storefront/alkahest_clients.py`,
+  `bare_metal/storefront/runtime.py`). That factory, `kit/storefront/src/market_storefront_kit/alkahest_clients.py`,
   is why `kit/storefront` declares `arkhai-kit-alkahest` and `alkahest-py`, which the
   kit-areas text forbids and `ARCHITECTURE.md` records as a divergence: a kit that is
   not the Alkahest kit holds Alkahest in its scope. Arkhai payments and contact

@@ -13,6 +13,7 @@ convergence would leave it.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
@@ -258,6 +259,7 @@ def _leased(
 ) -> str:
     """A registered lease whose end passed ``ended`` ago."""
     reserved = ledger.reserve(
+        placement_key=f"placement-{uuid.uuid4()}",
         claim={"offering_mode": offering_mode, "gpu_count": 2, "host_id": "kvm1"},
         deal_ref={"escrow_uid": escrow},
     )
@@ -393,6 +395,7 @@ async def test_a_lease_is_due_only_once_the_process_s_time_reaches_its_end(
     time source: a lease ending at an instant is left running until the source
     reaches it, then ends by expiry, dated by its stored end."""
     reserved = ledger.reserve(
+        placement_key=f"placement-{uuid.uuid4()}",
         claim={"offering_mode": VM_OFFERING_MODE, "gpu_count": 2, "host_id": "kvm1"},
         deal_ref={"escrow_uid": "0xinjected"},
     )

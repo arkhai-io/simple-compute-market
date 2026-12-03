@@ -5,10 +5,9 @@
         "seller"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "recorded",
       "method": "PUT",
       "operation": "capacity_resource_put",
-      "optional_body_resource": false,
       "path_resource": "resource_id",
       "pattern": "/api/v1/capacity/resources/(?P<resource_id>[^/]+)"
     },
@@ -17,10 +16,9 @@
         "seller"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "GET",
       "operation": "capacity_resources_list",
-      "optional_body_resource": false,
       "path_resource": null,
       "pattern": "/api/v1/capacity/resources"
     },
@@ -29,10 +27,9 @@
         "seller"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "GET",
       "operation": "capacity_resource_pools_version",
-      "optional_body_resource": false,
       "path_resource": null,
       "pattern": "/api/v1/capacity/site-resource-pools/version"
     },
@@ -41,10 +38,9 @@
         "seller"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "GET",
       "operation": "capacity_resource_pools_get",
-      "optional_body_resource": false,
       "path_resource": null,
       "pattern": "/api/v1/capacity/site-resource-pools"
     },
@@ -53,10 +49,9 @@
         "seller"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "GET",
       "operation": "capacity_buckets_version",
-      "optional_body_resource": false,
       "path_resource": null,
       "pattern": "/api/v1/capacity/site-capacity-buckets/version"
     },
@@ -65,10 +60,9 @@
         "seller"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "GET",
       "operation": "capacity_buckets_get",
-      "optional_body_resource": false,
       "path_resource": null,
       "pattern": "/api/v1/capacity/site-capacity-buckets"
     },
@@ -77,10 +71,9 @@
         "seller"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "GET",
       "operation": "capacity_snapshot",
-      "optional_body_resource": false,
       "path_resource": null,
       "pattern": "/api/v1/capacity/snapshot"
     },
@@ -89,10 +82,9 @@
         "seller"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "POST",
       "operation": "capacity_probe",
-      "optional_body_resource": false,
       "path_resource": null,
       "pattern": "/api/v1/capacity/probe"
     },
@@ -101,10 +93,9 @@
         "seller"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "POST",
       "operation": "capacity_reserve",
-      "optional_body_resource": false,
       "path_resource": null,
       "pattern": "/api/v1/capacity/reservations"
     },
@@ -113,10 +104,9 @@
         "seller"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "POST",
       "operation": "capacity_commit",
-      "optional_body_resource": false,
       "path_resource": "reservation_id",
       "pattern": "/api/v1/capacity/reservations/(?P<reservation_id>[^/]+)/commit"
     },
@@ -125,10 +115,9 @@
         "seller"
       ],
       "body_resource": "capacity_reservation_id",
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "POST",
       "operation": "capacity_release",
-      "optional_body_resource": true,
       "path_resource": null,
       "pattern": "/api/v1/capacity/releases"
     },
@@ -137,10 +126,9 @@
         "seller"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "POST",
       "operation": "capacity_truncate_lease",
-      "optional_body_resource": false,
       "path_resource": "reservation_id",
       "pattern": "/api/v1/capacity/reservations/(?P<reservation_id>[^/]+)/truncate-lease"
     },
@@ -149,10 +137,9 @@
         "seller"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "POST",
       "operation": "capacity_activate_lease",
-      "optional_body_resource": false,
       "path_resource": "reservation_id",
       "pattern": "/api/v1/capacity/reservations/(?P<reservation_id>[^/]+)/activate-lease"
     },
@@ -161,10 +148,9 @@
         "seller"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "GET",
       "operation": "capacity_reservations_list",
-      "optional_body_resource": false,
       "path_resource": null,
       "pattern": "/api/v1/capacity/reservations"
     },
@@ -173,10 +159,9 @@
         "seller"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "GET",
       "operation": "capacity_reservation_get",
-      "optional_body_resource": false,
       "path_resource": "reservation_id",
       "pattern": "/api/v1/capacity/reservations/(?P<reservation_id>[^/]+)"
     },
@@ -185,10 +170,9 @@
         "seller"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "GET",
       "operation": "capacity_events",
-      "optional_body_resource": false,
       "path_resource": null,
       "pattern": "/api/v1/capacity/events"
     }
@@ -199,10 +183,9 @@
         "seller"
       ],
       "body_resource": "fulfillment_id",
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "POST",
       "operation": "credits_issue",
-      "optional_body_resource": true,
       "path_resource": null,
       "pattern": "/api/v1/issuance"
     },
@@ -211,10 +194,9 @@
         "seller"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "GET",
       "operation": "credits_issuance_get",
-      "optional_body_resource": false,
       "path_resource": "fulfillment_id",
       "pattern": "/api/v1/issuance/(?P<fulfillment_id>[^/]+)"
     },
@@ -223,10 +205,9 @@
         "service"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "POST",
       "operation": "credits_key_consume_batch",
-      "optional_body_resource": false,
       "path_resource": null,
       "pattern": "/api/v1/keys/consume-batch"
     },
@@ -235,10 +216,9 @@
         "service"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "POST",
       "operation": "credits_key_consume",
-      "optional_body_resource": false,
       "path_resource": "key_id",
       "pattern": "/api/v1/keys/(?P<key_id>[^/]+)/consume"
     },
@@ -248,10 +228,9 @@
         "service"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "POST",
       "operation": "credits_key_verify",
-      "optional_body_resource": false,
       "path_resource": "key_id",
       "pattern": "/api/v1/keys/(?P<key_id>[^/]+)/verify"
     },
@@ -260,10 +239,9 @@
         "seller"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "POST",
       "operation": "credits_key_revoke",
-      "optional_body_resource": false,
       "path_resource": "key_id",
       "pattern": "/api/v1/keys/(?P<key_id>[^/]+)/revoke"
     },
@@ -272,10 +250,9 @@
         "seller"
       ],
       "body_resource": null,
-      "exact_retry_safe": false,
+      "exact_retry": "recorded",
       "method": "POST",
       "operation": "credits_key_adjust",
-      "optional_body_resource": false,
       "path_resource": "key_id",
       "pattern": "/api/v1/keys/(?P<key_id>[^/]+)/adjust"
     },
@@ -284,10 +261,9 @@
         "seller"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "GET",
       "operation": "credits_key_grants_list",
-      "optional_body_resource": false,
       "path_resource": "key_id",
       "pattern": "/api/v1/keys/(?P<key_id>[^/]+)/grants"
     },
@@ -296,10 +272,9 @@
         "seller"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "GET",
       "operation": "credits_key_usage_list",
-      "optional_body_resource": false,
       "path_resource": "key_id",
       "pattern": "/api/v1/keys/(?P<key_id>[^/]+)/usage"
     },
@@ -308,10 +283,9 @@
         "seller"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "GET",
       "operation": "credits_keys_list",
-      "optional_body_resource": false,
       "path_resource": null,
       "pattern": "/api/v1/keys"
     },
@@ -320,30 +294,27 @@
         "seller"
       ],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "GET",
       "operation": "credits_key_get",
-      "optional_body_resource": false,
       "path_resource": "key_id",
       "pattern": "/api/v1/keys/(?P<key_id>[^/]+)"
     },
     {
       "allowed_roles": [],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "GET",
       "operation": "credits_system_status",
-      "optional_body_resource": false,
       "path_resource": null,
       "pattern": "/api/v1/system/status"
     },
     {
       "allowed_roles": [],
       "body_resource": null,
-      "exact_retry_safe": true,
+      "exact_retry": "rerun",
       "method": "POST",
       "operation": "credits_system_time",
-      "optional_body_resource": false,
       "path_resource": null,
       "pattern": "/api/v1/system/time"
     }

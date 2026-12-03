@@ -20,20 +20,28 @@ depends on pydantic and the identity kit alone, so it names no sibling's label;
 each domain passes its own.
 
 The family's kit is eleven distributions beneath it, each installed only by the
-side that needs it. Where they sit and why each is split is repository-wide
-placement, in [Family kits](../../../docs/development/ARCHITECTURE.md#family-kits).
+side that needs it and each split off for a rule of
+[`family-kits.md`](../../../docs/guidance/repository/family-kits.md) rather than
+for tidiness. The family is named among the repository's family kits in
+[`ARCHITECTURE.md`, "Family kits"](../../../docs/development/ARCHITECTURE.md#family-kits).
 
-| Distribution | Installed by |
-|---|---|
-| `domains/api/contracts` | every side: the authority, the storefront, and the buyer through its domain's codecs |
-| `domains/api/client` | the storefront, to call the authority |
-| `domains/api/authority` | a domain's service root |
-| `domains/api/selling` | a domain's storefront |
-| `domains/api/selling-alkahest`, `selling-arkhai-payments` | a storefront whose seller table composes that mechanism |
-| `domains/api/buying` | a domain's buyer plugin |
-| `domains/api/buying-alkahest`, `buying-arkhai-payments` | a buyer plugin whose stage table composes that mechanism |
-| `domains/api/gate` | an application that admits requests with a bearer key |
-| `domains/api/gateway` | a domain's gateway executable, in front of a service the seller does not modify |
+| Distribution | Holds | Installed by | Exists because |
+|---|---|---|---|
+| `domains/api/contracts` | the authority's wire models, its route declarations as plain data, and the negotiation and delivery carriers each domain binds | every side: the authority, the storefront, and the buyer through its domain's codecs | the route-contract pattern, and the carriers below |
+| `domains/api/client` | the typed authority client, signing from the declarations | the storefront, to call the authority | a thin client, so the server never depends on its own client |
+| `domains/api/authority` | the key service, the prepaid ledger, quota as capacity over the site and pool kits, migrations, route services, the admission core a service root installs, and the adapter from the declarations to the site kit's contracts | a domain's service root | dependency weight: SQLAlchemy and the site kits |
+| `domains/api/selling` | issuance and settlement composition, negotiation, publication, lifecycle, route services, the storefront's route admission and persistence, and `SellingContributions` | a domain's storefront | dependency weight: the storefront runtimes |
+| `domains/api/selling-alkahest`, `selling-arkhai-payments` | each mechanism's seller stage | a storefront whose seller table composes that mechanism | a specialization that knows a mechanism carries it in its name, split by side so a buyer installs no selling code |
+| `domains/api/buying` | the buy, negotiate, settle, and listing flows and `BuyingContributions` | a domain's buyer plugin | dependency weight: the buyer's orchestration |
+| `domains/api/buying-alkahest`, `buying-arkhai-payments` | each mechanism's buyer stage | a buyer plugin whose stage table composes that mechanism | the same, for the buyer side |
+| `domains/api/gate` | the bearer gate third-party applications embed | an application that admits requests with a bearer key | its contract is httpx alone, so it depends on no family package |
+| `domains/api/gateway` | the reverse proxy in front of an OpenAI-style service: the model check, the verification hook, the charge through the gate, and the forward | a domain's gateway executable, in front of a service the seller does not modify | a domain's gateway executable composes it, and a second domain's would copy it otherwise |
+
+Dependencies among them point one way: `contracts` on the vocabulary, `client`
+on `contracts`, `authority` on the vocabulary and `contracts` but never
+`client`, `selling` on the vocabulary and `client`, `buying` on the vocabulary
+alone among the family's packages, each mechanism distribution on its side's
+library and its mechanism kit, and `gateway` on `gate`.
 
 The negotiation and delivery carriers — message, terms, materialization,
 receipt, and result — extend core schemas, so they cannot be vocabulary, and a

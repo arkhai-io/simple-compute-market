@@ -1,6 +1,8 @@
 """Inference storefront FastAPI application.
 
 The lifespan resolves the container's singletons and starts the background tasks.
+Every authenticated route admits through the storefront's admission core, which
+wraps the whole application.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from typing import Any
 
 import injected_time
 import uvicorn
+from arkhai_api_selling.admission import UNAUTHENTICATED_PATHS
 from arkhai_api_selling.lifecycle import (
     ListingSeed,
     loop_controller,
@@ -524,8 +527,8 @@ def build_inference_storefront_app(
                 description=(
                     "Seller-side storefront for the Arkhai inference "
                     "marketplace.\n\n"
-                    "Admin and authenticated endpoints require the shared "
-                    "scheme-tagged marketplace request-signature version 2 headers."
+                    "Admin and authenticated endpoints require the marketplace "
+                    "request signature, version 3."
                 ),
                 version="1.0.0",
                 root_path=settings.gateway.root_path,
@@ -549,7 +552,8 @@ def build_inference_storefront_app(
                     trading_pause_router,
                     *((time_router,) if StorefrontTimeRouteService().mounted else ()),
                 ),
-                middleware=(_container.AUTH.sign_responses,),
+                admission=_container.ADMISSION.core,
+                unauthenticated=UNAUTHENTICATED_PATHS,
             ),
         )
     )

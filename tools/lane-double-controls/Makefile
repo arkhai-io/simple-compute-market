@@ -6,7 +6,7 @@ DIST_DIR ?= ../../.dist
 # The committed certificates. The leaf keys the generator also writes are never
 # committed (the secret gate refuses a private key block); each double's image
 # builds its own.
-TLS_FILES := lane-ca.pem payments-double.pem mediation-double.pem
+TLS_FILES := lane-ca.pem payments-double.pem mediation-double.pem account-double.pem
 
 .PHONY: build init reinit test test-unit typecheck check-tls tls
 

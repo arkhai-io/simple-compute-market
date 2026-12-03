@@ -25,7 +25,7 @@ from tests.integration.signed_service import (
     GATEWAY_SIGNER,
     STOREFRONT_SIGNER,
     load_signed_app,
-    signed_headers,
+    signed_request,
     unload_service_modules,
 )
 
@@ -178,19 +178,16 @@ async def test_a_key_presented_under_another_offerings_scope_is_refused_uncharge
 
 async def test_an_api_credits_labelled_issuance_is_refused_by_schema(app):
     payload = _request("neg-label-1", 10, label=API_CREDITS_LABEL).model_dump(mode="json", exclude_none=True)
+    headers, content = signed_request(
+        signer=STOREFRONT_SIGNER,
+        role="seller",
+        method="POST",
+        operation="credits_issue",
+        resource=payload["fulfillment_id"],
+        body=payload,
+    )
     async with httpx.AsyncClient(transport=_transport(app), base_url=BASE_URL) as client:
-        response = await client.post(
-            "/api/v1/issuance",
-            json=payload,
-            headers=signed_headers(
-                signer=STOREFRONT_SIGNER,
-                role="seller",
-                method="POST",
-                operation="credits_issue",
-                resource=payload["fulfillment_id"],
-                body=payload,
-            ),
-        )
+        response = await client.post("/api/v1/issuance", content=content, headers=headers)
     assert response.status_code == 422
     assert any(error["loc"][-1] == "schema" for error in response.json()["detail"])
 
@@ -204,7 +201,9 @@ async def test_a_bearer_secret_is_not_a_marketplace_signature(app):
         refused = await client.post("/api/v1/issuance", json=top_up, headers=bearer)
         listed = await client.get(f"/api/v1/keys/{issued.key_id}", headers=bearer)
 
-    assert (refused.status_code, listed.status_code) == (401, 401)
+    # Refused as carrying no signature under the request profile.
+    assert (refused.status_code, listed.status_code) == (400, 400)
+    assert refused.json()["code"] == listed.json()["code"] == "unsupported_protocol"
     verified = await _gateway(app).verify(key_id=issued.key_id, secret=issued.secret, **SCOPE)
     assert verified.balance == 10
 
@@ -239,3 +238,18 @@ async def test_a_consumption_at_another_amount_than_the_pinned_charge_is_refused
     assert [(r.ok, r.reason, r.balance) for r in batched] == [(False, "charge_mismatch", 100), (True, None, 97)]
 
     assert (await gateway.verify(key_id=issued.key_id, secret=issued.secret, **SCOPE)).balance == 97
+
+
+async def test_a_recorded_consumption_is_a_duplicate_after_its_key_is_revoked(app):
+    issued = await _storefront(app).submit_issuance(_request("neg-repeat-1", 100))
+    gateway = _gateway(app)
+    assert (await gateway.consume(key_id=issued.key_id, amount=3, idempotency_key="r-1", **SCOPE)).ok
+    await _storefront(app).revoke_key(issued.key_id)
+
+    repeated = await gateway.consume(key_id=issued.key_id, amount=3, idempotency_key="r-1", **SCOPE)
+    changed = await gateway.consume(key_id=issued.key_id, amount=5, idempotency_key="r-1", **SCOPE)
+    refused = await gateway.consume(key_id=issued.key_id, amount=3, idempotency_key="r-2", **SCOPE)
+
+    assert (repeated.ok, repeated.duplicate, repeated.balance) == (True, True, 97)
+    assert (changed.ok, changed.reason) == (False, "key_revoked")
+    assert (refused.ok, refused.reason) == (False, "key_revoked")

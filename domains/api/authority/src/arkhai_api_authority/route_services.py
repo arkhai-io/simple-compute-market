@@ -111,7 +111,7 @@ class AuthorityRouteService:
         key_id: str,
         *,
         amount: int,
-        idempotency_key: str | None,
+        idempotency_key: str,
         service: str | None = None,
         resource_id: str | None = None,
     ) -> dict[str, Any]:

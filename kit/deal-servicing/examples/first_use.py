@@ -9,8 +9,7 @@ from market_arkhai_mediation.fixtures.authority import MediationContractFake
 from market_deal_lifecycle.evidence import CommitmentAttempt
 from market_deal_lifecycle.terms import LifecycleTerms
 from market_identity import (
-    Ed25519Signer, RequestEnvelope, TrustedIdentitySet, canonical_body_hash,
-    sign_request, verify_request,
+    Ed25519Signer, MarketRequest, TrustedIdentitySet, sign_market_request, verify_market_request,
 )
 
 from market_deal_servicing import create_payment_observations, create_schema
@@ -40,24 +39,25 @@ async def main():
         store = SQLiteEvidenceStore(path)
         for route in ("opening", "counteroffer", "administrative"):
             body = b'{"offer": "exact bytes, including whitespace"}'
-            request = sign_request(signer=buyer, envelope=RequestEnvelope(
-                role="buyer", principal=buyer.identity, method="POST",
-                operation="negotiate", resource=route, request_id=route,
-                timestamp=100, body_hash=canonical_body_hash(json.loads(body)),
-            ))
-            result = verify_request(
-                request, body=json.loads(body), now=100, max_skew=5, expected_role="buyer",
-                expected_method="POST", expected_operation="negotiate",
-                expected_resource=route,
-                expected_principals=TrustedIdentitySet(identities=(buyer.identity,)),
+            signed = sign_market_request(
+                signer=buyer,
+                request=MarketRequest(
+                    method="POST", role="buyer", operation="negotiate", resource=route,
+                    request_id=route, origin=100,
+                ),
+                body=body, created=100, audience=TrustedIdentitySet(identities=(seller.identity,)),
             )
-            if not result.verified:
+            result = verify_market_request(method="POST", headers=signed.headers, body=body)
+            if not result.verified or result.request is None or result.request.principal != buyer.identity:
                 raise RuntimeError("development request did not verify")
+            assert signed.record is not None
             with transaction(path) as conn:
                 session = EvidenceSession(conn)
+                # The storefront keeps the request's record beside its exact
+                # body, and no headers: the record is everything it verifies by.
                 session.capture(
-                    route, evidence_id=route, body=body, headers={"proof": request.proof.model_dump_json()},
-                    context=request.model_dump(mode="json"), recorded_at=100,
+                    route, evidence_id=route, body=body, headers={},
+                    context={"request": signed.record.model_dump(mode="json")}, recorded_at=100,
                 )
                 session.accept(
                     route, message_id=route, expires_at=120,

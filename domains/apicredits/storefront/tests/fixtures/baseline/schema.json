@@ -6,7 +6,9 @@
     "20261106_001_negotiation_message_terms",
     "20261111_001_publication_published_payload",
     "20261111_002_negotiation_negotiated_scalar",
-    "20261111_003_listing_availability"
+    "20261111_003_listing_availability",
+    "authenticated_requests_0001_replay_table",
+    "20261129_001_drop_auth_replay_reservations"
   ],
   "tables": {
     "api_credit_issuance_evidence": {
@@ -317,56 +319,49 @@
       "sql": "CREATE TABLE api_credit_settlement_evidence (\n          negotiation_id TEXT PRIMARY KEY,\n          mechanism TEXT NOT NULL,\n          agreement_digest TEXT NOT NULL,\n          settlement_ref TEXT UNIQUE,\n          status TEXT NOT NULL CHECK(status IN ('pending', 'verified', 'failed', 'refunding', 'refunded')),\n          evidence TEXT NOT NULL\n        )",
       "triggers": []
     },
-    "auth_replay_reservations": {
+    "authenticated_request_replay": {
       "columns": [
         {
           "default": null,
-          "name": "principal_scheme",
+          "name": "principal",
           "not_null": true,
           "primary_key": 1,
-          "type": "TEXT"
-        },
-        {
-          "default": null,
-          "name": "principal_identifier",
-          "not_null": true,
-          "primary_key": 2,
-          "type": "TEXT"
+          "type": "VARCHAR(512)"
         },
         {
           "default": null,
           "name": "request_id",
           "not_null": true,
-          "primary_key": 3,
-          "type": "TEXT"
+          "primary_key": 2,
+          "type": "VARCHAR(128)"
         },
         {
           "default": null,
           "name": "request_hash",
           "not_null": true,
           "primary_key": 0,
-          "type": "TEXT"
+          "type": "VARCHAR(128)"
         },
         {
           "default": null,
-          "name": "response_status",
-          "not_null": false,
+          "name": "resolution",
+          "not_null": true,
+          "primary_key": 0,
+          "type": "VARCHAR(16)"
+        },
+        {
+          "default": null,
+          "name": "origin",
+          "not_null": true,
           "primary_key": 0,
           "type": "INTEGER"
         },
         {
           "default": null,
-          "name": "response_body",
-          "not_null": false,
+          "name": "expires_at",
+          "not_null": true,
           "primary_key": 0,
-          "type": "TEXT"
-        },
-        {
-          "default": null,
-          "name": "attempt_token",
-          "not_null": false,
-          "primary_key": 0,
-          "type": "TEXT"
+          "type": "INTEGER"
         },
         {
           "default": null,
@@ -377,27 +372,56 @@
         },
         {
           "default": null,
-          "name": "created_at",
-          "not_null": true,
+          "name": "lease_owner",
+          "not_null": false,
+          "primary_key": 0,
+          "type": "VARCHAR(64)"
+        },
+        {
+          "default": null,
+          "name": "outcome_status",
+          "not_null": false,
+          "primary_key": 0,
+          "type": "INTEGER"
+        },
+        {
+          "default": null,
+          "name": "outcome_headers",
+          "not_null": false,
           "primary_key": 0,
           "type": "TEXT"
+        },
+        {
+          "default": null,
+          "name": "outcome_body",
+          "not_null": false,
+          "primary_key": 0,
+          "type": "BLOB"
         }
       ],
       "foreign_keys": [],
       "indexes": [
         {
           "columns": [
-            "principal_scheme",
-            "principal_identifier",
+            "expires_at"
+          ],
+          "name": "ix_authenticated_request_replay_expires_at",
+          "origin": "c",
+          "sql": "CREATE INDEX ix_authenticated_request_replay_expires_at ON authenticated_request_replay (expires_at)",
+          "unique": false
+        },
+        {
+          "columns": [
+            "principal",
             "request_id"
           ],
-          "name": "sqlite_autoindex_auth_replay_reservations_1",
+          "name": "sqlite_autoindex_authenticated_request_replay_1",
           "origin": "pk",
           "sql": null,
           "unique": true
         }
       ],
-      "sql": "CREATE TABLE auth_replay_reservations (\n      principal_scheme TEXT NOT NULL,\n      principal_identifier TEXT NOT NULL,\n      request_id TEXT NOT NULL,\n      request_hash TEXT NOT NULL,\n      response_status INTEGER,\n      response_body TEXT,\n      attempt_token TEXT,\n      lease_until INTEGER,\n      created_at TEXT NOT NULL,\n      PRIMARY KEY (principal_scheme, principal_identifier, request_id)\n    )",
+      "sql": "CREATE TABLE authenticated_request_replay (principal VARCHAR(512) NOT NULL, request_id VARCHAR(128) NOT NULL, request_hash VARCHAR(128) NOT NULL, resolution VARCHAR(16) NOT NULL, origin INTEGER NOT NULL, expires_at INTEGER NOT NULL, lease_until INTEGER, lease_owner VARCHAR(64), outcome_status INTEGER, outcome_headers TEXT, outcome_body BLOB, PRIMARY KEY (principal, request_id))",
       "triggers": []
     },
     "capacity_holds": {

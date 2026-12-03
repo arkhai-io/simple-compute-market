@@ -14,6 +14,7 @@ pytestmark = [
     pytest.mark.usefixtures(
         "storefront_loops_held", "alice_loops_held",
         "fulfillment_convergence_held", "lease_watchdog_held",
+        "event_delivery_held", "capacity_reservation_watchdog_held", "alice_provisioning_held",
         "ensure_storefront_resumed", "reap_buyer_settle_subprocess", "release_reserved_resources",
     ),
     pytest.mark.e2e_pool_declared_modes,
@@ -39,6 +40,7 @@ def test_undeclared_mode_is_refused_before_a_reservation_exists(site_capacity) -
 
     with pytest.raises(SiteCapacityClientError) as exc_info:
         site_capacity.reserve(
+            placement_key=f"{escrow_uid}:settlement",
             claim={
                 "offering_mode": "e2e_unsupported_mode",
                 "resource_id": resource_id,

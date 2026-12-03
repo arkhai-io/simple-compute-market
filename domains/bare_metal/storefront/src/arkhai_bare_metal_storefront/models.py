@@ -90,6 +90,11 @@ class BareMetalHealthResponse(BaseModel):
     # Each open deal the configuration composes no adapter for, with the
     # configuration that would; on status.
     unserviceable_deals: list[dict[str, str]] | None = None
+    # Introduction custody's live status while contact exchange is enabled:
+    # ``retention`` (``window_seconds``, ``oldest_overdue_seconds``) and
+    # ``rekey`` (``primary_key_id``, and ``keys``, each key's held contacts);
+    # administrator status only.
+    introduction_custody: dict[str, object] | None = None
 
 
 class BareMetalFulfillmentResponse(BaseModel):
