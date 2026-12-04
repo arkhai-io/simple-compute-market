@@ -18,6 +18,7 @@ from market_deal_servicing import EndSession
 from market_deal_servicing.evidence import transaction
 from market_deal_servicing.journal import stable_ref
 from market_identity import Ed25519Signer, TrustedIdentitySet, canonical_json
+from settlement_compositions import ChainClient, EscrowOnChain
 from site_trust import seeded_sites
 from storefront_client import StorefrontClient, StorefrontClientError
 
@@ -25,6 +26,7 @@ from integration.test_payment_settlement_client import BUYER, SELLER, harness, e
 from integration.test_rate_delivery import PAYER as RATE_PAYER
 from integration.test_rate_delivery import accepted_recurring_deal, approve
 from recurring_world import MECHANISM, PAYMENTS_SERVICE, recurring_world
+from test_alkahest_lifecycle import _record, _settled, _Site
 from test_http_system import SELLER_SIGNER
 
 # Public deterministic development identity; never use on a public network.
@@ -392,3 +394,62 @@ async def test_an_activation_lapse_and_its_release_failure_from_one_site_transac
     [filing] = filed
     assert filing.operation_key == stable_ref(negotiation_id, "filing", "site-event:lapse")
     assert len(read.filings) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_settlement_failed_before_the_agreement_s_end_ends_delivery_as_exhaustion(tmp_path):
+    """The worker's terminal callback, called as the worker calls it, records the
+    settlement's end through the kit's terminal-settlement step, classified
+    exhaustion before the Agreement's end, and the lease is torn down once."""
+    site = _Site("dispatching")
+    runtime, _app_, obligation_ref = await _settled(
+        tmp_path, site=site, chain=ChainClient(), escrow=EscrowOnChain(),
+    )
+    record = await _record(runtime, obligation_ref)
+
+    await runtime.settlement_terminal(record, "failed", "expiration window passed")
+
+    # The step's end is the outcome's one end: the entry's own servicing ends
+    # nothing more.
+    with transaction(runtime.db.db_path) as conn:
+        end = EndSession(conn)
+        [request] = end.requests(record.agreement_ref)
+        classification = end.classification(record.agreement_ref, request.source_ref)
+    assert (request.source_ref, request.cause, request.source) == (
+        f"settlement-terminal:{obligation_ref}", "settlement_failed", "settlement",
+    )
+    assert classification.kind == "exhaustion"
+    assert site.terminations == [
+        ("reservation-a", stable_ref(record.agreement_ref, "terminate", "terminate")),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("outcome", "collection_state"),
+    [
+        ("manual_required", "pending"),
+        ("collected", "succeeded"),
+        # A succeeded collection reaches the callback as the runtime's generic
+        # terminal state.
+        ("terminal", "succeeded"),
+    ],
+)
+async def test_a_settlement_outcome_saying_nothing_of_an_uncollected_escrow_ends_nothing(
+    tmp_path, outcome, collection_state,
+):
+    site = _Site("dispatching")
+    runtime, _app_, obligation_ref = await _settled(
+        tmp_path, site=site, chain=ChainClient(), escrow=EscrowOnChain(),
+    )
+    record = (await _record(runtime, obligation_ref)).model_copy(
+        update={"collection_state": collection_state},
+    )
+
+    await runtime.settlement_terminal(record, outcome, None)
+
+    with transaction(runtime.db.db_path) as conn:
+        end = EndSession(conn)
+        assert end.requests(record.agreement_ref) == []
+        assert end.selected_end(record.agreement_ref) is None
+    assert site.terminations == []

@@ -665,25 +665,99 @@ Delivers the same for the bare-metal composition (D1, D4, D13, D14). Implements 
 requirements as section 7, for bare metal. Touches `domains/bare_metal/storefront`
 (`runtime.py`, `lifecycle.py`, `lifecycle_records.py`) and its integration tests.
 
-- [ ] 8.1 Add the port beside the `delivery_deadline_for_pool` wiring in `runtime.py`,
+- [x] 8.1 Add the port beside the `delivery_deadline_for_pool` wiring in `runtime.py`,
   wired to the site projections' pool-bound read, and pass it with the binding lookup
   to `register_agreement` (`lifecycle_records.py`), recording the bound as section 7.1
   does, a deal with no trusted binding refused with a diagnosis and a failing lookup
   failing the registration (D13); pass the read to the composition's `ServicingCycle`.
-- [ ] 8.2 Wire `on_terminal` in `runtime.py` to the kit's step, composed with the family
+  Done: `pool_bound_reader(site_projections)` in `lifecycle_records.py` maps section
+  6's `PoolBoundUnavailable` to `PoolBound.UNAVAILABLE`, as VM's does. Differs from the
+  plan: the port is the bare-metal `SQLiteClient`'s `pool_bound` (a constructor
+  argument), not the settlement composition's, because a bare-metal deal is first
+  registered at acceptance, inside `record_bare_metal_settlement_acceptance`'s
+  transaction, which the database client owns; `build_runtime_from_configuration`
+  wires it beside `delivery_deadline_for_pool`, over the same projection state.
+  `register_agreement(..., pool_bound=None)` records the bound through the kit's
+  `registration_funding_bound` over `read_listing_binding` on the registration's own
+  connection, on the first registration only: a later one reads the stored bound and
+  reads nothing, so a binding removed after acceptance never refuses a later
+  registration. `BareMetalLifecycle.binding` passes the same reader, and
+  `servicing()` hands it to its `ServicingCycle`. A deal with no trusted binding
+  raises `UntrustedListing` from the first registration, which rolls back the
+  servicing records and the settlement record acceptance writes in that transaction
+  (the agreed terms are committed before it). It is unreachable in practice: opening
+  a negotiation copies the listing's binding, and nothing deletes a binding. Floors
+  raised: `arkhai-compute>=0.5.0`,
+  `arkhai-kit-deal-servicing>=0.6.0`, `arkhai-core-storefront>=0.21.0`; relocked
+  (the package is already 0.32.0 in this change, section 6).
+- [x] 8.2 Wire `on_terminal` in `runtime.py` to the kit's step, composed with the family
   classifier and the bare-metal physical end, keeping its call to the accepted
   servicing's own `terminal`; remove its `local_end` for `expired`, `reclaimed` and
   `failed` and whatever in `lifecycle.py` only it used, so a `failed` before the
   Agreement's end is exhaustion, not the term end (D4, D14).
-- [ ] 8.3 Prove both through the bare-metal storefront's typed lifecycle client, at
+  Done: the worker's `on_terminal` is the runtime's `settlement_terminal(record,
+  state, reason)`, which runs the kit's `TerminalSettlement` over
+  `classify_terminal_settlement`, the lifecycle's `end.drive_physical` and the
+  lifecycle clock, then the accepted entry's own `terminal`. No `prepare`: bare metal
+  registers at acceptance. The `local_end` call is gone from it. Outside the plan's
+  wording but within its decision: the Alkahest entry's own `terminal` also ended the
+  lease, through `FulfillmentService.end_lease` and `local_end`, recording a second
+  end classified `terms`, which the spec's "by no other route" refuses; that entry's
+  `terminal` now ends nothing, and `end_lease`, which only it called, is removed with
+  the now-unused `_UNCOLLECTED_ENDS`. `local_end` stays: the refund's `end_delivery`
+  (`settlement_stages.py`, through `runtime.py`) still uses it. The callback is a
+  runtime method rather than a closure so tests reach it as the worker does; the
+  Alkahest lease tests in `tests/test_alkahest_lifecycle.py` call it rather than the
+  entry's `terminal`.
+- [x] 8.3 Prove both through the bare-metal storefront's typed lifecycle client, at
   application integration, the cases of section 7.3 in
   `domains/bare_metal/storefront/tests/integration/test_servicing_composition.py`,
   `test_lifecycle_ends.py` and `test_lifecycle_database_execution.py`.
-- [ ] 8.4 Verify the section: the bare-metal storefront's unit and integration suites and
+  Done, application integration over the running bare-metal app (`recurring_world`),
+  real SQLite and the kit's payments engine behind `FakePaymentsClient`, in
+  `test_servicing_composition.py`: acceptance records 900, none for `none`, and none
+  for a pool stating nothing, and a later registration, which the buyer's lifecycle
+  read through the typed client makes, neither reads nor changes it; a pool unreadable at acceptance is recorded unresolved with the binding's
+  site and pool, the next cycle freezes 900, and a changed read (3600) moves nothing;
+  a deal from a pool stating 900, funded through two of its hour's four periods, has
+  no end at funded + 900 − 1 with the authority unavailable, its end at funded + 900
+  (`funding-unconfirmed:<funded>`, cause `funding_unconfirmed`) pending at funded +
+  900 + 1 with its terminate intent dispatched to provisioning, the seller's list
+  showing `repair_required` with deadline funded + 900, nothing filed; readable
+  again, the `terms` stop at the funded instant governs, classified exhaustion, the
+  local end its echo; a deal from a pool stating `none` at term end − 1 has no end
+  and no termination. Library integration of `register_agreement` on the world's
+  database: a binding naming no pool records none without a read, and no trusted
+  binding refuses the registration with its diagnosis, recording nothing.
+  `test_lifecycle_ends.py`, library integration of the runtime's terminal callback
+  over an Alkahest deal settled through the routes (`test_alkahest_lifecycle`'s
+  `_settled`, whose helpers it imports), called as the worker calls it, not through
+  the typed client: `failed` before the Agreement's end records its one end,
+  `settlement-terminal:<obligation>` cause `settlement_failed`, classified exhaustion,
+  and tears the lease down once; `manual_required`, `collected`, and `terminal` with
+  a succeeded collection record no end and terminate nothing. The registration tests
+  stand a reader in for the database's (`world.db.pool_bound`) to count reads or answer
+  unavailable. Unit,
+  `tests/test_app_composition.py`: the configured runtime's database and its servicing
+  cycle read the pool's bound through its projection state, unavailable mapped.
+  Differs from the plan: nothing in `test_lifecycle_database_execution.py`, whose
+  tests hold the executor with a busy writer and have no case these rows fit; and the
+  list shows `repair_required`, not `ending`, as in section 7. Test seam added: the
+  world's site, `WorldSite`, takes a `clock` stamping its activations, and
+  `recurring_world` passes it the lifecycle's; the world wires its database's reader
+  to its projection state and states `unconfirmed_funding_seconds` on its pools. The
+  test of a binding naming no pool binds the listing again, since a binding is
+  immutable.
+- [x] 8.4 Verify the section: the bare-metal storefront's unit and integration suites and
   `change-workflow run pre-commit end-delivery-when-funding-runs-out` passing.
   End-to-end: section 10's rows in `e2e_bare_metal_rate_servicing`; the bare-metal
   lane's Alkahest markers (`e2e_bare_metal_payment_deal` among them) re-verify a
   collected settlement ending nothing.
+  Done: `make -C domains/bare_metal/storefront test` (its one entry point, unit and
+  integration together) 786 passed; the two new integration files passed fifteen runs in
+  a row; `change-workflow run pre-commit` passing. The new tests import what only this
+  section adds, so `test-before` would fail at collection. End-to-end confirmed as
+  planned. No `Owed by validation:` line.
 
 ## 9. The VM lane's rows with the payment authority out of reach
 
