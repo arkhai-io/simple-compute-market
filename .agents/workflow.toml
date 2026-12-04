@@ -7,6 +7,8 @@
 # Engine, every command that reads this file: the change workflow versions this
 # repository accepts, checked before anything else here.
 version = ">=0.2, <0.3"
+# Run the local build the version store's `local` names, until 0.2.0 is released.
+builds = "local"
 
 [repository]
 # Engine, guarded push: refuses to push these, whichever step asks.
