@@ -12,7 +12,13 @@ from unittest.mock import MagicMock
 import httpx
 import injected_time
 import pytest
-from market_identity import AccountBinding, CredentialProviderKind, CredentialReference, ProfileStoreError
+from market_identity import (
+    AccountBinding,
+    CredentialProviderError,
+    CredentialProviderKind,
+    CredentialReference,
+    ProfileStoreError,
+)
 from market_identity import RequestBinding, TrustedIdentitySet
 from market_identity.fixtures.messages import (
     build_signed_response,
@@ -245,7 +251,13 @@ def test_a_certificate_that_cannot_be_cached_is_still_sent() -> None:
 
 
 @pytest.mark.parametrize(
-    "failure", [ProfileServiceError("no live session"), ProfileStoreError("store unreadable")]
+    "failure",
+    [
+        CredentialProviderError(_SESSION, "store", "backend unavailable"),
+        ProfileServiceError("no live session"),
+        ProfileStoreError("store unreadable"),
+    ],
+    ids=["credential-provider", "profile-service", "profile-store"],
 )
 def test_a_rotated_refresh_token_that_cannot_be_kept_warns_and_the_certificate_is_sent(
     failure: Exception,
@@ -256,7 +268,8 @@ def test_a_rotated_refresh_token_that_cannot_be_kept_warns_and_the_certificate_i
     profiles.store_session_token.side_effect = failure
     assert source.certificate() == _certificate(_NOW + 1800)
     (warning,) = warnings
-    assert _ISSUER in warning and "market login" in warning
+    assert f"the refreshed session for {_ISSUER} was not kept" in warning
+    assert "`market login` is needed" in warning
 
 
 def test_a_lock_that_cannot_be_acquired_prevents_refresh() -> None:

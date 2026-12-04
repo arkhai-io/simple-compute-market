@@ -489,7 +489,7 @@ added, scenario "A rotated token cannot be stored"). Touches
 `core/buyer/src/core_buyer/account_certificates.py` and
 `core/buyer/tests/unit/test_account_certificates.py`.
 
-- [ ] 4b.1 Reword the warning in `AccountCertificateSource._refresh_session` (its lines
+- [x] 4b.1 Reword the warning in `AccountCertificateSource._refresh_session` (its lines
       157–166), today to run `market login` "if later commands send no account
       certificate": it names the issuer and says that the refreshed session was not kept
       and `market login` is needed. The command still sends the certificate the refresh
@@ -498,11 +498,30 @@ added, scenario "A rotated token cannot be stored"). Touches
       `test_a_rotated_refresh_token_that_cannot_be_kept_warns_and_the_certificate_is_sent`
       asserts the issuer, that the session was not kept, and `market login`, for both
       store failures, and the certificate sent.
-- [ ] 4b.2 Verification point: `make -C core/buyer test` (unit; integration) passes;
+      Done: the warning reads "the refreshed session for <issuer> was not kept
+      (<reason>); `market login` is needed", with a comment saying why the session is
+      lost whatever the command does. Unit: the named case asserts the issuer in that
+      sentence and "`market login` is needed", and the certificate sent, for each
+      store failure the source catches: a `CredentialProviderError` (the keyring or
+      secret file refusing the write), a `ProfileServiceError` and a
+      `ProfileStoreError`; against the round's base each case fails at the warning's
+      assertion (`change-workflow run test-before`). The buyer's version stays 0.10.1,
+      this change's one step from `dev`'s 0.10.0.
+- [x] 4b.2 Verification point: `make -C core/buyer test` (unit; integration) passes;
       `change-workflow run pre-commit qualify-account-login-against-the-hosted-service`
       reports no failure.
       End-to-end: none; no lane stage makes the session store fail, and the unit case
       proves the behaviour at the lowest level that can.
+      Done: `make -C core/buyer test` passed 295 (unit; library and application
+      integration); `change-workflow run pre-commit` passed (`make lock`,
+      `validate-local` with `check-packaging` and `make test`, the workflow's checks and
+      `check-repository`). End-to-end confirmed: none.
+
+### Notes
+
+- The change's index row is now `in implementation`.
+- The fresh-context check found the store's own failure, `CredentialProviderError`
+  from the keyring or secret file, untested; it is the third case of the unit test.
 
 ## 4c. The reuse probe observes the session's revocation past the clock bound
 

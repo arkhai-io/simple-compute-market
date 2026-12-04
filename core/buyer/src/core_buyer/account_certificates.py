@@ -160,9 +160,13 @@ class AccountCertificateSource:
                     self.profile.profile_id, token.refresh_token.encode("utf-8")
                 )
             except (CredentialProviderError, ProfileServiceError, ProfileStoreError) as exc:
+                # The issuer rotated the token, so the one left in the store is
+                # superseded and refused at the next refresh: the session is lost
+                # locally whatever this command does, and the certificate the
+                # refresh returned is still this command's to send.
                 self._warn(
-                    f"the refreshed session for {issuer} could not be kept ({exc}); run "
-                    "`market login` if later commands send no account certificate"
+                    f"the refreshed session for {issuer} was not kept ({exc}); "
+                    "`market login` is needed"
                 )
         try:
             self._cache.store(token.value)
