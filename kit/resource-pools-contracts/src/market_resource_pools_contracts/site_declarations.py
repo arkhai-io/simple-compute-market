@@ -155,9 +155,20 @@ def projected_unconfirmed_funding(pool: Mapping[str, Any]) -> int | None:
     pool projecting no metadata or no policy tags: no provider declares a
     default. Raises :class:`UnreadableUnconfirmedFunding` for any other value --
     zero, a negative, a fraction, a boolean, a null or another string -- since a
-    site that does not validate the tag projects whatever was written.
+    site that does not validate the tag projects whatever was written, and for
+    metadata or policy tags present but not a mapping, whose statement cannot
+    be read at all.
     """
-    tags = _policy_tags(pool)
+    metadata = pool.get("pool_metadata")
+    if metadata is None:
+        return None
+    if not isinstance(metadata, Mapping):
+        raise UnreadableUnconfirmedFunding(f"pool_metadata must be a mapping, not {metadata!r}")
+    tags = metadata.get("policy_tags")
+    if tags is None:
+        return None
+    if not isinstance(tags, Mapping):
+        raise UnreadableUnconfirmedFunding(f"policy_tags must be a mapping, not {tags!r}")
     if UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG not in tags:
         return None
     value = tags[UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG]

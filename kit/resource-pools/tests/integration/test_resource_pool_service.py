@@ -1026,11 +1026,11 @@ pools:
         svc.import_pools(self._document("region: anywhere"))
         assert "unconfirmed_funding_seconds" not in svc.get_pool("funded").policy_tags
 
-    @pytest.mark.parametrize("value", [0, -1, 1.5, None, True, "900", "None"])
-    def test_the_patch_and_replace_models_refuse_before_any_write(self, svc, value):
-        # The models refuse as they are built, so no write reaches the service.
+    def test_the_patch_and_replace_models_refuse_before_any_write(self, svc):
+        # The models refuse as they are built (the contracts' unit tests sweep
+        # every refused form), so no write reaches the service or the pool.
         self._stored(svc)
-        tags = _declared({"unconfirmed_funding_seconds": value})
+        tags = _declared({"unconfirmed_funding_seconds": 0})
 
         with pytest.raises(ValueError, match="unconfirmed_funding_seconds"):
             PoolUpdate(policy_tags=tags)
@@ -1039,10 +1039,11 @@ pools:
 
         assert svc.get_pool("funded").policy_tags == self.STORED
 
-    @pytest.mark.parametrize("value", ["0", "-1", "1.5", "null", "true", "'900'", "None"])
-    def test_a_refused_value_through_document_import_leaves_the_pool(self, svc, value):
+    def test_a_refused_value_through_document_import_leaves_the_pool(self, svc):
+        # One representative refused value: document import applies the same
+        # check the contracts' unit tests sweep.
         self._stored(svc)
-        document = self._document(f"unconfirmed_funding_seconds: {value}")
+        document = self._document("unconfirmed_funding_seconds: '900'")
 
         with pytest.raises(PoolValidationError):
             svc.import_pools(document)

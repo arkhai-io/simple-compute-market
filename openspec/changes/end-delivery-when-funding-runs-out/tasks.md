@@ -44,7 +44,9 @@ integration tests.
   `test_hints.py` (`TestUnconfirmedFunding`), `test_pool_models.py` (create, replace
   and update refusing ten refused forms, accepting 900 and `none`) and
   `test_site_declarations.py` (number, `none`, nothing, no policy tags, no metadata,
-  twelve unreadable forms); `make -C kit/resource-pools-contracts test` 644 passed.
+  twelve unreadable forms, and metadata or policy tags present but not a mapping read
+  as unreadable, never as nothing); `make -C kit/resource-pools-contracts test` 646
+  passed.
   `arkhai-kit-resource-pools-contracts` 0.5.0 → 0.6.0.
 - [x] 1.2 In `kit/resource-pools/src/market_resource_pools/service.py`, report a refused
   value in `validate_pools` and refuse it in `import_pools` with its own problem code,
@@ -59,10 +61,11 @@ integration tests.
   `pools[N].policy_tags.unconfirmed_funding_seconds`. Library integration,
   `TestUnconfirmedFundingOnEveryWriteSurface` in `test_resource_pool_service.py`: 3600 and
   `none` stored as written through patch, replace and import; nothing stays nothing;
-  seven refused values refused by the patch and replace models before any write; seven
-  refused document values refused by import and validation with the code and path, the
-  stored pool unchanged. `make -C kit/resource-pools test` 164 passed; `test-before` at
-  the round's base fails the document-import cases. `arkhai-kit-resource-pools` 0.11.0 →
+  one representative refused value refused by the patch and replace models before any
+  write, and one refused by document import and validation with the code and path, the
+  stored pool unchanged (the contracts' unit tests sweep every refused form). `make -C
+  kit/resource-pools test` 152 passed; `test-before` at the round's base fails the
+  document-import case. `arkhai-kit-resource-pools` 0.11.0 →
   0.12.0, its contracts floor raised to 0.6.0.
 - [x] 1.3 Prove the refused write in the running site: in
   `provisioning/compute/service/tests/integration/test_pools_api.py`, through the typed
@@ -80,6 +83,8 @@ integration tests.
   other verbatim-projection cases, because a pool reaches the projection only with
   registered capacity and that file owns the capacity fixture; it shows 900, `none`, and
   no key for a pool stating nothing. The provisioning integration suite: 718 passed.
+  The provisioning service's floors are raised to contracts 0.6.0 and resource-pools
+  0.12.0, since its refusal is what the suite proves; the service 0.30.0 → 0.30.1.
 - [x] 1.4 Verify the section: `make -C kit/resource-pools-contracts test`,
   `make -C kit/resource-pools test`, the provisioning service's integration suite, and
   `change-workflow run pre-commit end-delivery-when-funding-runs-out` passing.
@@ -90,8 +95,10 @@ integration tests.
   Done: the three suites above pass. End-to-end confirmed: no scenario covers the
   section until sections 9 and 10 state the tag on the lanes' pools in
   `e2e_vm_rate_servicing` and `e2e_bare_metal_rate_servicing`; none is owed for the refused
-  write. No `Owed by validation:` line. `change-workflow run pre-commit` passed (recorded
-  with the commit).
+  write. No `Owed by validation:` line. `change-workflow run pre-commit` passed on the
+  worktree holding sections 1 to 3. The dependents' locks, relocked for all three
+  sections' bumps at once, are committed with section 3, so this section's commit
+  alone fails `check-locks`.
 
 ## 2. The family's classification of terminal settlement outcomes
 
@@ -126,7 +133,8 @@ Touches `domains/compute` (`src/arkhai_compute/end_classification.py`).
   make an Alkahest escrow fail, so no row is owed (the design's "Verification"), and the
   composed step is proven at application integration in sections 7 and 8.
   Done. End-to-end confirmed: none; no lane makes an Alkahest escrow fail. No
-  `Owed by validation:` line.
+  `Owed by validation:` line. As for section 1, the relocked dependents are committed
+  with section 3, so this commit alone fails `check-locks`.
 
 ## 3. The delivery record's bound and the echo's link in the end journal
 
@@ -159,7 +167,7 @@ bound". Touches `kit/deal-servicing` (`src/market_deal_servicing/journal.py`).
   kept out by construction; its docstring now says so. `freeze_unconfirmed_funding(
   negotiation_id, bound, *, expected_revision) -> Admission`: `retry` on a stale
   revision, `admitted` with nothing written for a resolved bound, otherwise the bound
-  written under the revision. Library integration, the record half of
+  written under the revision through the record's own validation. Library integration, the record half of
   `test_unconfirmed_funding.py`: a record inserted without the key reads none; nine
   first/later combinations keep the first; changed timing still refused; freeze once,
   a second freeze and a stale revision changing nothing, two answers under one
@@ -184,17 +192,20 @@ bound". Touches `kit/deal-servicing` (`src/market_deal_servicing/journal.py`).
   the classification's `UPDATE`, only where the request names none; it refuses a call
   naming another link than the one stored, both before and after classification, and
   admits an equal repeat. Outside the plan, needed by the link: `record_end`'s retry
-  comparison ignores a link the stored request gained when the retry names none, so a
-  pending request recorded again as first recorded (a site report replayed after its
-  correction) stays idempotent rather than refused. Library integration:
+  comparison ignores a link the stored request gained when a pending request is
+  recorded again with none, so a pending request recorded again as first recorded (a
+  site report replayed after its correction) stays idempotent rather than refused; a
+  request first recorded with its link and retried without it is still refused. Library integration:
   `test_correction_adoption.py` — the existing adoption test (the site-report
   correction path: lawful and seller-failure, delivered or not, resolved twice) now
   asserts the link written, the attribution unchanged and the controlling end selected,
-  with its filings as before; seller-failure resolution of a pending local end journals
-  its `delivery_end(cause=payee)` filing on the recorded instant with no physical
-  intent added; another link refused with request, classification and revision
-  unchanged; a still-pending controlling end refused (`_validate_controlling`); a linked
-  request recorded again as first recorded admitted, a changed one refused.
+  with its filings as before; seller-failure resolution of a pending local end recorded
+  at 110 and observed at 120 journals its `delivery_end(cause=payee)` filing on 110 with
+  no physical intent added; another link refused, for a linked request and for one
+  resolved without a link, with request, classification and revision unchanged; a
+  still-pending controlling end refused (`_validate_controlling`); a linked request
+  recorded again as first recorded admitted, a changed one refused, and one first
+  recorded with its link refused when retried without it.
   `test_echo_selection.py`: a stop at exactly the local end's instant selected once
   linked, though `funding-unconfirmed:…` sorts first, nothing filed. `test-before` at
   the round's base fails the adoption tests and the echo test.
@@ -202,7 +213,7 @@ bound". Touches `kit/deal-servicing` (`src/market_deal_servicing/journal.py`).
   pre-commit end-delivery-when-funding-runs-out` passing. End-to-end: the echo's link is
   exercised by sections 9 and 10's first row in `e2e_vm_rate_servicing` and
   `e2e_bare_metal_rate_servicing`.
-  Done: `make -C kit/deal-servicing test` 186 passed. End-to-end confirmed: sections
+  Done: `make -C kit/deal-servicing test` 188 passed. End-to-end confirmed: sections
   9 and 10's first row in `e2e_vm_rate_servicing` and `e2e_bare_metal_rate_servicing`. No
   `Owed by validation:` line.
 

@@ -221,7 +221,9 @@ class EndSession:
                 return Admission(status="retry", revision=record.revision)
             if not isinstance(record.unconfirmed_funding_seconds, UnresolvedFundingBound):
                 return Admission(status="admitted", revision=record.revision)
-            record = self._write(record.model_copy(update={"unconfirmed_funding_seconds": bound}))
+            record = self._write(DeliveryRecord.model_validate(
+                {**record.model_dump(), "unconfirmed_funding_seconds": bound},
+            ))
             return Admission(status="admitted", revision=record.revision)
 
     def read(self, negotiation_id: str) -> DeliveryRecord:
@@ -355,9 +357,10 @@ class EndSession:
             if old:
                 stored = FinalRequest.model_validate_json(old[0])
                 # A pending request may since have been resolved as an echo,
-                # which names its controlling end on the stored request; a
-                # retry of the request as first recorded is still the same one.
-                if request.controlling_source_ref is None:
+                # which names its controlling end on the stored request
+                # (``resolve_correction``); the pending request recorded again
+                # as first recorded is still the same one.
+                if pending_classification and request.controlling_source_ref is None:
                     stored = stored.model_copy(update={"controlling_source_ref": None})
                 if stored != request:
                     raise ValueError("final-request identity retry changes content")

@@ -1,4 +1,6 @@
-"""A site report naming a controlling end is that end's evidence, never the deal's end.
+"""A request naming a controlling end is that end's evidence, never the deal's end:
+a site report correlated as it is recorded, and a pending local end resolved as
+an authority stop's echo.
 
 Library integration: real SQLite, the journal and the site ingress over it, and
 a stand-in verifier and classifier standing for the domain's. The rig's deal is
@@ -147,7 +149,6 @@ def test_a_release_failure_echoing_a_lapse_at_its_instant_is_retained_and_never_
 
 def test_an_echo_at_the_same_instant_as_the_stop_it_echoes_leaves_the_stop_selected(rig):
     rig["clock"][0] = 450
-    seller = None
     with transaction(rig["path"]) as conn:
         end = EndSession(conn)
         seller = end.read("deal").seller

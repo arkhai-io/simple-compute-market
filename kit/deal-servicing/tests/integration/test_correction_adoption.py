@@ -142,7 +142,9 @@ def test_evidence_after_a_pending_end_resolves_it_as_seller_failure_with_its_fil
     path = tmp_path / "servicing.sqlite"
     service(path, delivered=True)
     with transaction(path) as conn:
-        local = _local_end(EndSession(conn))
+        # Recorded at an instant before the one it was observed at, so the
+        # filing's basis shows which of the two it took.
+        local = _local_end(EndSession(conn), at=110)
     with transaction(path) as conn:
         physical = [i.intent_ref for i in EndSession(conn).intents("deal") if i.kind in {"terminate", "truncate"}]
     classification = Classification(kind="unentitled_withdrawal", evidence_refs=["read:200"])
@@ -157,7 +159,7 @@ def test_evidence_after_a_pending_end_resolves_it_as_seller_failure_with_its_fil
         end = EndSession(conn)
         [filing] = [i for i in end.intents("deal") if i.kind == "filing"]
         claim = filing.payload["payload"]
-        assert (claim["ended_at"], claim["delivered"], claim["cause"]) == (120, True, "payee")
+        assert (claim["ended_at"], claim["delivered"], claim["cause"]) == (110, True, "payee")
         assert end.classification("deal", local.source_ref) == classification
         assert next(r for r in end.requests("deal") if r.source_ref == local.source_ref) == local
         # Physical work was neither repeated nor restarted by the resolution.
@@ -224,3 +226,42 @@ def test_a_linked_echo_recorded_again_as_first_recorded_is_the_same_request(tmp_
         assert end.read("deal").revision == revision
         with pytest.raises(ValueError, match="retry changes content"):
             end.record_end(local.model_copy(update={"ended_at": 121}), now=121, pending_classification=True)
+
+
+def test_a_request_resolved_without_a_link_is_never_linked_later(tmp_path):
+    path = tmp_path / "servicing.sqlite"
+    service(path)
+    with transaction(path) as conn:
+        end = EndSession(conn)
+        stop = _stop(end, kind="exhaustion")
+        local = _local_end(end)
+        lawful = Classification(kind="exhaustion", evidence_refs=["read:200"])
+        end.resolve_correction(
+            "deal", local.source_ref, end.read("deal").revision, evidence=["read:200"], classification=lawful,
+        )
+        revision = end.read("deal").revision
+        with pytest.raises(ValueError, match="controlling end cannot change"):
+            end.resolve_correction(
+                "deal", local.source_ref, revision, evidence=[stop.source_ref, "read:200"],
+                classification=lawful, controlling_source_ref=stop.source_ref,
+            )
+        assert next(r for r in end.requests("deal") if r.source_ref == local.source_ref) == local
+        assert end.read("deal").revision == revision
+
+
+def test_a_request_first_recorded_with_its_link_is_not_retried_without_it(tmp_path):
+    path = tmp_path / "servicing.sqlite"
+    service(path)
+    with transaction(path) as conn:
+        end = EndSession(conn)
+        stop = _stop(end)
+        linked = FinalRequest(
+            negotiation_id="deal", source_ref="site:echo", observed_at=120, ended_at=120,
+            actor=SELLER.identity, cause="termination", source="lease_ended", evidence_refs=["site:echo"],
+            controlling_source_ref=stop.source_ref,
+        )
+        classification = Classification(kind="exhaustion", evidence_refs=["site:echo", stop.source_ref])
+        end.record_end(linked, now=120, classification=classification)
+        unlinked = linked.model_copy(update={"controlling_source_ref": None})
+        with pytest.raises(ValueError, match="retry changes content"):
+            end.record_end(unlinked, now=120, classification=classification)
