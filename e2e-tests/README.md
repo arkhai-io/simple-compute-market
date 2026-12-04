@@ -646,8 +646,10 @@ still a blocked skip naming it: the dispute authority the bought Agreement pins,
 and the storefront's dispute credential, which the seller's filing and the
 revision's reveal and the storefront's lifecycle read of the deal reports
 before the contested case's contest.
-Only the session's fixtures and the VM lane's idempotent host registration, an
-autouse fixture, set up before them. Each module's first own stage logs the
+Only the session's fixtures and, for the modules under `scenarios/vms/live/`,
+the VM lane's idempotent host registration, an autouse fixture, set up before
+them. The account login's module, which buys nothing, takes no hold and reaches
+no payments target, checks its own prerequisites, below. Each module's first own stage logs the
 live-evidence label with its provenance, every stage logs the identifiers it
 reads, and the module logs its observation's outcome at its end: made, failed,
 or unproven naming what a skipped stage lacked
@@ -866,6 +868,109 @@ above, naming no deployment:
   the buyer's own `end` when a stage failed before that. Each
   module releases the site's reserved resources and removes its mock gates'
   rules, as above.
+
+```bash
+make test-module MODULE=e2e_account_login_live ACTIVE_PROFILES=<the topology's profiles>
+```
+
+`e2e_account_login_live`, `tests/e2e/roles/scenarios/account/test_account_login_live.py`,
+extends `e2e_account_login` against a hosted account service, on wall time. Its
+buyer starts in a fresh home whose `[Account]` names the hosted issuer, the test
+client and no CA bundle, and it runs the lane twin's shared stages
+(`tests/e2e/roles/helpers/account_login_stages.py`) in the twin's order, giving
+the hosted service the input the twin gives the account double through the same
+`market` commands and client code, and holding each output to the twin's
+assertion. It runs no registry stage and calls no endpoint outside the published
+account service contract: whether a deployment's registries pin the issuer is the
+deployment's configuration, and their admission of a certificate is the lane's
+evidence. It makes five observations, each logged made, failed or unproven at its
+end:
+
+| Observation | Input | Output compared |
+|---|---|---|
+| the code-grant login | `market login`, its browser step taken by the harness command `BROWSER` names, which follows the authorization endpoint's redirects to the CLI's loopback listener | the account-bound profile, the written-back key and the certificate the login cached: `typ`, `alg`, `iss`, `aud` and `sub` exactly, `cnf.jkt` the key's thumbprint, `exp − iat` 1800, and the certificate verifying under ACCOUNT.ISSUER_ENTRY (`assert_account_login`) |
+| rotation | on the code-grant login's session, two refreshes through the CLI's certificate source; then, once the grace and the clock bound have passed after the `iat` of the certificate the first refresh issued, the token it superseded, and then the session's current token, presented through the CLI's own client | each refresh storing a new token and the second succeeding with the first's; the superseded token refused `invalid_grant`, and then the current token refused `invalid_grant`, the session revoked |
+| the device-grant login | `market login --device`, whose user code the module logs and does not approve | as the code-grant login, on a fresh session of the same profile and key |
+| logout | `market logout` on the device-grant login's session | the session ended locally, the key and binding kept, and the token it held refused `invalid_grant` |
+| the web client | none: the web client's records the topology hands the run | the request verifying under exactly the CLI's written-back principal with role `buyer` and no `account`; the answer verifying under exactly WEB_CLIENT_AUTHORITY, among the request's audience, with a 2xx status and the request's request ID, method and operation |
+
+A stage whose earlier stage did not leave what it needs skips, so the
+observation it serves is unproven rather than failed: the device-grant login and
+the web client need the code-grant login's profile, and logout the device-grant
+login's session. The CLI's certificate's `sub` being the test account, which the
+login observations compare, is what makes the web client's key the account's.
+
+What a topology provides for it, naming no deployment:
+
+- **The hosted account service**, serving the account service contract the
+  identity specification states, reached over TLS that the system roots verify.
+  Its issuer entry, the one the deployment's registries pin
+  (`REGISTRY_ACCOUNT_ISSUERS`' entry form), is ISSUER_ENTRY, and a certificate it
+  issues verifies under it.
+- **An approval policy for a dedicated test client.** A client registered in the
+  development environment only, CLIENT_ID, whose every authorization request
+  signs the test account in at once and redirects to the request's loopback URI
+  with its code and state, serving no page, and whose every device authorization
+  is approved as the test account — each through the approval path a person's
+  sign-in reaches, so the tokens are the ones a person's approval yields, within
+  LIVE.POLL_BOUND_SECONDS, and no other client's. The module holds no account
+  credential. A login nothing approved — still waiting at the bound, a device
+  code that expired, or a code-grant login `market` gave up on after its own
+  wait — with no answer but a page awaiting a person, is a blocked skip naming
+  this policy, its observation unproven; a refusal the service shows as a 2xx
+  page reads the same way, and the skip names the page's status. One the
+  service refuses otherwise fails it: an authorization request answered with an
+  error status or with no answer, an error redirected to the loopback listener,
+  or a login that exits with any other error.
+- **The test account**, SUBJECT, signed up and used through the hosted web
+  client before the run; the account the web client acts for is that account.
+  The module signs nobody up.
+- **The reuse grace and the issuer's clock.** REFRESH_REUSE_GRACE_SECONDS is the
+  service's grace, which runs from the refresh that superseded a token: within
+  it a superseded token's reuse may revoke nothing, and past it the reuse
+  revokes the session. CLOCK_BOUND_SECONDS is how far the service's clock may
+  trail the runner's, which the probe waits out beside the grace. The probe's
+  wait is bounded at two minutes, so the module fails naming both settings,
+  before its first stage, unless the grace, the clock bound and one second fall
+  within it.
+- **The web client's evidence.** WEB_CLIENT_EVIDENCE names a file holding a
+  version 3 request the hosted web client signed for the test account and the
+  signed answer of the market authority it addressed, WEB_CLIENT_AUTHORITY, a
+  complete principal, each record beside its exact body:
+  `{"format": "arkhai.e2e.web-client-request.v1", "request": {"body_base64": …,
+  "record": …}, "response": {"body_base64": …, "record": …}}`
+  (`tests/e2e/roles/helpers/web_client_evidence.py`). The answer is the
+  authority's answer to that very request: a version 3 response signs nothing of
+  the request's principal or proof, so the run cannot bind the two, and the
+  topology attests the pairing. A record made earlier in the deployment
+  compares the same way, since the account's key does not rotate. A missing or
+  unreadable file, or one of another format, is a blocked skip naming this
+  requirement.
+- **One SCM revision.** This repository's deployed services, the `market` under
+  test, installed from that revision's wheels as the other live modules install
+  it, and the kit build the web client's version 3 corpus is generated from are
+  all LIVE.SOURCE_REVISION; the module cannot check the corpus's revision.
+- **Run settings.** The `ACCOUNT` section (environment prefix `ARKHAI_ACCOUNT__`,
+  `tests/e2e/roles/helpers/live_verification.py`): ISSUER, CLIENT_ID, SUBJECT,
+  REFRESH_REUSE_GRACE_SECONDS, CLOCK_BOUND_SECONDS, ISSUER_ENTRY (a mapping, or
+  its JSON in an environment variable), WEB_CLIENT_EVIDENCE and
+  WEB_CLIENT_AUTHORITY, each missing one but the evidence file failing the module
+  naming it; no CA_BUNDLE_PATH and no CONTROL_TOKEN, either of which fails it;
+  and, where the issuer's origin resolves only inside the topology, PROXY_URL, an
+  HTTP proxy the run reaches, as MEDIATION.PROXY_URL serves the dispute
+  authority: the harness's own client reaches the issuer through it, and the
+  buyer processes, with the browser command a login starts, receive it as their
+  HTTPS_PROXY with loopback excluded. The `LIVE` section's POLL_BOUND_SECONDS
+  bounds each login's approval, and its provenance is SOURCE_REVISION,
+  TARGET_ALIAS, ACCOUNT_SERVICE_REVISION and WEB_CLIENT_REVISION, the last two
+  opaque labels of the account service's and the web client's builds; without
+  one the module is a blocked skip naming it. No `lane_time` section, which
+  fails the module: the run is on wall time and reaches no party.
+- **What the caller owes between runs.** Nothing at the account: each run's
+  buyer is a fresh home and the account's key is stable. A run's device-grant
+  session ends at its logout and its code-grant session at the reuse probe; a
+  run failing before either leaves its sessions to lapse under the service's
+  lifetimes, which the caller may revoke and the next run does not need revoked.
 
 ### Real bare-metal provisioning
 

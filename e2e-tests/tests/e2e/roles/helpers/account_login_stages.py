@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import shlex
+import subprocess
 import sys
 import threading
 from collections.abc import Callable
@@ -42,6 +43,7 @@ from core_buyer.account_login import (
 )
 from core_buyer.certificate_cache import CertificateCache, certificate_cache_path
 from core_buyer.profile_service import BuyerProfileService, profile_store_path
+from e2e_harness.account_browser import NO_LOOPBACK_REDIRECT, printed_failures
 
 from tests.e2e.roles.buyer_cli import BuyerCli, MarketRun
 from tests.e2e.roles.helpers.lane_time import LaneTime
@@ -52,6 +54,12 @@ _PROFILE = "account"
 _DEVICE_PROMPT = "and enter the code "
 _PROMPT_SECONDS = 30
 _LOGIN_SECONDS = 60
+#: What ``market`` prints as it gives up waiting on its own: the code grant's
+#: loopback listener reached by no browser, and a device code that expired, at the
+#: CLI's polling deadline or as the token endpoint's ``expired_token``, unapproved.
+_CODE_UNDELIVERED = "no sign-in reached "
+_DEVICE_EXPIRED = ("was not approved before its code expired",
+                   "refused the device sign-in: expired_token")
 
 
 @dataclass(frozen=True)
@@ -63,6 +71,17 @@ class ObservedSession:
 
 
 _REFUSED = "refused the refresh token: "
+
+
+class LoginUnapproved(AssertionError):
+    """A login nothing approved: still waiting at the stage's bound, or given up
+    by ``market`` as its own wait ran out with no sign-in made.
+
+    An assertion failure, so a stage that runs against a double fails; a caller for
+    whom an approval is a policy its topology applies catches this alone and reads
+    it as that policy unmet, never a login the account service refused or that
+    exited with any other error.
+    """
 
 
 def grace_end(issued_at: int, grace_seconds: int, clock_bound_seconds: int) -> int:
@@ -137,17 +156,35 @@ class AccountLoginStages:
         secrets.mkdir(mode=0o700, exist_ok=True)
         return ["login", "--profile", _PROFILE, "--credential-file", str((secrets / "account.key").absolute())]
 
-    def code_login(self) -> ObservedSession:
+    def code_login(self, *, bound: float = _LOGIN_SECONDS) -> ObservedSession:
+        """Log in by the code grant, the browser step taken by the harness command.
+
+        A login that has not exited within ``bound`` seconds, or that ``market``
+        gave up as its loopback listener's own wait ran out, is waiting for a
+        callback its browser step never made. Where that step ended on a page
+        answered 2xx, awaiting a person, or printed nothing, it raises
+        ``LoginUnapproved``; where the account service answered it otherwise, a
+        refusal or an error, the stage fails naming the reason and status.
+        """
         browser = Path(sys.executable).parent / "arkhai-e2e-account-browser"
         if not browser.is_file():
             raise AssertionError("the installed harness has no account browser executable")
         command = [str(browser)]
         if self.service.ca_bundle_path is not None:
             command.extend(("--ca-bundle", str(self.service.ca_bundle_path)))
-        run = self.buyer.run(
-            self._login_args(), timeout=_LOGIN_SECONDS,
-            extra_environment={"BROWSER": shlex.join([*command, "%s"])},
-        )
+        try:
+            run = self.buyer.run(
+                self._login_args(), timeout=bound,
+                extra_environment={"BROWSER": shlex.join([*command, "%s"])},
+            )
+        except subprocess.TimeoutExpired as expired:
+            raise _undelivered_code_login(
+                _text(expired.stderr), f"did not complete within {bound:g} seconds",
+            ) from None
+        if run.returncode != 0 and _CODE_UNDELIVERED in run.stderr():
+            raise _undelivered_code_login(
+                run.stderr(), "gave up waiting for its browser step's loopback callback",
+            )
         assert run.returncode == 0, f"market code-grant login exited {run.returncode}"
         return self.observe("code-grant login")
 
@@ -164,14 +201,35 @@ class AccountLoginStages:
         _LOG.info("device-grant login user code %s", code)
         return run, code
 
-    def finish_device_login(self, run: MarketRun) -> ObservedSession:
+    def finish_device_login(
+        self, run: MarketRun, *, bound: float = _LOGIN_SECONDS,
+    ) -> ObservedSession:
+        """Wait for the device-grant login to finish; one that has not exited within
+        ``bound`` seconds, or whose code ``market`` saw expire, raises
+        ``LoginUnapproved``: nothing approved its code."""
         try:
-            result = run.wait(_LOGIN_SECONDS)
+            try:
+                result = run.wait(bound)
+            except subprocess.TimeoutExpired:
+                raise LoginUnapproved(
+                    f"market device-grant login was not approved within {bound:g} seconds"
+                ) from None
+            if result != 0 and any(text in run.stderr() for text in _DEVICE_EXPIRED):
+                raise LoginUnapproved("market device-grant login's code expired unapproved")
             assert result == 0, f"market device-grant login exited {result}"
         finally:
             if not run.exited:
                 run.terminate()
         return self.observe("device-grant login")
+
+    def assert_new_session(self, device: ObservedSession, code: ObservedSession,
+                           *refreshed: ObservedSession) -> None:
+        """The device-grant login kept the code-grant login's profile and key and
+        opened a session of its own: its refresh token is none the code-grant
+        session held, at its login or after any of its ``refreshed`` rotations."""
+        assert device.profile == code.profile, "the device-grant login changed the profile"
+        if device.refresh_token in {session.refresh_token for session in (code, *refreshed)}:
+            raise AssertionError("the device grant did not open a new session")
 
     def cache(self, profile: BuyerProfile) -> CertificateCache:
         return CertificateCache(certificate_cache_path(profile.profile_id, self._environment))
@@ -181,7 +239,7 @@ class AccountLoginStages:
         certificate = self.cache(profile).load()
         if certificate is None:
             raise AssertionError(f"{label} left no owner-only account certificate")
-        principal = self._written_back_principal(profile)
+        principal = self.written_back_principal(profile)
         issued_at = assert_account_login(
             profile.model_dump(mode="json"), certificate,
             principal=principal, issuer=self.issuer, subject=self.subject, now=self.clock.now(),
@@ -251,13 +309,14 @@ class AccountLoginStages:
         assert binding == account.model_copy(update={"session": None})
         # Ending the session updates the profile's modification time.
         assert after.model_copy(update={"account": account, "updated_at": before.updated_at}) == before
-        principal = self._written_back_principal(after)
+        principal = self.written_back_principal(after)
         assert principal == before.primary_principal
         assert not self.cache(after).path.exists(), "market logout left its certificate cache"
         _LOG.info("logout subject %s principal %s", binding.subject, principal_text(principal))
         self._refuses_refresh(current, "revoked")
 
-    def _written_back_principal(self, profile: BuyerProfile) -> Identity:
+    def written_back_principal(self, profile: BuyerProfile) -> Identity:
+        """The principal of the key login wrote back, read from its stored secret."""
         key = profile.history_entry(profile.primary_principal).credential_reference
         return create_signer(IdentityScheme.ED25519, self.profiles.load_secret(key)).identity
 
@@ -288,6 +347,29 @@ class AccountLoginStages:
                 f"the {label} token's refresh failed without an OAuth refusal"
             ) from None
         return None
+
+
+def _undelivered_code_login(output: str, outcome: str) -> AssertionError:
+    """The failure of a code-grant login whose loopback callback never came, from
+    what its browser step printed in ``output``: ``LoginUnapproved`` for a page
+    answered 2xx with no loopback redirect, or for nothing printed, and a plain
+    failure naming the reason and status for any other answer."""
+    failures = printed_failures(output)
+    for reason, status in failures:
+        if not (reason == NO_LOOPBACK_REDIRECT and status.startswith("2")):
+            return AssertionError(
+                f"the code-grant login's browser step failed: {reason} (status {status})")
+    seen = (f"its browser step ended on a page answered {failures[-1][1]} with no loopback "
+            "redirect" if failures else "its browser step printed no outcome")
+    return LoginUnapproved(f"market code-grant login {outcome}; {seen}")
+
+
+def _text(output: bytes | str | None) -> str:
+    """A timed-out run's captured output, which ``subprocess`` may give as bytes
+    even for a text-mode run."""
+    if isinstance(output, bytes):
+        return output.decode("utf-8", "replace")
+    return output or ""
 
 
 def _device_code(run: MarketRun) -> str:

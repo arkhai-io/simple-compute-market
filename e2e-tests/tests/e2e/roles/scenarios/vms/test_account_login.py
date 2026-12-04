@@ -201,9 +201,10 @@ class TestStage03_DeviceGrant:
     def test_03c_the_device_grant_preserves_the_profile_and_key(self, account_stages, account_state):
         require_state(account_state, "device_run", "device_approved", "code", "second_refresh")
         completed = account_stages.finish_device_login(account_state.device_run)
-        assert completed.profile == account_state.code.profile
-        if completed.refresh_token == account_state.second_refresh.refresh_token:
-            raise AssertionError("the device grant did not open a new session")
+        account_stages.assert_new_session(
+            completed, account_state.code,
+            account_state.first_refresh, account_state.second_refresh,
+        )
         account_state.device = completed
 
 

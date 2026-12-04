@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import re
 import ssl
 import sys
 from collections.abc import Sequence
@@ -18,6 +19,10 @@ from collections.abc import Sequence
 import httpx
 
 MAX_REDIRECTS = 10
+#: The failure an answer that is no redirect ends the sign-in with.
+NO_LOOPBACK_REDIRECT = "no loopback redirect"
+#: A failure as ``main`` prints it, read back without its origin.
+_PRINTED_FAILURE = re.compile(r"^(?P<reason>.+?) at \S+ \(status (?P<status>[^)]+)\)$")
 
 
 class BrowserRefused(Exception):
@@ -59,7 +64,7 @@ def follow_sign_in(client: httpx.Client, url: str, *, loopback: httpx.Client | N
         response = _get(client, current)
         location = response.headers.get("location")
         if not response.has_redirect_location or not location:
-            raise _failure(current, response.status_code, "no loopback redirect")
+            raise _failure(current, response.status_code, NO_LOOPBACK_REDIRECT)
         if followed == MAX_REDIRECTS:
             raise _failure(current, response.status_code, "too many sign-in redirects")
         try:
@@ -76,6 +81,13 @@ def follow_sign_in(client: httpx.Client, url: str, *, loopback: httpx.Client | N
         if target.scheme != "https":
             raise _failure(current, response.status_code, "sign-in redirect requires HTTPS")
         current = target
+
+
+def printed_failures(output: str) -> list[tuple[str, str]]:
+    """Each failure this command printed in ``output``, a process's error output
+    it shared: its reason and status, the origin left out."""
+    return [(match["reason"], match["status"]) for line in output.splitlines()
+            if (match := _PRINTED_FAILURE.match(line.strip()))]
 
 
 def main(argv: Sequence[str] | None = None) -> int:

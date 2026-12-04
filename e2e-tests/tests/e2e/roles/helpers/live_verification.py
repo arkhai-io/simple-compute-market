@@ -136,13 +136,19 @@ class LiveSettings:
         return timedelta(seconds=self.maximum_term_seconds)
 
 
+def poll_bound_seconds(*, setting: Callable[[str], Any] = _setting) -> int:
+    """The run's ``LIVE.POLL_BOUND_SECONDS``, two minutes unless stated; read alone
+    by a scenario that runs no deal."""
+    return _seconds("POLL_BOUND_SECONDS", DEFAULT_POLL_BOUND_SECONDS, setting)
+
+
 def live_settings(*, setting: Callable[[str], Any] = _setting) -> LiveSettings:
     """The run's ``LIVE`` terms, each defaulting to the lanes' value."""
     read = LiveSettings(
         period_seconds=_seconds("PERIOD_SECONDS", PERIOD_SECONDS, setting),
         payee_notice_seconds=_seconds("PAYEE_NOTICE_SECONDS", SPOT_NOTICE_SECONDS, setting),
         maximum_term_seconds=_seconds("MAXIMUM_TERM_SECONDS", LISTING_MAXIMUM_SECONDS, setting),
-        poll_bound_seconds=_seconds("POLL_BOUND_SECONDS", DEFAULT_POLL_BOUND_SECONDS, setting),
+        poll_bound_seconds=poll_bound_seconds(setting=setting),
     )
     if read.maximum_term_seconds > LISTING_MAXIMUM_SECONDS:
         pytest.fail(f"{SECTION}.MAXIMUM_TERM_SECONDS is {read.maximum_term_seconds}, longer than "
@@ -368,5 +374,6 @@ __all__ = [
     "await_case_closed",
     "live_provenance",
     "live_settings",
+    "poll_bound_seconds",
     "require_reuse_wait",
 ]

@@ -782,7 +782,7 @@ outside `vms/`, so the VM lane's autouse host registration does not run for it;
 `e2e-tests/pyproject.toml`; `e2e-tests/Makefile`; `e2e-tests/README.md`; and
 `docs/development/ROADMAP.md`.
 
-- [ ] 6.1 Write `e2e_account_login_live` (D1, D4, D6, D10): its prerequisites first —
+- [x] 6.1 Write `e2e_account_login_live` (D1, D4, D6, D10): its prerequisites first —
       5.2's settings and provenance — then section 4's shared stages in the twin's
       order against the hosted issuer, the buyer's `[Account]` naming no CA bundle: the
       code-grant login, rotation and the superseded-token probe on its session — the
@@ -802,12 +802,80 @@ outside `vms/`, so the VM lane's autouse host registration does not run for it;
       `e2e-tests/tests/unit/test_qualification_modules.py` (or its neighbour) holds its
       declared observations and stages; run with no `ACCOUNT` section it fails naming
       the setting, and with no provenance it is a blocked skip naming it.
-- [ ] 6.2 Register the marker `e2e_account_login_live` in `e2e-tests/pyproject.toml`
+      Done: `tests/e2e/roles/scenarios/account/test_account_login_live.py`, a package of
+      its own outside `vms/`. Its prerequisite fixtures are declared first
+      (`account_live`, `account_provenance`, `reuse_wait_fits`, the last checking the
+      reuse wait against the lane-time helper's own two-minute bound). It runs on a wall
+      `LaneTime` of its own, with no party, waiting through `wait_until`, and fails on a
+      profile naming a `lane_time` section, as the README requires. The buyer is
+      a fresh home whose configuration holds only `[Account]` (issuer, client, no CA
+      bundle): login needs no registry and the module runs none, so no placeholder
+      registry or marketplace key is written. Stages, each declaring its own
+      observation, the label stage all five: l00 (label and provenance), 01a code
+      grant, 02a–c rotation and the reuse probe, 03a–b device grant, 04a logout, 05a
+      web client. The device grant and the web client need the code grant's profile,
+      and logout the device grant's session, so a missing prerequisite skips and
+      leaves its observation unproven rather than failed. Of `LIVE` it reads
+      `POLL_BOUND_SECONDS`, through a new `poll_bound_seconds`, which `live_settings`
+      now shares, beside the four provenance settings. Outside the plan, in the shared stages and the
+      browser command: `code_login` and `finish_device_login` take a `bound` (60 s by
+      default, the lane's wait) and raise `LoginUnapproved`, an `AssertionError` the
+      lane does not catch, when `market` has not exited within it, or has exited 2
+      giving up on its own wait — the code grant's loopback listener reached by no
+      browser within its five minutes, or a device code that expired (`market`'s
+      deadline, or the token endpoint's `expired_token`); the live module
+      turns it into the blocked skip naming the approval policy, for the code grant
+      as for the device grant, since the spec makes any login the policy does not
+      approve in time a skip. A code-grant login left without its callback is classified by
+      what the browser command printed into `market`'s error output, read back
+      without its origin by `e2e_harness.account_browser.printed_failures`: a page
+      answered 2xx, awaiting a person, or nothing printed, is unapproved; any other
+      failure — an error page, no answer — fails naming reason and status, so the
+      service's refusal of the code grant fails the observation rather than leaving
+      it unproven; a refusal the service shows as a 2xx page cannot be told from a page
+      awaiting a person, so it reads as unapproved, the skip naming the page's status.
+      The device grant's checks — the profile kept, a session of its own
+      — are now the shared `assert_new_session`, which the lane twin's 03c calls too,
+      comparing against every token the code-grant session held rather than the last
+      alone; `written_back_principal` is public, for the web client stage. `PROXY_URL`
+      is applied as `MEDIATION.PROXY_URL` is: the buyer's processes, and the browser
+      command `market login` starts, receive it as `HTTPS_PROXY` with loopback
+      excluded, through `buyer_cli.proxy_environment`, now shared with
+      `mediation.buyer_mediation_environment`; the harness's own client reaches the
+      issuer through an `httpx` transport with that proxy, verifying under the system
+      roots as the CLI does. Unit: `test_account_login_live_wiring.py` (10 cases) holds
+      the marker, no lane selecting it, the module outside `vms/`, the README's run
+      command, the prerequisites declared first, the five observations, the shared
+      stages called in the order the twin calls them (read from both modules'
+      sources), each stage's observations, the outcomes a skipped device
+      stage and logout leave (from the declarations), and the module's own stages
+      01a, 03b and 04a run over stand-in stages whose logins are unapproved: each a
+      blocked skip naming the policy, and logout then skipping for want of the
+      session. `test_account_login_stages.py` gains the bounded device login, a device code
+      expired unapproved (2 cases) and refused, and the code-grant classification over
+      a stand-in buyer, at the bound and after `market` gave up (9 cases), and
+      `assert_new_session` (4 cases); `test_account_browser.py` the failure reader
+      (3 cases). The module collects 9 tests under `-m e2e_account_login_live`. Run
+      with `make -C e2e-tests test-module MODULE=e2e_account_login_live` against no
+      topology: with no `ACCOUNT` section every stage errors at setup with
+      "ACCOUNT.ISSUER is required"; with the `ACCOUNT` settings and no provenance all
+      9 skip naming the four `LIVE` settings, and the five observations are logged
+      unproven.
+- [x] 6.2 Register the marker `e2e_account_login_live` in `e2e-tests/pyproject.toml`
       as live evidence in no lane, and add it beside the other no-lane markers in
       `e2e-tests/Makefile`'s comment and lane selections, so no lane selects it.
       Verify: `scripts/tests/` and `e2e-tests/tests/unit/` cases holding the markers
       and lane selections pass; no lane target collects the module.
-- [ ] 6.3 State the module's topology requirements in `e2e-tests/README.md`, "Live
+      Done: the marker's description names both grants, rotation with the
+      revocation, logout, the web client, no registry stage and no lane. The Makefile's
+      comment names it beside the other no-lane markers; no lane selection changes,
+      since none names a no-lane marker, and `e2e_account_login` in `E2E_MODULE`
+      selects the lane twin alone, a marker expression naming whole markers (`-m
+      e2e_account_login` still collects 12). `scripts/tests/test_validate_slice.py`
+      (147 passed) and the harness unit cases holding markers and lanes
+      (`test_qualification_modules.py`, `test_scenario_lane_holds.py`,
+      `test_scenario_cleanup_order.py`, the new wiring test) pass.
+- [x] 6.3 State the module's topology requirements in `e2e-tests/README.md`, "Live
       verification", beside its description, naming no infrastructure (D2, D4, D5,
       D6, D9, D11, D12): what it proves and its five observations; the hosted account
       service; the approval policy for a dedicated test client, registered in the
@@ -824,16 +892,77 @@ outside `vms/`, so the VM lane's autouse host registration does not run for it;
       failed run leaves which it may revoke. Verify: `make check-doc-citations
       CHANGE=qualify-account-login-against-the-hosted-service` and the public-content
       checks in `change-workflow run pre-commit` pass.
-- [ ] 6.4 Add Goal 9's open-gap row in `docs/development/ROADMAP.md` — the login is
+      Done: a subsection after the dispute modules' in "Live verification": the run
+      command, what the module proves, a table of the five observations (input and
+      output compared), which stages skip on a missing prerequisite, and the
+      topology's requirements as listed, with the evidence file's shape, the
+      two-minute bound on the reuse wait, which logins are unapproved — a device code
+      that expired and a code-grant login `market` gave up on among them, and a
+      refusal shown as a 2xx page, its status named — and which refused, and no
+      `lane_time` section, which fails the module. The section's opening paragraphs now confine the VM host
+      registration to the modules under `scenarios/vms/live/`.
+      `make check-doc-citations` passes; the public-content checks' result is 6.5's.
+- [x] 6.4 Add Goal 9's open-gap row in `docs/development/ROADMAP.md` — the login is
       unqualified against the hosted account service, owned by this change — and word
       its "Done when" to name this change's live evidence in place of "blocked on that
       service" (D14). Verify: the row links this change's directory.
-- [ ] 6.5 Verification point: `make -C e2e-tests test-unit` (unit) passes; the module
+      Done: the row links `openspec/changes/qualify-account-login-against-the-hosted-service/`;
+      "Done when" names this change's live evidence in place of "blocked on that
+      service".
+- [x] 6.5 Verification point: `make -C e2e-tests test-unit` (unit) passes; the module
       collects; `change-workflow run pre-commit
       qualify-account-login-against-the-hosted-service` reports no failure.
       End-to-end: `e2e_account_login_live`, in no lane: run by the coordinator against
       the topology it prepares (section 7), not by the pipeline. Nothing is owed to
       validation.
+      Done: `make -C e2e-tests test-unit` (unit, 1730 passed, 1 skipped, an
+      existing VM dispatch case) and `test-integration` (library integration, 8
+      passed); 21 tests collect under `-m "e2e_account_login or
+      e2e_account_login_live"`, 12 the lane twin's and 9 the module's.
+      `change-workflow run pre-commit` passed: `make lock`, `make validate-local`
+      (dist-clean, check-packaging, the repository's `make test`), the workflow's
+      checks, `openspec validate --strict` and `make check-repository`. The
+      public-content checks and the secret scan run in the commit's Git hooks and
+      passed as it was made. See the section's notes.
+
+### Notes
+
+- Handoff for section 7 and validation: the module has not run against a hosted
+  account service; only its settings, skips and wiring are exercised, at unit level
+  and by the runs against no topology recorded in 6.1. The section changed what
+  the VM lane runs: the shared stages' bounded logins (the lane keeps its 60-second
+  waits, a timeout now `LoginUnapproved`, still a failure there), the shared
+  `assert_new_session` in the twin's 03c, the renamed `written_back_principal`, and
+  `buyer_mediation_environment` built on `proxy_environment`. The VM lane did not
+  run in this session, so validation's pipeline run of `e2e_account_login` is the
+  system evidence for them.
+- The module's tests import what the section adds (`LoginUnapproved`, the live
+  module), so against the round's base they fail at collection.
+- `market login` waits up to five minutes for its loopback callback whatever the
+  browser command does, so a code-grant browser step that fails reaches the bound,
+  or, with a bound past five minutes, `market`'s own exit; which failure it was is
+  read from the browser's own printed line, whose format `account_browser` owns
+  beside its reader, and `market`'s giving up is read from its own printed error,
+  as a device code's expiry is.
+- A judgement for triage: D6 asks that the code grant not stay unproven, and the
+  plan gave the blocked skip to the device grant; the spec delta's requirement
+  makes any login not approved within the run's bound a blocked skip, and the
+  module follows the spec, skipping an unapproved code grant too, while every
+  refusal it can tell apart fails. A refusal the service shows as a 2xx page is
+  the one it cannot tell from a page awaiting a person.
+- End-to-end confirmed: `e2e_account_login_live`, in no lane, which the
+  coordinator is to run (section 7); not yet run. `e2e_account_login` (VM lane)
+  runs the changed shared stages. The section has no `Owed by validation:` line: no
+  evidence of it needs a push to produce; validation's own run of the VM lane, the
+  first note's system evidence, is the lane run it makes in any case.
+- Declined from the fresh-context check: injecting the proxy through
+  `AccountServiceClient`'s `transport`, documented for in-process tests, stays,
+  since the CLI's client offers no proxy parameter and the harness does not set
+  its own process's proxy environment for one target; the live buyer's home is
+  laid out in the module rather than through a new shared factory, having one
+  use; `live_verification.py` keeps importing `whole_seconds` from the stage
+  module (section 5's notes); the marker's description in `pyproject.toml` stays
+  one line past 100 characters, as each neighbouring marker's is.
 
 ## 7. Live verification evidence
 

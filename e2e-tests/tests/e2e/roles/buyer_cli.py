@@ -402,6 +402,22 @@ def _toml_quote(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+#: The hosts a buyer process reaches directly when the run names a proxy: the
+#: forwards and listeners the harness gives it on loopback.
+_LOOPBACK = "127.0.0.1,localhost,::1"
+
+
+def proxy_environment(proxy_url: str | None) -> dict[str, str]:
+    """For a buyer process the harness runs: ``proxy_url`` as the proxy its HTTP
+    client sends every HTTPS request outside loopback through; empty with none.
+    Both cases of each variable are set, since an inherited lowercase one would
+    otherwise win."""
+    if not proxy_url:
+        return {}
+    return {"HTTPS_PROXY": proxy_url, "https_proxy": proxy_url,
+            "NO_PROXY": _LOOPBACK, "no_proxy": _LOOPBACK}
+
+
 def _time_section(time_file: str | None) -> list[str]:
     """The buyer's ``[time]`` table: injected, read from the lane-time file the
     harness writes, in an injected run; nothing otherwise, so the buyer keeps wall

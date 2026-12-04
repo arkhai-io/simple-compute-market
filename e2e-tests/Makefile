@@ -111,7 +111,10 @@ BUYER_MODULE ?= e2e_deal_buyer_cli or e2e_buy
 # `e2e_vm_live_rate_servicing` and `e2e_vm_live_dispute` are in no lane either:
 # they need external payments and, for the disputes, mediation targets, refuse
 # the lane's own doubles, and a deployment runs them through `test-module`
-# against a topology it prepared. The six
+# against a topology it prepared; so is `e2e_account_login_live`, which needs a
+# hosted account service and the hosted web client's evidence, and which no
+# lane's `e2e_account_login` selects, a marker expression naming whole markers.
+# The six
 # `e2e_vm_dispute_*` scenarios each run on a deal of their own, and each removes
 # its rules from the lane's doubles when it ends, so they need no order among
 # themselves; lane time only moves forward, and a module after the hold-passed

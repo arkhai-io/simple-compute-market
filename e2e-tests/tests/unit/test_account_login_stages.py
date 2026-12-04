@@ -1,14 +1,17 @@
 """The shared account stages use the issuer's recorded time, probe the session's
-revocation on reuse, and redact session tokens.
+revocation on reuse, bound each login, and redact session tokens.
 
 The reuse probe runs over stand-ins for the profile service, the account service
-client and the lane clock, injected through the stages' constructor.
+client and the lane clock, injected through the stages' constructor; each login
+over a stand-in buyer whose `market` never exits.
 """
 
 from __future__ import annotations
 
 import hashlib
 import logging
+import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -17,6 +20,7 @@ import pytest
 from core_buyer.account_login import AccountLoginError, AccountSettings
 from tests.e2e.roles.helpers.account_login_stages import (
     AccountLoginStages,
+    LoginUnapproved,
     ObservedSession,
     grace_end,
     log_refresh_token,
@@ -160,3 +164,199 @@ def test_account_stage_logs_only_the_fingerprint_of_the_token(caplog) -> None:
     expected = hashlib.sha256(token.encode()).hexdigest()[:16]
     assert f"rotating refresh refresh token fingerprint {expected}" in caplog.text
     assert token not in caplog.text
+
+
+class _UnfinishedRun:
+    """A `market` login no approval completes: its wait passes its bound."""
+
+    exited = False
+
+    def __init__(self) -> None:
+        self.waited: list[float] = []
+        self.terminated = False
+
+    def wait(self, timeout: float) -> int:
+        self.waited.append(timeout)
+        raise subprocess.TimeoutExpired("market", timeout)
+
+    def terminate(self) -> None:
+        self.terminated = True
+
+
+def _login_stages(buyer: object) -> AccountLoginStages:
+    return AccountLoginStages(
+        buyer,  # type: ignore[arg-type]
+        AccountSettings(issuer="https://issuer.test", client_id="arkhai-market-cli",
+                        ca_bundle_path=None),
+        issuer=MagicMock(), subject="7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77",
+        grace_seconds=60, clock_bound_seconds=5, clock=MagicMock(), profiles=MagicMock(),
+    )
+
+
+def test_a_device_login_unapproved_within_its_bound_is_named_and_stopped() -> None:
+    run = _UnfinishedRun()
+    stages = _login_stages(SimpleNamespace(environment=lambda: {}))
+
+    with pytest.raises(LoginUnapproved, match="not approved within 90 seconds"):
+        stages.finish_device_login(run, bound=90)  # type: ignore[arg-type]
+    assert run.waited == [90] and run.terminated
+
+
+class _ExitedRun:
+    """A `market` login that exited ``returncode`` within its bound, having printed
+    ``stderr``."""
+
+    exited = True
+
+    def __init__(self, returncode: int, stderr: str) -> None:
+        self.returncode, self._stderr = returncode, stderr
+
+    def wait(self, timeout: float) -> int:
+        return self.returncode
+
+    def stderr(self) -> str:
+        return self._stderr
+
+    def terminate(self) -> None:
+        raise AssertionError("an exited run is not terminated")
+
+
+@pytest.mark.parametrize("printed", [
+    "the device sign-in at https://issuer.test was not approved before its code expired",
+    "the account service https://issuer.test refused the device sign-in: expired_token",
+], ids=["at the CLI's deadline", "as the token endpoint's refusal"])
+def test_a_device_code_that_expired_unapproved_is_unapproved(printed: str) -> None:
+    stages = _login_stages(SimpleNamespace(environment=lambda: {}))
+
+    with pytest.raises(LoginUnapproved, match="code expired unapproved$"):
+        stages.finish_device_login(_ExitedRun(2, printed + "\n"), bound=900)  # type: ignore[arg-type]
+
+
+def test_a_device_login_the_service_refused_fails() -> None:
+    stages = _login_stages(SimpleNamespace(environment=lambda: {}))
+    printed = "the account service https://issuer.test refused the device sign-in: access_denied\n"
+
+    with pytest.raises(AssertionError, match="device-grant login exited 2") as failed:
+        stages.finish_device_login(_ExitedRun(2, printed), bound=90)  # type: ignore[arg-type]
+    assert not isinstance(failed.value, LoginUnapproved)
+
+
+def _code_login_timing_out(tmp_path: Path, stderr: bytes | str | None,
+                           timeouts: list[float]) -> AccountLoginStages:
+    """Stages whose `market login` reaches its bound having printed ``stderr``."""
+
+    def run(args: list[str], *, timeout: float, extra_environment: dict[str, str]) -> object:
+        timeouts.append(timeout)
+        assert extra_environment["BROWSER"].endswith(" %s")
+        raise subprocess.TimeoutExpired("market", timeout, stderr=stderr)
+
+    return _login_stages(SimpleNamespace(environment=lambda: {}, home_dir=tmp_path, run=run))
+
+
+_PROMPT = "Sign in to https://issuer.test in your browser: https://issuer.test/authorize?state=s\n"
+
+
+@pytest.mark.parametrize("stderr", [
+    None,
+    _PROMPT,
+    (_PROMPT + "no loopback redirect at https://issuer.test (status 200)\n").encode(),
+], ids=["nothing", "the prompt alone", "a page awaiting a person"])
+def test_a_code_login_awaiting_a_person_at_its_bound_is_unapproved(
+    tmp_path: Path, stderr: bytes | str | None,
+) -> None:
+    timeouts: list[float] = []
+    stages = _code_login_timing_out(tmp_path, stderr, timeouts)
+
+    with pytest.raises(LoginUnapproved, match="did not complete within 90 seconds"):
+        stages.code_login(bound=90)
+    assert timeouts == [90]
+
+
+@pytest.mark.parametrize(("printed", "named"), [
+    ("no loopback redirect at https://issuer.test (status 400)",
+     "no loopback redirect (status 400)"),
+    ("sign-in request failed at https://issuer.test (status unavailable)",
+     "sign-in request failed (status unavailable)"),
+], ids=["an error page", "no answer"])
+def test_a_code_login_the_service_refused_fails_naming_reason_and_status(
+    tmp_path: Path, printed: str, named: str,
+) -> None:
+    stages = _code_login_timing_out(tmp_path, _PROMPT + printed + "\n", [])
+
+    with pytest.raises(AssertionError) as failed:
+        stages.code_login(bound=90)
+    assert not isinstance(failed.value, LoginUnapproved)
+    assert f"browser step failed: {named}" in str(failed.value)
+    assert "issuer.test" not in str(failed.value)
+
+
+def _code_login_exiting(tmp_path: Path, stderr: str) -> AccountLoginStages:
+    """Stages whose `market login` exits 2 within its bound, having printed ``stderr``."""
+
+    def run(args: list[str], *, timeout: float, extra_environment: dict[str, str]) -> object:
+        return _ExitedRun(2, stderr)
+
+    return _login_stages(SimpleNamespace(environment=lambda: {}, home_dir=tmp_path, run=run))
+
+
+_GAVE_UP = "no sign-in reached http://127.0.0.1:41234/callback within 300 seconds\n"
+
+
+@pytest.mark.parametrize(("printed", "seen"), [
+    (_PROMPT + _GAVE_UP, "printed no outcome"),
+    (_PROMPT + "no loopback redirect at https://issuer.test (status 200)\n" + _GAVE_UP,
+     "ended on a page answered 200 with no loopback redirect"),
+], ids=["nothing", "a page awaiting a person"])
+def test_a_code_login_market_gave_up_on_awaiting_a_person_is_unapproved(
+    tmp_path: Path, printed: str, seen: str,
+) -> None:
+    stages = _code_login_exiting(tmp_path, printed)
+
+    with pytest.raises(LoginUnapproved, match=f"gave up waiting for its browser step's "
+                                              f"loopback callback; its browser step {seen}$"):
+        stages.code_login(bound=900)
+
+
+def test_a_code_login_market_gave_up_on_after_a_refusal_fails_naming_it(tmp_path: Path) -> None:
+    printed = _PROMPT + "no loopback redirect at https://issuer.test (status 403)\n" + _GAVE_UP
+    stages = _code_login_exiting(tmp_path, printed)
+
+    with pytest.raises(AssertionError, match=r"browser step failed: no loopback redirect "
+                                             r"\(status 403\)") as failed:
+        stages.code_login(bound=900)
+    assert not isinstance(failed.value, LoginUnapproved)
+
+
+def test_a_code_login_exiting_with_another_error_fails_on_its_exit(tmp_path: Path) -> None:
+    stages = _code_login_exiting(
+        tmp_path, "the account service https://issuer.test refused the sign-in: invalid_scope\n")
+
+    with pytest.raises(AssertionError, match="code-grant login exited 2") as failed:
+        stages.code_login(bound=90)
+    assert not isinstance(failed.value, LoginUnapproved)
+
+
+def _session(profile: object, token: str) -> ObservedSession:
+    return ObservedSession(profile, _ISSUED_AT, token, "certificate")  # type: ignore[arg-type]
+
+
+def test_a_device_login_on_the_same_profile_with_a_token_of_its_own_is_a_new_session() -> None:
+    stages = _login_stages(SimpleNamespace(environment=lambda: {}))
+    code, rotated = _session("profile", "code token"), _session("profile", "rotated token")
+
+    stages.assert_new_session(_session("profile", "device token"), code, rotated)
+
+
+@pytest.mark.parametrize(("device", "named"), [
+    (_session("profile", "rotated token"), "did not open a new session"),
+    (_session("profile", "code token"), "did not open a new session"),
+    (_session("another profile", "device token"), "changed the profile"),
+], ids=["a rotated token", "the code-grant token", "another profile"])
+def test_a_device_login_reusing_the_session_or_changing_the_profile_fails(
+    device: ObservedSession, named: str,
+) -> None:
+    stages = _login_stages(SimpleNamespace(environment=lambda: {}))
+
+    with pytest.raises(AssertionError, match=named):
+        stages.assert_new_session(device, _session("profile", "code token"),
+                                  _session("profile", "rotated token"))
