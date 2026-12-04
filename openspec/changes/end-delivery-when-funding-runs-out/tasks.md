@@ -645,6 +645,13 @@ integration tests.
   clock and the payments engine's at the Agreement's start, rounded up to the second,
   and move them only by setting them (an activation stamped at the wall clock ahead of
   a held clock left the delivery polling to the provisioning timeout).
+  Correction (section 11's compliance check): the list's `repair_required` is not the
+  unanswered reads'. The recurring world's deal names a dispute authority the
+  storefront holds no credential for, so it lists `repair_required` before any outage;
+  with a credential, a deal with the recorded end lists it as its `deadline` with
+  `payment_running` among its `ending` codes, as the plan said. The test asserts only
+  the deadline, and the `none` test's list probe, which asserted nothing the rule
+  decides, is removed.
 - [x] 7.4 Verify the section: the VM storefront's unit and integration suites and
   `change-workflow run pre-commit end-delivery-when-funding-runs-out` passing.
   End-to-end: section 9's rows in `e2e_vm_rate_servicing`; the VM lane's Alkahest
@@ -748,6 +755,10 @@ requirements as section 7, for bare metal. Touches `domains/bare_metal/storefron
   to its projection state and states `unconfirmed_funding_seconds` on its pools. The
   test of a binding naming no pool binds the listing again, since a binding is
   immutable.
+  Correction (section 11's compliance check): as for section 7.3, the world's deal
+  lists `repair_required` for its dispute authority's missing credential, not for the
+  unanswered reads; `test_servicing_composition.py` asserts only the deadline, and its
+  `none` test's list probe is removed.
 - [x] 8.4 Verify the section: the bare-metal storefront's unit and integration suites and
   `change-workflow run pre-commit end-delivery-when-funding-runs-out` passing.
   End-to-end: section 10's rows in `e2e_bare_metal_rate_servicing`; the bare-metal
@@ -896,7 +907,7 @@ obligation to describe operator procedures in the operator handbook, and the des
 "Verification", "The diagram". Touches `docs/operator-handbook.md` and the change's
 `diagrams/`.
 
-- [ ] 11.1 In `docs/operator-handbook.md`: "Pool definitions", the
+- [x] 11.1 In `docs/operator-handbook.md`: "Pool definitions", the
   `unconfirmed_funding_seconds` tag with D9's example, a number or `none`, absent
   serving on, captured when a deal is first registered, and how to choose N against the
   storefront's clock (D9, D11, D13); "Serving rate deals", that a deal whose funded
@@ -912,7 +923,43 @@ obligation to describe operator procedures in the operator handbook, and the des
   terminal ends stay as recorded, and a rollback restores the backup (D13, D14). Verify
   each claim against the code sections 1 to 8 landed, and with `make check-doc-citations
   CHANGE=end-delivery-when-funding-runs-out`.
-- [ ] 11.2 Redraw `converge-ongoing-compute-leases`' archived
+  Done. "Pool definitions" gains a bullet for the tag: D9's 900 as a worked instant,
+  the refused values and `invalid_unconfirmed_funding`, its capture at a deal's first
+  registration (a VM payments deal at settlement, a bare-metal deal at acceptance) from
+  the pool its listing's binding names (a pool-derived listing bound to its pool, a
+  listing created through the route to the pool its `capacity_source` names, and one
+  naming only a resource reading none, section 9's finding), a later tag change moving
+  nothing, an unreadable projection read again each cycle, and choosing N. Differs from
+  the plan: "Serving rate deals" gains a subsection of its own, "A deal whose funding no
+  read confirms", beside "Leases the storefront has not delivered", rather than lines
+  in its introduction: the end, its pending classification, the site holding no
+  deadline, the seller's list showing the recorded end as the deal's `deadline` with
+  `payment_running`, both resolutions and a read resolving neither, and a storefront
+  not running ending nothing. The upgrade entry follows "Delivery deadlines at the
+  site"; an obligation left `manual_required` is ended, where it must be, at the site,
+  since the storefront's interrupt route ends only a payments deal. The compliance
+  check found two claims of the first draft the code contradicts — a list state of
+  `repair_required` taken from sections 7.3 and 8.3's test worlds, and that interrupt
+  route — both corrected, with the two storefronts' tests (7.3, 8.3) and five
+  advisories (an unresolved bound taking an edited value, an invalid value an earlier
+  site stored, the teardown's time beside N, a read resolving neither, bare metal's
+  0.4.0 `failed` ends). Outside the plan: the VM storefront's missing count of
+  obligations waiting for an operator is recorded as unowned work in
+  `openspec/changes/README.md`. Each claim checked against the code: the record's field and 0.4.0's
+  `DeliveryRecord` at `marketplace-v0.4.0`; both capture points
+  (`VmDealLifecycle.register`, `register_agreement`); the seller list's state
+  (`seller.py`); 0.4.0's VM callback ending every uncollected outcome pending with the
+  worker's reason as its cause, and bare metal's `local_end` for `expired`,
+  `reclaimed` and `failed` classified the term end, both at `marketplace-v0.4.0`; the
+  bare-metal system status's `settlement_manual_required`, which the VM storefront has
+  no counterpart for; the interrupt route's refusal of a deal not on Arkhai payments
+  (`api.py`, `admin_controller.py`); the seller list's `ending` codes (`seller.py`);
+  and the listing route's `capacity_source.pool_id` reaching the binding
+  (`publication_binding.py`). `make check-doc-citations
+  CHANGE=end-delivery-when-funding-runs-out` passes. The VM storefront's
+  `test_servicing_unreachable_authority.py` (4 passed) and the bare-metal storefront's
+  `test_servicing_composition.py` (15 passed) pass with the corrected assertions.
+- [x] 11.2 Redraw `converge-ongoing-compute-leases`' archived
   `diagrams/06-funds-exhausted.*` as a `rate-deal-funding-unconfirmed.drawio` source and
   its `.svg` export in this change's `diagrams/`, showing D11's timeline — the saved
   funded instant, the failed or unconfirming reads, the end at the instant plus N
@@ -920,10 +967,23 @@ obligation to describe operator procedures in the operator handbook, and the des
   companion's rate-deal diagrams draw their parties, the archived pair left where it
   is. Verify the export is generated from its source, as
   [`diagrams.md`](../../../docs/guidance/repository/diagrams.md) asks.
-- [ ] 11.3 Verify the section: `make check-doc-citations
+  Done: `diagrams/rate-deal-funding-unconfirmed.drawio` and `.svg`, on the same five
+  lifelines, page and step spacing as `deal-lifecycle`'s rate-deal pairs: the 11:58 read
+  saved, the 12:05 read failing or confirming nothing, the end recorded at 12:15
+  pending by the 12:16 cycle, the lease terminated, then either the `terms` stop at
+  12:00 governing with the end its echo and nothing filed, or a read funded through
+  13:00 resolving the end as the seller's failure with its `delivery_end(cause=payee)`
+  filing. The archived pair is untouched. The export embeds its source and was
+  rendered from it by a generator that reproduces every existing rate-deal export, and
+  every archived one, byte for byte from its source; no renderer is committed, as none
+  was for the pairs before it, and no rasterizer was at hand, so the layout was checked
+  by its coordinates rather than by eye.
+- [x] 11.3 Verify the section: `make check-doc-citations
   CHANGE=end-delivery-when-funding-runs-out`, `make check-guidance`, and
   `change-workflow run pre-commit end-delivery-when-funding-runs-out` passing.
   End-to-end: none; documentation only.
+  Done: both checks pass, and `change-workflow run pre-commit` passes. End-to-end
+  confirmed: none. No `Owed by validation:` line.
 
 ## 12. Closeout
 

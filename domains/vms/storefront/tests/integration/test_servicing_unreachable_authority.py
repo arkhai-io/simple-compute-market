@@ -206,10 +206,9 @@ async def test_a_rate_deal_whose_funded_instant_no_read_confirms_ends_at_its_poo
         assert termination.payload["at"] == funded + BOUND
         assert [reason for _, reason in settled.provisioning.terminations] == [termination.intent_ref]
         assert filings(world.app.db.db_path, negotiation_id) == []
-        # The seller's list shows the deal's end as its deadline; its unanswered
-        # reads show it for repair until the authority answers again.
+        # The seller's list shows the deal's recorded end as its deadline.
         summary = await _summary(world, negotiation_id)
-        assert (summary.state, summary.deadline) == ("repair_required", funded + BOUND)
+        assert summary.deadline == funded + BOUND
 
         # Readable again, the authority shows its terms stop at the funded
         # instant: the stop governs, classified exhaustion, and the local end
@@ -244,6 +243,3 @@ async def test_a_rate_deal_from_a_pool_stating_none_serves_on_while_its_authorit
         with transaction(world.app.db.db_path) as conn:
             assert EndSession(conn).selected_end(negotiation_id) is None
         assert settled.provisioning.terminations == []
-        # Its unanswered reads show the deal for repair; nothing ends it.
-        summary = await _summary(world, negotiation_id)
-        assert (summary.state, summary.ending) == ("repair_required", [])

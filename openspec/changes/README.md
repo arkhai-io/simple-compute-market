@@ -367,6 +367,12 @@ Deliberately outside the goal: postpaid monthly invoicing and on-chain open-ende
 | A VM listing a seller creates naming only a resource carries no pool id to publication's pool port, so it publishes its clause's delivery deadline uncapped, though the site still refuses at commit a deal whose accepted deadline exceeds the pool's resolved value. Carrying the resolved pool onto that path closes it ([storefront publication, "The pool's delivery deadline"](../specs/storefront-publication/architecture.md#the-pools-delivery-deadline)) | `enforce-delivery-deadlines-at-the-site` section 7, left for its round's review, which raised nothing on it; recorded at closeout |
 | A compute once option stating no delivery deadline whose dispute window is short of the authority's minimum still raises a plain refusal out of the option builder, so its whole candidate is refused `payload_unbuildable`, where the recurring path refuses that option alone; only the deadline case is refused per option ([storefront publication, "One per-clause step for both compute domains"](../specs/storefront-publication/architecture.md#one-per-clause-step-for-both-compute-domains)) | `enforce-delivery-deadlines-at-the-site` section 6, left for its round's review, which raised nothing on it; recorded at closeout |
 
+### Unowned work found by `end-delivery-when-funding-runs-out`
+
+| Item | Origin |
+|---|---|
+| The VM storefront reports no count of the settlement obligations waiting for an operator, which the bare-metal storefront's system status reports as `settlement_manual_required` (`market_settlement_runtime`'s `manual_required_count`). An Alkahest deal whose obligation the worker leaves `manual_required` ends nothing in either storefront ([the operator handbook's upgrade notes](../../docs/operator-handbook.md#what-the-upgrade-from-v030-changes)), so a VM operator has no route or status to find it by | `end-delivery-when-funding-runs-out` section 11, its compliance check |
+
 ## Roadmap goal — Let buyers request compute and be introduced to sellers who can supply it
 
 ```text
