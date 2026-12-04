@@ -1,9 +1,15 @@
 # Tasks
 
 The sections follow the design's implementation cadence (D15): sections 1–4 are its
-first round, the contract, the double, the CLI and the lane twin; sections 5–6 its
-second, the live module; section 7 is the pause D2 and D15 name before pre-closeout,
-receiving and evaluating the coordinator's evidence; section 8 is the closeout.
+first round, the contract, the double, the CLI and the lane twin, implemented and
+reviewed; sections 4a–4d and 5–6 its second: first the work implementation review 19
+and design review 30 returned — the double's handling of a superseded token, the CLI's
+warning on a token it cannot store, the reuse probe's revocation, and the harness's
+integration level — then the live module. Section 7 is the pause D2 and D15 name before
+pre-closeout, receiving and evaluating the coordinator's evidence; section 8 is the
+closeout. The plan was amended against the reviewed design after design review 30;
+sections 1, 3 and 4 keep their completed tasks, with correction notes naming the
+sections that carry what the design changed.
 
 No dependency gates implementation. Nothing here names a hosted host, a private
 repository or a private commit: the hosted account service and the hosted web client
@@ -111,6 +117,12 @@ and, through its in-process use, `core/buyer/tests/integration/`.
   design. That also decides whether the shared superseded-token probe asserts
   the session's revocation, since a refusal alone no longer shows that the
   grace has passed. Planning then amends this section and section 4.
+- Correction (amended plan after design review 30): the reviewed design (D3, D16)
+  replaces task 1.2's acceptance of a superseded token within the grace with its
+  refusal at any time, nothing revoked within the grace and the session's refresh and
+  writeback tokens revoked past it. Section 4a carries the correction, with the
+  README's "Deviation from its producer" (D17); 1.2's other work — rotation, the
+  session's tokens, the controls and revocation over a rotated session — stands.
 
 ## 2. The CLI serializes its refreshes per profile
 
@@ -224,8 +236,8 @@ in the `e2e-tests` package, `e2e-tests/config/config-vms-lane.yml`, and
       `change-workflow run pre-commit qualify-account-login-against-the-hosted-service`
       reports no failure.
       End-to-end: none yet; section 4's `e2e_account_login` stages use all three.
-- [ ] 3.5 Give the harness package an integration level (implementation review 19
-      F2, the owner's disposition): `e2e-tests/tests/integration/` for tests of the
+- [x] 3.5 (Moved to section 4d.) Give the harness package an integration level (implementation review 19
+      F2, the owner's disposition): an `integration/` directory beside `e2e-tests/tests/unit/` for tests of the
       harness's own helpers across a real boundary, with no stack; a
       `test-integration` target in `e2e-tests/Makefile`, run wherever the repository
       runs the harness's unit tests (the root `Makefile`'s `test-e2e-unit` step and
@@ -347,8 +359,190 @@ a new stage module, `account_login_stages`, in `e2e-tests/tests/e2e/roles/helper
   explicitly and exercises the authenticated refusal for a broken signature.
 - End-to-end: `e2e_account_login` (VM lane). The account scenario uses mock
   provisioning and proves no hosted account-service behavior.
+- Correction (amended plan after design review 30): the reviewed design (D3, D11)
+  has the superseded-token probe of 4.2 also present the session's current token and
+  assert it refused, the session revoked, and reach the instant past the grace plus
+  the clock bound `ACCOUNT.CLOCK_BOUND_SECONDS`. Section 4c carries the correction;
+  4.2's other stages stand.
+
+## 4a. The account double mirrors the hosted service's handling of a superseded token
+
+Delivers the double's refusal of a superseded refresh token at any time, with nothing
+revoked within the grace and the session's refresh and writeback tokens revoked past it,
+and the double's stated basis. Amended plan after implementation review 19 and design
+review 30: it corrects section 1's task 1.2, whose acceptance of a superseded token
+within the grace the reviewed design superseded. Implements D3 (the contract's
+refusal and revocation), D16, D17 (the README's half); requirements "The account
+service rotates refresh tokens and the CLI keeps the newest" (`marketplace-identity`,
+added, the account service's half: scenarios "A superseded token is presented within the
+grace" and "… after the grace") and "The account login runs in the VM lane against the
+account double" (`test-compatibility`, added, the double's half). Touches
+`tools/account-lane-double/` (`src/account_lane_double/service.py`,
+`fixtures/service.toml`, `README.md`, `pyproject.toml`, its unit and integration tests)
+and `core/buyer/tests/integration/` with the buyer's test dependency on the double.
+
+- [ ] 4a.1 Refuse a superseded token in `account_lane_double.service` (D16): the refresh
+      grant answers `400 invalid_grant` for a superseded token at any instant. Within
+      the grace — no later than its supersession plus the fixture's
+      `refresh_reuse_grace_seconds`, the end included — it changes nothing; past it, it
+      revokes the session's refresh token and the writeback access tokens issued under
+      it, as `_end(..., revoke=True)` does, and no market certificate, which the double
+      does not track (D3). No refresh is accepted on a superseded token, so the "accepted
+      retry" path in `_grant` goes and a token's `superseded_at` is set once, when a
+      refresh replaces it. `end_refresh_tokens` ends each live session's current token
+      and answers how many it ended; a superseded token is never counted. Verify: unit
+      cases in `tools/account-lane-double/tests/unit/test_service.py` replacing
+      `test_retry_during_the_grace_rotates_without_extending_it` and the counts at its
+      lines 224 and 250 — a superseded token refused within the grace and at its exact
+      end with the session's current token still refreshing; refused past it with the
+      current token then refused and the writeback token refused `invalid_token`; the
+      controls counting current tokens only; and application integration over HTTP in
+      `tests/integration/test_oauth.py` — a superseded token refused `invalid_grant`
+      before the double's injected time passes the grace, the current one refreshing
+      after it; and past the grace the superseded token refused and then the current
+      one refused.
+- [ ] 4a.2 Correct the fixture's comment in `fixtures/service.toml` (the grace is how
+      long a superseded token's reuse revokes nothing, not how long it is accepted), and
+      version the double for its changed behaviour as
+      [`package-versions.md`](../../../docs/guidance/repository/package-versions.md)
+      asks, with the buyer integration suite's requirement on it following (D16).
+      Verify: `make check-packaging` passes.
+- [ ] 4a.3 Re-run the buyer CLI's suites against the corrected double in process: the
+      local-logout case in `core/buyer/tests/integration/test_account_login.py` (its
+      lines 609–612) expects `ended == 1` and its comment says the issuer holds only
+      the writeback refresh's current token; the concurrent-refresh case in
+      `test_certificate_cache.py` passes unchanged, its grace of 0 now revoking on any
+      reuse (D3, D16). Verify: `make -C core/buyer test` (unit; integration against the
+      double in process) passes.
+- [ ] 4a.4 Document the double in `tools/account-lane-double/README.md` (D16, D17):
+      "What it serves" — the token endpoint refusing a superseded token at any time,
+      revoking nothing within the grace and the session's refresh and writeback tokens
+      past it, a certificate already issued lasting its thirty minutes; "Controls and
+      time" — the refresh token controls ending each session's current token, and the
+      grace's meaning; "Deviation from its producer" — the double mirrors the account
+      service contract, and, where the contract leaves the service a choice the hosted
+      account service has made, such as its handling of a superseded token within its
+      grace, that service's choice, naming no private repository and not the hosted
+      service's grace. Verify: the README states each; the public-content checks in
+      `change-workflow run pre-commit` pass.
+- [ ] 4a.5 Verification point: `make -C tools/account-lane-double test` (type check;
+      unit; application integration over HTTP) and `make -C core/buyer test` (unit;
+      library and integration against the double in process) pass; `change-workflow
+      run pre-commit qualify-account-login-against-the-hosted-service` reports no
+      failure.
+      End-to-end: `e2e_account_login` (VM lane), whose second rotation stage now fails
+      on a refresh made with a superseded token; its probe of the revocation is section
+      4c's.
+
+## 4b. The CLI's warning when a rotated refresh token cannot be stored
+
+Delivers the CLI's handling of a refresh whose replacement token cannot be stored: the
+command still sends the certificate, and the warning says the session was not kept and
+`market login` is needed. Implements D3 (design review 30 F3); requirement "The account
+service rotates refresh tokens and the CLI keeps the newest" (`marketplace-identity`,
+added, scenario "A rotated token cannot be stored"). Touches
+`core/buyer/src/core_buyer/account_certificates.py` and
+`core/buyer/tests/unit/test_account_certificates.py`.
+
+- [ ] 4b.1 Reword the warning in `AccountCertificateSource._refresh_session` (its lines
+      157–166), today to run `market login` "if later commands send no account
+      certificate": it names the issuer and says that the refreshed session was not kept
+      and `market login` is needed. The command still sends the certificate the refresh
+      returned, and nothing else in the source changes (D3). Verify: unit cases in
+      `test_account_certificates.py` —
+      `test_a_rotated_refresh_token_that_cannot_be_kept_warns_and_the_certificate_is_sent`
+      asserts the issuer, that the session was not kept, and `market login`, for both
+      store failures, and the certificate sent.
+- [ ] 4b.2 Verification point: `make -C core/buyer test` (unit; integration) passes;
+      `change-workflow run pre-commit qualify-account-login-against-the-hosted-service`
+      reports no failure.
+      End-to-end: none; no lane stage makes the session store fail, and the unit case
+      proves the behaviour at the lowest level that can.
+
+## 4c. The reuse probe observes the session's revocation past the clock bound
+
+Delivers the shared reuse probe as the reviewed design states it: past the grace and the
+clock bound, the superseded token and then the session's current token refused. Amended
+plan after design review 30: it corrects section 4's task 4.2, whose probe observed only
+the superseded token and waited no clock bound. Implements D3 (the probe, its instant and
+the clock bound), D11 (`CLOCK_BOUND_SECONDS`, the lane's 0); requirements "A run uses one
+time source throughout" (`test-compatibility`, modified, scenario "The issuer records the
+instant from which the reuse grace runs") and "The account login runs in the VM lane
+against the account double" (`test-compatibility`, added, scenarios "The lane rotates on
+one session and logs out on another" and "A second refresh presents the superseded
+token"). Touches `e2e-tests/tests/e2e/roles/helpers/account_login_stages.py`,
+`e2e-tests/tests/e2e/roles/scenarios/vms/test_account_login.py`,
+`e2e-tests/config/config-vms-lane.yml`, `e2e-tests/pyproject.toml` and
+`e2e-tests/tests/unit/`.
+
+- [ ] 4c.1 Give the stages the clock bound (D3, D11): `AccountLoginStages` takes a
+      `clock_bound_seconds`, and `grace_end` returns the certificate's `iat` plus the
+      grace plus the clock bound plus one second. The lane states
+      `clock_bound_seconds: 0` in `config-vms-lane.yml`'s `account` section, with a
+      comment that the double runs on lane time, and the lane's `account_stages`
+      fixture reads `ACCOUNT.CLOCK_BOUND_SECONDS`, failing on a missing, negative or
+      non-integer value naming it, as it reads the grace. Verify: unit cases in
+      `e2e-tests/tests/unit/` for `grace_end` with a nonzero bound, and in
+      `test_account_lane_settings` for the lane's bound being 0.
+- [ ] 4c.2 Probe the revocation in `prove_reuse_refused` (D3): having reached the
+      instant, present the superseded token through `AccountServiceClient.access_token`
+      and assert `invalid_grant`; then read the session's current token from the
+      profile — the one the second rotation stored — present it the same way, and assert
+      `invalid_grant`, failing naming the session as not revoked when it is answered.
+      The superseded token is always presented first. Each token is logged by its
+      fingerprint. The stage's signature is unchanged for its callers, the lane's stage
+      02c and the live module's. Verify: unit cases in `e2e-tests/tests/unit/` over the
+      stage with a stand-in client — the order of presentation, and a current token
+      answered failing naming the session.
+- [ ] 4c.3 Update `test_account_login.py`'s docstring and stage 02c's name, and the
+      `e2e_account_login` marker's description in `e2e-tests/pyproject.toml`, to the
+      probe's revocation (D3). Verify: the module collects under `e2e_account_login`
+      and the description names the revocation.
+- [ ] 4c.4 Verification point: `make -C e2e-tests test-unit` (unit) and `make -C
+      e2e-tests test-e2e-vm` (system, the VM lane) pass; `change-workflow run
+      pre-commit qualify-account-login-against-the-hosted-service` reports no failure.
+      End-to-end: `e2e_account_login` (VM lane).
+
+## 4d. The harness package has an integration level
+
+Delivers the `e2e-tests` package's integration level, run wherever its unit tests run,
+and moves the harness browser's real-server tests to it. Carries section 3's task 3.5.
+Implements D18 (implementation review 19 F2); repository obligations
+[`test-levels.md`](../../../docs/guidance/engineering/test-levels.md) and
+[`test-targets.md`, "CI runs `make test`'s targets"](../../../docs/guidance/repository/test-targets.md#ci-runs-make-tests-targets).
+Touches `e2e-tests/Makefile`, the root `Makefile`, a new `integration/` directory
+beside `e2e-tests/tests/unit/`, `e2e-tests/tests/unit/test_account_browser.py`,
+`docs/guidance/repository/test-placement.md` and `docs/development/TESTING.md`.
+
+- [ ] 4d.1 Add the level (D18): an `integration/` directory beside `e2e-tests/tests/unit/`
+      for tests of the harness's own helpers across a real boundary, with no stack; a
+      `test-integration` target in `e2e-tests/Makefile`, beside `test-unit`; and the
+      root `Makefile`'s `test-e2e-unit` running both, so `make test` and the Tests
+      workflow's `test-e2e-unit` job run it with no workflow change
+      (`scripts/tests/test_tests_workflow.py` holds the matrix to `make test`'s
+      targets). Verify: `make test-e2e-unit` runs both levels;
+      `scripts/tests/test_tests_workflow.py` passes through `make test-release-tooling
+      TESTS=scripts/tests/test_tests_workflow.py`.
+- [ ] 4d.2 Move the cases of `test_account_browser.py` that bind a real loopback socket or
+      drive `httpx` through a real HTTP or TLS server to the integration level, keeping in
+      `unit/` only cases that run without a socket (D18). Verify: the moved tests pass
+      under `make -C e2e-tests test-integration`; `make -C e2e-tests test-unit` collects
+      none of them.
+- [ ] 4d.3 Name the level in `docs/guidance/repository/test-placement.md`, "Test file
+      layout" (the `e2e-tests` package split into `unit/`, `integration/`, `smoke/` and
+      `e2e/`), and `docs/development/TESTING.md`, "Four-Level Hierarchy" (D18). Verify:
+      `make check-guidance` and `make check-doc-citations
+      CHANGE=qualify-account-login-against-the-hosted-service` pass.
+- [ ] 4d.4 Verification point: `make -C e2e-tests test-unit` (unit) and `make -C
+      e2e-tests test-integration` (integration, real loopback servers) pass, and `make
+      test-e2e-unit` runs both; `change-workflow run pre-commit
+      qualify-account-login-against-the-hosted-service` reports no failure.
+      End-to-end: none; the level holds the harness's own helper tests, which no
+      deployed scenario exercises beyond section 4's use of the browser command.
 
 ## 5. The web client's evidence and the live run's settings
+
+Replanned against the reviewed design after design review 30: 5.2 reads the clock bound.
 
 Delivers the parts of the live module a unit test can prove: reading and verifying the
 web client's evidence file, and the module's `ACCOUNT` and `LIVE` settings with their
@@ -371,7 +565,8 @@ against a prepared topology" (`test-compatibility`, added). Touches
       `account`; an answer signed by another authority, an authority not in the
       audience, a non-2xx status, another request ID; and each skip.
 - [ ] 5.2 Read the live module's settings (D11): `ACCOUNT` `ISSUER`, `CLIENT_ID`,
-      `SUBJECT`, `REFRESH_REUSE_GRACE_SECONDS`, `ISSUER_ENTRY` (parsed with the
+      `SUBJECT`, `REFRESH_REUSE_GRACE_SECONDS`, `CLOCK_BOUND_SECONDS` (a whole number of
+      seconds, at least 0, as section 4c's lane fixture reads it), `ISSUER_ENTRY` (parsed with the
       identity kit's `AccountIssuer`), `WEB_CLIENT_EVIDENCE`, `WEB_CLIENT_AUTHORITY`
       and an optional `PROXY_URL`, reached as `MEDIATION.PROXY_URL` is; a live run
       setting `CA_BUNDLE_PATH` or `CONTROL_TOKEN` fails naming it, since the module
@@ -389,6 +584,10 @@ against a prepared topology" (`test-compatibility`, added). Touches
 
 ## 6. The live module and its topology requirements
 
+Replanned against the reviewed design after design review 30: 6.1's rotation
+observation includes the revocation and its wait the clock bound, and 6.3 states the
+clock bound among the topology requirements.
+
 Delivers `e2e_account_login_live`, in no lane, its topology requirements in prose, and
 the roadmap's gap row. Implements D1, D2, D4, D5, D6, D9, D12, D14; requirement "The
 account login is verified live against a prepared topology" (`test-compatibility`,
@@ -400,7 +599,11 @@ outside `vms/`, so the VM lane's autouse host registration does not run for it;
 - [ ] 6.1 Write `e2e_account_login_live` (D1, D4, D6, D10): its prerequisites first —
       5.2's settings and provenance — then section 4's shared stages in the twin's
       order against the hosted issuer, the buyer's `[Account]` naming no CA bundle: the
-      code-grant login, rotation and the superseded-token probe on its session, the
+      code-grant login, rotation and the superseded-token probe on its session — the
+      superseded token and then the session's current token refused once the grace and
+      the clock bound have passed (D3), through a wall-clock wait whose bound exceeds
+      `REFRESH_REUSE_GRACE_SECONDS` plus `CLOCK_BOUND_SECONDS` plus one second, which the
+      module checks before its first stage, failing naming both — the
       device-grant login with no approval of its own (a login unapproved within
       `LIVE.POLL_BOUND_SECONDS` is a blocked skip naming the approval policy), and
       logout; then the web-client stage, the module's alone, through 5.1's helper
@@ -425,7 +628,9 @@ outside `vms/`, so the VM lane's autouse host registration does not run for it;
       development environment only, signing the test account in by both grants
       through the approval path a person's sign-in reaches, within the run's bound,
       and no other client; the issuer entry the deployment's registries pin; the test
-      account, signed up and used through the hosted web client; the reuse grace; the
+      account, signed up and used through the hosted web client; the reuse grace, running
+      from the refresh that superseded a token; how far the account service's clock may
+      trail the runner's (D3); the
       web client's evidence file, the authority it addresses, and the pairing of its
       answer with its request; one SCM revision across the deployed services, the CLI
       under test and the web client's corpus; the run settings and provenance; and
@@ -485,7 +690,7 @@ change's directory under `docs/attachments/`.
 - [ ] 8.2 Import placement: confirm the imports the change added are at module level,
       but where a module defers one on purpose (Authlib's in `core_buyer.account_login`)
       as its comment says. One to move returns the change to implementation.
-- [ ] 8.3 Documentation compliance: re-check D1–D15 against the placement rules and
+- [ ] 8.3 Documentation compliance: re-check D1–D18 against the placement rules and
       `openspec/README.md`, "Documentation placement"; confirm every permanent document
       written describes the current state.
 - [ ] 8.4 Narrative compression: shorten the completed task notes to final behaviour,
@@ -524,9 +729,14 @@ change's directory under `docs/attachments/`.
         source revision, with no release candidate.
       - D3: `openspec/specs/marketplace-identity/spec.md` by the archive's merge;
         `openspec/specs/marketplace-identity/architecture.md`, "Account certificates"
-        (rotation, the grace, the CLI's serialized refresh); the double's rotation in
+        (rotation; a superseded token refused at any time and the session's refresh
+        and server-checked tokens revoked on its reuse past the grace, an issued
+        certificate living to its `exp`; the CLI's serialized refresh and its warning
+        on a token it cannot store); the double's rotation in
         `docs/development/TESTING.md`, "Private Service Dependencies" ("The VM lane's
-        account service"), beside section 1's README.
+        account service"), beside section 4a's README; the lane's rotation stages, the
+        reuse probe's revocation and the clock bound to `test-compatibility/spec.md` by
+        the archive's merge.
       - D4, D9, D11: `e2e-tests/README.md`, "Live verification" (section 6.3).
       - D5: `e2e-tests/README.md`, "Live verification"; the hosted web client signing
         through custody, beside what the account service is relied on for, to
@@ -538,6 +748,16 @@ change's directory under `docs/attachments/`.
       - D7, D12, D15: no permanent destination, as the proposal records.
       - D13: section 7's summary, cited from `docs/development/ROADMAP.md`, Goal 9.
       - D14: `docs/development/ROADMAP.md`, Goal 9, and the change index (8.5, 8.6).
+      - D16: the double's refusal of a superseded token and revocation past its grace
+        in `tools/account-lane-double/README.md` (section 4a) and
+        `test-compatibility/spec.md` by the archive's merge.
+      - D17: `tools/account-lane-double/README.md`, "Deviation from its producer"
+        (section 4a), and `docs/guidance/repository/lane-doubles.md`, "A double
+        mirrors its producer": the account double mirrors the contract and, where it
+        leaves a choice the hosted account service has made, that service's choice.
+      - D18: `docs/guidance/repository/test-placement.md`, "Test file layout", and
+        `docs/development/TESTING.md`, "Four-Level Hierarchy" (section 4d); confirm
+        they describe the level as built.
       Neither capability has an `index.md`, so no index entries are written; run `make
       check-spec-index CHANGE=qualify-account-login-against-the-hosted-service`.
 - [ ] 8.10 Guidance placement: read the principle promoted to `system-tests.md` against
