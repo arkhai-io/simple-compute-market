@@ -71,7 +71,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-core-storefront"
-version = "0.20.1"
+version = "0.21.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -88,7 +88,7 @@ dependencies = [
     { name = "typing-extensions" },
 ]
 wheels = [
-    { path = "arkhai_core_storefront-0.20.1-py3-none-any.whl" },
+    { path = "arkhai_core_storefront-0.21.0-py3-none-any.whl" },
 ]
 
 [[package]]

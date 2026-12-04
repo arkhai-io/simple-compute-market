@@ -23,10 +23,14 @@ from market_capacity_publication import (
     RESOURCE_POOL,
     CapacityBindingError,
     CapacityConfigurationError,
+    PoolBoundUnavailable,
     SiteProjectionState,
     freshly_confirmed,
 )
-from market_resource_pools_contracts import UnreadableDeliveryDeadline
+from market_resource_pools_contracts import (
+    UnreadableDeliveryDeadline,
+    UnreadableUnconfirmedFunding,
+)
 
 _ROWS_KEY = {RESOURCE_POOL: "resource_pools", CAPACITY_BUCKET: "capacity_buckets"}
 
@@ -140,6 +144,67 @@ async def test_a_pool_s_delivery_deadline_is_read_from_its_site_s_held_generatio
         state.pool_delivery_deadline("unreachable", "p1")
     with pytest.raises(CapacityBindingError):
         state.pool_delivery_deadline("unconfigured", "p1")
+
+
+def _bound_pool(pool_id: str, policy_tags=None) -> dict:
+    metadata = {} if policy_tags is None else {"policy_tags": policy_tags}
+    return {"pool_id": pool_id, "pool_metadata": metadata}
+
+
+async def test_a_pool_s_unconfirmed_funding_bound_is_read_from_its_site_s_held_generation():
+    """A number for a pool stating one; none for a pool stating ``none`` or
+    nothing, or one the held generation does not carry; unavailable for a
+    value the read cannot accept."""
+    west = _FakeSite(pools=[
+        _bound_pool("bounded", {"unconfirmed_funding_seconds": 900}),
+        _bound_pool("unbounded", {"unconfirmed_funding_seconds": "none"}),
+        _bound_pool("silent", {"capacity_backing": "backed"}),
+        _bound_pool("untagged"),
+        _bound_pool("malformed", {"unconfirmed_funding_seconds": "900"}),
+        _bound_pool("zero", {"unconfirmed_funding_seconds": 0}),
+    ])
+    state, _ = _state(west=west)
+
+    await state.poll_once()
+
+    assert state.pool_unconfirmed_funding("west", "bounded") == 900
+    assert state.pool_unconfirmed_funding("west", "unbounded") is None
+    assert state.pool_unconfirmed_funding("west", "silent") is None
+    assert state.pool_unconfirmed_funding("west", "untagged") is None
+    assert state.pool_unconfirmed_funding("west", "absent") is None
+    for unreadable in ("malformed", "zero"):
+        with pytest.raises(PoolBoundUnavailable, match=unreadable) as refused:
+            state.pool_unconfirmed_funding("west", unreadable)
+        assert isinstance(refused.value.__cause__, UnreadableUnconfirmedFunding)
+
+
+async def test_an_unconfirmed_funding_bound_is_unavailable_until_a_generation_is_held():
+    """Before the first generation loads, and for a site this state does not
+    hold, the read is unavailable, never none; once loaded it answers from
+    memory, and a later generation that drops the pool answers none."""
+    west = _FakeSite(pools=[_bound_pool("bounded", {"unconfirmed_funding_seconds": 900})])
+    west.failing = {RESOURCE_POOL}
+    state, _ = _state(west=west)
+
+    with pytest.raises(PoolBoundUnavailable):
+        state.pool_unconfirmed_funding("west", "bounded")
+    await state.poll_once()
+    with pytest.raises(PoolBoundUnavailable):
+        state.pool_unconfirmed_funding("west", "bounded")
+    with pytest.raises(PoolBoundUnavailable):
+        state.pool_unconfirmed_funding("unconfigured", "bounded")
+
+    west.failing = set()
+    await state.poll_once()
+    calls = len(west.calls)
+    assert state.pool_unconfirmed_funding("west", "bounded") == 900
+    # The read is of the held generation: it sends nothing to the site.
+    assert len(west.calls) == calls
+
+    west.change(RESOURCE_POOL, [_bound_pool("other", {"unconfirmed_funding_seconds": 60})])
+    await state.poll_once()
+    assert state.pool_unconfirmed_funding("west", "bounded") is None
+    assert state.pool_unconfirmed_funding("west", "other") == 60
 
 
 async def test_values_omit_a_site_holding_nothing_and_keep_a_loaded_empty_site():

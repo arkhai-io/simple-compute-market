@@ -456,7 +456,7 @@ delivery at its pool's bound". Touches `kit/capacity-publication`
 (`src/market_capacity_publication/site_projections.py`) and `core/storefront`
 (`src/core_storefront/sqlite_client.py`, which owns `storefront_listing_bindings`).
 
-- [ ] 6.1 Beside `pool_delivery_deadline` in `site_projections.py`, add the pool-bound
+- [x] 6.1 Beside `pool_delivery_deadline` in `site_projections.py`, add the pool-bound
   read, `(site_id, pool_id) → number | none | unavailable`, of the held generation of
   the site's resource-pool projection, in memory, with no I/O: a number for a pool
   stating one; none for a pool stating `none` or nothing, or one the held generation
@@ -466,7 +466,29 @@ delivery at its pool's bound". Touches `kit/capacity-publication`
   `kit/capacity-publication/tests/unit/test_site_projection_state.py`:
   each answer, including before the first generation is loaded and after a generation
   that drops the pool.
-- [ ] 6.2 Give `core/storefront` a synchronous lookup, usable inside a registration
+  Done: `SiteProjectionState.pool_unconfirmed_funding(site_id, pool_id) -> int | None`
+  through `projected_unconfirmed_funding`, unavailable raised as `PoolBoundUnavailable`, a
+  `CapacityBindingError`, for a site holding no generation, a site the state does not
+  hold, and an unreadable value (chained from `UnreadableUnconfirmedFunding`). Differs
+  from the plan: unavailable is a raise, not a returned answer, as
+  `pool_delivery_deadline` answers a site holding no generation, because
+  `kit/capacity-publication` does not depend on `kit/deal-servicing` and so cannot answer
+  its `PoolBound.UNAVAILABLE`; each composition maps the raise to it in the one reader it
+  wires to both registration and its cycle (sections 7 and 8). Unit,
+  `test_site_projection_state.py`: 900, `none`, no tag, no policy tags and a pool the
+  generation does not carry; `'900'` and `0` unavailable; unavailable before the first
+  generation, while the site fails, and for an unconfigured site; 900 once loaded with
+  no call sent to the site; none after a generation dropping the pool. `make -C
+  kit/capacity-publication test` 141 passed. `arkhai-kit-capacity-publication` 0.13.1 →
+  0.14.0, its contracts floor raised to 0.6.0 and its exact core-storefront pin moved
+  to 0.21.0 with core's bump, as each earlier core bump moved it. The four projects
+  pinning capacity-publication exactly move their pins to 0.14.0, so each is bumped
+  here, once for the change: `arkhai-vms-storefront` and `arkhai-bare-metal-storefront`
+  0.31.1 → 0.32.0 (the minor bump sections 7 and 8 need; the VM storefront's exact
+  bare-metal storefront pin moves with it), `arkhai-apicredits-storefront` 0.24.1 →
+  0.24.2 (the pin alone), and the provisioning service, already 0.30.1. Every dependent
+  is relocked with this section.
+- [x] 6.2 Give `core/storefront` a synchronous lookup, usable inside a registration
   transaction on the storefront's own database, of a listing's trusted binding that
   answers its site and pool, a binding naming no pool, or no binding, never folding the
   last two together as `pool_id_for_listing`
@@ -474,11 +496,27 @@ delivery at its pool's bound". Touches `kit/capacity-publication`
   lookup raises (D13, 14 F1). Verify with library integration in
   `core/storefront/tests/integration/` beside the existing binding cases: each answer against real
   persistence, and the binding unchanged by a conflicting site or pool.
-- [ ] 6.3 Verify the section: `make -C kit/capacity-publication test`,
+  Done: `read_listing_binding(conn, listing_id) -> StorefrontListingBinding | None` in
+  `core_storefront.sqlite_client`, on the caller's connection: a binding (its `site_id`
+  and `pool_id`), a binding whose `pool_id` is `None` (bound to a resource, no pool), or
+  `None` for no binding; a failing read raises. `SQLiteClient.load_listing_binding` now
+  reads through it. Library integration, `test_domain_bindings.py`
+  (`test_a_listing_s_binding_reads_inside_its_caller_s_transaction`): the three answers
+  inside a `BEGIN IMMEDIATE` on the storefront's database after a conflicting site and a
+  conflicting pool were refused, the binding read unchanged; a lookup on a database
+  without the table raising. `make -C core/storefront test` 257 passed.
+  `arkhai-core-storefront` 0.20.1 → 0.21.0; the storefronts raise their floors where
+  they use it (sections 7 and 8).
+- [x] 6.3 Verify the section: `make -C kit/capacity-publication test`,
   `make -C core/storefront test` and `change-workflow run pre-commit
   end-delivery-when-funding-runs-out` passing. End-to-end: sections 9 and 10's rows read
   their pools' bounds through this read in `e2e_vm_rate_servicing` and
   `e2e_bare_metal_rate_servicing`.
+  Done: both suites pass (141 and 257) and `change-workflow run pre-commit` passes. The
+  new tests import what only this section adds, so `test-before` would fail at
+  collection and shows nothing more. End-to-end confirmed: sections 9 and 10's rows in
+  `e2e_vm_rate_servicing` and `e2e_bare_metal_rate_servicing`, once sections 7 and 8
+  compose the read. No `Owed by validation:` line.
 
 ## 7. The VM storefront's registration capture, cycle reader and terminal step
 
