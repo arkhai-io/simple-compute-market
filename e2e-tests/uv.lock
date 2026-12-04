@@ -498,7 +498,7 @@ requires-dist = [
     { name = "arkhai-kit-policy", specifier = ">=0.4.0" },
     { name = "arkhai-kit-pool-overrides", specifier = ">=0.2.0" },
     { name = "arkhai-kit-resource-pools-client", specifier = ">=0.1.0" },
-    { name = "arkhai-kit-resource-pools-contracts", specifier = ">=0.5.0" },
+    { name = "arkhai-kit-resource-pools-contracts", specifier = ">=0.6.0" },
     { name = "arkhai-kit-site-client", specifier = ">=0.14.0" },
     { name = "arkhai-vms-buyer", specifier = ">=0.13.0" },
     { name = "arkhai-vms-provisioning-operator-client", specifier = ">=0.13.0" },

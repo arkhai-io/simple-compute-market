@@ -769,7 +769,7 @@ Touches `e2e-tests/tests/e2e/roles/scenarios/vms/rate_servicing/`, the shared st
 declarations (`e2e-tests/tests/e2e/roles/scenarios/vms/host_registry.py` and wherever the
 rows' pools are written) and `e2e-tests/tests/unit/test_recurring_purchase_stages.py`.
 
-- [ ] 9.1 Add three modules under `e2e_vm_rate_servicing`, each on its own delivered
+- [x] 9.1 Add three modules under `e2e_vm_rate_servicing`, each on its own delivered
   on-demand deal under the shipped presets with a default buyer, on lane time with every
   timer held, the payment authority put out of reach by the payments double's
   unavailable rule (`match={}`, `unavailable=True`), each instant reached by setting lane
@@ -786,10 +786,64 @@ rows' pools are written) and `e2e-tests/tests/unit/test_recurring_purchase_stage
   each module's order is held in `test_recurring_purchase_stages.py`. Verify each
   locally with `make -C e2e-tests test-e2e-vm E2E_MODULE=e2e_vm_rate_servicing` on a
   fresh stack, and the e2e unit suite.
-- [ ] 9.2 Verify the section: `e2e_vm_rate_servicing` passing in full on a fresh stack,
+  Done, system level, lane-double evidence: `test_funding_unconfirmed_exhausted.py`,
+  `test_funding_unconfirmed_funded.py` and `test_funding_unconfirmed_none.py` under
+  `vms/rate_servicing/`, each with its own host, pool, resource and GPU model
+  (`A30`, `B300`, `RTX 4500 Ada`, the filter spec's last unused VM models) in
+  `host_registry.py`. The shared stages in `rate_servicing_stages.py`:
+  `Unconfirmed06_StorefrontReadsTheFundedInstant` steps servicing inside the first
+  period and checks the storefront's lifecycle read (itself a live verified read)
+  shows the part, and the view's deadline, funded through the first reservation (two
+  periods from its start), as the snapshot reports it; that the step saved it is shown
+  only by the end falling at it plus 900; `Unconfirmed07_PaymentAuthorityOutOfReach` installs the unavailable rule;
+  `Unconfirmed08_EndedAtTheBound` sets lane time to that instant plus 900 − 1 and
+  steps (no end), then to the instant plus 900 and steps, the rule's match count rising
+  across that step: the end recorded there,
+  cause `funding_unconfirmed`, source `pool`, nothing filed, and the teardown
+  dispatched (`begin_teardown`); `Unconfirmed09_FundsHadRunOut` removes the rule and
+  steps: the snapshot's `terms` stop at the instant settling two periods
+  (`assert_funds_exhausted`) and the storefront's recorded end that stop, nothing
+  filed; `Unconfirmed09_SellerFailureFiled` removes the rule and steps: the part
+  running with no stop, reserved as far as `Reservation06` answered and past the
+  recorded end, the recorded end still the local one,
+  one filing accepted, the mediation double's one case filed by the payee, and its
+  record's claim `delivery_end`, cause `payee`, `delivered` true, at the recorded end
+  (`producer_assertions.assert_seller_failure_filed`, added);
+  `Unconfirmed08_NoneServesOn` sets lane time to the instant plus 900 + 300 and steps:
+  no end, nothing filed, the lease still `active`; `Unconfirmed09_ReadableAgain`
+  removes the rule and steps: still delivered. The exhausted row funds the second payer
+  with the first reservation's price alone (`Unconfirmed00`, sharing a funding helper
+  with `Exhaustion00`), and reserves (`Reservation06`, which adds nothing) before the
+  read; the funded and `none` rows reserve through the Agreement's end after the read,
+  so the storefront does not see it before the outage; the `none` row then ends at the
+  maximum term (`MaximumTerm07`/`08`). No route reads a classification, so what the
+  rows show of it is bounded: the exhausted row's "nothing filed" would hold for an end
+  classified lawful at once too, and its stop governs on time either way, so only the
+  funded row's filing shows the end was pending, not lawful; "classified exhaustion"
+  rests on the buyer's read (`Exhaustion08`) and the storefronts' application tests.
+  The `none` row cannot tell `none` from a bound never captured (both serve on); the
+  two 900-second rows show the bound is captured. Differs from the plan: the rows' pools
+  alone do not carry the bound to the deal, since the rate rows' seller-created
+  listings were bound to their resource with no pool, and a binding naming no pool
+  reads none (the first run recorded `unconfirmed_funding_seconds: null`); a purchase
+  whose pool states a bound now lists its resource under its pool too
+  (`VmPurchaseDriver.listing_resource`); an operator meets the same rule, which section
+  11's "Pool definitions" states. The pool tag is written through
+  `register_e2e_pool(unconfirmed_funding=...)` from the driver's `unconfirmed_funding`,
+  which `RateRow` sets. `e2e-tests` raises its `arkhai-kit-resource-pools-contracts`
+  floor to 0.6.0 for the tag's constant; relocked. `e2e-tests` takes no version bump,
+  being unpublished, as earlier changes left it. The three modules passed on a fresh
+  stack (100 passed); `make -C e2e-tests test-unit` 1623 passed (1 skipped).
+- [x] 9.2 Verify the section: `e2e_vm_rate_servicing` passing in full on a fresh stack,
   `make -C e2e-tests test-unit`, and `change-workflow run pre-commit
   end-delivery-when-funding-runs-out` passing. End-to-end: `e2e_vm_rate_servicing`,
   which validation's pipeline run must show passing.
+  Done: `make -C e2e-tests test-e2e-vm E2E_MODULE=e2e_vm_rate_servicing` on a fresh
+  stack, run under this change's own Compose project (`E2E_VMS_PROJECT=edwfro-vm`) and
+  taken down after, 408 passed; `make -C e2e-tests test-unit` 1623 passed;
+  `change-workflow run pre-commit` passing. End-to-end confirmed:
+  `e2e_vm_rate_servicing`, its three new modules among the rest. No `Owed by
+  validation:` line.
 
 ## 10. The bare-metal lane's rows with the payment authority out of reach
 
