@@ -20,7 +20,7 @@ MODULE ?= contracts
 # CLI instead; this variable is for local development only.
 DIST_DIR ?= ../.dist
 
-.PHONY: build venv test test-e2e test-e2e-vm test-e2e-bare-metal test-e2e-apicredits \
+.PHONY: build venv test test-unit test-integration test-e2e test-e2e-vm test-e2e-bare-metal test-e2e-apicredits \
 	pull-release-images e2e-vm-down e2e-vm-logs e2e-bare-metal-down e2e-bare-metal-logs e2e-apicredits-down e2e-apicredits-logs
 
 # -----------------------------------------------------------------------
@@ -65,6 +65,9 @@ test:
 
 test-unit: reinit ## Unit tests only; no stack or external services
 	.venv/bin/pytest tests/unit $(PYTEST_ARGS)
+
+test-integration: reinit ## Integration tests of the harness's own helpers across a real boundary, such as a loopback server; no stack
+	.venv/bin/pytest tests/integration $(PYTEST_ARGS)
 
 # MODULE is a pytest marker expression, so it may be `a or b`.
 test-module:

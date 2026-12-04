@@ -37,6 +37,10 @@ What a service's and a kit library's integration tests drive, and where they sit
 are [`test-placement.md`](../guidance/repository/test-placement.md#integration-tests);
 the seams they synchronize on, and the pause and step controls of the services' timer
 loops, are [`deterministic-tests.md`](../guidance/repository/deterministic-tests.md).
+The `e2e-tests` package's own helpers have an integration level too,
+`e2e-tests/tests/integration/`, beside its unit tests and run with them: the harness
+account browser's exchanges with real loopback HTTP and TLS servers, with no stack
+([`test-placement.md`, "Test file layout"](../guidance/repository/test-placement.md#test-file-layout)).
 
 ### 3. Smoke Tests (Deployment Validation)
 

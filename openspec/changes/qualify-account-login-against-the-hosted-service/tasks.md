@@ -628,7 +628,7 @@ Touches `e2e-tests/Makefile`, the root `Makefile`, a new `integration/` director
 beside `e2e-tests/tests/unit/`, `e2e-tests/tests/unit/test_account_browser.py`,
 `docs/guidance/repository/test-placement.md` and `docs/development/TESTING.md`.
 
-- [ ] 4d.1 Add the level (D18): an `integration/` directory beside `e2e-tests/tests/unit/`
+- [x] 4d.1 Add the level (D18): an `integration/` directory beside `e2e-tests/tests/unit/`
       for tests of the harness's own helpers across a real boundary, with no stack; a
       `test-integration` target in `e2e-tests/Makefile`, beside `test-unit`; and the
       root `Makefile`'s `test-e2e-unit` running both, so `make test` and the Tests
@@ -637,22 +637,50 @@ beside `e2e-tests/tests/unit/`, `e2e-tests/tests/unit/test_account_browser.py`,
       targets). Verify: `make test-e2e-unit` runs both levels;
       `scripts/tests/test_tests_workflow.py` passes through `make test-release-tooling
       TESTS=scripts/tests/test_tests_workflow.py`.
-- [ ] 4d.2 Move the cases of `test_account_browser.py` that bind a real loopback socket or
+      Done: `e2e-tests/tests/integration/` (a package, as `unit/` is) and the
+      `test-integration` target beside `test-unit`, sharing its `reinit`; the root
+      `test-e2e-unit` runs `test-unit test-integration`, with a comment naming both
+      levels. `make test-e2e-unit` passed 1,647 unit tests with one skip, then 8
+      integration tests; `make test-release-tooling TESTS=scripts/tests/test_tests_workflow.py`
+      passed 3.
+- [x] 4d.2 Move the cases of `test_account_browser.py` that bind a real loopback socket or
       drive `httpx` through a real HTTP or TLS server to the integration level, keeping in
       `unit/` only cases that run without a socket (D18). Verify: the moved tests pass
       under `make -C e2e-tests test-integration`; `make -C e2e-tests test-unit` collects
       none of them.
-- [ ] 4d.3 Name the level in `docs/guidance/repository/test-placement.md`, "Test file
+      Done: `git mv` to `tests/integration/test_account_browser.py`, keeping the six
+      cases (eight with parameters) that start loopback HTTP or TLS servers; a new
+      `tests/unit/test_account_browser.py` keeps the two over `httpx.MockTransport`,
+      the redirect bound and a transport error's redaction; the fixture ignoring an
+      ambient proxy stays with the servers, since httpx reads no proxy variable for a
+      client given a transport. The servers now poll every 10 ms, so each stops at
+      once. `make test-e2e-unit` ran `pytest tests/unit`, as `test-unit` does, and
+      `pytest tests/integration`, as `test-integration` does; `pytest tests/unit
+      --collect-only` lists only the two kept browser cases.
+- [x] 4d.3 Name the level in `docs/guidance/repository/test-placement.md`, "Test file
       layout" (the `e2e-tests` package split into `unit/`, `integration/`, `smoke/` and
       `e2e/`), and `docs/development/TESTING.md`, "Four-Level Hierarchy" (D18). Verify:
       `make check-guidance` and `make check-doc-citations
       CHANGE=qualify-account-login-against-the-hosted-service` pass.
-- [ ] 4d.4 Verification point: `make -C e2e-tests test-unit` (unit) and `make -C
+      Done: as planned, both pass. Outside the plan: the validation runbook's harness
+      test commands gain `pytest tests/integration/`.
+- [x] 4d.4 Verification point: `make -C e2e-tests test-unit` (unit) and `make -C
       e2e-tests test-integration` (integration, real loopback servers) pass, and `make
       test-e2e-unit` runs both; `change-workflow run pre-commit
       qualify-account-login-against-the-hosted-service` reports no failure.
       End-to-end: none; the level holds the harness's own helper tests, which no
       deployed scenario exercises beyond section 4's use of the browser command.
+      Done: `make test-e2e-unit` passed both levels (above);
+      `change-workflow run pre-commit` passed, its `make test` running `cd e2e-tests &&
+      make test-unit test-integration`, the integration level 8 passed. End-to-end
+      confirmed: none.
+
+### Notes
+
+- Two modules named `test_account_browser.py` sit in `unit/` and `integration/`;
+  both directories are packages, so pytest imports them apart.
+- The Tests workflow needed no edit: its `test-e2e-unit` job runs the root target.
+- End-to-end: none.
 
 ## 5. The web client's evidence and the live run's settings
 

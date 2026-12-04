@@ -305,9 +305,11 @@ test-mediation-lane-double:
 test-account-lane-double:
 	$(MAKE) -C tools/account-lane-double test
 
-# The e2e project's unit tests; its scenarios need the docker-compose stack.
+# The e2e project's own helper tests, unit and integration (across a real boundary
+# such as a loopback server, with no stack); its scenarios need the docker-compose
+# stack.
 test-e2e-unit:
-	cd e2e-tests && $(MAKE) test-unit
+	cd e2e-tests && $(MAKE) test-unit test-integration
 
 test-kits:
 	cd kit && make test
