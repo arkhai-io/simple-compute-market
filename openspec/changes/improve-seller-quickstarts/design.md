@@ -52,6 +52,16 @@ documentation checks can happen without the host; live publication, buyer
 access, teardown, and access revocation remain unaccepted until the host is
 available. No mock or direct executor substitutes for this evidence.
 
+The bare-metal guide also supports an operator-supplied signed registry as an
+optional deployment path. The default local-registry recipe keeps its original
+required healthy dependencies. The external path adds one overlay that profiles
+the local registry and uses Compose's `!reset null` on each dependent's single
+registry edge. This removes only those two edges; the Redis and provisioning
+health gates remain required. The seller and buyer pin the same exact public
+registry origin, response-signing authority, and principal. Registry signing
+material stays with the registry operator. This path does not start the local
+registry or depend on its health endpoint.
+
 The alternative of treating mock evidence as full acceptance for either public
 quickstart is rejected: `compose/seller.yml` uses real SSH/Ansible, and the
 bare-metal guide's public flow requires actual host access and revocation. The

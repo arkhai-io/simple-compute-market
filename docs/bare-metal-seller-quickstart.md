@@ -20,10 +20,12 @@ buyer-side escrow requirements.
 
 - Docker/Podman with Compose v2.24 or later on a Linux host.
 - The staged internal wheels and the images built from this checkout.
-- A marketplace seller approved by the registry operator, with canonical
-  principals and separate service-scoped signer files for the registry,
-  storefront, and selected-site provisioning authority. Agree which registry
-  and settlement authority the buyer will use before publishing.
+- A marketplace seller approved by the chosen registry operator, with
+  canonical principals and separate service-scoped credentials for the
+  storefront and selected-site provisioning authority. The registry operator
+  owns its registry signing credential. Agree on the registry's exact public
+  origin, response-signing authority and principal, and settlement authority
+  with the buyer before publishing.
 - A host definitions document declaring a real whole-host SSH target, and a
   dedicated provisioning SSH private-key file.
 - A Resource Pool document that explicitly declares `bare_metal`; absence is
@@ -36,8 +38,11 @@ The installed `arkhai-bare-metal-buyer` contribution supplies `market bare-metal
 ## Build the images
 
 ```bash
-make dist build-registry build-provisioning build-bare-metal-storefront
+make dist build-provisioning build-bare-metal-storefront
 ```
+
+For the local-registry recipe below, also run `make build-registry`. An
+external-registry deployment does not build or start the local registry.
 
 `domains/bare_metal/storefront/Dockerfile` installs the
 `arkhai-bare-metal-storefront` wheel from `.dist`. The runtime image does not
@@ -206,8 +211,6 @@ that mode.
 
 Use separate owner-readable files:
 
-- the registry's signing credential, only the credential its configured public
-  principal expects;
 - `storefront-identity.env`, holding the storefront's
   `ARKHAI_IDENTITY_CREDENTIAL`, the one value the storefront reads from its
   environment besides its configuration directory;
@@ -219,18 +222,47 @@ Use separate owner-readable files:
 - the Ansible key for the selected host. It is not a marketplace credential.
 
 The files must be regular owner-readable files. Do not reuse one principal or
-credential across services, and do not commit credential values.
+credential across services, and do not commit credential values. The registry
+operator keeps the registry signing credential; a seller using an external
+registry neither receives nor mounts it. If that registry requires an
+authenticated write bearer, keep it in the storefront's protected Secret
+overlay, bound to the exact registry origin as described below.
 
 ## Configure public bindings
 
-`compose.bare-metal.yml` holds the stack's topology only, and its services
-refuse to start without a deployment's bindings. Write your own overlay beside it
-binding your files, with a registry profile and a site profile holding the
-public principals. Values shown in angle brackets are required deployment
-inputs, not defaults; paths in the overlay resolve against the directory of the
-first `-f` file, the repository root.
+`compose.bare-metal.yml` holds topology only, and services refuse to start
+without deployment bindings. The local recipe uses your site overlay and its
+local registry. To use an operator-supplied signed registry instead, add the
+optional external-registry overlay below after the site overlay. The site
+overlay still supplies the storefront and provisioning bindings; the added
+overlay leaves the local registry inactive and removes only its two dependency
+edges. Keep `local-registry` absent from `COMPOSE_PROFILES`. Use a new
+seller-owned Compose project for this variant. Values in angle brackets are
+deployment inputs, not defaults; overlay paths resolve against the repository
+root, the directory of the first `-f` file.
 
-`/run/operator/registry/config-registry.env`, the registry's profile:
+Create `compose.bare-metal-external-registry.yml`:
+
+```yaml
+services:
+  bare-metal-registry:
+    profiles: [local-registry]
+  bare-metal-provisioning:
+    depends_on:
+      bare-metal-registry: !reset null
+  bare-metal-storefront:
+    depends_on:
+      bare-metal-registry: !reset null
+```
+
+The reset syntax removes only each service's dependency on the local registry.
+It leaves the inherited Redis-to-provisioning and provisioning-to-storefront
+healthy dependencies required. Compose v2.24 or later is required for this
+overlay syntax. The local recipe remains the original required healthy
+dependency graph.
+
+For local-registry deployments only, `/run/operator/registry/config-registry.env`
+supplies the registry's profile:
 
 ```bash
 REGISTRY_AUTHORITY_ID=bare-metal-registry
@@ -241,6 +273,9 @@ REGISTRY_DESCRIPTOR_BASE_URL=<externally reachable registry URL>
 REGISTRY_DESCRIPTOR_DISPLAY_NAME="<display name>"
 REGISTRY_DESCRIPTOR_OPERATOR_IDENTITY="<public operator identity>"
 ```
+
+Do not create or mount this local-registry profile for the external-registry
+recipe; its operator owns the signing credential and descriptor.
 
 `/run/operator/config-site.yml`, the site's profile. The provisioning service
 trusts the storefront's principal and binds it to the site:
@@ -258,7 +293,8 @@ admin_identity:
   identifier: "<canonical-admin-identifier>"
 ```
 
-`compose.bare-metal-site.yml`, the overlay:
+For the local-registry recipe, `compose.bare-metal-site.yml` also binds the
+local registry profile and its operator-owned signing credential:
 
 ```yaml
 services:
@@ -289,6 +325,13 @@ services:
       - /run/operator/storefront.toml:/etc/arkhai/storefront.toml:ro
       - /run/operator/storefront.secrets.toml:/etc/arkhai/storefront.secrets.toml:ro
 ```
+
+For the external-registry recipe, create `compose.bare-metal-site.yml` with
+only the `bare-metal-provisioning` and `bare-metal-storefront` service entries
+from that example. Do not include the `bare-metal-registry` entry or create its
+local registry profile and credential files. The same site and storefront
+bindings are used; the registry URL and trust pin in `storefront.toml` name the
+external authority.
 
 The site starts without its SSH key, which Ansible reads only when a job runs, so
 a missing key fails the first delivery rather than startup.
@@ -322,10 +365,10 @@ placement = "fill_first"
 california-1 = "http://bare-metal-provisioning:8081"
 
 [registry]
-urls = ["http://bare-metal-registry:8080"]
+urls = ["<exact public registry origin>"]
 
-[registry.authorities."http://bare-metal-registry:8080"]
-authority  = "bare-metal-registry"
+[registry.authorities."<exact public registry origin>"]
+authority  = "<registry response-signing authority>"
 principals = [{ scheme = "<scheme>", identifier = "<canonical-registry-identifier>" }]
 
 [Settlement]
@@ -359,7 +402,21 @@ and its `storefront.secrets.toml`, mounted read-only from the overlay file:
 ```toml
 [Wallet]
 private_key = "<seller wallet key>"
+
+# Only when the registry requires authenticated writes:
+[registry.auth]
+"<exact public registry origin>" = "<registry write bearer>"
 ```
+
+For a local-registry deployment, use `http://bare-metal-registry:8080` and
+its configured authority/principal in both the seller and buyer. For an
+external registry, the origin, authority, and principal must match that
+registry's signed descriptor and the buyer's registry trust configuration
+exactly. Keep the selected site's `storefront_identity` bound to this
+storefront's principal; that site identity and the registry response-signing
+principal serve distinct trust checks. If writes need a bearer, configure it
+only in `storefront.secrets.toml` for the exact origin. The external path does
+not use the local registry's signing file or credential mount.
 
 Each `[capacity.sites]` entry is an exact trust binding: the site's URL, an
 HTTP(S) origin with no path, credentials, query, or fragment, and exactly one
@@ -377,12 +434,31 @@ projections only among the listed trusted sites.
 ## Start and inspect
 
 ```bash
-docker compose -f compose.bare-metal.yml -f compose.bare-metal-site.yml up -d
-docker compose -f compose.bare-metal.yml -f compose.bare-metal-site.yml ps
+# Local registry: the original required healthy dependencies remain active.
+docker compose -p bare-metal-local -f compose.bare-metal.yml -f compose.bare-metal-site.yml up -d
+docker compose -p bare-metal-local -f compose.bare-metal.yml -f compose.bare-metal-site.yml ps
 curl -fsS http://localhost:8000/health
 curl -fsS http://localhost:8081/health
 curl -fsS http://localhost:8080/health
 ```
+
+For an external registry, render and start with the same three files and order
+for every command. `config --quiet` validates the Compose files without
+printing resolved settings or starting containers:
+
+```bash
+docker compose -p bare-metal-external -f compose.bare-metal.yml -f compose.bare-metal-site.yml -f compose.bare-metal-external-registry.yml config --quiet
+docker compose -p bare-metal-external -f compose.bare-metal.yml -f compose.bare-metal-site.yml -f compose.bare-metal-external-registry.yml up -d
+docker compose -p bare-metal-external -f compose.bare-metal.yml -f compose.bare-metal-site.yml -f compose.bare-metal-external-registry.yml ps
+curl -fsS http://localhost:8000/health
+curl -fsS http://localhost:8081/health
+```
+
+The external variant starts only the storefront, provisioning service, and
+Redis. It does not start the local registry, mount registry signing material,
+or check `localhost:8080`; verify signed registry reads through the configured
+external origin and buyer client instead. Preserve the same project and file
+order on restart, then repeat the lifecycle staging steps below.
 
 Register the same host as one exclusive Physical Resource through
 `SiteCapacityAdminClient.register_resource` using the configured provisioning
