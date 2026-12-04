@@ -2,7 +2,7 @@
 
 ### Requirement: The account service rotates refresh tokens and the CLI keeps the newest
 
-The account service contract MUST oblige the account service, on every refresh token grant, to issue a new refresh token in its answer beside the access token (RFC 9700's rotation for a public client). It MUST refuse a refresh token that a newer one superseded with `invalid_grant`, at any time. When a superseded refresh token is presented after a reuse grace the account service fixes, it MUST revoke every token of the session; it MAY revoke them when one is presented within the grace. The contract MUST NOT fix the grace's length. The CLI MUST store the refresh token every refresh returns at the profile's session reference, during login and whenever it refreshes a certificate, and MUST serialize its refreshes per profile: it MUST hold an exclusive lock on the profile's session across reading the refresh token, refreshing, and storing what the refresh returned, and, once it holds the lock, MUST read the session and the cached certificate again and use a certificate another process obtained meanwhile rather than refresh with the token that certificate's refresh superseded.
+The account service contract MUST oblige the account service, on every refresh token grant, to issue a new refresh token in its answer beside the access token (RFC 9700's rotation for a public client). It MUST refuse a refresh token that a newer one superseded with `invalid_grant`, at any time. When a superseded refresh token is presented after a reuse grace the account service fixes, which runs from the refresh that superseded it, it MUST revoke the session's refresh token and every access token the account service itself checks, such as the writeback token; it MAY revoke them when one is presented within the grace. A market certificate the session already issued stays valid at a verifier, which verifies it offline, until its `exp`. The contract MUST NOT fix the grace's length. The CLI MUST store the refresh token every refresh returns at the profile's session reference, during login and whenever it refreshes a certificate; when a refresh token a certificate refresh returned cannot be stored, the CLI MUST still use the certificate that refresh returned for the command and MUST warn, naming the issuer, that the session was not kept and `market login` is needed. The CLI MUST serialize its refreshes per profile: it MUST hold an exclusive lock on the profile's session across reading the refresh token, refreshing, and storing what the refresh returned, and, once it holds the lock, MUST read the session and the cached certificate again and use a certificate another process obtained meanwhile rather than refresh with the token that certificate's refresh superseded.
 
 #### Scenario: A refresh rotates the session's token
 
@@ -17,7 +17,12 @@ The account service contract MUST oblige the account service, on every refresh t
 #### Scenario: A superseded token is presented after the grace
 
 - **WHEN** a refresh token superseded by a rotation is presented once the account service's reuse grace has passed
-- **THEN** the account service refuses it with `invalid_grant` and revokes every token of the session, so the session's current refresh token is refused `invalid_grant` too
+- **THEN** the account service refuses it with `invalid_grant` and revokes the session's refresh token and the access tokens it checks itself, so the session's current refresh token is refused `invalid_grant` too, while a market certificate the session already issued verifies until its `exp`
+
+#### Scenario: A rotated token cannot be stored
+
+- **WHEN** the CLI refreshes its certificate, the account service answers with a new refresh token, and storing it at the profile's session reference fails
+- **THEN** the command uses the certificate the refresh returned and warns, naming the issuer, that the session was not kept and `market login` is needed
 
 #### Scenario: Two commands refresh at once
 

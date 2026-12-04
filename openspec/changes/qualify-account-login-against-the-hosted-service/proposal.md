@@ -34,8 +34,8 @@ waits on this change.
     The second login of the same account replaces the refresh token and cached
     certificate while preserving the profile metadata and key.
   - **Rotation** (D3): a refresh stores a new refresh token, the next refresh succeeds
-    with it, and once the service's grace, read from the topology, has passed, the
-    superseded token is refused `invalid_grant` and then the session's current token is
+    with it, and once the service's grace and the bound by which its clock may trail the
+    runner's, both read from the topology, have passed, the superseded token is refused `invalid_grant` and then the session's current token is
     refused too, the reuse having revoked the session.
   - **Logout** (D8): `market logout` revokes the session, and the revoked token is refused.
   - **The web client** (D5): a version 3 request the hosted web client signed for the test
@@ -44,10 +44,13 @@ waits on this change.
     with it.
 - **The account service rotates refresh tokens** (D3, D16): the contract obliges rotation
   on every refresh, refusal of a superseded token at any time, and revocation of the
-  session when one is presented past a grace the service fixes. The account double mirrors
+  session's refresh and access tokens when one is presented past a grace the service fixes,
+  a market certificate already issued staying valid until its `exp`. The account double mirrors
   the hosted service: it refuses a superseded token, revokes nothing within its configured
   grace, and revokes the session past it. The CLI serializes its refreshes per profile, so
-  two processes refreshing at once share one refresh rather than one being refused.
+  two processes refreshing at once share one refresh rather than one being refused; a
+  rotated token it cannot store leaves the command its certificate and a warning that
+  `market login` is needed.
 - **Login caches the grant certificate** (D1, D3): after reconciling the written-back key
   and storing the session, the CLI writes the sign-in grant's exact market certificate
   to the existing owner-only cache on a best-effort basis. Both modules read the
@@ -63,7 +66,7 @@ waits on this change.
 - **Topology requirements, built outside this repository** (D4, D5, D9, D12): an approval
   policy signing the test account in for a dedicated test client by both grants, the
   issuer entry the registries pin, the test account and the account the web client acts
-  for, the reuse grace, the web client's evidence file and its answer's pairing, and one
+  for, the reuse grace and the clock bound, the web client's evidence file and its answer's pairing, and one
   SCM revision across the services, the CLI and the web client's corpus. This repository
   states what the scenario needs; the deployment builds it.
 - **The double's stated basis** (D17): its README and `lane-doubles.md` say it mirrors
@@ -102,8 +105,8 @@ None.
 ## Impact
 
 - **Buyer CLI** (`core/buyer`): a per-profile lock around the session's refresh, in the
-  certificate source and login, and a shared certificate cache populated at login
-  and refresh.
+  certificate source and login, a shared certificate cache populated at login
+  and refresh, and a reworded warning when a rotated token cannot be stored.
 - **Account double** (`tools/account-lane-double`): rotation, a configured reuse grace,
   a superseded token refused at any time, and the session revoked on its reuse past the
   grace.

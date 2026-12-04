@@ -30,7 +30,7 @@ this design relies on, from their own settled designs:
   controls like the double's.
 - It rotates the refresh token on every refresh and detects reuse. It accepts no
   superseded token: within a short grace it refuses one `invalid_grant` and revokes
-  nothing, and past the grace it refuses it and revokes every token of the session. Its
+  nothing, and past the grace it refuses it and revokes the session's tokens. Its
   idle and absolute lifetimes are long.
 - It issues certificates exactly 30 minutes long, as the contract requires.
 - The web client's version 3 test corpus is generated from the kit build of the SCM
@@ -138,10 +138,14 @@ release step the change does not own, for nothing a labelled revision does not r
 The account service contract gains an obligation: on every refresh grant the account
 service MUST issue a new refresh token (RFC 9700's rotation for a public client); it MUST
 refuse a refresh token that a newer one superseded with `invalid_grant`, at any time; when
-a superseded token is presented after a reuse grace it fixes, it MUST revoke every token of
-the session; and it MAY revoke them on a reuse within the grace. The contract names no
-grace: its length is the service's, and a run reads it from the topology. A refresh's
-answer then carries the token:
+a superseded token is presented after a reuse grace it fixes, which runs from the refresh
+that superseded it, it MUST revoke the session's refresh token and every access token the
+account service itself checks, such as the writeback token; and it MAY revoke them on a
+reuse within the grace. A market certificate the session already issued stays valid at a
+verifier until its `exp`, since a verifier checks it offline and consults no revocation
+(design review 30 F2): reuse detection ends the session, not certificates already issued,
+which live at most 30 minutes. The contract names no grace: its length is the service's,
+and a run reads it from the topology. A refresh's answer then carries the token:
 
 ```json
 {"access_token": "eyJ0eXAiOiJhdCtqd3Qi…", "token_type": "Bearer", "expires_in": 1800,
@@ -170,6 +174,19 @@ grace ends the session. This is a defect rotation with reuse detection exposes, 
 understood, fixed here
 (the workflow's "Defects found during a change").
 
+When the refresh token a refresh returned cannot be stored, the CLI still sends the
+certificate that refresh returned for the command, and warns, naming the issuer, that the
+session was not kept and `market login` is needed (design review 30 F3). The session is
+lost locally whatever the CLI does: the only copy of the current token is the process's.
+The superseded token left in the store is refused at the next refresh, whose command sends
+without a certificate and names the remedy; presented past the grace, it revokes a session
+no one can use, which ends nothing the buyer holds. Today's warning, to log in "if later
+commands send no account certificate", is reworded, since under rotation they will not.
+Rejected: failing the acquisition and invalidating the local session, which refuses a
+certificate the service issued for no gain and relies on the store that just failed;
+sending the certificate and marking the session unusable, which needs a durable failure
+state in that same store.
+
 Login holds the same profile session lock while writing the session and caching the
 sign-in certificate (D1). A first login takes the lock before publishing the profile
 so a command that discovers it can refresh only after the cache write. Login succeeds
@@ -185,17 +202,28 @@ and refused `invalid_grant`, and then the session's current token — the one th
 refresh stored, read from the profile — is presented and refused `invalid_grant` too,
 showing the reuse revoked the session. The superseded token is presented first: presenting
 the current token first would rotate it. The instant past the grace is the `iat` of the
-certificate the rotating refresh issued, plus the
-grace, plus one second: that certificate is the access token of the very grant that
-rotated the token, a record the issuer signs as the effect of the scenario's own request,
-verified against the pinned issuer entry, so a stage reaches the instant through
-`LaneTime.reach` as one an authority recorded (`recorded_by_authority`) — lane time in the
-lane, where the double stamps `iat` with lane time, and live a bounded wall-clock wait
+certificate the rotating refresh issued, plus the grace, plus the clock bound, plus one
+second: that certificate is the access token of the very grant that rotated the token, a
+record the issuer signs as the effect of the scenario's own request, verified against the
+pinned issuer entry, so a stage reaches the instant through `LaneTime.reach` as one an
+authority recorded (`recorded_by_authority`) — lane time in the lane, where the double
+stamps `iat` with lane time, and live a bounded wall-clock wait
 ([`system-tests.md`, "Time a test does not control"](../../../docs/guidance/engineering/system-tests.md#time-a-test-does-not-control)).
-The second covers `iat`'s truncation to whole seconds and the grant's own processing
-(design review 10 F2: the instant the harness received the answer is neither one an
-agreement fixes nor one an authority recorded, so the wall-time helper would skip it). The
-live wait's bound must exceed the topology's grace plus that second.
+The certificate and the replacement token are issued in one answer to that grant, from
+which the contract runs the grace, so `iat` marks the supersession to within the grant's
+own processing; the second covers that and `iat`'s truncation to whole seconds (design
+review 10 F2: the instant the harness received the answer is neither one an agreement
+fixes nor one an authority recorded, so the wall-time helper would skip it). The issuer
+decides the grace on its clock and the runner waits on its own, so the run's safety rests
+on the issuer's clock having passed the instant: the topology states how far the account
+service's clock may trail the runner's, `ACCOUNT.CLOCK_BOUND_SECONDS` (D11), and the
+runner waits that bound out
+([`adversarial-design.md`, "Where two clocks must agree, the party that depends on it covers the difference"](../../../docs/guidance/engineering/adversarial-design.md#where-two-clocks-must-agree-the-party-that-depends-on-it-covers-the-difference);
+design review 30 F1). Without it, an issuer a few seconds behind the runner would still be
+within its grace at the probe, refuse without revoking, and accept the current token, and
+a compliant service would fail the observation. The lane states a bound of 0, the double
+running on lane time. The live wait's bound must exceed the topology's grace plus the clock
+bound plus that second.
 
 The rotation stages and the superseded-token probe run on the session the code-grant
 login opens, before the device-grant login (D6), and logout runs on the session the
@@ -211,7 +239,11 @@ leaves the grace's wait observing nothing an immediate probe would not, and reus
 detection, which the proposal names as unproven, unobserved live; the contract obliging
 refusal at any time with revocation optional and the probe made at once, with no wait,
 which drops the grace from the run but proves revocation on reuse only in the double's
-suite; obliging the service not to revoke within the grace and probing both sides of it,
+suite; timing the grace as an interval on the runner's monotonic clock from receipt of the
+rotating refresh's answer, which needs no clock bound but a third kind of instant the
+wall-time rule does not admit (design review 30 F1); a signed supersession instant compared
+with a reading of the issuer's clock, which changes the producer's interface for a
+qualification; obliging the service not to revoke within the grace and probing both sides of it,
 which obliges a leniency the CLI never relies on, since its lock keeps it from presenting
 a superseded token; a recording client in the rotation stage to observe which token the
 second refresh presented (implementation review 19 F1), which the double's refusal of a
@@ -415,6 +447,7 @@ The runner's `ACCOUNT` section, which the VM lane's profile already holds (`ISSU
 |---|---|
 | `SUBJECT` | The test account's UUID; live only, since the lane programs a fresh account |
 | `REFRESH_REUSE_GRACE_SECONDS` | The account service's reuse grace; the lane states its double's |
+| `CLOCK_BOUND_SECONDS` | How far the account service's clock may trail the runner's, which the reuse probe waits out (D3); the lane states 0 |
 | `ISSUER_ENTRY` | The issuer entry the deployment's registries pin, in `REGISTRY_ACCOUNT_ISSUERS`' entry form; the lane restates its registry profile's, held to it by a test as every lane restatement is |
 | `WEB_CLIENT_EVIDENCE` | The path of D5's file; live only |
 | `WEB_CLIENT_AUTHORITY` | The complete principal of the market authority the web client's request addresses; live only |
@@ -430,8 +463,9 @@ module naming it, as the live modules do.
 ### D12 — Where the requirements land
 
 `marketplace-identity` gains the account service's rotation obligation — a superseded
-token refused at any time, and the session revoked on its reuse past the grace — the
-CLI's serialized refresh (D3), and login's best-effort cache write (D1).
+token refused at any time, and the session revoked on its reuse past the grace, a
+certificate already issued surviving to its `exp` — the CLI's serialized refresh and its
+handling of a rotated token it cannot store (D3), and login's best-effort cache write (D1).
 `test-compatibility` gains the lane account login, with its
 code-grant, rotation and logout stages, the reuse probe's revocation, and the double's
 handling of a superseded token (D16), and the live
@@ -441,7 +475,7 @@ verification", naming no infrastructure
 ([`test-compatibility`, "Each live verification scenario states its topology requirements"](../../specs/test-compatibility/spec.md#requirement-each-live-verification-scenario-states-its-topology-requirements)):
 the approval policy for both grants (D4, D6), the issuer entry, the test account and the
 test client, the one SCM revision (D2), the web client's evidence file with its answer the
-authority's answer to its request (D5), and the grace.
+authority's answer to its request (D5), the grace, and the clock bound (D3).
 `TESTING.md`'s "Live verification" and "Private Service Dependencies" and the double's
 README describe the result, and `lane-doubles.md` and the double's README state the
 double's basis (D17).
