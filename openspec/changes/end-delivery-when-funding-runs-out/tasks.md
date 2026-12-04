@@ -100,7 +100,7 @@ how each is classified (D4, D14, D15). Implements, in part, `deal-lifecycle`'s a
 "Terminal settlement reaches end service through one step in both compute domains".
 Touches `domains/compute` (`src/arkhai_compute/end_classification.py`).
 
-- [ ] 2.1 In `domains/compute/src/arkhai_compute/end_classification.py`, add a classifier
+- [x] 2.1 In `domains/compute/src/arkhai_compute/end_classification.py`, add a classifier
   beside `classify_payment_stop` taking a terminal outcome, the instant the storefront
   observed it and the Agreement's end, and answering either that the outcome ends
   nothing or the classification of the end it ends: `expired`, `reclaimed` and `failed`
@@ -112,10 +112,21 @@ Touches `domains/compute` (`src/arkhai_compute/end_classification.py`).
   the five outcomes before, at and after the Agreement's end, the generic `terminal`,
   `ready` and an unknown string ending nothing, and a `failed` before the end classified
   exhaustion, never the term end.
-- [ ] 2.2 Verify the section: `make -C domains/compute test` and `change-workflow run
+  Done: `classify_terminal_settlement(outcome, *, at, term_end) -> str | None` beside
+  `classify_payment_stop`, answering `terms`/`exhaustion` for `expired`, `reclaimed` and
+  `failed` by classifying them as a `terms` stop through `classify_payment_stop` itself,
+  so the two cannot diverge, and `None` for anything else. It reads no record. Unit,
+  `test_end_classification.py`: the three uncollected outcomes before, at and after the
+  Agreement's end; `collected` and `manual_required` at each; `terminal`, `ready`,
+  `Failed`, an empty string and free text ending nothing; an early `failed` exhaustion.
+  `make -C domains/compute test` 62 passed. `arkhai-compute` 0.4.0 → 0.5.0; no consumer
+  raises its floor until sections 7 and 8 compose it.
+- [x] 2.2 Verify the section: `make -C domains/compute test` and `change-workflow run
   pre-commit end-delivery-when-funding-runs-out` passing. End-to-end: none; no lane can
   make an Alkahest escrow fail, so no row is owed (the design's "Verification"), and the
   composed step is proven at application integration in sections 7 and 8.
+  Done. End-to-end confirmed: none; no lane makes an Alkahest escrow fail. No
+  `Owed by validation:` line.
 
 ## 3. The delivery record's bound and the echo's link in the end journal
 

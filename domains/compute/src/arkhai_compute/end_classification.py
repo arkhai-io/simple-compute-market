@@ -1,4 +1,5 @@
-"""Interpret site ends and payment stops from retained compute command and Agreement evidence.
+"""Interpret site ends, payment stops and terminal settlement outcomes from retained
+compute command and Agreement evidence.
 
 The caller supplies journal facts; this module owns no storage, authority client
 or delivery effects. A site cause alone never establishes financial entitlement.
@@ -167,6 +168,38 @@ def classify_payment_stop(
     if event.cause == "terms":
         return "terms" if event.at >= term_end else "exhaustion"
     return None
+
+
+#: The settlement worker's terminal outcomes that end delivery: the escrow can no
+#: longer pay the seller. A collection pays the seller, and an answer that says
+#: nothing of the escrow -- ``manual_required``, or a generic status -- ends
+#: nothing.
+_UNCOLLECTED_OUTCOMES = frozenset({"expired", "reclaimed", "failed"})
+
+
+@dataclass(frozen=True)
+class _TermsStop:
+    at: int
+    cause: str = "terms"
+
+
+def classify_terminal_settlement(outcome: str, *, at: int, term_end: int) -> str | None:
+    """Classify the end a terminal settlement outcome makes, or ``None`` when it
+    ends nothing.
+
+    ``at`` is the instant the storefront observed the outcome. An uncollected
+    outcome is the mechanism's own verified answer that the escrow cannot pay
+    the seller, which says nothing of why, as a payment ``terms`` stop does; so
+    it is classified as one: the term end at or after the Agreement's end, and
+    exhaustion before it. ``collected``, ``manual_required`` and any other
+    string end nothing. Whether the record's own collection or reclaim
+    overrides the reported string is the caller's to decide before asking.
+    See openspec/specs/deal-lifecycle/spec.md, "Terminal settlement reaches end
+    service through one step in both compute domains".
+    """
+    if outcome not in _UNCOLLECTED_OUTCOMES:
+        return None
+    return classify_payment_stop(_TermsStop(at), entitlements={}, term_end=term_end)
 
 
 def classify_site_end(
