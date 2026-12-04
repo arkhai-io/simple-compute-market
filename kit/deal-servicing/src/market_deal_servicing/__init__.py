@@ -16,7 +16,10 @@ from .seller import (
     interrupt_command, interrupt_operation_key,
 )
 from .respondent import RespondentPoller
-from .servicing import AgreementRespondent, PoolBound, PoolBoundReader, RespondentPort, ServicingCycle
+from .servicing import (
+    AgreementRespondent, ListingPoolBinding, PoolBound, PoolBoundReader, RespondentPort, ServicingCycle,
+    UntrustedListing, registration_funding_bound,
+)
 from .retention import seller_retention
 from .terminal_settlement import TerminalClassifier, TerminalSettlement, TerminalSettlementRecord
 from .diagnostics import SellerBudgetDiagnostics, ServicingBudget
@@ -29,7 +32,8 @@ from .ingress import DeliveryIngress, SiteReportVerifier, VerifiedSiteEnd
 __all__ = [
     "RespondentPoller", "seller_retention",
     "TerminalClassifier", "TerminalSettlement", "TerminalSettlementRecord",
-    "AgreementRespondent", "PoolBound", "PoolBoundReader", "RespondentPort", "ServicingCycle",
+    "AgreementRespondent", "ListingPoolBinding", "PoolBound", "PoolBoundReader", "RespondentPort", "ServicingCycle",
+    "UntrustedListing", "registration_funding_bound",
     "SellerBudgetDiagnostics", "ServicingBudget",
     "LIFECYCLE_OPERATIONS", "LifecycleRouteBinding", "LifecycleRouteServices", "create_lifecycle_router",
     "lifecycle_outcome_capture",

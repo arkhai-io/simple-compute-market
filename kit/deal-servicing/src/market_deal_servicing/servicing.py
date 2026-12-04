@@ -82,6 +82,48 @@ def _bound_unavailable(site_id: str, pool_id: str) -> Literal[PoolBound.UNAVAILA
     return PoolBound.UNAVAILABLE
 
 
+class ListingPoolBinding(Protocol):
+    """The trusted binding of the listing a deal was accepted from: the site it
+    binds, and its pool, ``None`` where it binds a specific resource and no
+    pool."""
+
+    @property
+    def site_id(self) -> str: ...
+
+    @property
+    def pool_id(self) -> str | None: ...
+
+
+class UntrustedListing(ValueError):
+    """A deal's listing has no trusted binding to resolve its pool from."""
+
+
+def registration_funding_bound(
+    listing_id: str, binding: ListingPoolBinding | None, read: PoolBoundReader | None,
+) -> int | UnresolvedFundingBound | None:
+    """The unconfirmed-funding bound a deal's first registration records.
+
+    The pool is the one the listing's trusted binding names, which cannot
+    change under the deal. A binding naming no pool records none. Otherwise
+    ``read`` answers for that pool: a number, or none, recorded as answered;
+    unavailable, or no ``read`` on a registration path that holds no
+    projection, records the pool's identity unresolved, for each servicing
+    cycle to read again. A listing with no trusted binding is refused, never
+    recorded as none, which would drop a configured bound for the deal's whole
+    life. A read that raises fails the registration for its retry.
+    """
+    if binding is None:
+        raise UntrustedListing(
+            f"listing {listing_id!r} has no trusted binding to resolve the deal's pool from"
+        )
+    if binding.pool_id is None:
+        return None
+    answer = PoolBound.UNAVAILABLE if read is None else read(binding.site_id, binding.pool_id)
+    if answer is PoolBound.UNAVAILABLE:
+        return UnresolvedFundingBound(site_id=binding.site_id, pool_id=binding.pool_id)
+    return answer
+
+
 class RespondentPort(Protocol):
     """What a domain answers for respondent discovery."""
 

@@ -531,7 +531,7 @@ the modified "Each deal's servicing steps run in one kit-owned order", its scena
 `deal_lifecycle.py`, `delivery_lifecycle.py`, `domain_runtime.py`, `server.py`) and its
 integration tests.
 
-- [ ] 7.1 Add a port beside `delivery_deadline_for_pool`, wired to the site projections'
+- [x] 7.1 Add a port beside `delivery_deadline_for_pool`, wired to the site projections'
   pool-bound read (section 6), and pass it with the binding lookup to `register_delivery`
   (`delivery_records.py`) from the registration in `deal_lifecycle.py`: inside the
   registration transaction resolve the deal's pool from its trusted listing binding and
@@ -540,12 +540,58 @@ integration tests.
   unavailable); refuse a deal with no trusted binding with a diagnosis; let a failing
   lookup fail the registration for its retry (D13). Pass the same read to the
   composition's `ServicingCycle` as its pool-bound reader.
-- [ ] 7.2 Wire the settlement worker's terminal callback to the kit's step (section 5),
+  Done: `pool_bound_reader(site_projections)` in `deal_lifecycle.py` is the one reader,
+  mapping section 6's `PoolBoundUnavailable` to `PoolBound.UNAVAILABLE`; `server.py`
+  builds it over the app's `SiteProjectionState` and threads it through
+  `build_settlement_runtime` and `build_vm_settlement_composition` (`pool_bound=`) to
+  `VmDealLifecycle` and its `ServicingCycle`, and to the terminal step (7.2). Differs
+  from the plan: `VmDealLifecycle.register`, the payments deal's registration at
+  settle, builds its own `DeliveryRecord` as it already did, so it resolves the bound
+  itself (`registration_funding_bound` over `read_listing_binding`, section 6, on its
+  own connection) rather than through `register_delivery`; it reads the stored record
+  first and reads the pool only for a new one, so a repeat keeps the first answer.
+  `register_delivery(conn, negotiation_id, *, pool_bound=None)` records the bound the
+  same way for the paths that register lazily; only the terminal step passes it a
+  reader. Differs from the spec's "read … when it first registers the deal": the
+  readerless callers — `admit_delivery` (delivery admission), `record_delivery_end`
+  (refund completion) and `failure_actions._end_failed_delivery` — record the pool
+  unresolved, which the next cycle freezes. A payments deal always registers through
+  the lifecycle, with the reader, before its delivery is admitted, so only an Alkahest
+  deal is first registered readerless, and the rule never ends one: it has no payment
+  view. Threading the reader into the repository's admission was not worth that.
+  Outside the plan: the capture rule both storefronts share is one kit function,
+  `registration_funding_bound(listing_id, binding, read)` in
+  `market_deal_servicing.servicing`, with `UntrustedListing` (a `ValueError`) for no
+  trusted binding and a `ListingPoolBinding` protocol, so sections 7 and 8 record the
+  bound by one rule rather than two copies; unit, `kit/deal-servicing/tests/unit/
+  test_registration_funding_bound.py`, six cases, `make -C kit/deal-servicing test` 240
+  passed (the kit is already 0.6.0 in this change). The settle route answers a refused
+  registration as 409 with the diagnosis (`payment_settlement.py`, `_register`), both
+  when first verified and when a stored receipt is revalidated. A refund still lands
+  for such a deal: the refund path records the payment without the registration
+  (`_record_verified(..., refunding=True)`), and `record_delivery_end` journals no end
+  for a deal it cannot register, which was never delivered or serviced. Floors
+  raised: `arkhai-compute>=0.5.0`, `arkhai-kit-deal-servicing>=0.6.0`,
+  `arkhai-core-storefront>=0.21.0`; relocked.
+- [x] 7.2 Wire the settlement worker's terminal callback to the kit's step (section 5),
   composed with the family classifier (section 2) and the VM physical end, and remove
   `_terminal_requires_lease_truncation` and `truncate_lease_for_terminal_settlement`
   from `settlement_composition.py` and whatever only they used, so VM ends no deal on
   `manual_required` and leaves no terminal end pending (D4, D14).
-- [ ] 7.3 Prove both through the VM storefront's typed lifecycle client, at application
+  Done: `vm_terminal_settlement(sqlite_client, *, pool_bound=None, physical=None)`
+  builds the kit's `TerminalSettlement` over `classify_terminal_settlement`, the
+  `EndService` over `VmPhysicalEnd`'s `drive_physical` (`physical`, by default over the
+  storefront's own clients), the injected clock, and a `prepare` registering the deal
+  through `register_delivery` with the reader, so a deal the worker settles before its
+  delivery registered is registered inside the step's transaction; the worker's
+  `on_terminal` is that step. A deal whose listing has no trusted binding stays
+  unregistered: `prepare` logs it, and the step's own "no delivery record" refusal ends
+  nothing, never raising for the worker to retry (D14). Removed
+  `_terminal_requires_lease_truncation`, `truncate_lease_for_terminal_settlement`, the
+  `on_terminal` closure, and `delivery_lifecycle.request_delivery_end`, which only the
+  truncation used, with its now-unused imports; the unit test of the removed predicate
+  in `tests/unit/test_settlement_composition.py` went with it.
+- [x] 7.3 Prove both through the VM storefront's typed lifecycle client, at application
   integration: in `domains/vms/storefront/tests/integration/test_lifecycle_cycle.py`
   and `test_servicing_unreachable_authority.py`, a deal from a pool stating 900 seconds
   is listed ending once a stepped cycle past its paid-through instant plus 900 runs with
@@ -559,10 +605,59 @@ integration tests.
   `test_lifecycle_ends.py` or `test_abandon_truncation.py`, a worker reporting `failed`
   before the Agreement's end ends the deal classified exhaustion, `manual_required` and
   `collected` end nothing, and a collection reported as `terminal` ends nothing.
-- [ ] 7.4 Verify the section: the VM storefront's unit and integration suites and
+  Done, application integration over the in-process app with real SQLite and the
+  kit's payments engine behind `FakePaymentsClient`:
+  `test_servicing_unreachable_authority.py`, over the recurring world wired with
+  `pool_bound_reader` as `server.py` wires it: a deal from a pool stating the bound has
+  no end at funded + bound − 1 with the authority unavailable; at funded + bound + 1 its
+  end is recorded at funded + bound (`funding-unconfirmed:<funded>`, cause
+  `funding_unconfirmed`), classification pending, its terminate intent at that instant
+  dispatched to provisioning, nothing filed; readable again, the authority's `terms`
+  stop at the funded instant governs, classified exhaustion, and the local end is its
+  echo (`controlling_source_ref`), classified exhaustion, nothing filed. A deal from a
+  pool stating `none` at term end − 1 has no end, no selected end and no termination.
+  `test_lifecycle_cycle.py`: registration records 900 or none and a repeat neither
+  reads again nor changes it; a registration while the read answers unavailable records
+  the pool unresolved and a later cycle freezes 900, neither a changed pool (3600) nor a
+  re-settle moving it; a binding naming no pool records none without a read; a deal
+  with no trusted binding is refused by the settle route with 409 and the diagnosis
+  "listing 'vm-payment-listing' has no trusted binding", with no delivery and no
+  record; and such a deal is still refunded through the seller's typed client, whether
+  the refused settle or the refund recorded its payment, reversed once, evidence
+  `refunded`, no end journaled. `test_abandon_truncation.py`, library integration of
+  `vm_terminal_settlement` against real SQLite and the VM physical end over the fake
+  site's capacity runtime, passed as `physical` (it calls the step as the worker does,
+  not through the typed client): `failed` before the Agreement's end records
+  `settlement-terminal:obligation:…` cause `settlement_failed`, classified exhaustion,
+  and drives the delivered lease's termination; with no reservation it is released;
+  `manual_required`, `collected`, and `terminal` with a succeeded collection end
+  nothing; a deal settled before its registration whose listing has no trusted binding
+  is logged, nothing raised, recorded or asked of the site. Unit,
+  `tests/unit/test_settlement_composition.py`: the composition's lifecycle and its
+  servicing cycle hold the reader passed to `build_vm_settlement_composition`. The
+  world's pool states 900 seconds and the payer's balance funds two of the hour's four
+  periods, so funded + 900 falls before the term end. Differs from the plan: the
+  seller's list shows the deal `repair_required` with its deadline at funded + bound,
+  not `ending`, while the authority's reads go unanswered: the list's state reports the
+  unanswered reads, and its deadline the end. Test seam added: the site double,
+  `DeliverySite`, takes a `clock` stamping its activations, and the recurring world's
+  `settlement` passes it the lifecycle's; the unreachable-authority tests hold that
+  clock and the payments engine's at the Agreement's start, rounded up to the second,
+  and move them only by setting them (an activation stamped at the wall clock ahead of
+  a held clock left the delivery polling to the provisioning timeout).
+- [x] 7.4 Verify the section: the VM storefront's unit and integration suites and
   `change-workflow run pre-commit end-delivery-when-funding-runs-out` passing.
   End-to-end: section 9's rows in `e2e_vm_rate_servicing`; the VM lane's Alkahest
   markers (`e2e_deal` among them) re-verify a collected settlement ending nothing.
+  Done: `make -C domains/vms/storefront test-unit test-integration` 1170 passed (1
+  skipped) and 744 passed; `test_servicing_unreachable_authority.py` passed thirty runs in a row
+  with the held clock; `change-workflow run pre-commit` passing. The new tests import what only this
+  section adds, so `test-before` would fail at collection and shows nothing more.
+  `test_negotiate_controller.py::TestNegotiateNew::
+  test_an_exact_retry_is_answered_from_the_recorded_round` failed once in an earlier
+  full run and passed alone three times; it touches nothing this change does. End-to-end
+  confirmed as planned: section 9's rows in `e2e_vm_rate_servicing`, and the VM lane's
+  Alkahest markers for a collected settlement. No `Owed by validation:` line.
 
 ## 8. The bare-metal storefront's registration capture, cycle reader and terminal step
 
