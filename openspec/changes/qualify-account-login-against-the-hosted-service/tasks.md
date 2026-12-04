@@ -97,6 +97,20 @@ and, through its in-process use, `core/buyer/tests/integration/`.
   `ended=True` and a successful result while the worker was still exiting.
 - End-to-end: `e2e_account_login` (VM lane) exercises the rotating writeback
   refresh as part of login. Section 4 adds the rotation and logout stages.
+- Returned to design by implementation review 19 F1. The hosted account
+  service refuses a superseded refresh token `invalid_grant` within its reuse
+  grace (60 seconds; exactly 60 is still inside) and revokes nothing, and past
+  the grace refuses it and revokes the whole session. Its coordinator stated
+  this, and the owner routed it to the triage. The double instead accepts a
+  superseded token within the grace as a retry. That makes it more lenient
+  than its producer, so D3's premise that this was "the strict reading" is
+  wrong, and a second lane refresh that reused the first token would pass.
+  The owner agreed that the double mirrors the producer: within the grace it
+  refuses without revoking, and past the grace it revokes. D3 and the
+  `test-compatibility` delta's requirement for the double are revised in
+  design. That also decides whether the shared superseded-token probe asserts
+  the session's revocation, since a refusal alone no longer shows that the
+  grace has passed. Planning then amends this section and section 4.
 
 ## 2. The CLI serializes its refreshes per profile
 
@@ -210,6 +224,18 @@ in the `e2e-tests` package, `e2e-tests/config/config-vms-lane.yml`, and
       `change-workflow run pre-commit qualify-account-login-against-the-hosted-service`
       reports no failure.
       End-to-end: none yet; section 4's `e2e_account_login` stages use all three.
+- [ ] 3.5 Give the harness package an integration level (implementation review 19
+      F2, the owner's disposition): `e2e-tests/tests/integration/` for tests of the
+      harness's own helpers across a real boundary, with no stack; a
+      `test-integration` target in `e2e-tests/Makefile`, run wherever the repository
+      runs the harness's unit tests (the root `Makefile`'s `test-e2e-unit` step and
+      the local validation that calls it); and the level named in
+      `docs/guidance/repository/test-placement.md`, "Test file layout", and
+      `docs/development/TESTING.md`, "Four-Level Hierarchy". Move the real
+      loopback HTTP and TLS cases of `e2e-tests/tests/unit/test_account_browser.py`
+      there, keeping in `unit/` only cases that run without a socket. Verify: the
+      moved tests pass under `make -C e2e-tests test-integration`; `make -C
+      e2e-tests test-unit` collects none of them; the root target runs both.
 
 ### Notes
 
