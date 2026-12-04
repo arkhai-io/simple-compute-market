@@ -539,7 +539,7 @@ token"). Touches `e2e-tests/tests/e2e/roles/helpers/account_login_stages.py`,
 `e2e-tests/config/config-vms-lane.yml`, `e2e-tests/pyproject.toml` and
 `e2e-tests/tests/unit/`.
 
-- [ ] 4c.1 Give the stages the clock bound (D3, D11): `AccountLoginStages` takes a
+- [x] 4c.1 Give the stages the clock bound (D3, D11): `AccountLoginStages` takes a
       `clock_bound_seconds`, and `grace_end` returns the certificate's `iat` plus the
       grace plus the clock bound plus one second. The lane states
       `clock_bound_seconds: 0` in `config-vms-lane.yml`'s `account` section, with a
@@ -548,7 +548,15 @@ token"). Touches `e2e-tests/tests/e2e/roles/helpers/account_login_stages.py`,
       non-integer value naming it, as it reads the grace. Verify: unit cases in
       `e2e-tests/tests/unit/` for `grace_end` with a nonzero bound, and in
       `test_account_lane_settings` for the lane's bound being 0.
-- [ ] 4c.2 Probe the revocation in `prove_reuse_refused` (D3): having reached the
+      Done: `grace_end(issued_at, grace, clock_bound)`, and a shared
+      `whole_seconds(name, value)` refusing a missing, negative or non-integer value
+      (a bool among them) naming the setting, which the lane's fixture now uses for the
+      grace and the bound alike, failing the module with its message; section 5.2's
+      live settings can read the bound through it. Unit
+      (`test_account_login_stages.py`): `grace_end` with bounds 0 and 5, and
+      `whole_seconds`' value and each refusal; `test_the_lane_clock_bound_is_zero` in
+      `test_account_lane_settings.py`.
+- [x] 4c.2 Probe the revocation in `prove_reuse_refused` (D3): having reached the
       instant, present the superseded token through `AccountServiceClient.access_token`
       and assert `invalid_grant`; then read the session's current token from the
       profile — the one the second rotation stored — present it the same way, and assert
@@ -558,14 +566,56 @@ token"). Touches `e2e-tests/tests/e2e/roles/helpers/account_login_stages.py`,
       02c and the live module's. Verify: unit cases in `e2e-tests/tests/unit/` over the
       stage with a stand-in client — the order of presentation, and a current token
       answered failing naming the session.
-- [ ] 4c.3 Update `test_account_login.py`'s docstring and stage 02c's name, and the
+      Done: the stages take `profiles` and `client` through the constructor,
+      defaulting to the buyer home's profile service and `AccountServiceClient`, and
+      the rotation stage refreshes through the same client factory. Unit, over a
+      stand-in profile service, client and clock: the clock reached at `iat` + 60 + 5
+      + 1, then the superseded token and then the current token presented; a current
+      token answered fails "did not revoke the session"; a superseded token answered
+      fails before the current one is presented; a current token refused with
+      another error fails naming it; a session still holding the superseded token
+      fails before the second presentation, whose refusal would show nothing; and an
+      issuer failing without an OAuth refusal, at the metadata read or the refresh,
+      fails the stage without the client's message, which names the issuer's URL (the
+      unit case fails the metadata read). `change-workflow run test-before` against the
+      round's base fails at collection, on importing `whole_seconds`, which only this
+      section adds, so it shows the module is new rather than each case failing; the
+      lane's stage 02c is the probe's evidence beside it.
+- [x] 4c.3 Update `test_account_login.py`'s docstring and stage 02c's name, and the
       `e2e_account_login` marker's description in `e2e-tests/pyproject.toml`, to the
       probe's revocation (D3). Verify: the module collects under `e2e_account_login`
       and the description names the revocation.
-- [ ] 4c.4 Verification point: `make -C e2e-tests test-unit` (unit) and `make -C
+      Done: stage 02c is `test_02c_reuse_past_the_grace_is_refused_and_revokes_the_session`;
+      the docstring also names which stages are the lane's alone. The module collects
+      its 12 tests under `-m e2e_account_login`.
+- [x] 4c.4 Verification point: `make -C e2e-tests test-unit` (unit) and `make -C
       e2e-tests test-e2e-vm` (system, the VM lane) pass; `change-workflow run
       pre-commit qualify-account-login-against-the-hosted-service` reports no failure.
       End-to-end: `e2e_account_login` (VM lane).
+      Done: `make -C e2e-tests test-unit` passed (1,649 and one skip before the review
+      fixes, and again in the pre-commit hook's `make test` on the final tree). System, the VM lane: the stack built
+      from this tree by `make -C e2e-tests test-e2e-vm PROVISIONING_MODE=mock
+      E2E_MODULE=e2e_account_login IMAGE_SUFFIX=-qalogin` under the project
+      `qalogin-4c`, then, since the lane's Compose files and the runner name the bare
+      tags for the doubles, the chain and the runner, brought up with an override
+      naming the `-qalogin` images and run through `make -C e2e-tests
+      test-buyer-machine IMAGE_TAG=e2e-tests-qalogin BUYER_MODULE=e2e_account_login`
+      with the review fixes mounted: 12 passed. Stage 02c presented the code grant's
+      token and then the second rotation's, by fingerprint. The stack was taken down.
+      `change-workflow run pre-commit` passed.
+
+### Notes
+
+- The stages take their profile service and account service client through the
+  constructor; the lane passes neither, and the live module need not either.
+- `whole_seconds` is the shared reader for a setting of whole seconds; section 5.2
+  reads `ACCOUNT.CLOCK_BOUND_SECONDS` and the grace through it.
+- Running the VM lane in isolation: `test-e2e-vm` with `IMAGE_SUFFIX` builds
+  suffixed images but brings the stack up with the bare tags `compose.vms-lane.yml`,
+  `compose.payments-double.yml` and `compose.dev.yml` name, which another checkout
+  may own; a Compose override naming the suffixed images and `test-buyer-machine`
+  with `IMAGE_TAG` run the module on this change's images alone.
+- End-to-end confirmed: `e2e_account_login` (VM lane), stage 02c.
 
 ## 4d. The harness package has an integration level
 

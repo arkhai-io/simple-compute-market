@@ -1,4 +1,5 @@
-"""Hold the account settings to the double's fixture and the registry's issuer pin."""
+"""Hold the account settings to the double's fixture and the registry's issuer pin,
+and the lane's clock bound to 0."""
 
 from __future__ import annotations
 
@@ -40,3 +41,9 @@ def test_an_account_setting_mismatch_names_the_value(lane_account, name: str, ch
     lane_account[changed][name] = None
     with pytest.raises(AssertionError, match=rf"{name}: expected .*got"):
         _check(*lane_account)
+
+
+def test_the_lane_clock_bound_is_zero(lane_account) -> None:
+    # The double runs on lane time, so its clock is the runner's.
+    configured, _expected = lane_account
+    assert configured["clock_bound_seconds"] == 0

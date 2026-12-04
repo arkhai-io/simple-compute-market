@@ -18,11 +18,13 @@ payments:
 # issuer, client and grace restating tools/account-lane-double/fixtures/service.toml,
 # with the issuer entry the lane's registry pins. A repository test compares the
 # copies. The double is reached under the lane CA. These public development
-# values must never be used on a public network.
+# values must never be used on a public network. The clock bound, how far the
+# issuer's clock may trail the runner's, is 0: the double runs on lane time.
 account:
   issuer: "https://account-double:8443"
   client_id: arkhai-market-cli
   refresh_reuse_grace_seconds: 10
+  clock_bound_seconds: 0
   issuer_entry:
     issuer: "https://account-double:8443"
     audience: urn:arkhai:market

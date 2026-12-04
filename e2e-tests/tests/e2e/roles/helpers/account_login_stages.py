@@ -3,7 +3,9 @@
 The caller supplies its buyer home, trusted issuer and test clock. Only that
 caller programs or approves any account at its topology. The shared stages
 verify the certificate actually cached by each CLI grant, force the later
-refreshes through the normal certificate source and prove logout's revocation.
+refreshes through the normal certificate source, prove that reusing a superseded
+refresh token past the issuer's grace revokes its session, and prove logout's
+revocation.
 Evidence names account subjects, principals and token fingerprints. Access and
 refresh tokens stay in the temporary buyer state and the stage's memory.
 """
@@ -15,6 +17,7 @@ import logging
 import shlex
 import sys
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -59,10 +62,32 @@ class ObservedSession:
     certificate: str = field(repr=False)
 
 
-def grace_end(issued_at: int, grace_seconds: int) -> int:
-    """The first whole second certainly beyond the recorded refresh's grace."""
+_REFUSED = "refused the refresh token: "
 
-    return issued_at + grace_seconds + 1
+
+def grace_end(issued_at: int, grace_seconds: int, clock_bound_seconds: int) -> int:
+    """The first whole second the issuer's clock has certainly passed the grace by.
+
+    ``issued_at`` is the ``iat`` of the certificate the rotating refresh issued, in
+    the answer that superseded the token, so it marks the supersession to within
+    the grant's processing and its truncation to whole seconds, which the one
+    second covers. The issuer decides the grace on its own clock, which may trail
+    the runner's by up to ``clock_bound_seconds``; the runner waits that out.
+    """
+
+    return issued_at + grace_seconds + clock_bound_seconds + 1
+
+
+def whole_seconds(name: str, value: object) -> int:
+    """A setting's value as a whole number of seconds, at least 0.
+
+    Raises ``ValueError`` naming the setting for a missing, negative or
+    non-integer value.
+    """
+
+    if type(value) is not int or value < 0:
+        raise ValueError(f"{name} must be a whole number of seconds, at least 0; got {value!r}")
+    return value
 
 
 def log_refresh_token(stage: str, refresh_token: str) -> None:
@@ -73,7 +98,11 @@ def log_refresh_token(stage: str, refresh_token: str) -> None:
 
 
 class AccountLoginStages:
-    """Shared observations made in a prepared, isolated buyer home."""
+    """Shared observations made in a prepared, isolated buyer home.
+
+    ``profiles`` and ``client`` default to the buyer home's profile service and the
+    CLI's own account service client.
+    """
 
     def __init__(
         self,
@@ -83,20 +112,25 @@ class AccountLoginStages:
         issuer: AccountIssuer,
         subject: str,
         grace_seconds: int,
+        clock_bound_seconds: int,
         clock: LaneTime,
+        profiles: BuyerProfileService | None = None,
+        client: Callable[[], AccountServiceClient] | None = None,
     ) -> None:
         self.buyer = buyer
         self.service = service
         self.issuer = issuer
         self.subject = subject
         self.grace_seconds = grace_seconds
+        self.clock_bound_seconds = clock_bound_seconds
         self.clock = clock
         self._environment = buyer.environment()
-        self.profiles = BuyerProfileService(
+        self.profiles = profiles if profiles is not None else BuyerProfileService(
             ProfileRepository(profile_store_path(self._environment)),
             default_credential_registry(environ=self._environment),
             run_logs_directory=buyer.run_dir,
         )
+        self._client = client if client is not None else (lambda: AccountServiceClient(service))
 
     def _login_args(self) -> list[str]:
         secrets = self.buyer.home_dir / "secrets"
@@ -162,7 +196,7 @@ class AccountLoginStages:
         cache = self.cache(profile)
         cache.path.unlink(missing_ok=True)
         source = AccountCertificateSource(
-            profile, account, client=lambda: AccountServiceClient(self.service),
+            profile, account, client=self._client,
             profiles=self.profiles, cache=cache, now=self.clock.now,
             warn=lambda _message: _LOG.warning("the account certificate source gave a refresh warning"),
         )
@@ -177,11 +211,36 @@ class AccountLoginStages:
         return current
 
     def prove_reuse_refused(self, superseded: ObservedSession, refresh: ObservedSession) -> None:
+        """Past the grace ``refresh`` started, the superseded token is refused, and its
+        reuse has revoked the session: the session's current token is refused too.
+
+        The superseded token is presented first, since presenting the current token
+        first would rotate it and leave the reuse nothing to revoke that the probe
+        could observe.
+        """
+
         self.clock.reach(
-            grace_end(refresh.issued_at, self.grace_seconds),
+            grace_end(refresh.issued_at, self.grace_seconds, self.clock_bound_seconds),
             fixed_by_agreement=False, recorded_by_authority=True,
         )
         self._refuses_refresh(superseded.refresh_token, "superseded")
+        _profile, account = self.profiles.bound_profile(_PROFILE)
+        current = self._refresh_token(account)
+        if current == superseded.refresh_token:
+            # Its refusal would show nothing of the session's revocation.
+            raise AssertionError(
+                "the session still holds the superseded token, so nothing rotated it"
+            )
+        refusal = self._refresh_refusal(current, "current")
+        if refusal is None:
+            raise AssertionError(
+                "the issuer did not revoke the session on the superseded token's reuse: "
+                "it refreshed the session's current token"
+            )
+        if refusal != "invalid_grant":
+            raise AssertionError(
+                f"the issuer refused the session's current token with {refusal}, not invalid_grant"
+            )
 
     def logout(self) -> None:
         before, account = self.profiles.bound_profile(_PROFILE)
@@ -208,15 +267,27 @@ class AccountLoginStages:
         return self.profiles.load_secret(account.session).decode("utf-8")
 
     def _refuses_refresh(self, refresh_token: str, label: str) -> None:
-        client = AccountServiceClient(self.service)
-        metadata = client.metadata()
+        if self._refresh_refusal(refresh_token, label) != "invalid_grant":
+            raise AssertionError(f"the issuer did not refuse the {label} token with invalid_grant")
+
+    def _refresh_refusal(self, refresh_token: str, label: str) -> str | None:
+        """The OAuth error the issuer refuses ``refresh_token`` with, or ``None`` when
+        it answers the refresh; any other failure fails the stage."""
+
+        client = self._client()
         log_refresh_token(label, refresh_token)
         try:
-            client.access_token(metadata, refresh_token, MARKET_RESOURCE)
+            client.access_token(client.metadata(), refresh_token, MARKET_RESOURCE)
         except AccountLoginError as exc:
-            if str(exc).endswith("refused the refresh token: invalid_grant"):
-                return
-        raise AssertionError(f"the issuer did not refuse the {label} token with invalid_grant")
+            message = str(exc)
+            if _REFUSED in message:
+                return message.rsplit(_REFUSED, 1)[1]
+            # The client's message names the issuer's URL, which the stage's
+            # evidence omits, whether the metadata read or the refresh failed.
+            raise AssertionError(
+                f"the {label} token's refresh failed without an OAuth refusal"
+            ) from None
+        return None
 
 
 def _device_code(run: MarketRun) -> str:

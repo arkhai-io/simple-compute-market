@@ -1,11 +1,14 @@
 """Account login through the real buyer CLI in the VM lane.
 
 The lane programs a fresh account in its private double and checks its registry's
-issuer declaration. The shared stages then prove the code grant, two rotations,
-and refusal of the code-grant session's superseded token. A separate device
-grant uses the lane's approval control, then verifies the same profile and key.
-The lane's signed listing reads and broken-certificate refusal test registry
-admission before logout proves revocation of the device-grant session.
+issuer declaration; those two stages are the lane's alone. The shared stages then
+prove the code grant, two rotations, and, past the grace and the clock bound, the
+code-grant session's superseded token refused and its reuse revoking the session,
+so the session's current token is refused too. A separate device grant uses the
+lane's approval control, a stage of the lane's alone, then verifies the same
+profile and key. The lane's own signed listing reads and broken-certificate
+refusal test registry admission before logout proves revocation of the
+device-grant session.
 """
 
 from __future__ import annotations
@@ -22,7 +25,11 @@ from market_identity import AccountIssuer, IdentityScheme
 from core_buyer.account_login import AccountSettings
 from e2e_harness.settings import settings
 from tests.e2e.roles.buyer_cli import BuyerCli, MarketRun, _toml_quote, create_profiled_buyer_cli
-from tests.e2e.roles.helpers.account_login_stages import AccountLoginStages, ObservedSession
+from tests.e2e.roles.helpers.account_login_stages import (
+    AccountLoginStages,
+    ObservedSession,
+    whole_seconds,
+)
 from tests.e2e.roles.helpers.domain_deal import require_state
 from tests.e2e.roles.helpers.lane_time import LaneTime
 
@@ -61,6 +68,13 @@ def _account_setting(name: str) -> str:
     if not value:
         pytest.fail(f"ACCOUNT.{name} is not configured for this lane")
     return value
+
+
+def _account_seconds(name: str) -> int:
+    try:
+        return whole_seconds(f"ACCOUNT.{name}", settings.get(f"ACCOUNT.{name}"))
+    except ValueError as error:
+        pytest.fail(str(error))
 
 
 @pytest.fixture(scope="module")
@@ -126,15 +140,15 @@ def account_stages(account_buyer: BuyerCli, account_state: AccountLoginState,
     assert account_state.account is not None
     assert lane_time is not None, "the VM account-login lane needs its injected time"
     issuer = AccountIssuer.model_validate(settings.get("ACCOUNT.ISSUER_ENTRY"))
-    grace = settings.get("ACCOUNT.REFRESH_REUSE_GRACE_SECONDS")
-    assert type(grace) is int and grace >= 0, "ACCOUNT.REFRESH_REUSE_GRACE_SECONDS must be nonnegative"
     return AccountLoginStages(
         account_buyer,
         AccountSettings(
             issuer=_account_setting("ISSUER"), client_id=_account_setting("CLIENT_ID"),
             ca_bundle_path=Path(_account_setting("CA_BUNDLE_PATH")),
         ),
-        issuer=issuer, subject=account_state.account.subject, grace_seconds=grace, clock=lane_time,
+        issuer=issuer, subject=account_state.account.subject,
+        grace_seconds=_account_seconds("REFRESH_REUSE_GRACE_SECONDS"),
+        clock_bound_seconds=_account_seconds("CLOCK_BOUND_SECONDS"), clock=lane_time,
     )
 
 
@@ -164,7 +178,9 @@ class TestStage02_Rotation:
         require_state(account_state, "first_refresh")
         account_state.second_refresh = account_stages.rotate(account_state.first_refresh)
 
-    def test_02c_the_superseded_token_is_refused_after_grace(self, account_stages, account_state):
+    def test_02c_reuse_past_the_grace_is_refused_and_revokes_the_session(
+        self, account_stages, account_state,
+    ):
         require_state(account_state, "code", "first_refresh", "second_refresh")
         account_stages.prove_reuse_refused(account_state.code, account_state.first_refresh)
         account_state.reuse_refused = True
