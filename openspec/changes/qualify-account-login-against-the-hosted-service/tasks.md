@@ -693,7 +693,7 @@ against a prepared topology" (`test-compatibility`, added). Touches
 `e2e-tests/tests/e2e/roles/helpers/` (a web-client evidence helper and
 `live_verification.py`) and `e2e-tests/tests/unit/`.
 
-- [ ] 5.1 Add the web-client evidence helper (D5): it reads the file
+- [x] 5.1 Add the web-client evidence helper (D5): it reads the file
       `ACCOUNT.WEB_CLIENT_EVIDENCE` names, refusing a missing or unreadable file, or a
       `format` other than `arkhai.e2e.web-client-request.v1`, as a blocked skip naming
       the requirement; verifies the request with `verify_request_evidence`, trusting
@@ -706,7 +706,19 @@ against a prepared topology" (`test-compatibility`, added). Touches
       identity kit — one passing file; a request signed by another key; one carrying an
       `account`; an answer signed by another authority, an authority not in the
       audience, a non-2xx status, another request ID; and each skip.
-- [ ] 5.2 Read the live module's settings (D11): `ACCOUNT` `ISSUER`, `CLIENT_ID`,
+      Done: `tests/e2e/roles/helpers/web_client_evidence.py`,
+      `read_web_client_evidence` (the skips; no file named is a skip too) and
+      `verify_web_client_evidence`. Each record is parsed as the kit's version 3
+      `RequestRecord` or `ResponseRecord`, so a record naming another protocol or
+      missing a field fails naming the field, and a body that is not base64 fails;
+      the answer's method is read from its signed record, since the kit's
+      `ResponseEvidence` carries none. Unit (`test_web_client_evidence.py`, 24 cases,
+      records signed with the kit's `sign_market_request` and `sign_market_response`):
+      as planned, plus a request of another role, an altered request, an answer to
+      another method or operation, a request or response record naming version 2's
+      protocol, a record missing its proof, a request or response body that is not
+      base64, a file that is not UTF-8, and no file named.
+- [x] 5.2 Read the live module's settings (D11): `ACCOUNT` `ISSUER`, `CLIENT_ID`,
       `SUBJECT`, `REFRESH_REUSE_GRACE_SECONDS`, `CLOCK_BOUND_SECONDS` (a whole number of
       seconds, at least 0, as section 4c's lane fixture reads it), `ISSUER_ENTRY` (parsed with the
       identity kit's `AccountIssuer`), `WEB_CLIENT_EVIDENCE`, `WEB_CLIENT_AUTHORITY`
@@ -719,10 +731,42 @@ against a prepared topology" (`test-compatibility`, added). Touches
       required setting fails naming it. Verify: unit cases in
       `e2e-tests/tests/unit/test_live_verification.py` and beside it for each skip and
       failure.
-- [ ] 5.3 Verification point: `make -C e2e-tests test-unit` (unit) passes;
+      Done: in `live_verification.py`, `account_live_settings` (`AccountLiveSettings`)
+      and `account_provenance` (`AccountProvenance`), the latter sharing the payments
+      modules' provenance skip, which no longer asks a payments revision of it. The
+      grace and the clock bound are read through section 4c's `whole_seconds`;
+      `ISSUER_ENTRY` is a mapping or, from an environment variable, its JSON, and must
+      name `ISSUER`; `SUBJECT` must be a UUID; `WEB_CLIENT_AUTHORITY` a complete
+      principal. An unset `WEB_CLIENT_EVIDENCE` is left to 5.1's skip rather than
+      failing, since the spec makes a missing evidence file a blocked skip.
+      `PROXY_URL` is read here; how it is applied is the module's (6.1). Also
+      `require_reuse_wait`, the check 6.1 makes before its first stage that the wait's
+      bound exceeds grace + clock bound + 1 s, failing naming both. Unit, beside
+      `test_live_verification.py` in `test_account_live_settings.py` (26 cases): the
+      settings read whole, the entry as JSON, each missing required setting and no
+      `ACCOUNT` section failing naming it, a CA bundle or control token failing, each
+      malformed value, the provenance read whole and its skip naming each missing
+      setting, and the wait check, passing one second inside the bound and failing at
+      it.
+- [x] 5.3 Verification point: `make -C e2e-tests test-unit` (unit) passes;
       `change-workflow run pre-commit qualify-account-login-against-the-hosted-service`
       reports no failure.
       End-to-end: none in a lane; section 6's module uses both.
+      Done: the section's unit cases (50) and `test_live_verification.py` passed;
+      `change-workflow run pre-commit` passed (`make lock`, `validate-local` with
+      `check-packaging` and the full `make test`, whose harness unit level ran these
+      cases, the workflow's checks and `check-repository`). End-to-end confirmed: none.
+
+### Notes
+
+- Section 5's tests all import what the section adds, so against the round's base
+  they fail at collection rather than at an assertion.
+- `live_verification.py` takes `whole_seconds` from `account_login_stages`, so it
+  reads the grace and the clock bound as the lane fixture does (a whole number,
+  0 allowed), beside the payments terms' own parser (positive, decimal text
+  allowed).
+- End-to-end confirmed: none in a lane; section 6's `e2e_account_login_live` is
+  to read both helpers.
 
 ## 6. The live module and its topology requirements
 
