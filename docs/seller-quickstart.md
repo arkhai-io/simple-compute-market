@@ -21,15 +21,32 @@ buyer-side escrow requirements.
 
 ## Prerequisites
 
+- Have the registry operator approve the seller principal for publication and
+  provide the registry URL, its response-signing authority and principal, and a
+  write token if that registry requires one. The seller owns the canonical
+  signing key and keeps its private credential in the deployment secret store;
+  the registry pin is public verification data, not a seller credential.
+- The seller operator owns the storefront administrator key and the site
+  operator owns the provisioning administrator credential. The storefront's
+  configured service-peer pin identifies the provisioning site's signing
+  authority. Keep each credential in its component's secret boundary; do not
+  reuse the registry write token as an administrator key.
+- For paid offers, the seller owns the payment-service account and its API key;
+  place that key in the payments Secret overlay. A TEST rental uses test-mode
+  settlement and test funds, never a live payment account.
+- If you offer contact exchange, configure the seller's contact and profile in
+  `[Settlement.contact]` and keep the introduction-custody keyset in
+  `[introduction_custody]` in the Secret overlay. A contact is revealed only to
+  the accepted buyer; it is not a registry credential.
 - A canonical public marketplace identity and matching signing material
   injected through `ARKHAI_IDENTITY_CREDENTIAL`.
 - A listing registry URL, authority principal pin, and any write-scoped bearer
   token required to publish.
 - For Alkahest settlement only: an EVM wallet funded with gas and the accepted
   token, an RPC URL, and the deployed Alkahest address file.
-- A KVM-capable host: `egrep -c "(vmx|svm)" /proc/cpuinfo > 0`, `libvirtd`
-  running, your ansible user has passwordless sudo and is in the `libvirt`
-  group.
+- A KVM-capable host: `grep -Eq "(^|[[:space:]])(vmx|svm)([[:space:]]|$)" /proc/cpuinfo`
+  succeeds, `libvirtd` is running, and your ansible user has passwordless
+  sudo and is in the `libvirt` group.
 
 ## 1. Get the code and build
 
@@ -432,32 +449,125 @@ document declaring them before it starts.
 
 ## 5. Bring it up
 
-`compose/seller.yml` bundles the storefront and provisioning services. It needs
-three operator-provided files: `config.seller.toml`, and the SSH private key and
-host definitions document from the previous section, which it mounts into the
-provisioning service and names with `PROVISIONING_HOST_DEFINITIONS_PATH`. Pass
-absolute paths via env to avoid docker compose's
-relative-path-resolves-from-the-compose-file gotcha:
+`compose/seller.yml` bundles the storefront and provisioning services, but it is
+topology only: its required public identity values and private identity
+environment-file paths have no defaults. It also does not mount the storefront
+Secret overlay. Keep the operator's inputs in the ignored local directory
+`deploy-base-sepolia/`; do not copy development identity files from
+`dev-env/identities/` into a public deployment.
 
 ```bash
-SELLER_CONFIG_PATH="$PWD/config.seller.toml" \
-SELLER_SSH_PRIVKEY="$PWD/keys/id_ed25519" \
-SELLER_HOST_DEFINITIONS="$PWD/host-definitions.yaml" \
-docker compose -f compose/seller.yml up -d
+mkdir -p deploy-base-sepolia
+```
 
-docker compose -f compose/seller.yml logs -f seller-storefront
+Create `deploy-base-sepolia/compose.local.yml` with the read-only mount for the
+storefront Secret overlay. The image sets `XDG_CONFIG_HOME=/etc`, and the
+storefront reads `/etc/arkhai/storefront.secrets.toml` after its public
+`storefront.toml`:
+
+```yaml
+services:
+  seller-storefront:
+    volumes:
+      - ${SELLER_SECRET_CONFIG_PATH:?set storefront Secret overlay}:/etc/arkhai/storefront.secrets.toml:ro
+```
+
+Create a local Compose interpolation file at
+`deploy-base-sepolia/compose.env`. Set every path to an absolute path and use
+the exact public principals supplied by the registry and provisioning-site
+operators. The Compose file requires both private signer environment files and
+all six public identity fields; `config --quiet` will fail if one is missing:
+
+```dotenv
+SELLER_CONFIG_PATH=/absolute/path/config.seller.toml
+SELLER_SSH_PRIVKEY=/absolute/path/keys/id_ed25519
+SELLER_HOST_DEFINITIONS=/absolute/path/host-definitions.yaml
+SELLER_SECRET_CONFIG_PATH=/absolute/path/deploy-base-sepolia/storefront.secrets.toml
+SELLER_IDENTITY_ENV_FILE=/absolute/path/deploy-base-sepolia/storefront.identity.env
+SELLER_PROVISIONING_IDENTITY_ENV_FILE=/absolute/path/deploy-base-sepolia/provisioning.identity.env
+SELLER_IDENTITY_SCHEME=<storefront-principal-scheme>
+SELLER_IDENTITY_IDENTIFIER=<storefront-principal-identifier>
+SELLER_PROVISIONING_IDENTITY_SCHEME=<site-service-principal-scheme>
+SELLER_PROVISIONING_IDENTITY_IDENTIFIER=<site-service-principal-identifier>
+SELLER_PROVISIONING_ADMIN_IDENTITY_SCHEME=<site-admin-principal-scheme>
+SELLER_PROVISIONING_ADMIN_IDENTITY_IDENTIFIER=<site-admin-principal-identifier>
+```
+
+The storefront principal in this file must match `[identity.principal]` in
+`config.seller.toml`. The provisioning service principal must match the
+configured site's service peer, and the provisioning admin principal must be
+the site's authorized administrator. Each identity environment file contains
+its own `ARKHAI_IDENTITY_CREDENTIAL` from the corresponding credential store;
+keep those files mode `0600` and never put their contents in this Compose file.
+The file format is one environment assignment per signer, for example
+`ARKHAI_IDENTITY_CREDENTIAL=<storefront-private-signing-credential>`; replace
+the placeholder from your credential store without printing the credential.
+The Secret overlay holds `[introduction_custody] keyset`, the Alkahest wallet
+private key, and any registry write token or Arkhai Payments API key this
+deployment uses, not public configuration. Create it with mode `0600` and
+protect it according to the
+[introduction-custody configuration](../openspec/specs/introduction-custody/configuration.md).
+
+Define one helper so every later Compose command uses the same inputs and
+overlay. Run it from the repository root:
+
+```bash
+seller_compose() {
+  docker compose --env-file "$PWD/deploy-base-sepolia/compose.env" \
+    --project-directory "$PWD" \
+    -f compose/seller.yml \
+    -f deploy-base-sepolia/compose.local.yml "$@"
+}
+```
+
+Before starting services, render the complete configuration in a clean shell.
+This only parses Compose configuration; it does not connect to Docker or start
+hosts. `--quiet` avoids printing resolved environment values:
+
+```bash
+env -i PATH="$PATH" HOME="$HOME" docker compose \
+  --env-file "$PWD/deploy-base-sepolia/compose.env" \
+  --project-directory "$PWD" \
+  -f compose/seller.yml \
+  -f deploy-base-sepolia/compose.local.yml config --quiet
+```
+
+For the introduction-first walkthrough in the next section, configure the
+enabled contact mechanism, seller contact, public profile, and contact-exchange
+priority in `config.seller.toml` before this first startup. Put the required
+`[introduction_custody] keyset` in the storefront Secret overlay before startup
+as well. Keep the intended pool out of eligible capacity until the storefront
+is paused and its introduction-only override is installed.
+
+```bash
+seller_compose up -d
+seller_compose logs -f seller-storefront
 ```
 
 Smoke-test that the provisioning container reaches each host with the mounted
 key, naming the host's `ssh_host` and `ssh_user` from its entry:
 
 ```bash
-docker compose -f compose/seller.yml exec seller-provisioning ansible all \
+seller_compose exec seller-provisioning ansible all \
   -i '<ssh_host>,' -u <ssh_user> \
   --private-key /home/appuser/.ssh/id_ed25519 -m ping
 ```
 
-`SUCCESS / ping: pong` means a settled deal will create a VM on that host.
+`SUCCESS / ping: pong` confirms the provisioning container can reach the host
+through SSH and Ansible. It does not test VM creation; that also depends on the
+host's KVM/libvirt prerequisites and a settled deal.
+
+The real seller stack above uses SSH and Ansible to provision KVM hosts. The
+separate development mock stack can be started with:
+
+```bash
+PROVISIONING_MODE=mock docker compose -p simple-market-service \
+  -f compose.vms.yml -f compose.vms-local.yml up -d
+```
+
+This path proves mock delivery only. It does not exercise the KVM/Ansible
+seller stack, a real VM rental, or buyer SSH access. It uses committed
+development identities and must never be used on a public network.
 
 Keep `admin_api_key`, `ARKHAI_IDENTITY_CREDENTIAL`, and any Alkahest wallet
 private key in the deployment's secret boundary rather than a committed
@@ -480,24 +590,66 @@ market-storefront config migrate --scope publication --check
 market-storefront config migrate --scope publication --write --backup
 ```
 
-The storefront then publishes on its own. It derives listings from every
-advertisable pool its trusted sites project, publishes them, refreshes open
-listings when their terms change, and closes those whose source no longer
-supports them. To see what its next publication cycle would do, or to run one
-now rather than wait for the timer:
+The storefront publishes automatically from its trusted site projections. A dry
+run does not pause publication or pull newly staged inventory. Use the same
+staging sequence for a clean start and after every restart:
 
-```bash
-docker compose -f compose/seller.yml exec seller-storefront \
-  market-storefront publish --dry-run
-docker compose -f compose/seller.yml exec seller-storefront \
-  market-storefront publish
-```
+1. Start with no capacity eligible for the intended new offer. Before a
+   restart, capture existing signed listings and accepted deals by ID; after
+   restart, assume publication and projection loops are running again and do
+   not expect those existing registry records to disappear.
+2. Pause the storefront's lifecycle loops through the authenticated
+   `POST /api/v1/admin/lifecycle/pause` operation, then read
+   `GET /api/v1/system/status` and confirm the lifecycle loops report paused.
+   This is process-local: a restart clears the pause. It does not pause buyer
+   negotiations.
+3. At the selected provisioning site, stage the intended pool and capacity.
+   Read the configured site's `GET /api/v1/capacity/site-resource-pools/version`
+   and, when the VM source uses capacity buckets,
+   `GET /api/v1/capacity/site-capacity-buckets/version`. Confirm the site ID
+   matches this storefront's `[capacity.sites]` entry.
+4. While the storefront remains paused, explicitly pull the new projection:
 
-`market-storefront publish --abort-all` closes every open listing as the seller.
-Publication never reopens a listing its seller closed; resume a listing to re-list
-it. The storefront's lifecycle pause (`POST /api/v1/admin/lifecycle/pause`) holds
-publication with its other loops without affecting trading, and a cycle can still
-be run or previewed while held. Inspect readiness without publishing:
+   ```text
+   POST /api/v1/admin/capacity/projections/refresh
+   ```
+
+   In its response, find the configured site and each relevant family. Require
+   `state: loaded`, a revision and digest matching the site's post-change
+   version, and a `fetched_at` later than the staging change. A missing,
+   mismatched, stale, invalid, unavailable, or not-loaded family is not proof
+   of empty inventory: stay paused and resolve it before continuing.
+5. Choose the first offer while the loops are still held. For the
+   introduction-first walkthrough, install the introduction-only override
+   shown in [First offers and buyer discovery](#first-offers-and-buyer-discovery)
+   with `market-storefront pool-override set --file <file>` before the first
+   resume. Do not resume with the pool's general settlement clauses while this
+   introduction-only offer is still the intended first listing.
+6. Check the effective pool terms before preview. Read the site declaration,
+   storefront pricing settings, and the per-pool override with
+   `market-storefront pool-override get --site <site_id> --pool <pool_id> --mode vm`.
+   The dry-run report identifies the publication action and source; it does not
+   report every settlement term.
+7. Preview the next cycle while paused:
+
+   ```bash
+   seller_compose exec seller-storefront \
+     market-storefront publish --dry-run
+   ```
+
+   Confirm the report names the intended candidate and source. Read the
+   configured registry and verify that a new candidate has not been published
+   while the storefront is paused. On a rerun, capture and compare existing
+   signed listings and accepted deals by ID instead of expecting them to be
+   absent. If the report omits the intended candidate or source, stay paused.
+8. Resume with the authenticated `POST /api/v1/admin/lifecycle/resume`
+   operation. Read the signed listing from the intended registry and verify
+   its publisher, listing ID, resource, and settlement options. Save the seller
+   and listing IDs for safe reruns and retirement.
+
+Do not use `market-storefront publish --abort-all` to retire one listing: it
+closes every open seller listing. Publication does not reopen a listing the
+seller closed. Inspect readiness without publishing:
 
 ```bash
 market-storefront settlement status --json
@@ -520,9 +672,113 @@ until an option returns; `settlement_mechanism_unknown` while such a mechanism
 only cannot be reached, its open listings held. A site no cycle has derived since
 start is absent, and an entry is logged when it first appears and when it clears.
 
-A buyer can now run
-`market buy --resource 'gpu_model=H200' --settlement 'mechanism=alkahest.v1'`
-and receive the connection details of a VM created on one of your hosts.
+### First offers and buyer discovery
+
+Configure contact exchange with an enabled mechanism, a seller contact for the
+selected site, and a named public profile. For a single site named `default`,
+add the mechanism to the existing `[Settlement].priority` list and configure
+the contact and profile like this:
+
+```toml
+[Settlement.contact]
+enabled = true
+
+[Settlement.contact.origins.default]
+contact_payload = { email = "<SELLER_CONTACT>" }
+
+[Settlement.contact.profiles.default]
+channel = "email"
+terms = "<PUBLIC_RESPONSE_TERMS>"
+```
+
+The existing `[Settlement]` table must include `"contact-exchange.v1"` in its
+`priority` list. Put `[introduction_custody] keyset` only in the storefront
+Secret overlay, never in `config.seller.toml`. The contact is never published;
+the profile's channel and terms are public. See
+[contact-exchange configuration](../openspec/specs/contact-exchange-settlement/configuration.md#contact-exchange-contacts)
+and [introduction-custody configuration](../openspec/specs/introduction-custody/configuration.md).
+Offer the pool by introduction alone while qualifying that path. For example,
+a VM pool override uses this shape (replace the site and pool IDs with the
+configured values):
+
+```json
+{
+  "site_id": "default",
+  "pool_id": "vm-default",
+  "offering_mode": "vm",
+  "settlements": [
+    {
+      "mechanism": "contact-exchange.v1",
+      "asset": "introduction",
+      "mechanism_input": {"profile": "default"}
+    }
+  ]
+}
+```
+
+Apply the override with `market-storefront pool-override set --file <file>`
+while lifecycle loops are held, before the first resume. Then continue the
+staged preview and signed-readback sequence above. This first offer exchanges
+contacts without payment, reservation, or provisioning. After the introduction
+path completes, start the reserved TEST follow-on by holding loops again,
+staging and refreshing its intended capacity, replacing the override's
+settlement clause with the enabled Base Sepolia Alkahest TEST clause from the
+configuration example above, and reapplying the updated override with
+`market-storefront pool-override set --file <file>`. Check its effective terms
+and preview before the next deliberate resume. If a service restart is needed
+to change configuration, use the provisioning site's supported capacity
+declaration operation to suppress the intended new capacity first, restart,
+and immediately repeat the held sequence; do not rely on a prior pause
+surviving a restart. Use only TEST funds for one reserved rental. Verify each
+offer in the signed registry before inviting a buyer. A buyer can discover and
+inspect them with the configured registry client:
+
+```bash
+market listing list --resource 'gpu_model=H200 gpu_count>=1'
+market listing show <listing_id>
+```
+
+For the introduction offer, the buyer selects the advertised option ID with
+`market vm request-introduction <listing_id> --option-id <option_id>`; this
+negotiates the rateless option and provisions nothing. For the reserved TEST
+offer, the buyer selects the advertised TEST mechanism and duration with
+`market buy`; with the guide's Base Sepolia clause, the buyer's invocation is:
+
+```bash
+market buy \
+  --resource 'gpu_model=H200 gpu_count>=1' \
+  --settlement 'mechanism=alkahest.v1 alkahest.chain=base_sepolia' \
+  --duration-hours 1 \
+  --settlement-timeout 1800 \
+  --yes
+```
+
+This uses test-chain funds and, on success, returns the VM connection details.
+See the [buyer quickstart](buyer-quickstart.md) for identity setup, settlement
+selection, and the exact purchase options. Keep the original seller, pool, and
+offer identities for retries; after a timeout, read the buyer run log or the
+authoritative registry before repeating an operation.
+
+After an accepted deal, use the signed deal and provisioning records to confirm
+the expected reservation and delivery. A published listing or a successful
+Ansible ping alone is not evidence that a rental completed.
+
+### Restart and targeted retirement
+
+After restarting either service, assume lifecycle loops resumed. Read and
+record existing signed listings and accepted deals by ID; a restart does not
+mean existing registry records should be absent. Repeat the pause, site-version
+check, projection refresh, effective-terms check, and preview sequence before
+exposing changed supply. Require a not-yet-published candidate to remain absent
+while paused, but compare an already published listing with its captured signed
+record. Deliberately resume and verify the intended signed listing. Capture the
+exact seller and listing IDs from the signed registry read-back. To retire one
+offer, call the authenticated seller
+`POST /api/v1/listings/{listing_id}/close` operation for that captured ID, then
+run `market listing show <listing_id>` against the configured registry and
+confirm its authoritative state is closed. Re-read the seller's other listings
+and existing deal records; confirm they remain unchanged. After a timeout,
+perform these reads before deciding whether to retry the same close request.
 
 ## Offering on-demand and spot
 
@@ -625,6 +881,9 @@ dispute_window_seconds = 1296000
 - **A spot seller's stop.** `market-storefront deals preempt <negotiation-id>
   --operation-key <key>` submits the seller's notice at the payment authority, which
   stops the deal once the notice has run.
+- **A buyer's stop.** The buyer runs `market end --from <run_id>`; billing stops
+  at the payment authority under the agreed notice, and service continues until
+  the stop takes effect. A spot seller uses the preemption command above.
 - **Withdrawal.** Remove the `[Settlement.rate_servicing.arkhai_payments]` table, or
   empty its `treatments`, and restart the storefront, which reads the declaration
   when it starts. It then publishes no recurring option, refusing each recurring
@@ -691,3 +950,19 @@ lived in: the migration after its v0.3.0 baseline drops them
   host identity in authoritative provisioning inventory.** Domain projections
   preserve that identity so the site ledger prevents cross-mode double selling.
 - **`agent_id` must be a Python identifier** — no dashes.
+- **A healthy storefront with no listing.** Check `site_projections`, then
+  `publication_derivation` in system status. Confirm the configured site and
+  pool are eligible, projection generations are current, and effective terms
+  admit the offer.
+- **A listing appears in the wrong registry.** Compare the active
+  `[registry].urls` and authority pins with the registry used for signed
+  read-back; do not infer publication from storefront health.
+- **Resource and offer regions differ.** The pool's declared region is the
+  listing's region. Correct the pool or its intended offer before previewing.
+- **A recurring option is absent.** Confirm
+  `[Settlement.rate_servicing.arkhai_payments]` declares servicing for its
+  treatments and that the recurring offer's effective terms are valid.
+- **The rental window is too short.** Its maximum duration must leave room for
+  approval, delivery, and the applicable whole billing period; increase the
+  intended bound or choose a shorter approval/delivery promise before
+  publishing.
