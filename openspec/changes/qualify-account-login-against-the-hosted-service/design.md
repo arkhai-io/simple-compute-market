@@ -305,8 +305,8 @@ exact body, as the registry keeps a publication:
     "record": {
       "protocol": "<the version 3 request profile>",
       "principal": "ed25519:9mQ3vX2kq8sJdLr0aYbWcZtNeHf1uGpRiOxTyEwKjVs",
-      "role": "buyer", "method": "GET", "query": "?limit=5",
-      "operation": "registry.listings.list",
+      "role": "buyer", "method": "GET", "query": "?limit=1",
+      "operation": "listing.list",
       "request_id": "01JF3K7Q2W9X8Y6Z5A4B3C2D1E",
       "timestamp": 1796300000, "origin": 1796300000,
       "audience": ["<the registry's principal>"],
@@ -318,7 +318,7 @@ exact body, as the registry keeps a publication:
     "record": {
       "protocol": "<the version 3 response profile>",
       "principal": "<the registry's principal>",
-      "status": 200, "method": "GET", "operation": "registry.listings.list",
+      "status": 200, "method": "GET", "operation": "listing.list",
       "request_id": "01JF3K7Q2W9X8Y6Z5A4B3C2D1E",
       "timestamp": 1796300001, "proof": "Lm2p…"
     }

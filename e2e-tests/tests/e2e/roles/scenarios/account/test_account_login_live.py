@@ -21,7 +21,8 @@ made, failed or unproven at its end (``helpers/qualification.py``); a stage whos
 prerequisite an earlier stage did not leave is a skip, so the observation it
 serves is unproven rather than failed. A login nothing approved — still waiting
 at LIVE.POLL_BOUND_SECONDS, or given up by ``market`` as its own wait ran out —
-is a blocked skip naming the topology's approval policy. Its settings and
+with no answer but a page awaiting a person is a blocked skip naming the
+topology's approval policy. Its settings and
 topology requirements are ``e2e-tests/README.md``'s "Live verification".
 """
 

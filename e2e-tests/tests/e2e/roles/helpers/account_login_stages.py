@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import shlex
 import subprocess
 import sys
@@ -21,6 +22,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from market_identity import (
     AccountBinding,
@@ -71,11 +73,14 @@ class ObservedSession:
 
 
 _REFUSED = "refused the refresh token: "
+#: A URL in what ``market`` printed.
+_URL = re.compile(r"\b[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
 
 
 class LoginUnapproved(AssertionError):
     """A login nothing approved: still waiting at the stage's bound, or given up
-    by ``market`` as its own wait ran out with no sign-in made.
+    by ``market`` as its own wait ran out with no sign-in made, with no answer but
+    a page awaiting a person.
 
     An assertion failure, so a stage that runs against a double fails; a caller for
     whom an approval is a policy its topology applies catches this alone and reads
@@ -162,9 +167,10 @@ class AccountLoginStages:
         A login that has not exited within ``bound`` seconds, or that ``market``
         gave up as its loopback listener's own wait ran out, is waiting for a
         callback its browser step never made. Where that step ended on a page
-        answered 2xx, awaiting a person, or printed nothing, it raises
-        ``LoginUnapproved``; where the account service answered it otherwise, a
-        refusal or an error, the stage fails naming the reason and status.
+        answered 2xx, awaiting a person, it raises ``LoginUnapproved``; where the
+        account service answered it otherwise, a refusal or an error, the stage
+        fails naming the reason and status, and where the step printed no
+        outcome, it fails naming the browser step.
         """
         browser = Path(sys.executable).parent / "arkhai-e2e-account-browser"
         if not browser.is_file():
@@ -185,7 +191,7 @@ class AccountLoginStages:
             raise _undelivered_code_login(
                 run.stderr(), "gave up waiting for its browser step's loopback callback",
             )
-        assert run.returncode == 0, f"market code-grant login exited {run.returncode}"
+        assert run.returncode == 0, self._exited("code-grant login", run.returncode, run.stderr())
         return self.observe("code-grant login")
 
     def start_device_login(self, previous: ObservedSession) -> tuple[MarketRun, str]:
@@ -216,7 +222,7 @@ class AccountLoginStages:
                 ) from None
             if result != 0 and any(text in run.stderr() for text in _DEVICE_EXPIRED):
                 raise LoginUnapproved("market device-grant login's code expired unapproved")
-            assert result == 0, f"market device-grant login exited {result}"
+            assert result == 0, self._exited("device-grant login", result, run.stderr())
         finally:
             if not run.exited:
                 run.terminate()
@@ -304,7 +310,7 @@ class AccountLoginStages:
         before, account = self.profiles.bound_profile(_PROFILE)
         current = self._refresh_token(account)
         run = self.buyer.run(["logout", "--profile", _PROFILE])
-        assert run.returncode == 0, f"market logout exited {run.returncode}"
+        assert run.returncode == 0, self._exited("logout", run.returncode, run.stderr())
         after, binding = self.profiles.bound_profile(_PROFILE)
         assert binding == account.model_copy(update={"session": None})
         # Ending the session updates the profile's modification time.
@@ -319,6 +325,20 @@ class AccountLoginStages:
         """The principal of the key login wrote back, read from its stored secret."""
         key = profile.history_entry(profile.primary_principal).credential_reference
         return create_signer(IdentityScheme.ED25519, self.profiles.load_secret(key)).identity
+
+    def _exited(self, command: str, returncode: int, stderr: str) -> str:
+        """A failed ``market`` command, named with the last line it printed to its
+        error output. The stage's evidence names no deployment, so the issuer
+        becomes ``<issuer>``, its host ``<issuer host>``, and any other URL, such
+        as a sign-in request carrying its state, ``<url>``."""
+        lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+        if not lines:
+            return f"market {command} exited {returncode}"
+        said = _URL.sub("<url>", lines[-1].replace(self.service.issuer, "<issuer>"))
+        host = urlsplit(self.service.issuer).hostname
+        if host:
+            said = said.replace(host, "<issuer host>")
+        return f"market {command} exited {returncode}: {said}"
 
     def _refresh_token(self, account: AccountBinding) -> str:
         if account.session is None:
@@ -352,16 +372,21 @@ class AccountLoginStages:
 def _undelivered_code_login(output: str, outcome: str) -> AssertionError:
     """The failure of a code-grant login whose loopback callback never came, from
     what its browser step printed in ``output``: ``LoginUnapproved`` for a page
-    answered 2xx with no loopback redirect, or for nothing printed, and a plain
-    failure naming the reason and status for any other answer."""
+    answered 2xx with no loopback redirect alone, and a plain failure naming the
+    reason and status for any other answer. A browser step that printed no outcome
+    never ran, or ended in a way the harness does not report, so the login fails
+    naming the browser step rather than an approval the topology withheld."""
     failures = printed_failures(output)
+    if not failures:
+        return AssertionError(
+            f"market code-grant login {outcome}; its browser step printed no outcome")
     for reason, status in failures:
         if not (reason == NO_LOOPBACK_REDIRECT and status.startswith("2")):
             return AssertionError(
                 f"the code-grant login's browser step failed: {reason} (status {status})")
-    seen = (f"its browser step ended on a page answered {failures[-1][1]} with no loopback "
-            "redirect" if failures else "its browser step printed no outcome")
-    return LoginUnapproved(f"market code-grant login {outcome}; {seen}")
+    return LoginUnapproved(
+        f"market code-grant login {outcome}; its browser step ended on a page answered "
+        f"{failures[-1][1]} with no loopback redirect")
 
 
 def _text(output: bytes | str | None) -> str:

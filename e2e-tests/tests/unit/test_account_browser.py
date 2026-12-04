@@ -59,3 +59,19 @@ def test_a_printed_failure_is_read_back_without_its_origin(status: int) -> None:
 def test_main_prints_the_failure_its_reader_reads(capsys) -> None:
     assert main(["http://example.net/authorize"]) == 1
     assert printed_failures(capsys.readouterr().err) == [("sign-in requires HTTPS", "unavailable")]
+
+
+def test_an_invalid_sign_in_url_is_read_back_as_a_failure() -> None:
+    with httpx.Client() as client:
+        with pytest.raises(BrowserRefused) as refused:
+            follow_sign_in(client, "https://[::1/authorize")
+    assert printed_failures(str(refused.value)) == [("invalid sign-in URL", "unavailable")]
+
+
+def test_main_prints_unloadable_trust_roots_as_a_failure_its_reader_reads(
+    tmp_path, capsys,
+) -> None:
+    missing = tmp_path / "missing.pem"
+    assert main(["--ca-bundle", str(missing), "https://accounts.example.net/authorize"]) == 1
+    assert printed_failures(capsys.readouterr().err) == [
+        ("could not load the browser's trusted CA bundle", "unavailable")]

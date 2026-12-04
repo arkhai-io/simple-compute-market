@@ -236,9 +236,12 @@ def test_a_device_login_the_service_refused_fails() -> None:
     stages = _login_stages(SimpleNamespace(environment=lambda: {}))
     printed = "the account service https://issuer.test refused the device sign-in: access_denied\n"
 
-    with pytest.raises(AssertionError, match="device-grant login exited 2") as failed:
+    with pytest.raises(AssertionError, match="device-grant login exited 2: the account service "
+                                             "<issuer> refused the device sign-in: "
+                                             "access_denied$") as failed:
         stages.finish_device_login(_ExitedRun(2, printed), bound=90)  # type: ignore[arg-type]
     assert not isinstance(failed.value, LoginUnapproved)
+    assert "issuer.test" not in str(failed.value)
 
 
 def _code_login_timing_out(tmp_path: Path, stderr: bytes | str | None,
@@ -256,15 +259,9 @@ def _code_login_timing_out(tmp_path: Path, stderr: bytes | str | None,
 _PROMPT = "Sign in to https://issuer.test in your browser: https://issuer.test/authorize?state=s\n"
 
 
-@pytest.mark.parametrize("stderr", [
-    None,
-    _PROMPT,
-    (_PROMPT + "no loopback redirect at https://issuer.test (status 200)\n").encode(),
-], ids=["nothing", "the prompt alone", "a page awaiting a person"])
-def test_a_code_login_awaiting_a_person_at_its_bound_is_unapproved(
-    tmp_path: Path, stderr: bytes | str | None,
-) -> None:
+def test_a_code_login_awaiting_a_person_at_its_bound_is_unapproved(tmp_path: Path) -> None:
     timeouts: list[float] = []
+    stderr = (_PROMPT + "no loopback redirect at https://issuer.test (status 200)\n").encode()
     stages = _code_login_timing_out(tmp_path, stderr, timeouts)
 
     with pytest.raises(LoginUnapproved, match="did not complete within 90 seconds"):
@@ -272,12 +269,34 @@ def test_a_code_login_awaiting_a_person_at_its_bound_is_unapproved(
     assert timeouts == [90]
 
 
+_TRACEBACK = ("Traceback (most recent call last):\n"
+              '  File "account_browser.py", line 1, in <module>\n'
+              "ModuleNotFoundError: No module named 'httpx'\n")
+
+
+@pytest.mark.parametrize("stderr", [None, _PROMPT, _PROMPT + _TRACEBACK],
+                         ids=["nothing", "the prompt alone", "a traceback"])
+def test_a_code_login_whose_browser_step_reported_nothing_at_its_bound_fails_naming_it(
+    tmp_path: Path, stderr: str | None,
+) -> None:
+    stages = _code_login_timing_out(tmp_path, stderr, [])
+
+    with pytest.raises(AssertionError, match="did not complete within 90 seconds; its "
+                                             "browser step printed no outcome$") as failed:
+        stages.code_login(bound=90)
+    assert not isinstance(failed.value, LoginUnapproved)
+
+
 @pytest.mark.parametrize(("printed", "named"), [
     ("no loopback redirect at https://issuer.test (status 400)",
      "no loopback redirect (status 400)"),
     ("sign-in request failed at https://issuer.test (status unavailable)",
      "sign-in request failed (status unavailable)"),
-], ids=["an error page", "no answer"])
+    ("invalid sign-in URL at <unavailable> (status unavailable)",
+     "invalid sign-in URL (status unavailable)"),
+    ("could not load the browser's trusted CA bundle at <unavailable> (status unavailable)",
+     "could not load the browser's trusted CA bundle (status unavailable)"),
+], ids=["an error page", "no answer", "an invalid sign-in URL", "no trust roots"])
 def test_a_code_login_the_service_refused_fails_naming_reason_and_status(
     tmp_path: Path, printed: str, named: str,
 ) -> None:
@@ -302,19 +321,26 @@ def _code_login_exiting(tmp_path: Path, stderr: str) -> AccountLoginStages:
 _GAVE_UP = "no sign-in reached http://127.0.0.1:41234/callback within 300 seconds\n"
 
 
-@pytest.mark.parametrize(("printed", "seen"), [
-    (_PROMPT + _GAVE_UP, "printed no outcome"),
-    (_PROMPT + "no loopback redirect at https://issuer.test (status 200)\n" + _GAVE_UP,
-     "ended on a page answered 200 with no loopback redirect"),
-], ids=["nothing", "a page awaiting a person"])
-def test_a_code_login_market_gave_up_on_awaiting_a_person_is_unapproved(
-    tmp_path: Path, printed: str, seen: str,
-) -> None:
+def test_a_code_login_market_gave_up_on_awaiting_a_person_is_unapproved(tmp_path: Path) -> None:
+    printed = _PROMPT + "no loopback redirect at https://issuer.test (status 200)\n" + _GAVE_UP
     stages = _code_login_exiting(tmp_path, printed)
 
-    with pytest.raises(LoginUnapproved, match=f"gave up waiting for its browser step's "
-                                              f"loopback callback; its browser step {seen}$"):
+    with pytest.raises(LoginUnapproved, match="gave up waiting for its browser step's "
+                                              "loopback callback; its browser step ended on "
+                                              "a page answered 200 with no loopback redirect$"):
         stages.code_login(bound=900)
+
+
+def test_a_code_login_market_gave_up_on_with_no_browser_outcome_fails_naming_it(
+    tmp_path: Path,
+) -> None:
+    stages = _code_login_exiting(tmp_path, _PROMPT + _GAVE_UP)
+
+    with pytest.raises(AssertionError, match="gave up waiting for its browser step's loopback "
+                                             "callback; its browser step printed no "
+                                             "outcome$") as failed:
+        stages.code_login(bound=900)
+    assert not isinstance(failed.value, LoginUnapproved)
 
 
 def test_a_code_login_market_gave_up_on_after_a_refusal_fails_naming_it(tmp_path: Path) -> None:
@@ -331,9 +357,40 @@ def test_a_code_login_exiting_with_another_error_fails_on_its_exit(tmp_path: Pat
     stages = _code_login_exiting(
         tmp_path, "the account service https://issuer.test refused the sign-in: invalid_scope\n")
 
-    with pytest.raises(AssertionError, match="code-grant login exited 2") as failed:
+    with pytest.raises(AssertionError, match="code-grant login exited 2: the account service "
+                                             "<issuer> refused the sign-in: invalid_scope$") as failed:
         stages.code_login(bound=90)
     assert not isinstance(failed.value, LoginUnapproved)
+    assert "issuer.test" not in str(failed.value)
+
+
+_LOGOUT_FAILED = ("Logout did not complete: https://issuer.test could not be reached to revoke "
+                  "the session ({}). Nothing was changed. Run `market logout` again, or "
+                  "`market logout --local` to end the session on this machine alone.\n")
+
+
+@pytest.mark.parametrize(("printed", "named"), [
+    ("", "market logout exited 1$"),
+    (_LOGOUT_FAILED.format("timed out"),
+     r"market logout exited 1: Logout did not complete: <issuer> could not be reached to "
+     r"revoke the session \(timed out\)\. Nothing was changed\."),
+    (_LOGOUT_FAILED.format("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
+                           "Hostname mismatch, certificate is not valid for 'issuer.test'"),
+     "certificate is not valid for '<issuer host>'"),
+    ("Sign in to https://issuer.test in your browser: "
+     "https://login.issuer.test/authorize?client_id=c&state=synthetic-state\n",
+     r"Sign in to <issuer> in your browser: <url>$"),
+], ids=["nothing printed", "an unreachable issuer", "a hostname mismatch", "a sign-in prompt"])
+def test_a_failed_logout_is_named_with_its_last_printed_line_naming_no_deployment(printed: str, named: str) -> None:
+    stages = _login_stages(SimpleNamespace(environment=lambda: {},
+                                           run=lambda args: _ExitedRun(1, printed)))
+    stages.profiles.bound_profile.return_value = (MagicMock(), SimpleNamespace(session="session"))
+    stages.profiles.load_secret.return_value = b"synthetic-refresh-token"
+
+    with pytest.raises(AssertionError, match=named) as failed:
+        stages.logout()
+    assert "issuer.test" not in str(failed.value)
+    assert "synthetic-state" not in str(failed.value)
 
 
 def _session(profile: object, token: str) -> ObservedSession:

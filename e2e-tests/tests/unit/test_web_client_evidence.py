@@ -37,7 +37,7 @@ CLI = Ed25519Signer(bytes(range(0, 32)))
 AUTHORITY = Ed25519Signer(bytes(range(32, 64)))
 STRANGER = Ed25519Signer(bytes(range(64, 96)))
 SIGNED_AT = 1_796_300_000
-LISTINGS = MarketRequest(method="GET", role="buyer", operation="registry.listings.list",
+LISTINGS = MarketRequest(method="GET", role="buyer", operation="listing.list",
                          request_id="01JF3K7Q2W9X8Y6Z5A4B3C2D1E", origin=SIGNED_AT)
 ANSWER = b'{"listings":[]}'
 
@@ -52,7 +52,7 @@ def _evidence(*, signer: Ed25519Signer = CLI, request: MarketRequest = LISTINGS,
               answered_by: Ed25519Signer = AUTHORITY, status: int = 200,
               answered: MarketRequest | None = None) -> dict[str, Any]:
     signed = sign_market_request(
-        signer=signer, request=request, body=b"", created=SIGNED_AT, query="?limit=5",
+        signer=signer, request=request, body=b"", created=SIGNED_AT, query="?limit=1",
         audience=TrustedIdentitySet(identities=tuple(party.identity for party in audience)),
         account=account,
     ).record

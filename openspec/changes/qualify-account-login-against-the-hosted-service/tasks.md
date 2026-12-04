@@ -823,13 +823,15 @@ outside `vms/`, so the VM lane's autouse host registration does not run for it;
       lane does not catch, when `market` has not exited within it, or has exited 2
       giving up on its own wait — the code grant's loopback listener reached by no
       browser within its five minutes, or a device code that expired (`market`'s
-      deadline, or the token endpoint's `expired_token`); the live module
+      deadline, or the token endpoint's `expired_token`) — for the code grant only
+      where its browser step ended on a page awaiting a person, as below; the live module
       turns it into the blocked skip naming the approval policy, for the code grant
       as for the device grant, since the spec makes any login the policy does not
       approve in time a skip. A code-grant login left without its callback is classified by
       what the browser command printed into `market`'s error output, read back
       without its origin by `e2e_harness.account_browser.printed_failures`: a page
-      answered 2xx, awaiting a person, or nothing printed, is unapproved; any other
+      answered 2xx, awaiting a person, is unapproved; nothing printed fails naming
+      the browser step (implementation review 39 F2, in the notes); any other
       failure — an error page, no answer — fails naming reason and status, so the
       service's refusal of the code grant fails the observation rather than leaving
       it unproven; a refusal the service shows as a 2xx page cannot be told from a page
@@ -961,8 +963,70 @@ outside `vms/`, so the VM lane's autouse host registration does not run for it;
   its own process's proxy environment for one target; the live buyer's home is
   laid out in the module rather than through a new shared factory, having one
   use; `live_verification.py` keeps importing `whole_seconds` from the stage
-  module (section 5's notes); the marker's description in `pyproject.toml` stays
-  one line past 100 characters, as each neighbouring marker's is.
+  module, as it already takes its constants from three other capability stage
+  modules (`compute_deal_stages`, `rate_servicing_stages`,
+  `recurring_purchase_stages`), and moving the reader into it would make the
+  shared stage module and the lane twin import the live helper (implementation
+  review 39 F3, declined by the owner); the marker's description in
+  `pyproject.toml` stays one line past 100 characters, as each neighbouring
+  marker's is.
+- Fixes from the triage of implementation review 39 (round 2), against `899b8d79`:
+  - 39 F2: a code-grant login whose browser step printed no outcome — the
+    command never ran, crashed, or printed a line its reader cannot read — now
+    fails naming the browser step (`_undelivered_code_login`), where it was the
+    approval policy's skip; `LoginUnapproved` is left to a printed 2xx page with no
+    loopback redirect. The browser's two failures that had no origin, an invalid
+    sign-in URL and trust roots it cannot load, print in the form its reader reads,
+    origin and status unavailable, so they fail naming their reason.
+    `e2e-tests/README.md`'s account subsection says a browser step reporting no
+    outcome fails.
+  - 39 F1: the module was rehearsed once against a standalone account double on
+    wall time, at `899b8d79` with this round's fixes in the working tree: the
+    double's TLS root trusted through `SSL_CERT_FILE` alone (no CA bundle setting;
+    `market`, the browser command and the harness's client all inherit it and read
+    it through `ssl.create_default_context()`), a grace of 3 seconds and a clock
+    bound of 0, a watcher approving the device code through the double's control
+    and writing a kit-signed `listing.list` evidence file once the code-grant login
+    wrote back its key, every setting through `ARKHAI_ACCOUNT__` and `ARKHAI_LIVE__`
+    variables, and the README's `make -C e2e-tests test-module
+    MODULE=e2e_account_login_live`. All 9 tests passed and the five observations
+    were logged made. Two negative controls: without `SSL_CERT_FILE`, 01a failed and
+    the other four observations were unproven; with no device approval and
+    `POLL_BOUND_SECONDS` 12, 03b was a blocked skip naming the approval policy,
+    the device grant and logout unproven, the other three made. No seam was added
+    to the module. The rehearsal found one defect, fixed here: a failed `market`
+    login or logout was reported by its exit status alone, so a TLS failure, an
+    `invalid_client` or a wrong issuer read alike; the stages now name the last line
+    `market` printed to its error output, naming no deployment: the issuer becomes
+    `<issuer>`, its host `<issuer host>`, and any other URL, a sign-in request
+    carrying its state among them, `<url>`. For the coordinator, beside the README: pytest
+    exits 0 when observations are blocked skips, so the summary is the
+    qualification helper's "Observation" lines; `MARKET_CLI_BIN` names the `market`
+    built from SOURCE_REVISION; and an `SSL_CERT_FILE` or `SSL_CERT_DIR` set in the
+    runner replaces the system roots for every process the module starts.
+  - 44 F1 (accepted by default): D5's example and the web-client evidence unit
+    fixture name the registry's listing query as it admits it, `listing.list`, with
+    the query `?limit=1` the hosted web client will send.
+  - Evidence: `make -C e2e-tests test-unit` (unit, 1739 passed, 1 skipped) and
+    `test-integration` (library integration, 8 passed); the focused suites
+    `test_account_browser.py`, `test_account_login_stages.py`,
+    `test_account_login_live_wiring.py`, `test_web_client_evidence.py` (unit, 82
+    passed). Against `899b8d79`'s sources the new cases fail (11 failed): the two
+    origin-less browser failures read back, the three code-grant logins with no
+    browser outcome at the bound and the one `market` gave up on, and the device,
+    code-grant and logout failures naming `market`'s last line, the logout's with
+    a hostname mismatch and a sign-in prompt named without the deployment.
+    `change-workflow run pre-commit`: "after-functional-change at 899b8d79…: passed,
+    exit 0", "pre-commit-functional at 899b8d79…: passed, exit 0", "pre-commit at
+    899b8d79…: passed, exit 0"; nothing restaged.
+  - Fresh-context check of the fix diff: it found the first version of the last
+    line's redaction replaced only the issuer's exact URL, so a hostname mismatch
+    or a sign-in prompt could still carry the host or the request's state, and the
+    logout case used text `market` never prints; both fixed (the host and every
+    other URL replaced, the case on `market logout`'s own failure text, a hostname
+    mismatch and a sign-in prompt added: the focused suites then 82 passed). Its
+    wording nits — `LoginUnapproved`'s and the live module's docstrings, the
+    README's attribution of a missing outcome, 6.1's sentence above — were taken.
 
 ## 7. Live verification evidence
 

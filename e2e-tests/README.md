@@ -921,7 +921,9 @@ What a topology provides for it, naming no deployment:
   page reads the same way, and the skip names the page's status. One the
   service refuses otherwise fails it: an authorization request answered with an
   error status or with no answer, an error redirected to the loopback listener,
-  or a login that exits with any other error.
+  or a login that exits with any other error. A code-grant login whose browser
+  step reported no outcome fails too, naming the browser step: the browser step
+  or the CLI that starts it, not the policy, is then at fault.
 - **The test account**, SUBJECT, signed up and used through the hosted web
   client before the run; the account the web client acts for is that account.
   The module signs nobody up.

@@ -21,6 +21,8 @@ import httpx
 MAX_REDIRECTS = 10
 #: The failure an answer that is no redirect ends the sign-in with.
 NO_LOOPBACK_REDIRECT = "no loopback redirect"
+#: The origin a failure names when it has none to name.
+_NO_ORIGIN = "<unavailable>"
 #: A failure as ``main`` prints it, read back without its origin.
 _PRINTED_FAILURE = re.compile(r"^(?P<reason>.+?) at \S+ \(status (?P<status>[^)]+)\)$")
 
@@ -42,6 +44,11 @@ def _failure(url: httpx.URL, status: int | str, reason: str) -> BrowserRefused:
     return BrowserRefused(f"{reason} at {url.scheme}://{host}{port} (status {status})")
 
 
+def _unlocated(reason: str) -> BrowserRefused:
+    """A failure that has no origin to name, printed in the form its reader reads."""
+    return BrowserRefused(f"{reason} at {_NO_ORIGIN} (status unavailable)")
+
+
 def _get(client: httpx.Client, url: httpx.URL) -> httpx.Response:
     try:
         return client.get(url, follow_redirects=False)
@@ -54,7 +61,7 @@ def follow_sign_in(client: httpx.Client, url: str, *, loopback: httpx.Client | N
     try:
         current = httpx.URL(url)
     except httpx.InvalidURL:
-        raise BrowserRefused("invalid sign-in URL (origin and status unavailable)") from None
+        raise _unlocated("invalid sign-in URL") from None
     if current.username or current.password or current.fragment:
         raise _failure(current, "unavailable", "invalid sign-in URL")
     if current.scheme != "https" and not (current.scheme == "http" and _is_loopback(current)):
@@ -108,6 +115,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(exc, file=sys.stderr)
         return 1
     except OSError:
-        print("could not load the browser's trusted CA bundle", file=sys.stderr)
+        print(_unlocated("could not load the browser's trusted CA bundle"), file=sys.stderr)
         return 1
     return 0
