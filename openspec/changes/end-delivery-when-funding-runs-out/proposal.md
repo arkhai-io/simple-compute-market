@@ -35,19 +35,23 @@ funded instant moves while they run.
   servicing cycle both compute storefronts run, `kit/deal-servicing` ends a deal at its
   funded instant on the payment authority's own stop wherever a read shows it, as today,
   and otherwise at the bound its pool states past a funded instant no verified read has
-  confirmed (design D1, D6, D9).
+  confirmed — or an earlier pending stop, which cannot be withdrawn, so past it too the
+  authority pays for nothing more (design D1, D6, D9, D12).
 - **A pool states the bound.** A new pool policy tag, `unconfirmed_funding_seconds`,
   states a number of seconds or `none`; a pool stating nothing serves on until a read
-  succeeds, as 0.4.0 does. Its value is captured when a deal is first registered
-  (D3, D9, D13).
+  succeeds, as 0.4.0 does. Its value is captured when a deal is first registered; where
+  the site's projection cannot be read then, the bound is held unresolved and each
+  servicing cycle reads it again until it can, without holding delivery (D3, D9, D13).
 - **Such an end is recorded pending** and resolved by the authority's later read: as
   an echo of the authority's stop where one took effect by then, otherwise as the
-  seller's failure with its `delivery_end(cause=payee)` filing (D10). The storefront
-  decides on its own clock and records the stated instant (D11).
+  seller's failure with its `delivery_end(cause=payee)` filing (D10). An echo names the
+  stop it echoes on the stored request, which `deal-lifecycle`'s pending-correction
+  requirement is modified to admit. The storefront decides on its own clock and records
+  the stated instant (D11).
 - **Alkahest reaches end service through one terminal-settlement step** both
   storefronts share, replacing their two callbacks: `expired`, `reclaimed` and `failed`
-  end delivery, classified as a `terms` stop is; `collected` and `manual_required` end
-  nothing (D4, D14).
+  end delivery, classified as a `terms` stop is; `collected`, `manual_required`, any
+  other outcome and a report naming no obligation or Agreement end nothing (D4, D14).
 - **The site, the payments contract and every adapter are unchanged**, and no wire field
   is added (D1, D2, D12). The rule reads instants and computes no money (D7).
 - **Each compute lane runs funds running out with the payment authority out of reach**,
@@ -59,7 +63,8 @@ funded instant moves while they run.
 ### Modified Capabilities
 
 - `deal-lifecycle`: the rule and its place in the servicing order, the pending end and
-  its resolution, and the one terminal-settlement step with its classification.
+  its resolution, the controlling link pending correction records for an echo, and the
+  one terminal-settlement step with its classification.
 - `settlement-servicing`: what a rate observation is used for, and that it yields no
   money figure.
 - `resource-pool-management`: the `unconfirmed_funding_seconds` tag and its
@@ -117,7 +122,8 @@ None.
 ## Impact
 
 `kit/deal-servicing` (the rule in local reconciliation, the delivery record's captured
-bound, the terminal-settlement step), `domains/compute` (the family classifier for
+or unresolved bound, `resolve_correction` recording an echo's controlling link, the
+terminal-settlement step), `domains/compute` (the family classifier for
 terminal outcomes), `kit/resource-pools-contracts` (the tag's validation), both compute
 storefronts (registration capture, the worker's wiring, the removed callbacks), both
 lanes' scenario stages, `docs/operator-handbook.md` and `deal-lifecycle`'s scenario
@@ -141,7 +147,9 @@ every form below as it stands on the development branch.
   unchanged.
 - **Wire.** None.
 - **Persistence.** The kit's delivery record gains an optional field inside its JSON
-  record, with no migration; records a 0.4.0 storefront wrote read it as none. An older
+  record, a number, none or unresolved, with no migration; records a 0.4.0 storefront
+  wrote read it as none. A final request resolved as an echo gains its controlling link
+  in its stored JSON, a field the request already has. An older
   image cannot read a record carrying it, so a rollback restores the backup taken before
   the upgrade, as it already must for the storefront migration the release after 0.4.0
   carries.

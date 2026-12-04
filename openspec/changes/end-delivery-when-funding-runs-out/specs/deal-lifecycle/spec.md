@@ -2,7 +2,7 @@
 
 ### Requirement: A funded instant no read confirms ends delivery at its pool's bound
 
-kit/deal-servicing MUST end a payments deal's delivery, in every compute domain, when its funded instant has passed unconfirmed for the number of seconds its pool stated. The funded instant MUST be the `deadline` of the latest verified payment view the watch saved for the deal, the earliest of each rate part's end, funded instant, pending stop and final stop. A verified payment read whose instant, taken on the storefront's clock before the read is sent, is at or after that instant MUST confirm it only when it shows a later funded instant, which replaces it, or the mechanism's own stop, which the watch records as that end; a verified read showing neither MUST confirm nothing, and a failed, unverified or refused read MUST confirm nothing. The bound MUST be the `unconfirmed_funding_seconds` the deal's delivery record carries, which each compute domain MUST pass from its site projection's value for the deal's pool when it first registers the deal, recording none where that projection cannot be read, and which a later registration MUST NOT change. Where the record carries a bound N and nothing has confirmed the funded instant, local reconciliation MUST record a final request once the storefront's clock is at or after the funded instant plus N, at the funded instant plus N, with its classification pending, its source naming the funded instant it counted from and its evidence the verified read that last reported it. A deal whose record carries no bound, a deal with no saved verified view or whose view has no deadline, and a deal whose deadline is at or after the Agreement's end MUST NOT be ended by this rule. The rule MUST read no balance, amount or price and MUST NOT derive an instant from them. Physical work MUST NOT wait for the end's classification.
+kit/deal-servicing MUST end a payments deal's delivery, in every compute domain, when its paid-through instant has passed unconfirmed for the number of seconds its pool stated. The paid-through instant is the instant past which the payment authority pays for nothing more, and MUST be the `deadline` of the latest verified payment view the watch saved for the deal, the earliest of each rate part's end, funded instant, pending stop and final stop; a pending stop counts because the earliest pending stop cannot be withdrawn, and the rule MUST NOT record a pending stop as the deal's end. A verified payment read whose instant, taken on the storefront's clock before the read is sent, is at or after that instant MUST confirm it only when it shows a later paid-through instant, which replaces it, or the mechanism's own stop, which the watch records as that end; a verified read showing neither MUST confirm nothing, and a failed, unverified or refused read MUST confirm nothing. The bound MUST be the `unconfirmed_funding_seconds` the deal's delivery record carries: a number of seconds, none, or unresolved. Each compute domain MUST read its site projection's value for the deal's pool before it first registers the deal and pass it, a number for a pool stating one, none for a pool stating `none` or nothing or a pool the projection does not carry, and unresolved where the projection cannot be read; a record a marketplace 0.4.0 storefront wrote MUST read as none. A later registration MUST NOT change the bound. While the bound is unresolved the rule MUST record no end and delivery MUST NOT wait, and each cycle's local reconciliation MUST read the pool again and freeze the first number or none it answers, after which the rule applies as it would have from registration. Where the record carries a bound N and nothing has confirmed the paid-through instant, local reconciliation MUST record a final request once the storefront's clock is at or after that instant plus N, at that instant plus N, with its classification pending, its source naming the instant it counted from and its evidence the verified read that last reported it. A deal whose record carries no bound, a deal with no saved verified view or whose view has no deadline, and a deal whose deadline is at or after the Agreement's end MUST NOT be ended by this rule. The rule MUST read no balance, amount or price and MUST NOT derive an instant from them. Physical work MUST NOT wait for the end's classification.
 
 #### Scenario: The payment authority is out of reach past the funded instant
 
@@ -45,6 +45,24 @@ kit/deal-servicing MUST end a payments deal's delivery, in every compute domain,
 - **WHEN** the operator changes the pool to state 3600 seconds and the storefront registers the deal again
 - **THEN** the deal's record still carries 900 seconds
 
+#### Scenario: The pool cannot be read at registration
+
+- **GIVEN** a deal from a pool stating 900 seconds, registered while the storefront held no resource-pool generation for its site
+- **WHEN** the deal is delivered, and a later cycle's local reconciliation reads the pool once the projection has loaded
+- **THEN** the deal was delivered without waiting, its record carried an unresolved bound until then, and from that cycle it carries 900 seconds, which no later read or registration changes
+
+#### Scenario: A bound resolved after the instant plus N has passed
+
+- **GIVEN** a deal whose bound was unresolved, whose last verified read reported it paid through 12:00, and whose pool states 900 seconds
+- **WHEN** the payment authority stays out of reach, and the first cycle to read the pool runs at 12:30
+- **THEN** that cycle freezes 900 seconds and records the final request at 12:15:00 with its classification pending
+
+#### Scenario: A pending stop comes before the funded instant
+
+- **GIVEN** a delivered deal whose pool stated 900 seconds, and whose last verified read showed it reserved through 13:00 with a pending stop at 11:50
+- **WHEN** every read after 11:50 fails, and a cycle runs at 12:06
+- **THEN** the storefront records a final request at 12:05:00 with its classification pending, counted from 11:50, and records no end at 11:50 itself
+
 #### Scenario: The funded instant is the Agreement's end
 
 - **GIVEN** a deal whose saved view's deadline is the Agreement's end, its pool stating a bound
@@ -53,7 +71,7 @@ kit/deal-servicing MUST end a payments deal's delivery, in every compute domain,
 
 ### Requirement: An end on an unconfirmed funded instant resolves on the authority's later read
 
-An end recorded on an unconfirmed funded instant MUST keep its classification pending until a verified payment read decides it, and MUST be resolved through the pending-correction resolution without changing the recorded end. A verified read showing the payment authority's stop effective at or before the recorded end MUST resolve it as an echo of that stop, naming the stop as its controlling end, with the stop's classification and no filing. A verified read showing the deal funded past the recorded end, by a later funded instant or by a stop effective after it, MUST resolve it as the seller's failure and journal the seller's `delivery_end(cause=payee)` filing on the recorded end, delivered when the deal was available.
+An end recorded on an unconfirmed paid-through instant MUST keep its classification pending until a verified payment read decides it, and MUST be resolved through the pending-correction resolution without changing the recorded end's attribution. A verified read showing the payment authority's stop effective at or before the recorded end MUST resolve it as an echo of that stop, whatever instant the read reports the deal reserved through, recording the stop on the request as its controlling end, with the stop's classification and no filing. Only a verified read showing no such stop and the deal funded past the recorded end, by a later funded instant or by a stop effective after it, MUST resolve it as the seller's failure and journal the seller's `delivery_end(cause=payee)` filing on the recorded end, delivered when the deal was available.
 
 #### Scenario: Funds had run out
 
@@ -67,9 +85,15 @@ An end recorded on an unconfirmed funded instant MUST keep its classification pe
 - **WHEN** the payment authority becomes readable and shows the deal funded through 13:00, a top-up the storefront never saw having reserved it
 - **THEN** the 12:15 end resolves as the seller's failure and the seller's `delivery_end(cause=payee)` filing is journaled with the 12:15 end, delivered
 
+#### Scenario: A stop decides before the reserved instant
+
+- **GIVEN** an end recorded at 12:05 with its classification pending, counted from a pending stop at 11:50 on a deal reserved through 13:00
+- **WHEN** the payment authority becomes readable and shows the part's final stop effective at 11:50, and the deal still reserved through 13:00
+- **THEN** the watch records the stop at 11:50, which governs, the 12:05 end resolves as its echo, and nothing is filed
+
 ### Requirement: Terminal settlement reaches end service through one step in both compute domains
 
-Each compute storefront MUST route the settlement worker's terminal outcomes for an Alkahest obligation through one terminal-settlement step that kit/deal-servicing owns and both domains compose with one compute-family classifier, and MUST NOT end delivery on a terminal outcome by any other route. `expired`, `reclaimed` and `failed` MUST end the deal's delivery at the instant the storefront observes them, recorded with the cause `settlement_<outcome>`, source `settlement` and a source identity naming the obligation, classified as a payment `terms` stop is: the term end when that instant is at or after the Agreement's end, exhaustion before it, both lawful. `collected` and `manual_required` MUST end nothing. The step MUST drive the deal's physical end once it records an end. An end a marketplace 0.4.0 storefront recorded for a terminal settlement MUST keep its recorded classification.
+Each compute storefront MUST route the settlement worker's terminal outcomes for an Alkahest obligation through one terminal-settlement step that kit/deal-servicing owns and both domains compose with one compute-family classifier, and MUST NOT end delivery on a terminal outcome by any other route. `expired`, `reclaimed` and `failed` MUST end the deal's delivery at the instant the storefront observes them, recorded with the cause `settlement_<outcome>`, source `settlement` and a source identity naming the obligation, classified as a payment `terms` stop is: the term end when that instant is at or after the Agreement's end, exhaustion before it, both lawful. `collected` and `manual_required` MUST end nothing. Any other outcome, and a terminal report whose record names no obligation or no Agreement it serves, MUST end nothing, the step logging a diagnosed refusal naming the obligation, where the record has one, and the outcome received, and the obligation MUST stay on settlement servicing's operator status. The step MUST drive the deal's physical end once it records an end. An end a marketplace 0.4.0 storefront recorded for a terminal settlement MUST keep its recorded classification.
 
 #### Scenario: An escrow fails before the Agreement's end
 
@@ -90,6 +114,11 @@ Each compute storefront MUST route the settlement worker's terminal outcomes for
 
 - **WHEN** the settlement worker reports `collected`
 - **THEN** no end is recorded
+
+#### Scenario: The worker reports a generic terminal state
+
+- **WHEN** the settlement worker reports `terminal`, or another outcome than the five it names, for an Alkahest obligation, or reports an outcome for a record naming no Agreement
+- **THEN** no end is recorded, the step logs a diagnosed refusal naming the obligation and the outcome, and the obligation stays on operator status
 
 #### Scenario: A pending terminal-settlement end from 0.4.0
 
@@ -175,3 +204,18 @@ End service MUST take attributed final requests from watched authority stops, di
 
 - **WHEN** end service has recorded an unconfirmed-funding end at 12:15, and the watch later records the payment authority's `terms` stop at 12:00
 - **THEN** the deal's end becomes 12:00, both requests remain, and teardown already begun is not restarted
+
+### Requirement: Pending correction resolves in the same journal
+
+record_end MUST atomically retain any pending-classification slot beside the end. resolve_correction(source_ref, expected_revision, evidence, classification, filing_intent?, controlling_source_ref?) MUST atomically discharge it, adopt a verified controlling source's filing, or journal the fixed-basis filing in that journal, without changing the original request's source identity, instant, actor, cause, source or evidence. Where it resolves a request against a verified controlling source the stored request does not yet name, it MUST record that controlling source on the stored request in the same transaction as its classification, so the request is that end's evidence and never selected as an end of its own; a repeated resolution naming the same controlling source and classification MUST be admitted without change, and one naming another controlling source MUST be refused. Stale revisions MUST retry without a synthetic end or second journal. Physical work MUST NOT await classification.
+
+#### Scenario: Evidence arrives after a pending end
+
+- **WHEN** later verified evidence resolves an end's pending classification as seller failure
+- **THEN** the same journal atomically resolves the slot and records its fixed-basis filing without repeating physical work
+
+#### Scenario: An echo at the same instant as the stop it echoes
+
+- **GIVEN** an unconfirmed-funding end recorded at 12:15 with its classification pending
+- **WHEN** the watch records the payment authority's stop effective at 12:15, and the pending end is resolved as its echo
+- **THEN** the stored request names the stop as its controlling end, its attribution is unchanged, and the deal's selected end is the stop, though the local end's source identity sorts first
