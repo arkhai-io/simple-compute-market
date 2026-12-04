@@ -854,16 +854,39 @@ is qualified in both compute lanes", its bare-metal half. Touches
 `conftest.py`, the lane's pool declarations, and
 `e2e-tests/tests/unit/test_recurring_purchase_stages.py`.
 
-- [ ] 10.1 Add the three rows of section 9.1 under `e2e_bare_metal_rate_servicing`, each
+- [x] 10.1 Add the three rows of section 9.1 under `e2e_bare_metal_rate_servicing`, each
   a module on its own deal from the shared stages, under the bare-metal lane's shipped
   presets, with the same assertions and labelled lane-double evidence. Verify each
   locally with `make -C e2e-tests test-e2e-bare-metal
   E2E_MODULE=e2e_bare_metal_rate_servicing` on a fresh stack.
-- [ ] 10.2 Verify the section: `e2e_bare_metal_rate_servicing` passing in full on a fresh
+  Done, system level, lane-double evidence: `test_funding_unconfirmed_exhausted.py`,
+  `test_funding_unconfirmed_funded.py` and `test_funding_unconfirmed_none.py` under
+  `bare_metal/rate_servicing/`, each the VM twin's order over section 9's shared stages,
+  unchanged, with the bare-metal lane's holds, publication stages
+  (`BareMetalRateListingPublished`, `BareMetalPublicationClosesListing`) and marker. The
+  pool's tag is written at seeding: `BareMetalComputeDealDriver.unconfirmed_funding`
+  adds it to the row's own pool's policy tags, which `RateRow.unconfirmed_funding`
+  sets. Unlike the VM rows, nothing else is needed: a bare-metal listing is derived from
+  its pool, so its binding names the pool, and the exhausted row's end falling at the
+  bound shows the pool's bound reached the deal through that binding (at acceptance, or
+  on a later cycle's retry: the row cannot tell which). The rows' conftest gains the
+  lane's `mediation_target`, which `Unconfirmed09_SellerFailureFiled` reads. The order
+  block in `test_recurring_purchase_stages.py` now holds the three orders for both
+  lanes' modules. Docstrings only, outside the section's files: the VM twins' and the VM
+  conftest's `mediation_target` wording corrected with their bare-metal copies.
+  The three modules passed on a fresh stack, under this change's own Compose project
+  (`E2E_BARE_METAL_PROJECT=edwfro-bm`), 100 passed.
+- [x] 10.2 Verify the section: `e2e_bare_metal_rate_servicing` passing in full on a fresh
   stack, `e2e_vm_rate_servicing` still passing where section 9's shared stages changed
   since it ran, `make -C e2e-tests test-unit`, and `change-workflow run pre-commit
   end-delivery-when-funding-runs-out` passing. End-to-end:
   `e2e_bare_metal_rate_servicing`, which validation's pipeline run must show passing.
+  Done: `make -C e2e-tests test-e2e-bare-metal E2E_MODULE=e2e_bare_metal_rate_servicing`
+  on a fresh stack, 628 passed, the stack taken down after; `e2e_vm_rate_servicing` not
+  run again, since section 9's shared stages are unchanged since its full run (408
+  passed); `make -C e2e-tests test-unit` 1638 passed (1 skipped); `change-workflow run
+  pre-commit` passing. End-to-end confirmed: `e2e_bare_metal_rate_servicing`, its three
+  new modules among the rest. No `Owed by validation:` line.
 
 ## 11. The operator handbook and the scenario diagram
 

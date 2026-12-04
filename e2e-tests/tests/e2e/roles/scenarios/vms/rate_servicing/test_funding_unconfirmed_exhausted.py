@@ -11,10 +11,11 @@ unavailable rule then answers nothing, and lane time set to that instant plus
 900 has the storefront end delivery there, pending, and tear the deal down.
 With the rule removed, one more step reads the authority's ``terms`` stop at
 the funded instant, which governs, nothing filed, after which the buyer's read
-says a top-up cannot revive the deal. The stages are the recurring purchase's
-through its accepted money, then ``rate_servicing_stages.py``'s reservation and
-out-of-reach rows. Lane-double evidence; mock delivery is never evidence of a
-real guest.
+says a top-up cannot revive the deal. The stages are the row's funding of the
+second payer, the recurring purchase's through its accepted money, then
+``rate_servicing_stages.py``'s reservation and out-of-reach rows, and the
+funds-running-out row's buyer read. Lane-double evidence; mock delivery is
+never evidence of a real guest.
 """
 
 from __future__ import annotations

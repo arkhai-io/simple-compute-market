@@ -7,7 +7,7 @@ registered, and the lane's buyer buys a recurring on-demand option through
 verifies; the row has the payments double reserve the part through the
 Agreement's end, and the double's unavailable rule then answers nothing. Lane
 time set past the funded instant the storefront read, beyond where a 900-second
-bound would have ended the deal, and a servicing step end nothing: the deal is
+bound would have ended the deal, and a servicing step ends nothing: the deal is
 still delivered. With the rule removed, the deal runs to its maximum term,
 where the storefront records the term end and tears it down. The stages are the
 recurring purchase's through its accepted money, then

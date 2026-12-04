@@ -353,6 +353,9 @@ ORDERS = {
             ("test_maximum_term.py", MAXIMUM_TERM_ORDER),
             ("test_notice_buyer_stop.py", NOTICE_BUYER_STOP_ORDER),
             ("test_notice_refused.py", NOTICE_REFUSED_ORDER),
+            ("test_funding_unconfirmed_exhausted.py", UNCONFIRMED_EXHAUSTED_ORDER),
+            ("test_funding_unconfirmed_funded.py", UNCONFIRMED_FUNDED_ORDER),
+            ("test_funding_unconfirmed_none.py", UNCONFIRMED_NONE_ORDER),
         )
     },
     **{
@@ -363,9 +366,6 @@ ORDERS = {
             ("test_undelivered.py", UNDELIVERED_ORDER),
             ("test_never_available_unstarted.py", UNSTARTED_ORDER),
             ("test_never_available_started.py", UNAVAILABLE_ORDER),
-            ("test_funding_unconfirmed_exhausted.py", UNCONFIRMED_EXHAUSTED_ORDER),
-            ("test_funding_unconfirmed_funded.py", UNCONFIRMED_FUNDED_ORDER),
-            ("test_funding_unconfirmed_none.py", UNCONFIRMED_NONE_ORDER),
         )
     },
     **{

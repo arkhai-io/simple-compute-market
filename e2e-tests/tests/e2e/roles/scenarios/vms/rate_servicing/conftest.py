@@ -76,8 +76,8 @@ def payments_config() -> ArkhaiPaymentsConfig:
 
 @pytest.fixture(scope="module")
 def mediation_target() -> MediationTarget:
-    """The lane's mediation target, which a non-delivery row's ruling is read
-    from: a blocked skip when none is configured, a failure when the lane's own
+    """The lane's mediation target, which a non-delivery row's ruling and a
+    seller's filing are read from: a blocked skip when none is configured, a failure when the lane's own
     is not ready."""
     return configured_mediation()
 
