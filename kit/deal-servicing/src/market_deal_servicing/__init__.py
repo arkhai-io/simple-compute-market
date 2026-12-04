@@ -16,7 +16,7 @@ from .seller import (
     interrupt_command, interrupt_operation_key,
 )
 from .respondent import RespondentPoller
-from .servicing import AgreementRespondent, RespondentPort, ServicingCycle
+from .servicing import AgreementRespondent, PoolBound, PoolBoundReader, RespondentPort, ServicingCycle
 from .retention import seller_retention
 from .diagnostics import SellerBudgetDiagnostics, ServicingBudget
 from .routes import (
@@ -27,7 +27,7 @@ from .ingress import DeliveryIngress, SiteReportVerifier, VerifiedSiteEnd
 
 __all__ = [
     "RespondentPoller", "seller_retention",
-    "AgreementRespondent", "RespondentPort", "ServicingCycle",
+    "AgreementRespondent", "PoolBound", "PoolBoundReader", "RespondentPort", "ServicingCycle",
     "SellerBudgetDiagnostics", "ServicingBudget",
     "LIFECYCLE_OPERATIONS", "LifecycleRouteBinding", "LifecycleRouteServices", "create_lifecycle_router",
     "lifecycle_outcome_capture",

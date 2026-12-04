@@ -229,7 +229,7 @@ order" and "End service keeps the earliest final request", and `settlement-servi
 modified "Rate observations require verified authority state". Touches `kit/deal-servicing`
 (`servicing.py`, `watch.py` where the saved view and read instant are read, `journal.py`).
 
-- [ ] 4.1 Give `ServicingCycle` a pool-bound reader, `(site_id, pool_id) → number | none |
+- [x] 4.1 Give `ServicingCycle` a pool-bound reader, `(site_id, pool_id) → number | none |
   unavailable`, its default answering none, so the kit names no domain and reads no
   listing (D13, 14 F1). In local reconciliation (`reconcile`), which runs after the
   authorities are read, for a deal whose bound is unresolved call the reader inside the
@@ -242,7 +242,24 @@ modified "Rate observations require verified authority state". Touches `kit/deal
   (the delta's scenarios "The pool cannot be read at registration" and "A bound
   resolved after the instant plus N has passed"); a reader that raises is isolated as
   the step's failure and skips no other deal.
-- [ ] 4.2 Add the rule to local reconciliation, run for every deal the cycle services
+  Done: `ServicingCycle(pool_bound=...)`, a `PoolBoundReader` answering a number,
+  `None` or `PoolBound.UNAVAILABLE`. Differs from the plan: the default answers
+  unavailable, not none, so a composition that wires no reader keeps a deal's bound
+  unresolved rather than freezing none for its life, as D13 refuses. `reconcile` first
+  calls it for an unresolved bound and freezes the answer under the read revision
+  (section 3); while it answers unavailable nothing is recorded. Differs from the plan:
+  a raising reader is caught and logged naming the deal, site and pool, and the rest of
+  that deal's reconciliation (the term end included) still runs, the bound staying
+  unresolved; letting it fail the whole step would have held the term end on a
+  projection read. An answer that is no positive whole number, none or unavailable is
+  refused and logged the same way. Library integration in `test_unconfirmed_funding.py`: unavailable
+  twice, delivered with nothing recorded and the record still unresolved; unavailable,
+  then 60 answered at 500 freezing 60 and recording the end at 360 that cycle, then
+  3600 changing nothing; a raising reader logged, its deal unresolved and unended, the
+  other deal on the page still ending at 360, and the deal's term end still recorded
+  at 1000; a cycle with no reader leaving the bound unresolved and nothing recorded;
+  answers 0, -60, 60.0 and `True` each refused, logged, the bound unresolved.
+- [x] 4.2 Add the rule to local reconciliation, run for every deal the cycle services
   whatever its class, with no storefront setting (D1, D3, D5). For a deal whose bound is
   a number N, read the latest verified view the watch saved, its `deadline` — the
   earliest of each rate part's end, funded instant, pending stop and final stop — and
@@ -265,7 +282,40 @@ modified "Rate observations require verified authority state". Touches `kit/deal
   a verified funded instant"; the end recorded at the deadline plus N though the cycle
   runs later; the physical end following without waiting for the classification; a
   snapshot that cannot be verified confirming nothing.
-- [ ] 4.3 Resolve the rule's pending end on later verified reads, in local
+  Done: `_end_unconfirmed_funding` in local reconciliation, after admission and the term
+  end. It reads `WatchSession.view` of `payment_record_ref(commitment)` (both added to
+  `watch.py`, which now uses them itself) and records `funding-unconfirmed:<deadline>`
+  at deadline plus N, source `pool`, cause `funding_unconfirmed`, actor the seller,
+  evidence each rate part's snapshot reference, pending. Not the rule's: no bound, no
+  saved view or no deadline, a deadline at or after the Agreement's end, a view showing a
+  final stop, and — outside the plan — a deal whose selected end is already at or before
+  the instant, which governs anyway and would otherwise gain a later request no read
+  resolves; and, also outside the plan, a deal whose missed delivery deadline admission
+  holds for a payment observation, which holds the rule as it holds the term end, since
+  the later end would be selected in the deadline's place and filed beside it. Differs from the plan: the rule reads no read instant. Every verified read
+  that confirms the deadline replaces the saved view or records the stop, and every
+  other read leaves the same deadline, so the instant decides nothing; the evidence is
+  the saved view's snapshot reference, which carries the snapshot's own sequence and
+  observed instant. Differs too in the double: the payment authority is the rig's
+  adapter double answering verified views shaped as the Arkhai payments adapter shapes
+  a rate commitment's (per-part funded instant, stops, snapshot reference, the view's
+  deadline), a refused view for an unverifiable snapshot, and a raised error out of
+  reach; the real adapter over the payments contract fake is composed by the
+  storefronts' application integration in sections 7 and 8. Library integration in
+  `test_unconfirmed_funding.py`: out of reach past 300 with N 60 — nothing at 359, the end
+  at 360 pending by a cycle at 361, nothing filed, the terminate intent at 360 and the
+  physical port driven; recorded at 360 though the cycle runs at 700; a verified read
+  at 305 showing 300 and no stop, and an unverified one, confirming nothing; a top-up to
+  400 read at 301 moving the end to 460; a pool stating nothing, and a record written
+  without the field, serving on to 900; a pending stop at 250 on a deal reserved
+  through 400 counted from (end at 310) and never recorded; a deadline at the
+  Agreement's end left to the term end; a view with no deadline and a deal with no
+  saved view not the rule's; a view carrying a collection with an amount leaving no
+  amount in the journal; a buyer surrender at 330 leaving no later end; an undelivered
+  deal past its deadline at 200, its authority out of reach after a view funded through
+  300, recording nothing at 361, then, once a read at 400 observes it, only the
+  deadline's end at 200 and its one filing.
+- [x] 4.3 Resolve the rule's pending end on later verified reads, in local
   reconciliation, through `resolve_correction` (D10, 14 F2): a read showing the
   authority's stop effective at or before the recorded end resolves it as that stop's
   echo, linked, with the stop's classification, once the stop is classified — while the
@@ -280,18 +330,50 @@ modified "Rate observations require verified authority state". Touches `kit/deal
   cycle, then linked once a later read classifies the stop) and "An authority stop read
   late governs an unconfirmed-funding end"; a stop exactly at the recorded end selected
   once linked, the selected end showing the local end at that instant while it waits.
-- [ ] 4.4 Hold the rule's place in the order: in
+  Done: `_resolve_unconfirmed_funding`, run first in local reconciliation after the
+  freeze. The earliest recorded `payment-stop:` request at or before the pending end
+  decides: classified, the end resolves as its echo, linked, with its kind; pending, the
+  end waits. With none, a saved view whose deadline is past the end resolves it as
+  `unentitled_withdrawal` with `failure_filing(delivered=available)`. Library
+  integration in `test_unconfirmed_funding.py`: funds had run out (the `terms` stop at
+  300 recorded as exhaustion and selected, the 360 end linked and classified
+  exhaustion, nothing filed, the terminate intent not restarted — the scenario "An
+  authority stop read late governs"); in fact funded through 600 (seller failure, its
+  filing on 360, delivered); a read showing 340, short of the end, deciding nothing; a
+  final stop at 250 deciding the 310 end though reserved through 400; a buyer's stop
+  nobody is entitled to, recorded pending, leaving the end pending across two cycles
+  with nothing filed and no other end, then linked with `entitled_stop` once the
+  classifier classifies it (differs from the scenario "The stop the end echoes is
+  itself pending", which counts from a funded instant: the test counts from that
+  pending stop at 250, the earliest instant of a deal reserved through 400, which
+  exercises the same wait); a stop at exactly 360 leaving the local end selected at 360
+  while pending, then selected itself once linked. Differs from the plan: the late-stop
+  scenario is in `test_unconfirmed_funding.py`, not `test_final_stop.py`, which needed
+  no case of its own.
+- [x] 4.4 Hold the rule's place in the order: in
   `kit/deal-servicing/tests/integration/test_servicing_order.py`, the rule runs in the
   deal's local reconciliation after its authorities are read in the same cycle, its end
   torn down by that deal's own steps, and a recorded end still waits behind no authority
   read (the modified requirement's scenarios, re-verified with the rule present).
   Update `servicing.py`'s module and method docstrings to the order. Library
   integration.
-- [ ] 4.5 Verify the section: `make -C kit/deal-servicing test`, the fresh-context check
+  Done: `test_servicing_order.py`'s new case — a rate deal with a saved view funded
+  through 300 and N 60, its payment authority out of reach at 361: the end recorded by
+  reconciliation after the failed read and driven by the deal's second physical end,
+  before the later deal's authorities are read. The existing order cases, the leading
+  pass's "A recorded end waits behind no authority read" among them, pass with the rule
+  present. The module docstring and `reconcile`'s state the order. Library integration;
+  `test-before` at the round's base fails the new case on the order (no end recorded).
+- [x] 4.5 Verify the section: `make -C kit/deal-servicing test`, the fresh-context check
   of the section's diff against D6, D10, D11 and D12, and `change-workflow run pre-commit
   end-delivery-when-funding-runs-out` passing. End-to-end: sections 9 and 10's rows in
   `e2e_vm_rate_servicing` and `e2e_bare_metal_rate_servicing`; the existing
   `test_funds_exhausted.py` rows there re-verify the readable authority's stop governing.
+  Done: `make -C kit/deal-servicing test` 233 passed (with section 5). End-to-end
+  confirmed: sections 9 and 10's rows in `e2e_vm_rate_servicing` and
+  `e2e_bare_metal_rate_servicing`, and the existing `test_funds_exhausted.py` rows there for
+  the readable authority's stop. No `Owed by validation:` line. The fresh-context check
+  and `change-workflow run pre-commit` are recorded with the commit.
 
 ## 5. The kit's terminal-settlement step
 
