@@ -384,7 +384,7 @@ compute domains" and, for its source identity, the modified "End service keeps t
 earliest final request". Touches `kit/deal-servicing` (a new
 `src/market_deal_servicing/terminal_settlement.py`, `__init__.py`).
 
-- [ ] 5.1 Add the terminal-settlement step: a callable with the settlement worker's
+- [x] 5.1 Add the terminal-settlement step: a callable with the settlement worker's
   terminal callback's shape, `(record, outcome, reason)`, reading the record through a
   structural protocol of the fields it uses — the obligation's identity, the Agreement
   it serves, its collection and reclaim states — so the kit takes no dependency on
@@ -410,10 +410,41 @@ earliest final request". Touches `kit/deal-servicing` (a new
   (left as recorded); a succeeded reclaim reported as `terminal`; two obligations of one
   plan each keeping their record, the earliest governing; a repeated report recording
   one request; a record naming no obligation or no Agreement refused with its diagnosis.
-- [ ] 5.2 Verify the section: `make -C kit/deal-servicing test` and `change-workflow run
+  Done: `TerminalSettlement(path, *, classify, drive_physical, clock, prepare=None)` in
+  `terminal_settlement.py`, called as `(record, outcome, reason)`; the record read
+  through `TerminalSettlementRecord`, a protocol of `obligation_ref`, `agreement_ref`,
+  `collection_state` and `reclaim_state`; the classifier through `TerminalClassifier`,
+  `(outcome, *, at, term_end) -> kind | None`, the signature of
+  `classify_terminal_settlement`. A succeeded collection returns at once, silently; a
+  succeeded reclaim is `reclaimed`; an outcome outside `TERMINAL_OUTCOMES` or a record
+  with no obligation or Agreement is logged as a warning naming both and the outcome
+  and ends nothing, as is an Agreement with no delivery record here, refused rather
+  than raised into the worker's cleanup retries. The deal is `agreement_ref`, as both callbacks key it. Outside the
+  plan: `prepare(conn, negotiation_id)` runs in the recording transaction before the
+  delivery record is read, because the VM storefront registers delivery lazily
+  (`record_delivery_end` calls `register_delivery`) and section 7 needs that hook. The
+  request is recorded once per obligation, evidence the obligation, then
+  `drive_physical(agreement)`. Library integration in `test_terminal_settlement.py`:
+  `failed` at 400 (exhaustion, nothing filed, physical driven); `expired` at 1050 (the
+  term end, the recorded term end still selected); `manual_required` and `collected`
+  ending nothing, with no log at all; `terminal` and `ready` with a succeeded collection ending
+  nothing with no log at all; `terminal` with a succeeded reclaim classified; a generic
+  `terminal`, free text, no Agreement and no obligation each refused with the
+  diagnosis; an unknown Agreement refused with its diagnosis; a pending
+  `terminal:deal` end as a 0.4.0 VM storefront recorded it left as recorded and still
+  selected by the step (differs from the scenario, whose WHEN is an upgraded storefront
+  servicing the deal: no servicing cycle runs here; local reconciliation touches only
+  its own `pool` and term-end requests, which `test_unconfirmed_funding.py` shows, and
+  the VM storefront's site-report correction is composed and proven in section 7); two obligations each keeping their request, the
+  earlier selected; a repeated report one request; `prepare` registering an
+  unregistered deal before the end is recorded. Its tests import what only the change
+  adds, so `test-before` would fail at collection and shows nothing more.
+- [x] 5.2 Verify the section: `make -C kit/deal-servicing test` and `change-workflow run
   pre-commit end-delivery-when-funding-runs-out` passing. End-to-end: none; no lane can
   make an Alkahest escrow fail (section 2), and the composed step is proven at
   application integration in sections 7 and 8.
+  Done: `make -C kit/deal-servicing test` 233 passed. End-to-end confirmed: none; no
+  lane makes an Alkahest escrow fail. No `Owed by validation:` line.
 
 ## 6. The pool-bound read from a site's projection and a deal's trusted binding
 

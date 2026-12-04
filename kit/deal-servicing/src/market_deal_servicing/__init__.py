@@ -18,6 +18,7 @@ from .seller import (
 from .respondent import RespondentPoller
 from .servicing import AgreementRespondent, PoolBound, PoolBoundReader, RespondentPort, ServicingCycle
 from .retention import seller_retention
+from .terminal_settlement import TerminalClassifier, TerminalSettlement, TerminalSettlementRecord
 from .diagnostics import SellerBudgetDiagnostics, ServicingBudget
 from .routes import (
     LIFECYCLE_OPERATIONS, LifecycleRouteBinding, LifecycleRouteServices, create_lifecycle_router,
@@ -27,6 +28,7 @@ from .ingress import DeliveryIngress, SiteReportVerifier, VerifiedSiteEnd
 
 __all__ = [
     "RespondentPoller", "seller_retention",
+    "TerminalClassifier", "TerminalSettlement", "TerminalSettlementRecord",
     "AgreementRespondent", "PoolBound", "PoolBoundReader", "RespondentPort", "ServicingCycle",
     "SellerBudgetDiagnostics", "ServicingBudget",
     "LIFECYCLE_OPERATIONS", "LifecycleRouteBinding", "LifecycleRouteServices", "create_lifecycle_router",
