@@ -1,0 +1,517 @@
+# Tasks
+
+Each section bumps the version of every package it changes, once per change, as
+[`package-versions.md`, "A version changes when its contents change"](../../../docs/guidance/repository/package-versions.md#a-version-changes-when-its-contents-change)
+asks; `make check-version-bumps`, which `change-workflow run pre-commit` runs, holds it.
+A package that consumes a changed package raises its lower bound to the new version
+where it uses what changed, and the dependents are relocked.
+
+## 1. The pool's unconfirmed-funding tag
+
+Delivers the `unconfirmed_funding_seconds` pool policy tag, its one shared validation and
+its typed read from a projected pool (D9, D13). Implements `resource-pool-management`'s
+added "A pool states its unconfirmed-funding bound or none". Touches
+`kit/resource-pools-contracts` (`hints.py`, `pools.py`, `site_declarations.py`,
+`__init__.py`), `kit/resource-pools` (`service.py`) and the provisioning service's
+integration tests.
+
+- [ ] 1.1 In `kit/resource-pools-contracts/src/market_resource_pools_contracts/hints.py`,
+  add `UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG = "unconfirmed_funding_seconds"` and
+  `validate_unconfirmed_funding(policy_tags)` beside `validate_delivery_deadline`: absent
+  and the string `none` pass, a positive whole number of seconds passes, and zero, a
+  negative, `null`, a fraction, a boolean and any other string are refused with a
+  problem naming the tag (D13). Join it to `_require_valid_policy_tags` in `pools.py`,
+  so `PoolCreate`, `PoolUpdate` and every typed pool write refuse it. Add the projected
+  read beside `projected_delivery_deadline` in `site_declarations.py`: a projected pool's
+  `pool_metadata.policy_tags` read as a number, as none for `none` or nothing, and an
+  unreadable value raised as a typed error the caller reports as unavailable (D13's
+  three answers). Export the tag, the check and the read. Verify with unit tests in
+  `kit/resource-pools-contracts/tests/unit/test_hints.py` and
+  `test_site_declarations.py`: each accepted and refused value, the pool models refusing
+  a refused value on create and update, and the projected read's three answers,
+  including a pool whose metadata carries no policy tags (the delta's scenarios "A pool
+  states a number", "A pool states nothing", "A pool states none", "A malformed value is
+  written").
+- [ ] 1.2 In `kit/resource-pools/src/market_resource_pools/service.py`, report a refused
+  value in `validate_pools` and refuse it in `import_pools` with its own problem code,
+  `invalid_unconfirmed_funding`, at
+  `pools[N].policy_tags.unconfirmed_funding_seconds`, as `invalid_delivery_deadline` is
+  reported (D13: every surface that persists a pool's tags). Verify with library
+  integration in `kit/resource-pools/tests/integration/test_resource_pool_service.py`,
+  beside the delivery-deadline cases: each refused value through a patch, a replace and
+  a document import leaves the stored pool unchanged; `none`, a number and nothing are
+  stored as written.
+- [ ] 1.3 Prove the refused write in the running site: in
+  `provisioning/compute/service/tests/integration/test_pools_api.py`, through the typed
+  provisioning client, a create, an update and an import carrying a malformed
+  `unconfirmed_funding_seconds` are refused with the rejection status and leave the
+  stored pool unchanged, and a pool stating 900 or `none` is stored and its projection
+  carries the tag verbatim in its policy tags (status and stored state only, as
+  `resource-pool-management`'s `testing.md` asks). Application integration.
+- [ ] 1.4 Verify the section: `make -C kit/resource-pools-contracts test`,
+  `make -C kit/resource-pools test`, the provisioning service's integration suite, and
+  `change-workflow run pre-commit end-delivery-when-funding-runs-out` passing.
+  End-to-end: no scenario writes the tag until sections 9 and 10 state it on the lanes'
+  pools, in `e2e_vm_rate_servicing` and `e2e_bare_metal_rate_servicing`; no deployed
+  scenario is owed for the refused write, a single-authority transaction
+  (`resource-pool-management`'s `testing.md`).
+
+## 2. The family's classification of terminal settlement outcomes
+
+Delivers the compute family's rule for which Alkahest terminal outcomes end delivery and
+how each is classified (D4, D14, D15). Implements, in part, `deal-lifecycle`'s added
+"Terminal settlement reaches end service through one step in both compute domains".
+Touches `domains/compute` (`src/arkhai_compute/end_classification.py`).
+
+- [ ] 2.1 In `domains/compute/src/arkhai_compute/end_classification.py`, add a classifier
+  beside `classify_payment_stop` taking a terminal outcome, the instant the storefront
+  observed it and the Agreement's end, and answering either that the outcome ends
+  nothing or the classification of the end it ends: `expired`, `reclaimed` and `failed`
+  end delivery, classified as `classify_payment_stop` classifies a `terms` stop — at or
+  after the Agreement's end the term end, before it exhaustion, both lawful (D14, D15);
+  `collected`, `manual_required` and any other string end nothing. It reads no record:
+  the record's own collection or reclaim is the kit's step's to read first (section 5).
+  Verify with unit tests in `domains/compute/tests/test_end_classification.py`: each of
+  the five outcomes before, at and after the Agreement's end, the generic `terminal`,
+  `ready` and an unknown string ending nothing, and a `failed` before the end classified
+  exhaustion, never the term end.
+- [ ] 2.2 Verify the section: `make -C domains/compute test` and `change-workflow run
+  pre-commit end-delivery-when-funding-runs-out` passing. End-to-end: none; no lane can
+  make an Alkahest escrow fail, so no row is owed (the design's "Verification"), and the
+  composed step is proven at application integration in sections 7 and 8.
+
+## 3. The delivery record's bound and the echo's link in the end journal
+
+Delivers the captured or unresolved bound on the kit's delivery record, its freeze, and
+the controlling link `resolve_correction` writes for an echo (D10, D13). Implements
+`deal-lifecycle`'s modified "Pending correction resolves in the same journal" and the
+record half of the added "A funded instant no read confirms ends delivery at its pool's
+bound". Touches `kit/deal-servicing` (`src/market_deal_servicing/journal.py`).
+
+- [ ] 3.1 In `journal.py`, give `DeliveryRecord` an optional field for the unconfirmed
+  bound inside its JSON record, holding a positive number of seconds, none, or
+  unresolved with the pool's `site_id` and `pool_id`; a record without it, as a 0.4.0
+  storefront wrote it, reads as none (D13's table). `EndSession.register` keeps the
+  bound of the deal's first registration: a later registration neither changes it nor
+  is refused for differing in it, while the fields it compares today still refuse a
+  change. Add a freeze operation that, inside the caller's transaction, replaces an
+  unresolved bound with a number or none under the record's revision, refusing a stale
+  revision and leaving a resolved bound as it is, so a concurrent answer cannot
+  overwrite the first (D13, 14 F1). Verify with library integration in a new
+  `test_unconfirmed_funding.py` in `kit/deal-servicing/tests/integration/`: a record written
+  without the field reads none; a second registration carrying another bound or another
+  pool leaves the first; a freeze resolves an unresolved bound once, a second freeze and
+  a stale revision change nothing; a number or none is never replaced (the delta's
+  scenarios "A deal registered before the bound existed" and "The pool's bound changes
+  after registration", at the record).
+- [ ] 3.2 In `journal.py`, make `resolve_correction` write the verified
+  `controlling_source_ref` onto the stored request in the same transaction as the
+  classification when it resolves a slot as an echo, changing nothing else of the
+  request; admit a repeated resolution naming the same link and classification as a
+  no-op, and refuse one naming another link as a changed classification is refused
+  (D10, 07 F1). Confirm `selected_end` then leaves the echo out, a stop effective at
+  exactly the echo's instant being selected though the echo's source identity sorts
+  first. Verify with library integration in
+  `kit/deal-servicing/tests/integration/test_correction_adoption.py` and
+  `test_echo_selection.py`: the delta's scenarios "Evidence arrives after a pending end"
+  and "An echo at the same instant as the stop it echoes"; a repeated equal resolution;
+  a resolution naming another link refused with the request unchanged; a controlling
+  end still pending refused as today (`_validate_controlling`); and a site-report
+  correction through the same operation behaving as before.
+- [ ] 3.3 Verify the section: `make -C kit/deal-servicing test` and `change-workflow run
+  pre-commit end-delivery-when-funding-runs-out` passing. End-to-end: the echo's link is
+  exercised by sections 9 and 10's first row in `e2e_vm_rate_servicing` and
+  `e2e_bare_metal_rate_servicing`.
+
+## 4. The rule in the servicing cycle
+
+Delivers the one rule ending a payments deal at its paid-through instant plus its pool's
+bound when no verified read confirms that instant, the end's resolution both ways, and
+the unresolved bound read again each cycle (D1, D2, D3, D5, D6, D7, D9, D10, D11, D12,
+D13). Implements `deal-lifecycle`'s added "A funded instant no read confirms ends delivery
+at its pool's bound" and "An end on an unconfirmed funded instant resolves on the
+authority's later read", its modified "Each deal's servicing steps run in one kit-owned
+order" and "End service keeps the earliest final request", and `settlement-servicing`'s
+modified "Rate observations require verified authority state". Touches `kit/deal-servicing`
+(`servicing.py`, `watch.py` where the saved view and read instant are read, `journal.py`).
+
+- [ ] 4.1 Give `ServicingCycle` a pool-bound reader, `(site_id, pool_id) → number | none |
+  unavailable`, its default answering none, so the kit names no domain and reads no
+  listing (D13, 14 F1). In local reconciliation (`reconcile`), which runs after the
+  authorities are read, for a deal whose bound is unresolved call the reader inside the
+  reconciliation's transaction and freeze the first number or none it answers
+  (section 3); while it answers unavailable the deal is delivered as any other and the
+  rule records nothing for it. Verify with library integration in
+  `test_unconfirmed_funding.py`: a deal registered unresolved is delivered; a cycle
+  whose reader answers 900 freezes it, and where the paid-through instant plus 900 has
+  already passed unconfirmed the same cycle records the end at that instant plus 900
+  (the delta's scenarios "The pool cannot be read at registration" and "A bound
+  resolved after the instant plus N has passed"); a reader that raises is isolated as
+  the step's failure and skips no other deal.
+- [ ] 4.2 Add the rule to local reconciliation, run for every deal the cycle services
+  whatever its class, with no storefront setting (D1, D3, D5). For a deal whose bound is
+  a number N, read the latest verified view the watch saved, its `deadline` — the
+  earliest of each rate part's end, funded instant, pending stop and final stop — and
+  the deal's latest verified read instant (D12). Record a final request, its
+  classification pending, once the storefront's clock is at or after the deadline plus
+  N and no verified read made at or after the deadline has confirmed it — confirmed
+  meaning a later funded instant or the mechanism's own end — at the deadline plus N,
+  never the cycle's instant: source identity `funding-unconfirmed:<deadline>`, source
+  `pool`, cause `funding_unconfirmed`, the evidence the verified read that last reported
+  the deadline (D6, D10, D11). A deadline at or after the Agreement's end, a deal with
+  no saved verified view, a once-only commitment and a bound of none are not the rule's.
+  It reads no balance, amount or price, and journals none (D7); no adapter or contract
+  changes (D2, D12). Verify with library integration in `test_unconfirmed_funding.py`,
+  driving the cycle on an injected clock against the payments contract fake: the
+  delta's scenarios "The payment authority is out of reach past the funded instant",
+  "The bound has not yet passed", "A read showing neither confirms nothing", "A top-up
+  is read in time", "A pool stating nothing serves on", "A deal registered before the
+  bound existed", "A pending stop comes before the funded instant", "The funded instant
+  is the Agreement's end" and `settlement-servicing`'s "The storefront bounds service on
+  a verified funded instant"; the end recorded at the deadline plus N though the cycle
+  runs later; the physical end following without waiting for the classification; a
+  snapshot that cannot be verified confirming nothing.
+- [ ] 4.3 Resolve the rule's pending end on later verified reads, in local
+  reconciliation, through `resolve_correction` (D10, 14 F2): a read showing the
+  authority's stop effective at or before the recorded end resolves it as that stop's
+  echo, linked, with the stop's classification, once the stop is classified — while the
+  stop is pending the end stays pending, nothing is filed and the rule records no
+  second end; a read showing no such stop and the deal funded past the recorded end, by
+  a later funded instant or a stop effective after it, resolves it as the seller's
+  failure with its `delivery_end(cause=payee)` filing on the recorded end. Verify with
+  library integration in `test_unconfirmed_funding.py` and
+  `kit/deal-servicing/tests/integration/test_final_stop.py`: the delta's scenarios
+  "Funds had run out", "The deal had in fact been funded", "A stop decides before the
+  reserved instant", "The stop the end echoes is itself pending" (pending across a
+  cycle, then linked once a later read classifies the stop) and "An authority stop read
+  late governs an unconfirmed-funding end"; a stop exactly at the recorded end selected
+  once linked, the selected end showing the local end at that instant while it waits.
+- [ ] 4.4 Hold the rule's place in the order: in
+  `kit/deal-servicing/tests/integration/test_servicing_order.py`, the rule runs in the
+  deal's local reconciliation after its authorities are read in the same cycle, its end
+  torn down by that deal's own steps, and a recorded end still waits behind no authority
+  read (the modified requirement's scenarios, re-verified with the rule present).
+  Update `servicing.py`'s module and method docstrings to the order. Library
+  integration.
+- [ ] 4.5 Verify the section: `make -C kit/deal-servicing test`, the fresh-context check
+  of the section's diff against D6, D10, D11 and D12, and `change-workflow run pre-commit
+  end-delivery-when-funding-runs-out` passing. End-to-end: sections 9 and 10's rows in
+  `e2e_vm_rate_servicing` and `e2e_bare_metal_rate_servicing`; the existing
+  `test_funds_exhausted.py` rows there re-verify the readable authority's stop governing.
+
+## 5. The kit's terminal-settlement step
+
+Delivers the one `kit/deal-servicing` operation both storefronts wire their settlement
+worker to, deciding from the record before the reported outcome (D4, D14). Implements
+`deal-lifecycle`'s added "Terminal settlement reaches end service through one step in both
+compute domains" and, for its source identity, the modified "End service keeps the
+earliest final request". Touches `kit/deal-servicing` (a new
+`src/market_deal_servicing/terminal_settlement.py`, `__init__.py`).
+
+- [ ] 5.1 Add the terminal-settlement step: a callable with the settlement worker's
+  terminal callback's shape, `(record, outcome, reason)`, reading the record through a
+  structural protocol of the fields it uses — the obligation's identity, the Agreement
+  it serves, its collection and reclaim states — so the kit takes no dependency on
+  `kit/settlement-runtime`, and composed with a classifier and a physical end, as
+  `DealWatch` is composed with `classify_payment_stop`, so it takes no compute
+  dependency (D4). It reads the record first: a succeeded collection is `collected`,
+  ending nothing and logging nothing; a succeeded reclaim is `reclaimed`; only then the
+  reported outcome (14 F3). For an outcome the classifier ends, it resolves the deal
+  from the Agreement as both callbacks do today, records a final request — source
+  identity `settlement-terminal:<obligation>`, source `settlement`, cause
+  `settlement_<outcome>`, at the instant the storefront observes it, classified as the
+  classifier answers — and drives the physical end. An outcome the classifier ends
+  nothing for ends nothing; one outside the five, or a record naming no obligation or
+  no Agreement, ends nothing and logs a diagnosed refusal naming the obligation where it
+  has one and the outcome received, never raising for the worker to retry (D14, 07 F3).
+  Verify with library integration in a new
+  `test_terminal_settlement.py` in `kit/deal-servicing/tests/integration/`, with a test
+  classifier holding the family's rule and a recording physical end: the delta's
+  scenarios "An escrow fails before the Agreement's end", "An escrow expires
+  uncollected", "The worker cannot tell", "The seller is paid", "A collection reported
+  as a generic terminal state" (reported as `terminal` and as `ready`), "The worker
+  reports a generic terminal state" and "A pending terminal-settlement end from 0.4.0"
+  (left as recorded); a succeeded reclaim reported as `terminal`; two obligations of one
+  plan each keeping their record, the earliest governing; a repeated report recording
+  one request; a record naming no obligation or no Agreement refused with its diagnosis.
+- [ ] 5.2 Verify the section: `make -C kit/deal-servicing test` and `change-workflow run
+  pre-commit end-delivery-when-funding-runs-out` passing. End-to-end: none; no lane can
+  make an Alkahest escrow fail (section 2), and the composed step is proven at
+  application integration in sections 7 and 8.
+
+## 6. The pool-bound read from a site's projection and a deal's trusted binding
+
+Delivers the read both compositions wire as their registration port and their cycle's
+pool-bound reader, and the lookup of a deal's pool from its trusted listing binding that
+tells a binding naming no pool from a missing one (D13, 07 F2, 14 F1). Implements the
+registration half of `deal-lifecycle`'s added "A funded instant no read confirms ends
+delivery at its pool's bound". Touches `kit/capacity-publication`
+(`src/market_capacity_publication/site_projections.py`) and `core/storefront`
+(`src/core_storefront/sqlite_client.py`, which owns `storefront_listing_bindings`).
+
+- [ ] 6.1 Beside `pool_delivery_deadline` in `site_projections.py`, add the pool-bound
+  read, `(site_id, pool_id) → number | none | unavailable`, of the held generation of
+  the site's resource-pool projection, in memory, with no I/O: a number for a pool
+  stating one; none for a pool stating `none` or nothing, or one the held generation
+  does not carry; unavailable where the site holds no generation or the value cannot be
+  read (D13's three answers), through section 1's projected read. Verify with unit
+  tests, the read being of memory alone, in
+  `kit/capacity-publication/tests/unit/test_site_projection_state.py`:
+  each answer, including before the first generation is loaded and after a generation
+  that drops the pool.
+- [ ] 6.2 Give `core/storefront` a synchronous lookup, usable inside a registration
+  transaction on the storefront's own database, of a listing's trusted binding that
+  answers its site and pool, a binding naming no pool, or no binding, never folding the
+  last two together as `pool_id_for_listing`
+  (`domains/vms/listings/src/arkhai_vms_listings/reconciler.py`) does; a failing
+  lookup raises (D13, 14 F1). Verify with library integration in
+  `core/storefront/tests/integration/` beside the existing binding cases: each answer against real
+  persistence, and the binding unchanged by a conflicting site or pool.
+- [ ] 6.3 Verify the section: `make -C kit/capacity-publication test`,
+  `make -C core/storefront test` and `change-workflow run pre-commit
+  end-delivery-when-funding-runs-out` passing. End-to-end: sections 9 and 10's rows read
+  their pools' bounds through this read in `e2e_vm_rate_servicing` and
+  `e2e_bare_metal_rate_servicing`.
+
+## 7. The VM storefront's registration capture, cycle reader and terminal step
+
+Delivers the VM composition capturing the pool's bound at first registration, wiring the
+pool-bound reader into its servicing cycle, and wiring its settlement worker to the kit's
+step with its callback removed (D1, D4, D13, D14). Implements `deal-lifecycle`'s added
+"A funded instant no read confirms ends delivery at its pool's bound" (registration) and
+"Terminal settlement reaches end service through one step in both compute domains", and
+the modified "Each deal's servicing steps run in one kit-owned order", its scenario
+"Both domains end an unconfirmed funded instant", for VM. Touches
+`domains/vms/storefront` (`settlement_composition.py`, `delivery_records.py`,
+`deal_lifecycle.py`, `delivery_lifecycle.py`, `domain_runtime.py`, `server.py`) and its
+integration tests.
+
+- [ ] 7.1 Add a port beside `delivery_deadline_for_pool`, wired to the site projections'
+  pool-bound read (section 6), and pass it with the binding lookup to `register_delivery`
+  (`delivery_records.py`) from the registration in `deal_lifecycle.py`: inside the
+  registration transaction resolve the deal's pool from its trusted listing binding and
+  record the bound as a number, none (a binding naming no pool, or the read answering
+  none), or unresolved with the binding's site and pool (the read answering
+  unavailable); refuse a deal with no trusted binding with a diagnosis; let a failing
+  lookup fail the registration for its retry (D13). Pass the same read to the
+  composition's `ServicingCycle` as its pool-bound reader.
+- [ ] 7.2 Wire the settlement worker's terminal callback to the kit's step (section 5),
+  composed with the family classifier (section 2) and the VM physical end, and remove
+  `_terminal_requires_lease_truncation` and `truncate_lease_for_terminal_settlement`
+  from `settlement_composition.py` and whatever only they used, so VM ends no deal on
+  `manual_required` and leaves no terminal end pending (D4, D14).
+- [ ] 7.3 Prove both through the VM storefront's typed lifecycle client, at application
+  integration: in `domains/vms/storefront/tests/integration/test_lifecycle_cycle.py`
+  and `test_servicing_unreachable_authority.py`, a deal from a pool stating 900 seconds
+  is listed ending once a stepped cycle past its paid-through instant plus 900 runs with
+  the payment authority unreachable, its end recorded at that instant pending and its
+  teardown dispatched, then resolved by a readable cycle as the stop's echo; a deal
+  from a pool stating none, one registered while the projection held no generation
+  (then frozen by a later cycle), one whose binding names no pool, and one with no
+  trusted binding (refused with its diagnosis) (the delta's scenarios "Both domains end
+  an unconfirmed funded instant", "A listing bound to no pool", "A deal with no trusted
+  listing binding", "The pool cannot be read at registration"); in
+  `test_lifecycle_ends.py` or `test_abandon_truncation.py`, a worker reporting `failed`
+  before the Agreement's end ends the deal classified exhaustion, `manual_required` and
+  `collected` end nothing, and a collection reported as `terminal` ends nothing.
+- [ ] 7.4 Verify the section: the VM storefront's unit and integration suites and
+  `change-workflow run pre-commit end-delivery-when-funding-runs-out` passing.
+  End-to-end: section 9's rows in `e2e_vm_rate_servicing`; the VM lane's Alkahest
+  markers (`e2e_deal` among them) re-verify a collected settlement ending nothing.
+
+## 8. The bare-metal storefront's registration capture, cycle reader and terminal step
+
+Delivers the same for the bare-metal composition (D1, D4, D13, D14). Implements the same
+requirements as section 7, for bare metal. Touches `domains/bare_metal/storefront`
+(`runtime.py`, `lifecycle.py`, `lifecycle_records.py`) and its integration tests.
+
+- [ ] 8.1 Add the port beside the `delivery_deadline_for_pool` wiring in `runtime.py`,
+  wired to the site projections' pool-bound read, and pass it with the binding lookup
+  to `register_agreement` (`lifecycle_records.py`), recording the bound as section 7.1
+  does, a deal with no trusted binding refused with a diagnosis and a failing lookup
+  failing the registration (D13); pass the read to the composition's `ServicingCycle`.
+- [ ] 8.2 Wire `on_terminal` in `runtime.py` to the kit's step, composed with the family
+  classifier and the bare-metal physical end, keeping its call to the accepted
+  servicing's own `terminal`; remove its `local_end` for `expired`, `reclaimed` and
+  `failed` and whatever in `lifecycle.py` only it used, so a `failed` before the
+  Agreement's end is exhaustion, not the term end (D4, D14).
+- [ ] 8.3 Prove both through the bare-metal storefront's typed lifecycle client, at
+  application integration, the cases of section 7.3 in
+  `domains/bare_metal/storefront/tests/integration/test_servicing_composition.py`,
+  `test_lifecycle_ends.py` and `test_lifecycle_database_execution.py`.
+- [ ] 8.4 Verify the section: the bare-metal storefront's unit and integration suites and
+  `change-workflow run pre-commit end-delivery-when-funding-runs-out` passing.
+  End-to-end: section 10's rows in `e2e_bare_metal_rate_servicing`; the bare-metal
+  lane's Alkahest markers (`e2e_bare_metal_payment_deal` among them) re-verify a
+  collected settlement ending nothing.
+
+## 9. The VM lane's rows with the payment authority out of reach
+
+Delivers funds running out with the payment authority out of reach, qualified in the VM
+lane (D6, D9, D10, D11). Implements `test-compatibility`'s added "Funds running out with
+the payment authority out of reach is qualified in both compute lanes", its VM half.
+Touches `e2e-tests/tests/e2e/roles/scenarios/vms/rate_servicing/`, the shared stages in
+`e2e-tests/tests/e2e/roles/helpers/rate_servicing_stages.py`, the VM lane's pool and host
+declarations (`e2e-tests/tests/e2e/roles/scenarios/vms/host_registry.py` and wherever the
+rows' pools are written) and `e2e-tests/tests/unit/test_recurring_purchase_stages.py`.
+
+- [ ] 9.1 Add three modules under `e2e_vm_rate_servicing`, each on its own delivered
+  on-demand deal under the shipped presets with a default buyer, on lane time with every
+  timer held, the payment authority put out of reach by the payments double's
+  unavailable rule (`match={}`, `unavailable=True`), each instant reached by setting lane
+  time, never by waiting, and each labelled lane-double evidence: a deal from a pool
+  stating 900 seconds whose balance funds no period beyond the first reservation, ended
+  at the funded boundary plus 900 pending and torn down, then, the rule removed, the
+  authority's `terms` stop recorded at the boundary, classified exhaustion, governing,
+  nothing filed; a deal from such a pool whose further reservation the scenario
+  programmed before the outage, its pending end resolved as the seller's failure with
+  its `delivery_end(cause=payee)` filing journaled; and a deal from a pool stating
+  `none`, still delivered with no end recorded well past the boundary (the delta's
+  three scenarios). The bound is stated on the rows' pools before their deals are
+  registered. The stages are shared, for section 10, in `rate_servicing_stages.py`, and
+  each module's order is held in `test_recurring_purchase_stages.py`. Verify each
+  locally with `make -C e2e-tests test-e2e-vm E2E_MODULE=e2e_vm_rate_servicing` on a
+  fresh stack, and the e2e unit suite.
+- [ ] 9.2 Verify the section: `e2e_vm_rate_servicing` passing in full on a fresh stack,
+  `make -C e2e-tests test-unit`, and `change-workflow run pre-commit
+  end-delivery-when-funding-runs-out` passing. End-to-end: `e2e_vm_rate_servicing`,
+  which validation's pipeline run must show passing.
+
+## 10. The bare-metal lane's rows with the payment authority out of reach
+
+Delivers the same three rows in the bare-metal lane (D6, D9, D10, D11). Implements
+`test-compatibility`'s added "Funds running out with the payment authority out of reach
+is qualified in both compute lanes", its bare-metal half. Touches
+`e2e-tests/tests/e2e/roles/scenarios/bare_metal/rate_servicing/`, its `stages.py` and
+`conftest.py`, the lane's pool declarations, and
+`e2e-tests/tests/unit/test_recurring_purchase_stages.py`.
+
+- [ ] 10.1 Add the three rows of section 9.1 under `e2e_bare_metal_rate_servicing`, each
+  a module on its own deal from the shared stages, under the bare-metal lane's shipped
+  presets, with the same assertions and labelled lane-double evidence. Verify each
+  locally with `make -C e2e-tests test-e2e-bare-metal
+  E2E_MODULE=e2e_bare_metal_rate_servicing` on a fresh stack.
+- [ ] 10.2 Verify the section: `e2e_bare_metal_rate_servicing` passing in full on a fresh
+  stack, `e2e_vm_rate_servicing` still passing where section 9's shared stages changed
+  since it ran, `make -C e2e-tests test-unit`, and `change-workflow run pre-commit
+  end-delivery-when-funding-runs-out` passing. End-to-end:
+  `e2e_bare_metal_rate_servicing`, which validation's pipeline run must show passing.
+
+## 11. The operator handbook and the scenario diagram
+
+Delivers what an operator reads of the bound and the changed terminal settlement, and the
+redrawn diagram of D11's timeline (D1, D9, D13, D14). Implements the repository's
+obligation to describe operator procedures in the operator handbook, and the design's
+"Verification", "The diagram". Touches `docs/operator-handbook.md` and the change's
+`diagrams/`.
+
+- [ ] 11.1 In `docs/operator-handbook.md`: "Pool definitions", the
+  `unconfirmed_funding_seconds` tag with D9's example, a number or `none`, absent
+  serving on, captured when a deal is first registered, and how to choose N against the
+  storefront's clock (D9, D11, D13); "Serving rate deals", that a deal whose funded
+  instant no read confirms ends at the instant plus its pool's bound, recorded pending
+  and resolved by the authority's later read, and that the site is untouched, a lease
+  of a storefront not running still being ended at the site as "Leases the storefront
+  has not delivered" says (D1, D10); "Upgrading a deployment", "What the upgrade from
+  v0.3.0 changes", which holds the unreleased upgrade's notes, an entry beside its
+  "Delivery deadlines at the site": no
+  storefront setting, pools stating nothing keep 0.4.0's behaviour, deals registered
+  before the upgrade serve on, VM no longer ends on `manual_required` or leaves the end
+  pending, bare metal classifies an early `failed` as exhaustion, 0.4.0's pending VM
+  terminal ends stay as recorded, and a rollback restores the backup (D13, D14). Verify
+  each claim against the code sections 1 to 8 landed, and with `make check-doc-citations
+  CHANGE=end-delivery-when-funding-runs-out`.
+- [ ] 11.2 Redraw `converge-ongoing-compute-leases`' archived
+  `diagrams/06-funds-exhausted.*` as a `rate-deal-funding-unconfirmed.drawio` source and
+  its `.svg` export in this change's `diagrams/`, showing D11's timeline — the saved
+  funded instant, the failed or unconfirming reads, the end at the instant plus N
+  pending, the physical end, and both resolutions — drawn as the `deal-lifecycle`
+  companion's rate-deal diagrams draw their parties, the archived pair left where it
+  is. Verify the export is generated from its source, as
+  [`diagrams.md`](../../../docs/guidance/repository/diagrams.md) asks.
+- [ ] 11.3 Verify the section: `make check-doc-citations
+  CHANGE=end-delivery-when-funding-runs-out`, `make check-guidance`, and
+  `change-workflow run pre-commit end-delivery-when-funding-runs-out` passing.
+  End-to-end: none; documentation only.
+
+## 12. Closeout
+
+- [ ] 12.1 Comment hygiene: run `make check-comment-hygiene`; any finding, or a comment
+  this change added that names a change, task, review or migration, returns the change
+  to implementation.
+- [ ] 12.2 Import placement: check the imports this change added in
+  `kit/resource-pools-contracts`, `kit/resource-pools`, `domains/compute`,
+  `kit/deal-servicing`, `kit/capacity-publication`, `core/storefront`, both compute
+  storefronts and `e2e-tests`; one that should move returns the change to
+  implementation.
+- [ ] 12.3 Documentation compliance: re-check D1–D15 against
+  [`openspec/README.md`, "Documentation placement"](../../README.md#documentation-placement)
+  and the workflow's placement rules, and confirm each permanent document written
+  describes the current state with no wording relative to the change.
+- [ ] 12.4 Narrative compression: shorten completed-task notes to final behaviour,
+  material evidence, deferred work and destinations, moving any rationale into
+  `design.md` first.
+- [ ] 12.5 Roadmap currency: in `docs/development/ROADMAP.md`, Goal 8 ("Sell compute by
+  the period until either party stops"), remove this change's open-gap row from the
+  table and its name from "Done when"'s list, and state in the goal's current state
+  what landed: a funded instant no read confirms ending at its pool's bound, resolved by
+  the authority's later read; the pool tag; one terminal-settlement step in both
+  storefronts; the lane rows as lane-double evidence (D8). Name the update in the design
+  promotion record.
+- [ ] 12.6 Campaign index currency: update this change's row in
+  `openspec/changes/README.md` and the Goal 8 campaign's dependency graph, and run
+  `make check-change-index`; name the update in the design promotion record.
+- [ ] 12.7 Packaging: run `make check-packaging` and resolve every failure; run
+  `make check-architecture-change CHANGE=end-delivery-when-funding-runs-out`; run
+  `make check-agent-skills` only if the change touched `.agents/`, `.claude/` or
+  `.codex/`, and say whether it did.
+- [ ] 12.8 End-to-end pipeline: record the pipeline run the latest passing validation
+  gathered, its result, and the scenarios that exercise this change —
+  `e2e_vm_rate_servicing` and `e2e_bare_metal_rate_servicing`, with sections 9 and 10's
+  rows, and the Alkahest markers sections 7 and 8 name — from that validation's record;
+  every row is lane-double evidence and no live scenario is owed (D8); a run that could
+  not be made is recorded as unrun with its cause.
+- [ ] 12.9 Promotion: write the permanent documents and complete the design promotion
+  record, each claim checked against the branch's code:
+  - `openspec/specs/deal-lifecycle/architecture.md`: "Parts and terms", that the rule
+    reads no class (D5); "Package and counterpart boundaries", the terminal-settlement
+    step in the kit and the family classifier composed into it, each storefront keeping
+    only its worker's wiring (D1, D4, D14); "One end instant, transactional admission",
+    the rule in local reconciliation, its pending end and resolution, the echo's link,
+    the storefront's clock and the stated instant, the saved view's deadline as its
+    input, the bound captured at first registration or held unresolved and read again
+    (D1, D10, D11, D12, D13); "External authorities", that nothing is asked of the
+    payments contract (D2); "Current limits", which stops saying a storefront runs no
+    funding timer and states what remains — a storefront not running ends nothing, the
+    seller serving until an operator ends the lease at the site (D3); and the promoted
+    diagram cited;
+  - the `rate-deal-funding-unconfirmed` source and export in
+    `openspec/specs/deal-lifecycle/diagrams/`, promoted from the change's `diagrams/` (section 11.2);
+  - `openspec/specs/settlement-servicing/architecture.md`, "Servicing lifecycle", the
+    worker's terminal report reaching end service through the kit's one step, and what
+    a rate observation is used for, an instant and never a money figure (D4, D7, D14);
+  - `openspec/specs/resource-pool-management/configuration.md`, "Pool definitions", the
+    `unconfirmed_funding_seconds` tag, its values and validation, and its capture at a
+    deal's first registration (D9, D13);
+  - `docs/development/TESTING.md`, "The canonical compute deal", the rate rows by lane
+    gaining the three rows with the payment authority out of reach, lane-double
+    evidence;
+  - `docs/operator-handbook.md`, section 11's sections confirmed current (D1, D9, D13,
+    D14);
+  - `openspec/specs/deal-lifecycle/spec.md`, `openspec/specs/settlement-servicing/spec.md`,
+    `openspec/specs/resource-pool-management/spec.md` and
+    `openspec/specs/test-compatibility/spec.md` are written by the archive from the
+    deltas, and named in the record (D1, D3, D4, D6, D7, D9, D10, D11, D14);
+  - D15 has no destination: `deal-lifecycle`'s "Cause classification is owned by end
+    service" already states it.
+  None of the four capabilities has an `index.md`, so no index entry is owed; run
+  `make check-spec-index CHANGE=end-delivery-when-funding-runs-out`.
+- [ ] 12.10 Guidance placement: read any guidance the change or its promotion touched
+  against the layer test, and run `make check-guidance`.
+- [ ] 12.11 Documentation citations: run `make check-doc-citations
+  CHANGE=end-delivery-when-funding-runs-out` and resolve every match, then
+  `change-workflow check citations` and `change-workflow openspec validate
+  end-delivery-when-funding-runs-out --strict`.
+- [ ] 12.12 Archival: `change-workflow openspec archive end-delivery-when-funding-runs-out -y`,
+  merging the `deal-lifecycle`, `settlement-servicing`, `resource-pool-management` and
+  `test-compatibility` deltas.

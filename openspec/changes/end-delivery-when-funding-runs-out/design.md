@@ -396,7 +396,7 @@ The physical end is the same, both are pending, and nothing is filed. The link c
 the selection once it is written. A stop earlier than the local end wins on time
 anyway.
 
-Rejected: recording the end as lawful at once, the end as lawful at once, which ends a deal that was in fact funded
+Rejected: recording the end as lawful at once, which ends a deal that was in fact funded
 with nothing filed; and recording it as the seller's failure at once, which files
 against a seller whose buyer's funds had in fact run out. Rejected too, for the echo: a
 separate correlation operation, which adds a transaction and retry boundary and a window

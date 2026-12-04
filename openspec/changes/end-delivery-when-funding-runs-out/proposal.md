@@ -128,7 +128,11 @@ None.
 or unresolved bound and the cycle's pool-bound reader, `resolve_correction` recording an
 echo's controlling link, the
 terminal-settlement step), `domains/compute` (the family classifier for
-terminal outcomes), `kit/resource-pools-contracts` (the tag's validation), both compute
+terminal outcomes), `kit/resource-pools-contracts` (the tag's validation and its typed
+read), `kit/resource-pools` (the tag's validation in pool-document import),
+`kit/capacity-publication` (the pool-bound read of a site's projection),
+`core/storefront` (the trusted listing binding's lookup that tells a binding naming no
+pool from a missing one), both compute
 storefronts (registration capture, the worker's wiring, the removed callbacks), both
 lanes' scenario stages, `docs/operator-handbook.md` and `deal-lifecycle`'s scenario
 diagrams. `kit/alkahest`, `kit/arkhai-payments`, `kit/deal-lifecycle-contracts`,
