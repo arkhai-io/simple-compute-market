@@ -40,18 +40,21 @@ funded instant moves while they run.
 - **A pool states the bound.** A new pool policy tag, `unconfirmed_funding_seconds`,
   states a number of seconds or `none`; a pool stating nothing serves on until a read
   succeeds, as 0.4.0 does. Its value is captured when a deal is first registered; where
-  the site's projection cannot be read then, the bound is held unresolved and each
-  servicing cycle reads it again until it can, without holding delivery (D3, D9, D13).
+  the site's projection cannot be read then, the bound is held unresolved beside the
+  pool's identity, and each servicing cycle reads that pool again until it can, without
+  holding delivery (D3, D9, D13).
 - **Such an end is recorded pending** and resolved by the authority's later read: as
   an echo of the authority's stop where one took effect by then, otherwise as the
   seller's failure with its `delivery_end(cause=payee)` filing (D10). An echo names the
   stop it echoes on the stored request, which `deal-lifecycle`'s pending-correction
-  requirement is modified to admit. The storefront decides on its own clock and records
+  requirement is modified to admit; where that stop is itself pending, the echo waits
+  for its classification, and nothing is filed meanwhile. The storefront decides on its own clock and records
   the stated instant (D11).
 - **Alkahest reaches end service through one terminal-settlement step** both
   storefronts share, replacing their two callbacks: `expired`, `reclaimed` and `failed`
   end delivery, classified as a `terms` stop is; `collected`, `manual_required`, any
-  other outcome and a report naming no obligation or Agreement end nothing (D4, D14).
+  other outcome and a report naming no obligation or Agreement end nothing, the
+  record's own collection or reclaim deciding before the outcome reported (D4, D14).
 - **The site, the payments contract and every adapter are unchanged**, and no wire field
   is added (D1, D2, D12). The rule reads instants and computes no money (D7).
 - **Each compute lane runs funds running out with the payment authority out of reach**,
@@ -122,7 +125,8 @@ None.
 ## Impact
 
 `kit/deal-servicing` (the rule in local reconciliation, the delivery record's captured
-or unresolved bound, `resolve_correction` recording an echo's controlling link, the
+or unresolved bound and the cycle's pool-bound reader, `resolve_correction` recording an
+echo's controlling link, the
 terminal-settlement step), `domains/compute` (the family classifier for
 terminal outcomes), `kit/resource-pools-contracts` (the tag's validation), both compute
 storefronts (registration capture, the worker's wiring, the removed callbacks), both
@@ -147,7 +151,8 @@ every form below as it stands on the development branch.
   unchanged.
 - **Wire.** None.
 - **Persistence.** The kit's delivery record gains an optional field inside its JSON
-  record, a number, none or unresolved, with no migration; records a 0.4.0 storefront
+  record, a number, none or unresolved with the pool's site and pool identity, with no
+  migration; records a 0.4.0 storefront
   wrote read it as none. A final request resolved as an echo gains its controlling link
   in its stored JSON, a field the request already has. An older
   image cannot read a record carrying it, so a rollback restores the backup taken before

@@ -378,13 +378,33 @@ stays its evidence, though `funding-unconfirmed:…` sorts before `payment-stop:
 `deal-lifecycle`'s "Pending correction resolves in the same journal" is modified to admit
 that link, and only it, beside the classification.
 
-Rejected: recording the end as lawful at once, which ends a deal that was in fact funded
+**An echo waits for its stop's classification (14 F2).** The family classifier leaves a
+payer's or payee's stop pending when the accepted entitlements do not name that party
+(`domains/compute/src/arkhai_compute/end_classification.py`, `classify_payment_stop`),
+and the watch records it pending. Only a classified end can control another
+(`journal.py`, `_validate_controlling`), so while the stop the local end echoes is
+pending, the local end stays pending too. Each cycle's local reconciliation, which runs
+after the authorities read, tries again, and once the stop is classified it resolves the
+local end as the stop's echo, linked with the stop's classification as above. Nothing is
+filed in the meantime: the seller's failure needs a read showing no stop at or before
+the recorded end, and this read shows one. The rule records no second end either,
+because a read showing the mechanism's stop confirms the instant. A stop that is never
+classified leaves the local end pending as long, asserting nothing the stop does not.
+While the echo waits, a stop effective exactly at the local end's instant loses the tie
+on source identity, so the deal's selected end shows the local end at that same instant.
+The physical end is the same, both are pending, and nothing is filed. The link corrects
+the selection once it is written. A stop earlier than the local end wins on time
+anyway.
+
+Rejected: recording the end as lawful at once, the end as lawful at once, which ends a deal that was in fact funded
 with nothing filed; and recording it as the seller's failure at once, which files
 against a seller whose buyer's funds had in fact run out. Rejected too, for the echo: a
 separate correlation operation, which adds a transaction and retry boundary and a window
-in which a request is classified an echo but not yet linked; and a tie-break preferring
+in which a request is classified an echo but not yet linked; a tie-break preferring
 authority sources at an equal instant, which selects correctly but leaves the local end
-standing as an end of its own.
+standing as an end of its own; and, for a pending stop, an echo linked at once with its
+classification pending and the stop's passed on later (14 F2). That would change the
+journal's correlation contract, which every site-report correction also goes through.
 
 ### D11 — The storefront decides on its own clock, and records the stated instant
 
@@ -468,29 +488,48 @@ carry none and serve on.
 
 **The read and its failure (07 F2).** The read is of the composition's held generation of
 the site's resource-pool projection, in memory, as `pool_delivery_deadline` reads it
-(`kit/capacity-publication/src/market_capacity_publication/site_projections.py`), so
-each domain makes it before the registration transaction opens, through a port beside
+(`kit/capacity-publication/src/market_capacity_publication/site_projections.py`). It
+does no I/O, so each domain makes it inside the registration transaction, through a port beside
 `delivery_deadline_for_pool` that both compositions wire to the site projections and
 pass to `register_delivery` (VM, and its `deal_lifecycle.py` registration) and
 `register_agreement` (bare metal). It has three answers: a number; none, for a pool
 stating `none` or nothing, or a pool the held generation does not carry; and unavailable,
 where the storefront holds no generation yet, as just after a start, or the pool's value
-cannot be read. The record keeps the three apart:
+cannot be read. The pool is resolved from the deal's trusted listing binding, which
+cannot change under the deal: the negotiation's domain binding is immutable, and the
+listing binding refuses a conflicting site or pool
+(`core/storefront/src/core_storefront/migrations.py`, `negotiation_domain_binding_immutable`;
+`sqlite_client.py`). Only a trusted binding that names no pool reads none. A missing
+binding, or a lookup that fails, is never none (14 F1); today's `pool_id_for_listing`
+returns `None` for both, so the port tells them apart. The binding is a row of the
+storefront's own database, read in the registration transaction. A lookup that fails
+fails the registration as any other read in it does, and registration is retried as it
+is today. A deal with no trusted binding is refused with a diagnosis, as registration
+already refuses a deal without verified evidence. Only the projection's read, which
+needs a loaded generation, is unavailable. The record keeps the three answers apart:
 
 | Read at registration | Record | The rule |
 |---|---|---|
 | A number N | N | Applies with N |
 | None | none | Never applies |
-| Unavailable | unresolved | Records no end; reconciliation retries the read |
+| Unavailable | unresolved, with the pool's site and pool identity | Records no end; reconciliation retries the read |
 | A 0.4.0 record, the field absent | none | Never applies |
 
-A deal whose bound is unresolved is delivered as any other. Each servicing cycle's local
-reconciliation reads the pool again for it, and freezes the first number or none it
-answers, in the same transaction as the record's revision; from then on the rule applies
-as it would have from registration, so a deal whose funded instant plus N has already
-passed unconfirmed has its end recorded at the funded instant plus N on that cycle. A
-pool edited during the outage therefore gives its edited value; the window is the
-outage's, and the edit its operator's.
+**The retry reads the pool registration resolved (14 F1).** An unresolved record keeps
+the `site_id` and `pool_id` the binding gave, in the same optional field of the delivery
+record's JSON. `ServicingCycle` takes a pool-bound reader, `(site_id, pool_id) → number |
+none | unavailable`. It is the same projection read the registration port makes, and
+both compositions wire it to their site projections, so the kit names no domain and
+reads no listing. A deal whose bound is unresolved is delivered as any other. Each
+servicing cycle's local reconciliation calls the reader for it inside its own
+transaction, since the read is of memory and does no I/O. It freezes the first number or
+none answered under the record's revision, so a concurrent answer cannot overwrite it.
+From then on the rule applies as it would have from registration, so a deal whose funded
+instant plus N has already passed unconfirmed has its end recorded at the funded instant
+plus N on that cycle. A pool edited during the outage therefore gives its edited value;
+the window is the outage's, and the edit its operator's. Records a 0.4.0 storefront wrote lack the field and read as none. An older strict reader
+refuses a record carrying it, so a rollback restores the backup taken before the
+upgrade.
 
 Rejected: reading the tag live every cycle. It needs no field, but a pool edit or a
 lapse in the site's projection would move a running deal's bound partway through it.
@@ -499,7 +538,11 @@ be read, which would hold delivery on a site projection, most likely just after 
 restart, when deals are registered; recording a pool that cannot be read as stating
 none, which drops a configured bound for the deal's whole life on a transient lapse; and
 capturing the tag when an option is published, which would need somewhere to keep it per
-deal between offer and acceptance.
+deal between offer and acceptance. Rejected too, for the retry: a lookup from the deal to
+its pool each domain supplies to the cycle (14 F1). It would recover the same pool
+through the immutable bindings, but each domain would need its own lookup, with its own
+failure modes, on every retry, where the stored identity needs one reader keyed by site
+and pool.
 
 ### D14 — An uncollected Alkahest settlement ends delivery as a `terms` stop does
 
@@ -515,8 +558,9 @@ says nothing of why. It is classified by the family's rule for that stop. `expir
 `reclaimed` arrive at or after the Agreement's end, so they end nothing the term end does
 not; `failed` before the Agreement's end is exhaustion. `manual_required` ends nothing:
 an authority that cannot be read has said nothing, and the obligation stays on operator
-status (`settlement-servicing`'s aggregate status), whose operator ends the deal by hand
-where it must. The end's cause is the code `settlement_<outcome>`, its source
+status, among the obligations the settlement runtime counts as waiting for an operator
+(`kit/settlement-runtime/src/market_settlement_runtime/sqlite_repository.py`,
+`count_manual_required`), whose operator ends the deal by hand where it must. The end's cause is the code `settlement_<outcome>`, its source
 `settlement`, and its source identity names the obligation, so a plan of several
 obligations keeps each record and the earliest governs:
 
@@ -531,12 +575,26 @@ runtime answers `terminal` with no named mechanism status on the record, it pass
 (`kit/settlement-runtime/src/market_settlement_runtime/servicing.py`). An outcome other
 than the five above, and a record that names no obligation or no Agreement it serves,
 ends nothing: the step logs a diagnosed refusal naming the obligation, where it has one,
-and the outcome it received, and the obligation stays on settlement servicing's operator
-status, whose aggregate is `manual_required` while any obligation needs repair. As for
-`manual_required`, an answer that says nothing of the escrow ends nothing, and an
-operator ends the deal by hand where it must. Rejected: raising a typed error so the
-worker retries, which calls the step again on an obligation already terminal for the
-worker, with nothing on the record to change between attempts.
+and the outcome it received. As for `manual_required`, an answer that says nothing of
+the escrow ends nothing. Rejected: raising a typed error so the worker retries, which
+calls the step again on an obligation already terminal for the worker, with nothing on
+the record to change between attempts.
+
+**The record decides before the string (14 F3).** A successful collection reaches the
+step as no named outcome. `reconcile_status` answers `terminal` for a succeeded
+collection (`kit/settlement-runtime/src/market_settlement_runtime/runtime.py`), and the
+worker takes that branch before its `collected` branch, passing the record's mechanism
+status, which can still be the `ready` it was created with. So the step reads the
+record's own state first. A succeeded collection is `collected`, and ends nothing and
+logs nothing. A succeeded reclaim is `reclaimed`. Only then is the reported outcome read.
+The diagnosed refusal is left for what remains, which the current worker does not reach:
+it answers `terminal` only for a succeeded collection or reclaim, and passes a named
+outcome on every other route. The refusal is a log, and the obligation's operator status
+shows whatever its own states record. Only `manual_required`, which the worker parks and
+the operator's count reads, is on operator status by that answer. Rejected: a new
+repair-status transition in `kit/settlement-runtime` that parks an obligation the step
+refuses. It would make the operator-status promise true, but it would change the
+runtime's behaviour and status model for a branch the current worker cannot reach.
 
 Ends a 0.4.0 VM storefront recorded pending stay as recorded: their cause is the
 worker's error text, not the outcome, so no verified evidence resolves them.
@@ -577,13 +635,16 @@ distinct cause in the published contract, which D2 rules out.
 One round, implemented in two sessions, reviewed once before closeout:
 
 - Session one: the kit and the family — the rule in `kit/deal-servicing`, with the
-  delivery record's captured bound and its unresolved state, its end at the funded instant
-  plus N and that end's resolution both ways, `resolve_correction` recording the echo's
-  controlling link; the kit's terminal-settlement step; the family classifier for
+  delivery record's captured bound and its unresolved state carrying the pool's identity,
+  the cycle's pool-bound reader, its end at the funded instant plus N and that end's
+  resolution both ways, `resolve_correction` recording the echo's controlling link and
+  an echo of a pending stop waiting for its classification; the kit's
+  terminal-settlement step, deciding from the record first; the family classifier for
   terminal outcomes; and the tag's validation in `kit/resource-pools-contracts`; with
   their library integration and unit tests.
-- Session two: both storefronts and the lanes — each domain capturing its pool's bound at
-  registration; each worker wired to the shared step, with both callbacks removed; their
+- Session two: both storefronts and the lanes — each domain capturing its pool's bound and
+  identity at registration, from its trusted listing binding, and wiring the pool-bound
+  reader into its servicing cycle; each worker wired to the shared step, with both callbacks removed; their
   application integration tests through each typed lifecycle client; the lane rows in
   both compute lanes; the operator handbook's sections and upgrade note; and the redrawn
   diagram pair.
@@ -595,13 +656,16 @@ confirm or move:
 
 - The rule, its read outcomes and its end's resolution, including a pending stop before
   the funded instant, a stop at exactly the recorded end selected over the local end
-  `resolve_correction` links to it, and an unresolved bound frozen by a later cycle:
-  library integration in `kit/deal-servicing`.
-- The family classifier for terminal outcomes, including an unrecognized outcome and a
-  record with no obligation or Agreement, and the tag's validation: unit tests in their
-  packages.
-- Each storefront's registration capture, its worker's wiring to the shared step and the
-  removed callback: application integration through its typed lifecycle client.
+  `resolve_correction` links to it, an echo of a pending stop waiting until the stop is
+  classified, and an unresolved bound frozen by a later cycle through the pool-bound
+  reader: library integration in `kit/deal-servicing`.
+- The family classifier for terminal outcomes, including an unrecognized outcome, a
+  record with no obligation or Agreement, and a collected or reclaimed record reported
+  as `terminal` or `ready`, and the tag's validation: unit tests in their packages.
+- Each storefront's registration capture, including a trusted binding with no pool and
+  a missing binding, its servicing cycle's pool-bound reader, its worker's wiring to the
+  shared step and the removed callback: application integration through its typed
+  lifecycle client.
 - In both compute lanes, on lane time against the payments double, with the double's
   unavailable rule standing in for an authority out of reach: a deal whose pool states a
   bound, ended at the funded instant plus the bound and resolved both ways, and a deal
