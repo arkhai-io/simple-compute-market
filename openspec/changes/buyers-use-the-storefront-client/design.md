@@ -16,7 +16,7 @@ Buyer storefront calls outside the typed client today:
 | `domains/vms/buyer/src/arkhai_vms_buyer/service_cli.py` | `POST /api/v1/deals/{deal_ref}/heartbeat` |
 | `38a5fec12^:domains/bare_metal/buyer/src/arkhai_bare_metal_buyer/arkhai_payments.py` (`BareMetalSettlementTransport`; the module is removed) | `POST /api/v1/settle/{negotiation_id}` |
 | `domains/bare_metal/buyer/src/arkhai_bare_metal_buyer/fulfillment.py` | `POST /api/v1/fulfillments/begin`, `GET /api/v1/fulfillments/{id}/{suffix}` |
-| `domains/apicredits/buyer/src/arkhai_apicredits_buyer/payments.py` (via `submit_settlement_request`) | `POST /api/v1/settle/{negotiation_id}` |
+| `domains/api/buying-arkhai-payments/src/arkhai_api_buying_arkhai_payments/payments.py` (via `submit_settlement_request`) | `POST /api/v1/settle/{negotiation_id}` |
 
 The introduction routes' buyer client, `core_buyer.introductions`, is not this change's: `unify-introduction-custody` moves it, with the seller's, into contact exchange's own client package over the storefront client's `authenticated_request` (its D31).
 

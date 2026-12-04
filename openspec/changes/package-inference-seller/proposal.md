@@ -64,6 +64,12 @@ guesses until then.
   be installed from the index alone; until it completes, the installer's
   `--find-links` path is documented.
 
+## New paths
+
+The paths this change creates:
+
+- `domains/inference/seller/`
+
 ## Impact
 
 - New: `domains/inference/seller/` distribution, templates, quickstart.

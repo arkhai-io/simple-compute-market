@@ -20,7 +20,7 @@ lacks settlement clauses and explanation too.
 Each buyer also chooses its settlement option by its own code. The VM buyer chooses across
 the whole discovered set through `BuyerSettlementPolicy`
 (`core/buyer/src/core_buyer/settlement.py`); the API-credit buyer chooses per listing and
-stops at its match limit (`domains/apicredits/buyer/src/arkhai_apicredits_buyer/buy_cli.py`);
+stops at its match limit (`domains/api/buying/src/arkhai_api_buying/buy.py`);
 the bare-metal buyer looks its option up by ID. The VM and API-credit buyers carry the
 choice by rewriting a copy of the advertised listing. A shorthand added to three selections
 would be written three times.

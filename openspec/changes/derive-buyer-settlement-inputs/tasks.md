@@ -112,7 +112,7 @@ rebased onto `keep-buyer-credentials-private`'s review round, which took
 
 ## 2. Closeout
 
-Per `docs/guidance/workflow/closeout.md`, with this repository's parts in `openspec/README.md#this-repositorys-closeout-parts`.
+Per `arkhai-change-workflow`'s guidance, "Closeout", with this repository's parts in `openspec/README.md#this-repositorys-closeout-parts`.
 Closeout changes documentation only; a part needing a code edit returns the
 change to implementation.
 

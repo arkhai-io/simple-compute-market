@@ -68,7 +68,7 @@ the harness ever calls it.
 
 **Wider finding, not resolved here.** 16 of 33 projects with a `pyproject.toml`
 have no `reinit` target: `core`, `core/registry-client`,
-`core/storefront-client`, `domains/apicredits/middleware/python`,
+`core/storefront-client`, `6853025d1^:domains/apicredits/middleware/python`,
 `domains/vms/provisioning/iac`, and six of the eight `kit/*` packages have
 Makefiles without one; `domains/bare_metal/provisioning/adapter`,
 `domains/vms/domain`, `domains/vms/provisioning/client`, `provisioning/compute`,

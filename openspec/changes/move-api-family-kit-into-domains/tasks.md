@@ -13,21 +13,21 @@ branch, is released.
 
 Delivers D1: the tree, the rules, the build, the continuous-integration job,
 the manifest, and every test that reaches the family by path. Touches
-`kit/api` (moved whole), `scripts/architecture.py`,
+`ce88bb501^:kit/api` (moved whole), `scripts/architecture.py`,
 `scripts/tests/test_architecture.py`, `docs/development/ARCHITECTURE.toml`,
 `kit/Makefile`, `domains/Makefile`, `.github/workflows/tests.yml`,
 `manifests/release-components.json`, and tests under `domains/apicredits`,
 `domains/inference`, and `tools/issue-discovery`.
 
 - [x] 1.1 Remove the ignored `domains/api` directory of stale environments and
-      caches, on the owner's word, then `git mv kit/api domains/api` (D1).
-      Verify: `git ls-files kit/api` lists nothing, `git ls-files domains/api`
-      lists the family, and no path is `domains/api/api`.
-      *Note:* done. 262 tracked files moved; `git ls-files kit/api` lists
-      nothing and no path is `domains/api/api`. The ignored `domains/api`
+      caches, on the owner's word, then `git mv` the family from `ce88bb501^:kit/api` to `domains/api` (D1).
+      Verify: `git ls-files` lists nothing at the old path, `git ls-files domains/api`
+      lists the family, and `domains/api` holds no `api` directory of its own.
+      *Note:* done. 262 tracked files moved; `git ls-files` lists nothing at
+      the old path and `domains/api` holds no `api` directory of its own. The ignored `domains/api`
       held environments and caches only (787 MB, no tracked file). The
       family's ignored `.venv` directories moved with it, carrying absolute
-      paths to `kit/api`, so `uv run` could not spawn `pytest`; they were
+      paths to `ce88bb501^:kit/api`, so `uv run` could not spawn `pytest`; they were
       removed and rebuilt by each project's `reinit`.
 - [x] 1.2 `docs/development/ARCHITECTURE.toml`: the `api` family's `directory`
       is `domains/api`. `scripts/architecture.py`: `read_path` reads a family
@@ -95,9 +95,9 @@ the manifest, and every test that reaches the family by path. Touches
 - [x] 1.7 Lines inside the family that name its own path: the gate ports'
       READMEs and source comments, the TypeScript gate's `package.json`
       `repository.directory` and `homepage`, and the gate's module docstrings
-      (D1). Verify: `git grep -n "kit/api" -- domains/api` finds nothing.
-      *Note:* nine files; `git grep -n "kit/api" -- domains/api` finds
-      nothing.
+      (D1). Verify: `git grep -n` finds the old path nowhere in `domains/api`.
+      *Note:* nine files; `git grep -n` finds the old path nowhere in
+      `domains/api`.
 - [x] 1.8 Verification. `make dist-clean && make dist && make lock`, then
       reinstall each dependent's environment; the twelve locks are unchanged
       but for their path. Family suites, unit and library integration:
@@ -151,7 +151,7 @@ companions that cite the path, and the active changes' documents that cite it.
       and "Family kits": the vocabulary paragraph and the distribution table
       name `domains/api`, and the count of distributions matches the tree; the
       domain-anatomy diagram's source and its export carry the new labels (D1).
-      Verify: `git grep -n "kit/api" -- docs` finds nothing.
+      Verify: `git grep -n` finds the old path nowhere in `docs`.
       *Note (merge of the landing branch):* that branch's `ARCHITECTURE.md`
       keeps one capability's package detail in the capability's companion, so
       the distribution table and its dependency paragraph moved to
@@ -167,7 +167,7 @@ companions that cite the path, and the active changes' documents that cite it.
       directory never held, corrected to Rust and TypeScript. The box still
       sits inside the API-credits group, and the family is not drawn;
       redrawing it is recorded as unowned work under the kit goal.
-      `git grep -n "kit/api" -- docs` finds nothing.
+      `git grep -n` finds the old path nowhere in `docs`.
 - [x] 2.3 `docs/guidance/repository/published-packages.md`, "Published
       packages" and the npm path it names; `contract-conformance.md`;
       `migrations-at-startup.md`; `docs/development/ROADMAP.md`'s kit goal
@@ -183,21 +183,21 @@ companions that cite the path, and the active changes' documents that cite it.
       and the companions `openspec/specs/api-family/architecture.md` and
       `openspec/specs/inference/architecture.md`: each cited path (D1). The
       requirement text of `api-family`, `market-composition`, and `api-credits`
-      is the archive's to write from this change's deltas. Verify: `git grep -n
-      "kit/api" -- openspec/specs` finds only the three requirements the deltas
+      is the archive's to write from this change's deltas. Verify: `git grep -n`
+      for the old path in `openspec/specs` finds only the three requirements the deltas
       modify.
       *Note:* nineteen citations rewritten; the inference companion cites
       no family path. The seven left are in "API credits composes the api
       family kit", "The api family shares one vocabulary and one kit", and
       "The api family shares one access vocabulary and kit", each a
       requirement the deltas modify.
-- [x] 2.5 The `kit/api` citations in the documents of
+- [x] 2.5 The `ce88bb501^:kit/api` citations in the documents of
       `keep-buyer-credentials-private`, `derive-buyer-settlement-inputs`,
       `kit-owned-storefront-auth-and-persistence`,
       `repair-storefront-alkahest-configuration`, and
       `sign-multi-language-credits-middleware`, and in the change index (D6).
-      Verify: `git grep -n "kit/api" -- openspec/changes ':!openspec/changes/archive'`
-      finds only this change's own account of the move.
+      Verify: `git grep -n` for the old path in `openspec/changes`, the archive
+      left out, finds only this change's own account of the move.
       *Note:* fourteen citations across the five changes' documents. The
       index's only one is `compose-api-family-kit`'s account of what it
       built, so it reads "now at `domains/api`" rather than rewriting that
@@ -463,7 +463,7 @@ and `domains/apicredits/tests`.
       recorded run's events in order ending `run_ended` with status
       `failed`. The Alkahest buying suite: 19 passed. D8 is amended to
       match.
-- [x] 5.3 `domains/inference/buyer/tests/test_scope_refusal.py`: the delivered
+- [x] 5.3 `efa865c32^:domains/inference/buyer/tests/test_scope_refusal.py`: the delivered
       credential's rows are asserted by calling the settlement resume's
       `finish` with the inference contributions, a memory credential store,
       and a log double (D8). Verify: the module holds no `monkeypatch.setattr`.

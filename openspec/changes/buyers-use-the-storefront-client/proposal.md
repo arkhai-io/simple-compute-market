@@ -35,7 +35,7 @@ Design phase; not planned. Recorded from `settle-through-arkhai-payments`, which
 
 ## Impact
 
-- Code: `core/buyer/src/core_buyer/{orchestration,negotiation_client}.py`; `domains/vms/buyer/src/arkhai_vms_buyer/{arkhai_payments,service_cli}.py`; `domains/bare_metal/buyer/src/arkhai_bare_metal_buyer/fulfillment.py`; `domains/apicredits/buyer/src/arkhai_apicredits_buyer/payments.py`; `core/storefront-client`.
+- Code: `core/buyer/src/core_buyer/{orchestration,negotiation_client}.py`; `domains/vms/buyer/src/arkhai_vms_buyer/{arkhai_payments,service_cli}.py`; `domains/bare_metal/buyer/src/arkhai_bare_metal_buyer/fulfillment.py`; `domains/api/buying-arkhai-payments/src/arkhai_api_buying_arkhai_payments/payments.py`; `core/storefront-client`.
 - Dependencies: `core/buyer` and the buyer domain packages gain a storefront client dependency.
 - Tests: buyer unit tests that assert hand-built bodies move to the typed client's contract.
 

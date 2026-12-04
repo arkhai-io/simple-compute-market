@@ -70,7 +70,7 @@ unbuildable between the two.
   to move to its root; `domains/<scope>/vocabulary` needs four moves and reads the
   kind in the path like every other package. Decide with the first move so the
   `domains/compute/` directory is shaped once.
-- **The nested middleware path.** `domains/apicredits/middleware/python` carries a
+- **The nested middleware path.** `6853025d1^:domains/apicredits/middleware/python` carries a
   language segment because the same directory holds the Rust and TypeScript
   middlewares. The check already classifies it as an API-credits library, so it
   needs no override row either way; flattening to

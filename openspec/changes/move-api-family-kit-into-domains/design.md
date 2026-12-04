@@ -2,7 +2,7 @@
 
 ## Context
 
-The `api` family's vocabulary and its distributions sit at `kit/api`. To admit
+The `api` family's vocabulary and its distributions sit at `ce88bb501^:kit/api`. To admit
 them there, `read_path` in `scripts/architecture.py` reads a family directory
 under `kit/` as a family, and
 `docs/guidance/repository/package-layers.md`, "Scope", says a family kit
@@ -22,7 +22,7 @@ The move is therefore build plumbing, tests that reach the family by path, and
 documents.
 
 No marketplace release carries an api-family or inference distribution under
-its present name, and the branch this change lands on has no `kit/api`.
+its present name, and the branch this change lands on has no api family under `kit/`.
 
 ## Decisions
 
@@ -63,10 +63,10 @@ needs no target of its own. The continuous-integration job that runs the
 domain tests installs Node and Rust, because the gate ports' tests run with
 the family's.
 
-Rejected: `domains/api/vocabulary` for the vocabulary project.
+Rejected: a `vocabulary` directory under `domains/api` for the vocabulary project.
 `align-package-paths-with-layers` holds that question open for every
 vocabulary package. Of the six today, four sit at a scope root under
-`domains/`, one at `domains/vms/domain`, and this one at `kit/api`; placing it
+`domains/`, one at `domains/vms/domain`, and this one at `ce88bb501^:kit/api`; placing it
 at its scope root pre-empts neither answer. Rejected: leaving the family under `kit/`
 with an override row per project, which records the divergence instead of
 removing it.
@@ -214,7 +214,7 @@ is the storefront's own collaborator.
 The move does not wait for `keep-buyer-credentials-private` or
 `derive-buyer-settlement-inputs`. Their code is written and on the branch, D2
 and D3 leave it where it is, and the only overlap is the path. The move
-rewrites the `kit/api` citations in their documents. Waiting would put two
+rewrites the `ce88bb501^:kit/api` citations in their documents. Waiting would put two
 closeouts in front of the move to save ten line edits.
 
 ### D7 — One settlement composition builder is the selling library's
@@ -252,7 +252,7 @@ in that module, and the function is small beside what moving it disturbs.
 
 ### D8 — Two test modules take their doubles through seams
 
-`domains/inference/buyer/tests/test_scope_refusal.py` replaces eleven names
+`efa865c32^:domains/inference/buyer/tests/test_scope_refusal.py` replaces eleven names
 inside kit libraries, against `testing-python.md`'s rule that a test replaces
 a factory on the module that defines it and nothing else.
 
@@ -274,7 +274,7 @@ a factory on the module that defines it and nothing else.
   buyer's real ones, read from a temporary configuration and state
   directory.
 
-`kit/api/buying/tests/unit/test_credentials.py` patches the standard library
+`ce88bb501^:kit/api/buying/tests/unit/test_credentials.py` patches the standard library
 and a collaborator's class. `FileCredentialStore` gains optional `replace`,
 `fsync`, and `open` parameters, the last for the test of a directory that
 cannot be opened, the patch of a method no code under test calls is deleted,
@@ -311,7 +311,7 @@ reference to the goal's completion test names the right goal.
 ### D11 — Nothing is owed to a release
 
 The record of deployment read is the tag `marketplace-v0.4.0`. Neither it nor
-any earlier tag carries a path under `kit/api`, `domains/api`, or
+any earlier tag carries a path under `ce88bb501^:kit/api`, `domains/api`, or
 `domains/inference`, or an `arkhai-api-*` or `arkhai-inference-*`
 distribution. The change owes no migration, compatibility path, or recovery
 machinery. Migration identifiers are literal strings and the libraries' import
@@ -381,7 +381,7 @@ validation of its own.
 - `tools/issue-discovery/tests/test_bootstrap.py` runs a recipe in the
   family's directory, and its suite is not in the tests workflow's matrix.
 - Six files build the family's path from separate words and are found by no
-  search for `kit/api`: the wheel-source lists in the API-credits and
+  search for `ce88bb501^:kit/api`: the wheel-source lists in the API-credits and
   inference test support, the API-credits service's baseline test, both
   API-credits pin tests, and the family's distribution test.
 - `kit/Makefile` reaches the family by relative `cd api/...` lines, and the

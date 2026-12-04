@@ -1,6 +1,6 @@
 ## Why
 
-The `api` family's vocabulary and its distributions sit at `kit/api`. To admit
+The `api` family's vocabulary and its distributions sit at `ce88bb501^:kit/api`. To admit
 them there, `scripts/architecture.py`'s `read_path` reads a family directory
 under `kit/` as a family, and
 `docs/guidance/repository/package-layers.md` says a family kit belongs under
@@ -20,10 +20,10 @@ against the code, these stand:
   trusted only from the storefront's own signer are written twice.
 - The inference-label issuance pin is replayed by an API-credits test, though
   the code under test is the family vocabulary's.
-- `domains/inference/buyer/tests/test_scope_refusal.py` (renamed
+- `efa865c32^:domains/inference/buyer/tests/test_scope_refusal.py` (renamed
   `test_delivered_credential.py` once its one case is no longer a scope
   refusal) replaces eleven names inside kit libraries, and
-  `kit/api/buying/tests/unit/test_credentials.py` patches the standard library
+  `ce88bb501^:kit/api/buying/tests/unit/test_credentials.py` patches the standard library
   and a collaborator's class, against
   `docs/guidance/engineering/testing-python.md` and
   `docs/guidance/engineering/testing.md`.
@@ -38,7 +38,7 @@ owns the corrections.
 
 ## What Changes
 
-- Move the family from `kit/api` to `domains/api`: the vocabulary project at
+- Move the family from `ce88bb501^:kit/api` to `domains/api`: the vocabulary project at
   `domains/api` and each distribution directly beneath it. Distribution and
   import names do not change.
 - Restore the placement rule: `read_path` reads a family only under
@@ -47,7 +47,7 @@ owns the corrections.
 - Follow the move wherever the path is written: the Makefile recipes and
   aggregates, the continuous-integration job, the release components manifest
   and the published-packages table, tests that reach the family by path, and
-  the documents that cite `kit/api`.
+  the documents that cite `ce88bb501^:kit/api`.
 - The selling library's listing service, storefront loops, and negotiation
   runtime builder take the stage-event emitter by injection, and each
   storefront passes it.
@@ -94,7 +94,7 @@ None.
 
 ## Impact
 
-- Code: every file under `kit/api`, which moves; `scripts/architecture.py`
+- Code: every file under `ce88bb501^:kit/api`, which moves; `scripts/architecture.py`
   and its test; `docs/development/ARCHITECTURE.toml`; `kit/Makefile` and
   `domains/Makefile`; the tests workflow; `manifests/release-components.json`;
   the selling library, the Alkahest buying library, the buying library's
