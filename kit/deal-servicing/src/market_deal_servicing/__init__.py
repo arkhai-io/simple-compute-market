@@ -2,7 +2,9 @@
 
 from .end import BillingIntentResult, DomainEndPort, EndService, PhysicalResult, SQLiteOperationStore
 from .evidence import EvidenceSession, RetentionObservation, SQLiteEvidenceStore
-from .journal import Admission, Classification, DeliveryRecord, EndSession, FilingIntent, FinalRequest
+from .journal import (
+    Admission, Classification, DeliveryRecord, EndSession, FilingIntent, FinalRequest, UnresolvedFundingBound,
+)
 from .schema import (
     LIFECYCLE_TRANSPORT_NEGOTIATION, LIFECYCLE_TRANSPORT_ROWS_DELETION, PAGE_POSITION_SCHEMA,
     PAYMENT_OBSERVATIONS_SCHEMA, SERVICING_SCHEMA, create_page_position, create_payment_observations,
@@ -35,6 +37,7 @@ __all__ = [
     "PAGE_POSITION_SCHEMA", "PAYMENT_OBSERVATIONS_SCHEMA", "create_page_position",
     "create_payment_observations", "create_schema",
     "LIFECYCLE_TRANSPORT_NEGOTIATION", "LIFECYCLE_TRANSPORT_ROWS_DELETION", "delete_lifecycle_transport_rows",
+    "UnresolvedFundingBound",
     "SellerDeal", "SellerServicing", "SellerSession", "DeliveryIngress", "SiteReportVerifier", "VerifiedSiteEnd",
     "InterruptionKind", "InterruptRefused", "InterruptResult", "interrupt_command", "interrupt_operation_key",
 ]

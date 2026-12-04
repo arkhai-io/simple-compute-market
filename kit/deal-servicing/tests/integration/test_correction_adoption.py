@@ -40,7 +40,11 @@ def test_pending_echo_adopts_verified_controlling_source_after_restart(tmp_path,
                 evidence=classification.evidence_refs, classification=classification,
                 controlling_source_ref=controlling.source_ref,
             ).status == "admitted"
-            assert next(r for r in end.requests("deal") if r.source_ref == echo.source_ref) == echo
+            # The echo now names its controlling end; nothing else of it changed.
+            stored = next(r for r in end.requests("deal") if r.source_ref == echo.source_ref)
+            assert stored == echo.model_copy(update={"controlling_source_ref": controlling.source_ref})
+            assert stored.attribution == echo.attribution
+            assert end.selected_end("deal").source_ref == controlling.source_ref
             assert len([i for i in end.intents("deal") if i.kind == "filing"]) == (0 if lawful else 1)
 
 
@@ -110,3 +114,113 @@ async def test_only_a_new_selected_failure_journals_a_filing(tmp_path, pending_r
         assert {item.intent_ref for item in view.filings} == {item.intent_ref for item in filings}
         assert len(view.filings) == expected_filings
         assert all(item.outcome.status == "pending" for item in view.filings)
+
+
+def _stop(end, source_ref="payment-stop:first", at=120, kind="exhaustion", pending=False):
+    """A watched authority stop, classified ``kind`` or left pending."""
+    request = FinalRequest(
+        negotiation_id="deal", source_ref=source_ref, observed_at=120, ended_at=at,
+        actor=SELLER.identity, cause="terms", source=source_ref, evidence_refs=[source_ref],
+    )
+    if pending:
+        end.record_end(request, now=120, pending_classification=True)
+    else:
+        end.record_end(request, now=120, classification=Classification(kind=kind, evidence_refs=[source_ref]))
+    return request
+
+
+def _local_end(end, at=120):
+    request = FinalRequest(
+        negotiation_id="deal", source_ref="funding-unconfirmed:100", observed_at=120, ended_at=at,
+        actor=SELLER.identity, cause="funding_unconfirmed", source="pool", evidence_refs=["read:100"],
+    )
+    end.record_end(request, now=120, pending_classification=True)
+    return request
+
+
+def test_evidence_after_a_pending_end_resolves_it_as_seller_failure_with_its_filing(tmp_path):
+    path = tmp_path / "servicing.sqlite"
+    service(path, delivered=True)
+    with transaction(path) as conn:
+        local = _local_end(EndSession(conn))
+    with transaction(path) as conn:
+        physical = [i.intent_ref for i in EndSession(conn).intents("deal") if i.kind in {"terminate", "truncate"}]
+    classification = Classification(kind="unentitled_withdrawal", evidence_refs=["read:200"])
+    with transaction(path) as conn:
+        end = EndSession(conn)
+        assert end.resolve_correction(
+            "deal", local.source_ref, end.read("deal").revision, evidence=["read:200"],
+            classification=classification,
+            filing_intent=end.failure_filing(local, now=120, delivered=True),
+        ).status == "admitted"
+    with transaction(path) as conn:
+        end = EndSession(conn)
+        [filing] = [i for i in end.intents("deal") if i.kind == "filing"]
+        claim = filing.payload["payload"]
+        assert (claim["ended_at"], claim["delivered"], claim["cause"]) == (120, True, "payee")
+        assert end.classification("deal", local.source_ref) == classification
+        assert next(r for r in end.requests("deal") if r.source_ref == local.source_ref) == local
+        # Physical work was neither repeated nor restarted by the resolution.
+        assert [i.intent_ref for i in end.intents("deal") if i.kind in {"terminate", "truncate"}] == physical
+
+
+def test_a_resolution_naming_another_controlling_end_is_refused_with_the_request_unchanged(tmp_path):
+    path = tmp_path / "servicing.sqlite"
+    service(path)
+    with transaction(path) as conn:
+        end = EndSession(conn)
+        first, second = _stop(end, "payment-stop:first"), _stop(end, "payment-stop:second")
+        local = _local_end(end)
+        classification = Classification(kind="exhaustion", evidence_refs=[first.source_ref])
+        end.resolve_correction(
+            "deal", local.source_ref, end.read("deal").revision, evidence=[first.source_ref],
+            classification=classification, controlling_source_ref=first.source_ref,
+        )
+        linked = next(r for r in end.requests("deal") if r.source_ref == local.source_ref)
+        revision = end.read("deal").revision
+        with pytest.raises(ValueError, match="controlling end cannot change"):
+            end.resolve_correction(
+                "deal", local.source_ref, revision, evidence=[second.source_ref],
+                classification=Classification(kind="exhaustion", evidence_refs=[second.source_ref]),
+                controlling_source_ref=second.source_ref,
+            )
+        assert linked.controlling_source_ref == first.source_ref
+        assert next(r for r in end.requests("deal") if r.source_ref == local.source_ref) == linked
+        assert end.classification("deal", local.source_ref) == classification
+        assert end.read("deal").revision == revision
+
+
+def test_a_controlling_end_still_pending_is_refused(tmp_path):
+    path = tmp_path / "servicing.sqlite"
+    service(path)
+    with transaction(path) as conn:
+        end = EndSession(conn)
+        stop = _stop(end, pending=True)
+        local = _local_end(end)
+        with pytest.raises(ValueError, match="verified controlling request"):
+            end.resolve_correction(
+                "deal", local.source_ref, end.read("deal").revision, evidence=[stop.source_ref],
+                classification=Classification(kind="exhaustion", evidence_refs=[stop.source_ref]),
+                controlling_source_ref=stop.source_ref,
+            )
+        assert end.classification("deal", local.source_ref) is None
+        assert next(r for r in end.requests("deal") if r.source_ref == local.source_ref) == local
+
+
+def test_a_linked_echo_recorded_again_as_first_recorded_is_the_same_request(tmp_path):
+    path = tmp_path / "servicing.sqlite"
+    service(path)
+    with transaction(path) as conn:
+        end = EndSession(conn)
+        stop = _stop(end)
+        local = _local_end(end)
+        end.resolve_correction(
+            "deal", local.source_ref, end.read("deal").revision, evidence=[stop.source_ref],
+            classification=Classification(kind="exhaustion", evidence_refs=[stop.source_ref]),
+            controlling_source_ref=stop.source_ref,
+        )
+        revision = end.read("deal").revision
+        end.record_end(local, now=120, pending_classification=True)
+        assert end.read("deal").revision == revision
+        with pytest.raises(ValueError, match="retry changes content"):
+            end.record_end(local.model_copy(update={"ended_at": 121}), now=121, pending_classification=True)

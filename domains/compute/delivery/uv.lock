@@ -409,7 +409,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-deal-servicing"
-version = "0.5.0"
+version = "0.6.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-kit-authenticated-requests" },
@@ -420,7 +420,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_deal_servicing-0.5.0-py3-none-any.whl" },
+    { path = "arkhai_kit_deal_servicing-0.6.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -444,7 +444,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-resource-pools-contracts"
-version = "0.5.0"
+version = "0.6.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-kit-capability-admissibility" },
@@ -452,7 +452,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_resource_pools_contracts-0.5.0-py3-none-any.whl" },
+    { path = "arkhai_kit_resource_pools_contracts-0.6.0-py3-none-any.whl" },
 ]
 
 [[package]]

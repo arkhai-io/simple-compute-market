@@ -211,13 +211,13 @@ wheels = [
 
 [[package]]
 name = "arkhai-compute"
-version = "0.4.0"
+version = "0.5.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-kit-capability-shape" },
 ]
 wheels = [
-    { path = "arkhai_compute-0.4.0-py3-none-any.whl" },
+    { path = "arkhai_compute-0.5.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -667,7 +667,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-resource-pools"
-version = "0.11.0"
+version = "0.12.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -678,7 +678,7 @@ dependencies = [
     { name = "sqlalchemy" },
 ]
 wheels = [
-    { path = "arkhai_kit_resource_pools-0.11.0-py3-none-any.whl" },
+    { path = "arkhai_kit_resource_pools-0.12.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -694,7 +694,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-resource-pools-contracts"
-version = "0.5.0"
+version = "0.6.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-kit-capability-admissibility" },
@@ -702,7 +702,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_resource_pools_contracts-0.5.0-py3-none-any.whl" },
+    { path = "arkhai_kit_resource_pools_contracts-0.6.0-py3-none-any.whl" },
 ]
 
 [[package]]

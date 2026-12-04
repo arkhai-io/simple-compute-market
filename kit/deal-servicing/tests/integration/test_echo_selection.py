@@ -143,3 +143,41 @@ def test_a_release_failure_echoing_a_lapse_at_its_instant_is_retained_and_never_
     assert filing.operation_key == stable_ref("deal", "filing", "site-event:site-lapse")
     claim = filing.payload["payload"]
     assert (claim["ended_at"], claim["delivered"], claim["cause"]) == (100, False, "payee")
+
+
+def test_an_echo_at_the_same_instant_as_the_stop_it_echoes_leaves_the_stop_selected(rig):
+    rig["clock"][0] = 450
+    seller = None
+    with transaction(rig["path"]) as conn:
+        end = EndSession(conn)
+        seller = end.read("deal").seller
+        local = FinalRequest(
+            negotiation_id="deal", source_ref="funding-unconfirmed:300", ended_at=400, observed_at=450,
+            actor=seller, cause="funding_unconfirmed", source="pool", evidence_refs=["read:300"],
+        )
+        end.record_end(local, now=450, pending_classification=True)
+        stop = FinalRequest(
+            negotiation_id="deal", source_ref="payment-stop:record", ended_at=400, observed_at=450,
+            actor=seller, cause="terms", source="record", evidence_refs=["record"],
+        )
+        end.record_end(stop, now=450, classification=Classification(kind="exhaustion", evidence_refs=["record"]))
+        # Before the link, the local end's source identity sorts first at the equal instant.
+        assert end.selected_end("deal").source_ref == local.source_ref
+
+    with transaction(rig["path"]) as conn:
+        end = EndSession(conn)
+        end.resolve_correction(
+            "deal", local.source_ref, end.read("deal").revision, evidence=["record"],
+            classification=Classification(kind="exhaustion", evidence_refs=["record"]),
+            controlling_source_ref=stop.source_ref,
+        )
+
+    requests, selected, recorded, filings, _, _ = journal(rig)
+    assert [item.source_ref for item in requests] == [local.source_ref, stop.source_ref]
+    stored = requests[0]
+    assert stored.controlling_source_ref == stop.source_ref
+    assert stored.attribution == local.attribution
+    assert (stored.source_ref, stored.observed_at) == (local.source_ref, local.observed_at)
+    assert selected.source_ref == stop.source_ref
+    assert recorded == stop.attribution
+    assert filings == []

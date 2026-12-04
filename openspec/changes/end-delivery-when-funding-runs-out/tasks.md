@@ -136,7 +136,7 @@ the controlling link `resolve_correction` writes for an echo (D10, D13). Impleme
 record half of the added "A funded instant no read confirms ends delivery at its pool's
 bound". Touches `kit/deal-servicing` (`src/market_deal_servicing/journal.py`).
 
-- [ ] 3.1 In `journal.py`, give `DeliveryRecord` an optional field for the unconfirmed
+- [x] 3.1 In `journal.py`, give `DeliveryRecord` an optional field for the unconfirmed
   bound inside its JSON record, holding a positive number of seconds, none, or
   unresolved with the pool's `site_id` and `pool_id`; a record without it, as a 0.4.0
   storefront wrote it, reads as none (D13's table). `EndSession.register` keeps the
@@ -152,7 +152,21 @@ bound". Touches `kit/deal-servicing` (`src/market_deal_servicing/journal.py`).
   a stale revision change nothing; a number or none is never replaced (the delta's
   scenarios "A deal registered before the bound existed" and "The pool's bound changes
   after registration", at the record).
-- [ ] 3.2 In `journal.py`, make `resolve_correction` write the verified
+  Done: `UnresolvedFundingBound(site_id, pool_id)` and
+  `DeliveryRecord.unconfirmed_funding_seconds: PositiveInt | UnresolvedFundingBound |
+  None`, `None` being both none and a record without the field. `register` already
+  compared only its listed fields on a repeat and wrote nothing, so a later bound is
+  kept out by construction; its docstring now says so. `freeze_unconfirmed_funding(
+  negotiation_id, bound, *, expected_revision) -> Admission`: `retry` on a stale
+  revision, `admitted` with nothing written for a resolved bound, otherwise the bound
+  written under the revision. Library integration, the record half of
+  `test_unconfirmed_funding.py`: a record inserted without the key reads none; nine
+  first/later combinations keep the first; changed timing still refused; freeze once,
+  a second freeze and a stale revision changing nothing, two answers under one
+  revision keeping the first, a number or none never replaced. A new record's JSON
+  carries the key (`null` for none), so a 0.4.0 reader refuses it: the rollback the
+  design names restores the backup. `arkhai-kit-deal-servicing` 0.5.0 → 0.6.0.
+- [x] 3.2 In `journal.py`, make `resolve_correction` write the verified
   `controlling_source_ref` onto the stored request in the same transaction as the
   classification when it resolves a slot as an echo, changing nothing else of the
   request; admit a repeated resolution naming the same link and classification as a
@@ -166,10 +180,31 @@ bound". Touches `kit/deal-servicing` (`src/market_deal_servicing/journal.py`).
   a resolution naming another link refused with the request unchanged; a controlling
   end still pending refused as today (`_validate_controlling`); and a site-report
   correction through the same operation behaving as before.
-- [ ] 3.3 Verify the section: `make -C kit/deal-servicing test` and `change-workflow run
+  Done: `resolve_correction` writes the controlling link onto the stored request in
+  the classification's `UPDATE`, only where the request names none; it refuses a call
+  naming another link than the one stored, both before and after classification, and
+  admits an equal repeat. Outside the plan, needed by the link: `record_end`'s retry
+  comparison ignores a link the stored request gained when the retry names none, so a
+  pending request recorded again as first recorded (a site report replayed after its
+  correction) stays idempotent rather than refused. Library integration:
+  `test_correction_adoption.py` — the existing adoption test (the site-report
+  correction path: lawful and seller-failure, delivered or not, resolved twice) now
+  asserts the link written, the attribution unchanged and the controlling end selected,
+  with its filings as before; seller-failure resolution of a pending local end journals
+  its `delivery_end(cause=payee)` filing on the recorded instant with no physical
+  intent added; another link refused with request, classification and revision
+  unchanged; a still-pending controlling end refused (`_validate_controlling`); a linked
+  request recorded again as first recorded admitted, a changed one refused.
+  `test_echo_selection.py`: a stop at exactly the local end's instant selected once
+  linked, though `funding-unconfirmed:…` sorts first, nothing filed. `test-before` at
+  the round's base fails the adoption tests and the echo test.
+- [x] 3.3 Verify the section: `make -C kit/deal-servicing test` and `change-workflow run
   pre-commit end-delivery-when-funding-runs-out` passing. End-to-end: the echo's link is
   exercised by sections 9 and 10's first row in `e2e_vm_rate_servicing` and
   `e2e_bare_metal_rate_servicing`.
+  Done: `make -C kit/deal-servicing test` 186 passed. End-to-end confirmed: sections
+  9 and 10's first row in `e2e_vm_rate_servicing` and `e2e_bare_metal_rate_servicing`. No
+  `Owed by validation:` line.
 
 ## 4. The rule in the servicing cycle
 

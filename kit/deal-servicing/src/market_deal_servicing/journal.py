@@ -54,7 +54,32 @@ class FinalRequest(RecordedEnd):
         }))
 
 
+class UnresolvedFundingBound(WireModel):
+    """The pool a deal was served from, whose unconfirmed-funding bound could
+    not be read when the deal was registered.
+
+    Kept so servicing can read the same pool again, through a reader keyed by
+    site and pool, until it answers a number or none
+    (``EndSession.freeze_unconfirmed_funding``).
+    """
+
+    site_id: Reference
+    pool_id: Reference
+
+
 class DeliveryRecord(WireModel):
+    """End service's record of one deal's delivery.
+
+    ``unconfirmed_funding_seconds`` is how long delivery outlasts a funded
+    instant no verified payment read confirms, as the deal's pool stated it
+    when the deal was first registered: a number of seconds, ``None`` for a
+    pool bounding nothing -- and for a record written before the field
+    existed -- or an ``UnresolvedFundingBound`` naming the pool while its
+    statement could not be read. A later registration never changes it, so a
+    pool edit or a lapse in the site's projection cannot move a running deal's
+    bound.
+    """
+
     negotiation_id: Reference
     seller: Identity
     commitment_ref: Reference
@@ -62,6 +87,7 @@ class DeliveryRecord(WireModel):
     term_end: Instant
     committed_at: Instant | None = None
     delivery_deadline_seconds: Annotated[int, Field(strict=True, gt=0)] | None = None
+    unconfirmed_funding_seconds: Annotated[int, Field(strict=True, gt=0)] | UnresolvedFundingBound | None = None
     available_at: Instant | None = None
     phase: DeliveryPhase = DeliveryPhase.RESERVE
     progress: PhysicalProgress = "unstarted"
@@ -144,6 +170,13 @@ class EndSession:
         self.conn = conn
 
     def register(self, record: DeliveryRecord) -> None:
+        """Record a deal for delivery once; a repeated registration changes nothing.
+
+        A repeat that changes the accepted timing or identity is refused. One
+        carrying another unconfirmed-funding bound is not: the bound is the
+        pool's statement when the deal was first registered, which a later
+        reading of the pool neither replaces nor contradicts.
+        """
         with atomic(self.conn):
             old = self.conn.execute(
                 "SELECT record FROM servicing_delivery WHERE negotiation_id=?", (record.negotiation_id,),
@@ -170,6 +203,26 @@ class EndSession:
                     raise ValueError("verified commitment time cannot change")
                 return record
             return self._write(record.model_copy(update={"committed_at": committed_at}))
+
+    def freeze_unconfirmed_funding(
+        self, negotiation_id: str, bound: int | None, *, expected_revision: int,
+    ) -> Admission:
+        """Replace an unresolved unconfirmed-funding bound with the pool's answer.
+
+        ``bound`` is a number of seconds, or ``None`` for a pool bounding
+        nothing. Under the record's revision, so of two concurrent answers only
+        the first is kept: a stale revision answers ``retry`` and writes
+        nothing, and a bound already resolved -- a number or none -- is left as
+        it is.
+        """
+        with atomic(self.conn):
+            record = self.read(negotiation_id)
+            if record.revision != expected_revision:
+                return Admission(status="retry", revision=record.revision)
+            if not isinstance(record.unconfirmed_funding_seconds, UnresolvedFundingBound):
+                return Admission(status="admitted", revision=record.revision)
+            record = self._write(record.model_copy(update={"unconfirmed_funding_seconds": bound}))
+            return Admission(status="admitted", revision=record.revision)
 
     def read(self, negotiation_id: str) -> DeliveryRecord:
         row = self.conn.execute(
@@ -300,7 +353,13 @@ class EndSession:
                    WHERE negotiation_id=? AND source_ref=?""", (request.negotiation_id, request.source_ref),
             ).fetchone()
             if old:
-                if FinalRequest.model_validate_json(old[0]) != request:
+                stored = FinalRequest.model_validate_json(old[0])
+                # A pending request may since have been resolved as an echo,
+                # which names its controlling end on the stored request; a
+                # retry of the request as first recorded is still the same one.
+                if request.controlling_source_ref is None:
+                    stored = stored.model_copy(update={"controlling_source_ref": None})
+                if stored != request:
                     raise ValueError("final-request identity retry changes content")
                 if classification is not None and (
                     old[1] is None or Classification.model_validate_json(old[1]) != classification
@@ -407,7 +466,10 @@ class EndSession:
             if row is None:
                 raise KeyError(source_ref)
             request = FinalRequest.model_validate_json(row[0])
-            controlling = controlling_source_ref or request.controlling_source_ref
+            linked = request.controlling_source_ref
+            if controlling_source_ref is not None and linked is not None and controlling_source_ref != linked:
+                raise ValueError("resolved controlling end cannot change")
+            controlling = controlling_source_ref or linked
             if controlling is not None:
                 self._validate_controlling(request, classification, controlling)
                 if filing_intent is not None:
@@ -415,6 +477,8 @@ class EndSession:
             if row[1] is not None:
                 if Classification.model_validate_json(row[1]) != classification:
                     raise ValueError("resolved classification cannot change")
+                if controlling_source_ref is not None and linked != controlling_source_ref:
+                    raise ValueError("resolved controlling end cannot change")
                 return Admission(status="admitted", revision=record.revision)
             if classification.lawful:
                 if filing_intent is not None:
@@ -423,10 +487,17 @@ class EndSession:
                 raise ValueError("seller failure requires a filing in the same transaction")
             if filing_intent is not None:
                 self._filing(request, filing_intent)
+            # An echo names its controlling end on the stored request, in the
+            # classification's own transaction, so it is that end's evidence and
+            # never selected as an end of its own (``selected_end``), even at an
+            # equal instant where its source identity sorts first. Its source
+            # identity, instant, actor, cause, source and evidence stay as recorded.
+            if controlling is not None and linked is None:
+                request = request.model_copy(update={"controlling_source_ref": controlling})
             self.conn.execute(
-                """UPDATE servicing_final_requests SET classification=?
+                """UPDATE servicing_final_requests SET classification=?, request=?
                    WHERE negotiation_id=? AND source_ref=?""",
-                (classification.model_dump_json(), negotiation_id, source_ref),
+                (classification.model_dump_json(), request.model_dump_json(), negotiation_id, source_ref),
             )
             record = self._write(record)
             return Admission(status="admitted", revision=record.revision)
