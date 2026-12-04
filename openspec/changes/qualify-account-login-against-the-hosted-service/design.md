@@ -5,8 +5,9 @@
 `add-buyer-account-login` gave the buyer CLI a login to the account service and published
 the account service contract as `marketplace-identity`'s requirements and the identity
 kit's vectors. Everything it proved, it proved against `tools/account-lane-double`, which
-mirrors that contract because no producer existed to mirror
-([`lane-doubles.md`, "A double mirrors its producer"](../../../docs/guidance/repository/lane-doubles.md#a-double-mirrors-its-producer)).
+mirrored that contract because no producer then existed to mirror
+([`lane-doubles.md`, "A double mirrors its producer"](../../../docs/guidance/repository/lane-doubles.md#a-double-mirrors-its-producer));
+the hosted account service now exists, and where its behaviour is known the double mirrors it (D16).
 The VM lane's `e2e_account_login`
 (`e2e-tests/tests/e2e/roles/scenarios/vms/test_account_login.py`) programs an account at
 the double, runs `market login --device` and approves its code through a control, checks
@@ -27,8 +28,10 @@ this design relies on, from their own settled designs:
   the same person.
 - The hosted account service signs people in through its identity provider and has no
   controls like the double's.
-- It rotates the refresh token on every refresh and detects reuse, accepting a superseded
-  token only within a short grace; its idle and absolute lifetimes are long.
+- It rotates the refresh token on every refresh and detects reuse. It accepts no
+  superseded token: within a short grace it refuses one `invalid_grant` and revokes
+  nothing, and past the grace it refuses it and revokes every token of the session. Its
+  idle and absolute lifetimes are long.
 - It issues certificates exactly 30 minutes long, as the contract requires.
 - The web client's version 3 test corpus is generated from the kit build of the SCM
   revision it is deployed with, and the paired services and SCM are deployed together.
@@ -69,7 +72,7 @@ modules share, and no stage the twin runs after that output runs live:
 | Input | Output compared |
 |---|---|
 | `market login`, by the authorization code grant (D6) and by the device grant (D4) | the account-bound profile, the written-back key, and the certificate |
-| a refresh through the CLI's certificate source (D3) | a new certificate and a rotated refresh token; the superseded token refused once the grace has passed |
+| a refresh through the CLI's certificate source (D3) | a new certificate and a rotated refresh token; once the grace has passed, the superseded token refused and the session revoked |
 | `market logout` (D8) | the revoked refresh token refused |
 | the web client's signed request (D5) | its verification under the CLI's principal, and a signed 2xx answer from the authority the run names to a request of its ID, paired with it by the topology |
 
@@ -133,35 +136,38 @@ release step the change does not own, for nothing a labelled revision does not r
 ### D3 — The account service rotates refresh tokens, and the double and the CLI follow
 
 The account service contract gains an obligation: on every refresh grant the account
-service MUST issue a new refresh token (RFC 9700's rotation for a public client); it MAY
-accept the token that new one superseded within a grace it fixes; it MUST refuse a
-superseded token with `invalid_grant` once that grace has passed; and it MAY then revoke
-every token of the session. The contract names no grace: its length is the service's, and
-a run reads it from the topology. A refresh's answer then carries the token:
+service MUST issue a new refresh token (RFC 9700's rotation for a public client); it MUST
+refuse a refresh token that a newer one superseded with `invalid_grant`, at any time; when
+a superseded token is presented after a reuse grace it fixes, it MUST revoke every token of
+the session; and it MAY revoke them on a reuse within the grace. The contract names no
+grace: its length is the service's, and a run reads it from the topology. A refresh's
+answer then carries the token:
 
 ```json
 {"access_token": "eyJ0eXAiOiJhdCtqd3Qi…", "token_type": "Bearer", "expires_in": 1800,
  "refresh_token": "rt_Q3b9…"}
 ```
 
-and a superseded token presented after the grace is answered
-`400 {"error": "invalid_grant"}`. The CLI already keeps a refresh token a refresh returns,
-so no reader is affected.
+and a superseded token is answered `400 {"error": "invalid_grant"}`, within the grace or
+past it. This is RFC 9700's rotation, which revokes the active token when a superseded
+one is presented (RFC 9700 §4.14.2), with a grace before that revocation: a reuse within
+it is taken for a benign race and ends nothing. The CLI already keeps a refresh token a
+refresh returns, so no reader is affected.
 
-`tools/account-lane-double` rotates on every refresh, accepts a superseded token within a
-grace its configuration states, and past it refuses the token `invalid_grant` and revokes
-every token of the session — the strict reading, so the CLI is proven against the worst
-the contract admits.
+`tools/account-lane-double` mirrors the hosted account service's handling of a superseded
+token (D16): it refuses one at any time, revokes the session when one is presented past
+its configured grace, and revokes nothing within it.
 
 The CLI serializes its refreshes per profile: it holds an exclusive lock on the profile's
 session across reading the refresh token, refreshing, and storing what the refresh
 returned, in the certificate source and in login's writeback refresh, and, having taken
 the lock, reads the session and the certificate cache again, so a process that waited uses
 the certificate the other obtained rather than presenting the token it superseded.
-Without it, two `market` processes refreshing at once present one token, and whichever
-stores last can leave a superseded token, which the next refresh past the grace presents
-as reuse, ending the session. This is a defect rotation with reuse detection exposes,
-small and understood, fixed here
+Without it, two `market` processes refreshing at once present one token: one is answered,
+and the other is refused, so its command sends without a certificate and tells a buyer
+whose session is live to run `market login`; and a process presenting that token after the
+grace ends the session. This is a defect rotation with reuse detection exposes, small and
+understood, fixed here
 (the workflow's "Defects found during a change").
 
 Login holds the same profile session lock while writing the session and caching the
@@ -172,9 +178,14 @@ the stored session. The rotation stages clear the disposable cache to require a
 refresh through the certificate source at each step.
 
 The lane twin gains the rotation stages, shared with the live module: a refresh stores a
-new token; the next refresh succeeds with it; and the superseded token, presented through
-the CLI's own client once the grace has passed, is refused `invalid_grant`. The instant
-past the grace is the `iat` of the certificate the rotating refresh issued, plus the
+new token; the next refresh succeeds with it, which shows it presented the stored
+replacement, since the account service refuses the token that replacement superseded; and,
+once the grace has passed, the superseded token is presented through the CLI's own client
+and refused `invalid_grant`, and then the session's current token — the one the second
+refresh stored, read from the profile — is presented and refused `invalid_grant` too,
+showing the reuse revoked the session. The superseded token is presented first: presenting
+the current token first would rotate it. The instant past the grace is the `iat` of the
+certificate the rotating refresh issued, plus the
 grace, plus one second: that certificate is the access token of the very grant that
 rotated the token, a record the issuer signs as the effect of the scenario's own request,
 verified against the pinned issuer entry, so a stage reaches the instant through
@@ -183,23 +194,34 @@ lane, where the double stamps `iat` with lane time, and live a bounded wall-cloc
 ([`system-tests.md`, "Time a test does not control"](../../../docs/guidance/engineering/system-tests.md#time-a-test-does-not-control)).
 The second covers `iat`'s truncation to whole seconds and the grant's own processing
 (design review 10 F2: the instant the harness received the answer is neither one an
-agreement fixes nor one an authority recorded, so the wall-time helper would skip it).
+agreement fixes nor one an authority recorded, so the wall-time helper would skip it). The
+live wait's bound must exceed the topology's grace plus that second.
 
 The rotation stages and the superseded-token probe run on the session the code-grant
 login opens, before the device-grant login (D6), and logout runs on the session the
-device-grant login opens (D8). Each probe needs a session the other has not ended: reuse
-detection may revoke every token of the probed session, so a logout after it on the same
+device-grant login opens (D8). Each probe needs a session the other has not ended: the
+reuse probe revokes every token of the probed session, so a logout after it on the same
 session would see its token refused whatever its revocation did, which answers `200`
-regardless (RFC 7009); and a logout before the probe would make the superseded token's
-refusal trivial (design review 10 F1).
+regardless (RFC 7009); and a logout before the probe would make both refusals trivial
+(design review 10 F1).
 
-Rejected: the contract permitting rotation without requiring it, which loosens what the
-double proves while the hosted service rotates anyway; the contract staying silent and
-rotation observed live alone, which leaves the double unlike its producer and the live
-observation no twin expectation to share; dropping the observation, which leaves the
-rotation path proven at unit level and the concurrent-refresh defect unfound; the CLI's
-lock as a change of its own, since the rotation this change obliges is what makes it
-necessary and the lane's rotation stage proves it.
+Rejected: the contract admitting acceptance of a superseded token within the grace and
+making revocation optional, as it first read, which the hosted service meets but which
+leaves the grace's wait observing nothing an immediate probe would not, and reuse
+detection, which the proposal names as unproven, unobserved live; the contract obliging
+refusal at any time with revocation optional and the probe made at once, with no wait,
+which drops the grace from the run but proves revocation on reuse only in the double's
+suite; obliging the service not to revoke within the grace and probing both sides of it,
+which obliges a leniency the CLI never relies on, since its lock keeps it from presenting
+a superseded token; a recording client in the rotation stage to observe which token the
+second refresh presented (implementation review 19 F1), which the double's refusal of a
+superseded token makes unnecessary; the contract permitting rotation without requiring it,
+which loosens what the double proves while the hosted service rotates anyway; the contract
+staying silent and rotation observed live alone, which leaves the double unlike its
+producer and the live observation no twin expectation to share; dropping the observation,
+which leaves the rotation path proven at unit level and the concurrent-refresh defect
+unfound; the CLI's lock as a change of its own, since the rotation this change obliges is
+what makes it necessary and the lane's rotation stage proves it.
 
 ### D4 — A topology approval policy approves the test client's device codes
 
@@ -360,11 +382,11 @@ client code; leaving the refusal out.
 The test account is signed up and used through the web client by the deployment before a
 run; the scenario signs nobody up. Each run's CLI state is a fresh temporary home and the
 account's key is stable by contract, so nothing is reset at the account. A run's
-device-grant session ends at its logout; its code-grant session ends at the reuse probe
-where the service revokes the session on reuse, and otherwise lapses under the service's
-lifetimes, since a repeated login replaces the stored token without revoking the one
-before. Those sessions, and any a run failing before logout leaves, the caller may revoke,
-and the next run does not need revoked.
+device-grant session ends at its logout, and its code-grant session at the reuse probe,
+where the contract obliges the service to revoke the session (D3). A run failing before
+either leaves its sessions to lapse under the service's lifetimes, since a repeated login
+replaces the stored token without revoking the one before; the caller may revoke them, and
+the next run does not need them revoked.
 
 Rejected: a reset step in the scenario, which needs knowledge only the account service
 holds, while the account's key must not change.
@@ -407,10 +429,12 @@ module naming it, as the live modules do.
 
 ### D12 — Where the requirements land
 
-`marketplace-identity` gains the account service's rotation obligation, the CLI's
-serialized refresh (D3), and login's best-effort cache write (D1).
+`marketplace-identity` gains the account service's rotation obligation — a superseded
+token refused at any time, and the session revoked on its reuse past the grace — the
+CLI's serialized refresh (D3), and login's best-effort cache write (D1).
 `test-compatibility` gains the lane account login, with its
-code-grant, rotation and logout stages and the double's rotation, and the live
+code-grant, rotation and logout stages, the reuse probe's revocation, and the double's
+handling of a superseded token (D16), and the live
 verification of the account login with its observations. Each live module's topology
 requirements are prose beside its description in `e2e-tests/README.md`, "Live
 verification", naming no infrastructure
@@ -419,7 +443,8 @@ the approval policy for both grants (D4, D6), the issuer entry, the test account
 test client, the one SCM revision (D2), the web client's evidence file with its answer the
 authority's answer to its request (D5), and the grace.
 `TESTING.md`'s "Live verification" and "Private Service Dependencies" and the double's
-README describe the result.
+README describe the result, and `lane-doubles.md` and the double's README state the
+double's basis (D17).
 
 ### D13 — The evidence is the coordinator's sanitized summary in the change
 
@@ -442,26 +467,91 @@ against a topology the deployment prepares.
 
 Two rounds, each reviewed before the next:
 
-- **Round 1, the contract, the double, the CLI and the lane twin**, two sessions. Session
-  1: the `marketplace-identity` delta and the double's rotation, grace and revocation of
-  the session on reuse, with its suite cases and README. Session 2: the CLI's per-profile
+- **Round 1, the contract, the double, the CLI and the lane twin**, two sessions,
+  implemented and reviewed. Session 1: the `marketplace-identity` delta and the double's
+  rotation and grace, with its suite cases and README. Session 2: the CLI's per-profile
   refresh lock, with an integration test of two refreshes at once; the shared stage module
   and the shared assertion; the harness `BROWSER` command; and the lane twin's code-grant,
   rotation and logout stages, with the lane profile's new `ACCOUNT` settings. Its review
-  includes the VM lane's run.
-- **Round 2, the live module**, one session: `e2e_account_login_live`, its settings and the
-  checks it makes before its first stage, its topology prose in `e2e-tests/README.md`, and
-  `TESTING.md`. The change then pauses for the coordinator's evidence before pre-closeout
-  (D2).
+  included the VM lane's run.
+- **Round 2, the returned work and the live module**, two sessions, reviewed as one round
+  with the VM lane's run. Session 1, the work implementation review 19 returned: the
+  double's refusal of a superseded token and the session's revocation past the grace (D16),
+  with its suite cases, its README's basis (D17), and the buyer integration tests' counts;
+  the reuse probe's revocation assertion in the shared stages (D3); and the harness's
+  integration level, with the browser's real-server tests moved to it (D18). Session 2:
+  `e2e_account_login_live`, its settings and the checks it makes before its first stage,
+  and its topology prose in `e2e-tests/README.md`. The change then pauses for the
+  coordinator's evidence before pre-closeout (D2).
 
 The topology prose in `e2e-tests/README.md` lands in round 2, since the coordinator reads it
-before the run; `TESTING.md`'s description of the result is written at closeout's promotion,
-where the workflow places promotion, once the evidence it describes exists. The pause is
-implemented as a section of its own, receiving and evaluating the summary, after round 2.
+before the run; `TESTING.md`'s description of the result, and `lane-doubles.md`'s statement
+of the account double's basis (D17), are written at closeout's promotion, where the
+workflow places promotion, once the evidence it describes exists. The pause is implemented
+as a section of its own, receiving and evaluating the summary, after round 2.
 
-Round 1 fixes the stages and the assertion the live module consumes, so its review catches
-an error in them while only the lane uses them; it is also the only round changing a
-production package.
+The returned work is reviewed with the live module rather than in a round of its own,
+saving a review round: the round's review covers the double, the shared stages and the
+live module together, and the returned work comes first in it because the live module
+consumes the probe. Rejected: a round of its own before the live module, which would review
+the stages the live module consumes while only the lane uses them, at the cost of a review
+round; the same round in two sessions with the live module still to follow.
+
+### D16 — The double mirrors the hosted account service's handling of a superseded token
+
+`tools/account-lane-double` refuses a superseded refresh token `invalid_grant` at any
+time. Presented within the configured grace, counting an instant exactly at its end as
+within, the token is refused and nothing changes; presented past it, the token is refused
+and the session's refresh token and writeback access tokens are revoked. No refresh is
+accepted on a superseded token, so a token's supersession instant is set once, when a
+refresh replaces it. The control ending an account's refresh tokens ends each live
+session's current token and answers how many it ended; a superseded token is never live.
+The fixture's grace stays a whole number of seconds of the double's time source, which the
+lane's profile restates.
+
+This mirrors the producer
+([`lane-doubles.md`, "A double mirrors its producer"](../../../docs/guidance/repository/lane-doubles.md#a-double-mirrors-its-producer)):
+the hosted account service refuses a superseded token within its grace without revoking
+and revokes past it. The contract (D3) obliges the refusal and the revocation past the
+grace and leaves revoking within it to the service, so the shared probe checks what the
+contract obliges, and the double mirrors the producer's choice beside it.
+
+Rejected: accepting a superseded token within the grace, as the double first did, which is
+more lenient than its producer and let a second lane refresh made with a superseded token
+pass (implementation review 19 F1); refusing and revoking at any time, a grace of zero,
+which is stricter than the producer and a deviation the double would have to state.
+
+### D17 — The double's stated basis names its producer
+
+The double's README, "Deviation from its producer", and `lane-doubles.md`, "A double
+mirrors its producer", state that the account double mirrors the account service contract —
+the identity specification's requirements and the vectors beside them — and, where the
+contract leaves the account service a choice the hosted account service has made, such as
+its handling of a superseded refresh token within its grace, that service's choice. They
+name no private repository and not the hosted service's grace, which a run reads from the
+topology. `marketplace-identity`'s statement that a double of the account service mirrors
+the published contract stays true.
+
+Rejected: leaving both saying the double mirrors the contract alone because no producer
+exists, which the hosted service's existence makes false, and whose stated reason, that the
+service is outside this repository, never distinguished it from the payments and mediation
+doubles' producers.
+
+### D18 — The harness package has an integration level
+
+The `e2e-tests` package gains an integration level, a tests directory `integration/` beside
+`unit/`, `smoke/` and `e2e/`, with a Make target run wherever the harness's unit target
+runs: in `make test` and the Tests workflow's matrix that holds to it
+([`test-targets.md`](../../../docs/guidance/repository/test-targets.md)). The harness
+browser's tests that start real loopback HTTP and TLS servers and drive `httpx` through
+them move there, being integration under
+[`test-levels.md`](../../../docs/guidance/engineering/test-levels.md); its checks of pure
+logic with no server stay unit tests. `test-placement.md`, "Test file layout", and
+`TESTING.md`, "Four-Level Hierarchy", name the level (implementation review 19 F2).
+
+Rejected: correcting the section's notes to state the tests' level while leaving them among
+the unit tests, which keeps a unit lane that runs servers; a change of its own, which would
+leave this change's tests misfiled at its closeout for a small, understood fix.
 
 ## Open Questions
 
