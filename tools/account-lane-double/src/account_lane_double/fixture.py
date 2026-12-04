@@ -34,7 +34,8 @@ class ServiceFixture:
     signing_key: jwk.OKPKey
     #: The bearer token of the control routes.
     control_token: str
-    #: Seconds after a refresh token was superseded that it may still be used.
+    #: Seconds of the double's time, from the refresh that superseded a refresh
+    #: token, within which its reuse revokes nothing; it is refused either way.
     refresh_reuse_grace_seconds: int
 
 

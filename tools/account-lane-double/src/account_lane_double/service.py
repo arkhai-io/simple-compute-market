@@ -414,16 +414,18 @@ class AccountService:
             return DeviceApproved(user_code=user_code, subject=subject)
 
     def end_refresh_tokens(self, subject: str, *, revoke: bool) -> RefreshTokensEnded:
-        """Expire, or revoke, every live refresh token of ``subject``."""
+        """Expire, or revoke, every live refresh token of ``subject``: each live
+        session's current token, since a superseded token refreshes nothing and is
+        never counted."""
 
         with self._lock:
             if subject not in self._accounts:
                 raise ControlError(404, "account_not_found", f"no account {subject} is programmed")
             now = self._clock()
-            live = [refresh for refresh in self._refresh_tokens.values()
-                    if refresh.session.subject == subject and not refresh.session.revoked
-                    and now < refresh.session.expires_at and self._within_reuse_grace(refresh, now)]
-            for session in {refresh.session for refresh in live}:
+            live = [refresh.session for refresh in self._refresh_tokens.values()
+                    if refresh.session.subject == subject and refresh.superseded_at is None
+                    and not refresh.session.revoked and now < refresh.session.expires_at]
+            for session in live:
                 self._end(session, revoke=revoke)
             return RefreshTokensEnded(subject=subject, ended=len(live))
 
@@ -467,8 +469,15 @@ class AccountService:
         if refresh is None or refresh.session.revoked:
             raise OAuthError(400, "invalid_grant", "the refresh token is not valid")
         session = refresh.session
-        if not self._within_reuse_grace(refresh, now):
-            self._end(session, revoke=True)
+        if refresh.superseded_at is not None:
+            # A superseded token is refused at any time. Within the grace its reuse
+            # is taken for a benign race and ends nothing, as the hosted account
+            # service does; past it, the reuse may be a stolen token's, so the
+            # session's refresh token and writeback tokens are revoked (RFC 9700
+            # §4.14.2). A certificate already issued is checked offline and lasts
+            # to its expiry.
+            if now > refresh.superseded_at + self.fixture.refresh_reuse_grace_seconds:
+                self._end(session, revoke=True)
             raise OAuthError(400, "invalid_grant", "the refresh token is not valid")
         if now >= session.expires_at:
             raise OAuthError(400, "invalid_grant", "the refresh token is not valid")
@@ -476,13 +485,9 @@ class AccountService:
             raise OAuthError(400, "invalid_target", "the grant does not cover the resource")
         return self._grant(session, resource, now)
 
-    def _within_reuse_grace(self, refresh: _RefreshToken, now: int) -> bool:
-        return (refresh.superseded_at is None
-                or now <= refresh.superseded_at + self.fixture.refresh_reuse_grace_seconds)
-
     def _grant(self, session: _Session, resource: str, now: int) -> dict[str, Any]:
-        # An accepted retry still replaces the current token. A token that was
-        # already superseded keeps the original end of its grace.
+        # Only the session's current token refreshes, so the token it replaces is
+        # superseded once, here, and its grace runs from this refresh.
         if session.current_refresh is not None:
             session.current_refresh.superseded_at = now
         token = secrets.token_urlsafe(32)

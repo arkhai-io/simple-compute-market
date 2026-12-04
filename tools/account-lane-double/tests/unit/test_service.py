@@ -72,8 +72,11 @@ class _World:
                                    "refresh_token": [refresh_token], "resource": [resource]})
 
     def writeback_token(self) -> tuple[str, str]:
-        refresh_token = str(self.exchange(self.code())["refresh_token"])
-        return refresh_token, str(self.refresh(refresh_token, self.writeback)["access_token"])
+        """A session's current refresh token, the one the writeback refresh rotated
+        to, and that refresh's writeback access token."""
+
+        answer = self.refresh(str(self.exchange(self.code())["refresh_token"]), self.writeback)
+        return str(answer["refresh_token"]), str(answer["access_token"])
 
 
 def _refused(call: object) -> OAuthError:
@@ -209,27 +212,41 @@ def test_a_refresh_answers_an_access_token_and_a_new_refresh_token() -> None:
     assert world.refresh(str(answer["refresh_token"]))["access_token"]
 
 
-@pytest.mark.parametrize("expire_before_reuse", [False, True])
-def test_retry_during_the_grace_rotates_without_extending_it(expire_before_reuse: bool) -> None:
+@pytest.mark.parametrize("offset", [0, 1], ids=["at-once", "at-the-grace-end"])
+def test_a_superseded_token_within_the_grace_is_refused_and_ends_nothing(offset: int) -> None:
     world = _World()
     original = str(world.exchange(world.code())["refresh_token"])
     rotated = world.refresh(original, world.writeback)
     grace = world.service.fixture.refresh_reuse_grace_seconds
-    world.time.set(T0 + grace)
+    # At once, and at the grace's exact end, which is still within it.
+    world.time.set(T0 + offset * grace)
 
-    retry = world.refresh(original, world.writeback)
-
-    assert retry["refresh_token"] not in (original, rotated["refresh_token"])
-    if expire_before_reuse:
-        assert world.service.end_refresh_tokens(SUBJECT, revoke=False).ended == 3
-        assert world.service.writeback(f"Bearer {retry['access_token']}", query=b"", body=b"")
-    world.time.set(T0 + grace + 1)
     assert _refused(lambda: world.refresh(original)).error == "invalid_grant"
-    for reply in (rotated, retry):
-        assert _refused(lambda: world.refresh(str(reply["refresh_token"]))).error == "invalid_grant"
-        with pytest.raises(WritebackRefused) as refused:
-            world.service.writeback(f"Bearer {reply['access_token']}", query=b"", body=b"")
-        assert refused.value.error == "invalid_token"
+    assert _refused(lambda: world.refresh(original, world.writeback)).error == "invalid_grant"
+
+    assert world.service.writeback(f"Bearer {rotated['access_token']}", query=b"", body=b"")
+    assert world.refresh(str(rotated["refresh_token"]))["refresh_token"]
+
+
+@pytest.mark.parametrize("expire_before_reuse", [False, True])
+def test_a_superseded_token_past_the_grace_is_refused_and_revokes_the_session(
+        expire_before_reuse: bool) -> None:
+    world = _World()
+    original = str(world.exchange(world.code())["refresh_token"])
+    rotated = world.refresh(original, world.writeback)
+    grace = world.service.fixture.refresh_reuse_grace_seconds
+    world.time.set(T0 + grace + 1)
+    if expire_before_reuse:
+        # Expiring the session leaves its writeback token live until the reuse.
+        assert world.service.end_refresh_tokens(SUBJECT, revoke=False).ended == 1
+        assert world.service.writeback(f"Bearer {rotated['access_token']}", query=b"", body=b"")
+
+    assert _refused(lambda: world.refresh(original)).error == "invalid_grant"
+
+    assert _refused(lambda: world.refresh(str(rotated["refresh_token"]))).error == "invalid_grant"
+    with pytest.raises(WritebackRefused) as refused:
+        world.service.writeback(f"Bearer {rotated['access_token']}", query=b"", body=b"")
+    assert refused.value.error == "invalid_token"
 
 
 def test_a_refresh_outside_the_grant_or_after_thirty_days_is_refused() -> None:
@@ -242,14 +259,18 @@ def test_a_refresh_outside_the_grant_or_after_thirty_days_is_refused() -> None:
 
 
 @pytest.mark.parametrize("revoke", [False, True])
-def test_ending_refresh_sessions_ends_all_their_rotated_tokens(revoke: bool) -> None:
+def test_ending_refresh_tokens_ends_each_sessions_current_token_and_counts_only_those(
+        revoke: bool) -> None:
     world = _World()
     original = str(world.exchange(world.code())["refresh_token"])
     answer = world.refresh(original, world.writeback)
+    other_session = str(world.exchange(world.code())["refresh_token"])
 
+    # Two sessions, each with one current token; the superseded token is not counted.
     assert world.service.end_refresh_tokens(SUBJECT, revoke=revoke).ended == 2
-    for token in (original, str(answer["refresh_token"])):
+    for token in (original, str(answer["refresh_token"]), other_session):
         assert _refused(lambda: world.refresh(token)).error == "invalid_grant"
+    assert world.service.end_refresh_tokens(SUBJECT, revoke=revoke).ended == 0
 
 
 def test_revoking_a_superseded_token_ends_only_its_own_session() -> None:

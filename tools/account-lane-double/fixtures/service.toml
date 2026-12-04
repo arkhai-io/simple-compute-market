@@ -13,7 +13,9 @@ issuer = "https://account-double:8443"
 # The one OAuth public client the double serves.
 client_id = "arkhai-market-cli"
 
-# Superseded refresh tokens are accepted for this many seconds of lane time.
+# A superseded refresh token is refused at any time. Presented within this many
+# seconds of lane time from the refresh that superseded it, the end included, it
+# revokes nothing; presented later, it revokes its session.
 refresh_reuse_grace_seconds = 10
 
 # The seed the double signs account certificates with: the SHA-256 of the label

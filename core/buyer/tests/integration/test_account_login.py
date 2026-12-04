@@ -606,10 +606,10 @@ def test_local_logout_ends_the_session_without_revoking(
     assert list(memory_keyring.entries) == [("arkhai-market", f"{profile.profile_id}/key")]
     assert not cache.exists()
     assert double.sent == []
-    # The issuer still accepts both the writeback refresh's current token and,
-    # during the grace, the sign-in token that it superseded.
+    # The issuer still holds the session: the writeback refresh's current token,
+    # the one live token, since the sign-in token it superseded refreshes nothing.
     with double.controls() as controls:
-        assert controls.revoke_refresh_tokens(SUBJECT).ended == 2
+        assert controls.revoke_refresh_tokens(SUBJECT).ended == 1
 
 
 def test_login_after_logout_names_the_session_again(

@@ -381,7 +381,7 @@ account double" (`test-compatibility`, added, the double's half). Touches
 `fixtures/service.toml`, `README.md`, `pyproject.toml`, its unit and integration tests)
 and `core/buyer/tests/integration/` with the buyer's test dependency on the double.
 
-- [ ] 4a.1 Refuse a superseded token in `account_lane_double.service` (D16): the refresh
+- [x] 4a.1 Refuse a superseded token in `account_lane_double.service` (D16): the refresh
       grant answers `400 invalid_grant` for a superseded token at any instant. Within
       the grace — no later than its supersession plus the fixture's
       `refresh_reuse_grace_seconds`, the end included — it changes nothing; past it, it
@@ -401,20 +401,42 @@ and `core/buyer/tests/integration/` with the buyer's test dependency on the doub
       before the double's injected time passes the grace, the current one refreshing
       after it; and past the grace the superseded token refused and then the current
       one refused.
-- [ ] 4a.2 Correct the fixture's comment in `fixtures/service.toml` (the grace is how
+      Done: unit (`test_service.py`) — a superseded token refused at once and at the
+      grace's exact end with the writeback token still accepted and the current token
+      refreshing; past the grace refused, then the current token refused and the
+      writeback token `invalid_token`, and, after the control expired the session,
+      the writeback token refused `invalid_token` once the superseded token is
+      reused; the controls counting each session's current token (2 over two
+      sessions, then 0). The test helper `writeback_token` now answers the rotated
+      current token, which `test_revoking_a_writeback_token_ends_it_alone` refreshes.
+      Application integration over HTTP (`test_oauth.py`) as planned; the controls'
+      HTTP case in `test_controls.py` now counts 1 for a rotated session.
+      `change-workflow run test-before` against the round's base: the refusal within
+      the grace (both offsets) and the current-token count fail at their assertions
+      in `test_service.py`, and the within-grace refusal in `test_oauth.py` fails
+      (`DID NOT RAISE`).
+- [x] 4a.2 Correct the fixture's comment in `fixtures/service.toml` (the grace is how
       long a superseded token's reuse revokes nothing, not how long it is accepted), and
       version the double for its changed behaviour as
       [`package-versions.md`](../../../docs/guidance/repository/package-versions.md)
       asks, with the buyer integration suite's requirement on it following (D16).
       Verify: `make check-packaging` passes.
-- [ ] 4a.3 Re-run the buyer CLI's suites against the corrected double in process: the
+      Done: the comment now says a superseded token is refused at any time and its
+      reuse within the grace revokes nothing. No new version: the double is already at
+      0.2.0 against `dev`'s 0.1.0 from section 1, and `make check-version-bumps` allows
+      one step per change, so the buyer's `account-lane-double>=0.2.0` stands. `make
+      check-packaging` and `make check-version-bumps` pass.
+- [x] 4a.3 Re-run the buyer CLI's suites against the corrected double in process: the
       local-logout case in `core/buyer/tests/integration/test_account_login.py` (its
       lines 609–612) expects `ended == 1` and its comment says the issuer holds only
       the writeback refresh's current token; the concurrent-refresh case in
       `test_certificate_cache.py` passes unchanged, its grace of 0 now revoking on any
       reuse (D3, D16). Verify: `make -C core/buyer test` (unit; integration against the
       double in process) passes.
-- [ ] 4a.4 Document the double in `tools/account-lane-double/README.md` (D16, D17):
+      Done: the local-logout case expects `ended == 1`; the concurrent-refresh case
+      is unchanged. `make -C core/buyer test` passed 294 (unit; library and
+      application integration against the rebuilt double wheel in process).
+- [x] 4a.4 Document the double in `tools/account-lane-double/README.md` (D16, D17):
       "What it serves" — the token endpoint refusing a superseded token at any time,
       revoking nothing within the grace and the session's refresh and writeback tokens
       past it, a certificate already issued lasting its thirty minutes; "Controls and
@@ -425,7 +447,8 @@ and `core/buyer/tests/integration/` with the buyer's test dependency on the doub
       grace, that service's choice, naming no private repository and not the hosted
       service's grace. Verify: the README states each; the public-content checks in
       `change-workflow run pre-commit` pass.
-- [ ] 4a.5 Verification point: `make -C tools/account-lane-double test` (type check;
+      Done: as planned; the fixture section is unchanged.
+- [x] 4a.5 Verification point: `make -C tools/account-lane-double test` (type check;
       unit; application integration over HTTP) and `make -C core/buyer test` (unit;
       library and integration against the double in process) pass; `change-workflow
       run pre-commit qualify-account-login-against-the-hosted-service` reports no
@@ -433,6 +456,28 @@ and `core/buyer/tests/integration/` with the buyer's test dependency on the doub
       End-to-end: `e2e_account_login` (VM lane), whose second rotation stage now fails
       on a refresh made with a superseded token; its probe of the revocation is section
       4c's.
+      Done: `make -C tools/account-lane-double test` passed (mypy strict; 148 unit and
+      HTTP application integration); `make -C core/buyer test` passed 294;
+      `change-workflow run pre-commit` passed (`make lock`, `validate-local` with
+      `check-packaging` and `make test`, the workflow's checks and `check-repository`).
+      End-to-end confirmed: `e2e_account_login` (VM lane); the lane did not run in
+      this session.
+
+### Notes
+
+- The double refuses a superseded token before any other check, so a superseded
+  token of an expired session still revokes past the grace. Only the current token
+  refreshes, so `_grant` sets `superseded_at` once. `end_refresh_tokens` counts
+  live sessions, each holding exactly one current token.
+- Outside the plan: `account_lane_double.fixture`'s field comment for the grace
+  said a superseded token "may still be used"; it now matches the fixture's.
+- For closeout's promotion (8.9, D17): `docs/development/TESTING.md`, "The VM
+  lane's account service", still says no producer exists to mirror and that the
+  README states that deviation, as `lane-doubles.md` does; the README now names the
+  hosted account service as the producer, so both sentences are rewritten there.
+- End-to-end: `e2e_account_login` (VM lane) runs the corrected double: its second
+  rotation stage presents the stored replacement, which the double refreshes only
+  if it is current. Section 4c adds the probe's revocation.
 
 ## 4b. The CLI's warning when a rotated refresh token cannot be stored
 

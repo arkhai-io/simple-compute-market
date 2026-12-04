@@ -15,19 +15,25 @@ them.
 
 ## Deviation from its producer
 
-No producer exists to mirror: the account service is outside this repository,
-which consumes it through the contract it publishes. So the double mirrors that
-contract rather than a producer, as
+Its producer is the hosted account service, outside this repository, which
+consumes it through the contract it publishes. The double mirrors that contract,
+as
 [`test-doubles.md`, "A double mirrors its producer"](../../docs/guidance/engineering/test-doubles.md#a-double-mirrors-its-producer)
-admits with a stated deviation: `marketplace-identity`'s requirements, written as
-the account service's obligations, and the vectors the identity kit publishes
-beside them — the account service vectors
+asks: `marketplace-identity`'s requirements, written as the account service's
+obligations, and the vectors the identity kit publishes beside them — the account
+service vectors
 (`kit/identity/src/market_identity/fixtures/account_service/vectors.json`) and the
 account certificate vectors (`.../fixtures/account_certificates/vectors.json`),
 which the contract holds the hosted account service to as well. The double's
-suite holds the double to both. It derives a certificate's `cnf.jkt` with its JOSE library (`joserfc`)
-itself, never through the identity kit, so the vectors are met by two
-implementations.
+suite holds the double to both. Where the contract leaves the account service a
+choice the hosted account service has made, the double makes that service's
+choice: a superseded refresh token presented within the reuse grace is refused
+and revokes nothing, where the contract would also admit revoking the session.
+The length of the hosted service's grace is not the double's: the fixture states
+the lane's own, and a live run reads the hosted service's from its topology.
+
+It derives a certificate's `cnf.jkt` with its JOSE library (`joserfc`) itself,
+never through the identity kit, so the vectors are met by two implementations.
 
 It holds an account's key as a scenario programs it, and replaces it when a
 scenario programs the account again with another key, which an account service
@@ -67,9 +73,15 @@ client is registered, `arkhai-market-cli`; a request naming another is refused
   when it names none; more than one, or one the grant does not cover, is
   `invalid_target`. A grant covers the resources its authorization request named,
   or both when it named none. Every grant adds a new refresh token, and the
-  session's refresh tokens last at most thirty days from the first grant. A
-  refresh supersedes the current token. Reuse past the configured grace answers
-  `invalid_grant` and revokes the session's refresh and writeback tokens.
+  session's refresh tokens last at most thirty days from the first grant. Only
+  the session's current refresh token refreshes, and a refresh supersedes it
+  (RFC 9700's rotation). A superseded token is refused `invalid_grant` at any
+  time: presented within the fixture's `refresh_reuse_grace_seconds` of the
+  refresh that superseded it, the grace's last second included, it changes
+  nothing and the current token still refreshes; presented past the grace, it
+  revokes the session's refresh token and the writeback tokens issued under it.
+  A certificate the session already issued is self-contained and lasts its
+  thirty minutes.
   The market's access token is the
   account certificate: an RFC 9068 JWT, `typ` `at+jwt`, `alg` `EdDSA`, signed with
   the fixture's key under its `kid`, carrying `iss`, `sub` (the account),
@@ -110,9 +122,9 @@ on the API port and authenticated by the fixture's control token:
   code for the programmed account: `409 no_account_programmed` with none,
   `404 device_code_not_found` for a user code never issued,
   `409 device_code_not_pending` for one approved already or expired.
-- `POST /test/accounts/{subject}/refresh-tokens/expire` and `.../revoke` end every
-  live refresh token of the account, including tokens still within the reuse
-  grace, answering how many. Revoking ends the
+- `POST /test/accounts/{subject}/refresh-tokens/expire` and `.../revoke` end
+  each live session's current refresh token, answering how many; a superseded
+  token refreshes nothing, so it is never counted. Revoking ends the
   writeback tokens issued under them too. An account never programmed is
   `404 account_not_found`.
 - Rules (`POST /test/rules`) match an endpoint's `route` — `metadata`,
@@ -134,8 +146,9 @@ The double reads one time source, the time component's
 whose every party shares one time the scenario sets, so its certificates are dated
 by the lane's time, which the lane's registries check them against. Under injected
 time the instant holds until `POST /test/time` sets it forward. The fixture's
-`refresh_reuse_grace_seconds` sets how many seconds of this same time a
-superseded token is still accepted, including the endpoint of the grace.
+`refresh_reuse_grace_seconds` sets how many seconds of this same time, from the
+refresh that superseded a token, the token's reuse revokes nothing; the token is
+refused either way.
 
 ## Fixtures
 
