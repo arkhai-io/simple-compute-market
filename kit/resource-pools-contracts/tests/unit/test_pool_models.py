@@ -98,6 +98,9 @@ _HINT_INVALID = [
     *[pytest.param({"delivery_deadline_seconds": value}, "delivery_deadline_seconds",
                    id=f"deadline-{value!r}")
       for value in (0, -1, 1.5, 1800.0, None, True, "1800", "None", "")],
+    *[pytest.param({"unconfirmed_funding_seconds": value}, "unconfirmed_funding_seconds",
+                   id=f"unconfirmed-{value!r}")
+      for value in (0, -1, 1.5, 900.0, None, True, False, "900", "None", "")],
     *[pytest.param({"listing_shapes": value}, "listing_shapes", id=f"shapes-{index}")
       for index, value in enumerate((
           None, [], {"": []}, {"vm": []}, {"vm": "shape"},
@@ -136,6 +139,8 @@ _HINT_VALID = [
     pytest.param({"max_reservation_hold_seconds": 120}, id="integer-hold"),
     pytest.param({"delivery_deadline_seconds": 1800}, id="deadline-seconds"),
     pytest.param({"delivery_deadline_seconds": "none"}, id="deadline-none"),
+    pytest.param({"unconfirmed_funding_seconds": 900}, id="unconfirmed-seconds"),
+    pytest.param({"unconfirmed_funding_seconds": "none"}, id="unconfirmed-none"),
     pytest.param({"sla": 0}, id="zero-sla"),
     pytest.param({"sla": 99.9}, id="fractional-sla"),
     pytest.param({"sla": 1234}, id="domain-owned-sla-ceiling"),

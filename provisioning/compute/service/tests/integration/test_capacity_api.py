@@ -772,6 +772,44 @@ async def test_site_resource_pools_projection_surfaces_region_sla_pricing_policy
 
 
 @pytest.mark.asyncio
+async def test_the_projection_carries_each_unconfirmed_funding_bound_verbatim(
+    capacity: CapacityApi, client_and_queue,
+):
+    """A pool's `unconfirmed_funding_seconds` reaches the storefront as stored:
+    a number, `none`, or no key where the pool states nothing, since no
+    provider declares a default."""
+    provisioning_client, _ = client_and_queue
+    stated = {"vm-bounded": 900, "vm-unbounded": "none", "vm-silent": None}
+    for pool_id, value in stated.items():
+        tags = {"advertisable_modes": ["vm"], "deliverable_modes": ["vm"],
+                "capacity_backing": "backed"}
+        if value is not None:
+            tags["unconfirmed_funding_seconds"] = value
+        await provisioning_client.pools.create_pool(
+            PoolCreate(
+                id=pool_id, label=pool_id, provider="vm.ansible", policy_tags=tags,
+                provider_config={"playbook_path": "playbooks/vm-operations.yaml"},
+            )
+        )
+    hosts = [f"kvm-funding-{index}" for index in range(len(stated))]
+    await capacity.register_hosts(*hosts)
+    for host_id, pool_id in zip(hosts, stated):
+        await capacity.register(
+            f"{pool_id}-001", pool_id=pool_id, total_units=8, host_id=host_id,
+        )
+
+    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    data = await remote.resource_pool_projection()
+    tags = {
+        row["pool_id"]: row["pool_metadata"]["policy_tags"] for row in data["resource_pools"]
+    }
+
+    assert tags["vm-bounded"]["unconfirmed_funding_seconds"] == 900
+    assert tags["vm-unbounded"]["unconfirmed_funding_seconds"] == "none"
+    assert "unconfirmed_funding_seconds" not in tags["vm-silent"]
+
+
+@pytest.mark.asyncio
 async def test_site_resource_pools_projection_carries_listing_shapes_verbatim(
     capacity: CapacityApi, client_and_queue,
 ):

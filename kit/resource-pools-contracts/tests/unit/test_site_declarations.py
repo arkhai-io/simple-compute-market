@@ -8,7 +8,9 @@ from market_resource_pools_contracts import (
     POOL_DELIVERY_DEADLINE_UNREADABLE,
     POOL_ENABLEMENT_UNDECLARED,
     UnreadableDeliveryDeadline,
+    UnreadableUnconfirmedFunding,
     projected_delivery_deadline,
+    projected_unconfirmed_funding,
     read_site_declarations,
 )
 from market_resource_pools_contracts.backing import (
@@ -170,3 +172,36 @@ def test_an_older_producer_s_unreadable_deadline_holds_its_pool_too():
     assert set(reading.resolved) == {"p1"}
     assert reading.unresolvable == {"p2": (POOL_DELIVERY_DEADLINE_UNREADABLE,)}
 
+
+
+def test_a_pool_stating_a_number_projects_its_bound():
+    assert projected_unconfirmed_funding(
+        _pool("p1", **_DECLARED, unconfirmed_funding_seconds=900)
+    ) == 900
+
+
+def test_a_pool_stating_none_projects_no_bound():
+    assert projected_unconfirmed_funding(
+        _pool("p1", **_DECLARED, unconfirmed_funding_seconds="none")
+    ) is None
+
+
+def test_a_pool_stating_nothing_projects_no_bound():
+    """No provider declares a default, so a pool whose tags omit the bound,
+    whose metadata carries no policy tags, or which projects no metadata at
+    all bounds nothing."""
+    assert projected_unconfirmed_funding(_pool("p1", **_DECLARED)) is None
+    assert projected_unconfirmed_funding(
+        {"pool_id": "p1", "pool_metadata": {"enabled": True}}
+    ) is None
+    assert projected_unconfirmed_funding({"pool_id": "p1"}) is None
+
+
+@pytest.mark.parametrize(
+    "value", [0, -1, 1.5, 900.0, "900", "None", "", True, False, None, [900], {"seconds": 900}]
+)
+def test_a_malformed_bound_is_unreadable_not_absent(value):
+    with pytest.raises(UnreadableUnconfirmedFunding, match="unconfirmed_funding_seconds"):
+        projected_unconfirmed_funding(
+            _pool("p1", **_DECLARED, unconfirmed_funding_seconds=value)
+        )

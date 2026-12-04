@@ -15,7 +15,7 @@ added "A pool states its unconfirmed-funding bound or none". Touches
 `__init__.py`), `kit/resource-pools` (`service.py`) and the provisioning service's
 integration tests.
 
-- [ ] 1.1 In `kit/resource-pools-contracts/src/market_resource_pools_contracts/hints.py`,
+- [x] 1.1 In `kit/resource-pools-contracts/src/market_resource_pools_contracts/hints.py`,
   add `UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG = "unconfirmed_funding_seconds"` and
   `validate_unconfirmed_funding(policy_tags)` beside `validate_delivery_deadline`: absent
   and the string `none` pass, a positive whole number of seconds passes, and zero, a
@@ -32,7 +32,21 @@ integration tests.
   including a pool whose metadata carries no policy tags (the delta's scenarios "A pool
   states a number", "A pool states nothing", "A pool states none", "A malformed value is
   written").
-- [ ] 1.2 In `kit/resource-pools/src/market_resource_pools/service.py`, report a refused
+  Done: `UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG`, `NO_UNCONFIRMED_FUNDING_BOUND` and
+  `validate_unconfirmed_funding` in `hints.py` (the private positive-seconds check shared
+  with the delivery deadline, renamed `_is_positive_whole_seconds`), joined to
+  `_require_valid_policy_tags`; `projected_unconfirmed_funding` and
+  `UnreadableUnconfirmedFunding` in `site_declarations.py`, reading
+  `pool_metadata.policy_tags` (the site projects tags verbatim; the delivery deadline,
+  by contrast, is a resolved `pool_metadata` field). All exported. The projected read
+  does not make a pool unresolvable in `read_site_declarations`, unlike an unreadable
+  delivery deadline: its caller reports it unavailable (section 6). Unit:
+  `test_hints.py` (`TestUnconfirmedFunding`), `test_pool_models.py` (create, replace
+  and update refusing ten refused forms, accepting 900 and `none`) and
+  `test_site_declarations.py` (number, `none`, nothing, no policy tags, no metadata,
+  twelve unreadable forms); `make -C kit/resource-pools-contracts test` 644 passed.
+  `arkhai-kit-resource-pools-contracts` 0.5.0 → 0.6.0.
+- [x] 1.2 In `kit/resource-pools/src/market_resource_pools/service.py`, report a refused
   value in `validate_pools` and refuse it in `import_pools` with its own problem code,
   `invalid_unconfirmed_funding`, at
   `pools[N].policy_tags.unconfirmed_funding_seconds`, as `invalid_delivery_deadline` is
@@ -41,20 +55,43 @@ integration tests.
   beside the delivery-deadline cases: each refused value through a patch, a replace and
   a document import leaves the stored pool unchanged; `none`, a number and nothing are
   stored as written.
-- [ ] 1.3 Prove the refused write in the running site: in
+  Done: `validate_pools`/`import_pools` report `invalid_unconfirmed_funding` at
+  `pools[N].policy_tags.unconfirmed_funding_seconds`. Library integration,
+  `TestUnconfirmedFundingOnEveryWriteSurface` in `test_resource_pool_service.py`: 3600 and
+  `none` stored as written through patch, replace and import; nothing stays nothing;
+  seven refused values refused by the patch and replace models before any write; seven
+  refused document values refused by import and validation with the code and path, the
+  stored pool unchanged. `make -C kit/resource-pools test` 164 passed; `test-before` at
+  the round's base fails the document-import cases. `arkhai-kit-resource-pools` 0.11.0 →
+  0.12.0, its contracts floor raised to 0.6.0.
+- [x] 1.3 Prove the refused write in the running site: in
   `provisioning/compute/service/tests/integration/test_pools_api.py`, through the typed
   provisioning client, a create, an update and an import carrying a malformed
   `unconfirmed_funding_seconds` are refused with the rejection status and leave the
   stored pool unchanged, and a pool stating 900 or `none` is stored and its projection
   carries the tag verbatim in its policy tags (status and stored state only, as
   `resource-pool-management`'s `testing.md` asks). Application integration.
-- [ ] 1.4 Verify the section: `make -C kit/resource-pools-contracts test`,
+  Done, application integration through the typed provisioning client.
+  `TestUnconfirmedFundingThroughAdminApi` in `test_pools_api.py`: a create and a patch
+  carrying `0` refused 422, an import carrying `'900'` refused 400, the stored pool and
+  the export unchanged; 900 and `none` stored and read back as written. Differs from the
+  plan: the projection's verbatim tag is asserted in `test_capacity_api.py`
+  (`test_the_projection_carries_each_unconfirmed_funding_bound_verbatim`), beside the
+  other verbatim-projection cases, because a pool reaches the projection only with
+  registered capacity and that file owns the capacity fixture; it shows 900, `none`, and
+  no key for a pool stating nothing. The provisioning integration suite: 718 passed.
+- [x] 1.4 Verify the section: `make -C kit/resource-pools-contracts test`,
   `make -C kit/resource-pools test`, the provisioning service's integration suite, and
   `change-workflow run pre-commit end-delivery-when-funding-runs-out` passing.
   End-to-end: no scenario writes the tag until sections 9 and 10 state it on the lanes'
   pools, in `e2e_vm_rate_servicing` and `e2e_bare_metal_rate_servicing`; no deployed
   scenario is owed for the refused write, a single-authority transaction
   (`resource-pool-management`'s `testing.md`).
+  Done: the three suites above pass. End-to-end confirmed: no scenario covers the
+  section until sections 9 and 10 state the tag on the lanes' pools in
+  `e2e_vm_rate_servicing` and `e2e_bare_metal_rate_servicing`; none is owed for the refused
+  write. No `Owed by validation:` line. `change-workflow run pre-commit` passed (recorded
+  with the commit).
 
 ## 2. The family's classification of terminal settlement outcomes
 

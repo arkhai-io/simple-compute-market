@@ -18,10 +18,12 @@ from market_resource_pools_contracts.hints import (
     MAX_RESERVATION_HOLD_SECONDS_POLICY_TAG,
     MISSING_DECLARATION,
     NO_DELIVERY_DEADLINE,
+    NO_UNCONFIRMED_FUNDING_BOUND,
     PRICING_POLICY_TAG,
     REGION_POLICY_TAG,
     SLA_POLICY_TAG,
     UNBACKED_POOL_DELIVERS,
+    UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG,
     MissingPoolDeclarationError,
     PoolDeclarationError,
     PoolDeclarations,
@@ -42,6 +44,7 @@ from market_resource_pools_contracts.hints import (
     validate_hold_preference,
     validate_pool_declarations,
     validate_sla_preference,
+    validate_unconfirmed_funding,
 )
 
 
@@ -361,6 +364,42 @@ class TestDeliveryDeadline:
         assert stated_delivery_deadline(
             {DELIVERY_DEADLINE_SECONDS_POLICY_TAG: value}
         ) is None
+
+
+class TestUnconfirmedFunding:
+    def test_absent_is_valid(self):
+        assert validate_unconfirmed_funding({}) == []
+
+    @pytest.mark.parametrize("value", [1, 900, 3600])
+    def test_a_positive_whole_number_of_seconds_is_valid(self, value):
+        assert validate_unconfirmed_funding(
+            {UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG: value}
+        ) == []
+
+    def test_none_is_valid(self):
+        assert NO_UNCONFIRMED_FUNDING_BOUND == "none"
+        assert validate_unconfirmed_funding(
+            {UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG: NO_UNCONFIRMED_FUNDING_BOUND}
+        ) == []
+
+    @pytest.mark.parametrize("value", _REFUSED_DELIVERY_DEADLINES)
+    def test_every_other_value_is_refused_naming_the_tag(self, value):
+        problems = validate_unconfirmed_funding(
+            {UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG: value}
+        )
+
+        assert len(problems) == 1
+        assert UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG in problems[0]
+
+    def test_the_tag_is_exported_from_the_package(self):
+        assert (
+            market_resource_pools_contracts.UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG
+            == "unconfirmed_funding_seconds"
+        )
+        assert (
+            market_resource_pools_contracts.validate_unconfirmed_funding
+            is validate_unconfirmed_funding
+        )
 
 
 # ---------------------------------------------------------------------------

@@ -210,6 +210,58 @@ class TestPolicyHintValidationThroughAdminApi:
         assert await client.pools.export_pools_yaml() == before
 
 
+class TestUnconfirmedFundingThroughAdminApi:
+    """A malformed bound is refused on every write surface with nothing stored."""
+
+    _TAGS = {"advertisable_modes": [], "capacity_backing": "backed"}
+
+    async def test_a_malformed_bound_is_refused_on_create_update_and_import(
+        self, client_and_queue,
+    ):
+        client, _ = client_and_queue
+        original = await _create_pool(client)
+        before = await client.pools.export_pools_yaml()
+        malformed = {**self._TAGS, "unconfirmed_funding_seconds": 0}
+
+        # Rejection-path test: bodies built past the local models' own
+        # validation, so the server's refusal is what is exercised. Only the
+        # status and the stored state are asserted.
+        with pytest.raises(ComputeProvisioningError) as created:
+            await client.pools.create_pool(PoolCreate.model_construct(
+                id="malformed", label="Malformed", provider="vm.ansible",
+                enabled=True, policy_tags=malformed, provider_config=_ANSIBLE_CONFIG,
+            ))
+        assert created.value.status_code == 422
+        with pytest.raises(ComputeProvisioningError) as patched:
+            await client.pools.patch_pool(
+                original.id, PoolUpdate.model_construct(policy_tags=malformed),
+            )
+        assert patched.value.status_code == 422
+        with pytest.raises(ComputeProvisioningError) as imported:
+            await client.pools.import_pools(_declared_document(
+                "    policy_tags:\n"
+                "      advertisable_modes: []\n"
+                "      capacity_backing: backed\n"
+                "      unconfirmed_funding_seconds: '900'"
+            ))
+        assert imported.value.status_code == 400
+
+        assert await client.pools.get_pool(original.id) == original
+        assert await client.pools.export_pools_yaml() == before
+
+    @pytest.mark.parametrize("value", [900, "none"])
+    async def test_a_stated_bound_is_stored_as_written(self, client_and_queue, value):
+        client, _ = client_and_queue
+        tags = {**self._TAGS, "unconfirmed_funding_seconds": value}
+        created = await client.pools.create_pool(PoolCreate(
+            id="funded", label="Funded", provider="vm.ansible",
+            policy_tags=tags, provider_config=_ANSIBLE_CONFIG,
+        ))
+
+        assert created.policy_tags == tags
+        assert (await client.pools.get_pool("funded")).policy_tags == tags
+
+
 class TestVmSizeDefaultsThroughAdminApi:
     """Proves `default_vm_*` round-trips through the real typed client,
     the real HTTP API, the real `AnsiblePoolConfigHandler`, and the real
