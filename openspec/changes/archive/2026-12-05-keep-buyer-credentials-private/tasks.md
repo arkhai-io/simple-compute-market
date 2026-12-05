@@ -297,8 +297,12 @@ change to implementation.
 - [x] 2.6 **Campaign index currency.** This change's row in
       `openspec/changes/README.md`, status `in closeout`; `change-workflow
       check index`.
-      *Note:* The row is `in closeout`, its notes the change's history; the
-      change appears in no campaign graph. `change-workflow check index` fails
+      *Note:* The row is `in closeout`, its notes the change's history. The
+      kit goal's graph names the change, in `compose-api-family-kit
+      (archived) ──► keep-buyer-credentials-private ──►
+      derive-buyer-settlement-inputs`, and is unchanged: archive cleanup
+      marks the change archived there and releases its dependent (corrected
+      at closeout review 06, F1). `change-workflow check index` fails
       only on `dev`'s own row on decision-history sentences, whose regex holds
       unescaped pipes, as it does on `dev`.
 - [x] 2.7 **Packaging.** `change-workflow run pre-archive
@@ -348,9 +352,21 @@ change to implementation.
       checks, strict validation and `make check-repository` pass; the
       change-names check reports only the four accepted lines (2.1), and the
       index check only `dev`'s own row (2.6).
-- [ ] 2.12 **Archival.** `change-workflow openspec archive
+- [x] 2.12 **Archival.** `change-workflow openspec archive
       keep-buyer-credentials-private -y`, which merges the `api-family` and
       `buyer-orchestration` deltas.
+      *Note:* Archived as
+      `openspec/changes/archive/2026-12-05-keep-buyer-credentials-private/`.
+      No requirement the deltas add was already in the permanent
+      specifications: `api-family` gained "The buying library keeps a
+      delivered credential private", and `buyer-orchestration` gained "A
+      buyer's private credential store", "A buyer retrieves a delivered
+      credential by run" and "A failed private write does not lose a
+      delivered credential" and took the modified "Buyer evidence is
+      separate from private delivery", each once and as its delta states it,
+      `dev`'s scenario "Private delivery accompanies a settlement status"
+      among the modified one's. The index row links the archive. Ticked at
+      closeout review 06's triage (F2).
 
 ## Design promotion record
 
@@ -364,4 +380,4 @@ change to implementation.
 | D7 — scenarios retrieve through the command | Test code only (`e2e-tests/tests/e2e/roles/buyer_cli.py`) |
 | Deferred — keyring store, legacy migration, `secret` in the core role's refused fields, Typer's frame locals | `openspec/changes/README.md`, the kit goal's "No change owns these yet." |
 | Roadmap currency | None: no roadmap goal names this gap |
-| Campaign index currency | `openspec/changes/README.md`: this change's row, `in closeout`, and the five unowned rows its design's deferrals and review 04 added |
+| Campaign index currency | `openspec/changes/README.md`: this change's row, `in closeout`, and the five unowned rows its design's deferrals and review 04 added; the kit goal's graph edge to `derive-buyer-settlement-inputs`, marked at archive cleanup |
