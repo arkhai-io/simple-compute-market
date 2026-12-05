@@ -150,7 +150,15 @@ class RetryPolicy:
 
     def delay(self, attempts: int) -> timedelta:
         """The wait before the attempt after `attempts` failed ones."""
-        delay: timedelta = min(self.initial * (2 ** max(attempts - 1, 0)), self.maximum)
+        if not self.initial:
+            return min(self.initial, self.maximum)
+        doublings = max(attempts - 1, 0)
+        if self.initial > timedelta(0):
+            # A larger multiplier would exceed the cap and may overflow timedelta.
+            largest_multiplier = max(self.maximum // self.initial, 0)
+            if doublings >= largest_multiplier.bit_length():
+                return self.maximum
+        delay: timedelta = min(self.initial * (2 ** doublings), self.maximum)
         return delay
 
 

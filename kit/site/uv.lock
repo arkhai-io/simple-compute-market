@@ -35,7 +35,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-eventing"
-version = "0.1.0"
+version = "0.1.1"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "pydantic" },
@@ -43,7 +43,7 @@ dependencies = [
     { name = "sqlglot" },
 ]
 wheels = [
-    { path = "arkhai_eventing-0.1.0-py3-none-any.whl" },
+    { path = "arkhai_eventing-0.1.1-py3-none-any.whl" },
 ]
 
 [[package]]
