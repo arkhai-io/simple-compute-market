@@ -37,7 +37,7 @@ from market_core import (
 from market_core.schemas import AGREEMENT_SETTLEMENT_SCHEMA_PATH, Agreement
 from market_identity import Identity
 from market_deal_lifecycle.evidence import CommitmentAttempt
-from market_deal_servicing import EndSession, EvidenceSession
+from market_deal_servicing import EndSession, EvidenceSession, PoolBoundReader
 from pydantic import BaseModel
 
 from .domain_runtime import get_market_domain_contract
@@ -53,14 +53,22 @@ BARE_METAL_SOURCE_ENVELOPE_VERSION = 2
 
 
 class SQLiteClient(CoreSQLiteClient):
-    """Core market state plus validated opaque bare-metal artifacts."""
+    """Core market state plus validated opaque bare-metal artifacts.
+
+    ``pool_bound`` reads a pool's unconfirmed-funding bound when an accepted
+    deal is first registered, and the lifecycle's servicing cycle reads a pool
+    left unresolved through the same reader; without one, a deal's pool stays
+    unresolved and no bound ends it.
+    """
 
     def __init__(
         self,
         db_path: str,
         *,
         domain: MarketDomainContract | None = None,
+        pool_bound: PoolBoundReader | None = None,
     ) -> None:
+        self.pool_bound = pool_bound
         self._market_domain = validate_domain_contract(
             domain or get_market_domain_contract(),
         )
@@ -816,7 +824,9 @@ class SQLiteClient(CoreSQLiteClient):
             try:
                 with conn:
                     conn.execute("BEGIN IMMEDIATE")
-                    register_agreement(conn, agreement_bytes, settlement_data, capture=True)
+                    register_agreement(
+                        conn, agreement_bytes, settlement_data, capture=True, pool_bound=self.pool_bound,
+                    )
                     conn.execute(
                         "INSERT OR IGNORE INTO bare_metal_settlement_records("
                         "negotiation_id, mechanism, agreement_sha256, status, "

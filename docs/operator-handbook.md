@@ -140,6 +140,40 @@ The contract is
   through the pool API as in a document, whose validation reports
   `invalid_delivery_deadline` at the tag. A change to the tag binds the commits
   after it: a lease's recorded deadline does not move.
+- **A pool states how long a rate deal outlasts a funded instant no read
+  confirms**, as `unconfirmed_funding_seconds` in `policy_tags`: a positive whole
+  number of seconds, or `none`. With `unconfirmed_funding_seconds: 900`, a deal
+  whose payment authority last verified it funded through 12:00 has the end of
+  its delivery recorded at 12:15 when no verified read made since 12:00 has shown
+  it funded further or stopped ("A deal whose funding no read confirms" below). A pool
+  stating `none`, or nothing, serves on until a read succeeds; no provider
+  declares a default. Anything else is refused as the delivery deadline is —
+  zero, a negative, a fraction, null, a boolean, another word — through the pool
+  API as in a document, whose validation reports `invalid_unconfirmed_funding`
+  at the tag.
+  - **The bound is a deal's from its first registration** — a VM payments deal at
+    settlement, a bare-metal deal at acceptance — read from the pool its
+    listing's binding names. A listing the storefront derives from a pool is
+    bound to that pool; one created through the listing route is bound to the
+    pool its `capacity_source` names, and one naming only a resource is bound to
+    no pool and reads none. Where the storefront cannot read the pool's value —
+    it holds no projection yet, as just after it starts, or the value is one an
+    earlier site stored without validating it — the deal is delivered with its
+    bound unresolved, and each servicing cycle reads the pool again; the first
+    number or `none` it reads is the deal's bound. Once a deal's bound is
+    resolved, a later change to the tag leaves it as it was.
+  - **Choosing N.** The storefront decides on its own clock, and the end it
+    records falls at the funded instant plus N whenever the cycle that records
+    it runs; that cycle starts the lease's teardown. N, plus the servicing
+    interval and the teardown's own time, is therefore the longest the seller
+    serves unpaid once funds run out with the payment authority out of reach,
+    and N is how long past its last verified funded instant a deal that is in
+    fact funded survives an outage: an end the authority's later read shows was
+    funded is filed against the seller. Make N longer than the
+    payment-authority outages you would ride out, plus the difference between
+    the storefront's clock and the authority's, plus how long past a funded
+    instant the authority takes to reserve the next period, which its contract
+    does not state.
 
 #### The pool seed
 
@@ -993,6 +1027,38 @@ the storefront's `Identity.administrators`:
   authorities' views (`authority`), the recorded end and physical progress
   (`delivery`), and the filings the storefront sent (`filings`).
 
+### A deal whose funding no read confirms
+
+Where a deal's pool stated `unconfirmed_funding_seconds` when the deal was
+registered ("Pool definitions" above), the storefront ends its delivery at its
+funded instant plus that bound once no verified payment read made at or after
+the instant has shown it funded further or stopped: the payment authority is out
+of reach, its answer cannot be verified, or it shows neither. The funded instant
+is the deadline of the last verified view the storefront saved: the earliest of
+each part's funded instant and any stop the authority has scheduled. One at or
+after the Agreement's end leaves the deal to its term end. The end is recorded at
+that instant plus the bound, never at the cycle's own instant, with cause
+`funding_unconfirmed`, source `pool` and its classification pending, and the
+deal's lease is torn down by the cycle that records it, as for any recorded end:
+the site holds no deadline of its own for it. The seller's list shows the
+recorded end as the deal's `deadline`, and `payment_running` among its `ending`
+codes until a read shows the authority's stop.
+
+A later verified read that shows either of these resolves the end; a read showing
+neither, or a stop whose own classification is still pending, leaves it pending:
+
+- **The authority's stop at or before the recorded end.** The stop is recorded
+  and governs, classified as any stop is (funds running out, for a `terms` stop
+  before the Agreement's end), and the pending end is kept as its echo. Nothing
+  is filed.
+- **The deal funded past the recorded end.** The end is the seller's failure: the
+  storefront files `delivery_end` with cause `payee` with the deal's dispute
+  authority.
+
+A pool stating `none` or nothing ends nothing this way, and neither does a
+storefront that is not running: its leases run on until it returns or an operator
+ends them at the site, as "Leases the storefront has not delivered" below says.
+
 ### Leases the storefront has not delivered
 
 A deal's delivery deadline is the one its option publishes: its payments clause's,
@@ -1822,6 +1888,37 @@ sequence:
   - Keep each site's clock and its storefront's within the signing skew between
     them, 300 seconds by default, as that section says: a site clock ahead of the
     storefront's reclaims a lease whose start follows its commit that much early.
+- **Rate deals whose funding no read confirms, and terminal settlement.** A
+  storefront ends a rate deal at its funded instant plus its pool's
+  `unconfirmed_funding_seconds` when no payment read confirms that instant ("A deal
+  whose funding no read confirms" above), and both compute storefronts end an
+  Alkahest deal on its settlement's terminal outcome by one rule:
+  - No storefront setting turns the bound on; only a pool states it ("Pool
+    definitions" above). A pool stating nothing serves on until a read succeeds,
+    as a 0.4.0 storefront does. A site of an earlier release stores and projects
+    the tag as given, without validating it.
+  - A deal registered before the upgrade carries no bound and serves on, whatever
+    its pool states afterwards.
+  - An Alkahest deal ends when its settlement worker reports `expired`,
+    `reclaimed` or `failed`, at the instant the storefront observes it, as its
+    term end at or after the Agreement's end and as funds running out before it,
+    both lawful. `collected` and `manual_required` end nothing. A VM storefront
+    therefore no longer ends a deal on `manual_required`, nor records a
+    terminal-settlement end with its classification pending. An obligation the
+    worker leaves `manual_required` waits for an operator, and its deal serves on
+    until its term end or until an operator ends its lease at the site ("End a
+    lease its storefront cannot service" above). The bare-metal storefront's
+    system status counts such obligations as `settlement_manual_required`; the
+    VM storefront reports no such count. A bare-metal storefront classifies a
+    `failed` before the Agreement's end as funds running out, not as the term
+    end.
+  - Ends a 0.4.0 storefront recorded on terminal settlement stay as recorded: a
+    VM storefront's, with their classification pending, since their cause is the
+    worker's reason, not its outcome, and no later evidence resolves them; a
+    bare-metal storefront's on an early `failed`, as the term end.
+  - A delivery record the upgraded storefront writes carries the deal's bound,
+    which an earlier storefront refuses to read, so roll a storefront back only
+    over the backup taken before the upgrade (step 1 of the procedure).
 - **Storefront tables.** A storefront creates the tables v0.3.0 created only when
   a store first opened, where they are absent, and drops the inventory tables
   v0.3.0 kept frozen, with their rows; inventory is declared at provisioning

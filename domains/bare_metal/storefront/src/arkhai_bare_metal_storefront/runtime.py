@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Any
 
 import injected_time
+from arkhai_compute.end_classification import classify_terminal_settlement
 from core_storefront.auth import AuthError
 from core_storefront.identity_authority import IdentityAuthorityError
 from core_storefront.service_peers import ServicePeerTrust, seed_service_peers
@@ -48,6 +49,7 @@ from market_contact_exchange_storefront import (
 from compute_provisioning_contracts import COMPUTE_PROVISIONING_CONTRACT_VERSION
 from market_core import MarketDomainContract, validate_domain_contract
 from market_core.schemas import Agreement, SettlementPlan
+from market_deal_servicing import TerminalSettlement
 from market_identity import Identity, Signer, TrustedIdentitySet
 from market_negotiation_runtime import NegotiationRuntime
 from market_pool_overrides import PoolOverrideService, SQLitePoolOverrideStore
@@ -109,6 +111,7 @@ from .site_clients import (
 )
 from .sqlite_client import SQLiteClient
 from .lifecycle import BareMetalLifecycle
+from .lifecycle_records import pool_bound_reader
 from .startup_refusal import require_publishable_storefront
 
 logger = logging.getLogger(__name__)
@@ -406,12 +409,6 @@ class BareMetalStorefrontRuntime:
             servicing = await self._accepted_servicing(record)
             await servicing.ready(record, worker_id)
 
-        async def on_terminal(record: Any, state: str, reason: str | None) -> None:
-            if state in {"expired", "reclaimed", "failed"}:
-                await self.lifecycle.local_end(record.agreement_ref, cause="settlement_" + state)
-            servicing = await self._accepted_servicing(record)
-            await servicing.terminal(record, state, reason)
-
         object.__setattr__(
             self,
             "settlement_worker",
@@ -422,9 +419,26 @@ class BareMetalStorefrontRuntime:
                 interval_seconds=self.settlement_servicing_interval_seconds,
                 on_event=record_servicing_event,
                 on_ready=on_ready,
-                on_terminal=on_terminal,
+                on_terminal=self.settlement_terminal,
             ),
         )
+
+    async def settlement_terminal(self, record: Any, state: str, reason: str | None) -> None:
+        """The settlement worker's terminal callback.
+
+        The kit's one terminal-settlement step, over the compute family's
+        classifier of terminal outcomes and the bare-metal physical end, decides
+        whether the outcome ends delivery; the accepted entry's own servicing
+        then settles the obligation.
+        """
+        await TerminalSettlement(
+            self.lifecycle.path,
+            classify=classify_terminal_settlement,
+            drive_physical=self.lifecycle.end.drive_physical,
+            clock=self.lifecycle_clock,
+        )(record, state, reason)
+        servicing = await self._accepted_servicing(record)
+        await servicing.terminal(record, state, reason)
 
     async def _accepted_servicing(self, record: Any) -> ObligationServicing:
         """The servicing of the seller entry the obligation's Agreement selected.
@@ -994,7 +1008,13 @@ def build_runtime_from_configuration(
     # builds it, and nothing here issues DDL, so a database not exactly at the
     # chain is refused naming the command, and none is created.
     require_compatible_storefront_database(active.db_path)
-    db = SQLiteClient(active.db_path, domain=selected_domain)
+    db = SQLiteClient(
+        active.db_path,
+        domain=selected_domain,
+        # A deal's first registration, and each servicing cycle, read its pool's
+        # unconfirmed-funding bound from the projection state built below.
+        pool_bound=lambda site_id, pool_id: pool_bound_reader(site_projections)(site_id, pool_id),
+    )
     # Introductions are held in custody while a contact-exchange section is
     # configured, enabled or not, since an accepted introduction is serviced
     # either way. Custody refuses an absent or malformed keyset, and one

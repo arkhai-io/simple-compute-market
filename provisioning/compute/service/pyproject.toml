@@ -9,7 +9,7 @@ dependencies = [
     "arkhai-compute-provisioning-contracts>=0.19.0",
     # The first version exporting the site-declaration reader its tests read the
     # projection through.
-    "arkhai-kit-resource-pools-contracts>=0.5.0",
+    "arkhai-kit-resource-pools-contracts>=0.6.0",
     "arkhai-core>=0.4.0",
     # The service's event store, its schema steps in the chain, and the event
     # reads its administrator routes serve.
@@ -25,7 +25,7 @@ dependencies = [
     # exports its table baseline, which the migration chain composes. The
     # site's events are its transitions' from 0.15.0 too.
     "arkhai-kit-site>=0.15.0",
-    "arkhai-kit-resource-pools>=0.11.0",
+    "arkhai-kit-resource-pools>=0.12.0",
     # The first version exporting its table baseline, which the migration
     # chain composes.
     "arkhai-kit-fulfillment>=0.9.1",
@@ -100,7 +100,7 @@ dev = [
     # The storefront-side projection state and the aggregate it reads sites
     # through, which one integration test composes over the real site client
     # against this service.
-    "arkhai-kit-capacity-publication==0.13.2",
+    "arkhai-kit-capacity-publication==0.14.1",
     "arkhai-core-storefront>=0.20.0",
     "pytest>=9.0.2",
     "pytest-asyncio>=0.23",

@@ -5,11 +5,22 @@ import json
 from datetime import datetime
 from contextvars import ContextVar
 
+from core_storefront.sqlite_client import read_listing_binding
 from market_arkhai_payments import ARKHAI_PAYMENTS_MECHANISM, PaymentSettlementData
+from market_capacity_publication import PoolBoundUnavailable, SiteProjectionState
 from market_core.schemas import Agreement
 from market_deal_lifecycle.adapters import PaymentSelector
 from market_deal_lifecycle.terms import decode_terms
-from market_deal_servicing import DeliveryRecord, EndSession, EvidenceSession, SellerDeal, SellerSession
+from market_deal_servicing import (
+    DeliveryRecord,
+    EndSession,
+    EvidenceSession,
+    PoolBound,
+    PoolBoundReader,
+    SellerDeal,
+    SellerSession,
+    registration_funding_bound,
+)
 from market_identity import CapturedEnvelope, Identity, canonical_json
 from market_identity.records import principal_identity
 
@@ -35,11 +46,47 @@ def commitment_ref(agreement_bytes: bytes, settlement_data=None) -> str:
     return hashlib.sha256(canonical_json(json.loads(agreement_bytes))).hexdigest()
 
 
-def register_agreement(conn, agreement_bytes: bytes, settlement_data=None, *, capture=False) -> None:
+def pool_bound_reader(site_projections: SiteProjectionState) -> PoolBoundReader:
+    """The pool-bound read over the storefront's held site projections.
+
+    Registration and every servicing cycle read a deal's pool through it: a
+    site holding no generation, or a value that cannot be read, answers
+    unavailable.
+    """
+
+    def read(site_id: str, pool_id: str):
+        try:
+            return site_projections.pool_unconfirmed_funding(site_id, pool_id)
+        except PoolBoundUnavailable:
+            return PoolBound.UNAVAILABLE
+
+    return read
+
+
+def register_agreement(
+    conn, agreement_bytes: bytes, settlement_data=None, *, capture=False,
+    pool_bound: PoolBoundReader | None = None,
+) -> None:
+    """Register an accepted deal's servicing records in the caller's transaction.
+
+    The first registration records the deal's unconfirmed-funding bound, its
+    pool's as the Agreement's listing binding resolves it and ``pool_bound``
+    reads it; a registration holding no reader records the pool unresolved,
+    which the next servicing cycle reads. A later registration keeps the first
+    bound and reads nothing. A listing with no trusted binding refuses the
+    first registration.
+    """
     agreement = Agreement.model_validate_json(agreement_bytes)
     option = agreement.settlement
     if option is None:
         return
+    end = EndSession(conn)
+    try:
+        bound = end.read(agreement.negotiation_id).unconfirmed_funding_seconds
+    except KeyError:
+        bound = registration_funding_bound(
+            agreement.listing_id, read_listing_binding(conn, agreement.listing_id), pool_bound,
+        )
     terms = decode_terms(option.lifecycle)
     commitment = commitment_ref(agreement_bytes, settlement_data)
     expiry = None
@@ -60,11 +107,12 @@ def register_agreement(conn, agreement_bytes: bytes, settlement_data=None, *, ca
             accepted_by=principal_identity(envelope.principal), expires_at=expiry if expiry is not None else start + agreement.duration_seconds,
             terms=terms,
         )
-    EndSession(conn).register(DeliveryRecord(
+    end.register(DeliveryRecord(
         negotiation_id=agreement.negotiation_id, commitment_ref=commitment,
         seller=Identity.model_validate(agreement.seller), start_at=start,
         term_end=start + agreement.duration_seconds,
         delivery_deadline_seconds=terms.delivery_deadline_seconds if terms else None,
+        unconfirmed_funding_seconds=bound,
     ))
     SellerSession(conn).register(SellerDeal(
         negotiation_id=agreement.negotiation_id, commitment_ref=commitment,

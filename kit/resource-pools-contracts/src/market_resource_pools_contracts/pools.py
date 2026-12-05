@@ -16,6 +16,7 @@ from .hints import (
     validate_pool_declarations,
     validate_pricing_rates,
     validate_sla_preference,
+    validate_unconfirmed_funding,
 )
 
 
@@ -31,6 +32,7 @@ def _require_valid_policy_tags(policy_tags: dict[str, Any]) -> None:
         + validate_hold_preference(policy_tags)
         + validate_sla_preference(policy_tags)
         + validate_delivery_deadline(policy_tags)
+        + validate_unconfirmed_funding(policy_tags)
         + validate_listing_shapes(policy_tags)
         + validate_asking_rates(policy_tags)
         + validate_pricing_rates(policy_tags)

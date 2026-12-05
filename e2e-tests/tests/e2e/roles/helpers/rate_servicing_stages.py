@@ -40,7 +40,26 @@ one way:
 - **the on-demand notice refused** — the seller's notice on an on-demand deal,
   whose option entitles no seller stop, refused by the storefront naming
   ``delivery_end``, the payments double recording no notice or stop
-  (``NoticeRefused07``); the buyer then ends the deal by its own stop.
+  (``NoticeRefused07``); the buyer then ends the deal by its own stop;
+- **funds running out with the payment authority out of reach** — a deal from a
+  pool whose ``unconfirmed_funding_seconds`` tag the row writes before the deal
+  is registered. A servicing step saves the funded instant the storefront's
+  read verifies, the part's first reservation (``Unconfirmed06``); the payments
+  double's unavailable rule then answers no call at all (``Unconfirmed07``). On
+  a pool stating 900 seconds, lane time set to that instant plus 900 has the
+  storefront end delivery there, its classification pending, and tear the deal
+  down (``Unconfirmed08_EndedAtTheBound``); with the rule removed, one more step
+  resolves it. Where the payer's balance, funded through the first reservation
+  alone (``Unconfirmed00``), let the further reservation add nothing, the
+  authority's ``terms`` stop at the funded instant is recorded and governs,
+  nothing filed, and the buyer's read says a top-up cannot revive the deal
+  (``Unconfirmed09_FundsHadRunOut``, ``Exhaustion08``). Where the row reserved
+  the part through the Agreement's end after the storefront's read, the pending
+  end resolves as the seller's failure and its ``delivery_end(cause=payee)``
+  filing is journaled (``Unconfirmed09_SellerFailureFiled``). On a pool stating
+  ``none``, the same outage past the instant ends nothing, the deal still
+  delivered, and the deal runs to the maximum term once the authority is read
+  again (``Unconfirmed08_NoneServesOn``, ``Unconfirmed09_ReadableAgain``).
 
 Those that end by the buyer's stop share the recurring purchase's ``Recurring08``
 to ``Recurring10``. Each runs the canonical teardown, ``Stage11a2`` and
@@ -103,7 +122,10 @@ beside the snapshot (``assert_non_delivery_ruled``).
 No storefront route reads how it classified an end, so a row observes what
 follows from the classification: the end recorded with its cause and instant,
 no filing for a lawful end and one for a seller's non-delivery, and the
-teardown. That the storefront classifies a funds-running-out stop exhaustion, a
+teardown. An end on an unconfirmed funded instant is observed pending by
+nothing filed while the authority is out of reach, and resolved by what the
+next step shows: the authority's stop recorded as the deal's end with nothing
+filed, or the seller's filing. That the storefront classifies a funds-running-out stop exhaustion, a
 seller's stop entitled and the term end the term end is each storefront's
 application evidence (``test_lifecycle_ends.py``); the buyer's read, which
 classifies with the same compute-family classifier, is what a row reads of it.
@@ -138,6 +160,7 @@ from tests.e2e.roles.helpers.producer_assertions import (
     assert_payer_stop,
     assert_payee_stop,
     assert_payee_stop_pending,
+    assert_seller_failure_filed,
     assert_term_end,
 )
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
@@ -183,6 +206,16 @@ PAST_THE_DEADLINE_SECONDS = PERIOD_SECONDS + 60
 NON_DELIVERY_RULE = "rate-servicing-non-delivery"
 #: The payments double's rule holding a deal's delivery back after activation.
 DELIVERY_HELD_RULE = "rate-servicing-delivery-held"
+#: The unconfirmed-funding bound an out-of-reach row's pool states, in seconds.
+#: A part's first reservation plus this falls before the Agreement's end, so
+#: the rule's end, not the term end, governs.
+UNCONFIRMED_FUNDING_SECONDS = 900
+#: How far past the instant a 900-second bound would end it the ``none`` row
+#: sets lane time, still before the Agreement's end.
+PAST_THE_BOUND_SECONDS = 300
+#: The payments double's rule putting the payment authority out of reach: it
+#: matches every call, whatever is installed beside it.
+AUTHORITY_OUT_OF_REACH_RULE = "rate-servicing-authority-out-of-reach"
 
 
 @dataclass
@@ -216,6 +249,15 @@ class RateServicingState(RecurringPurchaseState):
     _non_delivery_filed: bool = False
     #: The authorities applied the ruling and closed the case.
     _ruling_applied: bool = False
+    #: The funded instant the storefront's last verified read before the
+    #: authority went out of reach saved for the deal.
+    read_funded_through: Optional[int] = None
+    #: The payments double's unavailable rule was installed, so the
+    #: storefront's later reads confirmed nothing until a stage removed it.
+    _authority_out_of_reach: bool = False
+    #: The instant the storefront ended delivery at, the funded instant it read
+    #: plus the pool's bound.
+    unconfirmed_end_at: Optional[int] = None
 
 
 def _the_snapshot(payments_config: Any, deal_state: RateServicingState) -> dict[str, Any]:
@@ -337,35 +379,43 @@ class Reservation06_ThroughTheAgreementsEnd:
 # Funds running out
 # ===========================================================================
 
+def _fund_the_rate_payer(payments_config: Any, lane_time: LaneTime | None,
+                         deal_state: RateServicingState, *, periods: int) -> str:
+    """The lane's second payer funded with ``periods`` periods' price, which the
+    purchase then pays from (``Purchase01`` reads it as the payer).
+
+    It starts with nothing, and only the funds-running-out rows fund it,
+    through the payments double's funding control. Each of them ends its deal
+    by running the balance out, so a row before it on the same stack leaves it
+    nothing; one that failed before then may leave more, which the check
+    refuses rather than counting it.
+    """
+    _require_lane_double(lane_time, "funding the rate payer")
+    payer = str(payment_setting("RATE_PAYER_ACCOUNT"))
+    assert payer, "PAYMENTS.RATE_PAYER_ACCOUNT is required for funds running out"
+    funded = periods * PERIOD_GROSS
+    held = payer_available(payments_config, payer).get(ASSET, 0)
+    assert held <= funded, (
+        f"the rate payer {payer} already holds {held} {ASSET}, more than the "
+        f"{funded} this row funds it to"
+    )
+    if held < funded:
+        with payments_controls() as controls:
+            controls.fund(payer, funded - held)
+    assert payer_available(payments_config, payer) == {ASSET: funded}
+    deal_state.payer_account = payer
+    return payer
+
+
 class Exhaustion00_PayerFundedOnePeriodBeyondTheFirstReservation:
     def test_e00_the_rate_payer_holds_one_period_beyond_the_first_reservation(
         self, payments_config, lane_time, deal_state: RateServicingState,
     ):
         """The lane's second payer is funded with one period's price beyond the
-        part's first reservation.
-
-        It starts with nothing, and only this row funds it, through the
-        payments double's funding control; a run before this one on the same
-        stack leaves it no more than that, since a deal it paid for either ran
-        the balance out or was stopped, returning what it had not earned. The
-        purchase then pays from it (``Purchase01`` reads it as the payer).
-        """
-        _require_lane_double(lane_time, "funding the rate payer")
-        payer = str(payment_setting("RATE_PAYER_ACCOUNT"))
-        assert payer, "PAYMENTS.RATE_PAYER_ACCOUNT is required for funds running out"
-        funded = FUNDED_PERIODS * PERIOD_GROSS
-        held = payer_available(payments_config, payer).get(ASSET, 0)
-        assert held <= funded, (
-            f"the rate payer {payer} already holds {held} {ASSET}, more than the "
-            f"{funded} this row funds it to"
-        )
-        if held < funded:
-            with payments_controls() as controls:
-                controls.fund(payer, funded - held)
-        assert payer_available(payments_config, payer) == {ASSET: funded}
-        deal_state.payer_account = payer
-        log.info("[e00] Rate payer %s funded to %s %s, %s periods", payer, funded, ASSET,
-                 FUNDED_PERIODS)
+        part's first reservation (``_fund_the_rate_payer``)."""
+        payer = _fund_the_rate_payer(payments_config, lane_time, deal_state,
+                                     periods=FUNDED_PERIODS)
+        log.info("[e00] Rate payer %s funded for %s periods", payer, FUNDED_PERIODS)
 
 
 class Exhaustion07_FundsRunOut:
@@ -442,6 +492,258 @@ class Exhaustion08_BuyerToldANewDealIsNeeded:
         deal_state._payer_charged = True
         log.info("[e08] The buyer's read of Agreement %s says: %s", deal_state.negotiation_id,
                  read["funding_stop"])
+
+
+# ===========================================================================
+# Funds running out with the payment authority out of reach
+# ===========================================================================
+
+class Unconfirmed00_PayerFundedThroughTheFirstReservation:
+    def test_uf00_the_rate_payer_holds_the_first_reservation_alone(
+        self, payments_config, lane_time, deal_state: RateServicingState,
+    ):
+        """The lane's second payer is funded with the price of the part's first
+        reservation and nothing beyond it (``_fund_the_rate_payer``), so the
+        further reservation adds no period."""
+        payer = _fund_the_rate_payer(payments_config, lane_time, deal_state,
+                                     periods=FIRST_RESERVATION_PERIODS)
+        log.info("[uf00] Rate payer %s funded for %s periods", payer, FIRST_RESERVATION_PERIODS)
+
+
+class Unconfirmed06_StorefrontReadsTheFundedInstant:
+    def test_uf06_the_storefront_reads_the_part_funded_through_its_first_reservation(
+        self, payments_config, storefront_admin_client, deal_driver: RecurringPurchaseDriver,
+        deal_state: RateServicingState,
+    ):
+        """One servicing step reads the payment authority and saves its view,
+        and the storefront's lifecycle read, itself a verified read, shows the
+        part, and the view's deadline, funded through its first reservation,
+        two periods from its start, as the transaction's snapshot reports it:
+        the instant the pool's bound counts from once no read confirms it. That
+        the step saved that instant is shown where the deal ends at it plus the
+        bound (``Unconfirmed08_EndedAtTheBound``). Lane time is still inside the
+        first period, so nothing ends."""
+        require_state(deal_state, "_accepted_money_shown", "_teardown_gate_armed",
+                      "payer_account", "settlement_id", "negotiation_id")
+        rate_part = deal_driver.rate_terms.rate_part
+        snapshot = _snapshot_of(payments_config, deal_state)
+        funded = snapshot.get("fundedThrough")
+        started = int(snapshot["parts"][rate_part]["started"])
+        assert funded == started + FIRST_RESERVATION_PERIODS * PERIOD_SECONDS, (
+            f"the transaction is funded through {funded}, not the part's first reservation "
+            f"of {FIRST_RESERVATION_PERIODS} periods from its start at {started}: {snapshot}"
+        )
+        advance_storefront(storefront_admin_client, deal_driver.servicing_loop)
+        read = deal_driver.lifecycle_read(deal_state.negotiation_id)
+        (part,) = [part for part in read.authority.parts if part.part == str(rate_part)]
+        assert (part.funded_through, read.authority.deadline) == (funded, funded), read.authority
+        assert (read.delivery.progress, read.delivery.recorded_end) == ("active", None), (
+            read.delivery)
+        assert read.filings == [], read.filings
+        deal_state.read_funded_through = int(funded)
+        log.info("[uf06] The storefront read Agreement %s funded through %s",
+                 deal_state.negotiation_id, funded)
+
+
+class Unconfirmed07_PaymentAuthorityOutOfReach:
+    def test_uf07_the_payments_double_answers_nothing(
+        self, lane_time, lane_double_rules, deal_state: RateServicingState,
+    ):
+        """The payments double's unavailable rule, matching every call,
+        abandons each one: no read the storefront makes can confirm or move the
+        funded instant it saved."""
+        require_state(deal_state, "read_funded_through")
+        _require_lane_double(lane_time, "the payment authority out of reach")
+        view = lane_double_rules.install("payments", Rule(
+            rule_id=AUTHORITY_OUT_OF_REACH_RULE, match={}, unavailable=True,
+        ))
+        assert view.matched == 0, view
+        deal_state._authority_out_of_reach = True
+        log.info("[uf07] The payments double answers nothing for Agreement %s",
+                 deal_state.negotiation_id)
+
+
+class Unconfirmed08_EndedAtTheBound:
+    def test_uf08_the_storefront_ends_delivery_at_the_funded_instant_plus_the_bound(
+        self, provisioning_client, storefront_admin_client, lane_time, lane_double_rules,
+        deal_driver: RecurringPurchaseDriver, deal_state: RateServicingState,
+    ):
+        """With the authority out of reach past the funded instant, the
+        storefront ends delivery at that instant plus its pool's 900 seconds.
+
+        Lane time one second short of that instant and a servicing step end
+        nothing: the bound has not passed. At the instant, one more step, whose
+        read of the authority meets the unavailable rule, records the end there,
+        cause ``funding_unconfirmed`` from the pool, with nothing filed, and
+        carries it out at the site without waiting for a read to classify it
+        (``begin_teardown``).
+        """
+        require_state(deal_state, "_authority_out_of_reach", "read_funded_through",
+                      "negotiation_id", "deal_lease", "agreement_end", "_teardown_gate_armed")
+        assert_lease_watchdog_held(provisioning_client)
+        end_at = deal_state.read_funded_through + UNCONFIRMED_FUNDING_SECONDS
+        assert end_at < deal_state.agreement_end.timestamp(), (end_at, deal_state.agreement_end)
+        deal_state._deal_ending = True
+        reach_lane_instant(lane_time, end_at - 1, fixed_by_agreement=False)
+        advance_storefront(storefront_admin_client, deal_driver.servicing_loop)
+        read = deal_driver.lifecycle_read(deal_state.negotiation_id)
+        assert (read.delivery.progress, read.delivery.recorded_end) == ("active", None), (
+            read.delivery)
+
+        reach_lane_instant(lane_time, end_at, fixed_by_agreement=False)
+        refused = lane_double_rules.view("payments", AUTHORITY_OUT_OF_REACH_RULE).matched
+        advance_storefront(storefront_admin_client, deal_driver.servicing_loop)
+        assert lane_double_rules.view("payments", AUTHORITY_OUT_OF_REACH_RULE).matched > refused
+        read = _recorded_end_with_no_filing(deal_driver, deal_state, cause="funding_unconfirmed",
+                                            at=end_at)
+        assert read.delivery.recorded_end.source == "pool", read.delivery
+        fulfillment_id = begin_teardown(provisioning_client, storefront_admin_client,
+                                        deal_driver, deal_state)
+        deal_state.teardown_fulfillment_id = fulfillment_id
+        deal_state.unconfirmed_end_at = end_at
+        deal_state._deal_ended = True
+        log.info("[uf08] Agreement %s ended at %s, %ss past its unconfirmed funded instant %s: "
+                 "fulfillment %s tearing down", deal_state.negotiation_id, end_at,
+                 UNCONFIRMED_FUNDING_SECONDS, deal_state.read_funded_through, fulfillment_id)
+
+
+class Unconfirmed09_FundsHadRunOut:
+    def test_uf09_the_authoritys_terms_stop_governs_and_nothing_is_filed(
+        self, payments_config, storefront_admin_client, lane_double_rules,
+        deal_driver: RecurringPurchaseDriver, deal_state: RateServicingState,
+    ):
+        """The authority read again shows the deal stopped where its funds ran out.
+
+        The further reservation added no period, the balance paying for the
+        first reservation alone. With the unavailable rule removed, one servicing
+        step reads the payments double's ``terms`` stop effective at the funded
+        instant the storefront had read, settling the first reservation's
+        periods (``producer_assertions.assert_funds_exhausted``): the storefront
+        records it as the deal's end there, earlier than its own end, and files
+        nothing. That the stop is classified exhaustion is what the buyer's read
+        says (``Exhaustion08``); that the storefront's own end was pending rather
+        than lawful at once is what the funded row's filing shows
+        (``Unconfirmed09_SellerFailureFiled``).
+        """
+        require_state(deal_state, "_deal_ended", "unconfirmed_end_at", "read_funded_through",
+                      "first_reserved_through", "reserved_through", "payer_account",
+                      "settlement_id", "negotiation_id")
+        assert deal_state.reserved_through == deal_state.first_reserved_through, (
+            f"the further reservation reached {deal_state.reserved_through}, past the first "
+            f"reservation's {deal_state.first_reserved_through}, which the balance alone paid for"
+        )
+        boundary = deal_state.read_funded_through
+        lane_double_rules.delete("payments", AUTHORITY_OUT_OF_REACH_RULE)
+        advance_storefront(storefront_admin_client, deal_driver.servicing_loop)
+
+        assert_funds_exhausted(_the_snapshot(payments_config, deal_state),
+                               funded_boundary=boundary,
+                               funded_periods=FIRST_RESERVATION_PERIODS,
+                               period_price=PERIOD_GROSS)
+        _recorded_end_with_no_filing(deal_driver, deal_state, cause="terms", at=boundary)
+        deal_state.funded_boundary = boundary
+        log.info("[uf09] Agreement %s: the terms stop at %s governs the end at %s, nothing filed",
+                 deal_state.negotiation_id, boundary, deal_state.unconfirmed_end_at)
+
+
+class Unconfirmed09_SellerFailureFiled:
+    def test_uf09_the_pending_end_resolves_as_the_sellers_failure(
+        self, payments_config, mediation_target, storefront_admin_client, lane_double_rules,
+        deal_driver: RecurringPurchaseDriver, deal_state: RateServicingState,
+    ):
+        """The authority read again shows the deal funded past the end the
+        storefront recorded.
+
+        The row reserved the part through the Agreement's end after the
+        storefront's last read, so the funded instant it counted from was out
+        of date. With the unavailable rule removed, one servicing step reads the
+        part running, with no pending or final stop: the pending end resolves as
+        the seller's failure, still the deal's end, and its
+        ``delivery_end(cause=payee)`` filing is journaled and accepted. The
+        dispute authority holds the case filed once by the seller, its claim the
+        recorded end of a delivered deal
+        (``producer_assertions.assert_seller_failure_filed``).
+        """
+        require_state(deal_state, "_deal_ended", "unconfirmed_end_at", "reserved_through",
+                      "agreement", "payer_account", "settlement_id", "negotiation_id")
+        end_at = deal_state.unconfirmed_end_at
+        lane_double_rules.delete("payments", AUTHORITY_OUT_OF_REACH_RULE)
+        advance_storefront(storefront_admin_client, deal_driver.servicing_loop)
+
+        part = _the_part(payments_config, deal_state)
+        assert (part.get("pendingStop"), part.get("stop")) == (None, None), part
+        reserved = int(part["rate"]["reservedThrough"])
+        assert reserved == deal_state.reserved_through and reserved > end_at, (
+            f"the part is reserved through {reserved}; the row reserved it through "
+            f"{deal_state.reserved_through}, past the recorded end {end_at}: {part}"
+        )
+        read = deal_driver.lifecycle_read(deal_state.negotiation_id)
+        end = read.delivery.recorded_end
+        assert end is not None and (end.cause, end.ended_at) == ("funding_unconfirmed", end_at), (
+            read.delivery)
+        assert [filing.outcome.status for filing in read.filings] == ["accepted"], read.filings
+        seller = str(payment_setting("SELLER_ACCOUNT"))
+        (case,) = lane_double_rules.controls["mediation"].cases(deal_state.settlement_id).cases
+        assert case.filer == "payee", case
+        record = read_record(mediation_target, negotiation_id=deal_state.negotiation_id,
+                             transaction=deal_state.settlement_id, agreement=deal_state.agreement)
+        assert_seller_failure_filed(record, case_ref=case.case_ref, payee=seller, ended_at=end_at)
+        deal_state.case_ref = case.case_ref
+        log.info("[uf09] Agreement %s funded through %s: the end at %s filed as the seller's "
+                 "failure, case %s", deal_state.negotiation_id, reserved, end_at, case.case_ref)
+
+
+class Unconfirmed08_NoneServesOn:
+    def test_uf08_a_pool_stating_none_serves_on_past_the_funded_instant(
+        self, provisioning_client, storefront_admin_client, lane_time, lane_double_rules,
+        deal_driver: RecurringPurchaseDriver, deal_state: RateServicingState,
+    ):
+        """A pool stating ``none`` ends nothing on an unconfirmed funded instant.
+
+        Lane time is set past the instant a 900-second bound would have ended
+        the deal at, still before the Agreement's end, and one servicing step
+        runs with every read it sends meeting the unavailable rule: no end is
+        recorded, nothing is filed, and the lease is still active at the site.
+        """
+        require_state(deal_state, "_authority_out_of_reach", "read_funded_through",
+                      "negotiation_id", "deal_lease", "agreement_end")
+        assert_lease_watchdog_held(provisioning_client)
+        past = deal_state.read_funded_through + UNCONFIRMED_FUNDING_SECONDS + PAST_THE_BOUND_SECONDS
+        assert past < deal_state.agreement_end.timestamp(), (past, deal_state.agreement_end)
+        reach_lane_instant(lane_time, past, fixed_by_agreement=False)
+        advance_storefront(storefront_admin_client, deal_driver.servicing_loop)
+        assert lane_double_rules.view("payments", AUTHORITY_OUT_OF_REACH_RULE).matched >= 1
+        read = deal_driver.lifecycle_read(deal_state.negotiation_id)
+        assert (read.delivery.progress, read.delivery.recorded_end) == ("active", None), (
+            read.delivery)
+        assert read.filings == [], read.filings
+        lease = deal_state.deal_lease.refresh()
+        assert lease.get("status") == "active", lease
+        log.info("[uf08] Agreement %s still delivered at %s, past its unconfirmed funded "
+                 "instant %s", deal_state.negotiation_id, past, deal_state.read_funded_through)
+
+
+class Unconfirmed09_ReadableAgain:
+    def test_uf09_the_authority_read_again_ends_nothing(
+        self, payments_config, storefront_admin_client, lane_double_rules,
+        deal_driver: RecurringPurchaseDriver, deal_state: RateServicingState,
+    ):
+        """With the unavailable rule removed, one servicing step reads the part
+        reserved as far as the row reserved it, with no stop: the deal is still
+        delivered with no end recorded, and runs on to its maximum term."""
+        require_state(deal_state, "_authority_out_of_reach", "reserved_through",
+                      "payer_account", "settlement_id", "negotiation_id")
+        lane_double_rules.delete("payments", AUTHORITY_OUT_OF_REACH_RULE)
+        advance_storefront(storefront_admin_client, deal_driver.servicing_loop)
+        part = _the_part(payments_config, deal_state)
+        assert (part.get("pendingStop"), part.get("stop")) == (None, None), part
+        assert int(part["rate"]["reservedThrough"]) == deal_state.reserved_through, part
+        read = deal_driver.lifecycle_read(deal_state.negotiation_id)
+        assert (read.delivery.progress, read.delivery.recorded_end) == ("active", None), (
+            read.delivery)
+        assert read.filings == [], read.filings
+        log.info("[uf09] Agreement %s read again: reserved through %s, still delivered",
+                 deal_state.negotiation_id, deal_state.reserved_through)
 
 
 # ===========================================================================

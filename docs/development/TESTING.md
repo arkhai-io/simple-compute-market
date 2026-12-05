@@ -223,6 +223,29 @@ lane time past its deal's first reservation — funds running out and the maximu
 term — first reserves the part through the Agreement's end, in a stage of its
 own that only the rows declare.
 
+Three more rows in each lane run funds running out with the payment authority out
+of reach, in `test_funding_unconfirmed_exhausted.py`,
+`test_funding_unconfirmed_funded.py` and `test_funding_unconfirmed_none.py` beside
+the other rate rows, each on a deal from a pool of its own whose
+`unconfirmed_funding_seconds` the row writes before the deal is registered. A
+servicing step saves the funded instant the storefront's read verifies, and the
+payments double's unavailable rule then answers no call. On a pool stating 900
+seconds, lane time set to that instant plus 900 has the storefront record the end
+there, cause `funding_unconfirmed` from the pool, its classification pending, and
+dispatch the teardown; with the unavailable rule removed, one more step resolves
+it. Where the payer funded the first reservation alone, the authority's `terms`
+stop at the funded instant is recorded and governs, nothing filed; where the row
+reserved the part through the Agreement's end after the storefront's read, the end
+resolves as the seller's failure, and its `delivery_end(cause=payee)` filing
+reaches the mediation double. On a pool stating `none`, the same outage past the
+instant ends nothing, and the deal runs to its maximum term once the authority is
+read again. A VM row's purchase lists its resource under its pool, so the listing's
+binding names the pool; a bare-metal listing is derived from its pool. No route
+reads a classification, so only the seller-failure row's filing shows the end was
+pending, and the `none` row cannot tell `none` from a bound never captured. These
+rows are lane-double evidence: no hosted run can make a funded instant the payment
+authority cannot confirm.
+
 The other servicing rows, in both lanes: the buyer's own stop during a spot
 seller's notice, which the payments double holds as a pending stop, charging the
 started period and still standing once the notice's instant passes; and a

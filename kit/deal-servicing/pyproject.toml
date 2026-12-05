@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-kit-deal-servicing"
-version = "0.5.0"
+version = "0.6.0"
 license = "MIT"
 description = "Seller evidence, delivery-end journals and lifecycle observation."
 requires-python = ">=3.12"

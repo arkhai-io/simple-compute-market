@@ -30,7 +30,11 @@ from core_storefront.domain_registry import (
     StorefrontThreadBinding,
     build_storefront_derivation_key,
 )
-from core_storefront.sqlite_client import SQLiteClient, write_listing_update
+from core_storefront.sqlite_client import (
+    SQLiteClient,
+    read_listing_binding,
+    write_listing_update,
+)
 
 # The unit suite owns the test contract; this suite reuses it rather than a copy.
 from unit.test_domain_registry import _registration
@@ -46,7 +50,13 @@ def _client(tmp_path) -> SQLiteClient:
 
 
 def _listing_binding(
-    listing_id="listing-a", mode="vm", site="site-a", backing="backed", slice_=1
+    listing_id="listing-a",
+    mode="vm",
+    site="site-a",
+    backing="backed",
+    slice_=1,
+    pool="pool-a",
+    resource=None,
 ):
     domain = StorefrontDomainBinding(
         offering_mode=mode,
@@ -57,7 +67,8 @@ def _listing_binding(
     return StorefrontListingBinding.from_source_envelope(
         listing_id=listing_id,
         site_id=site,
-        pool_id="pool-a",
+        pool_id=pool,
+        physical_resource_id=resource,
         binding=domain,
         derivation_key=build_storefront_derivation_key(
             site_id=site,
@@ -128,6 +139,50 @@ async def test_listing_binding_identical_replay_is_idempotent_and_conflict_rolls
     with pytest.raises(StorefrontDomainBindingError, match="different immutable"):
         await _persist_listing(client, changed, status="open")
     assert (await client.load_listing(listing_id=binding.listing_id))["status"] == "paused"
+
+
+@pytest.mark.asyncio
+async def test_a_listing_s_binding_reads_inside_its_caller_s_transaction(tmp_path):
+    """The synchronous lookup answers a binding's site and pool, a binding
+    naming no pool, and no binding apart, on the caller's own connection, and a
+    conflicting site or pool leaves the binding it reads unchanged."""
+    client = _client(tmp_path)
+    pooled = _listing_binding()
+    unpooled = _listing_binding(
+        listing_id="listing-b", slice_=2, pool=None, resource="host-7"
+    )
+    await _persist_listing(client, pooled)
+    await _persist_listing(client, unpooled)
+    for conflicting in (
+        _listing_binding(site="site-b"),
+        _listing_binding(pool="pool-b"),
+    ):
+        with pytest.raises(StorefrontDomainBindingError, match="different immutable"):
+            await _persist_listing(client, conflicting)
+
+    conn = sqlite3.connect(client.db_path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        read = read_listing_binding(conn, "listing-a")
+        assert read == pooled
+        assert (read.site_id, read.pool_id) == ("site-a", "pool-a")
+        bound_to_no_pool = read_listing_binding(conn, "listing-b")
+        assert bound_to_no_pool is not None
+        assert (bound_to_no_pool.pool_id, bound_to_no_pool.physical_resource_id) == (
+            None,
+            "host-7",
+        )
+        assert read_listing_binding(conn, "listing-unbound") is None
+        conn.rollback()
+    finally:
+        conn.close()
+
+    broken = sqlite3.connect(":memory:")
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            read_listing_binding(broken, "listing-a")
+    finally:
+        broken.close()
 
 
 @pytest.mark.asyncio

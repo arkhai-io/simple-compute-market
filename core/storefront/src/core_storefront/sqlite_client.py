@@ -322,6 +322,33 @@ def write_listing_update(
     )
 
 
+def read_listing_binding(
+    conn: sqlite3.Connection, listing_id: str
+) -> StorefrontListingBinding | None:
+    """The listing's trusted binding, read on the caller's connection, or
+    ``None`` where the listing has none.
+
+    A binding's ``pool_id`` is ``None`` where it binds a specific resource and
+    no pool, which is a different answer from no binding at all: a caller
+    resolving a deal's pool must not read the two alike. It reads inside the
+    caller's transaction, so a registration that resolves its deal's pool
+    commits on the binding it read; the binding cannot change under it, since
+    the database refuses a conflicting site or pool. A failing read raises.
+    """
+    row = conn.execute(
+        """
+        SELECT listing_id, site_id, pool_id, physical_resource_id,
+               offering_mode, domain_identity, contract_major,
+               contract_minor, derivation_key, source_envelope_json,
+               last_reconciled_at, capacity_backing
+        FROM storefront_listing_bindings
+        WHERE listing_id=?
+        """,
+        (listing_id,),
+    ).fetchone()
+    return SQLiteClient._listing_binding_from_row(row) if row else None
+
+
 class SQLiteClient:
     """Reads and writes the market-state tables of a migrated database.
 
@@ -1051,18 +1078,7 @@ class SQLiteClient:
     ) -> StorefrontListingBinding | None:
         def _load() -> StorefrontListingBinding | None:
             with sqlite3.connect(self.db_path) as conn:
-                row = conn.execute(
-                    """
-                    SELECT listing_id, site_id, pool_id, physical_resource_id,
-                           offering_mode, domain_identity, contract_major,
-                           contract_minor, derivation_key, source_envelope_json,
-                           last_reconciled_at, capacity_backing
-                    FROM storefront_listing_bindings
-                    WHERE listing_id=?
-                    """,
-                    (listing_id,),
-                ).fetchone()
-                return self._listing_binding_from_row(row) if row else None
+                return read_listing_binding(conn, listing_id)
 
         return await asyncio.to_thread(_load)
 

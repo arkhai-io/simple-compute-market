@@ -1,12 +1,12 @@
 [project]
 name = "arkhai-kit-capacity-publication"
-version = "0.13.2"
+version = "0.14.1"
 license = "MIT"
 description = "Schema-opaque capacity projection and storefront publication lifecycle."
 requires-python = ">=3.12,<3.14"
 dependencies = [
-    "arkhai-core-storefront==0.20.2",
-    "arkhai-kit-resource-pools-contracts>=0.5.0",
+    "arkhai-core-storefront==0.21.1",
+    "arkhai-kit-resource-pools-contracts>=0.6.0",
     "arkhai-kit-site-client>=0.14.0",
 ]
 

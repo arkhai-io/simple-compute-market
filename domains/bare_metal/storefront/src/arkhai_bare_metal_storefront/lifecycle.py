@@ -105,7 +105,9 @@ class BareMetalLifecycle:
     def binding(self, negotiation_id):
         agreement, data = self.agreement(negotiation_id)
         with transaction(self.path) as conn:
-            register_agreement(conn, self.agreement_bytes(negotiation_id), data)
+            register_agreement(
+                conn, self.agreement_bytes(negotiation_id), data, pool_bound=self.runtime.db.pool_bound,
+            )
         return LifecycleRouteBinding(
             buyer=Identity.model_validate(agreement.buyer),
             seller=Identity.model_validate(agreement.seller),
@@ -439,9 +441,13 @@ class BareMetalLifecycle:
         site classifier. Unfinished deliveries are re-driven by the family's
         re-drive routine, never by this cycle.
         """
+        pool_bound = self.runtime.db.pool_bound
         return ServicingCycle(
             self.path, domain="bare-metal", loop=SERVICING_LOOP, seller=self.seller, end=self.end,
             respondents=self, signer=self.runtime.marketplace_signer, clock=lambda: self.clock(),
+            # Each cycle reads an unresolved deal's pool through the reader its
+            # registration reads.
+            **({"pool_bound": pool_bound} if pool_bound is not None else {}),
             recovery=[
                 ("site-report recovery", lambda deal: self.recover_site(deal.negotiation_id)),
             ],
