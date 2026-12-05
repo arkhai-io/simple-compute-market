@@ -395,6 +395,54 @@ validation of its own.
 - `compose-api-family-kit` is archived on this branch, and this change's
   dependency on it is released on the owner's word.
 
+## Implementation record
+
+What the implementation found beyond the decisions above, kept here when the
+task notes were compressed at closeout.
+
+- **Outside the plan.** The domain-anatomy diagram's box subtitle named a
+  Python gate port the directory never held, corrected to Rust and
+  TypeScript; the box still sits in the API-credits group, an unowned row of
+  the kit goal. The roadmap's kit goal counted ten distributions where the
+  tree holds eleven, corrected. The change index's account of what
+  `compose-api-family-kit` built reads "now at `domains/api`" rather than
+  rewriting that history. The inference buyer's tests import `rich`, which
+  its `dev` group now declares. An inference service case that a caller
+  naming no scope is refused consumed five credits from a key pinned at
+  three; it consumes three. Validation 06 found two API-credits storefront
+  tests leaving a settlement-coordinator task running past their event loop;
+  both wait through the fixture's `on_completion` hook. Review 08 found the
+  VM and bare-metal storefronts passing an unread `marketplace_signer` into
+  their settlement resources, as the two family storefronts had before review
+  04; it is removed.
+- **Behaviour worth knowing.** `consume` reads the key's first grant on every
+  call, scoped or not, since a pinned charge applies to an unscoped caller
+  too. The `409` of `charge_mismatch` is shown by the route service's unit
+  case, since the gate's typed client does not expose a status and a raw call
+  breaks `integration-tests.md`'s "No raw calls". The settlement builder
+  resolves the storefront's configuration mapping against its stages'
+  registry and validates it before it builds a client; without a dispute
+  policy the composition keeps its default, the empty one. A storefront's
+  builder arguments are now evaluated before the configuration is resolved,
+  so a direct caller with several settings wrong may see another error
+  first; the servers validate at startup before composing, as before.
+- **Not run.** `tools/issue-discovery/tests/test_bootstrap.py`, whose recipe
+  line the move edited, fails on macOS in a fixture asserting `getent`, and
+  the local end-to-end image has no `make`; it is in no CI matrix, so the
+  line is unexercised. API credits'
+  `test_startup_seed_quota.py::test_the_seed_waits_while_the_credits_service_does_not_answer_its_registration[5xx]`
+  failed once on an asyncio "task was destroyed" record and passed three
+  reruns; it is recorded as intermittent, not diagnosed.
+- **Found by each section's fresh-context check, and fixed.** Section 3: a
+  raw call in an application test, a missing mismatch-beyond-the-balance
+  case, and a second declaration of the reason. Section 4: the stage
+  validation tested only as a unit, the empty dispute policy stated twice,
+  and lambda doubles. Section 5: the undeclared `rich`, hand-written doubles,
+  a duplicate symlink case, and log cases that depended on a non-root user.
+  Section 6: the gates' note on the TypeScript and Rust gates, the escrow
+  bullet's obstacles stated as permanent, and the VM buyer's modules called
+  copies against D2. Each also corrected notes that overstated.
+
 ## Open Questions
 
 None.

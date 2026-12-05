@@ -204,6 +204,22 @@ unknown is a `deferred` outcome, re-driven under the same fulfillment identity
 with its hold kept. The rule is
 [A fulfillment submission with an unknown outcome is never repeated](../settlement-servicing/spec.md#requirement-a-fulfillment-submission-with-an-unknown-outcome-is-never-repeated).
 
+A storefront's settlement composition is assembled once, by `selling`
+(`build_selling_settlement_composition` in
+`arkhai_api_selling.settlement_composition`). The storefront builds the
+resources its mechanisms need — its chain clients, chains, the Alkahest stage's
+resources, and the chain probe — and passes them with its signer, authority
+client, failure policy, worker identity, and event recorder. `selling` resolves
+and validates the settlement configuration against the stages before it builds
+any client, then opens the repository and assembles the settlement runtime, the
+issuance evidence service, the private-result repository, and the servicing
+worker. The evidence service trusts issuance evidence only from the signer the
+storefront passed, so that rule and the order of assembly are the family's,
+stated once. A storefront that reads a dispute authority passes its dispute
+policy and the mediation interface; one that passes none gets the empty policy.
+The storefront keeps only the binding of its process-wide objects to the
+library's functions, which is wiring and belongs in its composition root.
+
 On the buyer side, every step that differs by mechanism is a method of the
 stage the selected or accepted option names (`BuyerStage` in
 `arkhai_api_buying.stages`): selection and negotiation pricing, the acceptance
@@ -242,6 +258,29 @@ a caller that must decide something between the two — the gateway's model
 check and its verification hook — charges only what it admitted. The split
 makes the same exchanges with the authority as `authorize` does, so the
 conformance trace holds for both.
+
+The authority is the one party holding both a key's pinned charge and its
+ledger, so it, not the gate, secures that a balance is spent at the charge each
+grant was bought at. It refuses a `consume`, or a batched item, whose amount
+differs from the request charge the key's first grant pins, as
+`charge_mismatch`: `409` for a single consume, an outcome in its place for a
+batched item that leaves the others applied, nothing debited either way, with
+the key's balance in the refusal. A key whose first grant pins none is charged
+the amount sent. The authority judges each consume in one order: an unknown
+key; a key out of scope; a repeat under an idempotency key already recorded for
+the key, at the recorded amount or on an unpinned key, answered as a duplicate;
+a revoked key; `charge_mismatch`, a pinned key's repeat at another amount
+included; then the balance. A caller thus learns a refusal of its key before a
+mismatch, a retry after its key was revoked still learns it applied, and no
+request reaches the ledger under an idempotency key already recorded.
+
+`charge_mismatch` is declared in `contracts` beside the other reasons and
+outside `CONSUME_REFUSALS`, which holds the refusals of a key or its credit, so
+the gate's refusal set is unchanged. The Python gate charges a verified key its
+pinned charge, so it never sends a mismatch; were it refused one, it would
+answer `502` naming the reason as a refusal of its own call, touching neither
+the key's balance nor its credit, and a batched item so refused is neither
+resent nor charged, its request having been served unpaid.
 
 ## The gateway
 
@@ -314,7 +353,11 @@ place a proof format attaches.
   and `buying-arkhai-payments` on the core buyer, both role compositions. Each
   edge is an exception row in
   [`ARCHITECTURE.toml`](../../../docs/development/ARCHITECTURE.toml), which
-  names the work that removes it.
+  names the work that removes it. The stage-event emitter is not among
+  `selling`'s imports from the core storefront: `ListingService`,
+  `StorefrontLoops`, and `build_negotiation_runtime` take it as a required
+  keyword, as the library's issuance and failure-policy code does, and each
+  storefront passes its own.
 
 ## Related contracts
 
