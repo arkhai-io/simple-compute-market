@@ -105,15 +105,20 @@ as the buyer's identity credentials, which `core_buyer`'s profiles own.
 ### D2. The run log keeps `credentials_delivered` without the secret
 
 The event keeps its name, so a scenario or tool waiting on it still works. Its
-fields are `key_id`, `base_url`, `balance`, and `delivery_ref`, the store's
-reference (`file:<run_id>`). It never carries `secret`.
+fields are `key_id`, `base_url`, `balance`, `service_name` when the delivery
+or its connection details name one, and `delivery_ref`, the store's reference
+(`file:<run_id>`). It never carries `secret`.
 
 Every event the buying library writes passes through `DeliveryRunLog`, a
 `RunLog` whose `event` replaces any `tenant_credentials` mapping, at any depth,
 with the same mapping without `secret`. `buy` and `negotiate` wrap the logs they
 start and `SettlementResume.open_log` the log it opens, so the poll and terminal bodies of
 both stages are scrubbed where they are written, not at each call site. The
-Alkahest stage prints the submit response through the same projection.
+Alkahest stage prints the submit response through the same projection. A
+progress observer receives public status only, as core's settlement polls give
+it: the Arkhai-payments stage reports its submit response, which carries the
+key once issuance is ready, as `escrow_uid`, `settlement_ref`, and the
+response's `status` (`settlement_submitted_event`).
 
 A secret can also travel inside text: `core_buyer` quotes an authenticated
 non-success response's body into `AuthenticatedHTTPError`'s message, and the
@@ -149,8 +154,9 @@ remember it.
 `settle`), registered by `arkhai_api_buying.commands`, resolves the run's
 recovery identity, reads the run's last `credentials_delivered` event with the
 signer that owns it, loads the reference from the composition's store, and prints
-the key in a panel, or as one JSON object with `--json`
-(`run_id`, `key_id`, `secret`, `base_url`, `balance`, `source`). Printing the
+the key in a panel, or as one JSON object with `--json`: every non-null field
+the seller delivered, with `run_id`, `key_id`, `secret`, `base_url`, `balance`,
+and `source` always present. Printing the
 secret is what the command is for. A run with no delivered credential, a
 reference no store holds, or a reference of another scheme exits 1 with a
 message naming the run.
@@ -260,13 +266,19 @@ Validation runs them; they are not run on the implementing machine.
 - A legacy-run migration command (D5).
 - `secret` in `core_buyer`'s refused run-log fields (D2), owned by a core buyer
   change, since it reaches the VM buyer.
-- Typer's pretty tracebacks print frame locals by default, and the core buyer
-  app (`core_buyer.cli.build_app`) does not turn that off, so an unexpected
-  exception raised while a frame holds the delivered mapping could print the
-  secret. The buying library catches the failures it anticipates (store and
+- Typer's pretty tracebacks can print frame locals, and the core buyer app
+  (`core_buyer.cli.build_app`) leaves `pretty_exceptions_show_locals` unset.
+  Typer's default for it is `True` up to at least 0.21 and `False` from 0.25:
+  the API-credits and inference buyers lock 0.26.7 and 0.27.3, but the VM
+  buyer locks 0.21.1 and the core buyer's floor is `typer>=0.12.0`, so an
+  unexpected exception raised while a frame holds the delivered mapping could
+  print the secret there. The buying library catches the failures it anticipates (store and
   run-log writes, unreadable records, unknown runs); setting
   `pretty_exceptions_show_locals=False` belongs to the core buyer app, which
   every domain's buyer shares, and is left to a core buyer change.
+
+Each deferred item is an unowned row of `openspec/changes/README.md`, under
+the kit goal's "No change owns these yet."
 
 ## Open Questions
 

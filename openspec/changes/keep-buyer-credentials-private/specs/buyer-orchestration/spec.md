@@ -9,10 +9,15 @@ Buyer settlement progress MUST retain its recorded opaque settlement reference, 
 - **WHEN** the buyer retrieves a grant after settlement has completed
 - **THEN** buyer recovery retains the accepted settlement reference while the bearer credential uses the private result boundary and stays out of the run log
 
+#### Scenario: Private delivery accompanies a settlement status
+
+- **WHEN** an authenticated settlement response carries status and private delivery fields
+- **THEN** progress observers receive only public status, the private result remains available to its authenticated caller and no private delivery field enters the run log
+
 #### Scenario: A delivered secret is stored privately
 
 - **WHEN** a settlement delivers a bearer credential with its secret
-- **THEN** the secret is written to the buyer's private store and the run log records `credentials_delivered` with the key ID, base URL, balance, and store reference and no secret
+- **THEN** the secret is written to the buyer's private store and the run log records `credentials_delivered` with the key ID, base URL, balance, the service name when the delivery names one, and the store reference, and no secret
 
 #### Scenario: A seller status body carries the secret
 
@@ -28,7 +33,7 @@ Buyer settlement progress MUST retain its recorded opaque settlement reference, 
 
 ### Requirement: A buyer's private credential store
 
-The buyer's private credential store MUST keep one record per run in a directory only the buyer's user can open (`0700`) and a file only it can read (`0600`), written atomically. It MUST open every directory it traverses or creates without following links and write and read through those descriptors, so no component swapped for a link redirects it; MUST refuse a directory above it that another user can write, a store directory or file that is not the user's, a record readable or writable by group or others, and a run identifier that is not a plain file name; and MUST create missing directories `0700`. The store MUST sit behind an interface that names its scheme in the reference it returns, so another store can replace it without changing the run log's shape.
+The buyer's private credential store MUST keep one record per run in a directory only the buyer's user can open (`0700`) and a file only it can read (`0600`), written atomically. It MUST open every directory it traverses or creates without following links and write and read through those descriptors, so no component swapped for a link redirects it; MUST refuse a directory above it that is owned by a user other than the buyer and root, or that another user can write unless it is sticky, a store directory or file that is not the user's, a record readable or writable by group or others, and a run identifier that is not a plain file name; and MUST create missing directories `0700`. The store MUST sit behind an interface that names its scheme in the reference it returns, so another store can replace it without changing the run log's shape.
 
 #### Scenario: The store is written
 

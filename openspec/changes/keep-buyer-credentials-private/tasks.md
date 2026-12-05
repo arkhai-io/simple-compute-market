@@ -118,6 +118,14 @@ that fails on the section's commit `d5f855569`.
       `test_a_link_swapped_in_after_any_check_cannot_redirect_the_write`,
       `test_missing_directories_are_created_private`,
       `test_a_directory_others_can_write_is_refused`.
+      *Correction (pre-closeout review 02, F4):* the swap test was deleted
+      when `move-api-family-kit-into-domains` rewrote the module around the
+      store's `open` parameter (its `7ee71829d`), as the case its replaced
+      `Path.is_symlink` stood in for; the race is covered by the static-link
+      cases `test_a_symlinked_directory_is_refused`,
+      `test_a_symlinked_file_is_refused_on_write_and_read` and
+      `test_a_symlinked_directory_is_refused_on_read`, which hold because the
+      walk opens each component with `O_NOFOLLOW`.
 - [x] R1.3 **Orphaned credential.** `record_delivery` and `end_run` keep the
       panel and name the file when the run log refuses the append, exiting 9;
       `credentials show` finds the key by run ID (D4). Tests:
@@ -225,36 +233,74 @@ The owner's review of round 2 found two defects in the torn-record fallback.
       storefront 174. The clean-copy checks are recorded in the PR's round-4
       section.
 
+### Pre-closeout review 02
+
+- [x] P2.1 **Observers receive public status only (F1).** The
+      Arkhai-payments stage handed the raw submit response, which carries the
+      key once issuance is ready, to its progress observer; it now reports
+      `settlement_submitted_event`: `escrow_uid`, `settlement_ref` and the
+      response's `status` (D2). The delta carries `dev`'s scenario "Private
+      delivery accompanies a settlement status" word for word. Test:
+      `domains/api/buying-arkhai-payments/tests/unit/test_payments.py`
+      `test_a_settled_submit_response_reaches_observers_as_its_status_only`;
+      before the fix it fails on the missing function.
+- [x] P2.2 **A fresh buy keeps the secret out of its run log (F5).** Test:
+      `domains/apicredits/buyer/tests/test_negotiate_cli.py`
+      `test_a_fresh_buy_keeps_the_delivered_secret_out_of_its_run_log`, a
+      `credits buy` whose settlement poll and result carry the key: the run
+      log records the poll and `credentials_delivered` without the secret,
+      and the store holds it.
+- [x] P2.3 **Documents (F2, F3, F6, F7).** The four deferred items are
+      unowned rows of the change index; D2 and D3 list the fields the code
+      records and prints; the store requirement states the ancestor rule the
+      code applies (another non-root owner refused, a sticky directory
+      admitted); section 2 is the workflow's closeout as it now stands.
+
 ## 2. Closeout
 
-Per `arkhai-change-workflow`'s guidance, "Closeout", with this repository's parts in `openspec/README.md#this-repositorys-closeout-parts`.
+Per `arkhai-change-workflow`'s guidance, "Closeout", with this repository's parts in `openspec/README.md#this-repositorys-closeout-parts`, in that guidance's order.
 Closeout changes documentation only; a part needing a code edit returns the
 change to implementation.
 
-- [ ] 2.1 **Comment hygiene.** `make check-comment-hygiene` passes.
-- [ ] 2.2 **Import placement.** The imports section 1 added are module-level,
-      or their task note records why not.
+- [ ] 2.1 **Comment hygiene.** `change-workflow check change-names
+      keep-buyer-credentials-private --base origin/dev`, `change-workflow check
+      task-references keep-buyer-credentials-private`, and `make
+      check-comment-hygiene`, with the stale agent worktrees parked. The
+      owner's acceptance of the four `ARCHITECTURE.toml` `owner` lines (row
+      220 of the change index) is `move-api-family-kit-into-domains`'s; any
+      report on them here is put to the owner.
+- [ ] 2.2 **Import placement.** The imports section 1, its review rounds and
+      P2.1–P2.2 added are module-level, or their note records why not.
 - [ ] 2.3 **Documentation compliance.** Re-check D1–D7 against the placement
-      rules and the record below.
-- [ ] 2.4 **Narrative compression.** Shorten section 1's notes.
+      rules and the record below, and D1 and D8's store against
+      `FileCredentialStore`'s `replace`, `fsync` and `open` parameters, which
+      `move-api-family-kit-into-domains` added.
+- [ ] 2.4 **Narrative compression.** Shorten the notes of section 1, its
+      review rounds and P2.
 - [ ] 2.5 **Roadmap currency.** No roadmap goal names this gap; record that
       disposition.
-- [ ] 2.6 **Campaign index currency.** Update this change's row in
-      `openspec/changes/README.md`.
-- [ ] 2.7 **Packaging.** `make check-packaging`, then
-      `make check-architecture-change CHANGE=keep-buyer-credentials-private`
-      (the change owns no exception row).
-- [ ] 2.8 **End-to-end pipeline.** Record the run and that `e2e_credits_deal`
-      and `e2e_credits_payment_deal` exercised retrieval.
-- [ ] 2.9 **Promotion.** Write `openspec/specs/api-family/architecture.md`'s
-      buyer-side note on the store and the scrubbed log (D1, D2); complete the
-      record below.
-- [ ] 2.10 **Documentation citations.** `make check-doc-citations
-      CHANGE=keep-buyer-credentials-private`; then
-      `openspec validate keep-buyer-credentials-private --strict`.
-- [ ] 2.11 **Archival.** `openspec archive keep-buyer-credentials-private -y`,
-      after `compose-api-family-kit`, whose `api-family` specification the
-      delta extends.
+- [ ] 2.6 **Campaign index currency.** This change's row in
+      `openspec/changes/README.md`, status `in closeout`; `change-workflow
+      check index`.
+- [ ] 2.7 **Packaging.** `change-workflow run pre-archive
+      keep-buyer-credentials-private`: `make check-packaging`, then `make
+      check-architecture-change` (the change owns no exception row).
+- [ ] 2.8 **End-to-end pipeline.** Record the latest passing validation's run
+      and that `e2e_credits_deal` and `e2e_credits_payment_deal` exercised
+      retrieval.
+- [ ] 2.9 **Promotion.** Confirm `openspec/specs/api-family/architecture.md`,
+      "Mechanism stages", already names the private credential store and the
+      non-secret reference the run log records; complete the record below.
+- [ ] 2.10 **Guidance placement.** The change wrote no guidance; record that,
+      and `make check-guidance`.
+- [ ] 2.11 **Documentation citations.** `make check-doc-citations
+      CHANGE=keep-buyer-credentials-private` and `make check-citations
+      CHANGE=keep-buyer-credentials-private CHANGE_BASE=origin/dev`; then
+      `change-workflow openspec validate keep-buyer-credentials-private
+      --strict`.
+- [ ] 2.12 **Archival.** `change-workflow openspec archive
+      keep-buyer-credentials-private -y`, which merges the `api-family` and
+      `buyer-orchestration` deltas.
 
 ## Design promotion record
 
@@ -266,4 +312,4 @@ change to implementation.
 | D4 — a failed write shows the key once, records `credentials_unsaved`, exits 8; a saved key the run log cannot record is shown with its path, exits 9, and is found by run ID | `openspec/specs/buyer-orchestration/spec.md` ("A failed private write does not lose a delivered credential") |
 | D6 — the secret reaches only the panel | `openspec/specs/api-family/spec.md` ("The buying library keeps a delivered credential private") |
 | D7 — scenarios retrieve through the command | Test code only (`e2e-tests/tests/e2e/roles/buyer_cli.py`) |
-| Deferred — keyring store, legacy migration, `secret` in the core role's refused fields | `design.md` "Deferred" (no permanent home until a change takes them) |
+| Deferred — keyring store, legacy migration, `secret` in the core role's refused fields, Typer's frame locals | `openspec/changes/README.md`, the kit goal's "No change owns these yet." |

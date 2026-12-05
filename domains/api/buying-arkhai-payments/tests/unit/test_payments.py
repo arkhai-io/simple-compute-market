@@ -11,6 +11,7 @@ from arkhai_api_buying_arkhai_payments.payments import (
     configured_payer_account,
     payment_selection_for_listing,
     serviceable_payments_config,
+    settlement_submitted_event,
 )
 
 
@@ -95,3 +96,15 @@ def test_a_seller_error_body_never_reaches_the_settlement_events_or_reason(monke
     assert result.status == "failed"
     assert "sk_canary_in_an_error" not in repr(events) + str(result.reason)
     assert result.reason == "GET http://seller/api/v1/settle/n/status -> authenticated HTTP 409"
+
+
+def test_a_settled_submit_response_reaches_observers_as_its_status_only() -> None:
+    # A canary secret for this test only; it is not a real key.
+    response = {
+        "negotiation_id": "n", "status": "ready",
+        "tenant_credentials": {"key_id": "ak_1", "secret": "sk_canary_in_a_submit"},
+    }
+
+    event = settlement_submitted_event("n", "tx_1", response)
+
+    assert event == {"escrow_uid": "n", "settlement_ref": "tx_1", "body": {"status": "ready"}}

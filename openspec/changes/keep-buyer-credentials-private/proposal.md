@@ -66,8 +66,26 @@ None.
 
 ### Knowledge to promote
 
-- Where a buyer keeps a delivered credential and what its run log records
-  instead — `openspec/specs/buyer-orchestration/spec.md`.
+- D1: a private buyer credential store behind a scheme-naming interface —
+  `openspec/specs/buyer-orchestration/spec.md`, "A buyer's private credential
+  store"; `openspec/specs/api-family/architecture.md`, "Mechanism stages".
+- D2: `credentials_delivered` without the secret, every recorded body scrubbed
+  and observers given public status only —
+  `openspec/specs/buyer-orchestration/spec.md`, "Buyer evidence is separate
+  from private delivery"; `openspec/specs/api-family/spec.md`, "The buying
+  library keeps a delivered credential private".
+- D3: retrieval by run — `openspec/specs/buyer-orchestration/spec.md`, "A
+  buyer retrieves a delivered credential by run".
+- D4: a failed private write does not lose the key —
+  `openspec/specs/buyer-orchestration/spec.md`, "A failed private write does
+  not lose a delivered credential".
+- D5: a run recorded before private storage is read, not rewritten —
+  `openspec/specs/buyer-orchestration/spec.md`, "A buyer retrieves a delivered
+  credential by run".
+- D6: the secret reaches only the panel — `openspec/specs/api-family/spec.md`,
+  "The buying library keeps a delivered credential private".
+- D7: no permanent destination — the end-to-end scenarios read the key through
+  the command, which is test code.
 
 ## Dependencies and Related Changes
 

@@ -103,6 +103,22 @@ def serviceable_payments_config(settlement_config: SettlementConfig) -> Any:
     return config
 
 
+def settlement_submitted_event(
+    negotiation_id: str, settlement_ref: str, response: Any
+) -> dict[str, Any]:
+    """The public fields of a submit response a progress observer receives.
+
+    A settled response carries the delivered credential, which stays with the
+    caller; observers see its status only, as polls do.
+    """
+    status = response.get("status") if isinstance(response, dict) else None
+    return {
+        "escrow_uid": negotiation_id,
+        "settlement_ref": settlement_ref,
+        "body": {"status": status},
+    }
+
+
 def settle_payment(
     *,
     seller_url: str,
@@ -223,7 +239,7 @@ def settle_payment(
     )
     on_event(
         "settlement_submitted",
-        {"settlement_ref": expected_transaction, "body": response},
+        settlement_submitted_event(negotiation_id, expected_transaction, response),
     )
     final = wait_for_settlement(
         seller_url=seller_url,
@@ -340,5 +356,6 @@ __all__ = [
     "settle_negotiation",
     "serviceable_payments_config",
     "settle_payment",
+    "settlement_submitted_event",
     "validate_payer_account",
 ]

@@ -327,6 +327,45 @@ def test_buy_scales_explicit_prices_by_the_selected_listings_token(surface, monk
     assert [match["listing_id"] for match in seen["matches"]] == ["credits-1"]
 
 
+def test_a_fresh_buy_keeps_the_delivered_secret_out_of_its_run_log(surface, monkeypatch, tmp_path):
+    surface.configure("alkahest.v1")
+    chain = ChainConfig(name="anvil", rpc_url="http://rpc", chain_id=31337)
+    monkeypatch.setattr(settlement_stages, "buyer_chains", lambda: {"anvil": chain})
+    # A deterministic development key for this test only; never used on any network.
+    monkeypatch.setattr(settlement_stages, "resolve_buyer_wallet", lambda: ("0x" + "11" * 20, "0x" + "77" * 32))
+    monkeypatch.setattr(
+        settlement_stages, "resolve_token", lambda token, **_kw: SimpleNamespace(decimals=2),
+    )
+    for name in (
+        "resolve_fresh_buyer_identity", "resolve_indexer_urls", "resolve_registry_authorities",
+        "resolve_registry_api_keys", "resolve_indexer_urls_for_schema", "resolve_negotiation_config",
+    ):
+        monkeypatch.setattr(buy_cli, name, getattr(common, name))
+    monkeypatch.setattr(buy_cli, "resolve_discovery_timeout", lambda **_kw: 1.0)
+    monkeypatch.setattr(
+        buy_cli, "query_registry_for_matches_multi",
+        lambda *a, **kw: [common.fetch_listing_dict("http://registry", "credits-1")],
+    )
+    monkeypatch.setattr(buy_cli, "load_buyer_chain", lambda *a, **kw: None)
+    # A canary secret for this test only; it is not a real key.
+    credentials = {"key_id": "ak_fresh", "secret": "sk_canary_fresh_buy", "base_url": "http://api"}
+
+    def run_buy(*, on_event, **_kw):
+        on_event("settlement_poll", {"attempt": 1, "body": {"status": "ready", "tenant_credentials": credentials}})
+        return BuyResult(status="ready", tenant_credentials=credentials)
+
+    monkeypatch.setattr(buy_cli, "run_buy", run_buy)
+
+    result = CliRunner().invoke(app, ["credits", "buy", "--quantity", "4", "--yes"])
+
+    assert result.exit_code == 0, (result.output, result.exception)
+    run_logs = list((tmp_path / "arkhai" / "buy-runs").glob("*.jsonl"))
+    assert len(run_logs) == 1
+    assert "sk_canary_fresh_buy" not in run_logs[0].read_text()
+    stored = (tmp_path / "arkhai" / "buy-credentials").glob("*")
+    assert any("sk_canary_fresh_buy" in path.read_text() for path in stored if path.is_file())
+
+
 def test_buy_refuses_explicit_prices_across_mechanisms_of_different_units(surface, monkeypatch):
     surface.configure("arkhai.payments.v1")
     payment_listing = {**common.fetch_listing_dict(), "listing_id": "credits-2"}
