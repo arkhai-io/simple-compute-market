@@ -191,6 +191,10 @@ companions that cite the path, and the active changes' documents that cite it.
       family kit", "The api family shares one vocabulary and one kit", and
       "The api family shares one access vocabulary and kit", each a
       requirement the deltas modify.
+      *Note (merge of the landing branch):* on the owner's decision, the
+      seven lines now name `domains/api`, word for word as the deltas, so
+      the search finds nothing in `openspec/specs`; the archive's merge of
+      the deltas leaves them unchanged.
 - [x] 2.5 The `ce88bb501^:kit/api` citations in the documents of
       `keep-buyer-credentials-private`, `derive-buyer-settlement-inputs`,
       `kit-owned-storefront-auth-and-persistence`,
@@ -260,6 +264,12 @@ Touches `domains/api/contracts` and `domains/api/authority`.
       with one mismatched item, and an unpinned key charged three then
       one. The
       `409` mapping is a unit case in `tests/unit/test_route_services.py`.
+      *Note (merge of the landing branch):* `consume`, and `consume_batch`
+      item by item, take D4's order as amended for 08 F1: unknown key, out
+      of scope, a recorded repeat as a duplicate, revoked, `charge_mismatch`
+      (a pinned key's changed repeat included), balance. The cases are
+      under "The order a consumption is judged in" in
+      `tests/integration/test_keys_service.py`.
       `make -C domains test-api-authority`: 101 passed. `change-workflow run
       test-before` on the integration file at `de67cd348`, before the
       beyond-the-balance case was added: the three mismatch cases fail
@@ -685,6 +695,15 @@ Delivers D10, D12, the reason D7 states, and D4's consequence for the roadmap. T
 - [ ] 7.1 **Comment hygiene.** `make check-comment-hygiene` passes; the
       comments sections 3 to 5 added describe the current system and name no
       change.
+      The workflow's change-names check, measured against `origin/dev`,
+      reports only the `owner` fields of the four exception rows of
+      `docs/development/ARCHITECTURE.toml` for `arkhai-api-selling`,
+      `arkhai-api-buying`, `arkhai-api-buying-alkahest` and
+      `arkhai-api-buying-arkhai-payments`. The owner accepted that report for
+      this change's closeout and archive cleanup, at "Comment hygiene" and
+      at every `change-workflow run pre-commit` of either (log seq 32, 11 F2:
+      "i accept all of your recommendations"); any other report stops
+      closeout.
 - [ ] 7.2 **Import placement.** The imports sections 3 to 5 added are at
       module level, or carry their reason.
 - [ ] 7.3 **Documentation compliance.** Re-check D1 to D13 against the
@@ -730,7 +749,7 @@ Delivers D10, D12, the reason D7 states, and D4's consequence for the roadmap. T
 | Accepted decision | Permanent location |
 |---|---|
 | D1: a family kit lives under its family's directory | `docs/guidance/repository/package-layers.md`, "Scope", the rule's home; `docs/development/ARCHITECTURE.md`, "Family kits", which names the api family at `domains/api` and states no placement rule; `openspec/specs/api-family/architecture.md`, "Conceptual model", which describes its distributions; `openspec/specs/api-family/spec.md`; `openspec/specs/market-composition/spec.md`; `openspec/specs/api-credits/spec.md` |
-| D4: the authority refuses a pinned key's consumption at another amount | `openspec/specs/api-family/spec.md`, "A key is scoped to its first grant"; `openspec/specs/api-family/architecture.md`, "The gate" |
+| D4: the authority refuses a pinned key's consumption at another amount | `openspec/specs/api-family/spec.md`, "A key is scoped to its first grant"; `openspec/specs/api-family/architecture.md`, "The gate"; `openspec/specs/api-credits/spec.md`, "Online bearer consumption" |
 | D5: the selling library takes the stage-event emitter by injection | `openspec/specs/api-family/architecture.md`, "Current limits" |
 | D7: the selling library assembles the settlement composition; inference composes no dispute policy | `openspec/specs/api-family/architecture.md`, "Mechanism stages"; `openspec/specs/inference/architecture.md`, "Role composition over the family kit" |
 | D10: the inference goal fixes no order | `docs/development/ROADMAP.md` |

@@ -201,7 +201,7 @@ that use it, because one of those methods is registered as a loop step taking
 no arguments and another is reached through the listing route's protocol.
 
 The exception row for `arkhai-api-selling` on `arkhai-core-storefront` stays,
-with the stage-event log dropped from its reason: fifteen import lines remain,
+with the stage-event log dropped from its reason: fourteen import lines remain,
 all the storefront carve-out's to place.
 
 Rejected: repointing the library at `kit/storefront`, which serves none of

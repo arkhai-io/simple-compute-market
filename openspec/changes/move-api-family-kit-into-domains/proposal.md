@@ -73,7 +73,10 @@ None.
   refuses a pinned key's consumption at another amount.
 - `market-composition`: the family's vocabulary and kit are under
   `domains/api`.
-- `api-credits`: the family distributions it composes are under `domains/api`.
+- `api-credits`: the family distributions it composes are under `domains/api`;
+  a consume repeated under a recorded idempotency key is a duplicate before
+  the key's status only at the recorded amount or on an unpinned key, and
+  every API-credits key is unpinned.
 
 ## Non-Goals
 
@@ -142,7 +145,7 @@ None.
 - D3: no permanent destination — nothing changes.
 - D4: the authority refuses a pinned key's consumption at another amount —
   `openspec/specs/api-family/spec.md` and its companion's section on the
-  gate.
+  gate; `openspec/specs/api-credits/spec.md`, "Online bearer consumption".
 - D5: the selling library takes the stage-event emitter by injection —
   `openspec/specs/api-family/architecture.md`, "Current limits", and the
   exception row's reason in `docs/development/ARCHITECTURE.toml`.

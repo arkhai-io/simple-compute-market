@@ -13,7 +13,7 @@ family-kit distribution, and MUST NOT name a sibling domain's label value. Every
 distribution under `domains/api` MUST import no API-selling domain and no
 role, except through an edge recorded as an exception row in
 `docs/development/ARCHITECTURE.toml`;
-[Current limits](../../../../specs/api-family/architecture.md#current-limits) lists those edges.
+`openspec/specs/api-family/architecture.md`, "Current limits", lists those edges.
 
 #### Scenario: Two kind literals bind the purchase shape
 
