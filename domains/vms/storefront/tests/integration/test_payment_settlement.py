@@ -151,9 +151,14 @@ def _option(
 async def _seed(
     db: SQLiteClient, stage: PaymentSellerStage, *, deposit: bool, authority: dict | None = None,
     start: datetime | None = None, delivery_deadline_seconds: int | None = None,
+    listing_pool: str | None = "pool-test", unbound: bool = False,
 ):
     """``start`` is the Agreement start, by default the acceptance instant; an
-    earlier start is also when the deal was accepted, which settles late."""
+    earlier start is also when the deal was accepted, which settles late.
+    ``listing_pool`` is the pool the listing's binding names, ``None`` for a
+    binding naming its resource and no pool; ``unbound`` removes the binding
+    once the negotiation is accepted, as a listing written before bindings
+    existed has none."""
     accepted = datetime.now(timezone.utc)
     if start is not None and start < accepted:
         accepted = start
@@ -186,7 +191,7 @@ async def _seed(
         candidate={
             "capacity_backing": "backed",
             "site_id": "site-test",
-            "pool_id": "pool-test",
+            **({"pool_id": listing_pool} if listing_pool is not None else {}),
             "resource_id": "resource-test",
             "listing_shape": {"gpu": {"count": 1, "model": "H200"}},
         },
@@ -240,6 +245,9 @@ async def _seed(
     await db.update_negotiation_thread_terminal(
         negotiation_id=NEGOTIATION, terminal_state="success"
     )
+    if unbound:
+        with sqlite3.connect(db.db_path) as conn:
+            conn.execute("DELETE FROM storefront_listing_bindings WHERE listing_id=?", (LISTING,))
     return data
 
 
@@ -273,7 +281,7 @@ class Harness(SimpleNamespace):
 async def _harness(
     tmp_path, *, deposit=False, actions=("emit_event",), authority=None, disputes=None,
     mediation_transport=None, payments=None, physical=None, start=None,
-    delivery_deadline_seconds=None,
+    delivery_deadline_seconds=None, listing_pool="pool-test", unbound=False, pool_bound=None,
 ):
     """``authority`` replaces the Agreement's dispute authority, ``disputes`` is
     the storefront's dispute configuration document, ``mediation_transport``
@@ -281,7 +289,9 @@ async def _harness(
     service's physical end from the database and the harness's delivery, the
     delivery itself by default, ``start`` is the Agreement's start, as
     ``_seed`` takes it, and ``delivery_deadline_seconds`` is the delivery
-    deadline the accepted option carries, none by default."""
+    deadline the accepted option carries, none by default. ``listing_pool``
+    and ``unbound`` shape the listing's binding as ``_seed`` takes them, and
+    ``pool_bound`` is the lifecycle's pool-bound reader, none by default."""
     delivery = Delivery()
     domain = replace(
         build_vm_storefront_domain(),
@@ -294,13 +304,14 @@ async def _harness(
     stage = PaymentSellerStage(_config(), client_for_owner=payments)
     data = await _seed(
         db, stage, deposit=deposit, authority=authority, start=start,
-        delivery_deadline_seconds=delivery_deadline_seconds,
+        delivery_deadline_seconds=delivery_deadline_seconds, listing_pool=listing_pool, unbound=unbound,
     )
     coordinator = VmPaymentsCoordinator(domain=domain, db=db, stage=stage)
     lifecycle = VmDealLifecycle(
         db, SELLER, coordinator, RegistryDisputePolicy.from_document(disputes or {}),
         mediation_transport=mediation_transport,
         physical=physical(db, delivery) if physical is not None else delivery,
+        pool_bound=pool_bound,
     )
     coordinator.lifecycle = lifecycle
     _container.resolved_sqlite_client = db

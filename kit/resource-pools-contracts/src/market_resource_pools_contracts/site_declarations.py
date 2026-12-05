@@ -29,6 +29,12 @@ A pool also carries the delivery deadline its site resolves for it, which
 or nothing where the pool resolves none. A value present but unreadable is not
 an omission, so it makes the pool unresolvable like any unreadable declaration,
 rather than letting a consumer publish as though the site set no deadline.
+
+A pool's unconfirmed-funding bound is read from its projected policy tags,
+which a site projects verbatim, by :func:`projected_unconfirmed_funding`: a
+positive whole number of seconds, or nothing where the pool states ``none`` or
+nothing. A value present but unreadable raises, so a consumer can report the
+bound as unavailable rather than read it as a pool bounding nothing.
 """
 
 from __future__ import annotations
@@ -44,6 +50,8 @@ from .backing import (
 from .hints import (
     ADVERTISABLE_MODES_POLICY_TAG,
     CAPACITY_BACKING_POLICY_TAG,
+    NO_UNCONFIRMED_FUNDING_BOUND,
+    UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG,
     PoolDeclarationError,
     declared_deliverable_modes,
     resolve_pool_declarations,
@@ -61,6 +69,11 @@ DELIVERY_DEADLINE_FIELD = "delivery_deadline_seconds"
 class UnreadableDeliveryDeadline(ValueError):
     """A projected pool carries a delivery deadline that is not a positive whole
     number of seconds."""
+
+
+class UnreadableUnconfirmedFunding(ValueError):
+    """A projected pool states an unconfirmed-funding bound that is neither a
+    positive whole number of seconds nor ``none``."""
 
 
 @dataclass(frozen=True)
@@ -135,6 +148,43 @@ def projected_delivery_deadline(pool: Mapping[str, Any]) -> int | None:
     return value
 
 
+def projected_unconfirmed_funding(pool: Mapping[str, Any]) -> int | None:
+    """The unconfirmed-funding bound a projected pool states, or ``None``.
+
+    ``None`` where the pool's policy tags state ``none`` or nothing, including a
+    pool whose projection has no ``pool_metadata`` key or no ``policy_tags``
+    key: no provider declares a default. Raises
+    :class:`UnreadableUnconfirmedFunding` for any other value -- zero, a
+    negative, a fraction, a boolean, a null or another string -- since a site
+    that does not validate the tag projects whatever was written, and for
+    metadata or policy tags present but not a mapping, a null included, whose
+    statement cannot be read at all. The site omits a field it has no value
+    for rather than projecting a null, so a null is malformed input, and
+    reading it as none would freeze a deal's bound as none for its whole life.
+    """
+    if "pool_metadata" not in pool:
+        return None
+    metadata = pool["pool_metadata"]
+    if not isinstance(metadata, Mapping):
+        raise UnreadableUnconfirmedFunding(f"pool_metadata must be a mapping, not {metadata!r}")
+    if "policy_tags" not in metadata:
+        return None
+    tags = metadata["policy_tags"]
+    if not isinstance(tags, Mapping):
+        raise UnreadableUnconfirmedFunding(f"policy_tags must be a mapping, not {tags!r}")
+    if UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG not in tags:
+        return None
+    value = tags[UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG]
+    if value == NO_UNCONFIRMED_FUNDING_BOUND:
+        return None
+    if type(value) is not int or value <= 0:
+        raise UnreadableUnconfirmedFunding(
+            f"{UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG} must be a positive whole "
+            f"number of seconds or '{NO_UNCONFIRMED_FUNDING_BOUND}', not {value!r}"
+        )
+    return value
+
+
 def read_site_declarations(pools: Sequence[Mapping[str, Any]]) -> SiteDeclarations:
     """Resolve every pool in one site's projection generation."""
     named = [pool for pool in pools if _pool_id(pool)]
@@ -183,6 +233,8 @@ __all__ = [
     "ResolvedPool",
     "SiteDeclarations",
     "UnreadableDeliveryDeadline",
+    "UnreadableUnconfirmedFunding",
     "projected_delivery_deadline",
+    "projected_unconfirmed_funding",
     "read_site_declarations",
 ]

@@ -2,8 +2,9 @@
 
 A row module supplies ``rate_row``: the resource, executor, pool and GPU model
 its deal is sold on, which no other scenario on the stack lists, the seller's
-notice its option states, the setup charge it prices, if any, and whether it
-pays from the lane's second payer.
+notice its option states, the setup charge it prices, if any, whether it pays
+from the lane's second payer, and the unconfirmed-funding bound its pool
+states, if any.
 The purchase, its driver and its cleanup are the VM recurring purchase's
 (``test_vm_recurring_purchase.py``) over that row.
 """
@@ -52,6 +53,10 @@ class RateRow:
     #: a lane the second payer, which the row funds itself through the double;
     #: in a live module the payer the topology funded.
     rate_payer: bool = False
+    #: The ``unconfirmed_funding_seconds`` tag the row's pool states, a whole
+    #: number of seconds or ``none``, written before the row's deal is
+    #: registered; the pool states nothing when unset.
+    unconfirmed_funding: int | str | None = None
 
 
 @dataclass
@@ -71,8 +76,8 @@ def payments_config() -> ArkhaiPaymentsConfig:
 
 @pytest.fixture(scope="module")
 def mediation_target() -> MediationTarget:
-    """The lane's mediation target, which a non-delivery row's ruling is read
-    from: a blocked skip when none is configured, a failure when the lane's own
+    """The lane's mediation target, which a non-delivery row's ruling and a
+    seller's filing are read from: a blocked skip when none is configured, a failure when the lane's own
     is not ready."""
     return configured_mediation()
 
@@ -126,6 +131,7 @@ def deal_driver(
         dispute_window=str(payment_setting("DISPUTE_WINDOW", "P7D")),
         payee_notice_seconds=rate_row.payee_notice_seconds,
         rate_terms=RateTerms(PERIOD_SECONDS, setup_amount=rate_row.setup_amount),
+        unconfirmed_funding=rate_row.unconfirmed_funding,
     )
 
 

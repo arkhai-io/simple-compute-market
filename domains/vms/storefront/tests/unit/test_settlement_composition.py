@@ -27,7 +27,6 @@ from market_storefront.domain_runtime import (
 )
 from market_storefront.settlement_composition import (
     VmProjectionContext,
-    _terminal_requires_lease_truncation,
     build_storefront_settlement_registry,
     build_vm_settlement_composition,
     fulfill_vm_settlement,
@@ -247,25 +246,6 @@ def db(tmp_path):
         tmp_path / "vm-settlement.db",
         build_vm_storefront_registry(build_vm_storefront_domain()),
     )
-
-
-@pytest.mark.parametrize(
-    ("outcome", "collection_state", "expected"),
-    [
-        ("failed", "pending", True),
-        ("manual_required", "succeeded", False),
-        ("failed", "succeeded", False),
-        ("collected", "pending", False),
-    ],
-)
-def test_terminal_cleanup_never_truncates_a_collected_vm_lease(
-    outcome,
-    collection_state,
-    expected,
-):
-    record = SimpleNamespace(collection_state=collection_state)
-
-    assert _terminal_requires_lease_truncation(record, outcome) is expected
 
 
 @pytest.mark.asyncio
@@ -641,6 +621,28 @@ def test_the_configured_penalty_multiple_is_the_compositions(tmp_path):
         )
 
     assert composition.default_penalty_periods == 6
+
+
+def test_the_pool_bound_reader_is_the_lifecycle_s_and_its_servicing_cycle_s(tmp_path):
+    """The one reader the storefront composes is read at registration and by
+    each servicing cycle."""
+    domain = build_vm_storefront_domain()
+    db = _client(tmp_path / "vm-settlement.db", build_vm_storefront_registry(domain))
+
+    def reader(site_id: str, pool_id: str) -> int:
+        return 900
+
+    with replaced_setting("settlement", {"schema_version": 1, "priority": [], "alkahest": {"enabled": False}}):
+        composition = build_vm_settlement_composition(
+            domain=db.domain_registry.resolve_mode("vm").contract,
+            sqlite_client=db,
+            alkahest_clients={},
+            marketplace_signer=_SELLER_SIGNER,
+            pool_bound=reader,
+        )
+
+    assert composition.lifecycle.pool_bound is reader
+    assert composition.lifecycle.servicing().pool_bound is reader
 
 
 @pytest.mark.asyncio

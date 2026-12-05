@@ -13,6 +13,7 @@ from functools import partial
 from typing import Any
 
 import injected_time
+from arkhai_compute.end_classification import classify_terminal_settlement
 from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
 from market_arkhai_mediation.contract import INTERFACE as MEDIATION_INTERFACE
 from market_core.schemas import settlement_option_schema
@@ -64,7 +65,9 @@ from market_settlement_runtime import (
 
 from market_storefront.deal_lifecycle import VmDealLifecycle
 from market_storefront.services.vm_job_spec_service import settlement_vm_order
-from market_storefront.delivery_lifecycle import request_delivery_end, VmPhysicalEnd
+from market_storefront.delivery_lifecycle import VmPhysicalEnd
+from market_storefront.delivery_records import register_delivery
+from market_deal_servicing import PoolBoundReader, TerminalSettlement, UntrustedListing
 from market_deal_servicing.end import EndService
 from market_storefront.payment_settlement import VmPaymentsCoordinator
 from market_storefront.settlement_registry import build_storefront_settlement_registry
@@ -692,30 +695,39 @@ def serialize_settlement_job(row: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _terminal_requires_lease_truncation(record: Any, outcome: str) -> bool:
-    """Only uncollected terminal obligations abandon VM capacity service."""
+def vm_terminal_settlement(
+    sqlite_client: Any,
+    *,
+    pool_bound: PoolBoundReader | None = None,
+    physical: VmPhysicalEnd | None = None,
+) -> TerminalSettlement:
+    """The VM settlement worker's terminal callback: the kit's one
+    terminal-settlement step, composed with the compute family's classifier of
+    terminal outcomes and the VM physical end.
 
-    return (
-        outcome != "collected"
-        and getattr(record, "collection_state", None) != "succeeded"
-    )
+    VM registers delivery lazily, so the step registers the deal in its
+    recording transaction before reading its delivery record, reading the
+    pool's bound through ``pool_bound``. A deal whose listing has no trusted
+    binding stays unregistered, and the step logs it as a deal with no delivery
+    record rather than raising for the worker to retry. ``physical`` is the VM
+    physical end the step drives, by default over the storefront's own clients.
+    """
 
+    def prepare(conn, negotiation_id: str) -> None:
+        try:
+            register_delivery(conn, negotiation_id, pool_bound=pool_bound)
+        except UntrustedListing as exc:
+            logger.warning("terminal settlement of %s registers nothing: %s", negotiation_id, exc)
 
-async def truncate_lease_for_terminal_settlement(
-    *, agreement_ref: str | None, reason: str | None = None, sqlite_client: Any
-) -> dict[str, Any] | None:
-    """Journal terminal settlement before driving the VM's physical end."""
-    if not agreement_ref:
-        return None
-    await request_delivery_end(
-        sqlite_client, agreement_ref, source_ref="terminal:" + agreement_ref,
-        cause=reason or "settlement_terminal",
+    return TerminalSettlement(
+        sqlite_client.db_path,
+        classify=classify_terminal_settlement,
+        drive_physical=EndService(
+            sqlite_client.db_path, physical or VmPhysicalEnd(sqlite_client), clock=injected_time.now,
+        ).drive_physical,
+        clock=injected_time.now,
+        prepare=prepare,
     )
-    end = EndService(
-        sqlite_client.db_path, VmPhysicalEnd(sqlite_client), clock=injected_time.now,
-    )
-    results = await end.drive_physical(agreement_ref)
-    return results[-1].model_dump(mode="json") if results else None
 
 
 def _plain_mapping(value: Any) -> dict[str, Any]:
@@ -781,6 +793,7 @@ def build_vm_settlement_composition(
     marketplace_signer: Signer,
     chain_probe: AlkahestChainProbe | None = None,
     delivery_deadline_for_pool: Callable[[str, str | None], int | None] | None = None,
+    pool_bound: PoolBoundReader | None = None,
 ) -> VmSettlementComposition:
     """Construct the VM runtime from explicit settlement mechanisms.
 
@@ -789,6 +802,8 @@ def build_vm_settlement_composition(
     probe builds; ``chain_probe`` is the probe whose results Alkahest
     readiness reads. ``delivery_deadline_for_pool`` is the composition's port
     for the delivery deadline a site projects for a pool, ``None`` for none.
+    ``pool_bound`` is its port for a pool's unconfirmed-funding bound, which
+    deal registration and the servicing cycle read.
     """
     registry_owner = getattr(sqlite_client, "domain_registry", None)
     if registry_owner is None:
@@ -868,19 +883,6 @@ def build_vm_settlement_composition(
         ),
     )
 
-    async def on_terminal(
-        record: Any,
-        _outcome: str,
-        reason: str | None,
-    ) -> None:
-        if not _terminal_requires_lease_truncation(record, _outcome):
-            return
-        await truncate_lease_for_terminal_settlement(
-            agreement_ref=getattr(record, "agreement_ref", None),
-            reason=reason,
-            sqlite_client=sqlite_client,
-        )
-
     def on_event(event: str, fields: dict[str, Any]) -> None:
         stage_event("claims", event, **fields)
 
@@ -890,7 +892,7 @@ def build_vm_settlement_composition(
         worker_id=f"vm-storefront:{storefront_config.AGENT_ID}",
         interval_seconds=storefront_config.settlement_servicing_interval(),
         on_event=on_event,
-        on_terminal=on_terminal,
+        on_terminal=vm_terminal_settlement(sqlite_client, pool_bound=pool_bound),
     )
 
     async def wake_servicing(obligation_ref: str) -> None:
@@ -960,7 +962,7 @@ def build_vm_settlement_composition(
     coordinator = (
         VmPaymentsCoordinator(domain=domain, db=sqlite_client, stage=stage) if stage is not None else None
     )
-    lifecycle = VmDealLifecycle(sqlite_client, marketplace_signer, coordinator, disputes)
+    lifecycle = VmDealLifecycle(sqlite_client, marketplace_signer, coordinator, disputes, pool_bound=pool_bound)
     if coordinator is not None:
         coordinator.lifecycle = lifecycle
     # Replacing a composition builds its stage again, an equal one over the

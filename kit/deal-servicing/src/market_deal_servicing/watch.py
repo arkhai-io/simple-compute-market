@@ -19,6 +19,15 @@ from .evidence import EvidenceSession, RetentionObservation, in_transaction, tra
 from .journal import Classification, EndSession, FilingIntent, FinalRequest, atomic, stable_ref
 
 
+#: The source identity prefix of a watched payment authority stop's final request.
+PAYMENT_STOP_SOURCE_PREFIX = "payment-stop:"
+
+
+def payment_record_ref(commitment_ref: str) -> str:
+    """The watch's record of a commitment's payment authority."""
+    return "payment:" + commitment_ref
+
+
 class WatchSession:
     """Watch cursors over the caller's connection; it issues no DDL, its tables
     being the storefront chain's (``market_deal_servicing.schema``)."""
@@ -34,6 +43,7 @@ class WatchSession:
         return row[0] if row else -1
 
     def view(self, negotiation_id: str, record_ref: str) -> AuthorityView | None:
+        """The latest verified view saved for the record, or ``None`` before the first."""
         row = self.conn.execute(
             "SELECT view FROM servicing_watch WHERE negotiation_id=? AND record_ref=?",
             (negotiation_id, record_ref),
@@ -101,7 +111,7 @@ class DealWatch:
         self.classify_payment_end = classify_payment_end
         self.observe_retention = observe_retention
         self.clock = clock
-        self.payment_record = "payment:" + commitment_ref
+        self.payment_record = payment_record_ref(commitment_ref)
         self.dispute_record = (
             stable_ref(negotiation_id, "dispute-record", canonical_json(dispute_binding.authority).decode())
             if dispute_binding else None
@@ -116,7 +126,7 @@ class DealWatch:
         if (event.negotiation_id, event.commitment_ref) != (self.negotiation_id, self.commitment_ref):
             raise ValueError("authority stop names another deal")
         request = FinalRequest(
-            negotiation_id=self.negotiation_id, source_ref="payment-stop:" + event.authority_record_ref,
+            negotiation_id=self.negotiation_id, source_ref=PAYMENT_STOP_SOURCE_PREFIX + event.authority_record_ref,
             ended_at=event.at, observed_at=self.clock(), actor=self.actor(event.actor),
             cause=event.cause, source=event.authority_record_ref, evidence_refs=[event.authority_record_ref],
         )

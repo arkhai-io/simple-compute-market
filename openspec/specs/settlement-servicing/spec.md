@@ -918,7 +918,7 @@ The hosted payment adapter MUST expose no exceptional-end operation and MUST NOT
 - **THEN** qualification reports the missing dependency without a seller-side stop/reverse substitute
 
 ### Requirement: Rate observations require verified authority state
-The hosted adapter MUST consume the verified snapshot interface before interpreting start, funding, pending stop, stop, extensions, releaseAt or event sequence. It MUST expose per-part changes to lifecycle read/watch without treating a courtesy hint or a missing funding field as an authoritative stop ([`adversarial-design.md`, "A courtesy message carries no weight"](../../../docs/guidance/engineering/adversarial-design.md#a-courtesy-message-carries-no-weight); [`adversarial-design.md`, "An authority speaks for its own records and nothing else"](../../../docs/guidance/engineering/adversarial-design.md#an-authority-speaks-for-its-own-records-and-nothing-else)).
+The hosted adapter MUST consume the verified snapshot interface before interpreting start, funding, pending stop, stop, extensions, releaseAt or event sequence. It MUST expose per-part changes to lifecycle read/watch without treating a courtesy hint or a missing funding field as an authoritative stop ([`adversarial-design.md`, "A courtesy message carries no weight"](../../../docs/guidance/engineering/adversarial-design.md#a-courtesy-message-carries-no-weight); [`adversarial-design.md`, "An authority speaks for its own records and nothing else"](../../../docs/guidance/engineering/adversarial-design.md#an-authority-speaks-for-its-own-records-and-nothing-else)). A storefront MAY bound how long it serves past a funded instant only on the deadline of a verified observation it saved, and MUST NOT derive a funded instant, or any money figure, from a balance, an amount or a rate of its own.
 
 #### Scenario: A pending stop survives the storefront
 - **GIVEN** a verified authority pendingStop
@@ -929,6 +929,11 @@ The hosted adapter MUST consume the verified snapshot interface before interpret
 #### Scenario: The snapshot cannot be verified
 - **WHEN** snapshot verification fails or its known sequence regresses
 - **THEN** no rate state from it is used for billing, start admission or funding renewal
+
+#### Scenario: The storefront bounds service on a verified funded instant
+- **GIVEN** a rate deal whose last verified observation reported it funded through 12:00, its pool stating a bound
+- **WHEN** the storefront decides whether its funded instant has passed unconfirmed
+- **THEN** it compares that saved instant with its own clock, and reads no balance, amount or price
 
 ### Requirement: Rate stop requests are projected apart from final stops
 The hosted adapter MUST project a raw stop event on a rate-bearing mandate as a stop request, which never ends delivery, and MUST expose each rate part's verified pending and final stop, with the treatment its winning entry applied, as that part's observation. The winning final stop, an equal-time winner included, MUST come from the part's verified record, never from local arrival order ([`adversarial-design.md`, "Ties are broken by a stated rule"](../../../docs/guidance/engineering/adversarial-design.md#ties-are-broken-by-a-stated-rule)). A once-only mandate's part stop MUST keep its projection as the deal's payment end.
