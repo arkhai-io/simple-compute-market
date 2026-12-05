@@ -91,6 +91,10 @@ Rejected (on review): path-based checks followed by path-based `mkdir`,
 `chmod`, `mkstemp`, and `replace` — a reproduced race swapped the directory for
 a link between the check and the write.
 
+The store's rename, `fsync`, and `open` are constructor parameters, each `os`'s
+by default, so a test passes doubles for them rather than patching the
+standard library.
+
 `BuyerSettlementComposition` holds the store (`credential_store`, defaulting to
 `FileCredentialStore()`), so the buy, settle, and retrieval paths share one
 injection point.
@@ -252,6 +256,9 @@ Validation runs them; they are not run on the implementing machine.
 | `arkhai-api-buying-alkahest` | 0.1.1 | submit-response projection; floor on `arkhai-api-buying>=0.2.0` |
 | `arkhai-api-buying-arkhai-payments` | 0.1.1 | its errors pass through `error_text`; floor on `arkhai-api-buying>=0.2.0` |
 | `arkhai-apicredits-buyer` | 0.7.0 | floors on the above; tests |
+
+These are the versions this change took; later changes on the branch have
+stepped them since, and the packages' manifests hold the current ones.
 
 ## Risks / Trade-offs
 

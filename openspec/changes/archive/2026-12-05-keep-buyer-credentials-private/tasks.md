@@ -61,11 +61,9 @@ both API-credit scenarios, and `docs/cookbooks/vllm-apicredits-seller.md`.
       (D6). Failed-write test: a symlinked store directory gives
       `credentials_unsaved`, the panel, and exit 8.
       *Done.* `test_the_secret_reaches_only_the_store_and_the_panel` and
-      `test_a_failed_private_write_shows_the_key_once_and_exits_8`. The fresh
-      `buy` path is covered at unit level (`record_delivery`, `DeliveryRunLog`)
-      rather than end to end through `run_buy`; its wiring is the same two
-      calls. The submit, poll, and terminal bodies, which the proposal did not
-      name, are in the canary; D2 records them.
+      `test_a_failed_private_write_shows_the_key_once_and_exits_8`; the canary
+      carries the submit, poll, and terminal bodies, which D2 records. The
+      fresh `buy` path is tested by P2.2.
 - [x] 1.5 `BuyerCli.credentials`; migrate `e2e_credits_deal` and
       `e2e_credits_payment_deal` to it (D7). Add retrieval to the cookbook's
       buyer section.
@@ -81,19 +79,11 @@ both API-credit scenarios, and `docs/cookbooks/vllm-apicredits-seller.md`.
       `make check-change CHANGE=keep-buyer-credentials-private`, and
       `make -k test`. One fresh-context compliance check of the diff.
       *Done.* `arkhai-api-buying` 0.2.0, `arkhai-api-buying-alkahest` 0.1.1,
-      `arkhai-apicredits-buyer` 0.7.0, with floors on `arkhai-api-buying>=0.2.0`;
-      six projects relocked. Suites: `test-api-buying` 40, `-alkahest` 12,
-      `-arkhai-payments` 8, `test-buyer` 35, storefront 174, all passing. On
-      a clean copy, `check-packaging` and `check-comment-hygiene` pass;
-      `check-change` reports only the citations of
-      `openspec/specs/api-family/spec.md` and `architecture.md`, the promotion
-      destinations that exist once `compose-api-family-kit` archives.
-      `make -k test` fails only where the tree is known to: the three IaC
-      relay-teardown tests, the VM storefront's two Alkahest toolchain tests,
-      and release tooling's GNU make `--eval` case. It ran before the
-      compliance fixes, which the focused suites above cover. The
-      fresh-context compliance check's fixes are in D1, D2, and D4; its
-      Typer-locals finding is deferred (design "Deferred").
+      `arkhai-apicredits-buyer` 0.7.0 (design, "Versions"), with floors on
+      `arkhai-api-buying>=0.2.0`; six projects relocked. The fresh-context
+      compliance check's fixes are in D1, D2, and D4, and its Typer-locals
+      finding is deferred (design, "Deferred"). The final code's evidence is
+      validation 05.
 
 ### Review round 1
 
@@ -137,9 +127,7 @@ that fails on the section's commit `d5f855569`.
 - [x] R1.5 **Versions and evidence.** `arkhai-api-buying-arkhai-payments`
       0.1.1, since it now imports `error_text`; the plugin's floor follows.
       The store and run-log probes (R1.2–R1.4) and the finish probe (R1.3)
-      were run against `d5f855569`'s code and fail there; they pass now.
-      Suites: buying 53, Alkahest 12, payments 9, plugin 37. The clean-copy
-      checks and the fresh-context check are recorded in R1.6 and R1.7.
+      fail on `d5f855569`'s code and pass with the fixes.
 - [x] R1.6 **Fresh-context check of the fixes.** It found eleven items; ten
       are fixed and one is recorded:
       - an Alkahest status-poll error escaped uncaught with its body
@@ -164,10 +152,8 @@ that fails on the section's commit `d5f855569`.
       - this record's references and the plugin tests' blank lines.
       The text-redaction pattern's narrowness is recorded in D2 rather than
       widened: the body-carrying paths no longer depend on it.
-- [x] R1.7 **Checks.** Suites: buying 59, Alkahest 12, payments 9, plugin 40,
-      storefront 174, all passing. On a clean copy, `check-packaging` and
-      `check-comment-hygiene` pass and `check-change` reports only the two
-      promotion-destination citations, as before.
+- [x] R1.7 **Checks.** The round's suites and clean-copy checks passed; the final
+      code's evidence is validation 05.
 
 ### Review round 2
 
@@ -185,10 +171,8 @@ The owner approved fixing the one remaining finding.
       because it patches the new resolver), and the unit cases
       `test_only_a_torn_final_record_is_dropped` and
       `test_a_working_copy_never_holds_a_legacy_secret`.
-- [x] R2.2 **Checks.** Suites: buying 64, Alkahest 12, payments 9, plugin 42,
-      storefront 174. On a clean copy `check-packaging` and
-      `check-comment-hygiene` pass; `check-change` reports only the two
-      promotion-destination citations.
+- [x] R2.2 **Checks.** The round's suites and clean-copy checks passed; the final
+      code's evidence is validation 05.
 
 ### Review round 3
 
@@ -214,9 +198,8 @@ The owner's review of round 2 found two defects in the torn-record fallback.
       `test_a_delivery_after_a_refused_append_is_reported_unrecorded`;
       `test_a_run_log_refusing_the_polled_body_still_saves_and_shows_the_key`
       now expects exit 9 and recovers the key through `credentials show`.
-- [x] R3.4 **Checks.** Suites: buying 66, Alkahest 12, payments 9, plugin 44,
-      storefront 174. The clean-copy checks are recorded in the PR's round-3
-      section.
+- [x] R3.4 **Checks.** The round's suites and clean-copy checks passed; the final
+      code's evidence is validation 05.
 
 ### Review round 4
 
@@ -229,9 +212,8 @@ The owner's review of round 2 found two defects in the torn-record fallback.
       pauses one writer before its rename and runs the other; on `10abf23c8`
       the paused writer fails with `FileNotFoundError`, and now both succeed
       and one record remains.
-- [x] R4.2 **Checks.** Suites: buying 67, Alkahest 12, payments 9, plugin 44,
-      storefront 174. The clean-copy checks are recorded in the PR's round-4
-      section.
+- [x] R4.2 **Checks.** The round's suites and clean-copy checks passed; the final
+      code's evidence is validation 05.
 
 ### Pre-closeout review 02
 
@@ -266,7 +248,7 @@ Per `arkhai-change-workflow`'s guidance, "Closeout", with this repository's part
 Closeout changes documentation only; a part needing a code edit returns the
 change to implementation.
 
-- [ ] 2.1 **Comment hygiene.** `change-workflow check change-names
+- [x] 2.1 **Comment hygiene.** `change-workflow check change-names
       keep-buyer-credentials-private --base origin/dev`, `change-workflow check
       task-references keep-buyer-credentials-private`, and `make
       check-comment-hygiene`, with the stale agent worktrees parked. The
@@ -277,35 +259,95 @@ change to implementation.
       Comment hygiene, and every pre-commit of its closeout and archive
       cleanup (log seq 5: "Yes, accept and push"); any other report stops the
       step.
-- [ ] 2.2 **Import placement.** The imports section 1, its review rounds and
+      *Note:* Run with the stale agent worktrees parked. `change-workflow
+      check change-names --base origin/dev` reports only the four accepted
+      `owner` lines (287, 295, 303, 311; log seq 5); `change-workflow check
+      task-references --base origin/dev` and `make check-comment-hygiene`
+      pass, and `make check-repository`'s history-wording check passes.
+      Reviews 02 and 04 read the change's comments and found none describing
+      history or naming a change.
+- [x] 2.2 **Import placement.** The imports section 1, its review rounds and
       P2.1–P2.2 added are module-level, or their note records why not.
-- [ ] 2.3 **Documentation compliance.** Re-check D1–D7 against the placement
+      *Note:* No commit of the change (`d5f855569`, the four review rounds,
+      `6b1120dcd`) adds an import below module level.
+- [x] 2.3 **Documentation compliance.** Re-check D1–D7 against the placement
       rules and the record below, and D1's store against
       `FileCredentialStore`'s `replace`, `fsync` and `open` parameters, which
       `move-api-family-kit-into-domains` added (its D8).
-- [ ] 2.4 **Narrative compression.** Shorten the notes of section 1, its
+      *Note:* D1–D7 are placed as the promotion record says, in the
+      `buyer-orchestration` and `api-family` deltas and the api-family
+      companion; D7 is test code. D1 is true of `FileCredentialStore` with its
+      `replace`, `fsync`, and `open` parameters, which now default to `os`'s:
+      the walk, the temporary file, the rename and the `flock` stand, and D1
+      gains a sentence naming the parameters. The deltas state current
+      behaviour and record no decision history, as `dev`'s rationale rule
+      (#431) asks. The design's "Versions" table gains a note that later
+      changes stepped those versions.
+- [x] 2.4 **Narrative compression.** Shorten the notes of section 1, its
       review rounds and P2.
-- [ ] 2.5 **Roadmap currency.** No roadmap goal names this gap; record that
+      *Note:* Section 1's and the review rounds' check notes give way to
+      validation 05; the fresh-buy remark under 1.4 points at P2.2; task 1.6's
+      citation remark, which described destinations not yet archived, is gone.
+      The rounds' findings and tests stand, and their rationale is D1, D2, and
+      D4's "Rejected (on review)".
+- [x] 2.5 **Roadmap currency.** No roadmap goal names this gap; record that
       disposition.
-- [ ] 2.6 **Campaign index currency.** This change's row in
+      *Note:* No roadmap goal names this gap; nothing changes in
+      `docs/development/ROADMAP.md`.
+- [x] 2.6 **Campaign index currency.** This change's row in
       `openspec/changes/README.md`, status `in closeout`; `change-workflow
       check index`.
-- [ ] 2.7 **Packaging.** `change-workflow run pre-archive
+      *Note:* The row is `in closeout`, its notes the change's history; the
+      change appears in no campaign graph. `change-workflow check index` fails
+      only on `dev`'s own row on decision-history sentences, whose regex holds
+      unescaped pipes, as it does on `dev`.
+- [x] 2.7 **Packaging.** `change-workflow run pre-archive
       keep-buyer-credentials-private`: `make check-packaging`, then `make
       check-architecture-change` (the change owns no exception row).
-- [ ] 2.8 **End-to-end pipeline.** Record the latest passing validation's run
+      *Note:* `change-workflow run pre-archive
+      keep-buyer-credentials-private`, worktrees parked, on the closeout's
+      working tree over `530d5365a`: `make check-packaging` passed every
+      check, and `make check-architecture-change` found no row this change
+      owns.
+- [x] 2.8 **End-to-end pipeline.** Record the latest passing validation's run
       and that `e2e_credits_deal` and `e2e_credits_payment_deal` exercised
       retrieval.
-- [ ] 2.9 **Promotion.** Confirm `openspec/specs/api-family/architecture.md`,
+      *Note:* From validation 05, of the merged `HEAD` `89f662d4c`: pipeline
+      run 47551572496 passed all four lanes — `e2e-vm` 1240, `e2e-bare-metal`
+      628, `e2e-apicredits` 4, `e2e-inference` 1 — and the native Ansible
+      gate. `e2e_credits_deal` (`test_credits_full_deal`) and
+      `e2e_credits_payment_deal` (its three tests) exercised retrieval through
+      `credentials show`, and the payment deal ran the Arkhai-payments stage
+      P2.1 changed. Helm passed; the local kind was waived on the owner's word
+      (log seq 12), its `test` step stopping at the Linux-only bare-metal
+      provisioning IaC suites. Closeout changes no code, so the evidence
+      describes the code it archives.
+- [x] 2.9 **Promotion.** Confirm `openspec/specs/api-family/architecture.md`,
       "Mechanism stages", already names the private credential store and the
       non-secret reference the run log records; complete the record below.
-- [ ] 2.10 **Guidance placement.** The change wrote no guidance; record that,
+      *Note:* `openspec/specs/api-family/architecture.md`, "Mechanism stages",
+      already names the private credential store
+      (`arkhai_api_buying.credentials`) and the non-secret reference the run
+      log records. The deltas' requirements are the archive's to write. The
+      record below names every decision, the roadmap and the index.
+- [x] 2.10 **Guidance placement.** The change wrote no guidance; record that,
       and `make check-guidance`.
-- [ ] 2.11 **Documentation citations.** `make check-doc-citations
+      *Note:* The change wrote no guidance: its commits touch none under
+      `docs/guidance/` or `AGENTS.md` (the cookbook is a handbook). `make
+      check-guidance` and `change-workflow check guidance` pass.
+- [x] 2.11 **Documentation citations.** `make check-doc-citations
       CHANGE=keep-buyer-credentials-private` and `make check-citations
       CHANGE=keep-buyer-credentials-private CHANGE_BASE=origin/dev`; then
       `change-workflow openspec validate keep-buyer-credentials-private
       --strict`.
+      *Note:* `make check-doc-citations` and `make check-citations ...
+      CHANGE_BASE=origin/dev` pass; `change-workflow openspec validate
+      keep-buyer-credentials-private --strict` reports the change valid.
+      `change-workflow run --base origin/dev pre-commit`, worktrees parked:
+      the tasks, skills, spec-index, decisions, task-references and guidance
+      checks, strict validation and `make check-repository` pass; the
+      change-names check reports only the four accepted lines (2.1), and the
+      index check only `dev`'s own row (2.6).
 - [ ] 2.12 **Archival.** `change-workflow openspec archive
       keep-buyer-credentials-private -y`, which merges the `api-family` and
       `buyer-orchestration` deltas.
@@ -314,10 +356,12 @@ change to implementation.
 
 | Accepted decision | Permanent location |
 |---|---|
-| D1 — a private buyer credential store behind a scheme-naming interface; the file store's modes, atomic write, and refusals | `openspec/specs/buyer-orchestration/spec.md` ("A buyer's private credential store"); `openspec/specs/api-family/architecture.md` (the file store's location and injection point) |
-| D2 — `credentials_delivered` without the secret; every recorded status body scrubbed | `openspec/specs/buyer-orchestration/spec.md` ("Buyer evidence is separate from private delivery"); `openspec/specs/api-family/spec.md` ("The buying library keeps a delivered credential private") |
+| D1 — a private buyer credential store behind a scheme-naming interface; the file store's modes, atomic write, and refusals | `openspec/specs/buyer-orchestration/spec.md` ("A buyer's private credential store"), written by the archive; `openspec/specs/api-family/architecture.md`, "Mechanism stages", which names the store and the non-secret reference the run log records |
+| D2 — `credentials_delivered` without the secret; every recorded status body scrubbed; observers given public status only | `openspec/specs/buyer-orchestration/spec.md` ("Buyer evidence is separate from private delivery"); `openspec/specs/api-family/spec.md` ("The buying library keeps a delivered credential private") |
 | D3, D5 — retrieval by run, the legacy fallback, no rewrite | `openspec/specs/buyer-orchestration/spec.md` ("A buyer retrieves a delivered credential by run") |
 | D4 — a failed write shows the key once, records `credentials_unsaved`, exits 8; a saved key the run log cannot record is shown with its path, exits 9, and is found by run ID | `openspec/specs/buyer-orchestration/spec.md` ("A failed private write does not lose a delivered credential") |
 | D6 — the secret reaches only the panel | `openspec/specs/api-family/spec.md` ("The buying library keeps a delivered credential private") |
 | D7 — scenarios retrieve through the command | Test code only (`e2e-tests/tests/e2e/roles/buyer_cli.py`) |
 | Deferred — keyring store, legacy migration, `secret` in the core role's refused fields, Typer's frame locals | `openspec/changes/README.md`, the kit goal's "No change owns these yet." |
+| Roadmap currency | None: no roadmap goal names this gap |
+| Campaign index currency | `openspec/changes/README.md`: this change's row, `in closeout`, and the five unowned rows its design's deferrals and review 04 added |
