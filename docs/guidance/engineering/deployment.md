@@ -4,8 +4,9 @@ tags: [engineering, deployment]
 
 # Deployment
 
-How a service starts in a deployment — what holds it back and what does not — and
-how a local release rehearses a deployment's shape. The Kubernetes forms are
+How a service starts in a deployment — what holds it back and what does not — how a
+deployment checks before it acts, and how a local release rehearses a deployment's
+shape. The Kubernetes forms are
 [Kubernetes](kubernetes.md); how a service's migrations run is
 [Migrations](migrations.md).
 
@@ -41,6 +42,24 @@ stored state cannot be served as it stands, since waiting repairs neither; a
 dependency it cannot reach is reported, or exited on where the service has no
 meaningful work without it, never refused as wrong configuration
 ([A deployment does not wait on a service's dependencies](#a-deployment-does-not-wait-on-a-services-dependencies)).
+
+## A deployment checks before it deploys, through the same command
+
+A target or script that deploys what a repository holds has a check, run through the
+same command. Run bare, or with a check flag such as `--check` or `--dry-run`, it runs
+the check alone and changes nothing; with its apply flag, `--apply` or for a build
+target a variable such as `APPLY=1`, it runs the check first and deploys only once
+the check passes. A build target meets this with a check target as its prerequisite,
+which also runs alone, and deploys only under its apply variable, stopping after the
+check without it.
+
+What the check covers is the deployment's own: that the cluster or host it deploys
+into is reachable, that the images it deploys are built, that its configuration
+renders. It never waits on the deployed service's dependencies
+([A deployment does not wait on a service's dependencies](#a-deployment-does-not-wait-on-a-services-dependencies)).
+The check is the harmless bare run an operational command owes
+([Implementation](implementation.md#an-operational-command-changes-nothing-when-run-bare)),
+and a deployment another repository runs is that repository's to check.
 
 ## A local release configures a service through the values a deployment uses
 
