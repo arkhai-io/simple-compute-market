@@ -45,7 +45,7 @@ and `docs/cookbooks/vllm-apicredits-seller.md`.
       (prices scaled from the chain's decimals, removed flags refused) and
       `test_settle_credentials.py` (wallet and chain from configuration and
       run); the buying library's selection tests for the new call order.
-      *Done.* Alkahest library (`test_buy_session.py`, 18): no options,
+      *Done.* Alkahest library (`test_buy_session.py`): no options,
       one-chain selection, skip, `--yes` refusal naming both chains, scaling
       from the selected token, mixed decimals and native token refused,
       adapters on the accepted chain. Plugin (`test_negotiate_cli.py`): the
@@ -70,20 +70,11 @@ and `docs/cookbooks/vllm-apicredits-seller.md`.
       `make check-change CHANGE=derive-buyer-settlement-inputs`, and
       `make -k test`. One fresh-context compliance check of the diff.
       *Done.* `arkhai-api-buying` 0.3.0, `arkhai-api-buying-alkahest` 0.2.0,
-      `arkhai-api-buying-arkhai-payments` 0.1.1 (0.1.2 after the rebase, R1), `arkhai-apicredits-buyer`
-      0.8.0; six projects relocked. Suites: `test-api-buying` 40,
-      `-alkahest` 18, `-arkhai-payments` 8, `test-buyer` 54, storefront 174,
-      all passing. On a clean copy after the compliance fixes,
-      `check-packaging` and `check-comment-hygiene` pass; `check-change`
-      reports only the citations of `openspec/specs/api-family/spec.md` and
-      `architecture.md`, the promotion destinations that exist once
-      `compose-api-family-kit` archives. `make -k test` fails only where the
-      tree is known to (IaC relay teardown ×3, VM storefront Alkahest
-      toolchain ×2, release tooling's GNU make `--eval`); it ran before the
-      compliance fixes, which the focused suites cover. The fresh-context
-      check found no blocking defect; its coverage and consistency findings
-      are fixed, and its note that one ambiguous listing ends a `--yes` buy
-      is in design "Risks".
+      `arkhai-api-buying-arkhai-payments` 0.1.2, `arkhai-apicredits-buyer`
+      0.8.0 (design, "Versions"); six projects relocked. The fresh-context
+      check found no blocking defect; its findings are fixed, and its note
+      that one ambiguous listing ends a `--yes` buy is in design "Risks". The
+      final code's evidence is validation 03.
 
 ### Review round 1
 
@@ -102,13 +93,9 @@ rebased onto `keep-buyer-credentials-private`'s review round, which took
       `--resource 'service_name="vllm-chat"'`. Both `market` commands the
       cookbook shows were parsed by the built plugin app: neither is refused
       as an unknown option, and the old form is.
-- [x] R1.3 **Checks.** Suites: buying 59, Alkahest 18, payments 9, plugin 60,
-      storefront 174. On a clean copy `check-packaging` and
-      `check-comment-hygiene` pass; `check-change` reports only the two
-      promotion-destination citations. A fresh-context check of the round and
-      the rebase found no defect; its two notes (the deferred per-mechanism
-      constraints had no recorded owner, and the refusal follows selection
-      prompts) are in design "Deferred" and "Risks".
+- [x] R1.3 **Checks.** The round's suites and clean-copy checks passed, and a
+      fresh-context check of the round found no defect; its two notes are in
+      design "Deferred" and "Risks". The final code's evidence is validation 03.
 
 ### Pre-closeout review 02
 
@@ -152,7 +139,7 @@ Per `arkhai-change-workflow`'s guidance, "Closeout", with this repository's part
 Closeout changes documentation only; a part needing a code edit returns the
 change to implementation.
 
-- [ ] 2.1 **Comment hygiene.** `change-workflow check change-names
+- [x] 2.1 **Comment hygiene.** `change-workflow check change-names
       derive-buyer-settlement-inputs --base origin/dev`, `change-workflow
       check task-references derive-buyer-settlement-inputs --base
       origin/dev`, and `make check-comment-hygiene`, with the stale agent
@@ -162,38 +149,105 @@ change to implementation.
       accepted for this change's triages, Comment hygiene, and every
       pre-commit of its closeout and archive cleanup (log seq 2: "Yes, accept
       and push"); any other report stops the step.
-- [ ] 2.2 **Import placement.** The imports section 1, its review round and
+      *Note:* Run with the stale agent worktrees parked. `change-workflow
+      check change-names --base origin/dev` reports only the four accepted
+      `owner` lines (287, 295, 303, 311; log seq 2); `change-workflow check
+      task-references --base origin/dev` and `make check-comment-hygiene`
+      pass, and the pre-commit's history-wording check passes. The comments
+      the change and its triage added describe the current system and name no
+      change.
+- [x] 2.2 **Import placement.** The imports section 1, its review round and
       P2 added are module-level, or their note records why not.
-- [ ] 2.3 **Documentation compliance.** Re-check D1–D7 against the placement
+      *Note:* No commit of the change (`b8ded0ae1`, `e23dcc6b5`, `bd33bdb51`)
+      adds an import below module level.
+- [x] 2.3 **Documentation compliance.** Re-check D1–D7 against the placement
       rules and the record below, and D5's resume against
       `AlkahestBuyerStage`'s `submit_settlement` and `wait_settlement`
       collaborators, which `move-api-family-kit-into-domains` added.
-- [ ] 2.4 **Narrative compression.** Shorten the notes of section 1, its
+      *Note:* D1–D7 are placed as the promotion record says, in the two
+      deltas, the api-family companion and the cookbook. D5 holds against
+      `AlkahestBuyerStage`'s `submit_settlement` and `wait_settlement`
+      collaborators: they double the seller calls a resumed settlement makes
+      after the escrow is resolved, and the escrow's identity still comes only
+      from the run log's recorded `escrow_created`, with the
+      unrecorded-creation refusal before any chain call. The deltas state
+      current behaviour and record no decision history.
+- [x] 2.4 **Narrative compression.** Shorten the notes of section 1, its
       review round and P2; the design's "Versions" table and task 1.5's
       counts give way to the latest validation.
-- [ ] 2.5 **Roadmap currency.** No roadmap goal names this gap; record that
+      *Note:* Task 1.3's suite count, task 1.5's versions, counts and citation
+      remark, and R1.3's counts give way to validation 03; the design's
+      "Versions" table gains a note that later changes stepped those versions.
+      The rounds' findings and tests stand, and their rationale is in D3, D4
+      and D5.
+- [x] 2.5 **Roadmap currency.** No roadmap goal names this gap; record that
       disposition.
-- [ ] 2.6 **Campaign index currency.** This change's row in
+      *Note:* No roadmap goal names this gap; nothing changes in
+      `docs/development/ROADMAP.md`.
+- [x] 2.6 **Campaign index currency.** This change's row in
       `openspec/changes/README.md`, status `in closeout`, and the kit goal's
       graph line; `change-workflow check index`.
-- [ ] 2.7 **Packaging.** `change-workflow run pre-archive
+      *Note:* The row is `in closeout`, its notes the change's history. The
+      kit goal's graph line, `compose-api-family-kit (archived) ──►
+      keep-buyer-credentials-private (archived) ──►
+      derive-buyer-settlement-inputs`, is unchanged: archive cleanup marks the
+      change archived there. `change-workflow check index` fails only on
+      `dev`'s own row on decision-history sentences, as it does on `dev`.
+- [x] 2.7 **Packaging.** `change-workflow run pre-archive
       derive-buyer-settlement-inputs`: `make check-packaging`, then `make
       check-architecture-change` (the change owns no exception row).
-- [ ] 2.8 **End-to-end pipeline.** Record the latest passing validation's run
+      *Note:* `change-workflow run pre-archive
+      derive-buyer-settlement-inputs`, worktrees parked, on the closeout's
+      working tree over `4eb08c271`: `make check-packaging` passed, and `make
+      check-architecture-change` found no row this change owns.
+- [x] 2.8 **End-to-end pipeline.** Record the latest passing validation's run
       and that `e2e_credits_deal` bought without `--chain`.
-- [ ] 2.9 **Promotion.** Write `openspec/specs/api-family/architecture.md`'s
+      *Note:* From validation 03, of `bd33bdb51` over `dev` at `9755d0778`:
+      pipeline run 47569443932 passed all four lanes — `e2e-vm` 1240,
+      `e2e-bare-metal` 628, `e2e-apicredits` 4, `e2e-inference` 1 — and the
+      native Ansible gate. `e2e_credits_deal` (`test_credits_full_deal`)
+      bought without `--chain`, its buyer configuring only `[chains.anvil]`;
+      the narrowing and the refusal P2.1 and P2.2 added are proven by their
+      unit and integration tests. Helm passed; the local kind was waived on
+      the owner's word (log seq 7), its `test` step stopping at the Linux-only
+      bare-metal provisioning IaC suites. Closeout changes no code, so the
+      evidence describes the code it archives.
+- [x] 2.9 **Promotion.** Write `openspec/specs/api-family/architecture.md`'s
       note on where the buyer-side Alkahest stage derives each input (D2–D5);
       complete the record below.
-- [ ] 2.10 **Guidance placement.** The change wrote no guidance; record that,
+      *Note:* Written in `openspec/specs/api-family/architecture.md`,
+      "Mechanism stages": the Alkahest buyer stage takes no option and derives
+      each input — the wallet from `[wallet]`, the chain among the configured
+      chains its policy-negotiable escrows name, the token and its decimals
+      from the selected escrow, explicit prices scaled after selection, and a
+      resumed settlement's chain and escrow from the run, refusing after an
+      unrecorded creation — each sentence read against `stage.py`, `chains.py`
+      and `buy.py`. The deltas' requirements are the archive's to write. The
+      record below names every decision, the roadmap and the index.
+- [x] 2.10 **Guidance placement.** The change wrote no guidance; record that,
       and `make check-guidance`.
-- [ ] 2.11 **Documentation citations.** `make check-doc-citations
+      *Note:* The change wrote no guidance: its commits touch none under
+      `docs/guidance/` or `AGENTS.md` (the cookbook is a handbook). `make
+      check-guidance` and `change-workflow check guidance` pass.
+- [x] 2.11 **Documentation citations.** `make check-doc-citations
       CHANGE=derive-buyer-settlement-inputs` and `make check-citations
       CHANGE=derive-buyer-settlement-inputs CHANGE_BASE=origin/dev`; then
       `change-workflow openspec validate derive-buyer-settlement-inputs
       --strict`.
-- [ ] 2.12 **Archival.** `change-workflow openspec archive
+      *Note:* `make check-doc-citations` and `make check-citations ...
+      CHANGE_BASE=origin/dev` pass; `change-workflow openspec validate
+      derive-buyer-settlement-inputs --strict` reports the change valid.
+      Neither delta's requirement is in the permanent specifications yet, so
+      the archive adds both.
+- [x] 2.12 **Archival.** `change-workflow openspec archive
       derive-buyer-settlement-inputs -y`, which merges the `api-family` and
       `buyer-orchestration` deltas.
+      *Note:* Archived as
+      `openspec/changes/archive/2026-12-05-derive-buyer-settlement-inputs/`.
+      `api-family` gained "A buyer stage adds no mechanism override to a
+      normal command" and `buyer-orchestration` "The API-credit buyer derives
+      its Alkahest inputs", each once and word for word as its delta states
+      it; no other requirement changed. The index row links the archive.
 
 ## Design promotion record
 

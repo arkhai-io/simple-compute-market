@@ -233,6 +233,21 @@ codec core's negotiation client carries. A delivered bearer key is kept in the
 buyer's private credential store (`arkhai_api_buying.credentials`), and the run
 log records only a non-secret reference to it.
 
+The Alkahest buyer stage takes no option of its own, so a normal command
+carries no wallet, chain, token, or escrow override; it derives each input. The
+wallet is the buyer's `[wallet]` configuration, read through the core buyer's
+`resolve_buyer_wallet`. A listing's chain is chosen among the configured chains
+named by the accepted escrows the buyer's policy can negotiate: one is taken,
+several prompt, and under `--yes` several refuse, naming the listing and the
+chains. The token is the selected escrow's, and its decimals are read on that
+chain, so explicit display prices are scaled after selection, from the
+selected matches, and refused when their tokens' decimals differ or the
+selected listings settle through more than one mechanism. A resumed settlement
+reads its chain from the accepted proposal or the run log, and its escrow from
+the run log's recorded `escrow_created`; a run that started a creation and
+recorded no escrow after it may already have funded one, so it creates none and
+refuses before any chain call.
+
 ## The gate
 
 `domains/api/gate` (`arkhai_api_gate`) is embedded in third-party applications,
