@@ -123,7 +123,12 @@ async def test_a_reclaim_reported_as_a_generic_terminal_state_is_reclaimed(rig, 
     (obligation(), "worker error text"),
     (obligation(agreement=None), "failed"),
     (obligation(ref=None), "failed"),
-], ids=["generic-terminal", "unnamed-outcome", "no-agreement", "no-obligation"])
+    (obligation(agreement=None, collection="succeeded"), "terminal"),
+    (obligation(ref=None, collection="succeeded"), "terminal"),
+], ids=[
+    "generic-terminal", "unnamed-outcome", "no-agreement", "no-obligation",
+    "collected-no-agreement", "collected-no-obligation",
+])
 async def test_anything_else_ends_nothing_with_a_diagnosed_refusal(rig, step, caplog, record, outcome):
     rig["clock"][0] = 400
     with caplog.at_level(logging.WARNING):
@@ -135,6 +140,8 @@ async def test_anything_else_ends_nothing_with_a_diagnosed_refusal(rig, step, ca
     assert repr(outcome) in caplog.text
     if record.obligation_ref:
         assert record.obligation_ref in caplog.text
+    if record.collection_state == "succeeded":
+        assert "not a named terminal outcome" not in caplog.text
 
 
 async def test_an_agreement_with_no_delivery_record_ends_nothing_with_a_diagnosed_refusal(rig, step, caplog):

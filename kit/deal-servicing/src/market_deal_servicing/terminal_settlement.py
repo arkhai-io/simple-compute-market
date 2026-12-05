@@ -83,27 +83,33 @@ class TerminalSettlement:
     async def __call__(self, record: TerminalSettlementRecord, outcome: str, reason: str | None) -> None:
         """Decide from the record's own state, then the reported outcome.
 
-        The worker reports a succeeded collection as a generic ``terminal``,
-        passing whatever mechanism status the record holds, which may be the
-        ``ready`` it was created with; so a succeeded collection is taken as
-        ``collected`` and ends nothing, and a succeeded reclaim as
-        ``reclaimed``, whatever string arrives. Only then is the outcome read.
-        An outcome outside the worker's named five, a record naming no
-        obligation or no Agreement, or an Agreement with no delivery record
-        here, ends nothing and is logged as a diagnosed refusal, never raised:
+        A record naming no obligation or no Agreement ends nothing and is
+        logged as a diagnosed refusal, whatever its state. The worker reports
+        a succeeded collection as a generic ``terminal``, passing whatever
+        mechanism status the record holds, which may be the ``ready`` it was
+        created with; so a succeeded collection is taken as ``collected`` and
+        ends nothing, and a succeeded reclaim as ``reclaimed``, whatever
+        string arrives. Only then is the outcome read. An outcome outside the
+        worker's named five, or an Agreement with no delivery record here,
+        ends nothing and is logged as a diagnosed refusal too, never raised:
         the obligation is terminal for the worker, and nothing on the record
         would change between retries.
         """
-        if record.collection_state == "succeeded":
-            return
-        decided = "reclaimed" if record.reclaim_state == "succeeded" else outcome
         obligation, agreement = record.obligation_ref, record.agreement_ref
+        if record.collection_state == "succeeded":
+            decided = "collected"
+        elif record.reclaim_state == "succeeded":
+            decided = "reclaimed"
+        else:
+            decided = outcome
         if not obligation or not agreement or decided not in TERMINAL_OUTCOMES:
             logger.warning(
                 "terminal settlement ends nothing: obligation %s, Agreement %s, outcome %r%s",
                 obligation or "(none)", agreement or "(none)", outcome,
                 "" if decided in TERMINAL_OUTCOMES else " is not a named terminal outcome",
             )
+            return
+        if record.collection_state == "succeeded":
             return
         now = self.clock()
         if await in_transaction(self.path, lambda conn: self._record(conn, obligation, agreement, decided, now)):

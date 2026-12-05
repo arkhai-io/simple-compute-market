@@ -162,6 +162,7 @@ async def test_a_pool_s_unconfirmed_funding_bound_is_read_from_its_site_s_held_g
         _bound_pool("untagged"),
         _bound_pool("malformed", {"unconfirmed_funding_seconds": "900"}),
         _bound_pool("zero", {"unconfirmed_funding_seconds": 0}),
+        {"pool_id": "nulltags", "pool_metadata": {"policy_tags": None}},
     ])
     state, _ = _state(west=west)
 
@@ -172,7 +173,7 @@ async def test_a_pool_s_unconfirmed_funding_bound_is_read_from_its_site_s_held_g
     assert state.pool_unconfirmed_funding("west", "silent") is None
     assert state.pool_unconfirmed_funding("west", "untagged") is None
     assert state.pool_unconfirmed_funding("west", "absent") is None
-    for unreadable in ("malformed", "zero"):
+    for unreadable in ("malformed", "zero", "nulltags"):
         with pytest.raises(PoolBoundUnavailable, match=unreadable) as refused:
             state.pool_unconfirmed_funding("west", unreadable)
         assert isinstance(refused.value.__cause__, UnreadableUnconfirmedFunding)

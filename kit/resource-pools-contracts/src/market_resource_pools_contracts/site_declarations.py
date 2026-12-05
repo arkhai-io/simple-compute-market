@@ -152,21 +152,24 @@ def projected_unconfirmed_funding(pool: Mapping[str, Any]) -> int | None:
     """The unconfirmed-funding bound a projected pool states, or ``None``.
 
     ``None`` where the pool's policy tags state ``none`` or nothing, including a
-    pool projecting no metadata or no policy tags: no provider declares a
-    default. Raises :class:`UnreadableUnconfirmedFunding` for any other value --
-    zero, a negative, a fraction, a boolean, a null or another string -- since a
-    site that does not validate the tag projects whatever was written, and for
-    metadata or policy tags present but not a mapping, whose statement cannot
-    be read at all.
+    pool whose projection has no ``pool_metadata`` key or no ``policy_tags``
+    key: no provider declares a default. Raises
+    :class:`UnreadableUnconfirmedFunding` for any other value -- zero, a
+    negative, a fraction, a boolean, a null or another string -- since a site
+    that does not validate the tag projects whatever was written, and for
+    metadata or policy tags present but not a mapping, a null included, whose
+    statement cannot be read at all. The site omits a field it has no value
+    for rather than projecting a null, so a null is malformed input, and
+    reading it as none would freeze a deal's bound as none for its whole life.
     """
-    metadata = pool.get("pool_metadata")
-    if metadata is None:
+    if "pool_metadata" not in pool:
         return None
+    metadata = pool["pool_metadata"]
     if not isinstance(metadata, Mapping):
         raise UnreadableUnconfirmedFunding(f"pool_metadata must be a mapping, not {metadata!r}")
-    tags = metadata.get("policy_tags")
-    if tags is None:
+    if "policy_tags" not in metadata:
         return None
+    tags = metadata["policy_tags"]
     if not isinstance(tags, Mapping):
         raise UnreadableUnconfirmedFunding(f"policy_tags must be a mapping, not {tags!r}")
     if UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG not in tags:

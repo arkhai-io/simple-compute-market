@@ -210,7 +210,11 @@ def test_a_malformed_bound_is_unreadable_not_absent(value):
 @pytest.mark.parametrize("pool", [
     {"pool_id": "p1", "pool_metadata": ["policy_tags"]},
     {"pool_id": "p1", "pool_metadata": {"policy_tags": ["unconfirmed_funding_seconds"]}},
-], ids=["metadata", "policy-tags"])
+    {"pool_id": "p1", "pool_metadata": None},
+    {"pool_id": "p1", "pool_metadata": {"enabled": True, "policy_tags": None}},
+], ids=["metadata", "policy-tags", "null-metadata", "null-policy-tags"])
 def test_metadata_that_cannot_be_read_is_unreadable_not_absent(pool):
+    """A null is present, not absent: the site omits a field it has no value
+    for, so a null names nothing the deal may be held to as none."""
     with pytest.raises(UnreadableUnconfirmedFunding, match="must be a mapping"):
         projected_unconfirmed_funding(pool)

@@ -445,6 +445,15 @@ earliest final request". Touches `kit/deal-servicing` (a new
   application integration in sections 7 and 8.
   Done: `make -C kit/deal-servicing test` 233 passed. End-to-end confirmed: none; no
   lane makes an Alkahest escrow fail. No `Owed by validation:` line.
+  Round-1 triage fix (24 F2): a terminal report whose record names no obligation or no
+  Agreement logs the diagnosed refusal even when its collection succeeded; the step
+  checks the identifiers before it takes a succeeded collection as `collected`, which
+  still wins over the reported outcome for a well-formed record and ends nothing
+  silently. The refusal for such a record names no unnamed outcome, the decided
+  outcome being `collected`. Library integration, `test_terminal_settlement.py`:
+  `collected-no-agreement` and `collected-no-obligation` cases of
+  `test_anything_else_ends_nothing_with_a_diagnosed_refusal`; `test-before` at
+  `830df096c` fails exactly those two (no log line). `kit/deal-servicing` 242 passed.
 
 ## 6. The pool-bound read from a site's projection and a deal's trusted binding
 
@@ -517,6 +526,28 @@ delivery at its pool's bound". Touches `kit/capacity-publication`
   collection and shows nothing more. End-to-end confirmed: sections 9 and 10's rows in
   `e2e_vm_rate_servicing` and `e2e_bare_metal_rate_servicing`, once sections 7 and 8
   compose the read. No `Owed by validation:` line.
+  Round-1 triage fix (24 F1), in section 1's projected read: `projected_unconfirmed_funding`
+  decides on key presence, so a `pool_metadata` or `policy_tags` key present with null
+  is unreadable, as any present value that is not a mapping is, and this read answers
+  unavailable, keeping the deal's bound unresolved and read again; an absent key still
+  answers none. The site omits a field it has no value for, so only malformed input
+  carries the null, and reading it as none would freeze a configured bound as none for
+  the deal's life. The other readers in `site_declarations.py` freeze nothing and keep
+  reading null as empty. Unit, `test_site_declarations.py`: `null-metadata` and
+  `null-policy-tags` cases of `test_metadata_that_cannot_be_read_is_unreadable_not_absent`;
+  unit, `test_site_projection_state.py`: a null tag map answers `PoolBoundUnavailable`.
+  `test-before` at `830df096c` fails exactly those cases (no raise), the capacity
+  reader's with `TEST_BEFORE_DIST=dist-ci-kits`. `kit/resource-pools-contracts` 648
+  passed, `kit/capacity-publication` 141 passed. No version bump: each package was
+  bumped once for this change in sections 1 and 6.
+  Fresh-context check of both triage fixes: nothing to fix; no producer, fixture or
+  lane projects a null, and the reader has one production caller. Taken: its advisory
+  that a collected record missing an identifier logged "not a named terminal outcome"
+  for a generic `terminal` (24 F2's note under section 5). Declined: a null
+  `pool_metadata` case at the capacity reader, the contract test covering that path.
+  `change-workflow run pre-commit` for both fixes: `after-functional-change` passed
+  (no lock changed), `pre-commit-functional` passed (`test` 624.7 s, the tree held),
+  `pre-commit` passed.
 
 ## 7. The VM storefront's registration capture, cycle reader and terminal step
 
