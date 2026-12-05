@@ -43,9 +43,15 @@ procedure, kept in the operator's handbook.
 
 ## Provenance lives in version control
 
-The history of a change — who made it, why, the alternatives considered, and the
-review discussion — is the version control history's and its pull requests', not a
-permanent document's.
+The history of a change — who made it and why it was made, the alternatives
+considered, and the review discussion — is the version control history's and its
+pull requests', not a permanent document's.
+
+A permanent document may still say why the system is as it is, naming an option the
+system does not take where that explains a property it keeps. It states this as a
+fact about the system as it stands — "a lock inside the directory would be deleted
+with it, so the lock sits beside it" — never as a record of the decision: not "X was
+rejected", "X was considered", or "we chose".
 
 ## Specifications, guidance, the architecture description and handbooks name no change
 
