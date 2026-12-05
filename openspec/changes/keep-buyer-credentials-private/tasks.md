@@ -242,8 +242,12 @@ The owner's review of round 2 found two defects in the torn-record fallback.
       response's `status` (D2). The delta carries `dev`'s scenario "Private
       delivery accompanies a settlement status" word for word. Test:
       `domains/api/buying-arkhai-payments/tests/unit/test_payments.py`
-      `test_a_settled_submit_response_reaches_observers_as_its_status_only`;
-      before the fix it fails on the missing function.
+      `test_a_settled_submit_response_reaches_observers_as_its_status_only`,
+      which proves the projection. Before the fix the module failed to
+      import, which proves no behaviour. The call site in `settle_payment` is
+      guarded by reading only: a test there needs seams `settle_payment`
+      lacks (approval, submit and wait), an unowned row of the change index
+      (pre-closeout review 04, F1).
 - [x] P2.2 **A fresh buy keeps the secret out of its run log (F5).** Test:
       `domains/apicredits/buyer/tests/test_negotiate_cli.py`
       `test_a_fresh_buy_keeps_the_delivered_secret_out_of_its_run_log`, a
@@ -266,15 +270,19 @@ change to implementation.
       keep-buyer-credentials-private --base origin/dev`, `change-workflow check
       task-references keep-buyer-credentials-private`, and `make
       check-comment-hygiene`, with the stale agent worktrees parked. The
-      owner's acceptance of the four `ARCHITECTURE.toml` `owner` lines (row
-      220 of the change index) is `move-api-family-kit-into-domains`'s; any
-      report on them here is put to the owner.
+      change-names check, measured against `origin/dev`, may report only the
+      `owner` fields of the four exception rows of
+      `docs/development/ARCHITECTURE.toml` (287, 295, 303, 311; row 220 of
+      the change index), which the owner accepted for this change's triages,
+      Comment hygiene, and every pre-commit of its closeout and archive
+      cleanup (log seq 5: "Yes, accept and push"); any other report stops the
+      step.
 - [ ] 2.2 **Import placement.** The imports section 1, its review rounds and
       P2.1–P2.2 added are module-level, or their note records why not.
 - [ ] 2.3 **Documentation compliance.** Re-check D1–D7 against the placement
-      rules and the record below, and D1 and D8's store against
+      rules and the record below, and D1's store against
       `FileCredentialStore`'s `replace`, `fsync` and `open` parameters, which
-      `move-api-family-kit-into-domains` added.
+      `move-api-family-kit-into-domains` added (its D8).
 - [ ] 2.4 **Narrative compression.** Shorten the notes of section 1, its
       review rounds and P2.
 - [ ] 2.5 **Roadmap currency.** No roadmap goal names this gap; record that
