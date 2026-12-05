@@ -467,7 +467,8 @@ Delivers D10, D12, the reason D7 states, and D4's consequence for the roadmap. T
       check-architecture-change CHANGE=move-api-family-kit-into-domains`,
       which finds no row this change owns.
       *Note:* `change-workflow run pre-archive
-      move-api-family-kit-into-domains`, worktrees parked, at `551a37f8b`:
+      move-api-family-kit-into-domains`, worktrees parked, on the closeout's
+      working tree over `551a37f8b`, before the archive:
       `make check-packaging` passed every packaging, layer, scope, dependency,
       kind, release-component and clock check, and `make
       check-architecture-change` found no row this change owns.

@@ -217,8 +217,10 @@ worker. The evidence service trusts issuance evidence only from the signer the
 storefront passed, so that rule and the order of assembly are the family's,
 stated once. A storefront that reads a dispute authority passes its dispute
 policy and the mediation interface; one that passes none gets the empty policy.
-The storefront keeps only the binding of its process-wide objects to the
-library's functions, which is wiring and belongs in its composition root.
+Each storefront keeps the function that builds its resources and a thin
+builder over the library's; its `services/fulfillment_service.py` only binds
+the storefront's process-wide objects to the library's functions, which is
+wiring and belongs in its composition root.
 
 On the buyer side, every step that differs by mechanism is a method of the
 stage the selected or accepted option names (`BuyerStage` in
