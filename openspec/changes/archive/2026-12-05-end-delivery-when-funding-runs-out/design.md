@@ -275,7 +275,7 @@ storefront a second ledger that can disagree with the first.
 ### D8 — Goal 8 waits for this change
 
 The gap is one of
-[Goal 8's](../../../docs/development/ROADMAP.md#goal-8--sell-compute-by-the-period-until-either-party-stops)
+[Goal 8's](../../../../docs/development/ROADMAP.md#goal-8--sell-compute-by-the-period-until-either-party-stops)
 open gaps, listed in its table with the change that owns it, and the goal is not
 complete while it is open. The products the goal sells are the ones whose funded instant
 moves while the deal runs.
@@ -681,26 +681,150 @@ seller's funding timer for this change
 It is redrawn as a `rate-deal-*` pair beside `deal-lifecycle`'s scenario diagrams,
 showing D11's timeline; the archived pair stays where it is.
 
+## Implementation notes
+
+What implementation settled within the decisions above, the departures from the plan and
+why, and what it left as known limits.
+
+**The rule (refines D6, D11, D12, D13).**
+
+- The rule reads no read instant. Every verified read that confirms the deadline replaces
+  the saved view or records the mechanism's stop, and every other read leaves the same
+  deadline, so the instant decides nothing. The end's evidence is each rate part's
+  snapshot reference in the saved view, which carries the snapshot's own sequence and
+  observed instant.
+- Two cases the plan did not name record nothing. A deal whose selected end is already at
+  or before the instant plus N gains no later request, since that end governs anyway and a
+  later request would wait on a read that never resolves it. A deal whose missed delivery
+  deadline admission holds for a payment observation is held as its term end is, since the
+  later end would be selected in the deadline's place and filed beside it.
+- `ServicingCycle`'s pool-bound reader defaults to unavailable, not none, so a composition
+  that wires no reader keeps a deal's bound unresolved rather than freezing none for its
+  life, which D13 refuses.
+- A reader that raises, or answers anything but a positive whole number, none or
+  unavailable, is logged naming the deal, site and pool, and the rest of that deal's
+  reconciliation still runs, the bound staying unresolved. Failing the whole step would
+  have held the term end on a projection read.
+- `kit/capacity-publication` answers unavailable by raising `PoolBoundUnavailable`, a
+  `CapacityBindingError`, as `pool_delivery_deadline` answers a site holding no
+  generation: it does not depend on `kit/deal-servicing`, so it cannot answer that kit's
+  `PoolBound.UNAVAILABLE`. Each composition maps the raise in the one reader it wires to
+  both registration and its cycle.
+- The projected read decides on key presence (implementation review 24, F1). A
+  `pool_metadata` or `policy_tags` key present with null is unreadable, as any present
+  value that is not a mapping is, so the deal's bound stays unresolved and is read again.
+  An absent key answers none. The site omits a field it has no value for, so only
+  malformed input carries the null, and reading it as none would freeze a configured bound
+  as none for the deal's life. The other readers in `site_declarations.py` freeze nothing
+  and keep reading null as empty.
+
+**The journal (refines D10).**
+
+- `record_end`'s retry comparison ignores a controlling link the stored request gained
+  since it was first recorded, so a pending request recorded again as first recorded, such
+  as a site report replayed after its correction, stays idempotent rather than refused. A
+  request first recorded with its link and retried without it is still refused.
+
+**Registration (refines D13).**
+
+- The capture rule both storefronts share is one kit function,
+  `registration_funding_bound` in `market_deal_servicing.servicing`, with
+  `UntrustedListing` for a listing with no trusted binding and a `ListingPoolBinding`
+  protocol, over core's `read_listing_binding`, so the two domains record the bound by one
+  rule.
+- VM's payments registration at settle, `VmDealLifecycle.register`, builds its own
+  delivery record, so it resolves the bound itself on its own connection, reading the pool
+  only for a new record. The VM paths that register lazily — delivery admission, refund
+  completion and a failed delivery's end — pass no reader and record the pool unresolved,
+  which the next cycle freezes. A payments deal always registers through the lifecycle,
+  with the reader, before its delivery is admitted, so only an Alkahest deal is first
+  registered without one, and the rule never ends an Alkahest deal, which has no payment
+  view. Threading the reader into the repository's admission was not worth that.
+- VM's settle route answers a registration refused for want of a trusted binding as 409
+  with the diagnosis, on first verification and on revalidating a stored receipt. A refund
+  still lands for such a deal: the refund path records the payment without the
+  registration, and refund completion journals no end for a deal it cannot register, which
+  was never delivered or serviced.
+- Bare metal's port is its `SQLiteClient`'s `pool_bound`, not the settlement
+  composition's, because a bare-metal deal is first registered at acceptance, inside the
+  acceptance transaction the database client owns. A deal with no trusted binding raises
+  there and rolls back the servicing and settlement records of that transaction. It is
+  unreachable in practice: opening a negotiation copies the listing's binding, and nothing
+  deletes one.
+- A listing created naming only a resource is bound to no pool and reads none. The VM
+  lane's rate rows had listed their resources that way, so their deals first recorded no
+  bound; a VM purchase whose pool states a bound now lists its resource under its pool.
+  An operator meets the same rule, which the operator handbook's "Pool definitions"
+  states.
+
+**The terminal-settlement step (refines D4, D14).**
+
+- The step takes a `prepare(conn, negotiation_id)` hook run in its recording transaction
+  before the delivery record is read, because the VM storefront registers delivery lazily.
+  VM's registers the deal there; bare metal registers at acceptance and passes none. A VM
+  deal whose listing has no trusted binding stays unregistered, and the step's own refusal
+  of an Agreement with no delivery record ends nothing.
+- A record naming no obligation or no Agreement is refused with its diagnosis before a
+  succeeded collection is taken as `collected` (implementation review 24, F2), so a
+  malformed collected record is logged rather than passed silently.
+- Bare metal's Alkahest servicing entry's own `terminal` also ended the lease, recording a
+  second end classified `terms`, which "by no other route" refuses. It now ends nothing,
+  and the lease end only it called is removed. `local_end` stays for the refund's
+  `end_delivery`.
+
+**What the lanes show (refines "Verification").**
+
+- No route reads a classification, so what the rows show of it is bounded. The exhausted
+  row's "nothing filed" would hold for an end classified lawful at once too, and its stop
+  governs on time either way, so only the funded row's filing shows the end was pending;
+  "classified exhaustion" rests on the buyer's read and the storefronts' application
+  tests. The `none` row cannot tell `none` from a bound never captured, since both serve
+  on; the two 900-second rows show the bound is captured. The bare-metal exhausted row
+  cannot tell a bound captured at acceptance from one frozen on a later cycle.
+- With the payment authority out of reach, the seller's list shows the recorded end as the
+  deal's `deadline` with `payment_running` among its `ending` codes. The storefronts' test
+  worlds list `repair_required` instead because their deals name a dispute authority the
+  storefront holds no credential for, so those tests assert only the deadline.
+
+**The operator handbook.** "Serving rate deals" has a subsection of its own, "A deal whose
+funding no read confirms", beside "Leases the storefront has not delivered". An
+obligation left `manual_required` is ended, where it must be, at the site, since the
+storefront's interrupt route ends only a payments deal. The VM storefront reports no count
+of such obligations, which the bare-metal storefront's system status does; that is tabled
+as unowned in the change index.
+
 ## Open Questions
 
 None.
 
 ## Design promotion record
 
+Each `spec.md` named below is written by the archive from this change's deltas, which
+merge into `deal-lifecycle`, `settlement-servicing`, `resource-pool-management` and
+`test-compatibility`. The roadmap update (Goal 8: the open-gap row removed, the change
+dropped from "Done when", and the current state stating the rule, the pool tag, the
+terminal-settlement step and the lane rows) and the change index update (this row and
+the Goal 8 campaign's graph) are closeout's roadmap and campaign index currency.
+`docs/development/ARCHITECTURE.md` is unchanged: it describes end service at a level
+this change does not alter.
+
 | Accepted decision | Permanent location |
 |---|---|
-| D1 one rule in the kit, the site untouched | `openspec/specs/deal-lifecycle/spec.md` and `architecture.md`; `docs/operator-handbook.md`, "Serving rate deals" |
-| D2 nothing asked of the payments contract | `openspec/specs/deal-lifecycle/architecture.md`, "External authorities" |
-| D3 the rule always runs, only a pool states the bound | `openspec/specs/deal-lifecycle/spec.md`; `openspec/specs/deal-lifecycle/architecture.md`, "Current limits" |
-| D4 one path per mechanism, shared by both storefronts | `openspec/specs/deal-lifecycle/spec.md` and `architecture.md`; `openspec/specs/settlement-servicing/architecture.md` |
-| D5 the class is not an input | `openspec/specs/deal-lifecycle/architecture.md`, "Parts and terms" |
-| D6 a read before an end, three outcomes | `openspec/specs/deal-lifecycle/spec.md` |
-| D7 an instant, no money | `openspec/specs/settlement-servicing/spec.md` and `architecture.md` |
-| D8 Goal 8 waits for this change | `docs/development/ROADMAP.md`, Goal 8 |
-| D9 the pool's unconfirmed-funding bound | `openspec/specs/resource-pool-management/spec.md` and `configuration.md`; `openspec/specs/deal-lifecycle/spec.md`; `docs/operator-handbook.md`, "Pool definitions" |
-| D10 pending, resolved by the authority's later read | `openspec/specs/deal-lifecycle/spec.md` and `architecture.md` |
-| D11 the storefront's clock, the stated instant | `openspec/specs/deal-lifecycle/spec.md` and `architecture.md` |
-| D12 the saved view's deadline, no port change | `openspec/specs/deal-lifecycle/architecture.md` |
-| D13 the bound captured at first registration | `openspec/specs/deal-lifecycle/architecture.md`; `openspec/specs/resource-pool-management/configuration.md`; `docs/operator-handbook.md`, the upgrade note |
-| D14 Alkahest's outcomes as a `terms` stop | `openspec/specs/deal-lifecycle/spec.md` and `architecture.md`; `openspec/specs/settlement-servicing/architecture.md`; `docs/operator-handbook.md`, the upgrade note |
+| D1 one rule in the kit, the site untouched | `openspec/specs/deal-lifecycle/spec.md#requirement-a-funded-instant-no-read-confirms-ends-delivery-at-its-pools-bound` and `#requirement-each-deals-servicing-steps-run-in-one-kit-owned-order`; `openspec/specs/deal-lifecycle/architecture.md#one-end-instant-transactional-admission`, "A funded instant no read confirms ends at its pool's bound"; `openspec/specs/deal-lifecycle/architecture.md#package-and-counterpart-boundaries`, "The kit owns each deal's servicing order"; `docs/operator-handbook.md#a-deal-whose-funding-no-read-confirms` |
+| D2 nothing asked of the payments contract | `openspec/specs/deal-lifecycle/architecture.md#external-authorities` |
+| D3 the rule always runs, only a pool states the bound | `openspec/specs/deal-lifecycle/spec.md#requirement-a-funded-instant-no-read-confirms-ends-delivery-at-its-pools-bound`; `openspec/specs/deal-lifecycle/architecture.md#one-end-instant-transactional-admission`; `openspec/specs/deal-lifecycle/architecture.md#current-limits` |
+| D4 one path per mechanism, shared by both storefronts | `openspec/specs/deal-lifecycle/spec.md#requirement-terminal-settlement-reaches-end-service-through-one-step-in-both-compute-domains` and `#requirement-end-service-keeps-the-earliest-final-request`; `openspec/specs/deal-lifecycle/architecture.md#package-and-counterpart-boundaries`, "Terminal settlement reaches end service through one step"; `openspec/specs/settlement-servicing/architecture.md#servicing-lifecycle` |
+| D5 the class is not an input | `openspec/specs/deal-lifecycle/architecture.md#parts-and-terms`, "The class never enters an end" |
+| D6 a read before an end, three outcomes | `openspec/specs/deal-lifecycle/spec.md#requirement-a-funded-instant-no-read-confirms-ends-delivery-at-its-pools-bound`; `openspec/specs/deal-lifecycle/architecture.md#one-end-instant-transactional-admission` |
+| D7 an instant, no money | `openspec/specs/settlement-servicing/spec.md#requirement-rate-observations-require-verified-authority-state`; `openspec/specs/settlement-servicing/architecture.md#charge-first-payment-settlement`, "A rate observation yields an instant, never a money figure" |
+| D8 Goal 8 waits for this change | `docs/development/ROADMAP.md#goal-8--sell-compute-by-the-period-until-either-party-stops`: the gap row absorbed into the current state |
+| D9 the pool's unconfirmed-funding bound | `openspec/specs/resource-pool-management/spec.md#requirement-a-pool-states-its-unconfirmed-funding-bound-or-none`; `openspec/specs/resource-pool-management/configuration.md#pool-definitions`; `openspec/specs/deal-lifecycle/spec.md#requirement-a-funded-instant-no-read-confirms-ends-delivery-at-its-pools-bound`; `docs/operator-handbook.md#pool-definitions` |
+| D10 pending, resolved by the authority's later read | `openspec/specs/deal-lifecycle/spec.md#requirement-an-end-on-an-unconfirmed-funded-instant-resolves-on-the-authoritys-later-read` and `#requirement-pending-correction-resolves-in-the-same-journal`; `openspec/specs/deal-lifecycle/architecture.md#one-end-instant-transactional-admission` |
+| D11 the storefront's clock, the stated instant | `openspec/specs/deal-lifecycle/spec.md#requirement-a-funded-instant-no-read-confirms-ends-delivery-at-its-pools-bound`; `openspec/specs/deal-lifecycle/architecture.md#one-end-instant-transactional-admission` |
+| D12 the saved view's deadline, no port change | `openspec/specs/deal-lifecycle/architecture.md#one-end-instant-transactional-admission` |
+| D13 the bound captured at first registration | `openspec/specs/deal-lifecycle/architecture.md#one-end-instant-transactional-admission`, "The bound is captured when a deal is first registered"; `openspec/specs/resource-pool-management/configuration.md#pool-definitions`; `docs/operator-handbook.md#pool-definitions` and `#what-the-upgrade-from-v030-changes` |
+| D14 Alkahest's outcomes as a `terms` stop | `openspec/specs/deal-lifecycle/spec.md#requirement-terminal-settlement-reaches-end-service-through-one-step-in-both-compute-domains`; `openspec/specs/deal-lifecycle/architecture.md#one-end-instant-transactional-admission`, "A terminal settlement outcome is classified as a `terms` stop"; `openspec/specs/settlement-servicing/architecture.md#servicing-lifecycle`; `docs/operator-handbook.md#what-the-upgrade-from-v030-changes` |
 | D15 a `terms` stop needs nothing more | No permanent destination: `deal-lifecycle`'s "Cause classification is owned by end service" already states it |
+| "Verification", the lane rows | `openspec/specs/test-compatibility/spec.md#requirement-funds-running-out-with-the-payment-authority-out-of-reach-is-qualified-in-both-compute-lanes`; `docs/development/TESTING.md#the-canonical-compute-deal` |
+| "Verification", the diagram | `openspec/specs/deal-lifecycle/diagrams/rate-deal-funding-unconfirmed.drawio` and `.svg`, cited in `openspec/specs/deal-lifecycle/architecture.md#one-end-instant-transactional-admission` |
+| "Implementation notes" | The rule's and the capture's refinements in `openspec/specs/deal-lifecycle/architecture.md#one-end-instant-transactional-admission` and `#package-and-counterpart-boundaries`; what the lanes show in `docs/development/TESTING.md#the-canonical-compute-deal`; the listing binding and the handbook's subsection in `docs/operator-handbook.md#pool-definitions` and `#a-deal-whose-funding-no-read-confirms`; the VM storefront's missing count of `manual_required` obligations in `openspec/specs/deal-lifecycle/architecture.md#current-limits` and the change index's unowned table |

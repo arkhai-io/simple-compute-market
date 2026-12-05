@@ -62,6 +62,14 @@ builders refuse bonds. Alkahest releases whole escrows or declares a split; it
 has no lifecycle adapter and emits no lifecycle terms. Its release-model options
 are recipient, oracle_gated or interruptible where the domain supports them.
 
+**The class never enters an end.** A compute option's class — reserved, on-demand,
+spot or committed spot — is read from its early-termination entitlements and says who
+may end a lease early, never what has been paid for. No end rule reads it: a deal's
+delivery ends at the instant its mechanism reports it funded through, however it is
+billed, so a reserved or committed-spot deal billed in parts ends at its funded instant
+like any other, and what a buyer owes for leaving a committed term that way is no part
+of the rule.
+
 ## Package and counterpart boundaries
 
 | Package | Responsibility |
@@ -70,7 +78,7 @@ are recipient, oracle_gated or interruptible where the domain supports them.
 | `kit/deal-lifecycle` | Terms, adapter protocols/tables, evidence interface, neutral response acknowledgement binding/verifier |
 | `kit/deal-lifecycle-client` | Typed signed storefront lifecycle transport |
 | `kit/deal-lifecycle-buyer` | Buyer dispatch, file-backed evidence, end retry plans, prune/export; client and Agreement projection injected by the domain |
-| `kit/deal-servicing` | Seller dispatch/read/list, the servicing cycle's step order and page position, observation cursors, end/admission journal, evidence/retention and respondent discovery and answers |
+| `kit/deal-servicing` | Seller dispatch/read/list, the servicing cycle's step order and page position, observation cursors, end/admission journal, the terminal-settlement step, evidence/retention and respondent discovery and answers |
 | `kit/arkhai-payments` | Stateless payment adapter composing once and rate parts, published resources/models/vectors and shared clock-injected fixture engine |
 | `kit/arkhai-mediation` | Stateless dispute adapter/client, claim framing/signing, published resources/models/vectors and contract fixtures |
 | `kit/alkahest` (`market_alkahest.payment_adapter`) | Once-only payment adapter for `alkahest.v1`: no financial action after the composition's commitment validator accepts the selected stage's evidence |
@@ -86,6 +94,27 @@ commitment differs: VM's is the escrow reference, bare metal's the Agreement
 digest. The adapter sits in the mechanism kit, not the compute delivery library,
 which knows no mechanism. A missing table entry still never implies allow, and an
 Alkahest deal's `delivery_end` filing stays unsupported.
+
+**Terminal settlement reaches end service through one step.** An Alkahest escrow's
+state lives only in the settlement worker's repository (`kit/settlement-runtime`), so
+the worker's terminal report is Alkahest's own report of its end, and no lifecycle read
+stands in for it. Both compute storefronts wire the worker's terminal callback to one
+`kit/deal-servicing` step, `TerminalSettlement` (`market_deal_servicing.terminal_settlement`),
+composed with the compute family's `classify_terminal_settlement`
+(`arkhai_compute.end_classification`), their physical end and their clock, as
+`DealWatch` is composed with `classify_payment_stop`, so the kit names neither the
+settlement runtime nor a domain, and no other route ends delivery on a terminal
+outcome. The step reads the worker's record through a protocol of four fields —
+`obligation_ref`, `agreement_ref`, `collection_state` and `reclaim_state` — and decides
+from the record before the outcome reported, since the worker reports a succeeded
+collection as a generic `terminal` carrying whatever mechanism status the record holds:
+a succeeded collection is `collected`, a succeeded reclaim `reclaimed`, and only
+otherwise is the reported outcome read. How each outcome is classified is
+"A terminal settlement outcome is classified as a `terms` stop" in
+[One end instant, transactional admission](#one-end-instant-transactional-admission).
+Each storefront keeps only its worker's wiring: VM's step registers a deal's delivery in
+the recording transaction (`prepare`), since a VM deal may settle before its delivery
+is registered, and bare metal registers at acceptance.
 
 Mechanism and dispute kits depend on foundation/contracts, not either role's
 orchestration. A dispute kit names one interface, never a payment mechanism;
@@ -159,7 +188,16 @@ committed deal, and filings are sent only in the filing step. Local reconciliati
 admits a missed delivery deadline and then, once admission is not awaiting a payment
 observation and the Agreement's end has passed, records the deal's own term-end final
 request at that end, classified `terms`, in both domains; a payment authority's own
-stop at the same instant sorts before it by source. The cycle keeps its page position
+stop at the same instant sorts before it by source. It also ends a payments deal whose
+funded instant no verified read confirms once its pool's bound has passed, and resolves
+such an end once a verified read decides it ("A funded instant no read confirms ends at
+its pool's bound" in
+[One end instant, transactional admission](#one-end-instant-transactional-admission)).
+Running after the deal's authorities are read, it decides on the view that read saved,
+or, the read having failed, on the last one saved, and the deal's own second physical
+end tears down what it records. A domain composes into the cycle a pool-bound reader,
+`(site_id, pool_id)` to a number, none or unavailable, for a deal whose bound could not
+be read at registration. The cycle keeps its page position
 in the kit-owned `servicing_page_position` table (`market_deal_servicing.schema`), one
 row per loop, saved once a page is serviced, so a restarted storefront resumes from it
 and one stopped mid-page services that page again.
@@ -198,7 +236,11 @@ established non-delivery. Ambiguity remains pending without delaying physical wo
 The compute-family pure classifier correlates retained physical command identities;
 a site echo adopts its controller's classification/filing rather than creating a
 second fault. `resolve_correction` validates and adopts that controller in the same
-journal without rewriting the immutable report. A later source is only evidence
+journal, recording it on the stored request as its controlling end in the same
+transaction as the classification and changing nothing else of the request: its source
+identity, instant, actor, cause, source and evidence stay as received. A repeated
+resolution naming the same controller is admitted unchanged, and one naming another is
+refused. A later source is only evidence
 once the selected end is classified; a pending selected report cannot discharge an
 independently established seller failure's filing.
 
@@ -241,6 +283,31 @@ authority's. When the watch reads a stop it recorded earlier with its classifica
 pending, and the classifier classifies it on that read, it keeps the recorded end and
 resolves only the pending slot, once, through `EndSession.resolve_correction`. Each
 compute buyer passes the same classifier to the buyer half for its own read.
+
+**A terminal settlement outcome is classified as a `terms` stop.** A verified answer
+from the mechanism that an escrow can no longer pay the seller says nothing of why, as a
+`terms` stop does not, so `classify_terminal_settlement` classifies it through
+`classify_payment_stop` as one, at the instant the storefront observes it:
+
+| Outcome | Ends delivery | Classification |
+|---|---|---|
+| `expired`, `reclaimed`, `failed` | Yes, at the instant the storefront observes it | `terms` at or after the Agreement's end, `exhaustion` before it |
+| `collected`, `manual_required` | No | — |
+| anything else | No; the step logs a diagnosed refusal | — |
+
+`expired` and `reclaimed` arrive at or after the Agreement's end, since an escrow expires
+at it and a reclaim requires expiry, so they end nothing the term end does not; a
+`failed` before it is exhaustion. The end is recorded once per obligation, with source
+identity `settlement-terminal:<obligation>`, source `settlement` and cause
+`settlement_<outcome>`, so a plan of several obligations keeps each and the earliest
+governs. `manual_required` ends nothing: the worker cannot tell, and an answer that says
+nothing of the escrow ends nothing; the obligation waits for an operator, who ends the
+lease at the site where it must. A record naming no obligation or no Agreement, an
+outcome outside the five, and an Agreement with no delivery record end nothing and are
+logged, never raised, since the obligation is terminal for the worker and nothing on
+its record would change between retries. A terminal-settlement end a marketplace 0.4.0
+VM storefront recorded with its classification pending stays as recorded: its cause is
+the worker's error text, not the outcome, so no verified evidence resolves it.
 
 Non-delivery is established at the earlier of term end and the accepted delivery
 deadline after max(commitment, Agreement start), without durable timely available
@@ -305,6 +372,87 @@ ends at the storefront and nothing earlier can go unobserved.
 ![A rate deal never delivered, filed at the Agreement's start](diagrams/rate-deal-delivery-deadline.svg)
 
 ![A rate deal activated but never available, filed at the Agreement's start once its deadline passes](diagrams/rate-deal-started-never-available.svg)
+
+**A funded instant no read confirms ends at its pool's bound.** Where the payment
+authority can be read, a rate deal's funding stop reaches end service as the authority's
+own stop, which the watch records. Where it cannot, local reconciliation ends the deal
+itself, by one rule in `ServicingCycle` for every deal the cycle services, in both
+compute domains and whatever the deal's class. No storefront setting turns it on: only
+the deal's pool states its bound. The site, the payments contract and every adapter take
+no part in it, and no wire field carries it.
+
+The rule's input is the `deadline` of the latest verified payment view the watch saved
+for the deal: the earliest of each rate part's end, funded instant, pending stop and
+final stop, the instant past which the payment authority pays for nothing more. A
+pending stop counts because the earliest pending stop cannot be withdrawn, but it is
+only counted from, never recorded as the end. A verified read either replaces the saved
+view, when it shows a later funded instant, or records the mechanism's stop; a failed,
+unverified or refused read saves nothing, and a verified one showing neither saves the
+same deadline, since the authority's clock may not yet have reached it. So a saved
+deadline is unconfirmed exactly while no later read has moved it, and the rule reads no
+read instant. Where the deal's delivery record carries a bound N and the storefront's
+clock is at or after the deadline plus N, the rule records a final request at the
+deadline plus N, never at the cycle's instant
+([`adversarial-design.md`, "A recorded instant does not move"](../../../docs/guidance/engineering/adversarial-design.md#a-recorded-instant-does-not-move)),
+with source identity `funding-unconfirmed:<deadline>`, source `pool`, cause
+`funding_unconfirmed`, actor the seller, evidence each rate part's snapshot reference,
+and its classification pending; physical work does not wait for the classification. The
+storefront decides on its own clock, since stopping service is the seller's own
+decision, and the seller covers the difference between its clock and the authority's
+through the N its pool states. Not the rule's: a deal with no bound, no saved verified
+view, or a view with no deadline (a once-only commitment); a deadline at or after the
+Agreement's end, which the term end ends; a view showing a final stop; a deal whose
+selected end is already at or before the deadline plus N; and a deal whose missed
+delivery deadline admission holds for a payment observation, which holds the rule as it
+holds the term end. The rule compares instants and adds a duration to one; it reads no
+balance, amount or price.
+
+A later verified read resolves the pending end through `resolve_correction`, a stop
+deciding before any funded instant does. The earliest payment authority stop effective
+at or before the recorded end makes the end its echo, whatever the read reports
+reserved, since the periods past a stop are returned, not paid: the end is linked to the
+stop as its controlling end, with the stop's classification, and nothing is filed. While
+that stop's own classification is pending, so is the end, since only a classified end
+can control another, and each cycle tries again; meanwhile a stop sharing the end's
+instant sorts after it on source identity, so the selected end shows the local end at
+that instant, both pending and nothing filed. With no such stop, a saved deadline past
+the recorded end — a later funded instant, or a stop effective after it — makes the end
+the seller's failure, classified `unentitled_withdrawal`, and journals its
+`delivery_end(cause=payee)` filing on the recorded end, delivered when the deal was
+available. Whether such an end was lawful is so settled by the authority's own record,
+and neither party is judged on the storefront's inability to read it, which no
+authority records.
+
+![A funded instant no read confirms: the end at the pool's bound, pending, then resolved by the authority's later read](diagrams/rate-deal-funding-unconfirmed.svg)
+
+**The bound is captured when a deal is first registered.** Each compute domain resolves
+a deal's pool from its listing's trusted binding, which cannot change under the deal,
+and reads the pool's `unconfirmed_funding_seconds` from the resource-pool projection it
+holds in memory, inside the registration transaction, through `registration_funding_bound`
+(`market_deal_servicing.servicing`) over core's `read_listing_binding`. The delivery
+record keeps the answer in an optional field of its JSON record, and a later
+registration does not change it:
+
+| Read at registration | Record | The rule |
+|---|---|---|
+| A number N | N | Applies with N |
+| None: the pool states `none` or nothing, the projection does not carry it, or the binding names no pool | none | Never applies |
+| Unavailable: no projection generation held yet, a value that cannot be read, or a registration path holding no reader | unresolved, with the binding's site and pool | Records no end; each cycle reads again |
+| A record a marketplace 0.4.0 storefront wrote, the field absent | none | Never applies |
+
+A listing with no trusted binding is refused with a diagnosis (`UntrustedListing`),
+never read as none, and a binding lookup that fails fails the registration for its
+retry. A deal whose bound is unresolved is delivered as any other: each cycle's local
+reconciliation calls the domain's pool-bound reader for its recorded site and pool, in
+its own transaction, and freezes the first number or none it answers under the record's
+revision (`freeze_unconfirmed_funding`), after which the rule applies as it would have
+from registration. A reader that raises or answers malformed is logged, and the rest of
+that deal's reconciliation runs. `ServicingCycle`'s default reader answers unavailable,
+so a composition that wires none keeps the bound unresolved rather than losing it to
+none. The bound is not read live each cycle, which would let a pool edit or a lapse in
+the projection move a running deal's bound; an edit reaches only a deal still unresolved
+while the projection could not be read. An older storefront refuses a delivery record
+carrying the field, so a rollback restores the backup taken before the upgrade.
 
 **When a deal is ended.** A recorded end is physical and local, so the seller's `list`
 shows a deal with a recorded end `ended` only when it has ended physically, at the
@@ -617,7 +765,13 @@ the authority's idempotent extend, before payout. Extensions have independent re
 lifting one case cannot release another case's hold. Normal end-plus-window payout
 and agreed finite/unbounded caps constrain extensions. Late cases cannot recover
 paid-out money. Funding and scheduled rate stops are authority behavior, not local
-clock-derived corrections.
+clock-derived corrections. A storefront's end on a funded instant no read confirms is
+its own delivery decision, not a correction of the authority's record, and asks nothing
+of the payments contract: no operation, field or behaviour, and the payments kit sends
+nothing new. A billing horizon the payee advances at the authority, stopping the part
+when it lapses, is in no published contract, and would bound billing by the seller's
+liveness rather than by what the deal funded; a buyer's protection against a seller that
+fails is its own stop at the payment authority and a case over held money.
 
 The published per-part contract carries authorities per part — `{stop: [{account,
 notice, partialPeriod}], reverse, extend, start}`, `start` on rate parts — and
@@ -750,8 +904,14 @@ ruling of a buyer's case is not run live
 - Which hosted targets run a mediation authority, and at which revision, is the
   deployment's and the authority's maintainers', outside this repository. Isolated
   local real-authority runs do not upgrade or qualify a hosted target.
-- A storefront runs no funding timer: a running rate deal's funding stop reaches end
-  service only as the payment authority's recorded stop. Rate deals' delivery and
+- A storefront that is not running ends nothing: the site keeps no deadline on an
+  active lease, so a rate deal's lease runs on, the seller serving unpaid, until the
+  storefront returns or an operator ends the lease at the site. A deadline the
+  storefront renews and the site enforces would end a working, paid lease for the
+  seller's own outage; it is revisited when a site's operator is not its storefront's.
+  A pool stating no `unconfirmed_funding_seconds` serves on while the payment authority
+  is out of reach, and the end on a funded instant no read confirms, with its
+  resolution, is proven against the lane doubles alone. Rate deals' delivery and
   servicing, rate commands, the rate buyer end and seller notice are proven against
   in-process authorities and the lane doubles; against deployed authorities only
   VM's payment outputs and dispute filings are compared live, in mock provisioning,
@@ -764,6 +924,9 @@ ruling of a buyer's case is not run live
 - API-credit options carry authorities/holds and validate authority identity, but
   their roles compose no lifecycle evidence/watch/respondent or buyer filing path.
   Reversal consequences for already-issued credits are unspecified.
+- An Alkahest deal whose obligation the settlement worker leaves `manual_required`
+  ends nothing in either compute storefront; the bare-metal storefront's system status
+  counts such obligations, and the VM storefront reports no count of them.
 - Hosted bonds, specialized Alkahest arbiter/adapter, independent delivery
   attestation and broader automatic adjudication are not implemented. Alkahest is
   used at the user's own risk; current claims remain enforceable only at the
