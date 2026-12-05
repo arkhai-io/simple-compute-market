@@ -1,4 +1,4 @@
-"""A resumed Alkahest settlement reports a seller's refusal once and does not retry it.
+"""A resumed Alkahest settlement reports a seller's refusal once and does not retry it, and funds no second escrow.
 
 The seller calls are doubled at the stage's injected submit and status-poll
 collaborators; the chain configuration, the wallet, the registry trust, and the
@@ -53,10 +53,12 @@ def buyer_home(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
 
 
-def _resume(identity: ResolvedBuyerIdentity, run_id: str, console: Console) -> SettlementResume:
+def _resume(
+    identity: ResolvedBuyerIdentity, run_id: str, console: Console, *, escrow_uid: str | None = _ESCROW_UID,
+) -> SettlementResume:
     deal = SimpleNamespace(
         accepted_escrow_proposal={"chain_name": "anvil"},
-        escrow_uid=_ESCROW_UID,
+        escrow_uid=escrow_uid,
         seller_url="http://seller:8002",
         listing_id="lst-1",
         publisher_id="pub-1",
@@ -104,3 +106,25 @@ def test_a_settlement_the_seller_refuses_is_reported_once_and_not_retried(buyer_
     assert names.index("settle_resumed") < names.index("settle_submitted") < names.index("settle_terminal")
     assert events[-1]["event"] == "run_ended"
     assert events[-1]["status"] == "failed"
+
+
+def test_a_creation_whose_outcome_was_never_recorded_funds_no_second_escrow(buyer_home):
+    identity = ResolvedBuyerIdentity(
+        profile_id=uuid.uuid4(), principal=_SIGNER.identity, signer=_SIGNER, source="recovery",
+    )
+    log = RunLog.start(profile_id=identity.profile_id, principal=identity.principal)
+    log.event("escrow_create_start", terms={"negotiation_id": "neg-1"})
+    submit = MagicMock()
+    stage = AlkahestBuyerStage(submit_settlement=submit, wait_settlement=MagicMock())
+    output = io.StringIO()
+
+    with pytest.raises(typer.Exit) as exited:
+        stage.resume(_resume(identity, log.run_id, Console(file=output, width=200), escrow_uid=None))
+
+    assert exited.value.exit_code == 4
+    submit.assert_not_called()
+    events = read_run(log.run_id, signer=_SIGNER, profile_id=identity.profile_id)
+    names = [event["event"] for event in events]
+    assert names.count("escrow_create_start") == 1
+    assert names[-2:] == ["escrow_create_refused", "run_ended"]
+    assert events[-1]["status"] == "error"

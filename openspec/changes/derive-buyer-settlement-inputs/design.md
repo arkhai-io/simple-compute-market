@@ -76,8 +76,10 @@ own precedence rules.
 
 ### D3. The chain comes from the listing and the configured chains
 
-The chain is chosen per listing from the configured chains its accepted escrows
-name, in the buyer's configuration order; a listing that names none of them is
+The chain is chosen per listing from the configured chains named by its accepted
+escrows that the buyer's policy can negotiate (its `compatible` predicate), in
+the buyer's configuration order, so an escrow the policy refuses never makes a
+choice ambiguous; a listing that names none of them is
 skipped by `buy` and refused by `negotiate`, which was asked for that listing: one candidate is taken; several prompt
 interactively; under `--yes`, several refuse, naming the listing and the
 candidates. `buy` now selects per listing in its proposal step rather than once
@@ -124,8 +126,15 @@ preference belongs.
 ### D5. Escrow identity comes from the run log
 
 `settle` creates the escrow unless the run log records `escrow_created`, as it
-did without `--escrow-uid`. An escrow created outside the run is out of scope for
-a normal command; `market settlement alkahest escrow` inspects one.
+did without `--escrow-uid`. A run that started a creation and recorded no
+escrow after it — the start alone, or a creation ended by an error raised from
+the chain call — may already have funded one, so `settle` refuses before any
+chain call, naming the run, rather than fund a second; a creation that could not
+derive its release condition, or returned no escrow, ended before funding and
+does not block a retry (`escrow_creation_unresolved`). Finding or adopting an
+escrow whose creation went unrecorded is out of scope for a normal command: the
+VM buyer's `market settlement alkahest escrow` inspects one, and the api
+family's buyers have no such command yet (deferred, below).
 
 ### D6. The flags are removed without a deprecation window
 
@@ -148,6 +157,9 @@ library tests drop the options and inject the wallet and chains instead.
 
 ## Versions
 
+These are the versions this change took; later changes on the branch have
+stepped them since, and the packages' manifests hold the current ones.
+
 | Distribution | Version | Why |
 |---|---|---|
 | `arkhai-api-buying` | 0.3.0 | `BuySession.scale_explicit_prices` takes the selected matches |
@@ -167,13 +179,19 @@ library tests drop the options and inject the wallet and chains instead.
   before it.
 - Under `--yes`, the first ambiguous listing ends the whole `buy`, before any
   later listing or lower-priority mechanism is tried; the refusal names it.
+- A run whose escrow creation went unrecorded cannot be settled by `settle
+  --from`; the buyer negotiates again, and an escrow the first creation may have
+  funded is recovered outside the api family's commands.
 
 ## Deferred
 
 - A buyer configuration setting naming a default settlement chain (D3).
 - Per-mechanism explicit-price constraints in one `buy` (D4), which need the
-  core buyer role's constraints to carry a pair per match; no change owns
-  them yet.
+  core buyer role's constraints to carry a pair per match.
+- A recovery path for an escrow whose creation the run never recorded (D5).
+
+Each is an unowned row of `openspec/changes/README.md`, under the kit goal's
+"No change owns these yet."
 
 ## Open Questions
 

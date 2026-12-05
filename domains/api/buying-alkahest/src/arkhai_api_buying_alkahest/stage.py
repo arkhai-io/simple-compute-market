@@ -62,7 +62,10 @@ from arkhai_api_buying_alkahest.escrow_client import (
     make_buyer_payment_escrow_terms_fn,
     make_create_escrow_fn,
 )
-from arkhai_api_buying_alkahest.escrow_selection import select_escrow_entry
+from arkhai_api_buying_alkahest.escrow_selection import (
+    policy_compatible_escrows,
+    select_escrow_entry,
+)
 
 
 def format_accepted_escrows(raw: Any) -> str:
@@ -130,6 +133,29 @@ def _chain_name_from_run_log(run_id: str, *, signer: Signer) -> Optional[str]:
             if isinstance(cn, str) and cn:
                 return cn
     return None
+
+
+_NO_UID_RETURNED = "no uid returned"
+
+
+def escrow_creation_unresolved(events: Iterable[Mapping[str, Any]]) -> bool:
+    """Whether the run started an escrow creation that may have reached the chain unrecorded.
+
+    A creation is resolved by its recorded escrow, by a release condition it
+    could not derive, or by a creation that returned no escrow; each of the last
+    two ends before any escrow is funded. A creation left with nothing after it,
+    or ended by an error raised from the chain call, may have funded one.
+    """
+    unresolved = False
+    for event in events:
+        kind = event.get("event")
+        if kind == "escrow_create_start":
+            unresolved = True
+        elif kind in ("escrow_created", "escrow_release_condition_missing"):
+            unresolved = False
+        elif kind == "escrow_create_failed" and event.get("error") == _NO_UID_RETURNED:
+            unresolved = False
+    return unresolved
 
 
 def _accepted_proposal_chain(deal) -> Optional[str]:
@@ -246,16 +272,16 @@ class AlkahestBuySession:
             raise typer.BadParameter(str(exc)) from exc
 
     def propose(self, listing: Mapping[str, Any], *, expiration_unix: int) -> Any | None:
-        if not self.available or not accepted_chain_names(dict(listing)) & set(self._chains):
+        policy = self._request.policy
+        admitted = policy_compatible_escrows(listing, policy.compatible)
+        if not self.available or not accepted_chain_names(admitted) & set(self._chains):
             return None
         chain = select_chain_for_listing(
-            dict(listing), yes=self._request.assume_yes, chains=self._chains,
+            admitted, yes=self._request.assume_yes, chains=self._chains,
         )
-        policy = self._request.policy
         entry = select_escrow_entry(
-            listing,
+            admitted,
             chain_name=chain.name,
-            token_contract_filter=None,
             assume_yes=self._request.assume_yes,
             rpc_url=chain.rpc_url,
             buyer_address=self._address,
@@ -391,9 +417,10 @@ class AlkahestBuyerStage:
         constrained["accepted_escrows"] = [self.accepted_entry(
             replace(selected, option=option),
         ) for option in candidates]
+        constrained = policy_compatible_escrows(constrained, policy.compatible)
         chain = select_chain_for_listing(constrained, yes=assume_yes, chains=self.chains())
         entry = select_escrow_entry(
-            constrained, chain_name=chain.name, token_contract_filter=None,
+            constrained, chain_name=chain.name,
             assume_yes=assume_yes, rpc_url=chain.rpc_url, buyer_address=address,
             console=console, compatible=policy.compatible,
             preference=policy.prefer_settlement,
@@ -512,6 +539,16 @@ class AlkahestBuyerStage:
             *((("Escrow UID", resolved_uid + " (skip create)"),) if resolved_uid else ())
         )
         console = resume.console
+        if not resolved_uid and escrow_creation_unresolved(read_run(resume.run_id, signer=signer)):
+            error = (
+                f"Run {resume.run_id} started an escrow creation whose outcome it never "
+                "recorded, so an escrow may already be funded on chain; settle creates "
+                "no second one."
+            )
+            log.event("escrow_create_refused", error=error)
+            log.end("error", error=error)
+            typer.secho(error, err=True, fg=typer.colors.RED)
+            raise typer.Exit(4)
         if not resolved_uid:
             log.event(
                 "escrow_create_start",
@@ -552,7 +589,7 @@ class AlkahestBuyerStage:
                 )
                 raise typer.Exit(4) from exc
             if not uids:
-                log.event("escrow_create_failed", error="no uid returned")
+                log.event("escrow_create_failed", error=_NO_UID_RETURNED)
                 log.end("error", error="escrow_create: no uid returned")
                 typer.secho(
                     "escrow.create returned no uid — buyer terms list was empty.",

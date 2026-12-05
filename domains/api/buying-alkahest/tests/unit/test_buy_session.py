@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import typer
@@ -21,11 +23,11 @@ BASE = SimpleNamespace(name="base", rpc_url="http://rpc-base", chain_id=8453, al
 TOKEN = "0x" + "ab" * 20
 
 
-def _request(*, enabled=True, assume_yes=True, **options) -> BuyRequest:
+def _request(*, enabled=True, assume_yes=True, compatible=None, **options) -> BuyRequest:
     return BuyRequest(
         identity=SimpleNamespace(),
         settlement=SimpleNamespace(),
-        policy=SimpleNamespace(compatible=None, prefer_settlement=None),
+        policy=SimpleNamespace(compatible=compatible, prefer_settlement=None),
         enabled=enabled,
         options=options,
         assume_yes=assume_yes,
@@ -101,8 +103,8 @@ def test_the_stage_contributes_no_options():
 def test_a_listing_on_one_configured_chain_settles_there(monkeypatch):
     chosen = {}
 
-    def entry(listing, *, chain_name, token_contract_filter, **_kw):
-        chosen.update(chain=chain_name, token=token_contract_filter)
+    def entry(listing, *, chain_name, **_kw):
+        chosen.update(chain=chain_name)
         return {"chain_name": chain_name}
 
     monkeypatch.setattr(alkahest_stage, "select_escrow_entry", entry)
@@ -110,7 +112,7 @@ def test_a_listing_on_one_configured_chain_settles_there(monkeypatch):
     session = _session((ADDRESS, KEY), chains={"anvil": CHAIN, "base": BASE})
 
     assert session.propose(_listing("base"), expiration_unix=1) == {"chain_name": "base"}
-    assert chosen == {"chain": "base", "token": None}
+    assert chosen == {"chain": "base"}
 
 
 def test_a_listing_on_no_configured_chain_is_skipped():
@@ -187,3 +189,66 @@ def test_a_negotiation_records_the_selected_chain():
     selected = SimpleNamespace(option=SimpleNamespace(settlement_params={"accepted_escrow": {"chain_name": "anvil"}}))
     assert stage.negotiation_run_fields({}, selected) == {"chain_name": "anvil"}
     assert stage.negotiation_run_fields({}, None) == {"chain_name": None}
+
+
+def test_a_buy_chooses_among_the_chains_of_escrows_the_policy_admits(monkeypatch):
+    monkeypatch.setattr(alkahest_stage, "escrow_proposal_from_accepted_entry", lambda **kw: kw["entry"])
+    listing = {"listing_id": "lst-1", "accepted_escrows": [
+        {"chain_name": "anvil", "negotiable": True},
+        {"chain_name": "base", "negotiable": False},
+    ]}
+    session = _session(
+        (ADDRESS, KEY), chains={"anvil": CHAIN, "base": BASE},
+        compatible=lambda entry: entry["negotiable"],
+    )
+
+    assert session.propose(listing, expiration_unix=1) == {"chain_name": "anvil", "negotiable": True}
+
+
+@dataclass(frozen=True)
+class _Selected:
+    option: Any
+    selection: Any
+
+
+def test_a_negotiation_chooses_among_the_chains_of_escrows_the_policy_admits():
+    def option(chain, negotiable):
+        return SimpleNamespace(
+            settlement_schema="alkahest.v1", option_id=f"opt-{chain}",
+            settlement_params={"accepted_escrow": {"chain_name": chain, "negotiable": negotiable}},
+        )
+
+    options = [option("anvil", True), option("base", False)]
+    selection = SimpleNamespace(
+        settlement_schema="alkahest.v1",
+        model_copy=lambda update: SimpleNamespace(settlement_schema="alkahest.v1", **update),
+    )
+    settlement_policy = SimpleNamespace(
+        compatible_options=lambda _options, listing: [(None, each) for each in options],
+    )
+    stage = AlkahestBuyerStage(wallet=lambda: (ADDRESS, KEY), chains=lambda: {"anvil": CHAIN, "base": BASE})
+
+    prepared = stage.prepare_selection(
+        _Selected(option=options[0], selection=selection),
+        listing={"listing_id": "lst-1", "settlement_options": options},
+        settlement_policy=settlement_policy,
+        policy=SimpleNamespace(compatible=lambda entry: entry["negotiable"], prefer_settlement=None),
+        options={}, assume_yes=True, console=Console(),
+    )
+
+    assert prepared.option is options[0]
+    assert prepared.selection.option_id == "opt-anvil"
+
+
+@pytest.mark.parametrize("events,unresolved", [
+    ([], False),
+    ([{"event": "escrow_create_start"}], True),
+    ([{"event": "escrow_create_start"}, {"event": "escrow_create_failed", "error": "rpc timed out"}], True),
+    ([{"event": "escrow_create_start"}, {"event": "escrow_created", "escrow_uid": "0x01"}], False),
+    ([{"event": "escrow_create_start"}, {"event": "escrow_release_condition_missing"}], False),
+    ([{"event": "escrow_create_start"}, {"event": "escrow_create_failed", "error": "no uid returned"}], False),
+    ([{"event": "escrow_create_start"}, {"event": "escrow_created", "escrow_uid": "0x01"},
+      {"event": "escrow_create_start"}], True),
+])
+def test_an_escrow_creation_is_unresolved_only_when_it_may_have_reached_the_chain(events, unresolved):
+    assert alkahest_stage.escrow_creation_unresolved(events) is unresolved

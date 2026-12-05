@@ -19,8 +19,10 @@ compatibility migration rather than a cleanup.
   option and typed configuration, the token and its decimals from the selected
   option and the chain, the buyer's address from its wallet, and the escrow
   identity from the accepted run.
-- Resolve the EVM signing key through a wallet provider that never takes a
-  secret on the command line.
+- Resolve the buyer's address and EVM signing key only from its `[wallet]`
+  configuration, through `core_buyer`'s `resolve_buyer_wallet`, the address
+  derived from the key when only the key is set; no command-line or
+  environment source.
 - Define non-interactive selection when a listing accepts several configured
   chains.
 - Decide whether non-secret overrides, `--chain` first, are removed outright or
@@ -53,8 +55,7 @@ None.
 ## Impact
 
 - Code: `domains/api/buying-alkahest` (the stage's options, buy session, and
-  resume), the wallet provider's home, and the API-credits buyer plugin's
-  tests.
+  resume) and the API-credits buyer plugin's tests.
 - Docs and scenarios: the vLLM seller cookbook and
   `test_credits_deal_buyer_cli.py`.
 
@@ -67,8 +68,24 @@ None.
 
 ### Knowledge to promote
 
-- Where the buyer's Alkahest inputs derive from, and the wallet provider —
-  `openspec/specs/buyer-orchestration/spec.md`.
+- D1: the Alkahest buyer stage contributes no options —
+  `openspec/specs/api-family/spec.md`, "A buyer stage adds no mechanism
+  override to a normal command".
+- D2: the wallet comes only from configuration —
+  `openspec/specs/buyer-orchestration/spec.md`, "The API-credit buyer derives
+  its Alkahest inputs".
+- D3: the chain comes from the listing's policy-negotiable escrows and the
+  configured chains — the same requirement.
+- D4: the token and decimals come from the selected option, and explicit
+  prices across mechanisms are refused — the same requirement, and
+  `openspec/specs/api-family/spec.md`, "A buyer stage adds no mechanism
+  override to a normal command", for the scaling from selected matches.
+- D5: the escrow identity comes from the run log, and an unrecorded creation
+  is not repeated — `openspec/specs/buyer-orchestration/spec.md`, "The
+  API-credit buyer derives its Alkahest inputs".
+- D6: the flags are removed without a deprecation window — the same
+  requirement's scenario "A buyer passes a removed flag".
+- D7: the migrations — `docs/cookbooks/vllm-apicredits-seller.md`.
 
 ## Dependencies and Related Changes
 

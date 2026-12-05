@@ -26,21 +26,42 @@ def _entry_token(entry: dict[str, Any]) -> Optional[str]:
     return value.lower() if isinstance(value, str) and value.startswith("0x") else None
 
 
+def _accepted_escrows(listing: Any) -> list[Any]:
+    accepted = listing.get("accepted_escrows") or []
+    if isinstance(accepted, str):
+        try:
+            accepted = json.loads(accepted)
+        except (ValueError, TypeError):
+            return []
+    return accepted if isinstance(accepted, list) else []
+
+
+def policy_compatible_escrows(listing: Any, compatible: Optional[Any]) -> dict[str, Any]:
+    """The listing with only the accepted escrows ``compatible`` admits.
+
+    A chain is chosen from these, so an escrow the buyer's policy cannot
+    negotiate never puts a second chain in the choice.
+    """
+    narrowed = dict(listing)
+    if compatible is not None:
+        narrowed["accepted_escrows"] = [
+            entry for entry in _accepted_escrows(listing)
+            if isinstance(entry, dict) and compatible(entry)
+        ]
+    return narrowed
+
+
 def _filter_entries(
     accepted: list[dict[str, Any]],
     *,
     chain_name: str,
-    token_contract_filter: Optional[str],
     compatible: Optional[Any] = None,
 ) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    token_filter = token_contract_filter.lower() if token_contract_filter else None
     for entry in accepted:
         if not isinstance(entry, dict):
             continue
         if entry.get("chain_name") != chain_name:
-            continue
-        if token_filter is not None and _entry_token(entry) != token_filter:
             continue
         if compatible is not None and not compatible(entry):
             continue
@@ -53,7 +74,6 @@ def _policy_preference(
     listing: dict[str, Any],
     candidates: list[dict[str, Any]],
     chain_name: str,
-    token_contract_filter: Optional[str],
     preference: SettlementPreferenceHook,
 ) -> Optional[dict[str, Any]]:
     views = tuple(
@@ -74,9 +94,7 @@ def _policy_preference(
             else None
         ),
         chain_name=chain_name,
-        token_contract_filter=(
-            token_contract_filter.lower() if token_contract_filter else None
-        ),
+        token_contract_filter=None,
     )
     try:
         first = preference(views, context)
@@ -145,7 +163,6 @@ def select_escrow_entry(
     listing: dict[str, Any],
     *,
     chain_name: str,
-    token_contract_filter: Optional[str],
     assume_yes: bool,
     rpc_url: str,
     buyer_address: str,
@@ -161,19 +178,13 @@ def select_escrow_entry(
     negotiate are never offered. Noninteractive ``preference`` sees only the
     constrained candidates and runs before balance and list-order fallback.
     """
-    accepted = listing.get("accepted_escrows") or []
-    if isinstance(accepted, str):
-        try:
-            accepted = json.loads(accepted)
-        except (ValueError, TypeError):
-            accepted = []
-    if not isinstance(accepted, list) or not accepted:
+    accepted = _accepted_escrows(listing)
+    if not accepted:
         return None
 
     candidates = _filter_entries(
         accepted,
         chain_name=chain_name,
-        token_contract_filter=token_contract_filter,
         compatible=compatible,
     )
     if not candidates:
@@ -187,7 +198,6 @@ def select_escrow_entry(
             listing=listing,
             candidates=candidates,
             chain_name=chain_name,
-            token_contract_filter=token_contract_filter,
             preference=preference,
         )
         if preferred is not None:

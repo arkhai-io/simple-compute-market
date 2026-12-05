@@ -110,41 +110,98 @@ rebased onto `keep-buyer-credentials-private`'s review round, which took
       constraints had no recorded owner, and the refusal follows selection
       prompts) are in design "Deferred" and "Risks".
 
+### Pre-closeout review 02
+
+- [x] P2.1 **The chain is chosen among the escrows the policy admits (F1).**
+      `buy`'s proposal step chose a listing's chain from every escrow it
+      accepted, so an escrow the buyer's policy could not negotiate, on a
+      second configured chain, refused a `--yes` buy that had one usable
+      chain; `negotiate`'s selection narrowed by mechanism, not by the policy's
+      `compatible`, and had the same gap. Both now narrow by
+      `policy_compatible_escrows` (`escrow_selection.py`) before choosing (D3),
+      and the delta states it. Tests in
+      `domains/api/buying-alkahest/tests/unit/test_buy_session.py`:
+      `test_a_buy_chooses_among_the_chains_of_escrows_the_policy_admits` and
+      `test_a_negotiation_chooses_among_the_chains_of_escrows_the_policy_admits`,
+      each refused with exit 2 ("accepts several configured chains") before
+      the fix.
+- [x] P2.2 **No second escrow for an unrecorded creation (F5).** `settle
+      --from` refuses before any chain call, exit 4, recording
+      `escrow_create_refused`, when the run started a creation and recorded
+      no escrow after it, except a creation that could not derive its release
+      condition or returned no escrow (`escrow_creation_unresolved`, D5); the
+      delta states it, and the missing recovery path is an unowned row. Tests:
+      the parametrised
+      `test_an_escrow_creation_is_unresolved_only_when_it_may_have_reached_the_chain`
+      and, through the real run log,
+      `tests/integration/test_resume.py`
+      `test_a_creation_whose_outcome_was_never_recorded_funds_no_second_escrow`,
+      which before the fix went on to derive a second escrow's terms.
+- [x] P2.3 **The dead token filter (F6).** `select_escrow_entry` and its
+      helpers lose `token_contract_filter`, which every caller passed as
+      `None`; the preference context's field stays, set to `None`. The VM
+      buyer's own copy is unchanged.
+- [x] P2.4 **Documents (F2, F3, F4).** The proposal names each decision's
+      destination and describes the wallet as D2 built it; the design's two
+      deferrals and D5's gap are unowned rows; section 2 is the workflow's
+      closeout as it now stands.
+
 ## 2. Closeout
 
-Per `arkhai-change-workflow`'s guidance, "Closeout", with this repository's parts in `openspec/README.md#this-repositorys-closeout-parts`.
+Per `arkhai-change-workflow`'s guidance, "Closeout", with this repository's parts in `openspec/README.md#this-repositorys-closeout-parts`, in that guidance's order.
 Closeout changes documentation only; a part needing a code edit returns the
 change to implementation.
 
-- [ ] 2.1 **Comment hygiene.** `make check-comment-hygiene` passes.
-- [ ] 2.2 **Import placement.** The imports section 1 added are module-level,
-      or their task note records why not.
+- [ ] 2.1 **Comment hygiene.** `change-workflow check change-names
+      derive-buyer-settlement-inputs --base origin/dev`, `change-workflow
+      check task-references derive-buyer-settlement-inputs --base
+      origin/dev`, and `make check-comment-hygiene`, with the stale agent
+      worktrees parked. The change-names check may report only the `owner`
+      fields of the four exception rows of `docs/development/ARCHITECTURE.toml`
+      (287, 295, 303, 311; row 220 of the change index), which the owner
+      accepted for this change's triages, Comment hygiene, and every
+      pre-commit of its closeout and archive cleanup (log seq 2: "Yes, accept
+      and push"); any other report stops the step.
+- [ ] 2.2 **Import placement.** The imports section 1, its review round and
+      P2 added are module-level, or their note records why not.
 - [ ] 2.3 **Documentation compliance.** Re-check D1–D7 against the placement
-      rules and the record below.
-- [ ] 2.4 **Narrative compression.** Shorten section 1's notes.
+      rules and the record below, and D5's resume against
+      `AlkahestBuyerStage`'s `submit_settlement` and `wait_settlement`
+      collaborators, which `move-api-family-kit-into-domains` added.
+- [ ] 2.4 **Narrative compression.** Shorten the notes of section 1, its
+      review round and P2; the design's "Versions" table and task 1.5's
+      counts give way to the latest validation.
 - [ ] 2.5 **Roadmap currency.** No roadmap goal names this gap; record that
       disposition.
-- [ ] 2.6 **Campaign index currency.** Update this change's row in
-      `openspec/changes/README.md`.
-- [ ] 2.7 **Packaging.** `make check-packaging`, then
-      `make check-architecture-change CHANGE=derive-buyer-settlement-inputs`
-      (the change owns no exception row).
-- [ ] 2.8 **End-to-end pipeline.** Record the run and that `e2e_credits_deal`
-      bought without `--chain`.
+- [ ] 2.6 **Campaign index currency.** This change's row in
+      `openspec/changes/README.md`, status `in closeout`, and the kit goal's
+      graph line; `change-workflow check index`.
+- [ ] 2.7 **Packaging.** `change-workflow run pre-archive
+      derive-buyer-settlement-inputs`: `make check-packaging`, then `make
+      check-architecture-change` (the change owns no exception row).
+- [ ] 2.8 **End-to-end pipeline.** Record the latest passing validation's run
+      and that `e2e_credits_deal` bought without `--chain`.
 - [ ] 2.9 **Promotion.** Write `openspec/specs/api-family/architecture.md`'s
       note on where the buyer-side Alkahest stage derives each input (D2–D5);
       complete the record below.
-- [ ] 2.10 **Documentation citations.** `make check-doc-citations
-      CHANGE=derive-buyer-settlement-inputs`; then
-      `openspec validate derive-buyer-settlement-inputs --strict`.
-- [ ] 2.11 **Archival.** `openspec archive derive-buyer-settlement-inputs -y`,
-      after `compose-api-family-kit` and `keep-buyer-credentials-private`.
+- [ ] 2.10 **Guidance placement.** The change wrote no guidance; record that,
+      and `make check-guidance`.
+- [ ] 2.11 **Documentation citations.** `make check-doc-citations
+      CHANGE=derive-buyer-settlement-inputs` and `make check-citations
+      CHANGE=derive-buyer-settlement-inputs CHANGE_BASE=origin/dev`; then
+      `change-workflow openspec validate derive-buyer-settlement-inputs
+      --strict`.
+- [ ] 2.12 **Archival.** `change-workflow openspec archive
+      derive-buyer-settlement-inputs -y`, which merges the `api-family` and
+      `buyer-orchestration` deltas.
 
 ## Design promotion record
 
 | Accepted decision | Permanent location |
 |---|---|
 | D1, D6 — the stage contributes no override option; the flags are gone without a window | `openspec/specs/api-family/spec.md` ("A buyer stage adds no mechanism override to a normal command"); `openspec/specs/buyer-orchestration/spec.md` ("The API-credit buyer derives its Alkahest inputs") |
-| D2–D5 — wallet, chain, token, decimals, and escrow identity derived; the `--yes` refusal; explicit prices scaled after selection | `openspec/specs/buyer-orchestration/spec.md` ("The API-credit buyer derives its Alkahest inputs"); `openspec/specs/api-family/architecture.md` (where the buyer-side Alkahest stage derives each input) |
+| D2–D5 — wallet, chain, token, decimals, and escrow identity derived; the chain chosen among policy-negotiable escrows and the `--yes` refusal; explicit prices scaled after selection; no second escrow for an unrecorded creation | `openspec/specs/buyer-orchestration/spec.md` ("The API-credit buyer derives its Alkahest inputs"); `openspec/specs/api-family/architecture.md` (where the buyer-side Alkahest stage derives each input) |
 | D7 — scenario and cookbook migrated | `docs/cookbooks/vllm-apicredits-seller.md`; test code |
-| Deferred — a default settlement chain setting | `design.md` "Deferred" (no permanent home until a change takes it) |
+| Deferred — a default settlement chain setting, per-mechanism explicit prices, recovery of an escrow whose creation went unrecorded | `openspec/changes/README.md`, the kit goal's "No change owns these yet." |
+| Roadmap currency | None: no roadmap goal names this gap |
+| Campaign index currency | `openspec/changes/README.md`: this change's row and the kit goal's graph line, and the three unowned rows its deferrals and review 02 added |
