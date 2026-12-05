@@ -4,13 +4,10 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-import injected_time
 from market_deal_servicing import EndSession
 from market_deal_servicing.end import PhysicalResult
 from market_deal_servicing.evidence import transaction
-from market_deal_servicing.journal import atomic
 
-from market_storefront.delivery_records import record_delivery_end
 from market_storefront.services.capacity_client import (
     build_capacity_runtime, build_fulfillment_client, capacity_binding_for_listing,
 )
@@ -89,9 +86,3 @@ class VmPhysicalEnd:
         )
         # A terminate acknowledgement is not capacity-release proof.
         return PhysicalResult(progress="tearing_down", done=False)
-
-
-async def request_delivery_end(db, negotiation_id, *, source_ref, cause, clock=injected_time.now):
-    now = clock()
-    with transaction(db.db_path) as conn, atomic(conn):
-        return record_delivery_end(conn, negotiation_id, source_ref=source_ref, cause=cause, now=now)

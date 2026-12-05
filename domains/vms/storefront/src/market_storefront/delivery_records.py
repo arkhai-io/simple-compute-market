@@ -4,21 +4,39 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from datetime import datetime
 
 import injected_time
+from core_storefront.sqlite_client import read_listing_binding
 from market_arkhai_payments import ARKHAI_PAYMENTS_MECHANISM, PaymentSettlementData
 from market_core.schemas import Agreement
 from market_deal_lifecycle.adapters import PaymentSelector
 from market_deal_lifecycle.delivery import DeliveryPhase
 from market_deal_lifecycle.terms import decode_terms
-from market_deal_servicing import DeliveryRecord, EndSession, SellerDeal, SellerSession
+from market_deal_servicing import (
+    DeliveryRecord,
+    EndSession,
+    PoolBoundReader,
+    SellerDeal,
+    SellerSession,
+    UntrustedListing,
+    registration_funding_bound,
+)
 from market_deal_servicing.journal import FinalRequest
 from market_identity import Identity
 
+logger = logging.getLogger(__name__)
 
-def register_delivery(conn, negotiation_id):
-    """Register only verified commitment evidence, in its caller's transaction."""
+
+def register_delivery(conn, negotiation_id, *, pool_bound: PoolBoundReader | None = None):
+    """Register only verified commitment evidence, in its caller's transaction.
+
+    The deal's unconfirmed-funding bound is its pool's, resolved from the
+    Agreement's listing binding and read through ``pool_bound``; a path holding
+    no reader records the pool unresolved, which the next servicing cycle reads.
+    A listing with no trusted binding refuses the registration.
+    """
     if conn.execute("SELECT 1 FROM servicing_delivery WHERE negotiation_id=?", (negotiation_id,)).fetchone():
         return
     row = conn.execute(
@@ -45,6 +63,9 @@ def register_delivery(conn, negotiation_id):
         commitment_ref=commitment, start_at=start, term_end=start + agreement.duration_seconds,
         committed_at=committed,
         delivery_deadline_seconds=terms.delivery_deadline_seconds if terms else None,
+        unconfirmed_funding_seconds=registration_funding_bound(
+            agreement.listing_id, read_listing_binding(conn, agreement.listing_id), pool_bound,
+        ),
     ))
     # A payments deal with a rate part is not once-only; end service reads this
     # projection to refuse committing a deal it could not service.
@@ -62,7 +83,17 @@ def register_delivery(conn, negotiation_id):
 
 
 def record_delivery_end(conn, negotiation_id, *, source_ref, cause, now):
-    register_delivery(conn, negotiation_id)
+    """Record a settlement's end of the deal, registering it first.
+
+    A deal whose listing has no trusted binding was refused registration, so it
+    was never delivered or serviced: its end has no record to join, nothing is
+    journaled, and the settlement's own state stands as its account.
+    """
+    try:
+        register_delivery(conn, negotiation_id)
+    except UntrustedListing as exc:
+        logger.warning("settlement end of %s journals nothing: %s", negotiation_id, exc)
+        return None
     end = EndSession(conn)
     prior = next((item for item in end.requests(negotiation_id) if item.source_ref == source_ref), None)
     if prior is None:

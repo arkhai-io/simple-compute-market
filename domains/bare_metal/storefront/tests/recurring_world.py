@@ -17,6 +17,7 @@ import contextlib
 import dataclasses
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -37,9 +38,11 @@ from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
 from pytest import MonkeyPatch
 from storefront_client import StorefrontClient
 
+from arkhai_bare_metal_storefront.lifecycle_records import pool_bound_reader
 from arkhai_bare_metal_storefront.settlement_composition import (
     build_bare_metal_settlement_registry,
 )
+from arkhai_bare_metal_storefront.sqlite_client import SQLiteClient
 from loopback import serving
 from test_http_settlement import _CapacityClient, _ProvisioningClient
 from test_http_system import ADMIN_SIGNER, SELLER_SIGNER, _admin_client, _app, _derivation_runtime
@@ -140,13 +143,20 @@ class WorldSite(_CapacityClient):
 
     It serves the site's projection to the pool overrides, and places, commits
     and activates a deal's reservation at that site; while ``unreachable`` a
-    reserve fails before its effect, as an unreachable site's does.
+    reserve fails before its effect, as an unreachable site's does. ``clock``,
+    wall time unless given, stamps the activation, as the site's own clock does.
     """
 
-    def __init__(self, site: Site) -> None:
+    def __init__(self, site: Site, *, clock: Callable[[], int] | None = None) -> None:
         super().__init__()
         self._site = site
+        self._clock = clock
         self.unreachable = False
+
+    async def activate_lease(self, **request: Any) -> Any:
+        if self.activated_at is None and self._clock is not None:
+            self.activated_at = datetime.fromtimestamp(self._clock(), timezone.utc).isoformat()
+        return await super().activate_lease(**request)
 
     def site(self, site_id: str) -> Site:
         assert site_id == SITE
@@ -227,6 +237,7 @@ async def recurring_world(
     payments_section: bool = True,
     registry_recommendations: bool = False,
     projected: Mapping[str, Any] | None = None,
+    unconfirmed_funding_seconds: int | str | None = None,
 ) -> AsyncIterator[RecurringWorld]:
     """The running bare-metal app over one bounded pool, publishing the configured
     Alkahest clause beside the three payment clauses of ``payment_clauses``.
@@ -253,7 +264,10 @@ async def recurring_world(
     publishes no payment clause, as a storefront whose payments section was
     removed restarts. ``registry_recommendations`` composes no local dispute
     entry and uses the registry's recommendations alone, which startup reads
-    from the world's registry double. A settled deal is
+    from the world's registry double. ``unconfirmed_funding_seconds`` is the
+    bound every pool's policy tags state, a number or ``none``; ``None`` states
+    nothing. The storefront reads a deal's bound from its site projection
+    state, as its runtime wires it. A settled deal is
     delivered through the real delivery path: the world's site places,
     commits and activates its reservation, and provisioning reports its
     fulfillment active, so billing starts at the payments engine and the deal
@@ -262,17 +276,22 @@ async def recurring_world(
     declarations: dict[str, RateServicingDeclaration] = {}
     pools = []
     for index, (pool_id, deadline) in enumerate((projected or {POOL_ID: None}).items(), start=1):
-        row = pool(pool_id, member(f"r{index}", pool_id), policy_tags={"capacity_bounds": {
-            "bare_metal": {
-                "max_duration_seconds": MAX_DURATION_SECONDS,
-                "available_until_utc": AVAILABLE_UNTIL,
+        row = pool(pool_id, member(f"r{index}", pool_id), policy_tags={
+            "capacity_bounds": {
+                "bare_metal": {
+                    "max_duration_seconds": MAX_DURATION_SECONDS,
+                    "available_until_utc": AVAILABLE_UNTIL,
+                },
             },
-        }})
+            **({"unconfirmed_funding_seconds": unconfirmed_funding_seconds}
+               if unconfirmed_funding_seconds is not None else {}),
+        })
         if deadline is not None:
             row["pool_metadata"]["delivery_deadline_seconds"] = deadline
         pools.append(row)
     site = Site(*pools)
-    capacity = WorldSite(site)
+    # The site stamps its activations at the lifecycle's clock.
+    capacity = WorldSite(site, clock=clock)
     provisioning = WorldProvisioning()
     with MonkeyPatch.context() as patches:
         runtime = _derivation_runtime(
@@ -312,6 +331,12 @@ async def recurring_world(
         ]
         runtime = dataclasses.replace(
             runtime,
+            # A deal's unconfirmed-funding bound is read from the runtime's site
+            # projection state, as the composition root wires it.
+            db=SQLiteClient(
+                runtime.db.db_path, domain=runtime.domain,
+                pool_bound=pool_bound_reader(runtime.site_projections),
+            ),
             settlement_composition=composition,
             publication_clauses=tuple(
                 SettlementPublicationClause.model_validate(clause) for clause in clauses

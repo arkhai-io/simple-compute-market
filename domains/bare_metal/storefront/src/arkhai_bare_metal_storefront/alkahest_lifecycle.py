@@ -58,9 +58,6 @@ REJECTED = "alkahest_submission_rejected"
 # refusing it is left to an operator rather than retried again.
 REJECTION_BOUND = 3
 
-# Settlement outcomes that end a deal without paying for it.
-_UNCOLLECTED_ENDS = frozenset({"expired", "reclaimed", "failed"})
-
 
 class BareMetalAlkahestFulfillmentError(RuntimeError):
     """The Alkahest step could not advance, and the worker should retry."""
@@ -191,29 +188,9 @@ class BareMetalAlkahestLifecycle:
     async def terminal(
         self, record: SettlementObligationRecord, state: str, reason: str | None
     ) -> None:
-        """End the lease of a deal whose settlement ended without collection.
-
-        Only a settlement that has ended (expired, reclaimed, or failed) ends
-        the service; a collected one was paid for, and an obligation waiting
-        for an operator has not ended. A deal whose fulfillment never reserved
-        capacity has no lease to end. Terminating a lease the site is already
-        ending returns it as it is, so a repeated call changes nothing.
-        """
-
-        if state not in _UNCOLLECTED_ENDS:
-            return
-        lifecycle = await self.db.load_bare_metal_fulfillment_lifecycle(
-            negotiation_id=record.agreement_ref
-        )
-        if lifecycle is None or not lifecycle.get("capacity_reservation_id"):
-            return
-        if lifecycle.get("state") == "released":
-            return
-        await self.fulfillment_service().end_lease(
-            negotiation_id=record.agreement_ref,
-            capacity_reservation_id=str(lifecycle["capacity_reservation_id"]),
-            reason=f"settlement_{state}" + (f": {reason}" if reason else ""),
-        )
+        """Nothing further: whether a terminal settlement ends delivery, and the
+        lease's end, are the runtime's terminal-settlement step's, which runs
+        before this entry's servicing is told."""
 
     async def _lease_ready_evidence(
         self, record: SettlementObligationRecord

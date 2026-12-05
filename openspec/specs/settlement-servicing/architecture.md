@@ -28,6 +28,8 @@ An Alkahest fulfillment publishes on chain only the digest of its lease-ready ev
 
 Every step scheduled for retry is logged at warning with its obligation, operation, and error, whether or not a storefront composed an event callback, so a failing step is never silent; each storefront that composes the worker also composes its callback, writing its `claims` stage events.
 
+**A terminal outcome reaches end service through the kit's one step.** When the worker finds an obligation terminal it reports the outcome through its terminal callback, which each compute storefront wires to `kit/deal-servicing`'s one terminal-settlement step, composed with the compute family's classifier. `expired`, `reclaimed` and `failed` end the deal's delivery at the instant the storefront observes them, classified as a payment `terms` stop is; `collected` and `manual_required` end nothing, and a `manual_required` obligation stays on operator status among those the runtime counts as waiting for an operator (`count_manual_required`). The step decides from the record's own collection and reclaim state before the outcome reported, since the worker reports a succeeded collection as a generic `terminal`. The runtime only reports; end service decides what the report ends ([deal lifecycle, "Package and counterpart boundaries"](../deal-lifecycle/architecture.md#package-and-counterpart-boundaries)).
+
 The administrator's settle wait (`GET /api/v1/admin/settle/{ref}/wait`) is the settlement-runtime kit's `SettlementAdminRouteService`, and the kit decides what a reference names. At each poll it resolves the reference afresh (`SettlementLookup.resolve`): by the settlement evidence whose settlement reference it is — an Alkahest escrow, an Arkhai payments transaction — and otherwise by the evidence of the negotiation it names, whatever the mechanism, since evidence may be recorded, or its reference established, while the wait runs. A reference that resolves to nothing is a poll that found nothing terminal. The kit owns the terminal states, `ready`, `failed` and `ended` — delivered, or never to be. A storefront supplies only its two evidence lookups, by settlement reference and by negotiation, each returning `market_core.SettlementEvidence` or nothing, and its delivery status for a resolved settlement, which the wait returns to the administrator as reported. So every storefront answers a payments deal by its negotiation or its transaction, and an Alkahest deal by its escrow, in the same way; a domain-local resolution would let one storefront's wait miss a deal another's finds. The resolver is a public kit operation, so another caller can resolve a reference the same way without waiting.
 
 The wait treats a failed read, a lookup's or the delivery status's, as a poll that reached nothing terminal and returns the last error beside `ready: false` at its deadline, so a site briefly unreachable does not fail a wait that would have succeeded; a refusal, such as a settlement the storefront does not know, is an answer and ends the wait. Bare metal's delivery status keeps its live fulfillment read and also wakes the obligation's servicing once it finds delivery ready, which a scenario holding the servicing loops relies on; it wakes one only for evidence whose source names an obligation, the Alkahest path, since a payments deal adopts no settlement-runtime obligation. Each buyer-facing settle status route still resolves a reference its own way, and each domain keeps its own settlement evidence table.
@@ -272,6 +274,16 @@ authority's structured code: `transaction_stopped` at `start` is a delivery end,
 `insufficient_held_funds` is reconciled from a read, `hold_matured` surfaces the
 shortfall and the case path, and `insufficient_funds` at buyer approval is
 `PaymentApprovalInsufficientFunds`; transport and server errors stay unknown.
+
+**A rate observation yields an instant, never a money figure.** Beside authorizing
+phases, a verified rate observation is used for the instant it reports a deal paid
+through: the watch saves the view on every verified read, and end service bounds how
+long it serves past the saved view's `deadline` while no later read confirms it
+([deal lifecycle, "One end instant, transactional admission"](../deal-lifecycle/architecture.md#one-end-instant-transactional-admission)).
+No storefront derives a funded instant, or any money figure, from a balance, an amount
+or a rate of its own: money moves and is priced only at the payment authority, and a
+storefront dividing a funded amount by a price would be a second ledger that can
+disagree with the first.
 
 Watch keeps payment/dispute cursors independent and last verified history separate
 from the current refresh outcome. Respondent discovery signs or contests from

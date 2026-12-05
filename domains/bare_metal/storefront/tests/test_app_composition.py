@@ -20,6 +20,8 @@ from core_storefront.identity_authority import (
     StorefrontIdentityAuthority,
 )
 
+from market_capacity_publication import PoolBoundUnavailable
+from market_deal_servicing import PoolBound
 from market_identity import Ed25519Signer, Eip191Signer, ExactRetry, TrustedIdentitySet
 from market_settlement_runtime import SettlementPublicationClause
 from settlement_compositions import alkahest_composition
@@ -439,6 +441,27 @@ def test_the_runtime_s_composition_reads_pool_deadlines_from_its_projection_stat
 
     assert runtime.settlement_composition.delivery_deadline_for_pool(SITE_ID, "pool-1") == 900
     assert asked == [(SITE_ID, "pool-1")]
+
+
+@pytest.mark.parametrize(("answer", "read"), [(900, 900), (None, None), ("unavailable", PoolBound.UNAVAILABLE)])
+def test_the_runtime_reads_pool_bounds_from_its_projection_state(monkeypatch, tmp_path, answer, read):
+    """A deal's registration and each servicing cycle read its pool's bound
+    through the runtime's one projection state; a pool it cannot read answers
+    unavailable."""
+    runtime = _configured_runtime(monkeypatch, tmp_path)
+    asked: list[tuple[str, str]] = []
+
+    def projected(site_id, pool_id):
+        asked.append((site_id, pool_id))
+        if answer == "unavailable":
+            raise PoolBoundUnavailable("no generation held")
+        return answer
+
+    monkeypatch.setattr(runtime.site_projections, "pool_unconfirmed_funding", projected)
+
+    assert runtime.db.pool_bound(SITE_ID, "pool-1") == read
+    assert runtime.lifecycle.servicing().pool_bound(SITE_ID, "pool-1") == read
+    assert asked == [(SITE_ID, "pool-1")] * 2
 
 
 def _started_app(monkeypatch, tmp_path, document=None, *, migrated=True):

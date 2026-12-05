@@ -197,6 +197,9 @@ class VmComputeDealDriver(VmDealDriverBase):
     #: scenario buying by discovery names its own, so a query by model finds
     #: only its listing.
     gpu_model: str = E2E_DEAL_GPU_MODEL
+    #: The pool's ``unconfirmed_funding_seconds`` tag: a whole number of
+    #: seconds or ``none``; the pool states nothing when unset.
+    unconfirmed_funding: int | str | None = None
 
     def seed_supply(self) -> None:
         """Register this scenario's executor and declare its sellable capacity.
@@ -217,6 +220,7 @@ class VmComputeDealDriver(VmDealDriverBase):
                 "region": "California, US",
                 "sla": "90.0",
             },
+            unconfirmed_funding=self.unconfirmed_funding,
         )
         assert host.host_id == self.host
         refresh_storefront_projections(self.storefront_admin_client)

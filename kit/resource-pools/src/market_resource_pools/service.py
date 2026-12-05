@@ -19,6 +19,7 @@ from market_resource_pools_contracts.hints import (
     LISTING_SHAPES_POLICY_TAG,
     PRICING_POLICY_TAG,
     SLA_POLICY_TAG,
+    UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG,
     PoolDeclarationProblem,
     pool_declaration_problems,
     validate_delivery_deadline,
@@ -26,6 +27,7 @@ from market_resource_pools_contracts.hints import (
     validate_listing_shapes,
     validate_pricing_rates,
     validate_sla_preference,
+    validate_unconfirmed_funding,
 )
 from .pool_config_handler import PoolConfigHandler
 from market_resource_pools_contracts import (
@@ -570,6 +572,15 @@ class ResourcePoolService:
                             path=f"{base}.policy_tags.{DELIVERY_DEADLINE_SECONDS_POLICY_TAG}",
                             code="invalid_delivery_deadline",
                             message=deadline_problem,
+                        )
+                    )
+                    entry_valid = False
+                for funding_problem in validate_unconfirmed_funding(tags):
+                    problems.append(
+                        PoolValidationProblem(
+                            path=f"{base}.policy_tags.{UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG}",
+                            code="invalid_unconfirmed_funding",
+                            message=funding_problem,
                         )
                     )
                     entry_valid = False

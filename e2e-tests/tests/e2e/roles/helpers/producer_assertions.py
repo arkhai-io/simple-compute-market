@@ -807,6 +807,31 @@ def assert_payer_surrender_ruled(
     ])
 
 
+def assert_seller_failure_filed(record: list[Mapping[str, Any]], *, case_ref: str, payee: str,
+                                ended_at: int) -> None:
+    """A seller's ``delivery_end`` filing on its own failure to serve a
+    delivered deal, as the dispute authority recorded it.
+
+    Exact: the case filed once by the payee, its claim ``delivery_end`` with
+    cause ``payee`` and ``delivered`` true. By relation: the claimed end the end
+    the storefront recorded. Everything else is ignored (module docstring).
+    """
+    case = f"case {case_ref}"
+    filed = _case_entries(record, case_ref, "filed")
+    entry: Mapping[str, Any] = filed[0] if filed else {}
+    require(f"the seller's failure filing of {case}", [
+        Check(f"{case}: filed entries", len(filed), 1),
+        Check(f"{case}: the filing's actor", entry.get("actor", ABSENT), payee),
+        Check(f"{case}: the filed claim's kind", field(entry, "filing.request.kind"),
+              "delivery_end"),
+        Check(f"{case}: the filed claim's cause", field(entry, "filing.request.cause"), "payee"),
+        Check(f"{case}: the filed claim's delivered", field(entry, "filing.request.delivered"),
+              True),
+        Check(f"{case}: the filed claim's ended_at", field(entry, "filing.request.ended_at"),
+              ended_at, "the end the storefront recorded"),
+    ])
+
+
 def assert_non_delivery_ruled(
     record: list[Mapping[str, Any]], snapshot: Mapping[str, Any], *, case_ref: str, payee: str,
     agreement_start: int, authority: str, penalty: int, period_price: int, period_seconds: int,

@@ -152,6 +152,34 @@ FUNDS_EXHAUSTED_ORDER = [
     *DELIVERY, RESERVATION, "Exhaustion07_FundsRunOut", *TEARDOWN,
     "Exhaustion08_BuyerToldANewDealIsNeeded",
 ]
+#: Funds running out with the payment authority out of reach, on a pool stating
+#: a bound: the storefront's read of the funded instant, the authority put out
+#: of reach, the deal ended at the instant plus the bound and torn down from
+#: there, and the end resolved once the authority is read again. The second
+#: payer funded the first reservation alone, so the part is reserved before the
+#: read, which the further reservation leaves where it was, and the buyer is
+#: told after the teardown.
+UNCONFIRMED_EXHAUSTED_ORDER = [
+    *READINESS, "Unconfirmed00_PayerFundedThroughTheFirstReservation", *PURCHASE, *DELIVERY,
+    RESERVATION, "Unconfirmed06_StorefrontReadsTheFundedInstant",
+    "Unconfirmed07_PaymentAuthorityOutOfReach", "Unconfirmed08_EndedAtTheBound",
+    "Unconfirmed09_FundsHadRunOut", *TEARDOWN, "Exhaustion08_BuyerToldANewDealIsNeeded",
+]
+#: The same on a deal in fact reserved further: the reservation follows the
+#: read, so the storefront does not see it before the outage.
+UNCONFIRMED_FUNDED_ORDER = [
+    *READINESS, *PURCHASE, *DELIVERY, "Unconfirmed06_StorefrontReadsTheFundedInstant",
+    RESERVATION, "Unconfirmed07_PaymentAuthorityOutOfReach", "Unconfirmed08_EndedAtTheBound",
+    "Unconfirmed09_SellerFailureFiled", *TEARDOWN,
+]
+#: A pool stating none: the same read, reservation and outage, the deal served
+#: on past the funded instant and read again, then the maximum term's row.
+UNCONFIRMED_NONE_ORDER = [
+    *READINESS, *PURCHASE, *DELIVERY, "Unconfirmed06_StorefrontReadsTheFundedInstant",
+    RESERVATION, "Unconfirmed07_PaymentAuthorityOutOfReach", "Unconfirmed08_NoneServesOn",
+    "Unconfirmed09_ReadableAgain", "MaximumTerm07_TermEnds", *TEARDOWN,
+    "MaximumTerm08_NotFundsRunningOut",
+]
 #: A spot seller's preemption: the notice held, the stop taking effect inside
 #: the part's first reservation, and the payer's return after the teardown.
 PREEMPTION_ORDER = [
@@ -307,7 +335,8 @@ LIVE_ORDER = [*READINESS, *PURCHASE, *DELIVERY]
 #: Each stage, shared or a domain's own, that sets lane time past the part's
 #: first reservation, which the reservation must precede in its module.
 SETS_PAST_THE_FIRST_RESERVATION = (
-    "Exhaustion07_FundsRunOut", "MaximumTerm07_TermEnds", "SellerFiling10_RulingApplied",
+    "Exhaustion07_FundsRunOut", "MaximumTerm07_TermEnds", "Unconfirmed08_EndedAtTheBound",
+    "Unconfirmed08_NoneServesOn", "SellerFiling10_RulingApplied",
     "HeldRuling10_StopAnswerLost", "Revision08_SellerFailsLater",
     "Revision10_EarlierRulingApplied",
 )
@@ -324,6 +353,9 @@ ORDERS = {
             ("test_maximum_term.py", MAXIMUM_TERM_ORDER),
             ("test_notice_buyer_stop.py", NOTICE_BUYER_STOP_ORDER),
             ("test_notice_refused.py", NOTICE_REFUSED_ORDER),
+            ("test_funding_unconfirmed_exhausted.py", UNCONFIRMED_EXHAUSTED_ORDER),
+            ("test_funding_unconfirmed_funded.py", UNCONFIRMED_FUNDED_ORDER),
+            ("test_funding_unconfirmed_none.py", UNCONFIRMED_NONE_ORDER),
         )
     },
     **{
