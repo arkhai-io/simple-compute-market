@@ -7,7 +7,8 @@ tags: [engineering, implementation]
 How production code is written: what it guards against, what it builds rather than
 reuses, how shared behaviour is composed and classes are related, how a service's
 layers divide the work, which operations are safe to repeat, where a process reads
-the time, and how a long-running worker is driven by hand.
+the time, how a long-running worker is driven by hand, and what an operational
+command does when run with no arguments.
 
 ## No speculative guard code
 
@@ -191,3 +192,25 @@ never implements alternate lifecycle transitions. Diagnostic responses are bound
 and may expose aggregate state counts, claim ages, and failure counts, but not
 credentials or unbounded provider payloads. A test drives such a worker through these
 controls ([Test seams](test-seams.md#pause-the-loop-then-advance-it-explicitly)).
+
+## An operational command changes nothing when run bare
+
+An operational command or build target — one an operator, a job, or a deployment
+runs to change state outside a service's routine startup, such as a backfill, a
+repair, an upgrade step, a deletion, a deployment, or publishing a release's
+artifacts — causes side effects only when an explicit flag or parameter asks for
+them (`--apply`, or for a build target a variable such as `APPLY=1`). Run bare, it
+reports what it would do, or refuses, and changes nothing.
+
+- A command that destroys data reports what it would destroy — how many records,
+  which keys — before any flag makes it act.
+- A command that needs an input to act safely, such as an expected count or a
+  target, refuses without it rather than assume a default. A required parameter
+  naming the target meets the rule, since without it the command refuses.
+
+The invocation is the last guard: a mistyped job, a job definition copied from an
+environment where the work is done, or a runner that drops or replaces the arguments
+then costs a report, not data. A migration a deployment runs on every rollout is
+routine and outside the rule: running it again changes nothing, and its check mode is
+its preview ([Migrations](migrations.md#a-check-mode-previews)). A deployment's
+harmless run is its check ([Deployment](deployment.md#a-deployment-checks-before-it-deploys-through-the-same-command)).
