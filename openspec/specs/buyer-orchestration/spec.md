@@ -415,7 +415,8 @@ MUST end naming that the run was accepted before release conditions were recorde
 #### Scenario: A run is resumed with only an accepted proposal
 
 - **WHEN** a buyer resumes a run whose run-log holds the accepted proposal, the Agreement,
-  the seller's plan, and the listing's recorded release conditions, but no escrow
+  the seller's plan, and the listing's recorded release conditions, but no escrow and no
+  started escrow creation that may have funded one
 - **THEN** it derives the escrow from the accepted proposal and the recorded conditions at
   the Agreement's exact amount, requires it to equal the seller's plan, and creates it,
   rather than refusing
@@ -806,7 +807,7 @@ When settlement delivers a secret and the private store cannot save it, the buye
 
 ### Requirement: The API-credit buyer derives its Alkahest inputs
 
-The API-credit buyer's `buy`, `negotiate`, and `settle` commands MUST NOT accept an EVM address, signing key, chain, token, decimals, or escrow identity on the command line. They MUST take the wallet from the buyer's configuration; the chain from the configured chains named by the listing's accepted escrows that the buyer's policy can negotiate, prompting when several match and refusing under `--yes` with the listing and the candidates named; the token from the selected accepted escrow and its decimals from the chain; and, on settle, the chain and escrow identity from the accepted run. `settle` MUST NOT create an escrow when the run recorded an escrow creation whose outcome it never recorded, and MUST refuse before any chain call, naming the run. Explicit display prices MUST be scaled with the decimals of the selected option's token, and refused when the selected options' tokens disagree on decimals or the selected listings settle through more than one mechanism.
+The API-credit buyer's `buy`, `negotiate`, and `settle` commands MUST NOT accept an EVM address, signing key, chain, token, decimals, or escrow identity on the command line. They MUST take the wallet from the buyer's configuration; the chain from the configured chains named by the listing's accepted escrows that the buyer's policy can negotiate, prompting when several match and refusing under `--yes` with the listing and the candidates named; the token from the selected accepted escrow and its decimals from the chain; and, on settle, the chain and escrow identity from the accepted run. `settle` MUST NOT create an escrow, and MUST refuse before any chain call naming the run, when the run's last escrow creation recorded no escrow after it, unless `settle` recorded that creation ending before funding: no escrow it could derive, or none to create. Explicit display prices MUST be scaled with the decimals of the selected option's token, and refused when the selected options' tokens disagree on decimals or the selected listings settle through more than one mechanism.
 
 #### Scenario: A buyer passes a removed flag
 
@@ -820,8 +821,8 @@ The API-credit buyer's `buy`, `negotiate`, and `settle` commands MUST NOT accept
 
 #### Scenario: A listing accepts one configured chain
 
-- **WHEN** a listing's accepted escrows name exactly one configured chain
-- **THEN** the buyer settles on that chain without asking
+- **WHEN** a listing's accepted escrows the buyer's policy can negotiate name exactly one configured chain
+- **THEN** the buyer settles on that chain without asking which chain
 
 #### Scenario: An escrow the policy cannot negotiate names a second chain
 
@@ -830,8 +831,13 @@ The API-credit buyer's `buy`, `negotiate`, and `settle` commands MUST NOT accept
 
 #### Scenario: An escrow creation went unrecorded
 
-- **WHEN** `settle --from` resumes a run that started an escrow creation and recorded no escrow after it
+- **WHEN** `settle --from` resumes a run whose last escrow creation recorded no escrow and was not ended by `settle` before funding
 - **THEN** it refuses before any chain call, naming the run, and creates no escrow
+
+#### Scenario: An escrow creation ended before funding
+
+- **WHEN** `settle --from` resumes a run whose last escrow creation `settle` ended because it could derive no escrow or had none to create
+- **THEN** it does not refuse for that creation and derives the escrow again
 
 #### Scenario: Explicit prices in display units
 

@@ -244,9 +244,10 @@ chain, so explicit display prices are scaled after selection, from the
 selected matches, and refused when their tokens' decimals differ or the
 selected listings settle through more than one mechanism. A resumed settlement
 reads its chain from the accepted proposal or the run log, and its escrow from
-the run log's recorded `escrow_created`; a run that started a creation and
-recorded no escrow after it may already have funded one, so it creates none and
-refuses before any chain call.
+the run log's recorded `escrow_created`; a run whose last creation recorded no
+escrow may already have funded one, so unless `settle` recorded that creation
+ending before funding — no escrow it could derive, or none to create — it
+creates none and refuses before any chain call.
 
 ## The gate
 

@@ -248,6 +248,17 @@ change to implementation.
       normal command" and `buyer-orchestration` "The API-credit buyer derives
       its Alkahest inputs", each once and word for word as its delta states
       it; no other requirement changed. The index row links the archive.
+      *Correction (closeout review 04):* the permanent specifications were
+      corrected after the archive, the delta under `specs/` keeping its
+      wording as written. In `buyer-orchestration`, "The API-credit buyer
+      derives its Alkahest inputs" now states the refusal as
+      `escrow_creation_unresolved` applies it — the run's last creation,
+      recorded with no escrow after it, unless `settle` ended it before
+      funding (F2) — with a scenario for the exempt case, and its one-chain
+      scenario carries the policy narrowing (F3); the older "A buyer funds
+      only what it derives" scenario "A run is resumed with only an accepted
+      proposal" excludes a started creation that may have funded one (F1). The
+      api-family companion's "Mechanism stages" says the same as F2.
 
 ## Design promotion record
 
