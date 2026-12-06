@@ -485,9 +485,14 @@ double's basis (D17).
 The coordinator commits a sanitized summary under `docs/attachments/`, in a directory named for
 this change: each observation —
 the code-grant login, the device-grant login, rotation, logout, the web client — made,
-failed or unproven naming what a skipped stage lacked, with D11's provenance and the
-identifiers each stage logged. It names no hostname, private repository or private commit,
-and raw logs and records stay in the coordinator's storage
+failed or unproven naming what a skipped stage lacked, with D11's provenance. Each
+observation is stated as the relation its comparison proved — the certificate's subject
+the run's `ACCOUNT.SUBJECT`, the web client's request verifying under exactly the CLI's
+written-back principal — never by the account identifiers the stages log: the subject,
+the account's principal and an authority's principal stay in the coordinator's storage
+with the logs ([`repository-content.md`, "In a public repository"](../../../docs/guidance/engineering/repository-content.md#in-a-public-repository)).
+It names no hostname, private repository or private commit, and raw logs and records stay
+in the coordinator's storage
 ([`system-tests.md`](../../../docs/guidance/engineering/system-tests.md#locally-verifiable-and-external-topology-scenarios)).
 
 ### D14 — The roadmap and the index name this change as the qualification

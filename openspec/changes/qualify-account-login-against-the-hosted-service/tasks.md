@@ -1039,24 +1039,124 @@ together in the development environment on one SCM revision, runs
 `e2e_account_login_live` at the branch's code, and commits its summary. Touches the
 change's directory under `docs/attachments/`.
 
-- [ ] 7.1 Receive the coordinator's summary under `docs/attachments/`, in a directory
+- [x] 7.1 Receive the coordinator's summary under `docs/attachments/`, in a directory
       named for this change: per observation — the code-grant login, the device-grant
       login, rotation, logout, the web client — made, failed or unproven naming what a
       skipped stage lacked; the provenance `SOURCE_REVISION`, `TARGET_ALIAS`,
       `ACCOUNT_SERVICE_REVISION` and `WEB_CLIENT_REVISION`, the last two opaque labels;
-      the identifiers the stages logged; no hostname, private repository, private
-      commit, token, credential or raw log (D13; `system-tests.md`, "Locally
-      verifiable and external-topology scenarios";
+      each observation stated as the relation its comparison proved, naming no account
+      identifier — no subject, account principal or authority principal; no hostname,
+      private repository, private commit, token, credential or raw log (D13;
+      `system-tests.md`, "Locally verifiable and external-topology scenarios";
       `repository-content.md`). Verify: the public-content checks pass in
       `change-workflow run pre-commit`, and the source revision is the branch's code at
       the run.
-- [ ] 7.2 Confirm every observation made (D2). An unproven observation holds the change
+      Corrected: the task first asked for "the identifiers the stages logged", which
+      put the account's subject and principals in a public document against
+      `repository-content.md`; the owner chose relations instead, and D13 says so.
+      Done: the summary is
+      `docs/attachments/qualify-account-login-against-the-hosted-service/live-verification.md`,
+      the coordinator's commit `ecdc60516` on `4e43ccb93`. It replaced, through a
+      force push the owner approved, a first version that named account identifiers
+      (see the notes). It holds each observation's outcome, the four provenance
+      values, and the run settings (grace 60 s, clock bound 5 s, poll bound 120 s).
+      Each observation is stated as the relation its comparison proved: the subject
+      is `ACCOUNT.SUBJECT`, the certificate verifies under `ACCOUNT.ISSUER_ENTRY`,
+      the request verifies under exactly the CLI's written-back principal, and the
+      answer verifies under exactly `WEB_CLIENT_AUTHORITY`. It names no subject, no
+      principal, no hostname, private repository, token or raw log; a grep for
+      `ed25519:`, a UUID or a fingerprint finds none. The two build labels are, as
+      the summary states, the first 16 hex characters of the SHA-256 of each build's
+      full revision, not commit prefixes; the owner accepted that. The source
+      revision `4e43ccb93` is this branch's merge of `dev`, the parent of `HEAD`,
+      which adds only the summary, so it is the branch's code at the run. The
+      services ran `9755d0778`, as the owner ruled (log seq 68; see 7.2).
+      `scripts/check_public_content.py --base 4e43ccb93` and
+      `scripts/check_secrets.py --base 4e43ccb93` pass on the summary's commit;
+      `change-workflow run pre-commit`, whose own public-content checks scan the
+      staged edits, passes.
+- [x] 7.2 Confirm every observation made (D2). An unproven observation holds the change
       here for the deployment to meet the requirement it names; a failed comparison is
       reported to the producer and returns the change to design with the evidence; no
       fallback is written in advance. Verify: the summary states each of the five made.
-- [ ] 7.3 Verification point: 7.1 and 7.2 hold.
+      Done: the summary states all five made: the code-grant login, rotation, the
+      device-grant login, logout and the web client. It also says all nine of the
+      module's tests passed (`l00`, `01a`, `02a`–`02c`, `03a`, `03b`, `04a`, `05a`).
+      Each observation's description agrees with what its stage asserts:
+      - Rotation (`prove_reuse_refused`): two new tokens stored, then the superseded
+        token refused `invalid_grant` past the grace and the clock bound, then the
+        current token too (D3).
+      - The device grant (`assert_new_session`): a new session on the same profile,
+        subject and principal.
+      - Logout: the key and binding kept, the token refused (D8).
+      - The web client: a request with role `buyer` and no account, verified under
+        exactly the CLI's principal, answered by the named authority with a 2xx
+        carrying the request's ID, method and operation (D5).
+      What no stage asserts rests on the summary, and so on the deployment's word.
+      Some of it is a topology requirement the module cannot check (D2, D5,
+      `e2e-tests/README.md`):
+      - Stage 05a logs the operation `listing.list` and the exact status 200, but
+        asserts neither.
+      - The run trusted the system roots alone, with no `SSL_CERT_FILE` or
+        `SSL_CERT_DIR`; the module only leaves out `CA_BUNDLE_PATH` (D1, D11).
+      - `ACCOUNT.ISSUER_ENTRY` is the entry the deployment's registries pin.
+      - The web client's request and answer are a pair.
+      - The corpus came from the revision's kit wheels, and `market` was installed
+        from the source revision's wheels.
+      One SCM revision (D2): the deployed services ran `9755d0778`, not the source
+      revision `4e43ccb93`. The owner admitted that difference (log seq 68),
+      describing it as only `core/buyer` and lockfiles. The actual difference, as
+      the summary's topology note lists it, also covers the bare-metal buyer's
+      version and `arkhai-core-buyer` floor, one VM storefront integration test, and
+      the root Makefile's e2e target. None of these is code a deployed service runs,
+      so the ruling's basis holds, and the requirement counts as met under it.
+      D2's text does not yet record the ruling.
+      No observation is unproven or failed, so nothing is reported to the producer
+      and nothing returns to design.
+- [x] 7.3 Verification point: 7.1 and 7.2 hold.
       End-to-end: `e2e_account_login_live`, run by the coordinator, not by the
       pipeline. Nothing is owed to validation.
+      Done: 7.1 and 7.2 hold. End-to-end confirmed: the coordinator ran
+      `e2e_account_login_live` against the development environment (the summary). No
+      pipeline lane runs it, so validation's pipeline result is evidence for the
+      lane twin `e2e_account_login` only. Nothing is owed to validation.
+
+### Notes
+
+- What the section changed: 7.1's and D13's correction, these notes, and the fix
+  to the index row below. The coordinator's summary is its own commit; this
+  section did not edit it. Section 7 wrote no code.
+- A fix outside the plan: the index check (`change-workflow check index`) failed on
+  `openspec/changes/README.md`, reporting 4 cells under a header of 2. The cause was
+  an unowned-gap row that came in with the `dev` merge (`9755d0778`). Its
+  `git grep -E` pattern had unescaped `|` inside a code span, and each `|` split
+  the table cell. Escaping them as `\|` would render correctly but break the
+  command when copied from the raw file, so the pattern is now three `-e` options
+  with no pipe. It still finds the row's 39 lines, and the check passes.
+- The first summary named the test account's subject, the account's
+  principal and the registry's principal, as D13 and 7.1 then asked ("the
+  identifiers the stages logged"). That conflicted with `repository-content.md`,
+  "In a public repository", which refuses account identifiers, and no exception
+  admits them; the account is the one a person also signs in on. Its build labels
+  had the shape of commit prefixes, and its topology note said `kit/` was
+  unchanged though `kit/deal-lifecycle-buyer/uv.lock` differs. The public-content
+  checker matches only private paths and plan names, and gitleaks only
+  credentials, so neither could catch any of this; the fresh-context check did.
+  The owner chose relations in place of identifiers and approved the
+  coordinator's force push. `ecdc60516` replaced the first summary on the remote
+  branch, but not on the remote itself: a commit pushed once stays fetchable by
+  its id, so those identifiers remain readable until the owner has the remote
+  purge it. These notes deliberately do not give that id. The labels are stated as truncated SHA-256 digests of the revisions,
+  and the `kit/` sentence names the lockfile. D13 and 7.1 now ask for relations.
+  The stage module still logs subjects and principals, which is right: logs stay
+  in the coordinator's storage, and the summary is where they are sanitized.
+- The deployment's first run stopped at collection because its config directory
+  had no base `config.yml`. That was the deployment's setup, not a repository
+  defect: `e2e-tests/README.md` already says `CONFIG_DIRECTORY` holds
+  `config.yml`.
+- Handoff for closeout (section 8): 8.5, 8.6, 8.8 and 8.9 cite the summary at
+  `ecdc60516`. The index row's Notes still say the run waits on the
+  topology; 8.6 rewrites them.
 
 ## 8. Closeout
 
