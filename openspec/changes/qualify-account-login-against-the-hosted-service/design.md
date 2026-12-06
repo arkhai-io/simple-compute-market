@@ -121,6 +121,21 @@ requirement; the account service's and the web client's builds are labelled by o
 identifiers. No release candidate and no release is named: the change cuts none
 (the workflow's "A change cuts no release").
 
+This change's run did not meet the one revision, and the owner admitted it under this
+decision (workflow log seq 68). The development environment's SCM services ran
+`9755d0778`, the `dev` revision this branch merges, and the web client's corpus was
+generated from kit wheels byte-identical to that revision's builds; the `market` CLI came
+from `4e43ccb93`, this branch's merge of it. Outside `openspec/`, `docs/`, `e2e-tests/` and
+`tools/`, the two differ only in `core/buyer`, the CLI and its tests; lockfiles; the
+bare-metal buyer's version and `arkhai-core-buyer` floor; one VM storefront integration
+test; and the root `Makefile`'s e2e target. None is code a deployed service runs, and
+`kit/identity` and `kit/authenticated-requests`, from which the corpus is generated, are
+unchanged between them, so the services the run observed and the corpus it verified are
+those the source revision would deploy and generate. The summary records the difference
+([`live-verification.md`](../../../docs/attachments/qualify-account-login-against-the-hosted-service/live-verification.md)).
+The topology requirement stays one revision: the admission rests on that file-by-file
+comparison, which a stated allowance could not carry to a later run.
+
 Every observation is required: the code-grant login, the device-grant login, rotation,
 logout and the web client. An unproven observation holds the change at live verification
 for the deployment to meet the requirement it names. A failed comparison is the producer

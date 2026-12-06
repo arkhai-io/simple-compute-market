@@ -1110,7 +1110,8 @@ change's directory under `docs/attachments/`.
       version and `arkhai-core-buyer` floor, one VM storefront integration test, and
       the root Makefile's e2e target. None of these is code a deployed service runs,
       so the ruling's basis holds, and the requirement counts as met under it.
-      D2's text does not yet record the ruling.
+      D2 records the ruling and keeps the topology requirement one revision
+      (triage of review 56, F1).
       No observation is unproven or failed, so nothing is reported to the producer
       and nothing returns to design.
 - [x] 7.3 Verification point: 7.1 and 7.2 hold.
@@ -1157,6 +1158,20 @@ change's directory under `docs/attachments/`.
 - Handoff for closeout (section 8): 8.5, 8.6, 8.8 and 8.9 cite the summary at
   `ecdc60516`. The index row's Notes still say the run waits on the
   topology; 8.6 rewrites them.
+- Round 3's triage (review 56, F1): the accepted run did not meet D2's one SCM
+  revision, and nothing in the design said so. The owner chose to record the
+  seq-68 ruling in D2 and keep the topology requirement one revision, leaving the
+  delta and `e2e-tests/README.md` unchanged. D2 now names the two revisions, which
+  of the services, the CLI and the corpus each supplied, the paths that differ and
+  why none is code a deployed service runs; 7.2's note points to it. Checks: no
+  code changed, so no suite ran; `change-workflow run pre-commit` passed on the
+  final edits ("every check of qualify-account-login-against-the-hosted-service
+  passed", then "pre-commit at `cb1be6640`: passed, exit 0"). The
+  fresh-context check of the diff against `cb1be6640` confirmed the list of
+  differences, the unchanged identity kits and the link, and found two faults,
+  both fixed: the first wording credited the corpus to `4e43ccb93` where the
+  summary attests wheels byte-identical to `9755d0778`'s builds, and it named the
+  workflow log "change log".
 
 ## 8. Closeout
 
