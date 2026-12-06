@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-core-buyer"
-version = "0.10.0"
+version = "0.10.1"
 license = "MIT"
 description = "Core buyer role shell and orchestration contracts"
 requires-python = ">=3.12"
@@ -59,7 +59,7 @@ dev = [
     "pytest>=8.3.4,<9.0.0",
     # The account service's double, whose application the login tests run in
     # process through Starlette's test client, and its controls.
-    "account-lane-double>=0.1.0",
+    "account-lane-double>=0.2.0",
     "lane-double-controls>=0.3.0",
     "starlette>=0.40,<0.47",
     # The login tests install an in-memory backend through keyring's own

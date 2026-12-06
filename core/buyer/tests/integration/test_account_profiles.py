@@ -6,7 +6,9 @@ cached certificate when its refresh token cannot be deleted."""
 from __future__ import annotations
 
 import base64
+import fcntl
 import os
+import stat
 import uuid
 from pathlib import Path
 
@@ -66,6 +68,56 @@ def _create(service: BuyerProfileService, key_file: Path, *, name: str = "accoun
     )
 
 
+def test_session_lock_is_owner_only_and_beside_the_store(tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    profile_id = uuid.uuid4()
+    path = service.repository.path.with_name(f".{profile_id}.session.lock")
+
+    with service.session_lock(profile_id):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        assert path.stat().st_uid == tmp_path.stat().st_uid
+        with path.open("rb") as lock:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with service.repository.lock_path.open("ab") as store_lock:
+            fcntl.flock(store_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def test_session_lock_releases_after_an_exception(tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    profile_id = uuid.uuid4()
+    path = service.repository.path.with_name(f".{profile_id}.session.lock")
+
+    with pytest.raises(RuntimeError, match="refresh failed"):
+        with service.session_lock(profile_id):
+            raise RuntimeError("refresh failed")
+
+    with path.open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def test_session_lock_refuses_a_symbolic_link_without_changing_its_target(tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    profile_id = uuid.uuid4()
+    target = tmp_path / "unrelated"
+    target.write_text("untouched")
+    target.chmod(0o640)
+    (service.repository.path.with_name(f".{profile_id}.session.lock")).symlink_to(target)
+
+    with pytest.raises(ProfileServiceError, match="could not acquire"), service.session_lock(profile_id):
+        pytest.fail("the symbolic link must be refused")
+    assert target.read_text() == "untouched"
+    assert stat.S_IMODE(target.stat().st_mode) == 0o640
+
+
+def test_session_lock_refuses_a_directory_writable_by_other_users(tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    service.repository.path.parent.chmod(0o770)
+    with pytest.raises(ProfileServiceError, match="directory must be owner-controlled"):
+        with service.session_lock(uuid.uuid4()):
+            pytest.fail("the shared directory must be refused")
+
+
 def test_an_account_bound_profile_refuses_rotation_before_generating_a_key(
     tmp_path: Path,
 ) -> None:
@@ -81,14 +133,26 @@ def test_an_account_bound_profile_refuses_rotation_before_generating_a_key(
 
 
 def test_deleting_an_account_bound_profile_deletes_its_session_beside_its_key(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     service = _service(tmp_path)
     key_file = (_secrets(tmp_path) / "account.key").absolute()
-    _create(service, key_file)
+    created = _create(service, key_file).profile
     service.retire("account")
+    delete_secret = service.providers.delete
+    observed: list[CredentialReference] = []
+
+    def checked_delete(reference: CredentialReference) -> None:
+        path = service.repository.path.with_name(f".{created.profile_id}.session.lock")
+        with path.open("ab") as lock, pytest.raises(BlockingIOError):
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        observed.append(reference)
+        delete_secret(reference)
+
+    monkeypatch.setattr(service.providers, "delete", checked_delete)
     result = service.delete("account", confirm_history_release=True, delete_credentials=True)
     assert len(result.deleted_credential_references) == 2
+    assert len(observed) == 2
     assert not key_file.exists()
     assert not Path(f"{key_file}.session").exists()
 

@@ -37,6 +37,10 @@ What a service's and a kit library's integration tests drive, and where they sit
 are [`test-placement.md`](../guidance/repository/test-placement.md#integration-tests);
 the seams they synchronize on, and the pause and step controls of the services' timer
 loops, are [`deterministic-tests.md`](../guidance/repository/deterministic-tests.md).
+The `e2e-tests` package's own helpers have an integration level too,
+`e2e-tests/tests/integration/`, beside its unit tests and run with them: the harness
+account browser's exchanges with real loopback HTTP and TLS servers, with no stack
+([`test-placement.md`, "Test file layout"](../guidance/repository/test-placement.md#test-file-layout)).
 
 ### 3. Smoke Tests (Deployment Validation)
 
@@ -725,6 +729,33 @@ sanitized summary the coordinator that deployed the topology and ran the module
 supplied, with each observation made, failed or unproven, kept as every live
 summary is and linked from [`ROADMAP.md`, Goal 8](ROADMAP.md#goal-8--sell-compute-by-the-period-until-either-party-stops).
 
+The account login's is `e2e_account_login_live`, in
+`e2e-tests/tests/e2e/roles/scenarios/account/`, outside `vms/`, which extends the VM
+lane's `e2e_account_login` against the hosted account service. It runs no registry
+stage and buys nothing: a registry's admission of a certificate is the market's own
+code, which the lane proves, and whether a deployment's registry pins the right key is
+that deployment's configuration. Through the stages the two share, in the twin's order
+(`e2e-tests/tests/e2e/roles/helpers/account_login_stages.py`), it observes four
+outputs of the account service. The code-grant login and the device-grant login each
+hold the account-bound profile and the exact sign-in grant certificate, read from the
+cache that login wrote, to the shared login assertion: `typ`, `alg`, `iss`, `aud` and
+`sub` compared exactly, `cnf.jkt` and `exp − iat` by relation, `kid`, `jti` and
+`client_id` ignored, and the certificate verifying under the issuer entry the
+deployment's registries pin. Rotation, on the code-grant login's session, stores a new
+refresh token, refreshes again with it, and, once the reuse grace and the clock bound
+the topology states have passed after the `iat` of the rotating refresh's certificate,
+shows the superseded token and then the session's current token refused
+`invalid_grant`. Logout, on the device-grant login's session, which no reuse probe has
+touched, shows its revoked token refused. The fifth observation has no twin, since no
+lane has a double of the hosted web client: a version 3 request that client signed for
+the test account verifies offline under exactly the CLI's written-back principal, with
+no `account`, and the authority the run names answered it with a signed 2xx, which the
+topology pairs with it. The module approves no login: the topology's approval policy
+signs the test account in for a dedicated test client by both grants, and a login it
+does not approve within the run's bound is a blocked skip naming that policy. Its
+evidence is the coordinator's sanitized summary, linked from
+[`ROADMAP.md`, Goal 9](ROADMAP.md#goal-9--let-buyers-request-compute-and-be-introduced-to-sellers-who-can-supply-it).
+
 Their markers are in no lane: the pipeline proves their lane twins, and a deployment
 runs them through `make -C e2e-tests test-module` against a topology it prepares.
 Each module's topology requirements are prose beside its description in
@@ -737,7 +768,11 @@ the payments service's live and test payout delays share one. A requirement the
 harness can read is checked before a module buys anything, and one only the deal
 shows where the deal shows it; each unmet requirement is a blocked skip naming it,
 leaving the observations needing it unproven. Each module labels its evidence live
-with its provenance, and the deployment records a sanitized summary per observation
+with its provenance. A live run uses whatever revision of this repository the
+deployment puts in the development environment, a branch's included, one revision
+across the deployed services, the `market` under test, installed from that revision's
+wheels, and anything a hosted party generates from its kits; it is labelled as the
+run's source revision, and no release candidate is named. The deployment records a sanitized summary per observation
 — made, failed or unproven — with raw logs and records kept in its own storage; a
 change's summary is under `docs/attachments/<change>/`.
 
@@ -1065,33 +1100,58 @@ test runs the check ([`chart-render-tests.md`](../guidance/repository/chart-rend
 
 **The VM lane's account service.** The VM lane runs the account double,
 `tools/account-lane-double`, at `https://account-double:8443` under the same lane CA,
-on lane time and with no host port. No producer exists to mirror: it serves the
-account service contract this repository publishes — the identity specification's
-requirements, written as the account service's obligations, and the vectors under
+on lane time and with no host port. It mirrors the account service contract this
+repository publishes — the identity specification's requirements, written as the
+account service's obligations, and the vectors under
 `kit/identity/src/market_identity/fixtures/` that the contract holds the hosted account
-service to ([marketplace identity, "Account login and the account service"](../../openspec/specs/marketplace-identity/architecture.md#account-login-and-the-account-service);
-its [README](../../tools/account-lane-double/README.md) states that deviation). It
+service to ([marketplace identity, "Account login and the account service"](../../openspec/specs/marketplace-identity/architecture.md#account-login-and-the-account-service))
+— and, where the contract leaves the account service a choice the hosted account
+service has made, that service's choice, as its
+[README](../../tools/account-lane-double/README.md) states. It
 serves RFC 8414 metadata naming `arkhai_key_writeback_endpoint`, the authorization
 code grant with PKCE — its browser step answered at once for the programmed account,
 with a redirect to the CLI's loopback listener — the device authorization grant, the
 token endpoint with refresh and resource indicators, key writeback, revocation, and
 30-minute certificates signed with a committed, labelled development key at its lane
 time, deriving `cnf.jkt` with `joserfc` itself rather than through the identity kit,
-so the vectors are met by two implementations. Its controls program the account that
+so the vectors are met by two implementations. Its refresh grant rotates the refresh
+token and refuses a superseded one `invalid_grant` at any time: within the reuse grace
+its fixture states, `refresh_reuse_grace_seconds` of lane time from the refresh that
+superseded it, the grace's last second included, the refusal changes nothing, as the
+hosted service's does; past it, the refusal revokes the session's refresh token and
+its writeback tokens. Its controls program the account that
 signs in (a key programmed over an existing account replaces it), approve a pending
-device code, and expire or revoke an account's refresh tokens; the controls' rules
+device code, and expire or revoke an account's refresh tokens, ending each session's
+current token; the controls' rules
 make it refuse a route, become unreachable, or drop a revocation's answer after it
 takes effect. The lane's registries both load `dev-env/registry/config-account-lane.env`,
 which pins the double's issuer key, and the VM lane's runner profile names the double
 among its lane-time parties and, in its `account` section, the issuer, client, lane CA
-and control token from which the harness writes the buyer's `[Account]`.
-`e2e_account_login` programs a fresh account, reads the registry's descriptor listing
-the double's issuer, runs `market login --device` and approves its code through the
-controls, reads the account-bound profile holding the written-back key, then makes a
-listing read carrying the certificate and, with the cached certificate's signature
-broken, shows the registry refuse it `account_certificate_refused` before a refreshed
-certificate is accepted again — the proof that the CLI's reads reach the real registry
-carrying a certificate the registry verifies. The Helm release runs no account
+and control token from which the harness writes the buyer's `[Account]`, beside the
+reuse grace, the issuer entry and a clock bound of 0 that the shared stages read, each
+restatement held to the fixture or the registry profile by a unit test
+(`e2e-tests/tests/unit/test_account_lane_settings.py`).
+`e2e_account_login` programs a fresh account and reads the registry's descriptor
+listing the double's issuer, two stages of the lane's alone. Its other stages are
+those the live verification of the account login shares
+(`e2e-tests/tests/e2e/roles/helpers/account_login_stages.py`), whose bodies touch no
+double control. `market login` runs the code grant with `BROWSER` naming the harness
+browser command, `arkhai-e2e-account-browser` (`e2e_harness.account_browser`), which follows
+the authorization endpoint's redirects to the CLI's loopback listener; after each login
+the shared login assertion in `producer_assertions.py` holds the account-bound profile
+and the sign-in grant certificate login cached. On that session two refreshes through
+the CLI's own `AccountCertificateSource`, made in the harness's process since no
+`market` command refreshes without a registry, show a rotated token stored and
+refreshing again; then, with lane time past the rotating certificate's `iat` plus the
+grace and the clock bound, the superseded token and then the session's current token
+are refused `invalid_grant`, the reuse having revoked the session. A device-grant login
+of the same account, its code approved through the controls in a stage of the lane's
+alone, opens a fresh session on the same profile and key. A listing read then carries
+the certificate and, with the cached certificate's signature broken, shows the registry
+refuse it `account_certificate_refused` before a refreshed certificate is accepted
+again — the proof that the CLI's reads reach the real registry carrying a certificate
+the registry verifies. Last, `market logout` on the device-grant session leaves the key
+and binding and its revoked token refused. The Helm release runs no account
 double, so the scenario runs in the pipeline's VM lane alone.
 
 A payment scenario run against both lane-owned doubles logs the label *lane

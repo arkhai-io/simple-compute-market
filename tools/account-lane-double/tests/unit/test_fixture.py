@@ -21,6 +21,7 @@ def test_the_committed_fixture_serves_the_lane_issuer_and_its_stated_key() -> No
 
     assert fixture.issuer == "https://account-double:8443"
     assert fixture.client_id == "arkhai-market-cli"
+    assert fixture.refresh_reuse_grace_seconds == 10
     public = fixture.signing_key.as_dict(private=False)
     assert (public["kid"], public["x"]) == ("lane-2026-12-a", _committed()["signing_key_x"])
 
@@ -45,3 +46,21 @@ def test_a_fixture_missing_a_value_names_it() -> None:
 
     with pytest.raises(FixtureError, match="'signing_kid'"):
         parse_fixture(document)
+
+
+@pytest.mark.parametrize("grace", [-1, True, 1.5, "10"])
+def test_a_fixture_refuses_a_negative_or_non_integer_refresh_grace(grace: object) -> None:
+    with pytest.raises(FixtureError, match="refresh_reuse_grace_seconds"):
+        parse_fixture(_committed() | {"refresh_reuse_grace_seconds": grace})
+
+
+def test_a_fixture_missing_the_refresh_grace_names_it() -> None:
+    document = _committed()
+    del document["refresh_reuse_grace_seconds"]
+
+    with pytest.raises(FixtureError, match="refresh_reuse_grace_seconds"):
+        parse_fixture(document)
+
+
+def test_the_refresh_grace_can_be_zero() -> None:
+    assert parse_fixture(_committed() | {"refresh_reuse_grace_seconds": 0}).refresh_reuse_grace_seconds == 0

@@ -675,7 +675,14 @@ or `account`, and selects it only when none is selected; with one bound, it stor
 new refresh token at the same session reference and changes nothing else; a
 `--profile` holding another key is refused naming both principals, since a profile's
 history ties runs and payer bindings to its principal. A failure after either secret is
-stored deletes what was stored. `market logout` revokes the refresh token at the
+stored deletes what was stored. Once the session is stored, login caches the sign-in
+grant's market certificate in the profile's certificate cache ("Account certificates"
+below), holding the profile's session lock, which a first login takes before it
+publishes the profile, so no command that finds the new profile can refresh and cache a
+newer certificate before login caches its own. The write is best effort: a login whose
+cache write fails still succeeds, and a later command obtains a certificate from the
+stored session. The certificate never reaches the CLI's output or the profile's
+metadata. `market logout` revokes the refresh token at the
 issuer first (RFC 7009) and, once the issuer answers `200`, nulls the session in the
 store and then deletes the cached certificate and the token, so a deletion that fails
 leaves an unreferenced secret rather than a profile naming a deleted one; a failed
@@ -685,6 +692,14 @@ revoking and warns that the issuer has not confirmed it. A deletion that fails l
 the refresh token stored with no command to delete it, an unowned gap recorded in the
 [change index](../../changes/README.md). `market profile rotate` refuses an
 account-bound profile, which would move it to a key no certificate binds.
+
+The account's other clients sign with that one key without holding it. The hosted web
+client signs a person's version 3 requests through the account service's custody; it
+obtains no account certificate, so its requests carry no `Market-Account` and are
+admitted under their principal alone. That its requests verify under the principal the
+CLI's written-back key holds, for the account the CLI's certificate names, is an
+observation of the account login's live verification
+([`TESTING.md`, "Live verification"](../../../docs/development/TESTING.md#live-verification)).
 
 The account service is relied on to keep each account's one key in custody it can
 destroy per key, recording which keys it has held; to bind in a certificate only the
@@ -808,6 +823,36 @@ the request skew — 600 seconds at the default — remains before its `exp`, so
 attempt signed late in its window still arrives before the certificate expires, and
 otherwise refreshes it through the profile's session, keeping a rotated refresh token.
 It reads the cache only while the profile has a session.
+
+The account service rotates the refresh token on every refresh and detects its reuse
+([The account service rotates refresh tokens and the CLI keeps the newest](spec.md#requirement-the-account-service-rotates-refresh-tokens-and-the-cli-keeps-the-newest);
+RFC 9700's rotation for a public client): a refresh's answer carries a new refresh token
+beside the certificate, and a token a newer one superseded is refused `invalid_grant` at
+any time. Presented past a reuse grace the service fixes, which runs from the refresh
+that superseded it, a superseded token revokes the session's refresh token and every
+access token the service checks itself, the writeback token among them (RFC 9700
+§4.14.2); within the grace the service may take the reuse for a benign race and revoke
+nothing, as the hosted account service does. A certificate the session already issued
+lives to its `exp`, since a verifier checks it offline and consults no revocation, so
+reuse detection ends the session, not the certificates it issued, which live at most 30
+minutes. The contract fixes no grace: its length is the service's.
+
+The CLI serializes its refreshes per profile, since two `market` processes refreshing
+at once would otherwise present one token, and the refused one would send without a
+certificate and tell a buyer whose session is live to run `market login`. The source
+takes an exclusive `flock` on the profile's session lock, an owner-only regular file,
+`.<profile UUID>.session.lock`, beside the profile store in an owner-controlled
+directory. It is not the store's own lock, so a refresh holding it never blocks another
+profile's work or the store's commits. Holding it, the source reads the session and the
+certificate cache again, answers a certificate another process cached meanwhile while
+the refresh margin remains, and otherwise refreshes with the token it read under the
+lock and stores the rotated token and the certificate before releasing it. Login's
+writeback refresh, a repeat login's renewal, logout and account deletion hold the same
+lock across their session mutation. When the token a refresh returned cannot be stored,
+the command still sends the certificate that refresh returned and warns, naming the
+issuer, that the refreshed session was not kept and `market login` is needed: the only
+copy of the current token is the process's, and the superseded token left in the store
+is refused at the next refresh.
 
 Attachment is best effort. When the source cannot obtain a fresh certificate — the
 issuer unreachable, the refresh token expired or revoked, no session, or `[Account]`

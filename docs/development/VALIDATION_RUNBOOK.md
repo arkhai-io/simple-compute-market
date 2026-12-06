@@ -168,12 +168,13 @@ python3 -m unittest discover -s tests -p 'test_*.py' -v
 cd ..
 ```
 
-Integration-test harness unit tests:
+Integration-test harness unit and integration tests:
 
 ```bash
 cd e2e-tests
 make reinit
 .venv/bin/pytest tests/unit/ -v
+.venv/bin/pytest tests/integration/ -v
 cd ..
 ```
 
