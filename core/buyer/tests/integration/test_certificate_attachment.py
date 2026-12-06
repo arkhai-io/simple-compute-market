@@ -181,6 +181,7 @@ def test_a_read_at_a_registry_trusting_the_issuer_carries_the_certificate(
     tmp_path: Path, memory_keyring: MemoryKeyring, double: AccountDouble
 ) -> None:
     _logged_in(double, tmp_path)
+    double.sent.clear()
     registry = StandInRegistry(double, [FIXTURE.issuer])
     warnings: list[str] = []
 
@@ -190,6 +191,7 @@ def test_a_read_at_a_registry_trusting_the_issuer_carries_the_certificate(
     assert "Market-Account" in request.headers
     (account,) = registry.accounts
     assert (account.issuer, account.subject) == (FIXTURE.issuer, SUBJECT)
+    assert double.paths() == []
     assert warnings == []
 
 
@@ -198,8 +200,6 @@ def test_a_read_with_the_issuer_unreachable_and_the_certificate_expired_is_sent_
 ) -> None:
     _logged_in(double, tmp_path)
     registry = StandInRegistry(double, [FIXTURE.issuer])
-    # An earlier command cached a certificate, which has since expired.
-    _command(double, registry, tmp_path, []).get_filter_spec()
     with double.controls() as controls:
         controls.set_time(T0 + 3600)
 
@@ -212,7 +212,7 @@ def test_a_read_with_the_issuer_unreachable_and_the_certificate_expired_is_sent_
     _command(double, registry, tmp_path, warnings).get_filter_spec()
 
     assert "Market-Account" not in registry.signed[-1].headers
-    assert len(registry.accounts) == 1
+    assert registry.accounts == []
     (warning,) = warnings
     assert FIXTURE.issuer in warning and "market login" in warning
 

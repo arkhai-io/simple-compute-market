@@ -17,16 +17,16 @@ Two parts, neither tied to a domain:
 - **Per-observation outcome.** A qualification module makes several of the
   runbook's observations
   (``docs/development/VALIDATION_RUNBOOK.md#observations-the-qualification-owes``),
-  a live verification module (``scenarios/vms/live/``) the one its lane twin's
-  input yields, and a pytest run that passes with a skipped stage has not run
-  every check an observation requires. So such a module names its observations
-  (``OBSERVATIONS``, or ``CYCLE_OBSERVATIONS`` for a module run once per
-  cycle), each of its stages requires them unless its class declares its own
-  (``stage_observations``), and once the module's last stage has reported, the
-  outcome of each is logged: made when every requiring stage passed, failed
-  when one failed, and unproven when none failed and one skipped, naming what
-  the skip named. Nothing is written to a file: the operator's sanitized
-  account of the log is the evidence.
+  a live verification module (``scenarios/vms/live/``, ``scenarios/account/``)
+  those its lane twin's inputs yield, and a pytest run that passes with a
+  skipped stage has not run every check an observation requires. So such a
+  module names its observations (``OBSERVATIONS``, or ``CYCLE_OBSERVATIONS``
+  for a module run once per cycle), each of its stages requires them unless
+  its class declares its own (``stage_observations``), and once the module's
+  last stage has reported, the outcome of each is logged: made when every
+  requiring stage passed, failed when one failed, and unproven when none
+  failed and one skipped, naming what the skip named. Nothing is written to a
+  file: the operator's sanitized account of the log is the evidence.
 """
 
 from __future__ import annotations

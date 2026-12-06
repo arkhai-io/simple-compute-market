@@ -28,7 +28,6 @@ from market_config.config_loader import load_user_config
 
 from core_buyer.account_certificates import (
     AccountCertificateSource,
-    CertificateCache,
     RegistryAttachment,
     install_registry_attachment,
 )
@@ -40,8 +39,8 @@ from core_buyer.account_login import (
     CredentialChoice,
     RevocationFailed,
     account_settings,
-    certificate_cache_path,
 )
+from core_buyer.certificate_cache import CertificateCache, certificate_cache_path
 from core_buyer.orchestrator import (
     fetch_listing_dict_multi,
     query_registry_for_matches_multi,

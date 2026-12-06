@@ -279,7 +279,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-bare-metal-buyer"
-version = "0.10.1"
+version = "0.10.2"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-bare-metal" },
@@ -303,7 +303,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_bare_metal_buyer-0.10.1-py3-none-any.whl" },
+    { path = "arkhai_bare_metal_buyer-0.10.2-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -427,7 +427,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-core-buyer"
-version = "0.10.0"
+version = "0.10.1"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -444,7 +444,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_core_buyer-0.10.0-py3-none-any.whl" },
+    { path = "arkhai_core_buyer-0.10.1-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -498,7 +498,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-e2e-tests"
-version = "0.3.3"
+version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "alkahest-py" },
@@ -539,6 +539,7 @@ dependencies = [
     { name = "eth-account" },
     { name = "eth-typing" },
     { name = "httpx" },
+    { name = "joserfc" },
     { name = "jsonschema" },
     { name = "lane-double-controls" },
     { name = "pydantic" },
@@ -572,7 +573,7 @@ requires-dist = [
     { name = "arkhai-compute-provisioning-client", specifier = ">=0.14.0" },
     { name = "arkhai-compute-provisioning-contracts", specifier = ">=0.18.0" },
     { name = "arkhai-core", specifier = ">=0.5.0" },
-    { name = "arkhai-core-buyer", specifier = ">=0.10.0" },
+    { name = "arkhai-core-buyer", specifier = ">=0.10.1" },
     { name = "arkhai-core-registry-client", specifier = ">=0.15.0" },
     { name = "arkhai-core-storefront-client", specifier = ">=0.30.0" },
     { name = "arkhai-inference-buyer", specifier = ">=0.1.0" },
@@ -603,6 +604,7 @@ requires-dist = [
     { name = "eth-typing", specifier = ">=4.0" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "isort", marker = "extra == 'dev'", specifier = ">=5.13" },
+    { name = "joserfc", specifier = ">=1.7" },
     { name = "jsonschema", specifier = ">=4.21" },
     { name = "lane-double-controls", specifier = ">=0.3.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.8" },

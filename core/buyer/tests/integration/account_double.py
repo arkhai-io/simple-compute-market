@@ -19,7 +19,7 @@ import keyring
 import keyring.backend
 import keyring.errors
 from account_lane_double.app import create_app
-from account_lane_double.fixture import load_fixture
+from account_lane_double.fixture import ServiceFixture, load_fixture
 from injected_time import InjectedTime
 from lane_double_controls import ControlClient
 from starlette.testclient import TestClient
@@ -59,9 +59,10 @@ class AccountDouble:
     """The account service's double in process, and the transport the login
     client reaches it through."""
 
-    def __init__(self) -> None:
+    def __init__(self, fixture: ServiceFixture = FIXTURE) -> None:
+        self.fixture = fixture
         self.time = InjectedTime(start=T0)
-        self.http = TestClient(create_app(FIXTURE, source=self.time), base_url=FIXTURE.issuer)
+        self.http = TestClient(create_app(fixture, source=self.time), base_url=fixture.issuer)
         self.sent: list[httpx.Request] = []
         self.substitutes: dict[str, Callable[[httpx.Request], httpx.Response]] = {}
         with self.controls() as controls:
@@ -86,7 +87,7 @@ class AccountDouble:
         return httpx.MockTransport(forward)
 
     def controls(self) -> ControlClient:
-        return ControlClient(FIXTURE.issuer, token=FIXTURE.control_token, transport=self.transport())
+        return ControlClient(self.fixture.issuer, token=self.fixture.control_token, transport=self.transport())
 
     def denying_browser(self, url: str) -> None:
         """A browser step the person refuses: the authorization response carries

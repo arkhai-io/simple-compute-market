@@ -125,9 +125,13 @@ def test_ending_an_accounts_refresh_tokens_refuses_their_next_refresh(revoke: bo
     double = Double()
     with double.controls() as controls:
         controls.program_account(SUBJECT)
-        refresh_token = double.sign_in()["refresh_token"]
-        writeback = double.access_token(refresh_token, double.writeback_endpoint)
+        with double.oauth() as client:
+            rotated = client.refresh_token(double.url("/token"),
+                                           refresh_token=double.sign_in()["refresh_token"],
+                                           resource=double.writeback_endpoint)
+        refresh_token, writeback = rotated["refresh_token"], rotated["access_token"]
         end = controls.revoke_refresh_tokens if revoke else controls.expire_refresh_tokens
+        # The session's current token alone: the one the refresh superseded is not live.
         assert end(SUBJECT).ended == 1
         assert end(SUBJECT).ended == 0
 

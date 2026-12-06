@@ -154,7 +154,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-bare-metal-buyer"
-version = "0.10.1"
+version = "0.10.2"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-bare-metal" },
@@ -188,7 +188,7 @@ requires-dist = [
     { name = "arkhai-bare-metal", specifier = ">=0.16.0" },
     { name = "arkhai-compute", specifier = ">=0.3.0" },
     { name = "arkhai-core", specifier = ">=0.6.0" },
-    { name = "arkhai-core-buyer", specifier = "==0.10.0" },
+    { name = "arkhai-core-buyer", specifier = ">=0.10.1" },
     { name = "arkhai-core-registry-client", specifier = "==0.15.0" },
     { name = "arkhai-core-storefront-client", specifier = ">=0.31.0" },
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
@@ -233,7 +233,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-core-buyer"
-version = "0.10.0"
+version = "0.10.1"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -250,7 +250,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_core_buyer-0.10.0-py3-none-any.whl" },
+    { path = "arkhai_core_buyer-0.10.1-py3-none-any.whl" },
 ]
 
 [[package]]
