@@ -489,8 +489,22 @@ held is now owned by `repair-storefront-alkahest-configuration` above.
 
 ```text
 compose-api-family-kit (Goal 4, archived) ──┐
-add-inference-domain-contract (archived) ─┴──► compose-inference-domain-stack (archived) ──► meter-inference-usage ──► package-inference-seller ──► qualify-inference-market
+add-inference-domain-contract (archived) ─┴──► compose-inference-domain-stack (archived)
+
+inventory-api-family-routes ──► meter-inference-usage ──┬──► strengthen-inference-end-to-end
+report-api-family-balances-to-buyers ───────────────────┘
+price-api-family-options-in-shared-envelope ──► settle-inference-through-arkhai-payments
+inventory-api-family-routes, meter-inference-usage ──► chart-api-family-domains (inference chart; the API-credits chart has no dependency)
+inventory-api-family-routes ──► deliver-api-family-keys-without-storing
+meter-inference-usage, inventory-api-family-routes, chart-api-family-domains ──► package-inference-seller ──► qualify-inference-market
 ```
+
+The changes after the stack are the version-1 redesign the SCM maintainers'
+design review of 2026-11-11 set out: the provider registers its routes, the
+meter charges per token behind any ingress, prices sit in the shared envelope,
+inference settles through Arkhai payments too, buyers read their balances, the
+lane asserts every charge by a balance, and both api-family domains deploy
+with Helm.
 
 The family kit precedes the stack, and it is not this campaign's: Goal 4's
 [`compose-api-family-kit`](archive/2026-10-26-compose-api-family-kit/) refactors API credits onto
@@ -517,9 +531,10 @@ that separates proving the market plumbing from proving the billing, which are
 different risks.
 
 Excluded from this campaign by scope decision (2026-09-16): the Arkhai-hosted
-inference registry deployment, webapp integration, a fiat option
-(`arkhai.payments.v1`) for inference, and any Stripe, Metronome, Formance, or
-WorkOS integration. Each is anticipated and unowned here; the Helm alias
+inference registry deployment, webapp integration, and any Metronome,
+Formance, or WorkOS integration. A fiat option (`arkhai.payments.v1`) for
+inference, paid through Stripe by the payments service, is
+`settle-inference-through-arkhai-payments`'. Each is anticipated and unowned here; the Helm alias
 pattern the API-credits registry already uses makes the hosted registry a small
 change when it is opened.
 
@@ -527,18 +542,32 @@ change when it is opened.
 |---|---|---|---|---|
 | [`add-inference-domain-contract`](archive/2026-11-26-add-inference-domain-contract/) | archived | — | Archived 2026-11-26; validation 02 passed at `dee33c9e8` (pipeline run 45685375545 on all four lanes and Helm; the local kind waived by the owner). Deltas merged into `inference`, created, and `api-family`; rationale and limits in the `inference` companion; the offering mode and the rate card and usage record terms in `docs/development/ARCHITECTURE.md`. The bearer-credential, quota-backed publication and buyer-discovery requirements are `compose-inference-domain-stack`'s, and the admission-authority requirement `meter-inference-usage`'s; removing `endpoint` and `rate_card.asset` from the card is unowned, below | The `inference.v1` domain identity, `inference` schema identity, and `inference` offering mode; one listing per served model carrying a model card and an integer rate card; provision intent as the `api` family's purchase shape under the new kind; the usage record and its deterministic charge derivation; secret-free usage evidence; the registry filter specification, its load test, and the image `COPY`; the `arkhai-inference-domain` wheel. Both decision gates closed on 2026-09-24: `model_id` is seller-asserted with a SHOULD derivation rule, and one credit is one base unit of the settlement asset |
 | [`compose-inference-domain-stack`](archive/2026-11-26-compose-inference-domain-stack/) | archived | — | Archived 2026-11-26; validation 26 passed at `dee33c9e8` (pipeline run 45685375545 on all four lanes and Helm; the local kind waived by the owner). Deltas merged into `inference`, `api-family`, `deployment-state`, `test-compatibility`, `storefront-publication` and `market-composition`; rationale and limits in the `inference` and `api-family` companions; the stack in `docs/development/ARCHITECTURE.md`, `DEPLOYMENT_AND_CONFIG.md` and `TESTING.md`. It no longer waited on `repair-storefront-alkahest-configuration`, on the owner's decision of 2026-11-26. Pricing by measured usage is `meter-inference-usage`'s; the seller path `package-inference-seller`'s; the lane-time race it found is unowned, below | Storefront executable, authority service, OpenAI-compatible gateway, and buyer plugin as thin composition roots over the family kit, contributing the model-card listing, the request-priced guard, the rate-card materialization, and the gateway's model check; a local Compose stack with an inference registry and development identities; `e2e_inference_deal` through the shared helpers. Flat per-request consumption |
-| [`meter-inference-usage`](meter-inference-usage/) | ready for design | — | Mutates the authority once, against the kit-composed authority | Hold, settle, and release on the authority with server-side pricing against the pinned rate card; the gate estimates, holds before proxying, settles from `usage`, forces `stream_options.include_usage`, drains on disconnect, and disables batching; hold expiry, usage retention and rollup; metered conformance cases. One decision gate: pre-flight token estimation source |
-| [`package-inference-seller`](package-inference-seller/) | ready for design | `meter-inference-usage` | — | The thin seller path: a CLI that generates configuration and a Compose stack from the stack change's own files, generates signing material, checks reachability, and installs from published wheels. GPU detection, TLS automation, and price suggestion are deferred until three third-party sellers report where they got stuck |
+| [`inventory-api-family-routes`](inventory-api-family-routes/) | in design | — | Design recorded; its design review is next. From the maintainers' review. Removes `publish-from-quota` and the storefront seed for both api-family domains, read against `marketplace-v0.4.0` | The operator registers each route at its domain's authority, by document or operator-only route; the storefront derives one listing per enabled route from the route's served facts and its own offers; no listing states an address; issuance refuses a resource with no route and returns and records the route's address. Two routes for two models yield two listings; a purchase delivers the registered address; withdrawing a route closes its listing; a deployed API-credit pair upgrades with its keys, grants and listings kept |
+| [`deliver-api-family-keys-without-storing`](deliver-api-family-keys-without-storing/) | ready for design | `inventory-api-family-routes` | Proposal only. The maintainers' review states it in `inventory-api-family-routes`' starter proposal; it is its own change because it alters the escrow recovery path, the authority's record of a key, and state a release wrote. One decision gate: how a buyer reads a secret the storefront does not keep | The api-family storefront keeps no bearer secret: the private result table is removed by migration, a buyer's status read carries a secret only when the authority delivers one, a parked obligation recovers its credential from the authority, and the buyer's private store is the durable copy |
+| [`price-api-family-options-in-shared-envelope`](price-api-family-options-in-shared-envelope/) | ready for design | — | Proposal only, from the maintainers' review. Owns the unowned row for `rate_card.asset` | Token rates and any per-request charge in the option's `price.rates` as decimal text; no `rate_card.asset`; quantities and balances exact beyond 2^53. USD-priced and 18-decimal-token-priced listings both publish, filter and settle exactly, and no price appears twice |
+| [`report-api-family-balances-to-buyers`](report-api-family-balances-to-buyers/) | ready for design | — | Proposal only, from the maintainers' review. Also reports each key's current route address, which `inventory-api-family-routes` lets change in place | A storefront route, signed by the buyer's principal, and a buyer command list the principal's keys with balance, scope, recent usage and current address; refusals state the balance. A buyer sees its balance after purchase, use and top-up, and cannot see another principal's keys |
+| [`meter-inference-usage`](meter-inference-usage/) | ready for design | `inventory-api-family-routes` | Reworked to the maintainers' review; its `specs/` delta predates the rework. The owner's positions: the grant is a spending allowance, the meter is written here | A metering service any ingress calls admits against the provider's grant before the model server and measures tokens, streams included; the storefront prices the provider's signed usage reports into its ledger and renews or revokes grants; failed upstream requests cost nothing; the gateway is removed. One decision gate: the pre-flight token estimate's source |
+| [`settle-inference-through-arkhai-payments`](settle-inference-through-arkhai-payments/) | ready for design | `price-api-family-options-in-shared-envelope` | Proposal only, from the maintainers' review; the reversal rule is the owner's decision | The inference storefront and buyer compose `arkhai.payments.v1` beside Alkahest; a purchase is a once-only payment part; earnings are held through the dispute window; a reversed payment cancels the purchase's unused allowance, attributed first-in-first-out |
+| [`strengthen-inference-end-to-end`](strengthen-inference-end-to-end/) | ready for design | `report-api-family-balances-to-buyers`, `meter-inference-usage` | Proposal only, from the maintainers' review | The inference lane passes in the pipeline with no duration-based waits, every charge proven by a balance read, distinct refusals, streamed-charge, upstream-failure and settle re-drive scenarios |
+| [`chart-api-family-domains`](chart-api-family-domains/) | ready for design | — | Proposal only, from the maintainers' review. Its inference chart needs `inventory-api-family-routes` and `meter-inference-usage`; its API-credits chart can start now | Both api-family domains install from the umbrella chart in local Helm validation and complete a deal; migrations run before start; secrets mounted as files; no ingress product assumed |
+| [`package-inference-seller`](package-inference-seller/) | ready for design | `meter-inference-usage`, `inventory-api-family-routes`, `chart-api-family-domains` | Rescoped once its dependencies are designed: keeps the Compose generation, drops the gateway | The thin seller path: a CLI that generates configuration and a Compose stack from the stack change's own files, generates signing material, checks reachability, and installs from published wheels. GPU detection, TLS automation, and price suggestion are deferred until three third-party sellers report where they got stuck |
 | [`qualify-inference-market`](qualify-inference-market/) | ready for design | `meter-inference-usage`, `package-inference-seller` | Tests real vLLM; the stack's lane uses the stub | Multi-seller discovery, concurrency without overdraft, cancellation and disconnect charging, credential lifecycle, missing and late usage, retry safety, the buyer-profile matrix, and cross-language conformance for whichever non-Python gates are available; release-qualifies the per-domain deal path. Delivers the goal's completion test |
 
 No change owns these yet. They were deferred by `add-inference-domain-contract`'s pre-closeout review.
 
 | Item | Origin |
 |---|---|
-| The model card requires `endpoint`, an address the seller writes by hand and nothing checks. A design in which the provider registers its routes and the address is delivered at fulfillment removes the field from the card, the served shape and the `inference` specification | `add-inference-domain-contract` pre-closeout review 01, F5 |
-| The rate card requires `asset`, a second statement of the asset beside the option's. Stating token rates in the shared option envelope removes the field, with the one-asset rule and the discovery co-requirement that rest on it | `add-inference-domain-contract` pre-closeout review 01, F5 |
 | `market-composition`'s requirement "Role-owned executable composition" names the VM, bare-metal, and API-credit storefront executables as the domain-owned composition roots, and scenarios under "Kit-owned synchronous negotiation runtime" and "An extracted concern leaves no domain-local copy" list the same three; the inference storefront is a fourth such root. Requirement text changes by a change's delta | `compose-inference-domain-stack`'s merge review of 2026-11-27 |
 | The roadmap's inference goal carries dated history in four sentences of its current state and gap table — a scope decision's date, what planning evaluated, a change's archive date, and what a change has delivered — where the roadmap holds the present state | `compose-inference-domain-stack`'s merge review of 2026-11-27 |
+
+No change owns these yet. They were found in `inventory-api-family-routes`' design.
+
+| Item | Origin |
+|---|---|
+| Several routes serving one service identity in a pool, with one listing over them. The site ledger already places a claim that names no resource, and a fungible pool already gives one listing over many members; a prepaid key is bound to its route at purchase, so placement at issuance balances nothing per request | `inventory-api-family-routes` design, D4 |
+| A key whose route is withdrawn, or replaced under a new route identity, stays valid with nowhere to be served, and a top-up from the successor listing is refused as out of scope. An operator's adjustment or a re-scoping of the key would remedy it | `inventory-api-family-routes` design, D8 |
+| A price changed at runtime for an api-family listing: its offer is the storefront's configured default, and the pool-override kit, which is market-neutral, is not adopted | `inventory-api-family-routes` design, D3 |
+| A buyer has no record by which to check that a delivered address is the authority's: the storefront keeps the authority's signed answer, and its own signed evidence does not state the address | `inventory-api-family-routes` design, D8 |
 
 No change owns this yet. It was found in `compose-inference-domain-stack`'s first pipeline run.
 

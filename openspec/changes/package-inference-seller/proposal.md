@@ -60,6 +60,13 @@ guesses until then.
 - **Depends on** `compose-inference-domain-stack` (the files it templates) and
   `meter-inference-usage` (a seller must not be packaged on the flat-charge
   posture).
+- The maintainers' design review of 2026-11-11 rescopes this change once
+  `inventory-api-family-routes` and `chart-api-family-domains` are designed:
+  it keeps the Compose generation and drops the gateway, which
+  `meter-inference-usage` removes. After `inventory-api-family-routes` a model
+  is added by registering a route at the authority and stating an offer, not
+  by publishing a listing, and no address goes in the storefront's
+  configuration.
 - `configure-pypi-trusted-publishing` governs whether the new distribution can
   be installed from the index alone; until it completes, the installer's
   `--find-links` path is documented.

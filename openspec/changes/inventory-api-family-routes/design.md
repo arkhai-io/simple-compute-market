@@ -1,0 +1,440 @@
+# Design — the api family's authority holds the provider's routes
+
+## Context
+
+An api-family listing states where a buyer calls: the inference model card's
+`endpoint.base_url`, and `base_url` on an API-credits listing resource. The
+seller types it into the storefront's configuration, the storefront copies it
+into the issuance subject as delivery metadata
+(`domains/inference/storefront/src/inference_storefront/issuance.py`), and the
+selling library delivers it as the credential's base URL
+(`domains/api/selling/src/arkhai_api_selling/issuance.py`). No authority holds
+it. The served model's other facts — its name, weights, context length,
+quantization — are typed into the same configuration.
+
+Each api-family domain already runs a site authority. Its service root mounts
+`kit/site`'s capacity router over a capacity ledger, seeds one pool from its
+profile, and holds keys, balances, grants, and quota as capacity
+(`docs/development/ARCHITECTURE.md`, "Authority boundaries"). The storefront's
+startup seed registers the quota resource there, signing as the seller, and
+publishes a listing over it through `POST /api/v1/listings/publish-from-quota`,
+whose arguments carry the whole card. A listing closes when its resource is
+exhausted and reopens when units return.
+
+Two written rules the api family does not meet today bear on the design.
+`ARCHITECTURE.md`, "Storefront capacity boundary", derives a listing's shape,
+backing and terms only from the site projections the storefront holds and from
+durable storefront sources, "never from a command's arguments".
+`storefront-publication`'s "Projection-backed listing candidate derivation"
+makes projection-backed derivation a storefront's only candidate path. The
+api family's quota-backed publication requirements say instead that an
+operator creates a listing.
+
+The release this change is measured against is `marketplace-v0.4.0`. Its bill
+of materials names the five API-credits wheels, and its tree carries
+`publish-from-quota`, the seller-registered quota resource, `base_url` on the
+listing resource, and the storefront's `[seed]` table. No tag carries a
+distribution under `domains/api` or `domains/inference`. Under
+`docs/guidance/repository/package-versions.md` the interfaces owe nothing but
+their version bumps, and what a deployed API-credits stack holds — listings,
+quota resources, keys, grants — rolls forward.
+
+## Decisions
+
+### D1 — The domain's authority holds the routes
+
+A route is registered at the api-family authority each domain's service root
+already composes. No inventory service is added, and the compute provisioning
+service holds none of it.
+
+The authority is already the provider's site: it serializes admission for the
+quota a route caps, and `ARCHITECTURE.md` gives sellable capacity — each
+resource's declared shape, quantity, pool and match attributes — to the site
+authority. A route is such a resource. Issuance runs at the same service, so
+resolving a route at issuance is a local read, and the meter
+`meter-inference-usage` adds reads routes from the service it checks grants
+against.
+
+Rejected: a separate inventory service, which would put a route and the quota
+it caps in two sites or move the quota too, for a boundary the `api-family`
+companion already declines ("a shared family service would buy nothing"); and
+the compute provisioning service, since api-family domains acquire no
+compute-provisioning dependency (`ARCHITECTURE.md`, "System overview").
+
+The service keeps the name the repository gives it, the domain's authority or
+service root. "Provisioning service" names the compute one.
+
+### D2 — A route is one document: a capacity declaration and an endpoint record
+
+The operator writes one document per route to a family route,
+`PUT /api/v1/routes/{route_id}`:
+
+```json
+{
+  "pool_id": "inference",
+  "capacity": {"units": 1000000},
+  "enabled": true,
+  "endpoint": {"base_url": "https://models.provider.example/v1"},
+  "resource": {
+    "kind": "inference.v1",
+    "model_id": "meta-llama/llama-3.1-8b-instruct",
+    "served_model_name": "llama-3.1-8b",
+    "artifact_ref": "hf://meta-llama/Llama-3.1-8B-Instruct",
+    "api_style": "openai.v1",
+    "context_length": 131072,
+    "max_completion_tokens": 8192,
+    "quantization": "fp8",
+    "architecture": {"modality": "text->text", "instruct_type": "chat"},
+    "supported_parameters": ["max_tokens", "temperature", "stream"],
+    "provenance": "self-hosted"
+  }
+}
+```
+
+API credits registers the same document with its own resource:
+
+```json
+{
+  "pool_id": "api-credits",
+  "capacity": {"units": 50000},
+  "enabled": true,
+  "endpoint": {"base_url": "https://api.provider.example"},
+  "resource": {"kind": "apicredits.v1", "service": "weather",
+               "openapi_url": "https://api.provider.example/openapi.json"}
+}
+```
+
+In one transaction the authority writes two records:
+
+- **The capacity declaration** in the site ledger: the route id as the resource
+  id, the domain's offering mode as the resource type, `capacity.units`, the
+  pool, `enabled`, and the `resource` block as the declaration's domain view
+  configuration. `site-capacity` requires a projected resource's descriptive
+  facts to derive from one authoritative record, its capacity declaration, and
+  a domain's publication view to be built from the declaration; so the served
+  facts live there and not in a second table. The authority supplies the site
+  router's resource-inventory hook, which publishes them as the row's
+  `publication_views` entry under the resource's kind, as compute's views are
+  published.
+- **The endpoint record** in the authority's own table, keyed by the route id,
+  holding `base_url`. `site-capacity` forbids a projected entry a "connection
+  address, or tenant-facing address", so the address is in neither the
+  declaration nor any projection. The authority checks only that it is an
+  absolute `http` or `https` URL; it does not probe it.
+
+A declaration with no endpoint record projects as not enabled, so a resource
+registered some other way yields no listing.
+
+Each domain validates its own `resource` block by `kind`. The facts on the
+route are every statement of what is served: for inference the model identity,
+served name, weights, interface style, limits, quantization, architecture,
+supported parameters, and provenance. `api_style` and `openapi_url` describe
+the interface a buyer compares on before buying, so they are served facts,
+published on the card; only `base_url` is the address. What the storefront
+adds is commercial: a display name, the rate card, and settlement.
+
+The capacity dimension stays `units`, the credits a route may sell, which is
+what issuance reserves. A request-rate cap is `meter-inference-usage`'s, since
+nothing here could enforce one.
+
+`GET /api/v1/routes` returns the registered routes with their endpoints to the
+`seller` and `service` roles.
+
+Rejected: stating the address and facts as the declaration's `attributes`,
+which claims match by equality and every projection carries; two calls, one
+for the declaration and one for the route, which admit a half-registered
+route; and the name `reach` for the address, which renames the `inference`
+specification's existing `endpoint`.
+
+### D3 — Listings are derived from routes
+
+An api-family storefront holds its authority's site projections in the
+publication kit's per-process projection state and reconciles on every
+change, as the compute storefronts do. For each enabled route in the
+resource-pool projection it builds one listing candidate from the route's
+publication view joined with an offer in the storefront's configuration:
+
+```toml
+[[offers]]
+served_model_name = "llama-3.1-8b"
+display_name      = "Llama 3.1 8B Instruct"
+rate_card         = { prompt_credits_per_million = 0, completion_credits_per_million = 0, request_credits = 1 }
+token             = "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0"
+chain             = "anvil"
+```
+
+A route with no offer publishes nothing, and an offer with no route publishes
+nothing. An offer the storefront cannot read holds its listing. A storefront
+derives at most one open listing per route.
+
+`POST /api/v1/listings/publish-from-quota`, the storefront CLI's publish
+command, and the startup seed are removed for both domains. The publish route
+and the seed are family code, so converting one domain would leave two
+publication paths in one library.
+
+The offer is the storefront's configured default. `storefront-publication`
+admits one override store above the projected pool hint and the configured
+default; adopting the pool-override kit for a price changed at runtime is not
+this change's.
+
+The kit's projection state, cycle driver, candidate, binding and reconcile
+types are used as they are; the family's selling library gains its own
+reconcile cycle, as each compute domain has one.
+
+A seller's close stays the seller's: reconciliation never reopens it, and the
+storefront's `resume` route reopens a listing its seller closed, as the VM and
+bare-metal routes do, which `storefront-publication`'s "A seller's close is
+durable" already requires.
+
+Rejected: keeping the publish command and reading only the served facts from
+the route, which leaves the commercial terms as command arguments and a new
+route unsold until a seller acts; and leaving publication as it is with
+`endpoint` dropped, which keeps the seller typing facts the route now holds.
+
+### D4 — One enabled route per service identity in a pool
+
+Registration refuses a second enabled route in a pool whose service identity
+matches an enabled one: `served_model_name` for inference, `service` for API
+credits. The `inference` specification already makes `served_model_name` the
+service identity a grant digests, and strips quantization from `model_id`, so
+two builds of the same weights are two routes with one `model_id` and two
+served names. Offers are keyed by the same identity.
+
+A provider with several model servers for one served name puts them behind
+one address with its own ingress and registers that address. Several routes
+may share an address.
+
+A route's service identity does not change under its route id: a
+re-registration that changes it is refused against the stored declaration. A
+route replaced under a new id closes its listing and publishes another; an
+address changed in place under the same id changes neither the listing nor a
+key's scope.
+
+One listing per route removes API credits' scenario of two listings over one
+quota resource. A listing carries several settlement options, which is what
+the second listing was for.
+
+Rejected: several routes per service identity with the authority choosing one
+at issuance. A prepaid key is bound to its route at purchase, not per request,
+so placement at issuance balances nothing a provider's ingress does not; the
+ledger can already place a claim that names no resource, so this is declined
+on its merits and recorded as unowned work. And one listing per route for the
+same served model, which shows a buyer duplicate listings differing in a
+hidden address.
+
+### D5 — The operator registers routes, by document and by route
+
+Routes are the operator's to declare, as `ARCHITECTURE.md` gives sellable
+capacity to "an operator", and as compute declares capacity:
+
+- **At startup** the authority reconciles a route-definitions document from a
+  configured path, once per document digest. Each entry replaces its route
+  whole; a route the document does not name is kept; removal is an explicit
+  `enabled: false`. A document that cannot be applied stops startup.
+- **By route**, `PUT /api/v1/routes/{route_id}` and
+  `POST /api/v1/routes/definitions/import`, the latter with a validate-only
+  mode, admit the operator alone.
+
+The family authority's route table admits the operator alone on the site's
+`PUT /api/v1/capacity/resources/{resource_id}`. A storefront holding the
+seller role could otherwise replace the declaration behind a route. The
+override is in the authority's own table; `kit/site`'s contracts, which the
+compute provisioning service shares, do not change. The storefront registers
+nothing.
+
+The authority reports healthy only once the startup import has run. Stacks,
+lanes and charts register by mounted document.
+
+Rejected: keeping the seller role on registration, which is the storefront
+stating a physical fact; and registration by route alone, which needs a job
+after the authority starts where a mounted file does not.
+
+### D6 — A disabled route is a withdrawn source
+
+A route is removed by registering it `enabled: false`. Its records stay, since
+grants name its resource id, and no route is deleted.
+
+A disabled route, or one the projection no longer carries, closes its listing
+as a withdrawn source, backed or not, and refuses an acceptance against it as
+a declared mismatch. The storefront reads the projected route's own `enabled`
+on the declared side of the source check. Exhaustion remains the availability
+close of a backed listing alone. Reusing the exhaustion rule would leave an
+unbacked route's listing open, because the backing check asks availability
+only of supply availability bounds.
+
+The listing reopens under the same identity when the route is enabled again,
+unless its seller closed it. An authority that cannot be reached closes and
+reopens nothing.
+
+Disabling a route stops new sales. Keys sold on it keep their balance; whether
+they are admitted is the request path's, which `meter-inference-usage` owns.
+
+Rejected: a delete, which needs a site operation and a rule for grants naming
+a deleted route, for no caller; and a close that never reopens, which differs
+from exhaustion for no gain.
+
+### D7 — The delivery records the address issuance returned
+
+The storefront stores the address in the delivery's public record, as the
+address the authority resolved at issuance, and serves it from that record,
+as a VM storefront records a delivery's SSH endpoint. The address is no
+longer an accepted term: the service identity and resource are pinned at
+acceptance, and the address is resolved at issuance.
+
+The record is what was issued, not the route's current address. A buyer whose
+key outlives an address change holds the old one, and the key still admits.
+The current address of a buyer's key is read from the authority through the
+buyer's key listing, which `report-api-family-balances-to-buyers` adds.
+
+The key's bearer secret still travels through the storefront's private result.
+Removing that store needs the authority to serve a secret again, or the
+delivery to change, and is `deliver-api-family-keys-without-storing`'s.
+
+Rejected: resolving the current address on every read, which makes reading a
+delivery depend on the authority and departs from the compute precedent.
+
+### D8 — A key is bound to its route through its first grant
+
+A key is scoped by its first grant, which names a service and a resource, and
+a top-up outside that scope is already refused. With the route id as the
+resource and the route's service identity as the service, that grant binds
+the key to the route. No field is added to a key.
+
+Issuance, after it has looked for a recorded fulfillment and answered a repeat
+from it:
+
+- refuses `route_unavailable` when the resource has no endpoint record;
+- refuses `route_unavailable` when the route is disabled and no live hold
+  exists for the purchase. A hold placed while the route was enabled commits:
+  the buyer has paid, and a refusal's default consequence releases capacity
+  without a refund;
+- refuses `route_service_mismatch` when the request's service differs from
+  the route's registered service identity. The storefront's statement of it
+  is advisory beside the authority's record.
+
+The issuance response carries the route's `base_url`, outside the request
+digest, which covers the request's inputs. The authority records the address
+it returned beside the grant, and a repeat returns the recorded address
+whatever the route says now, since a retry answers from the outcome recorded.
+A result comparison does not include it.
+
+The storefront keeps the authority's signed answer and delivers its address.
+The storefront's own issuance evidence does not state the address, which is
+the authority's fact. A buyer has no record by which to check that the address
+is the authority's.
+
+Checking a key against the route a request was sent to is the request path's.
+
+Rejected: reusing `key_out_of_scope` or `fulfillment_conflict` for the new
+refusals — the first refuses a key, and a new key's issuance has none; the
+second means the fulfillment identity is bound to another request.
+
+### D9 — The registered address is the one buyers call
+
+A route's address is whatever answers buyers there. In the inference stack and
+lane it is the gateway's, which admits only paid requests; registering the
+model server's address would send a buyer's key past it.
+
+The gateway changes only with the card it validates. It selects its one
+listing from the storefront by resource and served name, as it does now, since
+the price, listing identity and accepted terms it reads are the storefront's;
+its upstream stays its own setting. Derived cards keep `resource_id` and
+`served_model_name`. `meter-inference-usage` removes the gateway and reads
+routes from the authority.
+
+For API credits the registered address is the seller's gated application.
+
+### D10 — Released state rolls forward; removed interfaces take their bump
+
+Read against `marketplace-v0.4.0`.
+
+**Interfaces.** `publish-from-quota`, the publish command, the seller-scoped
+capacity write, `base_url` on a listing, and `endpoint` on the model card are
+removed outright, and each affected package takes its incompatible bump. The
+recorded baselines of the api contracts and the API-credits storefront and
+service are re-recorded.
+
+**Listing kinds.** The inference filter specification drops a required field,
+so its specification version becomes `2`; the schema identity and its version
+do not change (`registry-discovery`). API credits' `base_url` is optional, and
+its writers stop stating it.
+
+**A deployed API-credits stack.** No migration writes a route: the address is
+in the storefront's database and configuration, the route is the authority's,
+and a migration seeds only fixed rows. The operator:
+
+1. replaces `[seed]` with `[[offers]]`. A storefront refuses to start on a
+   configuration stating `[seed]`, naming its replacements;
+2. writes a route document naming each existing quota resource id with its
+   address. The import adopts the existing declaration and adds its endpoint
+   record; keys, grants and balances are untouched;
+3. upgrades the authority, then the storefront, in the order the pair already
+   upgrades.
+
+**Listings bound before routes.** A listing's binding is immutable and its
+derivation identity was the listing itself, so no earlier listing is adopted.
+The listing source envelope takes a new version. A listing bound under the
+earlier one is never reopened, and while open closes through source
+reconciliation, as VM listings bound before shapes do; its row and binding
+are kept. Before any lifecycle loop runs, the storefront carries a seller's
+close and pause from each such listing to the listing derived for its
+resource and offer. While the authority cannot be reached such listings are
+held; when it answers and publishes no route for them they close. The
+storefront does not refuse to start over them.
+
+**Purchases in flight.** A purchase accepted before the upgrade settles on its
+recorded acceptance; issuance resolves the address from the route by the
+accepted resource id, and with no route registered yet it is retried, never
+delivered without an address.
+
+Rejected: adopting an earlier listing under its listing id, which rewrites an
+immutable binding and invents a rule for several listings on one resource; and
+refusing to start until routes exist, which stops the servicing of purchases
+in flight.
+
+## Implementation cadence
+
+Four rounds, each implemented by one session and followed by its own
+implementation review and validation.
+
+1. **The authority, additively.** The endpoint record and its migration; the
+   register, import and read routes; the startup document import; the
+   publication view; the address returned and recorded where a route has an
+   endpoint record. Every lane passes as it is.
+2. **Derivation, uncomposed.** The family's reconcile cycle, the offers join,
+   source withdrawal from the route's `enabled`, the new source envelope
+   version, the carry-over of seller state, and the seller's reopen, tested
+   within the selling library. Storefronts still publish from quota.
+3. **The cut-over.** Storefronts compose derivation; `publish-from-quota` and
+   the seed are removed and `[seed]` is refused; the operator-only capacity
+   write, the issuance refusals, and "no endpoint record projects not
+   enabled" take effect; stacks and lanes mount route documents and offers;
+   the model card and the API-credits listing lose their address; baselines
+   are re-recorded.
+4. **The remainder.** The inference filter specification's version, the buyer
+   commands, version bumps, the seller cookbook, and the documents.
+
+The three authority rules in round 3 cannot precede it: each breaks a lane
+that still seeds its quota as the seller.
+
+## Notes for planning
+
+- Not verified: that the publication runner's database handling fits the
+  selling library's client; that nothing compares a digest over a listing
+  resource across the upgrade; that the authority's client exposes the signed
+  response for the storefront to keep.
+- No test fixture holds a populated v0.3.0 or v0.4.0 API-credits database,
+  only schema fixtures; the upgrade test builds earlier-envelope listings
+  itself, as the VM carry-over test does.
+- The inference lane's second listing is registered as the seller and
+  published through the removed route today; it becomes a second route and a
+  second offer in the lane's mounted documents, present at startup.
+- The VM carry-over module is VM-specific: a pattern, not a dependency.
+- API credits is treated as deployed because `marketplace-v0.4.0` carries its
+  wheels; that release promoted no API-credits image or chart.
+
+## Open Questions
+
+- Whether the maintainers' "authority and inventory" in their chart list means
+  two deployed roles. Revisit D1 if they intend an inventory deployed apart
+  from the authority.

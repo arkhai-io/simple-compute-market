@@ -452,16 +452,22 @@ goal's changes and their readiness.
 
 | Open gap | Owned by |
 |---|---|
-| No admission hold, no post-response settlement from measured usage, no streaming usage capture, no cancellation or disconnect handling, no usage retention | [`meter-inference-usage`](../../openspec/changes/meter-inference-usage/) |
+| A listing's address and served facts are the seller's hand-typed assertions, which nothing checks; no authority holds the provider's routes, and a listing is created from a request's arguments | [`inventory-api-family-routes`](../../openspec/changes/inventory-api-family-routes/) |
+| A price is stated twice, in the option and in an integer rate card with its own asset, and integers cannot carry a fraction of a base unit or a fiat price | [`price-api-family-options-in-shared-envelope`](../../openspec/changes/price-api-family-options-in-shared-envelope/) |
+| An api-family storefront keeps every delivered key's secret in plain text | [`deliver-api-family-keys-without-storing`](../../openspec/changes/deliver-api-family-keys-without-storing/) |
+| A buyer learns its balance only from a refusal | [`report-api-family-balances-to-buyers`](../../openspec/changes/report-api-family-balances-to-buyers/) |
+| Every request costs the same; the request path is a reverse proxy bound to one listing, which cannot run behind a deployment's own ingress; no usage is measured, reported or priced | [`meter-inference-usage`](../../openspec/changes/meter-inference-usage/) |
+| Inference settles only through Alkahest, so a buyer cannot pay by card | [`settle-inference-through-arkhai-payments`](../../openspec/changes/settle-inference-through-arkhai-payments/) |
+| The lane waits on wall-clock windows, cannot tell one refusal from another, and never observes a balance | [`strengthen-inference-end-to-end`](../../openspec/changes/strengthen-inference-end-to-end/) |
+| Neither api-family domain can be deployed with Helm | [`chart-api-family-domains`](../../openspec/changes/chart-api-family-domains/) |
 | Becoming a seller requires a repository checkout, hand-written configuration, and manual identity generation, and a hand-assembled stack drifts as soon as its pinned versions move | [`package-inference-seller`](../../openspec/changes/package-inference-seller/) |
 | No multi-seller, concurrency, cancellation, lifecycle, late-usage, buyer-profile, or cross-language evidence; the per-domain deal path is not release-qualified | [`qualify-inference-market`](../../openspec/changes/qualify-inference-market/) |
 
-Three shapes are anticipated and unowned, by a scope decision of 2026-09-16
+Two shapes are anticipated and unowned, by a scope decision of 2026-09-16
 that confined this campaign to the marketplace repository: an Arkhai-hosted
 inference registry beside the compute one (the API-credits registry's Helm
-alias is the pattern, so the change is small when opened); webapp integration
-of inference alongside API credits; and a fiat option (`arkhai.payments.v1`)
-for inference listings, which depends on the external payments service.
+alias is the pattern, so the change is small when opened); and webapp
+integration of inference alongside API credits.
 External rating and billing platforms were evaluated during planning and are
 deliberately kept at the usage-record seam as optional seller-side adapters —
 the authority remains the only synchronous admission decision.
