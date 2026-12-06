@@ -183,7 +183,7 @@ facts reach the storefront as a publication view".
 Touches `domains/api/authority` (a resource-inventory module) and the two
 service roots' `main.py`.
 
-- [ ] 2.1 Supply the site router's resource-inventory hook from the family
+- [x] 2.1 Supply the site router's resource-inventory hook from the family
       authority, built from the ledger's offered resources: withhold
       `api_resource` from each row's attributes and publish it as the row's
       `publication_views` entry under the block's `kind`, only for a
@@ -192,13 +192,37 @@ service roots' `main.py`.
       a route's row carries the view, no repeated attribute and no address;
       a declaration no route registered carries its own `enabled` and no
       view.
-- [ ] 2.2 Mount the hook in both service roots. Application integration
+      Done: `route_resource_inventory` (`arkhai_api_authority.resource_inventory`)
+      over `list_offered_resources` and the endpoint records, read together
+      under the ledger's serialization. A route's row loses `api_resource`
+      and gains the view under the block's kind; a declaration with no
+      endpoint record is returned as the ledger gives it, an `api_resource`
+      attribute a seller wrote included. Library integration:
+      `tests/integration/test_resource_inventory.py` (4 passed), read
+      through the site kit's `SiteProjectionService`; the unreadable block
+      is produced by replacing a route's declaration through the ledger.
+      The capacity-bucket projection is built by the site kit from the
+      ledger itself, so its grouping attributes still carry `api_resource`,
+      as D2 accepts for the served facts.
+- [x] 2.2 Mount the hook in both service roots. Application integration
       test per root through the site client: the resource-pool projection of
       a service holding one route carries the domain's view.
-- [ ] 2.3 Verification. `make -C domains/api/authority test`, `make -C
+      Done: `get_resource_inventory` in both `main.py`. Application
+      integration through `SiteCapacityClient.resource_pool_projection`,
+      each answer held to the site client's
+      `validate_resource_pool_projection`: one test in each service's
+      `tests/integration/test_routes.py`; the credits one also shows a
+      plain quota declaration beside the route projecting no view.
+- [x] 2.3 Verification. `make -C domains/api/authority test`, `make -C
       domains/inference/service test`, `make -C domains/apicredits/service
       test`, the pre-commit run.
       End-to-end: none exercises the view yet; section 8's do.
+      Done: authority 161 passed, credits service 144, inference service
+      56; the full `make -C domains/inference test` and `make -C
+      domains/apicredits test` pass, their storefront suites reading the
+      projection unchanged. No package version moves: section 1 stepped
+      these. End-to-end: confirmed none reads a publication view; lanes
+      not run in this session.
 
 ## 3. The address in an issuance result
 

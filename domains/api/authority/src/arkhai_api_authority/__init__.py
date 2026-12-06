@@ -14,6 +14,7 @@ from arkhai_api_authority.initialization import initialize, load_pool_directory
 from arkhai_api_authority.keys_service import IssuanceError, KeysService, derive_key_id
 from arkhai_api_authority.migrations import authority_chain
 from arkhai_api_authority.profile import AuthorityConfig, CapacityProfile
+from arkhai_api_authority.resource_inventory import route_resource_inventory
 from arkhai_api_authority.route_services import (
     AuthorityRouteService,
     ProviderRouteService,
@@ -51,6 +52,7 @@ __all__ = [
     "migrate_database",
     "replay_store",
     "require_migrated",
+    "route_resource_inventory",
     "route_table",
     "site_route_contracts",
 ]

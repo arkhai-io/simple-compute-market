@@ -19,7 +19,9 @@ from arkhai_api_contracts import refusals
 from arkhai_api_contracts.models import Route, RouteDocument
 from arkhai_inference.label import INFERENCE_LABEL
 from market_identity import Ed25519Signer
-from market_site_client.client import SiteCapacityAdminClient
+from market_identity import canonical_json
+from market_site_client.client import SiteCapacityAdminClient, SiteCapacityClient
+from market_site_client.fixtures.resource_pools import validate_resource_pool_projection
 
 from tests.integration.signed_service import (
     AUTHORITIES,
@@ -180,3 +182,17 @@ async def test_a_mounted_document_with_a_refused_entry_stops_the_start(tmp_path,
         assert not served
     finally:
         unload_service_modules()
+
+
+async def test_the_resource_pool_projection_carries_a_routes_served_facts_as_its_view(app) -> None:
+    await client(app, OPERATOR_SIGNER, "admin").register_route("llama", document())
+
+    projection = await SiteCapacityClient(
+        BASE_URL, signer=STOREFRONT_SIGNER, expected_authorities=AUTHORITIES, transport=httpx.ASGITransport(app=app)
+    ).resource_pool_projection()
+
+    validate_resource_pool_projection(projection)
+    ((row,),) = [pool["resources"] for pool in projection["resource_pools"]]
+    assert row["publication_views"] == {"inference.v1": block()}
+    assert (row["attributes"], row["enabled"]) == ({}, True)
+    assert ADDRESS not in canonical_json(projection).decode()

@@ -20,6 +20,7 @@ from arkhai_api_client.client import ROUTE_DEFINITIONS_REFUSED
 from arkhai_api_contracts import refusals
 from arkhai_api_contracts.models import Route, RouteDocument
 from market_identity import canonical_json
+from market_site_client.fixtures.resource_pools import validate_resource_pool_projection
 
 from apicredits_service.migrate import CHAIN
 
@@ -252,3 +253,18 @@ async def test_a_document_with_a_refused_entry_stops_the_start_before_the_servic
     assert [problem.code for problem in rejected.value.problems] == [refusals.ROUTE_SERVICE_TAKEN]
     assert service.rows("SELECT COUNT(*) FROM route_endpoints") == [(0,)]
     assert service.rows("SELECT COUNT(*) FROM definition_document_imports") == [(0,)]
+
+
+async def test_the_resource_pool_projection_carries_a_routes_served_facts_as_its_view(service: Service) -> None:
+    await operator(service).register_route("weather", document())
+    await seed_quota(service.app)
+
+    projection = await capacity_client(service.app, admin=False).resource_pool_projection()
+
+    validate_resource_pool_projection(projection)
+    rows = {row["physical_resource_id"]: row for pool in projection["resource_pools"] for row in pool["resources"]}
+    assert rows["weather"]["publication_views"] == {"apicredits.v1": {"kind": "apicredits.v1", "service": "weather"}}
+    assert rows["weather"]["attributes"] == {}
+    assert "publication_views" not in rows["svc-quota"]
+    assert rows["svc-quota"]["attributes"] == {"service": "weather-api"}
+    assert ADDRESS not in canonical_json(projection).decode()

@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 import apicredits_service.container as _container_module
 from apicredits_service.admission import credits_core
-from apicredits_service.config import settings
+from apicredits_service.config import authority_config, settings
 from apicredits_service.controllers.keys_controller import make_keys_router
 from apicredits_service.controllers.routes_controller import make_routes_router
 from apicredits_service.controllers.system_controller import (
@@ -19,7 +19,7 @@ from apicredits_service.controllers.system_controller import (
     make_time_router,
 )
 from apicredits_service.identity import signed_authentication_enabled
-from arkhai_api_authority import load_pool_directory, route_table
+from arkhai_api_authority import load_pool_directory, route_resource_inventory, route_table
 from market_authenticated_requests import Unauthenticated, install
 from market_site.auth import HEALTH_PATH
 from market_site.router import make_capacity_router
@@ -176,6 +176,12 @@ api.include_router(                                                            #
 api.include_router(                                                            # /api/v1/capacity/*
     make_capacity_router(
         lambda: _container_module.resolved_capacity_ledger_service,
+        # A route's served facts reach a storefront as its row's publication view.
+        get_resource_inventory=lambda: route_resource_inventory(
+            _container_module.resolved_session_factory,
+            _container_module.resolved_capacity_ledger_service,
+            authority_config.profile,
+        ),
         # The resource-pool projection carries each pool's declarations, which
         # a storefront resolves to bind a listing with its pool's backing.
         get_pool_directory=lambda: load_pool_directory(
