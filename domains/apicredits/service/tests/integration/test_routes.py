@@ -27,6 +27,7 @@ from apicredits_service.migrate import CHAIN
 from .composition import (
     GATED_SIGNER,
     OPERATOR_SIGNER,
+    STOREFRONT_SIGNER,
     Service,
     ServiceTransport,
     capacity_client,
@@ -268,3 +269,30 @@ async def test_the_resource_pool_projection_carries_a_routes_served_facts_as_its
     assert "publication_views" not in rows["svc-quota"]
     assert rows["svc-quota"]["attributes"] == {"service": "weather-api"}
     assert ADDRESS not in canonical_json(projection).decode()
+
+
+async def test_an_issuance_over_a_route_carries_its_address_and_a_repeat_the_one_recorded(service: Service) -> None:
+    admin = operator(service)
+    await admin.register_route("svc-quota", document("weather-api", units=1000))
+    seller = seller_client(service.app)
+
+    issued = await seller.submit_issuance(credit_request("neg-addressed", 5))
+    await admin.register_route("svc-quota", document("weather-api", units=1000, base_url="https://moved.example"))
+    repeated = await seller.submit_issuance(credit_request("neg-addressed", 5))
+
+    assert (issued.base_url, repeated.base_url, repeated.already_issued) == (ADDRESS, ADDRESS, True)
+    assert (await seller.get_issuance(issued.fulfillment_id)).base_url == ADDRESS
+    assert (await seller.submit_issuance(credit_request("neg-later", 5))).base_url == "https://moved.example"
+
+
+async def test_an_issuance_over_a_plain_quota_resource_is_answered_without_an_address(service: Service) -> None:
+    await seed_quota(service.app)
+    request = credit_request("neg-plain", 5)
+
+    assert (await seller_client(service.app).submit_issuance(request)).base_url is None
+    # Raw, to read the answer's own fields: the typed client fills an absent address with None.
+    answer = await send_signed(
+        service.app, method="GET", path=f"/api/v1/issuance/{request.fulfillment_id}",
+        operation="credits_issuance_get", resource=request.fulfillment_id, signer=STOREFRONT_SIGNER, role="seller",
+    )
+    assert answer.status == 200 and "base_url" not in answer.response.json()

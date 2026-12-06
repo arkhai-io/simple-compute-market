@@ -40,7 +40,7 @@ dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23.8,<1.0.0",
     # The tests build issuance requests from the vocabulary; the client itself reads it through contracts.
-    "arkhai-api>=0.1.0",
+    "arkhai-api>=0.3.0",
 ]
 
 # The package allowlist: every distribution this package may declare or import

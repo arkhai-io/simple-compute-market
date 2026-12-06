@@ -72,6 +72,7 @@ _SERVICE_TABLES = (
     "grant_terms",
     "route_endpoints",
     "definition_document_imports",
+    "grant_addresses",
 )
 _UNKNOWN_ID = "20991231_001_from_a_newer_image"
 _FLOOR = Path(__file__).resolve().parents[1] / "fixtures" / "v0_3_0_floor"

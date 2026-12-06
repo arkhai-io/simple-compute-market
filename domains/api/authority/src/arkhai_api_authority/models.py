@@ -6,7 +6,9 @@ operator adjustments remain distinguishable by a null fulfillment identity. A
 grant issued with accepted terms has one ``grant_terms`` row beside it, so the
 grant table's columns stay those every authority image checks. A route's
 address is an endpoint record keyed by the route, which is the site ledger's
-resource; the ledger holds everything else a route states.
+resource; the ledger holds everything else a route states. A grant issued
+over a route has one ``grant_addresses`` row: the address its result carried,
+which a repeat returns whatever the route's has become.
 """
 
 from __future__ import annotations
@@ -94,6 +96,15 @@ class ConsumptionEvent(Base):
     __table_args__ = (
         UniqueConstraint("key_id", "idempotency_key", name="uq_consumption_idem"),
     )
+
+
+class GrantAddress(Base):
+    """The address an issuance returned with its grant."""
+
+    __tablename__ = "grant_addresses"
+
+    grant_id = Column(Integer, ForeignKey("credit_grants.id"), primary_key=True)
+    base_url = Column(String, nullable=False)
 
 
 class RouteEndpointRecord(Base):

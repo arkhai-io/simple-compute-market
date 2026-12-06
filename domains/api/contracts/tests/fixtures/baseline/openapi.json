@@ -471,6 +471,17 @@
             "title": "Balance",
             "type": "integer"
           },
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
           "capacity_reservation_id": {
             "anyOf": [
               {

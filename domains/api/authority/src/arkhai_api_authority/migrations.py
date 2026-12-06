@@ -113,6 +113,15 @@ _ROUTES_DDL = (
     """,
 )
 
+_GRANT_ADDRESSES_DDL = """
+    CREATE TABLE grant_addresses (
+        grant_id INTEGER NOT NULL,
+        base_url VARCHAR NOT NULL,
+        PRIMARY KEY (grant_id),
+        FOREIGN KEY(grant_id) REFERENCES credit_grants (id)
+    )
+"""
+
 
 def _create_authority_baseline(connection: Connection) -> None:
     for statement in _AUTHORITY_BASELINE_DDL:
@@ -131,6 +140,11 @@ def _create_routes(connection: Connection) -> None:
         connection.exec_driver_sql(statement)
 
 
+def _create_grant_addresses(connection: Connection) -> None:
+    """Create ``grant_addresses``; a grant without a row was issued with no address."""
+    connection.exec_driver_sql(_GRANT_ADDRESSES_DDL)
+
+
 AUTHORITY_BASELINE: Migration[Connection] = Migration(
     "v0_3_0_baseline_apicredits_service", _create_authority_baseline
 )
@@ -142,7 +156,11 @@ GRANT_TERMS: Migration[Connection] = Migration(
 
 ROUTES: Migration[Connection] = Migration("20261206_001_routes", _create_routes)
 
-MIGRATIONS: tuple[Migration[Connection], ...] = (GRANT_TERMS, ROUTES)
+GRANT_ADDRESSES: Migration[Connection] = Migration(
+    "20261206_002_grant_addresses", _create_grant_addresses
+)
+
+MIGRATIONS: tuple[Migration[Connection], ...] = (GRANT_TERMS, ROUTES, GRANT_ADDRESSES)
 """The authority's own migrations after :data:`AUTHORITY_BASELINE`, in order."""
 
 

@@ -21,6 +21,7 @@ from pydantic import (
 
 from arkhai_api.issuance import (
     ACCEPTED_TERMS_FIELDS,
+    ADDRESS_FIELDS,
     DIGEST_PATTERN,
     RESULT_SCHEMA_PATTERN,
     RequestCharge,
@@ -86,6 +87,12 @@ class IssuanceResponse(BaseModel):
     capacity_reservation_id: str | None = None
     already_issued: bool = False
     secret: str | None = Field(default=None, repr=False)
+    base_url: str | None = None
+
+    # Unannotated: a return annotation would replace the published serialisation schema.
+    @model_serializer(mode="wrap")
+    def _omit_unset_address(self, handler: SerializerFunctionWrapHandler):
+        return omit_unset(handler(self), ADDRESS_FIELDS)
 
 
 @cache

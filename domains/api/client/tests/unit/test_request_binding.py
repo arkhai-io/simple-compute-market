@@ -15,7 +15,7 @@ from market_identity import (
     verify_market_request,
 )
 
-from arkhai_api.issuance import issuance_request
+from arkhai_api.issuance import issuance_request, issuance_result_model
 from arkhai_api_client import ADMIN_KEY_HEADER, AuthorityClient, AuthorityError, SyncAuthorityClient
 from arkhai_api_client import client as module
 from arkhai_api_contracts import operations
@@ -293,3 +293,34 @@ def test_a_refused_import_names_every_problem_and_a_validating_answer_is_read():
     assert (validated.applied, validated.diff.created, validated.problems[0].code) == (
         False, ["new"], "route_service_taken"
     )
+
+
+def _answer(**fields) -> dict:
+    request = _request()
+    return {
+        "schema": LABEL.issuance_result_schema,
+        "fulfillment_id": request.fulfillment_id,
+        "grant_id": request.fulfillment_id,
+        "negotiation_id": request.negotiation_id,
+        "owner": request.owner.model_dump(mode="json"),
+        "service": request.service,
+        "resource_id": request.resource_id,
+        "quantity": request.quantity,
+        "key_mode": "new",
+        "key_id": "k1",
+        "balance": request.quantity,
+        "request_digest": request.request_digest,
+        "committed_at_unix": 2_000_000_000,
+        **fields,
+    }
+
+
+def test_an_issuance_result_carries_the_address_the_authority_returned():
+    model = issuance_result_model(LABEL)
+
+    issued = module._issued(model, httpx.Response(200, json=_answer(base_url="https://api.provider.example")))
+    plain = module._issued(model, httpx.Response(200, json=_answer()))
+
+    assert issued.base_url == "https://api.provider.example"
+    assert plain.base_url is None and "base_url" not in plain.model_dump(mode="json")
+    assert issued.model_dump(mode="json")["base_url"] == "https://api.provider.example"

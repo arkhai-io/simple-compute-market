@@ -25,7 +25,14 @@ from arkhai_api_contracts.models import KeyDisposition, issuance_request_model
 from arkhai_api_contracts.refusals import CHARGE_MISMATCH
 from market_site.ledger import CapacityConflictError, CapacityLedgerService
 
-from arkhai_api_authority.models import ApiKey, ConsumptionEvent, CreditGrant, GrantTerms
+from arkhai_api_authority.models import (
+    ApiKey,
+    ConsumptionEvent,
+    CreditGrant,
+    GrantAddress,
+    GrantTerms,
+    RouteEndpointRecord,
+)
 from arkhai_api_authority.profile import AuthorityConfig
 
 KEY_NOT_FOUND = "key_not_found"
@@ -181,6 +188,11 @@ class KeysService:
 
         Accepted terms are stored beside the grant and read back only through
         ``verify`` and ``list_grants``; the result is the same with or without them.
+
+        Where the resource is a route, the result carries the route's address,
+        recorded beside the grant; a repeat returns the recorded one. The
+        address is no input of the request, so no digest or replay comparison
+        covers it.
         """
 
         owner = _principal(owner_scheme, owner_id, field="owner")
@@ -321,9 +333,14 @@ class KeysService:
             )
             db.add(grant)
             key.balance = new_balance
+            route = db.get(RouteEndpointRecord, resource_id)
+            base_url = None if route is None else str(route.base_url)
             try:
-                if terms is not None:
+                if terms is not None or base_url is not None:
                     db.flush()
+                if base_url is not None:
+                    db.add(GrantAddress(grant_id=grant.id, base_url=base_url))
+                if terms is not None:
                     db.add(
                         GrantTerms(
                             grant_id=grant.id,
@@ -361,6 +378,7 @@ class KeysService:
                 key,
                 secret=secret,
                 already_issued=False,
+                base_url=base_url,
             )
 
     @staticmethod
@@ -437,7 +455,13 @@ class KeysService:
             key,
             secret=secret,
             already_issued=True,
+            base_url=self._recorded_address(db, prior),
         )
+
+    @staticmethod
+    def _recorded_address(db: Session, grant: CreditGrant) -> str | None:
+        recorded = db.get(GrantAddress, grant.id)
+        return None if recorded is None else str(recorded.base_url)
 
     def _grant_result(
         self,
@@ -446,12 +470,16 @@ class KeysService:
         *,
         secret: str | None,
         already_issued: bool,
+        base_url: str | None,
     ) -> dict[str, Any]:
         owner = _principal(grant.owner_scheme, grant.owner_id, field="grant owner")
         committed_at = grant.granted_at
         if committed_at.tzinfo is None:
             committed_at = committed_at.replace(tzinfo=timezone.utc)
+        # Omitted, never null, so a grant with no address answers exactly as one always has.
+        address = {} if base_url is None else {"base_url": base_url}
         return {
+            **address,
             "schema": self._label.issuance_result_schema,
             "fulfillment_id": grant.fulfillment_id,
             "grant_id": grant.fulfillment_id,
@@ -562,6 +590,7 @@ class KeysService:
                 key,
                 secret=None,
                 already_issued=True,
+                base_url=self._recorded_address(db, grant),
             )
 
     # ------------------------------------------------------------------

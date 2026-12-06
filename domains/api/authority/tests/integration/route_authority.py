@@ -46,15 +46,18 @@ class Authority:
     def addresses(self) -> dict[str, str]:
         return dict(self.rows("SELECT route_id, base_url FROM route_endpoints"))
 
-    def issue(self, negotiation_id: str, *, service: str, resource_id: str, quantity: int = 5) -> dict:
+    def issue(
+        self, negotiation_id: str, *, service: str, resource_id: str, quantity: int = 5, key_id: str | None = None
+    ) -> dict:
+        key_mode = "new" if key_id is None else "existing"
         request = issuance_request(
             LABEL, negotiation_id=negotiation_id, owner=OWNER, service=service,
-            resource_id=resource_id, quantity=quantity, key=KeyDisposition(mode="new"),
+            resource_id=resource_id, quantity=quantity, key=KeyDisposition(mode=key_mode, key_id=key_id),
         )
         return self.keys.issue(
             fulfillment_id=request.fulfillment_id, negotiation_id=negotiation_id,
             owner_scheme=OWNER.scheme.value, owner_id=OWNER.identifier, service=service,
-            resource_id=resource_id, quantity=quantity, key_mode="new",
+            resource_id=resource_id, quantity=quantity, key_mode=key_mode, key_id=key_id,
             request_digest=request.request_digest,
         )
 

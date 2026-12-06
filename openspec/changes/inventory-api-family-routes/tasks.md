@@ -235,23 +235,65 @@ Touches `domains/api/authority` (`keys_service.py`, `models.py`,
 `migrations.py`, `route_services.py`), `domains/api/contracts` (`models.py`),
 `domains/api/client`.
 
-- [ ] 3.1 Record the address returned beside the grant, in a table keyed by
+- [x] 3.1 Record the address returned beside the grant, in a table keyed by
       the grant as the grant's terms are, with its migration (D8). Proven by
       the migration-chain tests.
-- [ ] 3.2 Return the route's `base_url` in the issuance result when the
+      Done: `grant_addresses` (`GrantAddress`), keyed by the grant, by
+      migration `20261206_002_grant_addresses`, last of the authority's
+      own. Library integration: the authority's and the credits service's
+      `test_migrations.py`; the service's `schema.json` re-recorded, 29
+      lines added and none removed.
+- [x] 3.2 Return the route's `base_url` in the issuance result when the
       resource has an endpoint record, outside the request digest; a repeat
       and a read of the issuance return the recorded address whatever the
       route's has become; the result comparison ignores it (D8). Library
       integration tests: the address returned; a repeat after the address
       changed; a repeat after the route was withdrawn; a resource with no
       endpoint record answers as it does today.
-- [ ] 3.3 Carry the address through the client's result model, and re-record
+      Done in `KeysService`: the endpoint record is read in the grant's
+      transaction, under the lock a registration holds, and written beside
+      the grant; a repeat, a read, and a top-up's own repeat return the
+      recorded row. The address is omitted, not null, where none is
+      recorded, in the service's result and in both wire models, so a
+      plain quota resource's answer has the fields it had. Neither
+      comparison reads it: the authority's replay check compares the stored
+      grant's inputs, and the selling library's `result_mismatch` compares
+      named fields, both unchanged. Library integration:
+      `tests/integration/test_issuance_address.py` (5 passed).
+      Found, outside the plan and not changed here: the storefront
+      `marketplace-v0.4.0` shipped parses an issuance result with unknown
+      fields forbidden (`CreditIssuanceResult`, read at that tag), so
+      between an authority upgraded with its route document and its
+      storefront's upgrade, an issuance over a registered route is answered
+      with a field that storefront refuses. What that storefront then does
+      with the purchase was not traced. D8 and D10 assume the released
+      storefront keeps issuing in that window; the owner decides whether
+      D10's order, the handbook (9.2) or the upgrade proof (8.3) changes.
+- [x] 3.3 Carry the address through the client's result model, and re-record
       the contracts' baseline. Unit test of the client's parse.
-- [ ] 3.4 Verification. `make -C domains/api/authority test`, `make -C
+      Done: `IssuanceResult.base_url` in the family vocabulary
+      (`arkhai_api.issuance`, which holds the client's result model; the
+      plan named only the contracts) and `IssuanceResponse.base_url` in the
+      contracts, each omitted when unset. `openapi.json` re-recorded, 11
+      lines added. Unit: the address case in the client's
+      `test_request_binding.py`, and the vocabulary's and the contracts'
+      model tests. `arkhai-api` stepped to 0.3.0, the contracts and the
+      client requiring it.
+- [x] 3.4 Verification. `make -C domains/api/authority test`, `make -C
       domains/api/contracts test`, `make -C domains/api/client test`, the two
       service suites, the pre-commit run.
       End-to-end: none reads the address yet; `e2e_credits_deal` and
       `e2e_inference_deal` do from section 8.
+      Done: vocabulary 80 passed, authority 166, contracts 82, client 47,
+      selling 239 (unchanged source, run for its result comparison);
+      `make -C domains/inference test` 205 + 57 + 92 + 22 + 45; `make -C
+      domains/apicredits test` 24 + 146 + 297 + 73 + 13. Application
+      integration: an issuance over a route, its repeat after the address
+      moved and its read, and a plain quota resource's raw answer, in the
+      credits service's `test_routes.py`; one issuance over a route in the
+      inference service's. The pre-commit run stops at the Linux-only
+      bare-metal suite, as in section 1. End-to-end: confirmed none reads
+      the address; lanes not run in this session.
 
 ## 4. Derivation in the selling library
 

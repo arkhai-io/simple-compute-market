@@ -42,7 +42,7 @@ from arkhai_api_authority import (
     require_migrated,
 )
 from arkhai_api_authority import migrate as migrate_command
-from arkhai_api_authority.migrations import GRANT_TERMS, ROUTES
+from arkhai_api_authority.migrations import GRANT_ADDRESSES, GRANT_TERMS, ROUTES
 from arkhai_api_authority.models import Base
 
 from tests.integration.profiles import CHAIN, COMMAND
@@ -54,6 +54,7 @@ _AUTHORITY_TABLES = (
     "grant_terms",
     "route_endpoints",
     "definition_document_imports",
+    "grant_addresses",
 )
 _UNKNOWN_ID = "20991231_001_from_a_newer_image"
 
@@ -123,6 +124,7 @@ class TestTheChain:
             CAPACITY_BUCKET_HOST_INDEX,
             GRANT_TERMS,
             ROUTES,
+            GRANT_ADDRESSES,
             SQLALCHEMY_REPLAY_TABLE_MIGRATION,
         )
 

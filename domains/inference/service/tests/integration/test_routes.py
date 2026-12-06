@@ -13,12 +13,13 @@ from pathlib import Path
 
 import httpx
 import pytest
+from arkhai_api.issuance import KeyDisposition, issuance_request
 from arkhai_api_authority import RouteDefinitionsRejected
 from arkhai_api_client import AuthorityClient, AuthorityError
 from arkhai_api_contracts import refusals
 from arkhai_api_contracts.models import Route, RouteDocument
 from arkhai_inference.label import INFERENCE_LABEL
-from market_identity import Ed25519Signer
+from market_identity import Ed25519Signer, Identity
 from market_identity import canonical_json
 from market_site_client.client import SiteCapacityAdminClient, SiteCapacityClient
 from market_site_client.fixtures.resource_pools import validate_resource_pool_projection
@@ -196,3 +197,21 @@ async def test_the_resource_pool_projection_carries_a_routes_served_facts_as_its
     assert row["publication_views"] == {"inference.v1": block()}
     assert (row["attributes"], row["enabled"]) == ({}, True)
     assert ADDRESS not in canonical_json(projection).decode()
+
+
+async def test_an_issuance_over_a_route_carries_the_routes_address(app) -> None:
+    await client(app, OPERATOR_SIGNER, "admin").register_route("llama", document())
+    request = issuance_request(
+        INFERENCE_LABEL,
+        negotiation_id="neg-addressed",
+        # A development principal never used on any network.
+        owner=Identity(scheme="eip191", identifier="0xabcdef0000000000000000000000000000000001"),
+        service="llama-3.1-8b",
+        resource_id="llama",
+        quantity=5,
+        key=KeyDisposition(mode="new"),
+    )
+
+    issued = await client(app, STOREFRONT_SIGNER, "seller").submit_issuance(request)
+
+    assert (issued.base_url, issued.balance) == (ADDRESS, 5)

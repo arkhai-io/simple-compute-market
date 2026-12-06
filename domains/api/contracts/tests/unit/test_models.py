@@ -80,6 +80,11 @@ def test_the_response_is_bound_to_its_label_and_carries_the_secret():
     response = models.issuance_response_model(API_CREDITS).model_validate(wire)
     assert response.model_dump(mode="json")["secret"] == "ak_1.private"
     assert "private" not in repr(response)
+    assert "base_url" not in response.model_dump(mode="json")
+    addressed = models.issuance_response_model(API_CREDITS).model_validate(
+        {**wire, "base_url": "https://api.provider.example"}
+    )
+    assert addressed.model_dump(mode="json")["base_url"] == "https://api.provider.example"
     with pytest.raises(ValidationError):
         models.issuance_response_model(INFERENCE).model_validate(wire)
     assert models.issuance_response_model(API_CREDITS) is models.issuance_response_model(API_CREDITS)

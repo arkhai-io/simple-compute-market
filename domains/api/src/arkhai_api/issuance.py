@@ -35,6 +35,9 @@ MAX_REQUEST_CHARGE = 2**53 - 1
 # Optional terms fields are omitted when unset, never serialised as null, so an
 # unpinned request serialises and digests exactly its base fields.
 ACCEPTED_TERMS_FIELDS = ("accepted_terms", "terms_digest", "request_charge")
+# A result's address is omitted when unset, so a grant with none recorded
+# serialises exactly the fields it always has.
+ADDRESS_FIELDS = ("base_url",)
 RequestCharge = Annotated[int, Field(strict=True, ge=1, le=MAX_REQUEST_CHARGE)]
 _REQUEST_CHARGE = TypeAdapter(RequestCharge)
 
@@ -112,7 +115,12 @@ class IssuanceRequest(_IssuanceContract):
 
 
 class IssuanceResult(_IssuanceContract):
-    """The committed grant as its requester sees it; the bearer secret never serializes."""
+    """The committed grant as its requester sees it; the bearer secret never serializes.
+
+    ``base_url`` is the address buyers call, as the authority resolved it when
+    it committed the grant. It is no input of the request, so no digest covers
+    it, and it is omitted where the authority recorded none.
+    """
 
     schema: str = Field(pattern=RESULT_SCHEMA_PATTERN)
     negotiation_id: str = Field(min_length=1, max_length=255)
@@ -130,6 +138,12 @@ class IssuanceResult(_IssuanceContract):
     capacity_reservation_id: str | None = Field(default=None, max_length=255)
     already_issued: bool = False
     secret: str | None = Field(default=None, min_length=1, max_length=512, exclude=True, repr=False)
+    base_url: str | None = Field(default=None, min_length=1, max_length=2048)
+
+    # Unannotated: a return annotation would replace the published serialisation schema.
+    @model_serializer(mode="wrap")
+    def _omit_unset_address(self, handler: SerializerFunctionWrapHandler):
+        return omit_unset(handler(self), ADDRESS_FIELDS)
 
     @model_validator(mode="after")
     def validate_result(self) -> Self:

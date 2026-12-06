@@ -193,6 +193,10 @@ def test_a_result_holds_only_under_its_label():
     result = issuance_result_model(API_CREDITS).model_validate(wire)
     assert result.secret == wire["secret"]
     assert "secret" not in result.model_dump(mode="json")
+    # The address is no part of a grant with none recorded, and is carried when one is.
+    assert "base_url" not in result.model_dump(mode="json")
+    addressed = issuance_result_model(API_CREDITS).model_validate({**wire, "base_url": "https://api.provider.example"})
+    assert addressed.model_dump(mode="json")["base_url"] == "https://api.provider.example"
     with pytest.raises(ValidationError):
         issuance_result_model(INFERENCE).model_validate({**wire, "schema": INFERENCE.issuance_result_schema})
     with pytest.raises(ValidationError):

@@ -8,6 +8,7 @@
     "20261126_001_capacity_bucket_host_index",
     "20261109_001_grant_terms",
     "20261206_001_routes",
+    "20261206_002_grant_addresses",
     "authenticated_requests_0001_replay_table"
   ],
   "tables": {
@@ -959,6 +960,34 @@
         }
       ],
       "sql": "CREATE TABLE definition_document_imports (\n        document_kind VARCHAR NOT NULL,\n        digest VARCHAR NOT NULL,\n        PRIMARY KEY (document_kind)\n    )",
+      "triggers": []
+    },
+    "grant_addresses": {
+      "columns": [
+        {
+          "default": null,
+          "name": "grant_id",
+          "not_null": true,
+          "primary_key": 1,
+          "type": "INTEGER"
+        },
+        {
+          "default": null,
+          "name": "base_url",
+          "not_null": true,
+          "primary_key": 0,
+          "type": "VARCHAR"
+        }
+      ],
+      "foreign_keys": [
+        {
+          "from": "grant_id",
+          "table": "credit_grants",
+          "to": "id"
+        }
+      ],
+      "indexes": [],
+      "sql": "CREATE TABLE grant_addresses (\n        grant_id INTEGER NOT NULL,\n        base_url VARCHAR NOT NULL,\n        PRIMARY KEY (grant_id),\n        FOREIGN KEY(grant_id) REFERENCES credit_grants (id)\n    )",
       "triggers": []
     },
     "grant_terms": {
