@@ -458,27 +458,34 @@ in flight.
 ## Implementation cadence
 
 Four rounds, each implemented by one session and followed by its own
-implementation review and validation.
+implementation review and validation. Each round steps the version of every
+package it is the first to change.
 
 1. **The authority, additively.** The endpoint record and its migration; the
-   register, import and read routes; the startup document import; the
-   publication view; the address returned and recorded where a route has an
-   endpoint record. Every lane passes as it is.
+   register, import and read routes, with a registration's own refusals; the
+   startup document import; the publication view; the address returned and
+   recorded where a route has an endpoint record. Nothing a lane does today
+   is refused: the capacity declaration stays the seller's and issuance
+   refuses nothing new. Every lane passes as it is.
 2. **Derivation, uncomposed.** The family's reconcile cycle, the offers join,
    source withdrawal from the route's `enabled`, the new source envelope
    version, the carry-over of seller state, and the seller's reopen, tested
    within the selling library. Storefronts still publish from quota.
 3. **The cut-over.** Storefronts compose derivation; `publish-from-quota` and
    the seed are removed and `[seed]` is refused; the operator-only capacity
-   write, the issuance refusals, and "no endpoint record projects not
-   enabled" take effect; stacks and lanes mount route documents and offers;
-   the model card and the API-credits listing lose their address; baselines
+   declaration and the three issuance refusals take effect; the delivery
+   records the address issuance returned; stacks and lanes mount route
+   documents and offers; the model card and the API-credits listing lose their
+   address, and the inference filter specification, which requires the card's
+   `endpoint` today, drops it and takes specification version `2`; baselines
    are re-recorded.
-4. **The remainder.** The inference filter specification's version, the buyer
-   commands, version bumps, the seller cookbook, and the documents.
+4. **The remainder.** The buyer commands, the seller cookbook, and the
+   operator's and release documents.
 
-The three authority rules in round 3 cannot precede it: each breaks a lane
-that still seeds its quota as the seller.
+The authority rules in round 3 cannot precede it: each breaks a lane that
+still seeds its quota as the seller. The filter specification cannot follow
+it: a registry serving the earlier specification refuses a card with no
+`endpoint`.
 
 ## Notes for planning
 

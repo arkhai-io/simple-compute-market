@@ -1,0 +1,469 @@
+# Tasks — inventory-api-family-routes
+
+Decisions are `design.md`'s (`D1`–`D10`); requirements are the deltas' under
+`specs/`. The change lands on `dev`, so every command taking a base takes
+`origin/dev`. `change-workflow run --base origin/dev pre-commit
+inventory-api-family-routes` runs the repository's functional checks before
+each commit; it may report only `dev`'s own row of
+`openspec/changes/README.md` in the index check and the `owner` fields of the
+four exception rows of `docs/development/ARCHITECTURE.toml` (287, 295, 303,
+311), which the owner accepted for this change (workflow log seq 1). A section
+that changes a package's source steps that package's version once against
+`origin/dev` when it is the first section to change it, incompatibly where
+the section removes or changes an interface, and rebuilds the wheelhouse and
+locks (`make dist-clean && make dist && make lock`).
+
+## 1. Routes at the authority
+
+Delivers the route record and its registration at the family's authority,
+with nothing a lane does today refused. Implements D1, D2, D4, D5 and
+`api-family`, "The authority holds the provider's routes", except its
+operator-only capacity declaration (section 6).
+
+Touches `domains/api/authority` (`models.py`, `migrations.py`,
+`route_services.py`, `admission.py`, `initialization.py`, a routes module),
+`domains/api/contracts` (`routes.py`, `models.py`, `refusals.py`),
+`domains/api/client`, the two service roots (`domains/inference/service`,
+`domains/apicredits/service`: configuration, container, `main.py`), and each
+domain's vocabulary package for its resource block (`domains/inference/src`,
+`domains/apicredits/src`).
+
+- [ ] 1.1 Add the endpoint record: a table of the authority keyed by route
+      identity holding `base_url`, with its migration in the authority's
+      chain after the existing baselines (D2). Proven by the authority's
+      migration-chain tests, and by the API-credits service's floor-adoption
+      test still adopting a v0.3.0 database (`deployment-state`, "A v0.3.0
+      API-credit database is adopted").
+- [ ] 1.2 Add each domain's resource block as a validated model selected by
+      `kind` — inference: `model_id`, `served_model_name`, `artifact_ref`,
+      `artifact_digest`, `api_style`, `context_length`,
+      `max_completion_tokens`, `quantization`, `architecture`,
+      `supported_parameters`, `provenance`; API credits: `service`,
+      `openapi_url` — each naming its service identity, and pass the domain's
+      validator to the authority through its profile (D2). Unit tests per
+      domain, including a block of another domain's kind refused.
+- [ ] 1.3 Register a route in one transaction under the ledger's
+      serialization: the capacity declaration with the block as the single
+      attribute `api_resource`, and the endpoint record; the address checked
+      as an absolute `http` or `https` URL and never probed (D2). Refuse a
+      second enabled route with one service identity in a pool, a changed
+      service identity against the stored declaration's `api_resource`, and,
+      where the stored declaration states none, a service no issuance grant
+      on the resource names, naming those recorded; admit one of several;
+      check nothing with no grant (D4). Library integration tests for each
+      scenario of the requirement that names a registration.
+- [ ] 1.4 Serve `PUT /api/v1/routes/{route_id}` and
+      `POST /api/v1/routes/definitions/import`, with its validating mode, to
+      the operator alone, and `GET /api/v1/routes` to the seller and service
+      roles, as route declarations in `domains/api/contracts` with client
+      methods (D2, D5). An import replaces each named route whose stored form
+      differs, keeps each it does not name, applies nothing when an entry is
+      refused, and answers with the routes created, updated and unchanged
+      (D5, `docs/guidance/engineering/definition-documents.md`). Application
+      integration tests through the typed client: the operator registers, a
+      seller is refused, a service reads, a validating import changes nothing.
+- [ ] 1.5 Apply a route-definitions document at startup from a configured
+      path, once per document digest, stopping when it cannot be applied and
+      reporting healthy only afterwards (D5); a configuration key in each
+      service root, unset by default. Application integration tests: an
+      unchanged document leaves a route changed by request; a changed one
+      replaces it; a refused entry stops startup.
+- [ ] 1.6 Re-record the api contracts' and the API-credits service's
+      baselines for the added routes and refusal names (D10; `api-credits`,
+      "API credits composes the api family kit"). Proven by both
+      `test_compat_baseline.py` suites.
+- [ ] 1.7 Verification. Unit and library integration: `make -C
+      domains/api/authority test`, `make -C domains/api/contracts test`,
+      `make -C domains/api/client test`, `make -C domains/inference test`,
+      `make -C domains/apicredits test`. Application integration: `make -C
+      domains/inference/service test`, `make -C domains/apicredits/service
+      test`. Then the pre-commit run.
+      End-to-end: none exercises a route yet; `e2e_credits_deal`,
+      `e2e_credits_payment_deal` and `e2e_inference_deal` show nothing a lane
+      does today is refused, and section 8's exercise the routes.
+
+## 2. The publication view
+
+Delivers a route's served facts to a storefront reading the authority's
+projection, and no address. Implements D2 and `api-family`, "A route's served
+facts reach the storefront as a publication view".
+
+Touches `domains/api/authority` (a resource-inventory module) and the two
+service roots' `main.py`.
+
+- [ ] 2.1 Supply the site router's resource-inventory hook from the family
+      authority, built from the ledger's offered resources: withhold
+      `api_resource` from each row's attributes and publish it as the row's
+      `publication_views` entry under the block's `kind`, only for a
+      declaration with an endpoint record; a block no view can be built from
+      projects `publication_view_problems` (D2). Library integration tests:
+      a route's row carries the view, no repeated attribute and no address;
+      a declaration no route registered carries its own `enabled` and no
+      view.
+- [ ] 2.2 Mount the hook in both service roots. Application integration
+      test per root through the site client: the resource-pool projection of
+      a service holding one route carries the domain's view.
+- [ ] 2.3 Verification. `make -C domains/api/authority test`, `make -C
+      domains/inference/service test`, `make -C domains/apicredits/service
+      test`, the pre-commit run.
+      End-to-end: none exercises the view yet; section 8's do.
+
+## 3. The address in an issuance result
+
+Delivers the route's address in the authority's issuance result, recorded
+with the grant, where the resource has an endpoint record. Implements D8's
+recorded address and `api-family`, "Issuance resolves and records the route's
+address", its last paragraph; the refusals are section 6's.
+
+Touches `domains/api/authority` (`keys_service.py`, `models.py`,
+`migrations.py`, `route_services.py`), `domains/api/contracts` (`models.py`),
+`domains/api/client`.
+
+- [ ] 3.1 Record the address returned beside the grant, in a table keyed by
+      the grant as the grant's terms are, with its migration (D8). Proven by
+      the migration-chain tests.
+- [ ] 3.2 Return the route's `base_url` in the issuance result when the
+      resource has an endpoint record, outside the request digest; a repeat
+      and a read of the issuance return the recorded address whatever the
+      route's has become; the result comparison ignores it (D8). Library
+      integration tests: the address returned; a repeat after the address
+      changed; a repeat after the route was withdrawn; a resource with no
+      endpoint record answers as it does today.
+- [ ] 3.3 Carry the address through the client's result model, and re-record
+      the contracts' baseline. Unit test of the client's parse.
+- [ ] 3.4 Verification. `make -C domains/api/authority test`, `make -C
+      domains/api/contracts test`, `make -C domains/api/client test`, the two
+      service suites, the pre-commit run.
+      End-to-end: none reads the address yet; `e2e_credits_deal` and
+      `e2e_inference_deal` do from section 8.
+
+## 4. Derivation in the selling library
+
+Delivers listing derivation from routes and offers inside the family's
+selling library, composed by no storefront yet. Implements D3, D6 and
+`api-family`, "Api-family listings are derived from registered routes",
+except the removal of the request-created listing (section 7).
+
+Touches `domains/api/selling` (`publication.py`, `quota_listing.py`,
+`capacity.py`, `contributions.py`, new offers and derivation modules) and its
+tests.
+
+- [ ] 4.1 Read offers from configuration as a validated model keyed by
+      service identity — display name, price terms, settlement clauses or
+      escrows — refusing an offer that states a served fact, and a second
+      offer for one service identity, naming the route (D3). Unit tests.
+- [ ] 4.2 Hold the authority's site projections in the publication kit's
+      projection state and derive, on each change, one candidate per enabled
+      projected entry that carries the domain's view and whose service
+      identity an offer names, through a per-domain mapping in the selling
+      contributions; nothing for a route without an offer or an offer without
+      a route; a listing whose offer cannot be read held (D3). Library
+      integration tests against a doubled projection, one per scenario.
+- [ ] 4.3 Read the projected route's own `enabled` on the declared side of
+      the source check: a route not enabled, or no longer projected with its
+      view, closes its listing as a withdrawn source, backed or not, and
+      refuses an acceptance as a declared mismatch; exhaustion stays the
+      availability close of a backed listing; a withdrawn route's listing
+      reopens when enabled again unless its seller closed it; an unreachable
+      authority closes and reopens nothing (D6; `api-credits`, "An API-credit
+      listing is rechecked against its source"). Library integration tests,
+      including an unbacked route withdrawn.
+- [ ] 4.4 Verification. `make -C domains/api/selling test` (unit and library
+      integration), the two storefront suites unchanged, the pre-commit run.
+      End-to-end: none; no storefront composes the derivation until
+      section 7.
+
+## 5. Earlier listings and seller state
+
+Delivers the new listing source envelope, the closing of listings bound under
+the earlier one, the carry-over of seller state, and the seller's reopen.
+Implements D3's reopen, D10's "Listings bound before routes", and
+`api-family`, "A listing bound before routes is closed and succeeded", except
+the refused seed (section 7).
+
+Touches `domains/api/selling` (`quota_listing.py`, `publication.py`,
+`route_services.py`, a carry-over module, `migrations.py` if the binding's
+storage changes) and its tests.
+
+- [ ] 5.1 Bind derived listings under a new listing source envelope version
+      whose derivation identity is the route and its offer; never reopen a
+      listing bound under the earlier version, close one through source
+      reconciliation while open, keeping its row and binding, and hold it
+      while the authority cannot be reached (D10). Library integration tests
+      that build earlier-envelope listings directly, as the VM carry-over
+      test does.
+- [ ] 5.2 Carry seller state before any lifecycle loop, only as a successor
+      is first bound: a route's predecessors are the earlier listings of its
+      resource whose recorded service name is its service identity; the
+      successor is bound seller-closed and unpublished only when every
+      predecessor was seller-closed, and paused when any open predecessor was
+      paused; an earlier listing with no successor carries nothing and is
+      reported in the storefront's startup status with its reason; an
+      existing successor is never altered (D10). Library integration tests,
+      one per scenario of the requirement, including a resumed successor
+      across a restart.
+- [ ] 5.3 Let the storefront's resume route reopen a listing its seller
+      closed, as the VM and bare-metal routes do (D3;
+      `storefront-publication`, "A seller's close is durable"). Library
+      integration test of the route service.
+- [ ] 5.4 Verification. `make -C domains/api/selling test`, the two
+      storefront suites unchanged, the pre-commit run.
+      End-to-end: none; no storefront composes this until section 7.
+
+## 6. The authority's route rules take effect
+
+Delivers the operator-only capacity declaration, the three issuance refusals,
+and the delivery that records the address issued. Implements D5, D7, D8 and
+`api-family`, "Issuance resolves and records the route's address" and "A
+delivery records the address its issuance returned".
+
+Touches `domains/api/authority` (`admission.py`, `keys_service.py`,
+`route_services.py`), `domains/api/contracts` (`refusals.py`, `models.py`),
+`domains/api/selling` (`issuance.py`, `contributions.py`,
+`evidence_store.py`), `domains/inference/storefront` (`issuance.py`),
+`domains/apicredits/storefront` (`container.py`).
+
+- [ ] 6.1 Admit the operator alone on the site's capacity resource
+      declaration in the family authority's own route table, leaving the
+      site kit's contracts as they are (D5). Application integration test
+      per service root: a seller's declaration is refused.
+- [ ] 6.2 Judge the route in issuance after the repeat lookup and before the
+      key: `route_not_registered` (503) for a declaration with no endpoint
+      record, the hold kept; `route_unavailable` (409) for no declaration, and
+      for a route not enabled with no live hold, a hold placed while enabled
+      committing; `route_service_mismatch` (409) for another service than the
+      route's (D8). Library integration tests, one per scenario, including a
+      top-up naming another service and a repeat after withdrawal.
+- [ ] 6.3 In the selling library, retry an issuance refused as a route not
+      registered with no failure action, for as long as the purchase is
+      re-driven; deliver and record, as the address issued, the address the
+      result carried, serving it from that record; retain the authority's
+      signed answer as received; state no address in signed issuance
+      evidence; refuse an issuance subject carrying an address (D7, D8).
+      Remove `endpoint` from the issuance subject and from both domains'
+      projections. Library integration tests for each scenario of the two
+      requirements; an application integration test per storefront of a
+      purchase settled to a delivery carrying the route's address.
+- [ ] 6.4 Verification. `make -C domains/api/authority test`, `make -C
+      domains/api/selling test`, `make -C domains/api/selling-alkahest test`,
+      `make -C domains/api/selling-arkhai-payments test`, the two service and
+      two storefront suites, the pre-commit run.
+      End-to-end: `e2e_credits_deal`, `e2e_credits_payment_deal` and
+      `e2e_inference_deal`, once section 8 registers their routes; they are
+      expected to fail between this section and that one.
+
+## 7. Storefronts derive their listings
+
+Delivers the cut-over of both storefronts to derived listings and a listing
+that states no address. Implements D3, D9, D10's refused seed and filter
+specification, and `inference`, "One listing is one served model",
+"Quota-backed publication" and "The issuance projection names the served
+model and pins the accepted terms"; `api-credits`, "Quota-backed
+publication"; `storefront-publication`, "Api-family listing derivation waits
+for an unreachable authority or mechanism" and "An Alkahest listing
+advertises its release conditions"; `settlement-configuration`, "A storefront
+reads again a registry whose recommendations it could not read".
+
+Touches `domains/api/selling` (`listings.py`, `lifecycle.py`,
+`publish_route.py` removed, `route_services.py`, `admission.py`),
+`domains/inference/src` (`listings/models.py`, `schema.py`),
+`domains/inference/storefront`, `domains/inference/gateway-service`
+(`offering.py` and fixtures), `domains/inference/registry/filter-spec.yaml`,
+`core/registry` (its inference specification load tests),
+`domains/apicredits/src` (`listings/models.py`),
+`domains/apicredits/storefront`.
+
+- [ ] 7.1 Compose derivation in both storefronts as a lifecycle loop step
+      that waits while the authority cannot be reached or a mechanism an
+      offer uses is unknown, logs once and derives nothing for an offer whose
+      configuration fails, and reads again an unread registry at each pass
+      (D3). Application integration tests per storefront: two routes and two
+      offers publish two listings; the storefront starts before its
+      authority and publishes once it answers.
+- [ ] 7.2 Remove `POST /api/v1/listings/publish-from-quota`, the storefront
+      CLIs' publish command, and the startup seed with its quota
+      registration; refuse to start on a configuration stating `[seed]`,
+      naming the offers and the route-definitions document, through each
+      storefront's retired settings (D3, D10). Rewrite or remove the tests
+      that publish through the route or the seed, taking their listings from
+      a registered route and an offer. Application integration tests: the
+      route answers as absent; a configuration with `[seed]` refuses startup.
+- [ ] 7.3 Remove `endpoint` from the inference model card and add
+      `api_style` beside its other served facts, every served fact taken from
+      the route's view and refused in an offer; a candidate carrying an
+      address is refused (D2, D9). Remove `base_url` from the API-credits
+      listing resource, publishing the route's `openapi_url`. Update the
+      gateway service's card fixtures; its selection by resource and served
+      name is unchanged. Unit tests in both domain packages and the gateway
+      service.
+- [ ] 7.4 Drop the required `endpoint` from the inference filter
+      specification, require `api_style`, and set its specification version
+      to `2`, the schema identity and its version unchanged (D10;
+      `registry-discovery`'s rule on a removed required field). Proven by the
+      registry's inference specification load tests.
+- [ ] 7.5 Re-record the api contracts' and the API-credits storefront's and
+      service's baselines (D10). Proven by the `test_compat_baseline.py`
+      suites.
+- [ ] 7.6 Verification. `make -C domains/api/selling test`, `make -C
+      domains/inference test`, `make -C domains/apicredits test`, `make -C
+      domains/inference/storefront test`, `make -C
+      domains/apicredits/storefront test`, `make -C
+      domains/inference/gateway-service test`, `make -C core/registry test`,
+      the pre-commit run.
+      End-to-end: `e2e_inference_deal`, `e2e_credits_deal` and
+      `e2e_credits_payment_deal`, once section 8 has mounted their route
+      documents and offers.
+
+## 8. Stacks, lanes, and the upgrade
+
+Delivers the stacks and lanes on route documents and offers, and the upgrade
+of a deployed API-credit pair. Implements D5's stacks, D9, D10 and
+`deployment-state`, "Api-family stacks register routes by document" and "A
+deployed API-credit pair is upgraded to routes".
+
+Touches `domains/inference/compose.yml` and its overlays,
+`domains/apicredits/compose.yml`, the four storefront configuration files
+(`storefront.inference.toml`, `storefront.inference.lane.toml`,
+`storefront.credits.toml`, its lane file), new route-definitions documents
+beside them, `e2e-tests` (`compose.inference-lane.yml`,
+`compose.apicredits-lane.yml`, `config/`, the three scenario files,
+`tests/unit/test_domain_stack_configuration.py`),
+`scripts/tests/test_lane_compose.py`.
+
+- [ ] 8.1 Mount a route-definitions document in each api-family service and
+      state offers in each storefront's configuration, in the development
+      stacks and the lanes; order each storefront's start after its
+      authority reports healthy (D5). The inference stack's route registers
+      the gateway's address (D9). Proven by the stack-configuration and
+      lane-compose unit suites.
+- [ ] 8.2 Move the inference scenario's second listing into the lane's route
+      document and offers as a second route with its own served name at the
+      gateway's address, so both listings exist at startup and the scenario
+      waits on no duration; assert the delivered base URL is the route's and
+      that a key for the other route is refused at the shared address (D9).
+      Update the API-credits scenarios to read the delivered address as the
+      route's.
+- [ ] 8.3 Prove the upgrade at application-integration level for the
+      API-credits pair: a service database holding quota declarations, grants
+      and keys as a release without routes wrote them, with a route document
+      naming each resource, adopts each as a route with every key, grant and
+      balance unchanged; a document naming a service none of a resource's
+      grants records stops the service; a storefront database holding earlier
+      listings closes each with its row kept and publishes a derived
+      successor, with seller state carried (D10).
+- [ ] 8.4 Verification. `make -C e2e-tests test-unit` for the stack and lane
+      configuration suites, `make test-release-tooling
+      TESTS="scripts/tests/test_lane_compose.py"`, the two service and two
+      storefront suites, the pre-commit run.
+      End-to-end: `e2e_inference_deal` (two routes derived at startup, the
+      delivered address, the out-of-scope refusal), `e2e_credits_deal` and
+      `e2e_credits_payment_deal` (a derived listing bought and its address
+      delivered, under each mechanism).
+
+## 9. Buyer commands and operating documents
+
+Delivers what a buyer is shown and what an operator and a seller read.
+Implements D7's buyer side, D5 and D10's operating procedure, and
+`inference`, "The buyer plugin discovers by model card under the inference
+schema".
+
+Touches `domains/inference/buyer`, `domains/apicredits/buyer`,
+`domains/api/buying`, `docs/operator-handbook.md`,
+`docs/release-handbook.md`, `docs/cookbooks/vllm-apicredits-seller.md`,
+`docs/development/DEPLOYMENT_AND_CONFIG.md`, `docs/development/TESTING.md`.
+
+- [ ] 9.1 Stop showing a base URL from a listing in both buyer plugins'
+      listing views, showing the interface style or the interface
+      description the card publishes; the credentials view keeps the base URL
+      issued (D7). Unit tests of both plugins' views.
+- [ ] 9.2 Write the operator's procedure in `docs/operator-handbook.md`:
+      under "Definition documents", route definitions — the document, its
+      path, the validating import before a release, that a changed document
+      replaces a route changed by request; under "Upgrading a deployment",
+      the API-credit pair's upgrade to routes — offers in place of `[seed]`,
+      a route per existing quota resource, and that a resource's service is
+      the earlier listing's `service_name` (D5, D10).
+- [ ] 9.3 Add the retired `[seed]` table to `docs/release-handbook.md`,
+      "Compatibility to retire" (D10), and rewrite
+      `docs/cookbooks/vllm-apicredits-seller.md`'s seed and `base_url` steps
+      as a route and an offer (D3).
+- [ ] 9.4 Describe the stacks in
+      `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Per-domain stack
+      composition" — the route-definitions document, its configuration key,
+      and the storefront's offers table — and in
+      `docs/development/TESTING.md`, "4. System Integration Tests
+      (End-to-End)", that the api-family lanes mount a route document and
+      offers (D5).
+- [ ] 9.5 Verification. `make -C domains/inference/buyer test`, `make -C
+      domains/apicredits/buyer test`, `make -C domains/api/buying test`,
+      `make check-doc-citations CHANGE=inventory-api-family-routes`, the
+      pre-commit run.
+      End-to-end: none exercises a buyer's listing view; `e2e_inference_deal`
+      and `e2e_credits_deal` read the credentials view's base URL.
+
+## 10. Closeout
+
+Per `arkhai-change-workflow`'s guidance, "Closeout", with this repository's
+parts in `openspec/README.md#this-repositorys-closeout-parts`, in that
+guidance's order. Closeout changes documentation only; a part needing a code
+edit returns the change to implementation.
+
+- [ ] 10.1 **Comment hygiene.** `change-workflow check change-names
+      inventory-api-family-routes --base origin/dev`, `change-workflow check
+      task-references inventory-api-family-routes --base origin/dev`, and
+      `make check-comment-hygiene`. The change-names check may report only
+      the four accepted `owner` lines (workflow log seq 1); any other report
+      stops the step.
+- [ ] 10.2 **Import placement.** Every import sections 1–9 and their review
+      rounds added is module-level, or its note records why not.
+- [ ] 10.3 **Documentation compliance.** Re-check D1–D10 against the
+      placement rules and the destinations 10.9 names; the deltas state
+      current behaviour and record no decision history.
+- [ ] 10.4 **Narrative compression.** Shorten the notes of sections 1–9 and
+      their review rounds to what a later reader needs.
+- [ ] 10.5 **Roadmap currency.** In `docs/development/ROADMAP.md`'s inference
+      goal, remove this change's gap row and absorb its result into the
+      goal's current state: what a listing is derived from, who registers a
+      route, and that a card's served facts are the provider's.
+- [ ] 10.6 **Campaign index currency.** This change's row in
+      `openspec/changes/README.md`, status `in closeout`, and the inference
+      goal's graph lines; `change-workflow check index`.
+- [ ] 10.7 **Packaging.** `make check-packaging`, then `make
+      check-architecture-change CHANGE=inventory-api-family-routes`; the
+      change owns no exception row.
+- [ ] 10.8 **End-to-end pipeline.** Record the latest passing validation's
+      pipeline run, with `e2e_inference_deal`, `e2e_credits_deal` and
+      `e2e_credits_payment_deal` as the scenarios that exercise the change.
+- [ ] 10.9 **Promotion.** Write the permanent documents:
+      - `openspec/specs/api-family/architecture.md` — "Conceptual model" and
+        "Service roots and the capacity profile": the authority holds routes
+        (D1, D2, D5); "Negotiation, publication, and lifecycle": derivation
+        from routes and offers, the withdrawn source, earlier listings (D3,
+        D6, D10); "The accepted listing and the issuance projection": the
+        address is resolved at issuance and recorded, the three refusals, a
+        key bound through its first grant (D7, D8); "Current limits": one
+        route per service identity and why several are declined (D4), that a
+        buyer has no record of the address's origin (D8);
+      - `openspec/specs/inference/architecture.md` — "One listing, one served
+        model" and "Role composition over the family kit": served facts come
+        from the route, the registered address is the gateway's (D2, D9);
+      - `openspec/specs/api-credits/architecture.md` — "Authority boundaries"
+        and "Implementation composition": a listing is derived from a route,
+        one per route (D3, D4);
+      - `openspec/specs/storefront-publication/configuration.md` and
+        `openspec/specs/settlement-configuration/configuration.md`: the
+        derivation step in place of the seed (D3);
+      - `docs/development/ARCHITECTURE.md` — "Authority boundaries": a row
+        for an api-family route and its address, and routes in the
+        api-family service root's row; "Runtime service map"; "One name per
+        concept", a route beside the quota resource as a publication source
+        (D1).
+- [ ] 10.10 **Guidance placement.** The change writes no guidance file;
+      record that, and run `make check-guidance`.
+- [ ] 10.11 **Documentation citations.** `make check-doc-citations
+      CHANGE=inventory-api-family-routes` and `make check-citations
+      CHANGE=inventory-api-family-routes CHANGE_BASE=origin/dev`.
+- [ ] 10.12 **Archival.** `change-workflow openspec archive
+      inventory-api-family-routes`, merging the six deltas into `api-family`,
+      `inference`, `api-credits`, `storefront-publication`,
+      `deployment-state` and `settlement-configuration`.
