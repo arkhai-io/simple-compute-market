@@ -380,6 +380,7 @@ add-buyer-account-login (archived) ──────┬──► add-buyer-comp
 unify-introduction-custody (archived) ───┤                             └──► rotate-registry-account-principals
 qualify-account-login-against-the-hosted-service (archived) ─┘
 add-buyer-account-login (archived) ──► deny-banned-buyer-accounts
+add-buyer-account-login (archived) ──► refuse-login-when-another-profile-holds-the-key
 ```
 
 | Change | Status | Depends on | Notes | Acceptance boundary |
@@ -391,6 +392,7 @@ add-buyer-account-login (archived) ──► deny-banned-buyer-accounts
 | [`search-rfqs-in-the-database`](search-rfqs-in-the-database/) | ready for design | `add-buyer-compute-rfqs` | Proposed 2026-11-27. After the MVP. Its first open question is its relation to `index-registry-filters` | RFQ search filters in the database on SQLite and PostgreSQL with results equal to today's; listings and RFQs share region codes |
 | [`rotate-registry-account-principals`](rotate-registry-account-principals/) | ready for design | `add-buyer-compute-rfqs` | Proposed 2026-11-27. After the MVP. Reuses `kit/identity`'s dual-proof rotation, as publisher rotation does | RFQ ownership survives a two-proof rotation of the buyer's key, and principal-owned RFQs move to account subjects |
 | [`deny-banned-buyer-accounts`](deny-banned-buyer-accounts/) | ready for design | — | Proposed 2026-11-27. After the MVP. `add-buyer-account-login`'s design (2026-12-01) has no admission mode: a fixed rule admits a write key or an account certificate, whose `sub` is the account and which the rule returns verified; this design is reverified against it, which has landed, its deny placed in front of that rule | A denied account is refused with a valid certificate, under a new key, and with an operator-issued key |
+| [`refuse-login-when-another-profile-holds-the-key`](refuse-login-when-another-profile-holds-the-key/) | ready for design | — | Proposed 2026-12-06 from an unowned gap found during `qualify-account-login-against-the-hosted-service`'s live verification. `market login` crashes with an unhandled `ValidationError` when the written-back key is already active in another profile, such as one bound to the same account under an earlier issuer URL. Its design records D1, the refusal, and two open questions: whether login revokes the session it obtained, and the remedy for a profile bound under an earlier issuer. Independent of the MVP | `market login` refuses, naming the profile that holds the key and how to proceed, and stores nothing, when the written-back key is active in another profile |
 
 `add-buyer-account-login`, `unify-introduction-custody` and `add-buyer-compute-rfqs` are
 the goal's MVP: a buyer logs in from the CLI, posts an RFQ, and is introduced to the
@@ -398,6 +400,8 @@ respondents it selects. `qualify-account-login-against-the-hosted-service` quali
 login against the hosted account service before the MVP proceeds. It and the other two have landed; `add-buyer-compute-rfqs`'s design is reverified
 against them. The other three changes follow the MVP and lift its accepted
 limitations, as the roadmap states.
+`refuse-login-when-another-profile-holds-the-key` corrects a defect in the login and
+waits on nothing.
 
 ### Unowned work found by the review of pull request #401
 
@@ -413,7 +417,6 @@ limitations, as the roadmap states.
 | The account certificate's contract fixes `alg` `EdDSA`, which RFC 9864 deprecates for the fully-specified `Ed25519`; `joserfc` warns on every sign and verify, and `market_identity.accounts` filters exactly that warning process-wide. Moving the contract, its vectors, the verifier and the account service's issuance to `Ed25519` is a decision of the published contract | Closeout, `design.md`, "Implementation notes" |
 | Authlib 1.9 deprecates the httpx integration `core_buyer.account_login`'s `AccountServiceClient` builds its OAuth client on, warning on import, which the client keeps off every other `market` command by importing it only where it talks to the account service. Move to Authlib's newer integration before a release of Authlib removes the old | Closeout, `design.md`, "Implementation notes" |
 | The VM lane cannot run under a change's suffix in isolation from the repository alone: running it locally beside another stack needed an override outside the repository for its bare image tags, its host ports and anvil's fixed container name. A repository-level way to run a suffixed lane in isolation is unbuilt | Closeout, `design.md`, "Implementation notes" |
-| `market login` crashes with an unhandled pydantic `ValidationError` traceback ("an active principal may belong to only one profile") when the key the account service writes back is already the active principal of another profile, such as one bound to the same account under an earlier issuer URL: the service side completes (authorize, sign-in callback, token and writeback), nothing is stored, and the session obtained is left to lapse. `AccountLogin.login` renews a profile bound to the account under the same issuer and refuses a taken profile name, but never checks whether the key's principal is already active in another profile before `ProfileService.create_account_profile` adds one. It should refuse with an `AccountLoginError` naming the profile that holds the key and saying how to proceed, such as rebinding or deleting that profile | Found on the development deployment after its account service moved to a new issuer URL, reported during `qualify-account-login-against-the-hosted-service`'s live verification, 2026-12-06 |
 
 ### Unowned work found by `unify-introduction-custody`
 

@@ -224,6 +224,11 @@ test: test-domains test-core test-kits test-compute-provisioning-contracts test-
 test-domains:
 	$(MAKE) -C domains test
 
+# One of domains/Makefile's targets, run with this Makefile's environment: CI runs
+# each target of the domains' `test` as its own job, `make domains-test-storefront`.
+domains-%:
+	$(MAKE) -C domains $*
+
 test-core:
 	cd core && make test
 
