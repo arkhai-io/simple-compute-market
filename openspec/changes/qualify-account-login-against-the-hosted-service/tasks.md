@@ -1146,8 +1146,8 @@ change's directory under `docs/attachments/`.
   The owner chose relations in place of identifiers and approved the
   coordinator's force push. `ecdc60516` replaced the first summary on the remote
   branch, but not on the remote itself: a commit pushed once stays fetchable by
-  its id, so those identifiers remain readable until the owner has the remote
-  purge it. These notes deliberately do not give that id. The labels are stated as truncated SHA-256 digests of the revisions,
+  its id, so those identifiers remain readable unless the remote purges it.
+  These notes deliberately do not give that id. The labels are stated as truncated SHA-256 digests of the revisions,
   and the `kit/` sentence names the lockfile. D13 and 7.1 now ask for relations.
   The stage module still logs subjects and principals, which is right: logs stay
   in the coordinator's storage, and the summary is where they are sanitized.
@@ -1172,6 +1172,17 @@ change's directory under `docs/attachments/`.
   both fixed: the first wording credited the corpus to `4e43ccb93` where the
   summary attests wheels byte-identical to `9755d0778`'s builds, and it named the
   workflow log "change log".
+- The pre-closeout triage (review 61, F1): the replaced first summary stays
+  public. On 2026-12-06 the remote still served its commit by id, though no
+  branch holds it. What it exposes is the test account's subject, the account's
+  principal and the development registry's principal, which are public keys; it
+  holds no credential. The owner accepted that exposure and requested no purge
+  from the host. Closeout cites validation 51's pipeline run without that
+  commit's id (8.8).
+- The pre-closeout triage (review 61, F2): the `market login` crash on a key
+  another profile holds stays the unowned row the owner recorded in
+  `openspec/changes/README.md`, under the work `add-buyer-account-login` found,
+  on the owner's word; this change does not fix it.
 
 ## 8. Closeout
 
@@ -1207,7 +1218,9 @@ change's directory under `docs/attachments/`.
 - [ ] 8.8 End-to-end pipeline: record the pipeline run the latest passing validation
       gathered and its result, with `e2e_account_login` in the VM lane, from that
       validation's record; and record that `e2e_account_login_live` is the
-      coordinator's run, in section 7's summary, not the pipeline's.
+      coordinator's run, in section 7's summary, not the pipeline's. Cite the run by
+      its number, not the commit it ran on, which is the replaced first summary's
+      (section 7's notes, review 61 F1).
 - [ ] 8.9 Promotion: write the permanent documents and complete the design-promotion
       record in `design.md`:
       - D1: `docs/development/TESTING.md`, "Live verification" (the account login's
