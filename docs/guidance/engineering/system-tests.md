@@ -148,6 +148,16 @@ live producer are held to one expectation. An output that differs fails the
 observation, never skips it. The live verification form complements the complete
 form; it does not replace it.
 
+An extending scenario takes the live verification form unless the complete form is
+cheaper. The locally verifiable twin already proves, on every pipeline run, the glue
+between the repository's own services, so a live run needs to prove only that the
+external parties behave as their doubles did, and re-proves none of that glue. The
+complete form is chosen where one run of it costs less than the several live runs that
+would cover the same external interactions. A scenario signing in through a hosted
+identity provider, for example, gives the provider the twin's sign-in request and
+compares the token it issues, while the twin's later stages, where the repository's
+own services accept that token, stay the twin's alone.
+
 A live scenario's modes follow what it proves. One proving a payment provider runs
 with its hosts mocked, since a real host adds cost and failure modes to a claim that
 does not rest on it, and states that mode among its requirements. A mode earns a

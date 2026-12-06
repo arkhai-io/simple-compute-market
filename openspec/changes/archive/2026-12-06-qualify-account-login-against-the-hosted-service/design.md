@@ -607,6 +607,98 @@ Rejected: correcting the section's notes to state the tests' level while leaving
 the unit tests, which keeps a unit lane that runs servers; a change of its own, which would
 leave this change's tests misfiled at its closeout for a small, understood fix.
 
+## Implementation record
+
+Choices made and found during implementation, kept here as the tasks' notes were
+compressed at closeout.
+
+- **The refresh lock is not the store's lock** (D3). A refresh can write profile
+  metadata while it holds the session lock, so the store-wide lock could not serve; the
+  lock file is per profile, owner-only, and refuses a symlink and a directory others can
+  write. A fresh compliance check during section 2 extended the lock to repeat writeback,
+  logout and account deletion, and had a repeat login recheck bindings after its first
+  writeback, where a concurrent sign-in can have created one.
+- **The double refuses a superseded token before any other check** (D16), so a
+  superseded token of a session a control already expired still revokes past the grace.
+  Section 1's compliance check found the earlier form missing that revocation after
+  expiry, and the controls' count needing to change; 4a's form counts each live session's
+  one current token.
+- **The double keeps its 0.2.0 version through 4a.** `make check-version-bumps` admits one
+  step per change, and section 1 had already taken it; the buyer's 0.10.1 likewise
+  carries 4b.
+- **An unapproved code-grant login is a blocked skip, as the device grant's is** (D6,
+  section 6). The plan gave the skip to the device grant, but the live requirement makes
+  any login the topology does not approve within the run's bound a blocked skip. The
+  module tells a code-grant login left without its callback apart by what the browser
+  command printed into `market`'s error output: a 2xx page with no loopback redirect,
+  awaiting a person, is unapproved; nothing printed fails naming the browser step
+  (implementation review 39 F2); an error page or no answer fails naming reason and
+  status. A refusal the service shows as a 2xx page cannot be told from a page awaiting a
+  person, so it reads as unapproved, the skip naming the page's status.
+- **The live module was rehearsed before the coordinator's run** (implementation review
+  39 F1): against a standalone account double on wall time, its TLS root trusted through
+  `SSL_CERT_FILE` alone, a grace of 3 seconds and a clock bound of 0, a watcher
+  approving the device code and writing a kit-signed `listing.list` evidence file, every
+  setting through `ARKHAI_ACCOUNT__` and `ARKHAI_LIVE__`. All nine stages passed and the
+  five observations were logged made; without `SSL_CERT_FILE` the code grant failed and
+  the rest were unproven; with no device approval the device grant was a blocked skip.
+  No seam was added. The rehearsal found that a failed `market` login or logout was
+  reported by its exit status alone; the stages now name `market`'s last error line, the
+  issuer, its host and any other URL replaced by placeholders so no deployment is named.
+- **Declined from section 6's compliance check:** injecting the proxy through
+  `AccountServiceClient`'s `transport`, since the CLI's client offers no proxy parameter
+  and the harness does not set its own process's proxy environment for one target; a
+  shared factory for the live buyer's home, which has one use; moving `whole_seconds`
+  into `live_verification.py`, which would make the shared stage module and the lane twin
+  import the live helper (implementation review 39 F3, declined by the owner); and
+  shortening the live marker's description below 100 characters, as no neighbouring
+  marker's is.
+- **The first live summary named account identifiers** (D13, section 7). It named the
+  test account's subject and the account's and the development registry's principals, as
+  D13 and task 7.1 then asked, against `repository-content.md`, "In a public repository";
+  its build labels had the shape of commit prefixes. The public-content checker and the
+  secret scan could catch none of it; the fresh-context check did. The owner chose
+  relations in place of identifiers and approved the coordinator's force push of the
+  sanitized summary. The replaced commit stays fetchable by id from the remote, which
+  served it on 2026-12-06; it holds public keys and an account UUID, no credential. The
+  owner accepted that exposure and requested no purge (pre-closeout review 61 F1). The
+  change's records do not give the replaced commit's id.
+- **The `market login` crash on a key another profile holds stays unowned** (pre-closeout
+  review 61 F2): found on the development deployment during the live verification, it is
+  a row of "Unowned work found by `add-buyer-account-login`" in the change index, on the
+  owner's word.
+- **Running the VM lane on one change's images.** `test-e2e-vm` with `IMAGE_SUFFIX`
+  builds suffixed images but brings the stack up with the bare tags the lane's Compose
+  files name, which another checkout may own; a Compose override naming the suffixed
+  images and `test-buyer-machine` with `IMAGE_TAG` run the module on the change's images
+  alone. Section 4c's lane runs were made so.
+
+## Design promotion record
+
+| Accepted decision | Permanent location |
+|---|---|
+| D1 | `openspec/specs/test-compatibility/spec.md`, "The account login is verified live against a prepared topology" (by the archive's merge); `docs/development/TESTING.md`, "Live verification"; login's best-effort cache write in `openspec/specs/marketplace-identity/spec.md`, "Login writes the account key into an account-bound profile" (by the archive's merge) and `marketplace-identity/architecture.md`, "Account login and the account service"; the principle choosing the live verification form by default in `docs/guidance/engineering/system-tests.md`, "Locally verifiable and external-topology scenarios" |
+| D2 | `docs/development/TESTING.md`, "Live verification" (any revision the deployment puts in the development environment, one across the run, labelled as its source revision, no release candidate); the one SCM revision as a topology requirement in `e2e-tests/README.md`, "Live verification"; the pause before pre-closeout has no permanent home, as the proposal records |
+| D3 | `openspec/specs/marketplace-identity/spec.md`, "The account service rotates refresh tokens and the CLI keeps the newest" (by the archive's merge); `marketplace-identity/architecture.md`, "Account certificates"; the double's rotation in `docs/development/TESTING.md`, "Private Service Dependencies", and `tools/account-lane-double/README.md`; the lane's rotation stages, the reuse probe's revocation and the clock bound in `openspec/specs/test-compatibility/spec.md`, "The account login runs in the VM lane against the account double" and "A run uses one time source throughout" (by the archive's merge) |
+| D4 | `e2e-tests/README.md`, "Live verification"; `test-compatibility/spec.md`, "The account login is verified live against a prepared topology" (by the archive's merge) |
+| D5 | `e2e-tests/README.md`, "Live verification"; `test-compatibility/spec.md`, "The account login is verified live against a prepared topology" (by the archive's merge); the hosted web client signing through custody in `marketplace-identity/architecture.md`, "Account login and the account service" |
+| D6 | `docs/development/TESTING.md`, "Private Service Dependencies"; `test-compatibility/spec.md`, "The account login runs in the VM lane against the account double" (by the archive's merge) |
+| D7 | No permanent destination, as the proposal records: it observes nothing, and its reason is D1's principle |
+| D8 | `test-compatibility/spec.md`, both account login requirements (by the archive's merge); `docs/development/TESTING.md`, "Live verification" and "Private Service Dependencies" |
+| D9 | `e2e-tests/README.md`, "Live verification" |
+| D10 | `docs/development/TESTING.md`, "Private Service Dependencies"; the stage module's docstring, `e2e-tests/tests/e2e/roles/helpers/account_login_stages.py` |
+| D11 | `e2e-tests/README.md`, "Live verification"; the lane's settings in `docs/development/TESTING.md`, "Private Service Dependencies" |
+| D12 | No permanent destination, as the proposal records: it places the other decisions' requirements |
+| D13 | `docs/attachments/qualify-account-login-against-the-hosted-service/live-verification.md`, cited from `docs/development/ROADMAP.md`, "Goal 9" |
+| D14 | `docs/development/ROADMAP.md`, "Goal 9", and the change index (roadmap and campaign index currency below) |
+| D15 | No permanent destination, as the proposal records: it ordered this change's implementation |
+| D16 | `tools/account-lane-double/README.md`, "What it serves" and "Controls and time"; `test-compatibility/spec.md`, "The account login runs in the VM lane against the account double" (by the archive's merge); `docs/development/TESTING.md`, "Private Service Dependencies" |
+| D17 | `tools/account-lane-double/README.md`, "Deviation from its producer"; `docs/guidance/repository/lane-doubles.md`, "A double mirrors its producer"; `docs/development/TESTING.md`, "Private Service Dependencies" |
+| D18 | `docs/guidance/repository/test-placement.md`, "Test file layout"; `docs/development/TESTING.md`, "Integration Tests" under "Four-Level Hierarchy"; the harness's test commands in `docs/development/VALIDATION_RUNBOOK.md` |
+| Implementation record | The lock and the double's ordering, `marketplace-identity/architecture.md`, "Account certificates", and `tools/account-lane-double/README.md`; the browser-outcome classification, `e2e-tests/README.md`, "Live verification"; the login crash, the change index's unowned work; the rest, choices recorded here |
+| Roadmap currency | `docs/development/ROADMAP.md`, "Goal 9": its current state gains rotation, the serialized refresh and the login's live qualification, citing the summary and `TESTING.md`; this change's open-gap row removed; "Done when" no longer names the qualification |
+| Campaign index currency | `openspec/changes/README.md`: this change's row, `in closeout`, its Notes saying what it delivered and citing the summary, its link the archived directory; the campaign's dependency graph unchanged, since the change lands only at archive cleanup, which releases `add-buyer-compute-rfqs` |
+
 ## Open Questions
 
 None. Whether the hosted web client should ever obtain account certificates, for writes a

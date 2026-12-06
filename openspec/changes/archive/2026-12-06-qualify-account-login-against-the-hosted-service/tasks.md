@@ -74,55 +74,26 @@ and, through its in-process use, `core/buyer/tests/integration/`.
 
 ### Notes
 
-- The account double uses one refresh session for each code or device grant. A
-  refresh makes a new current token. An allowed retry can supersede the current
-  token without changing the earlier token's grace. Past-grace reuse and
-  revocation end the session's writeback tokens, including after refresh expiry.
-  The expire and revoke controls still count individual live refresh tokens.
-- The published vectors and their assertions are unchanged. The contract-vector
-  test's fixture adapter now supplies the required grace setting. The double's
-  wheel moves to 0.2.0 for that incompatible fixture change, and the buyer
-  integration suite requires that version.
-- `make -C tools/account-lane-double test` passed strict mypy and 145 tests
-  across unit and HTTP application integration. `make -C core/buyer test` passed
-  280 unit and integration tests, including login against the rotating double
-  in process. The regression check against the section's starting commit
-  with its original account-double wheel failed at the assertion that the
-  writeback grant returns a replacement token. A fresh compliance check found
-  that reuse after expiry still needs revocation and that the controls' count
-  must include superseded tokens still in grace. Both cases are covered and the
-  updated diff had no remaining findings.
-- The in-process double accepts an explicit fixture, so concurrency tests can
-  choose zero grace without changing a global.
-- The local gate exposed two existing fixtures that depended on timing. The VM
-  storefront's exact-retry test now sets the escrow expiry once for its two
-  calls. On the starting commit, advancing the injected time by one second
-  reproduced the changed signed-body refusal, and setting the expiry once made
-  that test pass under the same clock advance. The harness wait test now joins
-  its worker before checking the thread's exit: its earlier assertion saw
-  `ended=True` and a successful result while the worker was still exiting.
-- End-to-end: `e2e_account_login` (VM lane) exercises the rotating writeback
-  refresh as part of login. Section 4 adds the rotation and logout stages.
-- Returned to design by implementation review 19 F1. The hosted account
-  service refuses a superseded refresh token `invalid_grant` within its reuse
-  grace (60 seconds; exactly 60 is still inside) and revokes nothing, and past
-  the grace refuses it and revokes the whole session. Its coordinator stated
-  this, and the owner routed it to the triage. The double instead accepts a
-  superseded token within the grace as a retry. That makes it more lenient
-  than its producer, so D3's premise that this was "the strict reading" is
-  wrong, and a second lane refresh that reused the first token would pass.
-  The owner agreed that the double mirrors the producer: within the grace it
-  refuses without revoking, and past the grace it revokes. D3 and the
-  `test-compatibility` delta's requirement for the double are revised in
-  design. That also decides whether the shared superseded-token probe asserts
-  the session's revocation, since a refusal alone no longer shows that the
-  grace has passed. Planning then amends this section and section 4.
+- Final behaviour: the double keeps one refresh session per code or device grant, and a
+  refresh makes a new current token; revocation and past-grace reuse end the session's
+  writeback tokens. The published vectors are unchanged; the contract-vector test's
+  fixture adapter supplies the required grace. The double's wheel is 0.2.0 for the
+  incompatible fixture change, and the buyer integration suite requires it. The
+  in-process double takes an explicit fixture, so a concurrency test sets a grace of 0.
+- Evidence: `make -C tools/account-lane-double test` (strict mypy; 145 unit and HTTP
+  application integration) and `make -C core/buyer test` (280) passed; against the
+  section's starting commit the writeback refresh's replacement-token assertion failed.
+- Outside the plan: two timing-dependent fixtures the local gate exposed — the VM
+  storefront's exact-retry test sets its escrow expiry once for both calls, and the
+  harness wait test joins its worker before checking its exit.
+- End-to-end: `e2e_account_login` (VM lane).
 - Correction (amended plan after design review 30): the reviewed design (D3, D16)
   replaces task 1.2's acceptance of a superseded token within the grace with its
   refusal at any time, nothing revoked within the grace and the session's refresh and
-  writeback tokens revoked past it. Section 4a carries the correction, with the
-  README's "Deviation from its producer" (D17); 1.2's other work — rotation, the
-  session's tokens, the controls and revocation over a rotated session — stands.
+  writeback tokens revoked past it (implementation review 19 F1). Section 4a carries the
+  correction, with the README's "Deviation from its producer" (D17); 1.2's other work —
+  rotation, the session's tokens, the controls and revocation over a rotated session —
+  stands.
 
 ## 2. The CLI serializes its refreshes per profile
 
@@ -168,28 +139,17 @@ requirement "The account service rotates refresh tokens and the CLI keeps the ne
 
 ### Notes
 
-- The buyer profile service uses an owner-only lock named for the profile UUID
-  beside the store. The store-wide lock cannot protect this operation since
-  refresh can write profile metadata while it holds the session lock. The
-  identity kit remains unchanged. The buyer package moves to 0.10.1, and the
-  bare-metal buyer moves to 0.10.2 with a lower bound on the fixed buyer package.
-- Sources reread both the session and the cache under the lock. If there is
-  still a live session and another process kept a fresh certificate, the source
-  shares it without another request. Repeat writeback, logout and account
-  deletion also hold the lock through the session mutation. The repeated
-  login rechecks bindings after first writeback, where a concurrent sign-in
-  can have created one.
-- `make -C core/buyer test` passed 291 unit and integration tests, including
-  real filesystem probes and a simultaneous two-caller case against the
-  rotating double with zero grace. The latter returned one shared certificate
-  and left the issuer's replacement token in the local store. Against the
-  section's starting tree, the same case made two issuer requests and failed
-  its one-refresh assertion. Fresh compliance checks led to the final lock
-  path, ownership checks, deletion and repeat-login protection, bounded
-  concurrency probes, and wire probes that check the lock during rotation,
-  writeback and revocation.
-- End-to-end: `e2e_account_login` (VM lane) uses the serialized refresh. The
-  concurrent case is exercised by the buyer integration suite only.
+- Final behaviour: an owner-only per-profile session lock beside the store, distinct from
+  the store's lock (design.md, "Implementation record"); sources reread the session and
+  cache under it and share a fresh certificate another process cached. Repeat writeback,
+  logout and account deletion hold it too. The identity kit is unchanged; the buyer is
+  0.10.1 and the bare-metal buyer 0.10.2 with a floor on it.
+- Evidence: `make -C core/buyer test` passed 291, among them real filesystem probes and a
+  simultaneous two-caller case against the rotating double with zero grace, which shared
+  one certificate and stored the issuer's replacement token; against the starting tree
+  that case made two issuer requests and failed.
+- End-to-end: `e2e_account_login` (VM lane); the concurrent case is the buyer
+  integration suite's alone.
 
 ## 3. The shared login assertion, the harness browser and the lane's account settings
 
@@ -251,23 +211,14 @@ in the `e2e-tests` package, `e2e-tests/config/config-vms-lane.yml`, and
 
 ### Notes
 
-- The shared assertion compares the profile, exact claims and their relations
-  and verifies the certificate using the registry verifier and pinned issuer.
-  Its tests use the identity kit's signing fixture and prove that disagreements
-  report the field and values instead of disclosing the compact certificate.
-- The browser entry point sends the HTTPS issuer request using the runner's
-  proxy environment and reaches the CLI's IP loopback directly. It bounds
-  both skipping redirects and network calls. The shipped harness wheel moves
-  to 0.4.0 for the new command.
-- `make -C e2e-tests test-unit` passed 1,636 tests with one skip in preparation.
-  Final focused checks passed 60 tests, including signed-claim comparisons,
-  custom CA trust, direct loopback callbacks, proxy routing, error redaction
-  and both sources of lane-setting drift. Local network stand-ins prove
-  the browser's HTTP exchanges and TLS configuration. Fresh compliance
-  checks led to the shared signing fixture, explicit profile mismatch cases,
-  proxy isolation and exercised CA trust.
-- End-to-end: Section 4 adds these helpers to `e2e_account_login` in the VM
-  lane. This section alone exercises them only within the harness suite.
+- Final behaviour: the shared assertion compares the profile, the exact claims and their
+  relations, and verifies the certificate with the registry's verifier and the pinned
+  issuer, reporting a disagreement's field and values, never the compact certificate.
+  The browser command reaches the issuer through the runner's proxy environment and the
+  CLI's loopback directly, bounding redirects and network calls; the harness wheel is
+  0.4.0 for it.
+- Evidence: `make -C e2e-tests test-unit` passed 1,636 (one skip).
+- End-to-end: section 4's `e2e_account_login` (VM lane).
 
 ## 4. The lane twin's shared stages: code grant, rotation, device grant and logout
 
@@ -338,32 +289,20 @@ a new stage module, `account_login_stages`, in `e2e-tests/tests/e2e/roles/helper
 
 ### Notes
 
-- Successful login keeps its exact sign-in certificate in the owner-only XDG
-  cache after reconciliation and session storage, under the same session lock.
-  The profile and key remain unchanged on repeat login. The CLI does not print
-  the certificate. Both grant responses are checked against the cached bytes.
-  An unusable cache leaves a login that can refresh in memory and still remove
-  its token on logout. The buyer suite passed 294 unit and integration tests.
-- The device stage clears the prior disposable certificate before launching the
-  grant, and the rotation stages clear it before each forced refresh. They
-  prove stored replacement tokens, verified certificate issue time, and
-  invalid_grant on reuse after grace. Separate device login and logout show a
-  fresh session and revocation of the token actually held at logout.
-- The harness suite passed 1,640 tests with one skip during preparation.
-  The isolated VM Compose lane collected and passed all 12
-  `e2e_account_login` tests against the account double and registry. Its runner
-  used the candidate's wheelhouse digest. The last rerun kept the same
-  service and runner images and mounted the corrected test scenario. The VM
-  plugin presents listings as a human view, while a fan-in can still exit
-  successfully after a registry refusal. The lane checks for that error
-  explicitly and exercises the authenticated refusal for a broken signature.
-- End-to-end: `e2e_account_login` (VM lane). The account scenario uses mock
-  provisioning and proves no hosted account-service behavior.
-- Correction (amended plan after design review 30): the reviewed design (D3, D11)
-  has the superseded-token probe of 4.2 also present the session's current token and
-  assert it refused, the session revoked, and reach the instant past the grace plus
-  the clock bound `ACCOUNT.CLOCK_BOUND_SECONDS`. Section 4c carries the correction;
-  4.2's other stages stand.
+- Final behaviour: a successful login caches its exact sign-in certificate owner-only,
+  after reconciliation and session storage, under the session lock; an unusable cache
+  leaves a login that refreshes in memory and still removes its token on logout. The
+  device and rotation stages clear the disposable cache first.
+- Evidence: `make -C core/buyer test` passed 294; `make -C e2e-tests test-unit` 1,640
+  (one skip); the isolated VM Compose lane passed all 12 `e2e_account_login` tests on the
+  candidate's images. The VM plugin's fan-in can exit 0 after a registry refusal, so the
+  lane checks for that error explicitly.
+- End-to-end: `e2e_account_login` (VM lane), on mock provisioning.
+- Correction (amended plan after design review 30): the reviewed design (D3, D11) has the
+  superseded-token probe of 4.2 also present the session's current token and assert it
+  refused, the session revoked, and reach the instant past the grace plus the clock
+  bound `ACCOUNT.CLOCK_BOUND_SECONDS`. Section 4c carries the correction; 4.2's other
+  stages stand.
 
 ## 4a. The account double mirrors the hosted service's handling of a superseded token
 
@@ -401,31 +340,19 @@ and `core/buyer/tests/integration/` with the buyer's test dependency on the doub
       before the double's injected time passes the grace, the current one refreshing
       after it; and past the grace the superseded token refused and then the current
       one refused.
-      Done: unit (`test_service.py`) — a superseded token refused at once and at the
-      grace's exact end with the writeback token still accepted and the current token
-      refreshing; past the grace refused, then the current token refused and the
-      writeback token `invalid_token`, and, after the control expired the session,
-      the writeback token refused `invalid_token` once the superseded token is
-      reused; the controls counting each session's current token (2 over two
-      sessions, then 0). The test helper `writeback_token` now answers the rotated
-      current token, which `test_revoking_a_writeback_token_ends_it_alone` refreshes.
-      Application integration over HTTP (`test_oauth.py`) as planned; the controls'
-      HTTP case in `test_controls.py` now counts 1 for a rotated session.
-      `change-workflow run test-before` against the round's base: the refusal within
-      the grace (both offsets) and the current-token count fail at their assertions
-      in `test_service.py`, and the within-grace refusal in `test_oauth.py` fails
-      (`DID NOT RAISE`).
+      Done: unit (`test_service.py`) and HTTP application integration (`test_oauth.py`,
+      `test_controls.py`) as planned, the controls counting each session's current token;
+      `change-workflow run test-before` against the round's base failed the within-grace
+      refusals and the count.
 - [x] 4a.2 Correct the fixture's comment in `fixtures/service.toml` (the grace is how
       long a superseded token's reuse revokes nothing, not how long it is accepted), and
       version the double for its changed behaviour as
       [`package-versions.md`](../../../docs/guidance/repository/package-versions.md)
       asks, with the buyer integration suite's requirement on it following (D16).
       Verify: `make check-packaging` passes.
-      Done: the comment now says a superseded token is refused at any time and its
-      reuse within the grace revokes nothing. No new version: the double is already at
-      0.2.0 against `dev`'s 0.1.0 from section 1, and `make check-version-bumps` allows
-      one step per change, so the buyer's `account-lane-double>=0.2.0` stands. `make
-      check-packaging` and `make check-version-bumps` pass.
+      Done: the comment corrected; no new version — section 1's 0.2.0 is this change's one
+      step (design.md, "Implementation record"). `make check-packaging` and `make
+      check-version-bumps` pass.
 - [x] 4a.3 Re-run the buyer CLI's suites against the corrected double in process: the
       local-logout case in `core/buyer/tests/integration/test_account_login.py` (its
       lines 609–612) expects `ended == 1` and its comment says the issuer holds only
@@ -433,9 +360,7 @@ and `core/buyer/tests/integration/` with the buyer's test dependency on the doub
       `test_certificate_cache.py` passes unchanged, its grace of 0 now revoking on any
       reuse (D3, D16). Verify: `make -C core/buyer test` (unit; integration against the
       double in process) passes.
-      Done: the local-logout case expects `ended == 1`; the concurrent-refresh case
-      is unchanged. `make -C core/buyer test` passed 294 (unit; library and
-      application integration against the rebuilt double wheel in process).
+      Done: `ended == 1`; `make -C core/buyer test` passed 294.
 - [x] 4a.4 Document the double in `tools/account-lane-double/README.md` (D16, D17):
       "What it serves" — the token endpoint refusing a superseded token at any time,
       revoking nothing within the grace and the session's refresh and writeback tokens
@@ -456,28 +381,15 @@ and `core/buyer/tests/integration/` with the buyer's test dependency on the doub
       End-to-end: `e2e_account_login` (VM lane), whose second rotation stage now fails
       on a refresh made with a superseded token; its probe of the revocation is section
       4c's.
-      Done: `make -C tools/account-lane-double test` passed (mypy strict; 148 unit and
-      HTTP application integration); `make -C core/buyer test` passed 294;
-      `change-workflow run pre-commit` passed (`make lock`, `validate-local` with
-      `check-packaging` and `make test`, the workflow's checks and `check-repository`).
-      End-to-end confirmed: `e2e_account_login` (VM lane); the lane did not run in
-      this session.
+      Done: the double's suite (148) and `make -C core/buyer test` (294) passed;
+      `change-workflow run pre-commit` passed. End-to-end: `e2e_account_login` (VM lane).
 
 ### Notes
 
-- The double refuses a superseded token before any other check, so a superseded
-  token of an expired session still revokes past the grace. Only the current token
-  refreshes, so `_grant` sets `superseded_at` once. `end_refresh_tokens` counts
-  live sessions, each holding exactly one current token.
-- Outside the plan: `account_lane_double.fixture`'s field comment for the grace
-  said a superseded token "may still be used"; it now matches the fixture's.
-- For closeout's promotion (8.9, D17): `docs/development/TESTING.md`, "The VM
-  lane's account service", still says no producer exists to mirror and that the
-  README states that deviation, as `lane-doubles.md` does; the README now names the
-  hosted account service as the producer, so both sentences are rewritten there.
-- End-to-end: `e2e_account_login` (VM lane) runs the corrected double: its second
-  rotation stage presents the stored replacement, which the double refreshes only
-  if it is current. Section 4c adds the probe's revocation.
+- Final behaviour: the double refuses a superseded token before any other check (design.md,
+  "Implementation record"); the fixture's field comment matches the fixture's.
+- The promotion of `TESTING.md`'s "The VM lane's account service" is closeout's (8.9, D17).
+- End-to-end: `e2e_account_login` (VM lane).
 
 ## 4b. The CLI's warning when a rotated refresh token cannot be stored
 
@@ -498,30 +410,21 @@ added, scenario "A rotated token cannot be stored"). Touches
       `test_a_rotated_refresh_token_that_cannot_be_kept_warns_and_the_certificate_is_sent`
       asserts the issuer, that the session was not kept, and `market login`, for both
       store failures, and the certificate sent.
-      Done: the warning reads "the refreshed session for <issuer> was not kept
-      (<reason>); `market login` is needed", with a comment saying why the session is
-      lost whatever the command does. Unit: the named case asserts the issuer in that
-      sentence and "`market login` is needed", and the certificate sent, for each
-      store failure the source catches: a `CredentialProviderError` (the keyring or
-      secret file refusing the write), a `ProfileServiceError` and a
-      `ProfileStoreError`; against the round's base each case fails at the warning's
-      assertion (`change-workflow run test-before`). The buyer's version stays 0.10.1,
-      this change's one step from `dev`'s 0.10.0.
+      Done: the warning reads "the refreshed session for <issuer> was not kept (<reason>);
+      `market login` is needed"; the unit case covers each store failure the source catches
+      (`CredentialProviderError`, `ProfileServiceError`, `ProfileStoreError`), each failing
+      against the round's base. The buyer stays 0.10.1.
 - [x] 4b.2 Verification point: `make -C core/buyer test` (unit; integration) passes;
       `change-workflow run pre-commit qualify-account-login-against-the-hosted-service`
       reports no failure.
       End-to-end: none; no lane stage makes the session store fail, and the unit case
       proves the behaviour at the lowest level that can.
-      Done: `make -C core/buyer test` passed 295 (unit; library and application
-      integration); `change-workflow run pre-commit` passed (`make lock`,
-      `validate-local` with `check-packaging` and `make test`, the workflow's checks and
-      `check-repository`). End-to-end confirmed: none.
+      Done: `make -C core/buyer test` passed 295; `change-workflow run pre-commit` passed.
+      End-to-end: none.
 
 ### Notes
 
-- The change's index row is now `in implementation`.
-- The fresh-context check found the store's own failure, `CredentialProviderError`
-  from the keyring or secret file, untested; it is the third case of the unit test.
+- End-to-end: none; the unit case proves the warning.
 
 ## 4c. The reuse probe observes the session's revocation past the clock bound
 
@@ -548,14 +451,9 @@ token"). Touches `e2e-tests/tests/e2e/roles/helpers/account_login_stages.py`,
       non-integer value naming it, as it reads the grace. Verify: unit cases in
       `e2e-tests/tests/unit/` for `grace_end` with a nonzero bound, and in
       `test_account_lane_settings` for the lane's bound being 0.
-      Done: `grace_end(issued_at, grace, clock_bound)`, and a shared
-      `whole_seconds(name, value)` refusing a missing, negative or non-integer value
-      (a bool among them) naming the setting, which the lane's fixture now uses for the
-      grace and the bound alike, failing the module with its message; section 5.2's
-      live settings can read the bound through it. Unit
-      (`test_account_login_stages.py`): `grace_end` with bounds 0 and 5, and
-      `whole_seconds`' value and each refusal; `test_the_lane_clock_bound_is_zero` in
-      `test_account_lane_settings.py`.
+      Done: `grace_end(issued_at, grace, clock_bound)` and a shared `whole_seconds` reader
+      refusing a missing, negative or non-integer value naming the setting; unit cases in
+      `test_account_login_stages.py` and `test_account_lane_settings.py`.
 - [x] 4c.2 Probe the revocation in `prove_reuse_refused` (D3): having reached the
       instant, present the superseded token through `AccountServiceClient.access_token`
       and assert `invalid_grant`; then read the session's current token from the
@@ -566,56 +464,30 @@ token"). Touches `e2e-tests/tests/e2e/roles/helpers/account_login_stages.py`,
       02c and the live module's. Verify: unit cases in `e2e-tests/tests/unit/` over the
       stage with a stand-in client — the order of presentation, and a current token
       answered failing naming the session.
-      Done: the stages take `profiles` and `client` through the constructor,
-      defaulting to the buyer home's profile service and `AccountServiceClient`, and
-      the rotation stage refreshes through the same client factory. Unit, over a
-      stand-in profile service, client and clock: the clock reached at `iat` + 60 + 5
-      + 1, then the superseded token and then the current token presented; a current
-      token answered fails "did not revoke the session"; a superseded token answered
-      fails before the current one is presented; a current token refused with
-      another error fails naming it; a session still holding the superseded token
-      fails before the second presentation, whose refusal would show nothing; and an
-      issuer failing without an OAuth refusal, at the metadata read or the refresh,
-      fails the stage without the client's message, which names the issuer's URL (the
-      unit case fails the metadata read). `change-workflow run test-before` against the
-      round's base fails at collection, on importing `whole_seconds`, which only this
-      section adds, so it shows the module is new rather than each case failing; the
-      lane's stage 02c is the probe's evidence beside it.
+      Done: the stages take their profile service and client through the constructor.
+      Unit, over stand-ins: the instant `iat` + grace + bound + 1, the order of
+      presentation, a current token answered failing "did not revoke the session", the
+      other failure orders, and an issuer failure named without its URL. Against the
+      round's base the module fails at collection; the lane's stage 02c is the probe's
+      evidence.
 - [x] 4c.3 Update `test_account_login.py`'s docstring and stage 02c's name, and the
       `e2e_account_login` marker's description in `e2e-tests/pyproject.toml`, to the
       probe's revocation (D3). Verify: the module collects under `e2e_account_login`
       and the description names the revocation.
       Done: stage 02c is `test_02c_reuse_past_the_grace_is_refused_and_revokes_the_session`;
-      the docstring also names which stages are the lane's alone. The module collects
-      its 12 tests under `-m e2e_account_login`.
+      12 tests collect under `-m e2e_account_login`.
 - [x] 4c.4 Verification point: `make -C e2e-tests test-unit` (unit) and `make -C
       e2e-tests test-e2e-vm` (system, the VM lane) pass; `change-workflow run
       pre-commit qualify-account-login-against-the-hosted-service` reports no failure.
       End-to-end: `e2e_account_login` (VM lane).
-      Done: `make -C e2e-tests test-unit` passed (1,649 and one skip before the review
-      fixes, and again in the pre-commit hook's `make test` on the final tree). System, the VM lane: the stack built
-      from this tree by `make -C e2e-tests test-e2e-vm PROVISIONING_MODE=mock
-      E2E_MODULE=e2e_account_login IMAGE_SUFFIX=-qalogin` under the project
-      `qalogin-4c`, then, since the lane's Compose files and the runner name the bare
-      tags for the doubles, the chain and the runner, brought up with an override
-      naming the `-qalogin` images and run through `make -C e2e-tests
-      test-buyer-machine IMAGE_TAG=e2e-tests-qalogin BUYER_MODULE=e2e_account_login`
-      with the review fixes mounted: 12 passed. Stage 02c presented the code grant's
-      token and then the second rotation's, by fingerprint. The stack was taken down.
+      Done: `make -C e2e-tests test-unit` passed (1,649, one skip); the VM lane, on this
+      change's images (design.md, "Implementation record"), passed all 12, stage 02c
+      presenting the code grant's token and then the second rotation's, by fingerprint;
       `change-workflow run pre-commit` passed.
 
 ### Notes
 
-- The stages take their profile service and account service client through the
-  constructor; the lane passes neither, and the live module need not either.
-- `whole_seconds` is the shared reader for a setting of whole seconds; section 5.2
-  reads `ACCOUNT.CLOCK_BOUND_SECONDS` and the grace through it.
-- Running the VM lane in isolation: `test-e2e-vm` with `IMAGE_SUFFIX` builds
-  suffixed images but brings the stack up with the bare tags `compose.vms-lane.yml`,
-  `compose.payments-double.yml` and `compose.dev.yml` name, which another checkout
-  may own; a Compose override naming the suffixed images and `test-buyer-machine`
-  with `IMAGE_TAG` run the module on this change's images alone.
-- End-to-end confirmed: `e2e_account_login` (VM lane), stage 02c.
+- End-to-end: `e2e_account_login` (VM lane), stage 02c.
 
 ## 4d. The harness package has an integration level
 
@@ -637,50 +509,37 @@ beside `e2e-tests/tests/unit/`, `e2e-tests/tests/unit/test_account_browser.py`,
       targets). Verify: `make test-e2e-unit` runs both levels;
       `scripts/tests/test_tests_workflow.py` passes through `make test-release-tooling
       TESTS=scripts/tests/test_tests_workflow.py`.
-      Done: `e2e-tests/tests/integration/` (a package, as `unit/` is) and the
-      `test-integration` target beside `test-unit`, sharing its `reinit`; the root
-      `test-e2e-unit` runs `test-unit test-integration`, with a comment naming both
-      levels. `make test-e2e-unit` passed 1,647 unit tests with one skip, then 8
-      integration tests; `make test-release-tooling TESTS=scripts/tests/test_tests_workflow.py`
-      passed 3.
+      Done: `e2e-tests/tests/integration/` and `test-integration` beside `test-unit`; the
+      root `test-e2e-unit` runs both. `make test-e2e-unit` passed (1,647 unit, one skip; 8
+      integration); `test_tests_workflow.py` passed 3.
 - [x] 4d.2 Move the cases of `test_account_browser.py` that bind a real loopback socket or
       drive `httpx` through a real HTTP or TLS server to the integration level, keeping in
       `unit/` only cases that run without a socket (D18). Verify: the moved tests pass
       under `make -C e2e-tests test-integration`; `make -C e2e-tests test-unit` collects
       none of them.
-      Done: `git mv` to `tests/integration/test_account_browser.py`, keeping the six
-      cases (eight with parameters) that start loopback HTTP or TLS servers; a new
-      `tests/unit/test_account_browser.py` keeps the two over `httpx.MockTransport`,
-      the redirect bound and a transport error's redaction; the fixture ignoring an
-      ambient proxy stays with the servers, since httpx reads no proxy variable for a
-      client given a transport. The servers now poll every 10 ms, so each stops at
-      once. `make test-e2e-unit` ran `pytest tests/unit`, as `test-unit` does, and
-      `pytest tests/integration`, as `test-integration` does; `pytest tests/unit
-      --collect-only` lists only the two kept browser cases.
+      Done: the six loopback-server cases (eight with parameters) moved with `git mv`; the
+      two `httpx.MockTransport` cases stay in `unit/`, which collects no other browser
+      case.
 - [x] 4d.3 Name the level in `docs/guidance/repository/test-placement.md`, "Test file
       layout" (the `e2e-tests` package split into `unit/`, `integration/`, `smoke/` and
       `e2e/`), and `docs/development/TESTING.md`, "Four-Level Hierarchy" (D18). Verify:
       `make check-guidance` and `make check-doc-citations
       CHANGE=qualify-account-login-against-the-hosted-service` pass.
-      Done: as planned, both pass. Outside the plan: the validation runbook's harness
-      test commands gain `pytest tests/integration/`.
+      Done: both pass. Outside the plan: the validation runbook's harness commands gain
+      `pytest tests/integration/`.
 - [x] 4d.4 Verification point: `make -C e2e-tests test-unit` (unit) and `make -C
       e2e-tests test-integration` (integration, real loopback servers) pass, and `make
       test-e2e-unit` runs both; `change-workflow run pre-commit
       qualify-account-login-against-the-hosted-service` reports no failure.
       End-to-end: none; the level holds the harness's own helper tests, which no
       deployed scenario exercises beyond section 4's use of the browser command.
-      Done: `make test-e2e-unit` passed both levels (above);
-      `change-workflow run pre-commit` passed, its `make test` running `cd e2e-tests &&
-      make test-unit test-integration`, the integration level 8 passed. End-to-end
-      confirmed: none.
+      Done: as above; `change-workflow run pre-commit` passed, its `make test` running both
+      levels. End-to-end: none.
 
 ### Notes
 
-- Two modules named `test_account_browser.py` sit in `unit/` and `integration/`;
-  both directories are packages, so pytest imports them apart.
-- The Tests workflow needed no edit: its `test-e2e-unit` job runs the root target.
-- End-to-end: none.
+- `unit/` and `integration/` are packages, so the two `test_account_browser.py` modules
+  import apart. The Tests workflow needed no edit. End-to-end: none.
 
 ## 5. The web client's evidence and the live run's settings
 
@@ -706,18 +565,9 @@ against a prepared topology" (`test-compatibility`, added). Touches
       identity kit — one passing file; a request signed by another key; one carrying an
       `account`; an answer signed by another authority, an authority not in the
       audience, a non-2xx status, another request ID; and each skip.
-      Done: `tests/e2e/roles/helpers/web_client_evidence.py`,
-      `read_web_client_evidence` (the skips; no file named is a skip too) and
-      `verify_web_client_evidence`. Each record is parsed as the kit's version 3
-      `RequestRecord` or `ResponseRecord`, so a record naming another protocol or
-      missing a field fails naming the field, and a body that is not base64 fails;
-      the answer's method is read from its signed record, since the kit's
-      `ResponseEvidence` carries none. Unit (`test_web_client_evidence.py`, 24 cases,
-      records signed with the kit's `sign_market_request` and `sign_market_response`):
-      as planned, plus a request of another role, an altered request, an answer to
-      another method or operation, a request or response record naming version 2's
-      protocol, a record missing its proof, a request or response body that is not
-      base64, a file that is not UTF-8, and no file named.
+      Done: `web_client_evidence.py` (`read_web_client_evidence`,
+      `verify_web_client_evidence`), each record parsed as the kit's version 3 record;
+      24 unit cases over kit-signed records, as planned and for malformed records.
 - [x] 5.2 Read the live module's settings (D11): `ACCOUNT` `ISSUER`, `CLIENT_ID`,
       `SUBJECT`, `REFRESH_REUSE_GRACE_SECONDS`, `CLOCK_BOUND_SECONDS` (a whole number of
       seconds, at least 0, as section 4c's lane fixture reads it), `ISSUER_ENTRY` (parsed with the
@@ -731,42 +581,20 @@ against a prepared topology" (`test-compatibility`, added). Touches
       required setting fails naming it. Verify: unit cases in
       `e2e-tests/tests/unit/test_live_verification.py` and beside it for each skip and
       failure.
-      Done: in `live_verification.py`, `account_live_settings` (`AccountLiveSettings`)
-      and `account_provenance` (`AccountProvenance`), the latter sharing the payments
-      modules' provenance skip, which no longer asks a payments revision of it. The
-      grace and the clock bound are read through section 4c's `whole_seconds`;
-      `ISSUER_ENTRY` is a mapping or, from an environment variable, its JSON, and must
-      name `ISSUER`; `SUBJECT` must be a UUID; `WEB_CLIENT_AUTHORITY` a complete
-      principal. An unset `WEB_CLIENT_EVIDENCE` is left to 5.1's skip rather than
-      failing, since the spec makes a missing evidence file a blocked skip.
-      `PROXY_URL` is read here; how it is applied is the module's (6.1). Also
-      `require_reuse_wait`, the check 6.1 makes before its first stage that the wait's
-      bound exceeds grace + clock bound + 1 s, failing naming both. Unit, beside
-      `test_live_verification.py` in `test_account_live_settings.py` (26 cases): the
-      settings read whole, the entry as JSON, each missing required setting and no
-      `ACCOUNT` section failing naming it, a CA bundle or control token failing, each
-      malformed value, the provenance read whole and its skip naming each missing
-      setting, and the wait check, passing one second inside the bound and failing at
-      it.
+      Done: `account_live_settings` and `account_provenance` in `live_verification.py`,
+      the grace and bound read through `whole_seconds`; an unset `WEB_CLIENT_EVIDENCE` is
+      5.1's skip. `require_reuse_wait` checks the wait's bound exceeds grace + bound + 1 s.
+      26 unit cases in `test_account_live_settings.py`.
 - [x] 5.3 Verification point: `make -C e2e-tests test-unit` (unit) passes;
       `change-workflow run pre-commit qualify-account-login-against-the-hosted-service`
       reports no failure.
       End-to-end: none in a lane; section 6's module uses both.
-      Done: the section's unit cases (50) and `test_live_verification.py` passed;
-      `change-workflow run pre-commit` passed (`make lock`, `validate-local` with
-      `check-packaging` and the full `make test`, whose harness unit level ran these
-      cases, the workflow's checks and `check-repository`). End-to-end confirmed: none.
+      Done: the section's 50 unit cases passed; `change-workflow run pre-commit` passed.
+      End-to-end: none in a lane.
 
 ### Notes
 
-- Section 5's tests all import what the section adds, so against the round's base
-  they fail at collection rather than at an assertion.
-- `live_verification.py` takes `whole_seconds` from `account_login_stages`, so it
-  reads the grace and the clock bound as the lane fixture does (a whole number,
-  0 allowed), beside the payments terms' own parser (positive, decimal text
-  allowed).
-- End-to-end confirmed: none in a lane; section 6's `e2e_account_login_live` is
-  to read both helpers.
+- End-to-end: none in a lane; section 6's `e2e_account_login_live` reads both helpers.
 
 ## 6. The live module and its topology requirements
 
@@ -802,81 +630,27 @@ outside `vms/`, so the VM lane's autouse host registration does not run for it;
       `e2e-tests/tests/unit/test_qualification_modules.py` (or its neighbour) holds its
       declared observations and stages; run with no `ACCOUNT` section it fails naming
       the setting, and with no provenance it is a blocked skip naming it.
-      Done: `tests/e2e/roles/scenarios/account/test_account_login_live.py`, a package of
-      its own outside `vms/`. Its prerequisite fixtures are declared first
-      (`account_live`, `account_provenance`, `reuse_wait_fits`, the last checking the
-      reuse wait against the lane-time helper's own two-minute bound). It runs on a wall
-      `LaneTime` of its own, with no party, waiting through `wait_until`, and fails on a
-      profile naming a `lane_time` section, as the README requires. The buyer is
-      a fresh home whose configuration holds only `[Account]` (issuer, client, no CA
-      bundle): login needs no registry and the module runs none, so no placeholder
-      registry or marketplace key is written. Stages, each declaring its own
-      observation, the label stage all five: l00 (label and provenance), 01a code
-      grant, 02a–c rotation and the reuse probe, 03a–b device grant, 04a logout, 05a
-      web client. The device grant and the web client need the code grant's profile,
-      and logout the device grant's session, so a missing prerequisite skips and
-      leaves its observation unproven rather than failed. Of `LIVE` it reads
-      `POLL_BOUND_SECONDS`, through a new `poll_bound_seconds`, which `live_settings`
-      now shares, beside the four provenance settings. Outside the plan, in the shared stages and the
-      browser command: `code_login` and `finish_device_login` take a `bound` (60 s by
-      default, the lane's wait) and raise `LoginUnapproved`, an `AssertionError` the
-      lane does not catch, when `market` has not exited within it, or has exited 2
-      giving up on its own wait — the code grant's loopback listener reached by no
-      browser within its five minutes, or a device code that expired (`market`'s
-      deadline, or the token endpoint's `expired_token`) — for the code grant only
-      where its browser step ended on a page awaiting a person, as below; the live module
-      turns it into the blocked skip naming the approval policy, for the code grant
-      as for the device grant, since the spec makes any login the policy does not
-      approve in time a skip. A code-grant login left without its callback is classified by
-      what the browser command printed into `market`'s error output, read back
-      without its origin by `e2e_harness.account_browser.printed_failures`: a page
-      answered 2xx, awaiting a person, is unapproved; nothing printed fails naming
-      the browser step (implementation review 39 F2, in the notes); any other
-      failure — an error page, no answer — fails naming reason and status, so the
-      service's refusal of the code grant fails the observation rather than leaving
-      it unproven; a refusal the service shows as a 2xx page cannot be told from a page
-      awaiting a person, so it reads as unapproved, the skip naming the page's status.
-      The device grant's checks — the profile kept, a session of its own
-      — are now the shared `assert_new_session`, which the lane twin's 03c calls too,
-      comparing against every token the code-grant session held rather than the last
-      alone; `written_back_principal` is public, for the web client stage. `PROXY_URL`
-      is applied as `MEDIATION.PROXY_URL` is: the buyer's processes, and the browser
-      command `market login` starts, receive it as `HTTPS_PROXY` with loopback
-      excluded, through `buyer_cli.proxy_environment`, now shared with
-      `mediation.buyer_mediation_environment`; the harness's own client reaches the
-      issuer through an `httpx` transport with that proxy, verifying under the system
-      roots as the CLI does. Unit: `test_account_login_live_wiring.py` (10 cases) holds
-      the marker, no lane selecting it, the module outside `vms/`, the README's run
-      command, the prerequisites declared first, the five observations, the shared
-      stages called in the order the twin calls them (read from both modules'
-      sources), each stage's observations, the outcomes a skipped device
-      stage and logout leave (from the declarations), and the module's own stages
-      01a, 03b and 04a run over stand-in stages whose logins are unapproved: each a
-      blocked skip naming the policy, and logout then skipping for want of the
-      session. `test_account_login_stages.py` gains the bounded device login, a device code
-      expired unapproved (2 cases) and refused, and the code-grant classification over
-      a stand-in buyer, at the bound and after `market` gave up (9 cases), and
-      `assert_new_session` (4 cases); `test_account_browser.py` the failure reader
-      (3 cases). The module collects 9 tests under `-m e2e_account_login_live`. Run
-      with `make -C e2e-tests test-module MODULE=e2e_account_login_live` against no
-      topology: with no `ACCOUNT` section every stage errors at setup with
-      "ACCOUNT.ISSUER is required"; with the `ACCOUNT` settings and no provenance all
-      9 skip naming the four `LIVE` settings, and the five observations are logged
-      unproven.
+      Done: `tests/e2e/roles/scenarios/account/test_account_login_live.py`, outside `vms/`:
+      prerequisite fixtures first, a wall `LaneTime` of its own, a fresh buyer home holding
+      only `[Account]`, and stages l00, 01a, 02a–c, 03a–b, 04a and 05a, each declaring its
+      observation; a missing prerequisite skips, leaving its observation unproven. The
+      shared logins take a `bound` and raise `LoginUnapproved`, which the module turns
+      into the approval policy's blocked skip, for the code grant as for the device grant
+      (design.md, "Implementation record"); the device grant's checks are the shared
+      `assert_new_session`, which the twin's 03c calls too; `PROXY_URL` reaches the
+      buyer's processes as `HTTPS_PROXY` through the shared `proxy_environment`. Unit:
+      `test_account_login_live_wiring.py` (10), with new cases in
+      `test_account_login_stages.py` and `test_account_browser.py`. 9 tests collect under
+      `-m e2e_account_login_live`; with no `ACCOUNT` section every stage errors naming
+      `ACCOUNT.ISSUER`, and with no provenance all 9 skip naming it.
 - [x] 6.2 Register the marker `e2e_account_login_live` in `e2e-tests/pyproject.toml`
       as live evidence in no lane, and add it beside the other no-lane markers in
       `e2e-tests/Makefile`'s comment and lane selections, so no lane selects it.
       Verify: `scripts/tests/` and `e2e-tests/tests/unit/` cases holding the markers
       and lane selections pass; no lane target collects the module.
-      Done: the marker's description names both grants, rotation with the
-      revocation, logout, the web client, no registry stage and no lane. The Makefile's
-      comment names it beside the other no-lane markers; no lane selection changes,
-      since none names a no-lane marker, and `e2e_account_login` in `E2E_MODULE`
-      selects the lane twin alone, a marker expression naming whole markers (`-m
-      e2e_account_login` still collects 12). `scripts/tests/test_validate_slice.py`
-      (147 passed) and the harness unit cases holding markers and lanes
-      (`test_qualification_modules.py`, `test_scenario_lane_holds.py`,
-      `test_scenario_cleanup_order.py`, the new wiring test) pass.
+      Done: the marker and the Makefile's comment as planned; no lane selection changed,
+      and `-m e2e_account_login` still collects 12. `scripts/tests/test_validate_slice.py`
+      (147) and the harness's marker and lane cases pass.
 - [x] 6.3 State the module's topology requirements in `e2e-tests/README.md`, "Live
       verification", beside its description, naming no infrastructure (D2, D4, D5,
       D6, D9, D11, D12): what it proves and its five observations; the hosted account
@@ -894,139 +668,48 @@ outside `vms/`, so the VM lane's autouse host registration does not run for it;
       failed run leaves which it may revoke. Verify: `make check-doc-citations
       CHANGE=qualify-account-login-against-the-hosted-service` and the public-content
       checks in `change-workflow run pre-commit` pass.
-      Done: a subsection after the dispute modules' in "Live verification": the run
-      command, what the module proves, a table of the five observations (input and
-      output compared), which stages skip on a missing prerequisite, and the
-      topology's requirements as listed, with the evidence file's shape, the
-      two-minute bound on the reuse wait, which logins are unapproved — a device code
-      that expired and a code-grant login `market` gave up on among them, and a
-      refusal shown as a 2xx page, its status named — and which refused, and no
-      `lane_time` section, which fails the module. The section's opening paragraphs now confine the VM host
-      registration to the modules under `scenarios/vms/live/`.
-      `make check-doc-citations` passes; the public-content checks' result is 6.5's.
+      Done: a subsection of "Live verification" after the dispute modules': the run
+      command, the five observations, the skips, and the topology's requirements as
+      listed; the section's opening now confines VM host registration to
+      `scenarios/vms/live/`. `make check-doc-citations` passes.
 - [x] 6.4 Add Goal 9's open-gap row in `docs/development/ROADMAP.md` — the login is
       unqualified against the hosted account service, owned by this change — and word
       its "Done when" to name this change's live evidence in place of "blocked on that
       service" (D14). Verify: the row links this change's directory.
-      Done: the row links `openspec/changes/qualify-account-login-against-the-hosted-service/`;
-      "Done when" names this change's live evidence in place of "blocked on that
-      service".
+      Done: as planned. (Closeout removes the row, 8.5.)
 - [x] 6.5 Verification point: `make -C e2e-tests test-unit` (unit) passes; the module
       collects; `change-workflow run pre-commit
       qualify-account-login-against-the-hosted-service` reports no failure.
       End-to-end: `e2e_account_login_live`, in no lane: run by the coordinator against
       the topology it prepares (section 7), not by the pipeline. Nothing is owed to
       validation.
-      Done: `make -C e2e-tests test-unit` (unit, 1730 passed, 1 skipped, an
-      existing VM dispatch case) and `test-integration` (library integration, 8
-      passed); 21 tests collect under `-m "e2e_account_login or
-      e2e_account_login_live"`, 12 the lane twin's and 9 the module's.
-      `change-workflow run pre-commit` passed: `make lock`, `make validate-local`
-      (dist-clean, check-packaging, the repository's `make test`), the workflow's
-      checks, `openspec validate --strict` and `make check-repository`. The
-      public-content checks and the secret scan run in the commit's Git hooks and
-      passed as it was made. See the section's notes.
+      Done: `make -C e2e-tests test-unit` (1,730, one skip) and `test-integration` (8)
+      passed; 21 tests collect across both markers; `change-workflow run pre-commit`
+      passed.
 
 ### Notes
 
-- Handoff for section 7 and validation: the module has not run against a hosted
-  account service; only its settings, skips and wiring are exercised, at unit level
-  and by the runs against no topology recorded in 6.1. The section changed what
-  the VM lane runs: the shared stages' bounded logins (the lane keeps its 60-second
-  waits, a timeout now `LoginUnapproved`, still a failure there), the shared
-  `assert_new_session` in the twin's 03c, the renamed `written_back_principal`, and
-  `buyer_mediation_environment` built on `proxy_environment`. The VM lane did not
-  run in this session, so validation's pipeline run of `e2e_account_login` is the
-  system evidence for them.
-- The module's tests import what the section adds (`LoginUnapproved`, the live
-  module), so against the round's base they fail at collection.
-- `market login` waits up to five minutes for its loopback callback whatever the
-  browser command does, so a code-grant browser step that fails reaches the bound,
-  or, with a bound past five minutes, `market`'s own exit; which failure it was is
-  read from the browser's own printed line, whose format `account_browser` owns
-  beside its reader, and `market`'s giving up is read from its own printed error,
-  as a device code's expiry is.
-- A judgement for triage: D6 asks that the code grant not stay unproven, and the
-  plan gave the blocked skip to the device grant; the spec delta's requirement
-  makes any login not approved within the run's bound a blocked skip, and the
-  module follows the spec, skipping an unapproved code grant too, while every
-  refusal it can tell apart fails. A refusal the service shows as a 2xx page is
-  the one it cannot tell from a page awaiting a person.
-- End-to-end confirmed: `e2e_account_login_live`, in no lane, which the
-  coordinator is to run (section 7); not yet run. `e2e_account_login` (VM lane)
-  runs the changed shared stages. The section has no `Owed by validation:` line: no
-  evidence of it needs a push to produce; validation's own run of the VM lane, the
-  first note's system evidence, is the lane run it makes in any case.
-- Declined from the fresh-context check: injecting the proxy through
-  `AccountServiceClient`'s `transport`, documented for in-process tests, stays,
-  since the CLI's client offers no proxy parameter and the harness does not set
-  its own process's proxy environment for one target; the live buyer's home is
-  laid out in the module rather than through a new shared factory, having one
-  use; `live_verification.py` keeps importing `whole_seconds` from the stage
-  module, as it already takes its constants from three other capability stage
-  modules (`compute_deal_stages`, `rate_servicing_stages`,
-  `recurring_purchase_stages`), and moving the reader into it would make the
-  shared stage module and the lane twin import the live helper (implementation
-  review 39 F3, declined by the owner); the marker's description in
-  `pyproject.toml` stays one line past 100 characters, as each neighbouring
-  marker's is.
-- Fixes from the triage of implementation review 39 (round 2), against `899b8d79`:
-  - 39 F2: a code-grant login whose browser step printed no outcome — the
-    command never ran, crashed, or printed a line its reader cannot read — now
-    fails naming the browser step (`_undelivered_code_login`), where it was the
-    approval policy's skip; `LoginUnapproved` is left to a printed 2xx page with no
-    loopback redirect. The browser's two failures that had no origin, an invalid
-    sign-in URL and trust roots it cannot load, print in the form its reader reads,
-    origin and status unavailable, so they fail naming their reason.
-    `e2e-tests/README.md`'s account subsection says a browser step reporting no
-    outcome fails.
-  - 39 F1: the module was rehearsed once against a standalone account double on
-    wall time, at `899b8d79` with this round's fixes in the working tree: the
-    double's TLS root trusted through `SSL_CERT_FILE` alone (no CA bundle setting;
-    `market`, the browser command and the harness's client all inherit it and read
-    it through `ssl.create_default_context()`), a grace of 3 seconds and a clock
-    bound of 0, a watcher approving the device code through the double's control
-    and writing a kit-signed `listing.list` evidence file once the code-grant login
-    wrote back its key, every setting through `ARKHAI_ACCOUNT__` and `ARKHAI_LIVE__`
-    variables, and the README's `make -C e2e-tests test-module
-    MODULE=e2e_account_login_live`. All 9 tests passed and the five observations
-    were logged made. Two negative controls: without `SSL_CERT_FILE`, 01a failed and
-    the other four observations were unproven; with no device approval and
-    `POLL_BOUND_SECONDS` 12, 03b was a blocked skip naming the approval policy,
-    the device grant and logout unproven, the other three made. No seam was added
-    to the module. The rehearsal found one defect, fixed here: a failed `market`
-    login or logout was reported by its exit status alone, so a TLS failure, an
-    `invalid_client` or a wrong issuer read alike; the stages now name the last line
-    `market` printed to its error output, naming no deployment: the issuer becomes
-    `<issuer>`, its host `<issuer host>`, and any other URL, a sign-in request
-    carrying its state among them, `<url>`. For the coordinator, beside the README: pytest
-    exits 0 when observations are blocked skips, so the summary is the
-    qualification helper's "Observation" lines; `MARKET_CLI_BIN` names the `market`
-    built from SOURCE_REVISION; and an `SSL_CERT_FILE` or `SSL_CERT_DIR` set in the
-    runner replaces the system roots for every process the module starts.
-  - 44 F1 (accepted by default): D5's example and the web-client evidence unit
-    fixture name the registry's listing query as it admits it, `listing.list`, with
-    the query `?limit=1` the hosted web client will send.
-  - Evidence: `make -C e2e-tests test-unit` (unit, 1739 passed, 1 skipped) and
-    `test-integration` (library integration, 8 passed); the focused suites
-    `test_account_browser.py`, `test_account_login_stages.py`,
-    `test_account_login_live_wiring.py`, `test_web_client_evidence.py` (unit, 82
-    passed). Against `899b8d79`'s sources the new cases fail (11 failed): the two
-    origin-less browser failures read back, the three code-grant logins with no
-    browser outcome at the bound and the one `market` gave up on, and the device,
-    code-grant and logout failures naming `market`'s last line, the logout's with
-    a hostname mismatch and a sign-in prompt named without the deployment.
-    `change-workflow run pre-commit`: "after-functional-change at 899b8d79…: passed,
-    exit 0", "pre-commit-functional at 899b8d79…: passed, exit 0", "pre-commit at
-    899b8d79…: passed, exit 0"; nothing restaged.
-  - Fresh-context check of the fix diff: it found the first version of the last
-    line's redaction replaced only the issuer's exact URL, so a hostname mismatch
-    or a sign-in prompt could still carry the host or the request's state, and the
-    logout case used text `market` never prints; both fixed (the host and every
-    other URL replaced, the case on `market logout`'s own failure text, a hostname
-    mismatch and a sign-in prompt added: the focused suites then 82 passed). Its
-    wording nits — `LoginUnapproved`'s and the live module's docstrings, the
-    README's attribution of a missing outcome, 6.1's sentence above — were taken.
+- The module's tests import what the section adds, so against the round's base they fail
+  at collection.
+- `market login` waits up to five minutes for its loopback callback whatever the browser
+  command does; which failure it was is read from the browser's printed line, whose
+  format `account_browser` owns beside its reader.
+- Declined from the fresh-context check, and the rehearsal against a standalone double
+  (implementation review 39 F1): design.md, "Implementation record".
+- Fixes from the triage of implementation review 39: a code-grant login whose browser
+  step printed no outcome fails naming the browser step (39 F2); a failed `market`
+  login or logout names `market`'s last error line without the deployment; D5's example
+  and the evidence fixture name `listing.list` with `?limit=1` (44 F1). Evidence: `make
+  -C e2e-tests test-unit` (1,739, one skip) and `test-integration` (8) passed; against
+  the round's base the 11 new cases failed; `change-workflow run pre-commit` passed.
+- For the coordinator, beside the README: pytest exits 0 when observations are blocked
+  skips, so the summary is the qualification helper's "Observation" lines;
+  `MARKET_CLI_BIN` names the `market` built from SOURCE_REVISION; an `SSL_CERT_FILE` or
+  `SSL_CERT_DIR` in the runner replaces the system roots for every process the module
+  starts.
+- End-to-end: `e2e_account_login_live`, in no lane, the coordinator's (section 7); the
+  lane twin's changed shared stages run in `e2e_account_login` (VM lane). No `Owed by
+  validation:` line.
 
 ## 7. Live verification evidence
 
@@ -1054,174 +737,137 @@ change's directory under `docs/attachments/`.
       Corrected: the task first asked for "the identifiers the stages logged", which
       put the account's subject and principals in a public document against
       `repository-content.md`; the owner chose relations instead, and D13 says so.
-      Done: the summary is
-      `docs/attachments/qualify-account-login-against-the-hosted-service/live-verification.md`,
-      the coordinator's commit `ecdc60516` on `4e43ccb93`. It replaced, through a
-      force push the owner approved, a first version that named account identifiers
-      (see the notes). It holds each observation's outcome, the four provenance
-      values, and the run settings (grace 60 s, clock bound 5 s, poll bound 120 s).
-      Each observation is stated as the relation its comparison proved: the subject
-      is `ACCOUNT.SUBJECT`, the certificate verifies under `ACCOUNT.ISSUER_ENTRY`,
-      the request verifies under exactly the CLI's written-back principal, and the
-      answer verifies under exactly `WEB_CLIENT_AUTHORITY`. It names no subject, no
-      principal, no hostname, private repository, token or raw log; a grep for
-      `ed25519:`, a UUID or a fingerprint finds none. The two build labels are, as
-      the summary states, the first 16 hex characters of the SHA-256 of each build's
-      full revision, not commit prefixes; the owner accepted that. The source
-      revision `4e43ccb93` is this branch's merge of `dev`, the parent of `HEAD`,
-      which adds only the summary, so it is the branch's code at the run. The
-      services ran `9755d0778`, as the owner ruled (log seq 68; see 7.2).
-      `scripts/check_public_content.py --base 4e43ccb93` and
-      `scripts/check_secrets.py --base 4e43ccb93` pass on the summary's commit;
-      `change-workflow run pre-commit`, whose own public-content checks scan the
-      staged edits, passes.
+      Done: `docs/attachments/qualify-account-login-against-the-hosted-service/live-verification.md`,
+      the coordinator's commit `ecdc60516` on `4e43ccb93`, replacing through an approved
+      force push a first version that named account identifiers (design.md,
+      "Implementation record"). It holds each observation's outcome as the relation its
+      comparison proved, the four provenance values — the two build labels truncated
+      SHA-256 digests of the revisions, as it states — and the run settings (grace 60 s,
+      clock bound 5 s, poll bound 120 s); it names no subject, principal, hostname,
+      private repository, token or raw log. The source revision `4e43ccb93`, this
+      branch's merge of `dev`, is the branch's code at the run; the services ran
+      `9755d0778`, as the owner ruled (D2). `scripts/check_public_content.py` and
+      `scripts/check_secrets.py` pass on the summary's commit, and `change-workflow run
+      pre-commit` passes.
 - [x] 7.2 Confirm every observation made (D2). An unproven observation holds the change
       here for the deployment to meet the requirement it names; a failed comparison is
       reported to the producer and returns the change to design with the evidence; no
       fallback is written in advance. Verify: the summary states each of the five made.
-      Done: the summary states all five made: the code-grant login, rotation, the
-      device-grant login, logout and the web client. It also says all nine of the
-      module's tests passed (`l00`, `01a`, `02a`–`02c`, `03a`, `03b`, `04a`, `05a`).
-      Each observation's description agrees with what its stage asserts:
-      - Rotation (`prove_reuse_refused`): two new tokens stored, then the superseded
-        token refused `invalid_grant` past the grace and the clock bound, then the
-        current token too (D3).
-      - The device grant (`assert_new_session`): a new session on the same profile,
-        subject and principal.
-      - Logout: the key and binding kept, the token refused (D8).
-      - The web client: a request with role `buyer` and no account, verified under
-        exactly the CLI's principal, answered by the named authority with a 2xx
-        carrying the request's ID, method and operation (D5).
-      What no stage asserts rests on the summary, and so on the deployment's word.
-      Some of it is a topology requirement the module cannot check (D2, D5,
-      `e2e-tests/README.md`):
-      - Stage 05a logs the operation `listing.list` and the exact status 200, but
-        asserts neither.
-      - The run trusted the system roots alone, with no `SSL_CERT_FILE` or
-        `SSL_CERT_DIR`; the module only leaves out `CA_BUNDLE_PATH` (D1, D11).
-      - `ACCOUNT.ISSUER_ENTRY` is the entry the deployment's registries pin.
-      - The web client's request and answer are a pair.
-      - The corpus came from the revision's kit wheels, and `market` was installed
-        from the source revision's wheels.
-      One SCM revision (D2): the deployed services ran `9755d0778`, not the source
-      revision `4e43ccb93`. The owner admitted that difference (log seq 68),
-      describing it as only `core/buyer` and lockfiles. The actual difference, as
-      the summary's topology note lists it, also covers the bare-metal buyer's
-      version and `arkhai-core-buyer` floor, one VM storefront integration test, and
-      the root Makefile's e2e target. None of these is code a deployed service runs,
-      so the ruling's basis holds, and the requirement counts as met under it.
-      D2 records the ruling and keeps the topology requirement one revision
-      (triage of review 56, F1).
-      No observation is unproven or failed, so nothing is reported to the producer
-      and nothing returns to design.
+      Done: the summary states all five made and all nine stages passed, and each
+      observation's description agrees with what its stage asserts (D3, D5, D8). What no
+      stage asserts rests on the deployment's word: stage 05a's operation and exact
+      status, which it logs; the system roots alone; the issuer entry the registries pin;
+      the web client's request and answer as a pair; and the corpus's and `market`'s
+      sources. The services ran `9755d0778`, not the source revision: the owner admitted
+      it (workflow log seq 68), and D2 records the ruling, its basis — no differing path
+      is code a deployed service runs — and the topology requirement kept one revision
+      (triage of review 56, F1). Nothing is unproven or failed.
 - [x] 7.3 Verification point: 7.1 and 7.2 hold.
       End-to-end: `e2e_account_login_live`, run by the coordinator, not by the
       pipeline. Nothing is owed to validation.
-      Done: 7.1 and 7.2 hold. End-to-end confirmed: the coordinator ran
-      `e2e_account_login_live` against the development environment (the summary). No
-      pipeline lane runs it, so validation's pipeline result is evidence for the
-      lane twin `e2e_account_login` only. Nothing is owed to validation.
+      Done: 7.1 and 7.2 hold. End-to-end: `e2e_account_login_live`, the coordinator's run;
+      validation's pipeline is evidence for the lane twin only. Nothing is owed to
+      validation.
 
 ### Notes
 
-- What the section changed: 7.1's and D13's correction, these notes, and the fix
-  to the index row below. The coordinator's summary is its own commit; this
-  section did not edit it. Section 7 wrote no code.
-- A fix outside the plan: the index check (`change-workflow check index`) failed on
-  `openspec/changes/README.md`, reporting 4 cells under a header of 2. The cause was
-  an unowned-gap row that came in with the `dev` merge (`9755d0778`). Its
-  `git grep -E` pattern had unescaped `|` inside a code span, and each `|` split
-  the table cell. Escaping them as `\|` would render correctly but break the
-  command when copied from the raw file, so the pattern is now three `-e` options
-  with no pipe. It still finds the row's 39 lines, and the check passes.
-- The first summary named the test account's subject, the account's
-  principal and the registry's principal, as D13 and 7.1 then asked ("the
-  identifiers the stages logged"). That conflicted with `repository-content.md`,
-  "In a public repository", which refuses account identifiers, and no exception
-  admits them; the account is the one a person also signs in on. Its build labels
-  had the shape of commit prefixes, and its topology note said `kit/` was
-  unchanged though `kit/deal-lifecycle-buyer/uv.lock` differs. The public-content
-  checker matches only private paths and plan names, and gitleaks only
-  credentials, so neither could catch any of this; the fresh-context check did.
-  The owner chose relations in place of identifiers and approved the
-  coordinator's force push. `ecdc60516` replaced the first summary on the remote
-  branch, but not on the remote itself: a commit pushed once stays fetchable by
-  its id, so those identifiers remain readable unless the remote purges it.
-  These notes deliberately do not give that id. The labels are stated as truncated SHA-256 digests of the revisions,
-  and the `kit/` sentence names the lockfile. D13 and 7.1 now ask for relations.
-  The stage module still logs subjects and principals, which is right: logs stay
-  in the coordinator's storage, and the summary is where they are sanitized.
-- The deployment's first run stopped at collection because its config directory
-  had no base `config.yml`. That was the deployment's setup, not a repository
-  defect: `e2e-tests/README.md` already says `CONFIG_DIRECTORY` holds
-  `config.yml`.
-- Handoff for closeout (section 8): 8.5, 8.6, 8.8 and 8.9 cite the summary at
-  `ecdc60516`. The index row's Notes still say the run waits on the
-  topology; 8.6 rewrites them.
-- Round 3's triage (review 56, F1): the accepted run did not meet D2's one SCM
-  revision, and nothing in the design said so. The owner chose to record the
-  seq-68 ruling in D2 and keep the topology requirement one revision, leaving the
-  delta and `e2e-tests/README.md` unchanged. D2 now names the two revisions, which
-  of the services, the CLI and the corpus each supplied, the paths that differ and
-  why none is code a deployed service runs; 7.2's note points to it. Checks: no
-  code changed, so no suite ran; `change-workflow run pre-commit` passed on the
-  final edits ("every check of qualify-account-login-against-the-hosted-service
-  passed", then "pre-commit at `cb1be6640`: passed, exit 0"). The
-  fresh-context check of the diff against `cb1be6640` confirmed the list of
-  differences, the unchanged identity kits and the link, and found two faults,
-  both fixed: the first wording credited the corpus to `4e43ccb93` where the
-  summary attests wheels byte-identical to `9755d0778`'s builds, and it named the
-  workflow log "change log".
-- The pre-closeout triage (review 61, F1): the replaced first summary stays
-  public. On 2026-12-06 the remote still served its commit by id, though no
-  branch holds it. What it exposes is the test account's subject, the account's
-  principal and the development registry's principal, which are public keys; it
-  holds no credential. The owner accepted that exposure and requested no purge
-  from the host. Closeout cites validation 51's pipeline run without that
-  commit's id (8.8).
-- The pre-closeout triage (review 61, F2): the `market login` crash on a key
-  another profile holds stays the unowned row the owner recorded in
-  `openspec/changes/README.md`, under the work `add-buyer-account-login` found,
-  on the owner's word; this change does not fix it.
+- Section 7 wrote no code; the summary is the coordinator's own commit.
+- Outside the plan: the index check failed on an unowned-gap row from the `dev` merge
+  whose `git grep -E` pattern held unescaped `|` in a code span; it now uses three `-e`
+  options.
+- The first summary, its exposure and the owner's acceptance without a purge (review 61
+  F1), and the login crash left unowned (review 61 F2): design.md, "Implementation
+  record".
+- The deployment's first run stopped at collection for want of a base `config.yml` in
+  its config directory, the deployment's setup, which `e2e-tests/README.md` already
+  states.
 
 ## 8. Closeout
 
-- [ ] 8.1 Comment hygiene: run `change-workflow check change-names
+- [x] 8.1 Comment hygiene: run `change-workflow check change-names
       qualify-account-login-against-the-hosted-service`, `change-workflow check
       task-references qualify-account-login-against-the-hosted-service` and `make
       check-comment-hygiene`; confirm the comments and docstrings the change added in
       `tools/account-lane-double/`, `core/buyer/` and `e2e-tests/` describe the current
       system. Anything to fix returns the change to implementation.
-- [ ] 8.2 Import placement: confirm the imports the change added are at module level,
+      Done: `change-workflow check change-names` and `check task-references` (base
+      `dev`) and `make check-comment-hygiene` report nothing. The comments the change
+      added in `tools/account-lane-double/`, `core/buyer/` and `e2e-tests/` describe
+      current locking, rotation, cache and stage behaviour and name no change, review or
+      task.
+- [x] 8.2 Import placement: confirm the imports the change added are at module level,
       but where a module defers one on purpose (Authlib's in `core_buyer.account_login`)
       as its comment says. One to move returns the change to implementation.
-- [ ] 8.3 Documentation compliance: re-check D1–D18 against the placement rules and
+      Done: no import the change added is indented below module level; Authlib's
+      deferred import in `core_buyer.account_login` predates the change and keeps its
+      comment.
+- [x] 8.3 Documentation compliance: re-check D1–D18 against the placement rules and
       `openspec/README.md`, "Documentation placement"; confirm every permanent document
       written describes the current state.
-- [ ] 8.4 Narrative compression: shorten the completed task notes to final behaviour,
+      Done: every decision's destination is a placement the table admits: contracts in
+      the capabilities' specs by the archive, their description in the identity
+      companion, the tests' description in `TESTING.md`, the topology prose in
+      `e2e-tests/README.md`, rules in `docs/guidance/`, the double's basis in its
+      README, the roadmap and the index. The permanent documents written — those 8.5,
+      8.6 and 8.9 name, and section 4a's, 4d's and 6.3's — describe the current state
+      with no wording relative to the change; `TESTING.md`'s account-service paragraph,
+      which still said no producer exists and described a device-only login, is
+      rewritten (8.9).
+- [x] 8.4 Narrative compression: shorten the completed task notes to final behaviour,
       material evidence, deferred work and destinations, moving any rationale into
       `design.md` first.
-- [ ] 8.5 Roadmap currency: in `docs/development/ROADMAP.md`, Goal 9, remove this
+      Done: the notes of sections 1–7 shortened to final behaviour, evidence, deferrals
+      and destinations; the rationale they held — the lock's placement, the double's
+      ordering and version, the unapproved code grant's classification, the live
+      module's rehearsal, the declined items, the first summary's exposure and its
+      acceptance, the login crash left unowned, running the lane on one change's images
+      — moved first to design.md, "Implementation record". Task statements and
+      correction notes are unchanged.
+- [x] 8.5 Roadmap currency: in `docs/development/ROADMAP.md`, Goal 9, remove this
       change's open-gap row (6.4), absorb the live qualification into the current
       state — the login qualified against the hosted account service and the web
       client's signature under the same key, citing section 7's summary — and word
       "Done when" for what remains; name the update in the design-promotion record.
-- [ ] 8.6 Campaign index currency: set this change's row in
+      Done: Goal 9's current state gains rotation, the serialized refresh and the
+      login's live qualification, citing the summary and `TESTING.md`, "Live
+      verification"; the open-gap row is removed, and "Done when" names only the RFQ
+      lane that remains. Named in the design-promotion record.
+- [x] 8.6 Campaign index currency: set this change's row in
       `openspec/changes/README.md` to `in closeout`, its Notes saying what it
       delivered and citing the summary; the campaign's graph is unchanged, since the
       change lands only at archive cleanup, which releases `add-buyer-compute-rfqs`;
       run `make check-change-index`; name the update in the design-promotion record.
-- [ ] 8.7 Packaging: run `make check-packaging`, then `make check-architecture-change
+      Done: the row is `in closeout`, its Notes saying what the change delivered and
+      linking the summary; the graph and every other row are unchanged. `change-workflow
+      check index` and `make check-change-index` pass. Named in the design-promotion
+      record.
+- [x] 8.7 Packaging: run `make check-packaging`, then `make check-architecture-change
       CHANGE=qualify-account-login-against-the-hosted-service`, and resolve every
       failure; `make check-agent-skills` only if the change touched `.agents/`,
       `.claude/` or `.codex/`.
-- [ ] 8.8 End-to-end pipeline: record the pipeline run the latest passing validation
+      Done: `change-workflow run pre-archive` ran `make check-packaging` (every lock,
+      install, build and layer rule OK) and `make check-architecture-change` ("owns no
+      architecture row"): passed, exit 0. The change touched no `.agents/`, `.claude/`
+      or `.codex/`, so `make check-agent-skills` is not owed; it runs among `run
+      pre-commit`'s defaults.
+- [x] 8.8 End-to-end pipeline: record the pipeline run the latest passing validation
       gathered and its result, with `e2e_account_login` in the VM lane, from that
       validation's record; and record that `e2e_account_login_live` is the
       coordinator's run, in section 7's summary, not the pipeline's. Cite the run by
       its number, not the commit it ran on, which is the replaced first summary's
       (section 7's notes, review 61 F1).
-- [ ] 8.9 Promotion: write the permanent documents and complete the design-promotion
+      Done: the latest validation that ran the pipeline, validation 51, gathered run
+      47583243895 of `e2e.yml`, conclusion success: the VM lane 1246 passed with
+      `e2e_account_login` in its marker expression, the bare-metal lane and the native
+      Ansible gate success, API credits 4 passed; local and Helm passed, Helm not
+      serving `e2e_account_login`. Validation 55 passed for the later head under the
+      owner's waiver (workflow log seq 75), whose condition — only `docs/` and
+      `openspec/` changed since — the record checked; seq 84 waived again for the head
+      review 61 read, and since then only `openspec/` and, at closeout, `docs/` changed,
+      so the run describes the code the closeout commit carries.
+      `e2e_account_login_live` is the coordinator's run, in section 7's summary, not the
+      pipeline's. No section owes validation an observation.
+- [x] 8.9 Promotion: write the permanent documents and complete the design-promotion
       record in `design.md`:
       - D1: `docs/development/TESTING.md`, "Live verification" (the account login's
         live verification and its observations), and `test-compatibility/spec.md`
@@ -1267,15 +913,45 @@ change's directory under `docs/attachments/`.
         they describe the level as built.
       Neither capability has an `index.md`, so no index entries are written; run `make
       check-spec-index CHANGE=qualify-account-login-against-the-hosted-service`.
-- [ ] 8.10 Guidance placement: read the principle promoted to `system-tests.md` against
+      Done: written: `marketplace-identity/architecture.md`, "Account login and the
+      account service" (login's best-effort cache write under the session lock; the
+      hosted web client signing through custody) and "Account certificates" (rotation,
+      refusal and revocation past the grace, certificates living to `exp`, the
+      serialized refresh and its warning); `TESTING.md`, "Live verification" (the
+      account login's module and its observations; a live run's one source revision and
+      no release candidate) and "Private Service Dependencies" (the double's basis and
+      rotation, both grants, the browser command, rotation, logout and the shared
+      stages, the lane's settings); `system-tests.md`, "Locally verifiable and
+      external-topology scenarios" (the live verification form by default, with a
+      neutral example); `lane-doubles.md`, "A double mirrors its producer" (D17). D4,
+      D5, D9, D11, D16, D17's README half and D18 were written in their sections and
+      confirmed as built. The two specs' deltas merge at the archive (8.12). The
+      design-promotion record in design.md names every decision's location. `make
+      check-spec-index` passes.
+- [x] 8.10 Guidance placement: read the principle promoted to `system-tests.md` against
       the layer test — it holds without the workflow, so it is engineering, with a
       neutral example and no link upward — and run `make check-guidance`.
-- [ ] 8.11 Documentation citations: run `make check-doc-citations
+      Done: the promoted principle holds without the workflow, so it is engineering; its
+      example is a hosted identity provider, naming nothing of this repository, and it
+      links no higher layer. `lane-doubles.md`'s rewrite stays repository guidance
+      spanning the lanes. `change-workflow check guidance` and `make check-guidance`
+      pass.
+- [x] 8.11 Documentation citations: run `make check-doc-citations
       CHANGE=qualify-account-login-against-the-hosted-service` and resolve every
       match; then `change-workflow openspec validate
       qualify-account-login-against-the-hosted-service --strict`.
-- [ ] 8.12 Archival: `change-workflow openspec archive
+      Done: `make check-doc-citations` passes (every cited path resolves, and no
+      specification, guidance, architecture or handbook names a change);
+      `change-workflow openspec validate --strict`: valid. The citations to the identity
+      spec's new requirement resolve once the archive merges it (8.12).
+- [x] 8.12 Archival: `change-workflow openspec archive
       qualify-account-login-against-the-hosted-service -y`, merging the deltas into
       `openspec/specs/marketplace-identity/spec.md` and
       `openspec/specs/test-compatibility/spec.md`; the index row then links the
       archived directory.
+      Done: `change-workflow openspec archive -y` merged the deltas —
+      `marketplace-identity` one added and one modified requirement,
+      `test-compatibility` two added and one modified — and moved the change to
+      `openspec/changes/archive/2026-12-06-qualify-account-login-against-the-hosted-service/`.
+      Each requirement appears once in its spec, as its delta stated it, and nothing
+      else changed. The index row links the archived directory.
