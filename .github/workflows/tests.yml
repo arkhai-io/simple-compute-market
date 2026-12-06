@@ -16,7 +16,9 @@ permissions:
 
 # Runs `make test` as a change's validation runs it locally: one job per
 # target `make test` is made of, each the same command a developer runs, so a
-# suite passes here exactly when it passes there. No job installs the change
+# suite passes here exactly when it passes there. `test-domains`, much the
+# longest, runs as one job per target of domains/Makefile's `test`, each through
+# the root Makefile's `domains-<target>`. No job installs the change
 # workflow: it is how this repository is changed, not part of its validation, and
 # no suite here needs it. Integration tests are mocked
 # at the boundary and reach no external service. A test asserts that the
@@ -41,7 +43,15 @@ jobs:
       fail-fast: false
       matrix:
         target:
-          - test-domains
+          - domains-test-storefront
+          - domains-test-bare-metal
+          - domains-test-compute
+          - domains-test-compute-delivery
+          - domains-test-vms-domain
+          - domains-test-vms-buyer
+          - domains-test-apicredits
+          - domains-test-provisioning-adapter
+          - domains-test-provisioning-iac
           - test-core
           - test-kits
           - test-compute-provisioning-contracts
@@ -71,13 +81,13 @@ jobs:
         with:
           version: "0.12.22"
       # The API-credits suite includes the TypeScript and Rust middleware.
-      - if: matrix.target == 'test-domains'
+      - if: matrix.target == 'domains-test-apicredits'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - if: matrix.target == 'test-domains'
+      - if: matrix.target == 'domains-test-apicredits'
         uses: dtolnay/rust-toolchain@stable
-      - if: matrix.target == 'test-domains'
+      - if: matrix.target == 'domains-test-apicredits'
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: domains/apicredits/middleware/rust
