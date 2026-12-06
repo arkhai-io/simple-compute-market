@@ -66,6 +66,9 @@ def test_a_top_up_carries_the_address_the_route_has_when_it_is_granted(authority
     topped_up = issue(authority, "neg-2", key_id=issued["key_id"])
 
     assert (topped_up["balance"], topped_up["base_url"]) == (10, MOVED)
+    authority.routes.register(route(base_url=FIRST))
+    repeated = issue(authority, "neg-2", key_id=issued["key_id"])
+    assert (repeated["already_issued"], repeated["base_url"]) == (True, MOVED)
     assert issue(authority)["base_url"] == FIRST
 
 

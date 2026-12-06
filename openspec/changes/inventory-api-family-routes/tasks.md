@@ -198,7 +198,7 @@ service roots' `main.py`.
       and gains the view under the block's kind; a declaration with no
       endpoint record is returned as the ledger gives it, an `api_resource`
       attribute a seller wrote included. Library integration:
-      `tests/integration/test_resource_inventory.py` (4 passed), read
+      `tests/integration/test_resource_inventory.py` (5 passed), read
       through the site kit's `SiteProjectionService`; the unreadable block
       is produced by replacing a route's declaration through the ledger.
       The capacity-bucket projection is built by the site kit from the
@@ -250,15 +250,18 @@ Touches `domains/api/authority` (`keys_service.py`, `models.py`,
       integration tests: the address returned; a repeat after the address
       changed; a repeat after the route was withdrawn; a resource with no
       endpoint record answers as it does today.
-      Done in `KeysService`: the endpoint record is read in the grant's
-      transaction, under the lock a registration holds, and written beside
-      the grant; a repeat, a read, and a top-up's own repeat return the
-      recorded row. The address is omitted, not null, where none is
+      Done in `KeysService`: the endpoint record is read under the key
+      service's lock, which a registration also holds, and the address is
+      written in the grant's commit; a repeat, a read, and a top-up's own
+      repeat return the recorded row. That ordering against a registration
+      rests on the one in-process lock and has no concurrent test. The address is omitted, not null, where none is
       recorded, in the service's result and in both wire models, so a
       plain quota resource's answer has the fields it had. Neither
       comparison reads it: the authority's replay check compares the stored
-      grant's inputs, and the selling library's `result_mismatch` compares
-      named fields, both unchanged. Library integration:
+      grant's inputs, shown by the repeat after the address moved; the
+      selling library's `result_mismatch` compares named fields, by reading
+      only, since no selling test passes it a result with an address until
+      section 6. Library integration:
       `tests/integration/test_issuance_address.py` (5 passed).
       Found, outside the plan and not changed here: the storefront
       `marketplace-v0.4.0` shipped parses an issuance result with unknown
@@ -278,19 +281,24 @@ Touches `domains/api/authority` (`keys_service.py`, `models.py`,
       lines added. Unit: the address case in the client's
       `test_request_binding.py`, and the vocabulary's and the contracts'
       model tests. `arkhai-api` stepped to 0.3.0, the contracts and the
-      client requiring it.
+      client requiring it. Left for section 6: the selling library and both
+      storefronts still declare `arkhai-api>=0.2.0` or lower and parse the
+      result with unknown fields forbidden, so each raises its bound to
+      0.3.0 when it first reads the address.
 - [x] 3.4 Verification. `make -C domains/api/authority test`, `make -C
       domains/api/contracts test`, `make -C domains/api/client test`, the two
       service suites, the pre-commit run.
       End-to-end: none reads the address yet; `e2e_credits_deal` and
       `e2e_inference_deal` do from section 8.
-      Done: vocabulary 80 passed, authority 166, contracts 82, client 47,
-      selling 239 (unchanged source, run for its result comparison);
+      Done: vocabulary 80 passed, authority 167, contracts 82, client 47,
+      selling 239 (its source unchanged);
       `make -C domains/inference test` 205 + 57 + 92 + 22 + 45; `make -C
       domains/apicredits test` 24 + 146 + 297 + 73 + 13. Application
       integration: an issuance over a route, its repeat after the address
-      moved and its read, and a plain quota resource's raw answer, in the
-      credits service's `test_routes.py`; one issuance over a route in the
+      moved and its read, and a plain quota resource answered with no
+      address, in the credits service's `test_routes.py`, all through the
+      typed client; that the field is absent and not null is unit level, in
+      the vocabulary's and the contracts' model tests; one issuance over a route in the
       inference service's. The pre-commit run stops at the Linux-only
       bare-metal suite, as in section 1. End-to-end: confirmed none reads
       the address; lanes not run in this session.

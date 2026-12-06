@@ -1,8 +1,8 @@
 """The resource-pool projection's inventory, with each route's served facts as a publication view.
 
 A service root supplies this as the site router's resource-inventory hook. It
-is built from the ledger's offered read, as every site projection is, so a
-row's ``enabled`` is the declaration's own. A declaration with an endpoint
+is built from the ledger's offered read, as every site projection is, and
+leaves each row's ``enabled`` as that read gives it. A declaration with an endpoint
 record is a route: its ``api_resource`` block is withheld from the row's
 attributes and published as the row's publication view under the block's kind.
 A declaration with none is projected as the ledger gives it, with no view, so

@@ -27,7 +27,6 @@ from apicredits_service.migrate import CHAIN
 from .composition import (
     GATED_SIGNER,
     OPERATOR_SIGNER,
-    STOREFRONT_SIGNER,
     Service,
     ServiceTransport,
     capacity_client,
@@ -289,10 +288,7 @@ async def test_an_issuance_over_a_plain_quota_resource_is_answered_without_an_ad
     await seed_quota(service.app)
     request = credit_request("neg-plain", 5)
 
-    assert (await seller_client(service.app).submit_issuance(request)).base_url is None
-    # Raw, to read the answer's own fields: the typed client fills an absent address with None.
-    answer = await send_signed(
-        service.app, method="GET", path=f"/api/v1/issuance/{request.fulfillment_id}",
-        operation="credits_issuance_get", resource=request.fulfillment_id, signer=STOREFRONT_SIGNER, role="seller",
-    )
-    assert answer.status == 200 and "base_url" not in answer.response.json()
+    seller = seller_client(service.app)
+
+    assert (await seller.submit_issuance(request)).base_url is None
+    assert (await seller.get_issuance(request.fulfillment_id)).base_url is None

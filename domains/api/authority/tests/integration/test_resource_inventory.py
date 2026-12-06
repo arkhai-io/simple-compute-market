@@ -92,3 +92,15 @@ def test_a_route_whose_block_cannot_be_read_projects_the_views_problem(authority
     assert list(row["publication_view_problems"]) == ["example.v1"]
     assert "service" in row["publication_view_problems"]["example.v1"][0]
     assert row["attributes"] == {"region": "eu"}
+
+
+def test_a_route_whose_declaration_lost_its_block_projects_the_views_problem(authority: Authority):
+    authority.routes.register(route())
+    authority.ledger.register_resource(
+        resource_id="weather", pool_id="default", total_units=100, resource_type=PROFILE.offering_mode,
+    )
+
+    row = projected(authority)["weather"]
+
+    assert "publication_views" not in row
+    assert row["publication_view_problems"]["example.v1"][0].startswith("api_resource: ")

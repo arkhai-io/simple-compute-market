@@ -476,7 +476,7 @@ class KeysService:
         committed_at = grant.granted_at
         if committed_at.tzinfo is None:
             committed_at = committed_at.replace(tzinfo=timezone.utc)
-        # Omitted, never null, so a grant with no address answers exactly as one always has.
+        # Absent, never null, where no address is recorded.
         address = {} if base_url is None else {"base_url": base_url}
         return {
             **address,

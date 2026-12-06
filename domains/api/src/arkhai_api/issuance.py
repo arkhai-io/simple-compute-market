@@ -35,8 +35,7 @@ MAX_REQUEST_CHARGE = 2**53 - 1
 # Optional terms fields are omitted when unset, never serialised as null, so an
 # unpinned request serialises and digests exactly its base fields.
 ACCEPTED_TERMS_FIELDS = ("accepted_terms", "terms_digest", "request_charge")
-# A result's address is omitted when unset, so a grant with none recorded
-# serialises exactly the fields it always has.
+# A result's address is omitted when unset, never serialised as null.
 ADDRESS_FIELDS = ("base_url",)
 RequestCharge = Annotated[int, Field(strict=True, ge=1, le=MAX_REQUEST_CHARGE)]
 _REQUEST_CHARGE = TypeAdapter(RequestCharge)
