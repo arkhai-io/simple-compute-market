@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING
 from arkhai_api_authority import (
     AuthorityRouteService,
     KeysService,
+    ProviderRouteService,
+    RouteRegistry,
     SystemRouteService,
     create_db_engine,
     create_session_factory,
@@ -35,6 +37,8 @@ resolved_capacity_ledger_service: "CapacityLedgerService | None" = None
 resolved_keys_service: "KeysService | None" = None
 resolved_route_service: "AuthorityRouteService | None" = None
 resolved_system_service: "SystemRouteService | None" = None
+resolved_route_registry: "RouteRegistry | None" = None
+resolved_provider_route_service: "ProviderRouteService | None" = None
 resolved_replay_store: "ReplayStore | None" = None
 
 
@@ -64,12 +68,14 @@ def build_capacity_ledger(
 
 
 def init() -> None:
-    """Build the engine, check and initialise the database, and wire the services."""
+    """Build the engine, check and initialise the database, wire the services, and apply the route-definitions document."""
     global resolved_session_factory
     global resolved_capacity_ledger_service
     global resolved_keys_service
     global resolved_route_service
     global resolved_system_service
+    global resolved_route_registry
+    global resolved_provider_route_service
     global resolved_replay_store
 
     engine = create_db_engine(authority_config.database_url, settings.is_sqlite)
@@ -84,3 +90,12 @@ def init() -> None:
     )
     resolved_route_service = AuthorityRouteService(resolved_keys_service)
     resolved_system_service = SystemRouteService(authority_config.distribution)
+    resolved_route_registry = RouteRegistry(
+        session_factory=resolved_session_factory,
+        capacity_ledger=resolved_capacity_ledger_service,
+        config=authority_config,
+    )
+    resolved_provider_route_service = ProviderRouteService(resolved_route_registry)
+    # The last step of initialisation, so the service serves nothing, health
+    # included, before the mounted document is applied; a refused one stops the start.
+    resolved_route_registry.apply_definitions_document(settings.resolved_route_definitions_path)

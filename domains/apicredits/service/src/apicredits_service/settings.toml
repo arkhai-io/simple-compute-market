@@ -50,6 +50,16 @@ site_principal = ""
 # Seconds a request timestamp may differ from this service's clock.
 max_timestamp_skew = 300
 
+# Route definitions
+# Path to a YAML file of the routes this provider serves, under a top-level
+# `routes` list. Applied at startup, before the service reports healthy, only
+# when the document differs from the one last applied: each entry replaces the
+# route it names, a route the document does not name is kept, and a document
+# that cannot be applied stops the start and records nothing.
+# POST /api/v1/routes/definitions/import always reconciles. Empty by default:
+# routes are then registered only through the API.
+route_definitions_path = ""
+
 # Signed request admission. Each is a positive whole number of seconds,
 # 86400 (24 hours) when no layer states it; anything else refuses startup
 # naming the key. Documented here for discoverability only:

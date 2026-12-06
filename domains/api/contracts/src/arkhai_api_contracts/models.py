@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from functools import cache
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
+from urllib.parse import urlsplit
 
 from market_identity import Identity
 from pydantic import (
@@ -11,7 +12,10 @@ from pydantic import (
     ConfigDict,
     Field,
     SerializerFunctionWrapHandler,
+    StrictBool,
+    StrictInt,
     create_model,
+    field_validator,
     model_serializer,
 )
 
@@ -44,6 +48,16 @@ __all__ = [
     "IssuanceResult",
     "KeyDisposition",
     "KeyListResponse",
+    "Route",
+    "RouteCapacity",
+    "RouteDefinitionProblem",
+    "RouteDefinitionsDiff",
+    "RouteDefinitionsImportRequest",
+    "RouteDefinitionsImportResponse",
+    "RouteDocument",
+    "RouteEndpoint",
+    "RouteListResponse",
+    "RouteResource",
     "UsageListResponse",
     "VerifyRequest",
     "VerifyResponse",
@@ -195,3 +209,109 @@ class GrantListResponse(BaseModel):
 class UsageListResponse(BaseModel):
     events: list[dict[str, Any]]
     total: int
+
+
+class RouteResource(BaseModel):
+    """What a route serves, as its domain states it.
+
+    A domain binds ``kind`` to its literal, names it as ``KIND``, and answers
+    its service identity: the one fact a grant names and a pool holds once
+    among its enabled routes.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    KIND: ClassVar[str]
+
+    kind: str
+
+    @property
+    def service_identity(self) -> str:
+        raise NotImplementedError
+
+
+class RouteCapacity(BaseModel):
+    """The credits a route may sell."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    units: StrictInt = Field(ge=0)
+
+
+class RouteEndpoint(BaseModel):
+    """The address buyers call: an absolute ``http`` or ``https`` URL, never probed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    base_url: str = Field(min_length=1, max_length=2048)
+
+    @field_validator("base_url")
+    @classmethod
+    def _absolute_http_url(cls, value: str) -> str:
+        try:
+            parts = urlsplit(value)
+            host = parts.hostname
+        except ValueError as exc:
+            raise ValueError("base_url must be an absolute http or https URL") from exc
+        if parts.scheme not in {"http", "https"} or not host:
+            raise ValueError("base_url must be an absolute http or https URL")
+        return value
+
+
+class RouteDocument(BaseModel):
+    """One route, registered whole: an omitted ``enabled`` enables it.
+
+    ``resource`` is the domain's block, which the authority validates by its
+    ``kind``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    pool_id: str = Field(min_length=1, max_length=255)
+    capacity: RouteCapacity
+    enabled: StrictBool = True
+    endpoint: RouteEndpoint
+    resource: dict[str, Any]
+
+
+class Route(RouteDocument):
+    """A registered route, and one entry of a route-definitions document."""
+
+    # One path segment a request binds unescaped.
+    route_id: str = Field(max_length=255, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]*$")
+
+
+class RouteListResponse(BaseModel):
+    routes: list[Route]
+    total: int
+
+
+class RouteDefinitionProblem(BaseModel):
+    """One problem found in a route-definitions document."""
+
+    path: str
+    code: str
+    message: str
+
+
+class RouteDefinitionsDiff(BaseModel):
+    """What applying a document changes, by route. A route the document does
+    not name is kept, so there is no removed list."""
+
+    created: list[str] = Field(default_factory=list)
+    updated: list[str] = Field(default_factory=list)
+    unchanged: list[str] = Field(default_factory=list)
+
+
+class RouteDefinitionsImportRequest(BaseModel):
+    yaml_text: str = Field(description="Route-definitions YAML with a top-level 'routes' list.")
+    validate_only: bool = Field(
+        default=False,
+        description="Report the problems and the planned changes without applying either.",
+    )
+
+
+class RouteDefinitionsImportResponse(BaseModel):
+    applied: bool
+    diff: RouteDefinitionsDiff
+    problems: list[RouteDefinitionProblem] = Field(default_factory=list)

@@ -47,7 +47,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-api-authority"
-version = "0.3.0"
+version = "0.4.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-api" },
@@ -60,15 +60,17 @@ dependencies = [
     { name = "arkhai-kit-schema-migrations", extra = ["sqlalchemy"] },
     { name = "arkhai-kit-site" },
     { name = "arkhai-request-replay" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
     { name = "sqlalchemy" },
 ]
 wheels = [
-    { path = "arkhai_api_authority-0.3.0-py3-none-any.whl" },
+    { path = "arkhai_api_authority-0.4.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-api-client"
-version = "0.1.0"
+version = "0.2.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-api-contracts" },
@@ -77,12 +79,12 @@ dependencies = [
     { name = "httpx" },
 ]
 wheels = [
-    { path = "arkhai_api_client-0.1.0-py3-none-any.whl" },
+    { path = "arkhai_api_client-0.2.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-api-contracts"
-version = "0.5.0"
+version = "0.6.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-api" },
@@ -91,7 +93,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_api_contracts-0.5.0-py3-none-any.whl" },
+    { path = "arkhai_api_contracts-0.6.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -137,7 +139,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-inference-domain"
-version = "0.2.0"
+version = "0.3.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-api" },
@@ -147,12 +149,12 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_inference_domain-0.2.0-py3-none-any.whl" },
+    { path = "arkhai_inference_domain-0.3.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-inference-service"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-api-authority" },
@@ -186,9 +188,9 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "arkhai-api-authority", specifier = ">=0.3.0" },
-    { name = "arkhai-api-contracts", specifier = ">=0.5.0" },
-    { name = "arkhai-inference-domain", specifier = ">=0.2.0" },
+    { name = "arkhai-api-authority", specifier = ">=0.4.0" },
+    { name = "arkhai-api-contracts", specifier = ">=0.6.0" },
+    { name = "arkhai-inference-domain", specifier = ">=0.3.0" },
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "arkhai-kit-authenticated-requests", specifier = ">=0.2.0" },
     { name = "arkhai-kit-identity", specifier = "==0.7.0" },
@@ -206,7 +208,7 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "arkhai-api", specifier = ">=0.2.0" },
-    { name = "arkhai-api-client", specifier = ">=0.1.0" },
+    { name = "arkhai-api-client", specifier = ">=0.2.0" },
     { name = "arkhai-api-gate", extras = ["signed"], specifier = ">=0.2.0" },
     { name = "arkhai-kit-site-client" },
     { name = "httpx", specifier = ">=0.28.1" },

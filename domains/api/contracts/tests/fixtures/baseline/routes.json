@@ -136,6 +136,21 @@
   },
   {
     "method": "GET",
+    "name": "list_routes",
+    "path": "/api/v1/routes"
+  },
+  {
+    "method": "POST",
+    "name": "import_definitions",
+    "path": "/api/v1/routes/definitions/import"
+  },
+  {
+    "method": "PUT",
+    "name": "register",
+    "path": "/api/v1/routes/{route_id}"
+  },
+  {
+    "method": "GET",
     "name": "health",
     "path": "/api/v1/system/health"
   },

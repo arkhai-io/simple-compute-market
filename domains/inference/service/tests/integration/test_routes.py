@@ -1,0 +1,182 @@
+"""The provider's routes at the inference service: an operator registers what a
+model server serves, and the storefront and the gateway read it.
+
+Application integration: the service composed with signed authentication and
+driven through the family's typed client in each role; a mounted document
+reaches a start through the configured path.
+"""
+
+from __future__ import annotations
+
+import importlib
+from pathlib import Path
+
+import httpx
+import pytest
+from arkhai_api_authority import RouteDefinitionsRejected
+from arkhai_api_client import AuthorityClient, AuthorityError
+from arkhai_api_contracts import refusals
+from arkhai_api_contracts.models import Route, RouteDocument
+from arkhai_inference.label import INFERENCE_LABEL
+from market_identity import Ed25519Signer
+from market_site_client.client import SiteCapacityAdminClient
+
+from tests.integration.signed_service import (
+    AUTHORITIES,
+    GATEWAY_SIGNER,
+    OPERATOR_SIGNER,
+    STOREFRONT_SIGNER,
+    load_signed_app,
+    migrate_service_database,
+    unload_service_modules,
+)
+
+BASE_URL = "http://inference-service"
+ADDRESS = "https://models.provider.example/v1"
+
+
+def block(served_model_name: str = "llama-3.1-8b", **overrides) -> dict:
+    return {
+        "kind": "inference.v1",
+        "model_id": "meta-llama/llama-3.1-8b-instruct",
+        "served_model_name": served_model_name,
+        "artifact_ref": "hf://meta-llama/Llama-3.1-8B-Instruct",
+        "api_style": "openai.v1",
+        "context_length": 131072,
+        "quantization": "fp8",
+        "architecture": {"modality": "text->text"},
+        "supported_parameters": ["max_tokens", "stream"],
+        "provenance": "self-hosted",
+        **overrides,
+    }
+
+
+def document(resource: dict | None = None, *, units: int = 1_000_000) -> RouteDocument:
+    return RouteDocument(
+        pool_id="default",
+        capacity={"units": units},
+        endpoint={"base_url": ADDRESS},
+        resource=block() if resource is None else resource,
+    )
+
+
+def mounted(directory: Path, monkeypatch, *served_model_names: str) -> None:
+    entries = "".join(
+        f"  - route_id: {name}\n"
+        f"    pool_id: default\n"
+        f"    capacity: {{units: 100}}\n"
+        f"    endpoint: {{base_url: \"{ADDRESS}\"}}\n"
+        f"    resource:\n"
+        + "".join(f"      {key}: {value!r}\n" for key, value in block(name).items() if key != "architecture")
+        + "      architecture: {modality: text->text}\n"
+        for name in served_model_names
+    )
+    path = directory / "routes.yaml"
+    path.write_text("routes:\n" + entries, encoding="utf-8")
+    monkeypatch.setenv("INFERENCE_ROUTE_DEFINITIONS_PATH", str(path))
+
+
+def client(app, signer: Ed25519Signer, role: str) -> AuthorityClient:
+    return AuthorityClient(
+        BASE_URL,
+        label=INFERENCE_LABEL,
+        transport=httpx.ASGITransport(app=app),
+        signer=signer,
+        expected_authorities=AUTHORITIES,
+        caller_role=role,
+    )
+
+
+@pytest.fixture
+def app(tmp_path: Path, monkeypatch):
+    try:
+        yield load_signed_app(tmp_path, monkeypatch)
+    finally:
+        unload_service_modules()
+
+
+async def test_the_operator_registers_a_route_and_the_storefront_and_the_gateway_read_it(app) -> None:
+    registered = await client(app, OPERATOR_SIGNER, "admin").register_route("llama", document())
+
+    expected = Route(route_id="llama", **document().model_dump())
+    assert registered == expected
+    assert await client(app, STOREFRONT_SIGNER, "seller").list_routes() == [expected]
+    assert await client(app, GATEWAY_SIGNER, "service").list_routes() == [expected]
+    (declared,) = await SiteCapacityAdminClient(
+        BASE_URL, signer=STOREFRONT_SIGNER, expected_authorities=AUTHORITIES, transport=httpx.ASGITransport(app=app)
+    ).list_resources()
+    assert (declared["resource_id"], declared["resource_type"], declared["capacity"]) == (
+        "llama", "inference", {"units": 1_000_000},
+    )
+    assert declared["attributes"] == {"api_resource": block()}
+
+
+async def test_the_storefront_registers_no_route(app) -> None:
+    with pytest.raises(AuthorityError) as refused:
+        await client(app, STOREFRONT_SIGNER, "seller").register_route("llama", document())
+
+    assert refused.value.status_code == 403
+    assert await client(app, STOREFRONT_SIGNER, "seller").list_routes() == []
+
+
+async def test_a_block_that_is_not_an_inference_resource_and_a_second_route_for_a_served_name_are_refused(
+    app,
+) -> None:
+    admin = client(app, OPERATOR_SIGNER, "admin")
+    await admin.register_route("llama", document())
+
+    seen = {}
+    for name, route_id, resource in (
+        ("another domain's kind", "weather", {"kind": "apicredits.v1", "service": "weather"}),
+        ("an address in the block", "llama-b", block("llama-b", base_url=ADDRESS)),
+        ("a served name taken", "llama-2", block()),
+    ):
+        with pytest.raises(AuthorityError) as refused:
+            await admin.register_route(route_id, document(resource))
+        seen[name] = refused.value.reason
+
+    assert seen == {
+        "another domain's kind": refusals.ROUTE_RESOURCE_INVALID,
+        "an address in the block": refusals.ROUTE_RESOURCE_INVALID,
+        "a served name taken": refusals.ROUTE_SERVICE_TAKEN,
+    }
+    assert [route.route_id for route in await admin.list_routes()] == ["llama"]
+
+
+async def test_two_builds_of_one_model_are_two_routes_with_two_served_names(app) -> None:
+    admin = client(app, OPERATOR_SIGNER, "admin")
+    await admin.register_route("llama-fp8", document(block("llama-3.1-8b-fp8")))
+    await admin.register_route("llama-int4", document(block("llama-3.1-8b-int4", quantization="int4")))
+
+    assert [(route.route_id, route.resource["model_id"]) for route in await admin.list_routes()] == [
+        ("llama-fp8", "meta-llama/llama-3.1-8b-instruct"),
+        ("llama-int4", "meta-llama/llama-3.1-8b-instruct"),
+    ]
+
+
+async def test_a_mounted_document_registers_its_routes_when_the_service_is_composed(tmp_path, monkeypatch) -> None:
+    mounted(tmp_path, monkeypatch, "llama-a", "llama-b")
+    try:
+        app = load_signed_app(tmp_path, monkeypatch)
+
+        assert [route.route_id for route in await client(app, GATEWAY_SIGNER, "service").list_routes()] == [
+            "llama-a", "llama-b",
+        ]
+    finally:
+        unload_service_modules()
+
+
+async def test_a_mounted_document_with_a_refused_entry_stops_the_start(tmp_path, monkeypatch) -> None:
+    mounted(tmp_path, monkeypatch, "llama-a", "llama-a")
+    try:
+        with pytest.raises(RouteDefinitionsRejected, match="duplicate_route_id"):
+            load_signed_app(tmp_path, monkeypatch)
+        main = importlib.import_module("inference_service.main")
+        migrate_service_database(tmp_path / "inference.db")
+        served = False
+        with pytest.raises(RouteDefinitionsRejected):
+            async with main.api.router.lifespan_context(main.api):
+                served = True
+        assert not served
+    finally:
+        unload_service_modules()

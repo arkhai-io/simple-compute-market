@@ -16,6 +16,7 @@ import inference_service.container as _container_module
 from inference_service.admission import inference_core
 from inference_service.config import settings
 from inference_service.controllers.keys_controller import make_keys_router
+from inference_service.controllers.routes_controller import make_routes_router
 from inference_service.controllers.system_controller import (
     make_health_router,
     make_system_router,
@@ -111,6 +112,10 @@ api = FastAPI(
                 "reserve/commit/release, and the versioned event feed."
             ),
         },
+        {
+            "name": "routes",
+            "description": "The routes this provider serves, registered by its operator.",
+        },
         {"name": "system", "description": "Health, version, status, and time."},
     ],
     lifespan=lifespan,
@@ -140,6 +145,10 @@ api.include_router(
 )
 api.include_router(
     make_keys_router(lambda: _container_module.resolved_route_service),
+    prefix="/api/v1",
+)
+api.include_router(
+    make_routes_router(lambda: _container_module.resolved_provider_route_service),
     prefix="/api/v1",
 )
 api.include_router(

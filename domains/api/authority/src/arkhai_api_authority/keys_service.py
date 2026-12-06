@@ -37,7 +37,9 @@ INSUFFICIENT_CREDITS = "insufficient_credits"
 KEY_OUT_OF_SCOPE = "key_out_of_scope"
 TERMS_DIGEST_MISMATCH = "terms_digest_mismatch"
 
-_GLOBAL_MUTATION_LOCK = threading.RLock()
+# Every write of a key or a grant, and every registration of a route, runs
+# under this lock, taken before the site ledger's serialization.
+MUTATION_LOCK = threading.RLock()
 
 
 class IssuanceError(Exception):
@@ -147,7 +149,7 @@ class KeysService:
     ) -> None:
         self._session_factory = session_factory
         self._ledger = capacity_ledger
-        self._lock = _GLOBAL_MUTATION_LOCK
+        self._lock = MUTATION_LOCK
         self._label = config.label
         self._profile = config.profile
         self._key_prefix = config.key_prefix

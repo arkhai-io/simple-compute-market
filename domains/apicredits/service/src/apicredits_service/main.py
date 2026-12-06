@@ -12,6 +12,7 @@ import apicredits_service.container as _container_module
 from apicredits_service.admission import credits_core
 from apicredits_service.config import settings
 from apicredits_service.controllers.keys_controller import make_keys_router
+from apicredits_service.controllers.routes_controller import make_routes_router
 from apicredits_service.controllers.system_controller import (
     make_health_router,
     make_system_router,
@@ -108,6 +109,10 @@ api = FastAPI(
                 "reserve/commit/release, and the versioned event feed."
             ),
         },
+        {
+            "name": "routes",
+            "description": "The routes this provider serves, registered by its operator.",
+        },
         {"name": "system", "description": "Health, version, status, and time."},
     ],
     lifespan=lifespan,
@@ -152,6 +157,7 @@ api.add_middleware(
 #   /api/v1/system/*                 <- versioned health + version, status, time
 #   /api/v1/issuance                 <- deal fulfillment (storefront)
 #   /api/v1/keys/*                   <- consume/verify, admin, guard lookup
+#   /api/v1/routes/*                 <- the provider's routes (operator)
 #   /api/v1/capacity/*               <- site quota ledger (market_site)
 # ---------------------------------------------------------------------------
 api.include_router(make_health_router())                                       # /health
@@ -161,6 +167,10 @@ api.include_router(                                                            #
 )
 api.include_router(                                                            # /api/v1/issuance, /api/v1/keys/*
     make_keys_router(lambda: _container_module.resolved_route_service),
+    prefix="/api/v1",
+)
+api.include_router(                                                            # /api/v1/routes/*
+    make_routes_router(lambda: _container_module.resolved_provider_route_service),
     prefix="/api/v1",
 )
 api.include_router(                                                            # /api/v1/capacity/*

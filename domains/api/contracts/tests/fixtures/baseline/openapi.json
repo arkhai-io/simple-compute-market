@@ -970,6 +970,235 @@
         "title": "ResourceRegisterRequest",
         "type": "object"
       },
+      "Route": {
+        "additionalProperties": false,
+        "description": "A registered route, and one entry of a route-definitions document.",
+        "properties": {
+          "capacity": {
+            "$ref": "#/components/schemas/RouteCapacity"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "endpoint": {
+            "$ref": "#/components/schemas/RouteEndpoint"
+          },
+          "pool_id": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Pool Id",
+            "type": "string"
+          },
+          "resource": {
+            "additionalProperties": true,
+            "title": "Resource",
+            "type": "object"
+          },
+          "route_id": {
+            "maxLength": 255,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Route Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pool_id",
+          "capacity",
+          "endpoint",
+          "resource",
+          "route_id"
+        ],
+        "title": "Route",
+        "type": "object"
+      },
+      "RouteCapacity": {
+        "additionalProperties": false,
+        "description": "The credits a route may sell.",
+        "properties": {
+          "units": {
+            "minimum": 0.0,
+            "title": "Units",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "units"
+        ],
+        "title": "RouteCapacity",
+        "type": "object"
+      },
+      "RouteDefinitionProblem": {
+        "description": "One problem found in a route-definitions document.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "code",
+          "message"
+        ],
+        "title": "RouteDefinitionProblem",
+        "type": "object"
+      },
+      "RouteDefinitionsDiff": {
+        "description": "What applying a document changes, by route. A route the document does\nnot name is kept, so there is no removed list.",
+        "properties": {
+          "created": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Created",
+            "type": "array"
+          },
+          "unchanged": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unchanged",
+            "type": "array"
+          },
+          "updated": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Updated",
+            "type": "array"
+          }
+        },
+        "title": "RouteDefinitionsDiff",
+        "type": "object"
+      },
+      "RouteDefinitionsImportRequest": {
+        "properties": {
+          "validate_only": {
+            "default": false,
+            "description": "Report the problems and the planned changes without applying either.",
+            "title": "Validate Only",
+            "type": "boolean"
+          },
+          "yaml_text": {
+            "description": "Route-definitions YAML with a top-level 'routes' list.",
+            "title": "Yaml Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "yaml_text"
+        ],
+        "title": "RouteDefinitionsImportRequest",
+        "type": "object"
+      },
+      "RouteDefinitionsImportResponse": {
+        "properties": {
+          "applied": {
+            "title": "Applied",
+            "type": "boolean"
+          },
+          "diff": {
+            "$ref": "#/components/schemas/RouteDefinitionsDiff"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/RouteDefinitionProblem"
+            },
+            "title": "Problems",
+            "type": "array"
+          }
+        },
+        "required": [
+          "applied",
+          "diff"
+        ],
+        "title": "RouteDefinitionsImportResponse",
+        "type": "object"
+      },
+      "RouteDocument": {
+        "additionalProperties": false,
+        "description": "One route, registered whole: an omitted ``enabled`` enables it.\n\n``resource`` is the domain's block, which the authority validates by its\n``kind``.",
+        "properties": {
+          "capacity": {
+            "$ref": "#/components/schemas/RouteCapacity"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "endpoint": {
+            "$ref": "#/components/schemas/RouteEndpoint"
+          },
+          "pool_id": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Pool Id",
+            "type": "string"
+          },
+          "resource": {
+            "additionalProperties": true,
+            "title": "Resource",
+            "type": "object"
+          }
+        },
+        "required": [
+          "pool_id",
+          "capacity",
+          "endpoint",
+          "resource"
+        ],
+        "title": "RouteDocument",
+        "type": "object"
+      },
+      "RouteEndpoint": {
+        "additionalProperties": false,
+        "description": "The address buyers call: an absolute ``http`` or ``https`` URL, never probed.",
+        "properties": {
+          "base_url": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Base Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "base_url"
+        ],
+        "title": "RouteEndpoint",
+        "type": "object"
+      },
+      "RouteListResponse": {
+        "properties": {
+          "routes": {
+            "items": {
+              "$ref": "#/components/schemas/Route"
+            },
+            "title": "Routes",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "routes",
+          "total"
+        ],
+        "title": "RouteListResponse",
+        "type": "object"
+      },
       "SnapshotResponse": {
         "properties": {
           "resources": {
@@ -2276,6 +2505,122 @@
         ]
       }
     },
+    "/api/v1/routes": {
+      "get": {
+        "operationId": "list_routes_api_v1_routes_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RouteListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List the registered routes with their addresses",
+        "tags": [
+          "routes"
+        ]
+      }
+    },
+    "/api/v1/routes/definitions/import": {
+      "post": {
+        "description": "Replace each named route whose stored form differs and keep the rest.\n\nOne refused entry leaves the document unapplied (422, naming every\nproblem). ``validate_only`` reports the same changes and problems and\napplies nothing.",
+        "operationId": "import_definitions_api_v1_routes_definitions_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RouteDefinitionsImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RouteDefinitionsImportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Apply or validate a route-definitions document",
+        "tags": [
+          "routes"
+        ]
+      }
+    },
+    "/api/v1/routes/{route_id}": {
+      "put": {
+        "description": "Write the route's capacity declaration and its address together.\n\nA route is withdrawn by registering it not enabled; none is deleted.",
+        "operationId": "register_api_v1_routes__route_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "route_id",
+            "required": true,
+            "schema": {
+              "title": "Route Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RouteDocument"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Route"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register a route whole",
+        "tags": [
+          "routes"
+        ]
+      }
+    },
     "/api/v1/system/health": {
       "get": {
         "operationId": "health_api_v1_system_health_get",
@@ -2378,6 +2723,10 @@
     {
       "description": "Site-authority quota ledger \u2014 snapshot, probe, reserve/commit/release, and the versioned event feed.",
       "name": "capacity"
+    },
+    {
+      "description": "The routes this provider serves, registered by its operator.",
+      "name": "routes"
     },
     {
       "description": "Health, version, status, and time.",

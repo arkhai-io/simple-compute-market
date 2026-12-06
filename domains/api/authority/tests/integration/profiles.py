@@ -1,9 +1,27 @@
 """Test profiles, labels, and chain; nothing here names a deployed domain's values."""
 
+from typing import ClassVar, Literal
+
 from arkhai_api.labels import IssuanceLabel
 from arkhai_api_authority import AuthorityConfig, CapacityProfile, authority_chain
+from arkhai_api_contracts.models import RouteResource
 from market_resource_pools_contracts import BACKED
 from market_schema_migrations import Floor
+
+
+class ExampleRouteResource(RouteResource):
+    """A domain's block with the least a route needs: its kind and its service identity."""
+
+    KIND: ClassVar[str] = "example.v1"
+
+    kind: Literal["example.v1"]
+    service: str
+    note: str | None = None
+
+    @property
+    def service_identity(self) -> str:
+        return self.service
+
 
 LABEL = IssuanceLabel("example")
 PROFILE = CapacityProfile(
@@ -14,6 +32,7 @@ PROFILE = CapacityProfile(
     deliverable_modes=frozenset({"example"}),
     advertisable_modes=frozenset({"example"}),
     backing=BACKED,
+    route_resource=ExampleRouteResource,
 )
 COMMAND = "example-service-migrate"
 CHAIN = authority_chain(service="the example service", command=COMMAND, floor=Floor("0.0.0"))
@@ -32,6 +51,7 @@ def config_for(offering_mode: str) -> AuthorityConfig:
         deliverable_modes=frozenset({offering_mode}),
         advertisable_modes=frozenset({offering_mode}),
         backing=BACKED,
+        route_resource=ExampleRouteResource,
     )
     return AuthorityConfig(
         label=IssuanceLabel(offering_mode.replace("_", "-")), profile=profile,

@@ -10,7 +10,22 @@ import injected_time
 import pytest
 from arkhai_api.issuance import KeyDisposition, issuance_request
 from arkhai_api.labels import IssuanceLabel
-from arkhai_api_authority import AuthorityRouteService, IssuanceError, RouteRefusal, SystemRouteService
+from arkhai_api_authority import (
+    AuthorityRouteService,
+    IssuanceError,
+    ProviderRouteService,
+    RouteRefusal,
+    RouteRegistrationError,
+    SystemRouteService,
+)
+from arkhai_api_authority.routes import RouteDefinitionsOutcome
+from arkhai_api_contracts import refusals
+from arkhai_api_contracts.models import (
+    RouteDefinitionProblem,
+    RouteDefinitionsDiff,
+    RouteDefinitionsImportRequest,
+    RouteDocument,
+)
 from injected_time import InjectedTime, WallTime
 from market_identity import Identity
 
@@ -183,3 +198,79 @@ def test_a_consumption_at_another_amount_than_the_pinned_charge_is_a_409_carryin
     assert _refusal(lambda: routes.consume("ak_1", amount=2, idempotency_key="r3")) == (
         409, {"error": "charge_mismatch", "balance": 10},
     )
+
+
+class _Registry:
+    """A route registry scripted per test."""
+
+    def __init__(self, *, register=None, outcome=None):
+        self._register = register
+        self._outcome = outcome
+        self.registered = []
+
+    def register(self, route):
+        self.registered.append(route)
+        if isinstance(self._register, Exception):
+            raise self._register
+        return self._register, route
+
+    def import_definitions(self, yaml_text, *, validate_only):
+        return self._outcome
+
+
+_DOCUMENT = RouteDocument(
+    pool_id="default",
+    capacity={"units": 5},
+    endpoint={"base_url": "https://api.provider.example"},
+    resource={"kind": "example.v1", "service": "weather"},
+)
+
+
+def test_a_registered_route_is_answered_whole_under_its_path_identity():
+    registry = _Registry(register="created")
+
+    answered = ProviderRouteService(registry).register("weather", _DOCUMENT)
+
+    assert answered == {"route_id": "weather", "enabled": True, **_DOCUMENT.model_dump(mode="json")}
+    assert registry.registered[0].route_id == "weather"
+
+
+@pytest.mark.parametrize(
+    ("reason", "status"),
+    [
+        (refusals.ROUTE_RESOURCE_INVALID, 422),
+        (refusals.ROUTE_POOL_UNKNOWN, 422),
+        (refusals.ROUTE_SERVICE_TAKEN, 409),
+        (refusals.ROUTE_SERVICE_CHANGED, 409),
+        (refusals.ROUTE_SERVICE_UNRECORDED, 409),
+        (refusals.ROUTE_DECLARATION_CONFLICT, 409),
+    ],
+)
+def test_a_refused_registration_names_its_reason(reason, status):
+    service = ProviderRouteService(_Registry(register=RouteRegistrationError(reason, "why")))
+
+    assert _refusal(lambda: service.register("weather", _DOCUMENT)) == (status, {"error": reason, "detail": "why"})
+    assert sorted(refusals.ROUTE_REGISTRATION_REFUSALS) == sorted(
+        value for name, value in vars(refusals).items() if name.startswith("ROUTE_") and isinstance(value, str)
+    )
+
+
+def test_a_route_identity_no_path_segment_can_be_is_refused_before_the_registry():
+    registry = _Registry(register="created")
+
+    status, _ = _refusal(lambda: ProviderRouteService(registry).register("a" * 256, _DOCUMENT))
+
+    assert status == 422 and registry.registered == []
+
+
+def test_an_applying_import_with_a_problem_is_refused_and_a_validating_one_is_answered():
+    problem = RouteDefinitionProblem(path="routes[0]", code=refusals.ROUTE_SERVICE_TAKEN, message="why")
+    service = ProviderRouteService(_Registry(outcome=RouteDefinitionsOutcome(RouteDefinitionsDiff(), (problem,))))
+    body = {
+        "applied": False,
+        "diff": {"created": [], "updated": [], "unchanged": []},
+        "problems": [problem.model_dump()],
+    }
+
+    assert _refusal(lambda: service.import_definitions(RouteDefinitionsImportRequest(yaml_text="x"))) == (422, body)
+    assert service.import_definitions(RouteDefinitionsImportRequest(yaml_text="x", validate_only=True)) == body

@@ -46,6 +46,11 @@ def _component(model, mode: str) -> dict:
         (models.KeyListResponse, "serialization"),
         (models.GrantListResponse, "serialization"),
         (models.UsageListResponse, "serialization"),
+        (models.RouteDocument, "validation"),
+        (models.RouteDefinitionsImportRequest, "validation"),
+        (models.Route, "serialization"),
+        (models.RouteListResponse, "serialization"),
+        (models.RouteDefinitionsImportResponse, "serialization"),
     ],
     ids=lambda value: value if isinstance(value, str) else value.__name__,
 )
@@ -138,3 +143,60 @@ def test_a_consumption_without_a_usable_idempotency_key_is_refused(model, key):
         body["idempotency_key"] = key
     with pytest.raises(ValidationError):
         model.model_validate(body)
+
+
+def _route_document(**overrides):
+    fields = {
+        "pool_id": "default",
+        "capacity": {"units": 5},
+        "endpoint": {"base_url": "https://api.provider.example/v1"},
+        "resource": {"kind": "example.v1", "service": "weather"},
+    }
+    return {**fields, **overrides}
+
+
+def test_a_route_document_is_enabled_unless_it_says_otherwise_and_carries_its_block_as_given():
+    document = models.RouteDocument.model_validate(_route_document())
+
+    assert document.enabled is True
+    assert document.resource == {"kind": "example.v1", "service": "weather"}
+    assert models.RouteDocument.model_validate(_route_document(enabled=False)).enabled is False
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    ["http://models.provider.example", "https://models.provider.example:8443/v1", "http://127.0.0.1:8000"],
+)
+def test_an_absolute_http_or_https_address_is_admitted(base_url):
+    assert models.RouteEndpoint(base_url=base_url).base_url == base_url
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    ["", "models.provider.example/v1", "/v1", "ftp://models.provider.example", "https://", "https:///v1", "http://[::1"],
+)
+def test_an_address_that_is_not_an_absolute_http_or_https_url_is_refused(base_url):
+    with pytest.raises(ValidationError):
+        models.RouteEndpoint(base_url=base_url)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"capacity": {"units": -1}},
+        {"capacity": {"units": "5"}},
+        {"capacity": {"units": 5, "requests_per_minute": 60}},
+        {"enabled": "true"},
+        {"pool_id": ""},
+        {"address": "https://api.provider.example"},
+    ],
+)
+def test_a_malformed_route_document_is_refused(overrides):
+    with pytest.raises(ValidationError):
+        models.RouteDocument.model_validate(_route_document(**overrides))
+
+
+@pytest.mark.parametrize("route_id", ["", "a/b", "a b", "a?b", "a%2Fb", ".a", "a" * 256])
+def test_a_route_identity_is_one_path_segment(route_id):
+    with pytest.raises(ValidationError):
+        models.Route.model_validate(_route_document(route_id=route_id))

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from arkhai_api.labels import IssuanceLabel
+from arkhai_api_contracts.models import RouteResource
 from market_resource_pools_contracts.backing import CapacityBacking
 from market_resource_pools_contracts.hints import (
     ADVERTISABLE_MODES_POLICY_TAG,
@@ -23,7 +24,9 @@ class CapacityProfile:
 
     The authority reads every mode, provider, pool, and backing value from here
     and names none itself, so two domains' deployments differ only in the
-    profile their roots pass.
+    profile their roots pass. ``route_resource`` is the domain's model of what
+    a route serves, which validates a registered block and names its service
+    identity.
     """
 
     offering_mode: str
@@ -33,6 +36,7 @@ class CapacityProfile:
     deliverable_modes: frozenset[str]
     advertisable_modes: frozenset[str]
     backing: CapacityBacking
+    route_resource: type[RouteResource]
 
     def __post_init__(self) -> None:
         for name in ("offering_mode", "pool_provider"):

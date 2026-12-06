@@ -13,7 +13,7 @@ from arkhai_api_contracts.routes import AUTHORITY_ROUTES, route
 BASELINE = Path(__file__).resolve().parents[1] / "fixtures" / "baseline"
 ROUTE_CONTRACTS = json.loads((BASELINE / "route_contracts.json").read_text(encoding="utf-8"))
 MOUNTED = json.loads((BASELINE / "routes.json").read_text(encoding="utf-8"))
-AUTHORITY_PATHS = ("/api/v1/issuance", "/api/v1/keys", "/api/v1/system/status")
+AUTHORITY_PATHS = ("/api/v1/issuance", "/api/v1/keys", "/api/v1/routes", "/api/v1/system/status")
 # Declared, and mounted only under injected time, which the recorded service does not run.
 UNMOUNTED = {operations.SYSTEM_TIME}
 
@@ -59,13 +59,16 @@ def test_each_operation_is_declared_once_and_looked_up_by_name():
     assert sorted(declared) == sorted(
         value for name, value in vars(operations).items() if name.isupper()
     )
-    assert route(operations.KEY_ADJUST)["exact_retry"] is ExactRetry.RECORDED
-    assert all(
-        d["exact_retry"] is ExactRetry.RERUN for d in AUTHORITY_ROUTES if d["operation"] != operations.KEY_ADJUST
-    )
+    # Each replaces state a later write may have changed, so its retry is answered from the record.
+    recorded = {operations.KEY_ADJUST, operations.ROUTE_PUT, operations.ROUTE_DEFINITIONS_IMPORT}
+    assert {d["operation"] for d in AUTHORITY_ROUTES if d["exact_retry"] is ExactRetry.RECORDED} == recorded
+    assert all(d["exact_retry"] is ExactRetry.RERUN for d in AUTHORITY_ROUTES if d["operation"] not in recorded)
     assert route(operations.ISSUE)["body_resource"] == "fulfillment_id"
     # No role named: request authentication admits the administrator alone.
     assert route(operations.SYSTEM_STATUS)["roles"] == ()
     assert route(operations.SYSTEM_TIME)["roles"] == ()
+    assert route(operations.ROUTE_PUT)["roles"] == ()
+    assert route(operations.ROUTE_DEFINITIONS_IMPORT)["roles"] == ()
+    assert route(operations.ROUTES_LIST)["roles"] == ("seller", "service")
     with pytest.raises(KeyError):
         route("credits_unknown")

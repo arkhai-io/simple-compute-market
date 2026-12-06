@@ -303,6 +303,36 @@
     {
       "allowed_roles": [],
       "body_resource": null,
+      "exact_retry": "recorded",
+      "method": "POST",
+      "operation": "credits_route_definitions_import",
+      "path_resource": null,
+      "pattern": "/api/v1/routes/definitions/import"
+    },
+    {
+      "allowed_roles": [],
+      "body_resource": null,
+      "exact_retry": "recorded",
+      "method": "PUT",
+      "operation": "credits_route_put",
+      "path_resource": "route_id",
+      "pattern": "/api/v1/routes/(?P<route_id>[^/]+)"
+    },
+    {
+      "allowed_roles": [
+        "seller",
+        "service"
+      ],
+      "body_resource": null,
+      "exact_retry": "rerun",
+      "method": "GET",
+      "operation": "credits_routes_list",
+      "path_resource": null,
+      "pattern": "/api/v1/routes"
+    },
+    {
+      "allowed_roles": [],
+      "body_resource": null,
       "exact_retry": "rerun",
       "method": "GET",
       "operation": "credits_system_status",

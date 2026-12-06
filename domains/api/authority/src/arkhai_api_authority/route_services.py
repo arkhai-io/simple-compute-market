@@ -8,8 +8,16 @@ from importlib.metadata import PackageNotFoundError, version as _distribution_ve
 from typing import Any
 
 import injected_time
-from arkhai_api_contracts.models import IssuanceRequest
+from arkhai_api_contracts.models import (
+    IssuanceRequest,
+    Route,
+    RouteDefinitionsImportRequest,
+    RouteDefinitionsImportResponse,
+    RouteDocument,
+)
+from arkhai_api_contracts.refusals import ROUTE_POOL_UNKNOWN, ROUTE_RESOURCE_INVALID
 from injected_time import TimeRouteError, TimeRouteService
+from pydantic import ValidationError
 
 from arkhai_api_authority.keys_service import (
     CHARGE_MISMATCH,
@@ -24,6 +32,7 @@ from arkhai_api_authority.keys_service import (
     IssuanceError,
     KeysService,
 )
+from arkhai_api_authority.routes import RouteRegistrationError, RouteRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +54,9 @@ _CONSUME_STATUS = {
     CHARGE_MISMATCH: 409,
     INSUFFICIENT_CREDITS: 402,
 }
+# A registration the request alone, or its pool, makes invalid; every other
+# refusal is a conflict with what the authority holds.
+_REGISTRATION_STATUS = {ROUTE_RESOURCE_INVALID: 422, ROUTE_POOL_UNKNOWN: 422}
 
 
 class RouteRefusal(Exception):
@@ -180,6 +192,44 @@ class AuthorityRouteService:
     def list_usage(self, key_id: str, *, after_id: int, limit: int) -> dict[str, Any]:
         events = self._keys.list_usage(key_id, after_id=after_id, limit=limit)
         return {"events": events, "total": len(events)}
+
+
+class ProviderRouteService:
+    """The routes that register and read the provider's routes."""
+
+    def __init__(self, registry: RouteRegistry) -> None:
+        self._registry = registry
+
+    def register(self, route_id: str, document: RouteDocument) -> dict[str, Any]:
+        try:
+            route = Route(route_id=route_id, **document.model_dump())
+        except ValidationError as exc:
+            raise RouteRefusal(422, {"detail": str(exc)}) from exc
+        try:
+            change, registered = self._registry.register(route)
+        except RouteRegistrationError as exc:
+            logger.info("[ROUTES] refused route=%s: %s", route_id, exc.reason)
+            raise RouteRefusal(
+                _REGISTRATION_STATUS.get(exc.reason, 409), {"error": exc.reason, "detail": exc.message}
+            ) from exc
+        logger.info("[ROUTES] route=%s %s", route_id, change)
+        return registered.model_dump(mode="json")
+
+    def import_definitions(self, request: RouteDefinitionsImportRequest) -> dict[str, Any]:
+        """Answer the changes and every problem; an applying request with a problem is refused 422."""
+        outcome = self._registry.import_definitions(
+            request.yaml_text, validate_only=request.validate_only
+        )
+        body = RouteDefinitionsImportResponse(
+            applied=outcome.applied, diff=outcome.diff, problems=list(outcome.problems)
+        ).model_dump(mode="json")
+        if not outcome.valid and not request.validate_only:
+            raise RouteRefusal(422, body)
+        return body
+
+    def list_routes(self) -> dict[str, Any]:
+        routes = [route.model_dump(mode="json") for route in self._registry.list_routes()]
+        return {"routes": routes, "total": len(routes)}
 
 
 class SystemRouteService:

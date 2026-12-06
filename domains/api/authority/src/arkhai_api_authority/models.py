@@ -4,7 +4,9 @@ Bearer secrets are hashed on key rows. Issuance grants snapshot every
 mutation-relevant public input under a unique fulfillment identity and digest;
 operator adjustments remain distinguishable by a null fulfillment identity. A
 grant issued with accepted terms has one ``grant_terms`` row beside it, so the
-grant table's columns stay those every authority image checks.
+grant table's columns stay those every authority image checks. A route's
+address is an endpoint record keyed by the route, which is the site ledger's
+resource; the ledger holds everything else a route states.
 """
 
 from __future__ import annotations
@@ -92,3 +94,21 @@ class ConsumptionEvent(Base):
     __table_args__ = (
         UniqueConstraint("key_id", "idempotency_key", name="uq_consumption_idem"),
     )
+
+
+class RouteEndpointRecord(Base):
+    """The address buyers call for one route; a declaration with no row is no route."""
+
+    __tablename__ = "route_endpoints"
+
+    route_id = Column(String, primary_key=True)
+    base_url = Column(String, nullable=False)
+
+
+class DefinitionDocumentImport(Base):
+    """The digest of the document last applied at startup, per document kind."""
+
+    __tablename__ = "definition_document_imports"
+
+    document_kind = Column(String, primary_key=True)
+    digest = Column(String, nullable=False)

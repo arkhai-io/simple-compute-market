@@ -5,7 +5,8 @@ and takes the method, the path, and the resource it acts on from that one
 declaration, so the request this client signs is the request the authority's
 authentication reads. With a signer and a trusted authority set, each request
 is signed under the marketplace's version 3 request profile in the caller's
-role, the storefront's ``seller`` unless an operator's ``admin`` is given,
+role, the storefront's ``seller`` unless another is given (an operator's
+``admin`` registers routes, reads the status and sets the time),
 naming the expected authorities as its audience, and every answer, refusals
 included, is verified as coming from one of them; without them the client
 presents the shared ``X-Admin-Key`` an authority with no identity provisioned
@@ -51,6 +52,11 @@ from arkhai_api_contracts.models import (
     IssuanceLabel,
     IssuanceRequest,
     IssuanceResult,
+    Route,
+    RouteDefinitionsImportRequest,
+    RouteDefinitionsImportResponse,
+    RouteDocument,
+    RouteListResponse,
     issuance_request_model,
     issuance_result_model,
 )
@@ -60,6 +66,9 @@ logger = logging.getLogger(__name__)
 
 ADMIN_KEY_HEADER = "X-Admin-Key"
 _PATH_PARAMETER = re.compile(r"\(\?P<(\w+)>[^)]*\)")
+
+#: The reason a refused route-definitions import is raised under.
+ROUTE_DEFINITIONS_REFUSED = "route_definitions_refused"
 
 #: How many signed requests a client remembers for their exact retries, the
 #: oldest forgotten first.
@@ -301,6 +310,21 @@ def _key_adjust(key_id: str, delta: int, reason: str, timeout: float) -> _Call:
     )
 
 
+def _route_put(route_id: str, document: RouteDocument, timeout: float) -> _Call:
+    return _call(
+        operations.ROUTE_PUT, route_id=route_id, body=document.model_dump(mode="json"), timeout=timeout
+    )
+
+
+def _route_definitions_import(yaml_text: str, validate_only: bool, timeout: float) -> _Call:
+    body = RouteDefinitionsImportRequest(yaml_text=yaml_text, validate_only=validate_only)
+    return _call(operations.ROUTE_DEFINITIONS_IMPORT, body=body.model_dump(mode="json"), timeout=timeout)
+
+
+def _routes_list(timeout: float) -> _Call:
+    return _call(operations.ROUTES_LIST, timeout=timeout)
+
+
 def _system_status(timeout: float) -> _Call:
     return _call(operations.SYSTEM_STATUS, timeout=timeout)
 
@@ -313,6 +337,21 @@ def _answered(response: httpx.Response) -> dict[str, Any]:
     if response.is_error:
         raise _service_error(response)
     return response.json()
+
+
+def _imported(response: httpx.Response) -> RouteDefinitionsImportResponse:
+    """The import's answer; a refused document raises naming every problem."""
+    if response.status_code == 422:
+        try:
+            refused = RouteDefinitionsImportResponse.model_validate(response.json())
+        except ValueError:
+            raise _service_error(response) from None
+        raise AuthorityError(
+            ROUTE_DEFINITIONS_REFUSED,
+            "; ".join(f"{p.path} ({p.code}): {p.message}" for p in refused.problems),
+            status_code=422,
+        )
+    return RouteDefinitionsImportResponse.model_validate(_answered(response))
 
 
 def _issued(model: type[IssuanceResult], response: httpx.Response) -> IssuanceResult:
@@ -365,8 +404,8 @@ class AuthorityClient:
     a time, chosen by its own configuration, so the two sides flip together.
 
     ``caller_role`` is the role a signed request asserts: the storefront's
-    ``seller`` by default, or ``admin`` for an operator reading the authority's
-    status or setting its time.
+    ``seller`` by default, or ``admin`` for an operator registering routes,
+    reading the authority's status or setting its time.
     """
 
     def __init__(
@@ -488,6 +527,30 @@ class AuthorityClient:
         request_id: str | None = None
     ) -> dict[str, Any]:
         return _json(await self._request(_key_adjust(key_id, delta, reason, timeout), request_id))
+
+    async def register_route(
+        self, route_id: str, document: RouteDocument, *, timeout: float = 10.0, request_id: str | None = None
+    ) -> Route:
+        """Register one route whole; the ``admin`` role alone may.
+
+        A refusal raises :class:`AuthorityError` with the registration's reason.
+        """
+        return Route.model_validate(_answered(await self._request(_route_put(route_id, document, timeout), request_id)))
+
+    async def import_route_definitions(
+        self, yaml_text: str, *, validate_only: bool = False, timeout: float = 30.0, request_id: str | None = None
+    ) -> RouteDefinitionsImportResponse:
+        """Apply a route-definitions document, or with ``validate_only`` report
+        its changes and problems without applying; the ``admin`` role alone may.
+
+        A document refused on an applying request raises :class:`AuthorityError`
+        naming every problem.
+        """
+        return _imported(await self._request(_route_definitions_import(yaml_text, validate_only, timeout), request_id))
+
+    async def list_routes(self, *, timeout: float = 10.0, request_id: str | None = None) -> list[Route]:
+        """Every registered route with its address."""
+        return RouteListResponse.model_validate(_answered(await self._request(_routes_list(timeout), request_id))).routes
 
     async def get_system_status(
         self, *, timeout: float = 10.0, request_id: str | None = None
@@ -650,6 +713,22 @@ class SyncAuthorityClient:
         request_id: str | None = None
     ) -> dict[str, Any]:
         return _json(self._request(_key_adjust(key_id, delta, reason, timeout), request_id))
+
+    def register_route(
+        self, route_id: str, document: RouteDocument, *, timeout: float = 10.0, request_id: str | None = None
+    ) -> Route:
+        """Register one route whole; see ``AuthorityClient``."""
+        return Route.model_validate(_answered(self._request(_route_put(route_id, document, timeout), request_id)))
+
+    def import_route_definitions(
+        self, yaml_text: str, *, validate_only: bool = False, timeout: float = 30.0, request_id: str | None = None
+    ) -> RouteDefinitionsImportResponse:
+        """Apply or validate a route-definitions document; see ``AuthorityClient``."""
+        return _imported(self._request(_route_definitions_import(yaml_text, validate_only, timeout), request_id))
+
+    def list_routes(self, *, timeout: float = 10.0, request_id: str | None = None) -> list[Route]:
+        """Every registered route with its address."""
+        return RouteListResponse.model_validate(_answered(self._request(_routes_list(timeout), request_id))).routes
 
     def get_system_status(
         self, *, timeout: float = 10.0, request_id: str | None = None

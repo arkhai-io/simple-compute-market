@@ -23,6 +23,7 @@ from typing import List
 
 from arkhai_api.labels import IssuanceLabel
 from arkhai_api_authority import AuthorityConfig, CapacityProfile
+from arkhai_apicredits.routes import ApiCreditsRouteResource
 from dynaconf import Dynaconf
 from market_authenticated_requests import AuthenticatedRequestsSettings
 from market_resource_pools import DEFAULT_POOL_ID
@@ -124,6 +125,12 @@ class Settings:
             return None
         return {str(key).lower(): item for key, item in section.items()}.get("source")
 
+    @property
+    def resolved_route_definitions_path(self) -> Path | None:
+        """The mounted route-definitions document, or ``None`` when none is configured."""
+        raw = str(self._source.get("route_definitions_path", "") or "").strip()
+        return Path(raw).resolve() if raw else None
+
 
 settings = Settings(_dynaconf)
 
@@ -140,6 +147,7 @@ CAPACITY_PROFILE = CapacityProfile(
     deliverable_modes=frozenset({"api_credits"}),
     advertisable_modes=frozenset({"api_credits"}),
     backing=BACKED,
+    route_resource=ApiCreditsRouteResource,
 )
 
 authority_config = AuthorityConfig(

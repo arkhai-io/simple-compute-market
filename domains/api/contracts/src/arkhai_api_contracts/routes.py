@@ -10,14 +10,16 @@ and consume-batch carry a required idempotency key, a recorded key answered as
 a duplicate before the key's status; issuance is keyed by its fulfillment and
 request digest, a re-run superseding an unused key's secret rather than
 recording it; revoke only moves forward, as the time-set does; the rest are
-reads. Each of those is ``rerun``.
+reads. Each of those is ``rerun``. Registering a route, alone or by a
+route-definitions document, replaces the route whole, so a repeat after a
+later registration would restore the earlier one; both are ``recorded``.
 
 Two caller roles: ``seller`` is the storefront, which issues against settled
 deals and administers keys; ``service`` is the gated application, which only
 spends and checks, so a compromised one cannot mint grants or revoke keys.
 Request authentication admits ``admin``, the operator, on every route whatever
-its declaration names, so the status and time-setting routes, which name no
-role, admit the operator alone.
+its declaration names, so the status and time-setting routes and a route's
+registration, which name no role, admit the operator alone.
 """
 
 from __future__ import annotations
@@ -124,6 +126,28 @@ AUTHORITY_ROUTES: tuple[dict, ...] = (
         "operation": operations.KEY_GET,
         "roles": _SELLER,
         "path_resource": "key_id",
+        "exact_retry": _RERUN,
+    },
+    {
+        "method": "POST",
+        "path": r"/api/v1/routes/definitions/import",
+        "operation": operations.ROUTE_DEFINITIONS_IMPORT,
+        "roles": _ADMIN_ONLY,
+        "exact_retry": _RECORDED,
+    },
+    {
+        "method": "PUT",
+        "path": r"/api/v1/routes/(?P<route_id>[^/]+)",
+        "operation": operations.ROUTE_PUT,
+        "roles": _ADMIN_ONLY,
+        "path_resource": "route_id",
+        "exact_retry": _RECORDED,
+    },
+    {
+        "method": "GET",
+        "path": r"/api/v1/routes",
+        "operation": operations.ROUTES_LIST,
+        "roles": _SELLER_OR_GATED,
         "exact_retry": _RERUN,
     },
     {

@@ -19,7 +19,7 @@ from arkhai_api.issuance import issuance_request
 from arkhai_api_client import ADMIN_KEY_HEADER, AuthorityClient, AuthorityError, SyncAuthorityClient
 from arkhai_api_client import client as module
 from arkhai_api_contracts import operations
-from arkhai_api_contracts.models import IssuanceLabel, KeyDisposition
+from arkhai_api_contracts.models import IssuanceLabel, KeyDisposition, RouteDocument
 from arkhai_api_contracts.routes import ADMIN_ROLE, AUTHORITY_ROUTES, SELLER_ROLE, route
 
 LABEL = IssuanceLabel("example")
@@ -53,6 +53,7 @@ CALLS = {
     operations.KEY_USAGE_LIST: (module._key_usage_list("k1", 7, 50, 10.0), "k1"),
     operations.KEY_REVOKE: (module._key_revoke("k1", 10.0), "k1"),
     operations.KEY_ADJUST: (module._key_adjust("k1", -3, "rollback:s1", 10.0), "k1"),
+    operations.ROUTES_LIST: (module._routes_list(10.0), None),
 }
 
 
@@ -250,3 +251,45 @@ async def test_rollback_with_nothing_to_roll_back_makes_no_call():
     assert sync.rollback_issuance(settlement_ref="p1", issuance={"key_id": "k"}, key_mode="new") == {
         **expected, "key_id": "k",
     }
+
+
+_ROUTE = RouteDocument(
+    pool_id="default",
+    capacity={"units": 5},
+    endpoint={"base_url": "https://api.provider.example"},
+    resource={"kind": "example.v1", "service": "weather"},
+)
+
+
+def test_the_operators_route_calls_bind_their_declarations_and_sign_as_admin():
+    put = module._route_put("weather", _ROUTE, 10.0)
+    imported = module._route_definitions_import("routes: []", True, 30.0)
+    assert (put.method, put.path, put.resource, put.body) == (
+        "PUT", "/api/v1/routes/weather", "weather", {"enabled": True, **_ROUTE.model_dump(mode="json")}
+    )
+    assert (imported.method, imported.path, imported.resource, imported.body) == (
+        "POST", "/api/v1/routes/definitions/import", None, {"yaml_text": "routes: []", "validate_only": True}
+    )
+    for call in (put, imported):
+        assert route(call.operation)["roles"] == ()
+        prepared = _prepared(call, role=ADMIN_ROLE)
+        stated = _stated(prepared, prepared.content or b"")
+        assert stated is not None
+        assert (stated.role, stated.resource) == (ADMIN_ROLE, call.resource)
+
+
+def test_a_refused_import_names_every_problem_and_a_validating_answer_is_read():
+    answer = {
+        "applied": False,
+        "diff": {"created": ["new"], "updated": [], "unchanged": []},
+        "problems": [{"path": "routes[1]", "code": "route_service_taken", "message": "why"}],
+    }
+
+    with pytest.raises(AuthorityError) as refused:
+        module._imported(httpx.Response(422, json=answer))
+    assert (refused.value.reason, refused.value.status_code) == (module.ROUTE_DEFINITIONS_REFUSED, 422)
+    assert "routes[1] (route_service_taken): why" in refused.value.detail
+    validated = module._imported(httpx.Response(200, json=answer))
+    assert (validated.applied, validated.diff.created, validated.problems[0].code) == (
+        False, ["new"], "route_service_taken"
+    )

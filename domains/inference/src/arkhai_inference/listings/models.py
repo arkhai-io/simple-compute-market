@@ -25,12 +25,12 @@ Provenance = Literal["self-hosted", "resold"]
 
 QUANTIZATIONS: tuple[str, ...] = get_args(Quantization)
 
-_MODEL_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$"
+MODEL_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$"
 
 #: The largest base-unit amount a settlement mechanism can carry; every card
 #: amount and derived charge stays within it.
 MAX_BASE_UNIT_AMOUNT = 2**256 - 1
-_SHA256_PATTERN = r"^sha256:[0-9a-f]{64}$"
+SHA256_PATTERN = r"^sha256:[0-9a-f]{64}$"
 
 
 class InferenceRateCard(BaseModel):
@@ -120,9 +120,9 @@ class InferenceModelCard(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["inference.v1"] = INFERENCE_KIND
-    model_id: str = Field(pattern=_MODEL_ID_PATTERN)
+    model_id: str = Field(pattern=MODEL_ID_PATTERN)
     artifact_ref: str = Field(min_length=1)
-    artifact_digest: str | None = Field(default=None, pattern=_SHA256_PATTERN)
+    artifact_digest: str | None = Field(default=None, pattern=SHA256_PATTERN)
     display_name: str | None = None
     model_owner: Identity | None = None
     provenance: Provenance

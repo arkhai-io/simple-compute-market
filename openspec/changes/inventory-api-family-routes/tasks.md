@@ -28,13 +28,21 @@ Touches `domains/api/authority` (`models.py`, `migrations.py`,
 domain's vocabulary package for its resource block (`domains/inference/src`,
 `domains/apicredits/src`).
 
-- [ ] 1.1 Add the endpoint record: a table of the authority keyed by route
+- [x] 1.1 Add the endpoint record: a table of the authority keyed by route
       identity holding `base_url`, with its migration in the authority's
       chain after the existing baselines (D2). Proven by the authority's
       migration-chain tests, and by the API-credits service's floor-adoption
       test still adopting a v0.3.0 database (`deployment-state`, "A v0.3.0
       API-credit database is adopted").
-- [ ] 1.2 Add each domain's resource block as a validated model selected by
+      Done: `route_endpoints` (`RouteEndpointRecord`) by migration
+      `20261206_001_routes`, after `grant_terms` in the authority's chain.
+      The same migration creates `definition_document_imports`, the digest
+      table 1.5's once-per-digest apply needs, which this task did not name.
+      Library integration: `domains/api/authority`'s `test_migrations.py`
+      (chain order, the chain's tables equal the models', rerun, startup
+      check) and `domains/apicredits/service`'s `test_migrations.py`, whose
+      floor-adoption tests pass unchanged; 40 passed with its route tests.
+- [x] 1.2 Add each domain's resource block as a validated model selected by
       `kind` — inference: `model_id`, `served_model_name`, `artifact_ref`,
       `artifact_digest`, `api_style`, `context_length`,
       `max_completion_tokens`, `quantization`, `architecture`,
@@ -42,7 +50,20 @@ domain's vocabulary package for its resource block (`domains/inference/src`,
       `openapi_url` — each naming its service identity, and pass the domain's
       validator to the authority through its profile (D2). Unit tests per
       domain, including a block of another domain's kind refused.
-- [ ] 1.3 Register a route in one transaction under the ledger's
+      Done: `InferenceRouteResource` (`arkhai_inference.routes`) and
+      `ApiCreditsRouteResource` (`arkhai_apicredits.routes`), each a
+      `RouteResource`, the base the family's contracts now hold
+      (`arkhai_api_contracts.models`), naming `KIND` and `service_identity`;
+      `CapacityProfile.route_resource` carries the domain's model. Unit:
+      `domains/inference/tests/test_route_resource.py` (24 passed),
+      `domains/apicredits/tests/test_route_resource.py` (8 passed).
+      Differs from the plan: the base lives in the contracts package, so
+      both domain packages and the authority bind one type; the API-credits
+      service root now depends on `arkhai-apicredits-domain` for its block.
+      The API-credits block's kind is `apicredits.v1`, as D2's example
+      spells it, which is not the listing kind `api_credits.v1`: for the
+      owner to confirm before a storefront reads the view (section 4).
+- [x] 1.3 Register a route in one transaction under the ledger's
       serialization: the capacity declaration with the block as the single
       attribute `api_resource`, and the endpoint record; the address checked
       as an absolute `http` or `https` URL and never probed (D2). Refuse a
@@ -52,7 +73,29 @@ domain's vocabulary package for its resource block (`domains/inference/src`,
       on the resource names, naming those recorded; admit one of several;
       check nothing with no grant (D4). Library integration tests for each
       scenario of the requirement that names a registration.
-- [ ] 1.4 Serve `PUT /api/v1/routes/{route_id}` and
+      Done: `RouteRegistry` (`arkhai_api_authority.routes`). `kit/site` is
+      unchanged: a registration reads the stored declarations through the
+      ledger's public `list_resources` before it opens its session, holds
+      the key service's lock and then `ledger.serialized()` through its
+      commit (the order issuance takes them), and writes through
+      `declaration_change_in_session` and
+      `register_declaration_in_session`. Refusals:
+      `route_resource_invalid`, `route_service_taken`,
+      `route_service_changed`, `route_service_unrecorded`,
+      `route_pool_unknown`, `route_declaration_conflict`. The address is
+      checked in the wire model (`RouteEndpoint`), so a bad one is a 422
+      before the registry. Library integration:
+      `tests/integration/test_routes.py` (33 passed) over a file-backed
+      database, the real ledger and key service, one case registering one
+      identity from eight threads at once. A second route's identity
+      is held only by a declaration with an endpoint record. Until section 6
+      a seller's capacity declaration can still replace a route's
+      declaration. Left as written: a document's entries are judged in
+      order against the stored routes and the entries before them, so one
+      that withdraws a route and enables another with its identity applies
+      only with the withdrawal first; D4 does not say, and the operator
+      handbook (9.2) or a design note should.
+- [x] 1.4 Serve `PUT /api/v1/routes/{route_id}` and
       `POST /api/v1/routes/definitions/import`, with its validating mode, to
       the operator alone, and `GET /api/v1/routes` to the seller and service
       roles, as route declarations in `domains/api/contracts` with client
@@ -62,17 +105,50 @@ domain's vocabulary package for its resource block (`domains/inference/src`,
       (D5, `docs/guidance/engineering/definition-documents.md`). Application
       integration tests through the typed client: the operator registers, a
       seller is refused, a service reads, a validating import changes nothing.
-- [ ] 1.5 Apply a route-definitions document at startup from a configured
+      Done: three declarations in `AUTHORITY_ROUTES` (the two writes
+      `recorded`, naming no role), wire models, `ProviderRouteService`,
+      a `routes_controller.py` in each root, and `register_route`,
+      `import_route_definitions`, `list_routes` on both clients. A refused
+      applying import answers 422 with every problem, which the client
+      raises as `route_definitions_refused`. A route identity is one path
+      segment of letters, digits and `._:-`, since a request binds it
+      unescaped; a registration answers the route as stored. Unit:
+      contracts 82 passed, client 46 passed, the authority's
+      `test_route_services.py`.
+      Application integration through the typed client:
+      `domains/apicredits/service/tests/integration/test_routes.py` (11)
+      and `domains/inference/service/tests/integration/test_routes.py` (6),
+      which also show an exact retry of a registration answered from its
+      record, and an existing quota resource adopted with its grants kept.
+- [x] 1.5 Apply a route-definitions document at startup from a configured
       path, once per document digest, stopping when it cannot be applied and
       reporting healthy only afterwards (D5); a configuration key in each
       service root, unset by default. Application integration tests: an
       unchanged document leaves a route changed by request; a changed one
       replaces it; a refused entry stops startup.
-- [ ] 1.6 Re-record the api contracts' and the API-credits service's
+      Done: `route_definitions_path` in both `settings.toml`, read as
+      `resolved_route_definitions_path`; `container.init()` applies the
+      document last and the lifespan calls it before it yields, so health
+      answers only afterwards by construction; no test reads health around
+      an apply. Library integration: `TestTheStartupDocument`.
+      Application integration: the three scenarios in the credits service's
+      `test_routes.py` and a mounted document in the inference service's,
+      each start being the composition's `container.init()`; only the
+      refused document is driven through the lifespan, in both.
+- [x] 1.6 Re-record the api contracts' and the API-credits service's
       baselines for the added routes and refusal names (D10; `api-credits`,
       "API credits composes the api family kit"). Proven by both
       `test_compat_baseline.py` suites.
-- [ ] 1.7 Verification. Unit and library integration: `make -C
+      Done: `routes.json`, `openapi.json`, `route_contracts.json` and the
+      service's `configuration.json` and `schema.json` re-recorded with
+      `--write`; each only gained entries (462 lines added, none removed).
+      `refusals.json` is byte-identical: its composition trusts no
+      operator, so it records no registration, and the registration
+      refusals are held by `test_route_services.py` and the service tests.
+      The configuration capture now skips the settings accessor.
+      `test_compat_baseline.py` passes in the credits service (143 passed
+      in the suite); the contracts' unit tests read the same fixtures.
+- [x] 1.7 Verification. Unit and library integration: `make -C
       domains/api/authority test`, `make -C domains/api/contracts test`,
       `make -C domains/api/client test`, `make -C domains/inference test`,
       `make -C domains/apicredits test`. Application integration: `make -C
@@ -81,6 +157,22 @@ domain's vocabulary package for its resource block (`domains/inference/src`,
       End-to-end: none exercises a route yet; `e2e_credits_deal`,
       `e2e_credits_payment_deal` and `e2e_inference_deal` show nothing a lane
       does today is refused, and section 8's exercise the routes.
+      Done, at this section's own tree: authority 157 passed, contracts
+      82, client 46; `make -C domains/inference test` 205 + 55 + 92 + 22 +
+      45 passed (domain, service, storefront, buyer, gateway service);
+      `make -C domains/apicredits test` 24 + 143 + 297 + 73 + 13 passed.
+      Versions stepped once: contracts 0.6.0, authority 0.4.0, client
+      0.2.0, inference domain 0.3.0 and service 0.2.0, API-credits domain
+      0.12.0 and service 0.10.0 (each one step from `origin/dev` where the
+      package exists there; the other five are not on `dev`, and are
+      stepped as each earlier change on this branch stepped them).
+      The pre-commit run's local `make test` stops at
+      `domains/bare_metal/provisioning/iac`, which needs Linux, so the
+      suites after it ran here only as named above.
+      End-to-end: confirmed that no scenario registers or reads a route;
+      the three lanes were not run in this session, so that nothing a lane
+      does today is refused rests on the suites above and on validation's
+      pipeline.
 
 ## 2. The publication view
 

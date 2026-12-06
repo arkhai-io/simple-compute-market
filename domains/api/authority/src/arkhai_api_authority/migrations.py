@@ -96,6 +96,23 @@ _GRANT_TERMS_DDL = """
     )
 """
 
+_ROUTES_DDL = (
+    """
+    CREATE TABLE route_endpoints (
+        route_id VARCHAR NOT NULL,
+        base_url VARCHAR NOT NULL,
+        PRIMARY KEY (route_id)
+    )
+    """,
+    """
+    CREATE TABLE definition_document_imports (
+        document_kind VARCHAR NOT NULL,
+        digest VARCHAR NOT NULL,
+        PRIMARY KEY (document_kind)
+    )
+    """,
+)
+
 
 def _create_authority_baseline(connection: Connection) -> None:
     for statement in _AUTHORITY_BASELINE_DDL:
@@ -107,6 +124,13 @@ def _create_grant_terms(connection: Connection) -> None:
     connection.exec_driver_sql(_GRANT_TERMS_DDL)
 
 
+def _create_routes(connection: Connection) -> None:
+    """Create ``route_endpoints`` and the applied-document digests; a stored
+    declaration without an endpoint row stays a declaration and no route."""
+    for statement in _ROUTES_DDL:
+        connection.exec_driver_sql(statement)
+
+
 AUTHORITY_BASELINE: Migration[Connection] = Migration(
     "v0_3_0_baseline_apicredits_service", _create_authority_baseline
 )
@@ -116,7 +140,9 @@ GRANT_TERMS: Migration[Connection] = Migration(
     "20261109_001_grant_terms", _create_grant_terms
 )
 
-MIGRATIONS: tuple[Migration[Connection], ...] = (GRANT_TERMS,)
+ROUTES: Migration[Connection] = Migration("20261206_001_routes", _create_routes)
+
+MIGRATIONS: tuple[Migration[Connection], ...] = (GRANT_TERMS, ROUTES)
 """The authority's own migrations after :data:`AUTHORITY_BASELINE`, in order."""
 
 

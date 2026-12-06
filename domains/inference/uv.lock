@@ -25,7 +25,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-api-contracts"
-version = "0.5.0"
+version = "0.6.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-api" },
@@ -34,7 +34,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_api_contracts-0.5.0-py3-none-any.whl" },
+    { path = "arkhai_api_contracts-0.6.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -50,7 +50,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-inference-domain"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-api" },
@@ -68,7 +68,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "arkhai-api", specifier = ">=0.2.0" },
-    { name = "arkhai-api-contracts", specifier = ">=0.4.0" },
+    { name = "arkhai-api-contracts", specifier = ">=0.6.0" },
     { name = "arkhai-core", specifier = ">=0.4.0" },
     { name = "arkhai-kit-identity", specifier = "==0.7.0" },
     { name = "pydantic", specifier = ">=2" },

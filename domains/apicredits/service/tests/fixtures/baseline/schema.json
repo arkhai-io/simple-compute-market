@@ -7,6 +7,7 @@
     "20261201_001_reservation_activation_deadline",
     "20261126_001_capacity_bucket_host_index",
     "20261109_001_grant_terms",
+    "20261206_001_routes",
     "authenticated_requests_0001_replay_table"
   ],
   "tables": {
@@ -928,6 +929,38 @@
       "sql": "CREATE TABLE credit_grants (\n        id INTEGER NOT NULL,\n        key_id VARCHAR NOT NULL,\n        fulfillment_id VARCHAR,\n        negotiation_id VARCHAR,\n        service VARCHAR,\n        resource_id VARCHAR,\n        key_mode VARCHAR,\n        key_target_id VARCHAR,\n        owner_scheme VARCHAR,\n        owner_id VARCHAR,\n        request_digest VARCHAR,\n        capacity_reservation_id VARCHAR,\n        result_balance INTEGER,\n        quantity INTEGER NOT NULL,\n        reason VARCHAR NOT NULL,\n        granted_at DATETIME NOT NULL,\n        PRIMARY KEY (id),\n        FOREIGN KEY(key_id) REFERENCES api_keys (key_id),\n        UNIQUE (fulfillment_id),\n        UNIQUE (negotiation_id)\n    )",
       "triggers": []
     },
+    "definition_document_imports": {
+      "columns": [
+        {
+          "default": null,
+          "name": "document_kind",
+          "not_null": true,
+          "primary_key": 1,
+          "type": "VARCHAR"
+        },
+        {
+          "default": null,
+          "name": "digest",
+          "not_null": true,
+          "primary_key": 0,
+          "type": "VARCHAR"
+        }
+      ],
+      "foreign_keys": [],
+      "indexes": [
+        {
+          "columns": [
+            "document_kind"
+          ],
+          "name": "sqlite_autoindex_definition_document_imports_1",
+          "origin": "pk",
+          "sql": null,
+          "unique": true
+        }
+      ],
+      "sql": "CREATE TABLE definition_document_imports (\n        document_kind VARCHAR NOT NULL,\n        digest VARCHAR NOT NULL,\n        PRIMARY KEY (document_kind)\n    )",
+      "triggers": []
+    },
     "grant_terms": {
       "columns": [
         {
@@ -1035,6 +1068,38 @@
         }
       ],
       "sql": "CREATE TABLE resource_pools (\n        id VARCHAR NOT NULL,\n        label VARCHAR NOT NULL,\n        provider VARCHAR NOT NULL,\n        enabled BOOLEAN NOT NULL,\n        policy_tags JSON NOT NULL,\n        created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,\n        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,\n        PRIMARY KEY (id)\n    )",
+      "triggers": []
+    },
+    "route_endpoints": {
+      "columns": [
+        {
+          "default": null,
+          "name": "route_id",
+          "not_null": true,
+          "primary_key": 1,
+          "type": "VARCHAR"
+        },
+        {
+          "default": null,
+          "name": "base_url",
+          "not_null": true,
+          "primary_key": 0,
+          "type": "VARCHAR"
+        }
+      ],
+      "foreign_keys": [],
+      "indexes": [
+        {
+          "columns": [
+            "route_id"
+          ],
+          "name": "sqlite_autoindex_route_endpoints_1",
+          "origin": "pk",
+          "sql": null,
+          "unique": true
+        }
+      ],
+      "sql": "CREATE TABLE route_endpoints (\n        route_id VARCHAR NOT NULL,\n        base_url VARCHAR NOT NULL,\n        PRIMARY KEY (route_id)\n    )",
       "triggers": []
     },
     "schema_migrations": {

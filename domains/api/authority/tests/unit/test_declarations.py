@@ -47,17 +47,23 @@ def test_the_adapted_contracts_equal_the_services_recorded_table():
     assert [_as_recorded(c) for c in site_route_contracts()] == RECORDED
 
 
-def test_the_status_and_time_contracts_admit_the_administrator_alone():
+def test_the_contracts_naming_no_role_admit_the_administrator_alone():
     contracts = {c.operation: c for c in site_route_contracts()}
-    for operation in (operations.SYSTEM_STATUS, operations.SYSTEM_TIME):
+    for operation in (
+        operations.SYSTEM_STATUS,
+        operations.SYSTEM_TIME,
+        operations.ROUTE_DEFINITIONS_IMPORT,
+        operations.ROUTE_PUT,
+    ):
         contract = contracts[operation]
         assert contract.roles == {"admin"}
-        assert contract.path_resource is None and contract.body_resource is None
+        assert contract.body_resource is None
 
 
 #: Operation -> (exact-retry resolution, whether its operation has a target). A
-#: relative balance adjustment is the one recorded route: its domain cannot
-#: recognise a repeat as applied. Consume and consume-batch are keyed by their
+#: relative balance adjustment is recorded: its domain cannot recognise a
+#: repeat as applied. So is a route's registration, alone or by document, which
+#: would restore the route over a later one. Consume and consume-batch are keyed by their
 #: required idempotency key, issuance by its fulfillment and request digest,
 #: revoke and the time-set only move forward, and the rest are reads.
 DESIGNED = {
@@ -74,6 +80,9 @@ DESIGNED = {
     operations.KEYS_LIST: (ExactRetry.RERUN, False),
     operations.KEY_GET: (ExactRetry.RERUN, True),
     operations.SYSTEM_STATUS: (ExactRetry.RERUN, False),
+    operations.ROUTE_PUT: (ExactRetry.RECORDED, True),
+    operations.ROUTE_DEFINITIONS_IMPORT: (ExactRetry.RECORDED, False),
+    operations.ROUTES_LIST: (ExactRetry.RERUN, False),
 }
 
 

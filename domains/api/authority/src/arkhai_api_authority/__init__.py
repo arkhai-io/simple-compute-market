@@ -14,7 +14,17 @@ from arkhai_api_authority.initialization import initialize, load_pool_directory
 from arkhai_api_authority.keys_service import IssuanceError, KeysService, derive_key_id
 from arkhai_api_authority.migrations import authority_chain
 from arkhai_api_authority.profile import AuthorityConfig, CapacityProfile
-from arkhai_api_authority.route_services import AuthorityRouteService, RouteRefusal, SystemRouteService
+from arkhai_api_authority.route_services import (
+    AuthorityRouteService,
+    ProviderRouteService,
+    RouteRefusal,
+    SystemRouteService,
+)
+from arkhai_api_authority.routes import (
+    RouteDefinitionsRejected,
+    RouteRegistrationError,
+    RouteRegistry,
+)
 
 __all__ = [
     "AuthorityConfig",
@@ -23,8 +33,12 @@ __all__ = [
     "IncompatibleDatabase",
     "IssuanceError",
     "KeysService",
+    "ProviderRouteService",
     "ResolvedReplayStore",
+    "RouteDefinitionsRejected",
     "RouteRefusal",
+    "RouteRegistrationError",
+    "RouteRegistry",
     "SystemRouteService",
     "admission_core",
     "authority_chain",

@@ -5,9 +5,12 @@ The settings resolve as ``inference_service.settings_source`` describes.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from arkhai_api_authority import AuthorityConfig, CapacityProfile
 from arkhai_inference.label import INFERENCE_LABEL
 from arkhai_inference.listings import INFERENCE_OFFERING_MODE
+from arkhai_inference.routes import InferenceRouteResource
 from dynaconf import Dynaconf
 from market_authenticated_requests import AuthenticatedRequestsSettings
 from market_resource_pools import DEFAULT_POOL_ID
@@ -55,6 +58,12 @@ class Settings:
             return None
         return {str(key).lower(): item for key, item in section.items()}.get("source")
 
+    @property
+    def resolved_route_definitions_path(self) -> Path | None:
+        """The mounted route-definitions document, or ``None`` when none is configured."""
+        raw = str(self._source.get("route_definitions_path", "") or "").strip()
+        return Path(raw).resolve() if raw else None
+
 
 settings = Settings(_dynaconf)
 
@@ -71,6 +80,7 @@ CAPACITY_PROFILE = CapacityProfile(
     deliverable_modes=frozenset({INFERENCE_OFFERING_MODE}),
     advertisable_modes=frozenset({INFERENCE_OFFERING_MODE}),
     backing=BACKED,
+    route_resource=InferenceRouteResource,
 )
 
 authority_config = AuthorityConfig(

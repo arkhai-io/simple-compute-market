@@ -7,6 +7,7 @@ import dataclasses
 import pytest
 from arkhai_api.labels import IssuanceLabel
 from arkhai_api_authority import AuthorityConfig, CapacityProfile
+from arkhai_api_contracts.models import RouteResource
 from market_resource_pools_contracts import BACKED, UNBACKED
 
 
@@ -19,6 +20,7 @@ def _profile(**overrides) -> CapacityProfile:
         deliverable_modes=frozenset({"example", "other"}),
         advertisable_modes=frozenset({"example"}),
         backing=BACKED,
+        route_resource=RouteResource,
     )
     values.update(overrides)
     return CapacityProfile(**values)
