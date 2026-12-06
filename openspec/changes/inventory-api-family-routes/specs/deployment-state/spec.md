@@ -5,9 +5,10 @@
 Each development stack and end-to-end lane that runs an api-family authority MUST
 register its routes through a route-definitions document mounted at the path the
 authority's configuration names, and its storefront MUST state its offers in
-configuration; no stack MUST register a route or publish a listing through a seller's
-request. A storefront MUST start only once its authority reports healthy, which the
-authority does only after reconciling its route-definitions document.
+configuration; a stack MUST NOT register a route or publish a listing through a seller's
+request. Each stack MUST order its storefront's start after its authority reports
+healthy, which the authority does only after applying its route-definitions document; a
+storefront started while its authority is unreachable still starts, as it does today.
 
 #### Scenario: The inference stack is brought up
 
@@ -20,7 +21,8 @@ authority does only after reconciling its route-definitions document.
 
 - **WHEN** an api-family authority starts with a route-definitions document it cannot
   apply
-- **THEN** the authority stops, and its storefront does not start
+- **THEN** the authority stops without reporting healthy, and the stack does not start
+  its storefront
 
 ### Requirement: A deployed API-credit pair is upgraded to routes
 
@@ -36,6 +38,13 @@ declaration and adds its address.
   each quota resource the earlier release declared
 - **THEN** each becomes a route with its address, and every key, grant, and balance is as
   it was
+
+#### Scenario: The route document names another service than the grants record
+
+- **WHEN** the upgraded credits service starts with a route-definitions document naming,
+  for an existing quota resource, a service none of its grants records
+- **THEN** the service stops naming the services recorded, and every key, grant, and
+  balance is as it was
 
 #### Scenario: The storefront is upgraded after the service
 

@@ -25,7 +25,11 @@ An API-credits listing MUST identify a named service and an authoritative quota 
 
 #### Scenario: Two listings share a quota resource
 - **WHEN** the storefront's configuration states two offers for the service of one route
-- **THEN** the storefront derives one listing for the route and reports the other offer as refused, naming the route
+- **THEN** no two listings share the route's quota resource: one listing is derived, and the second offer is refused naming the route
+
+#### Scenario: A listing states an address
+- **WHEN** a listing candidate carries a base URL
+- **THEN** it is refused before it is published
 
 #### Scenario: A listing is created with settlement clauses
 - **WHEN** an offer names its settlement clauses
@@ -34,3 +38,38 @@ An API-credits listing MUST identify a named service and an authoritative quota 
 #### Scenario: A database predates listing bindings
 - **WHEN** the storefront starts against a database holding a listing with no durable binding
 - **THEN** it refuses to start, naming the listing and that its binding cannot be derived
+
+### Requirement: An API-credit listing is rechecked against its source
+
+Before every seller decision in a negotiation round, and before a buyer's or an
+administrator's acceptance, the API-credit storefront MUST recheck the listing
+against its source: that its quota resource is still declared in the pool its
+durable binding records, that its route is enabled, that the pool is enabled and advertises `api_credits`, and that the pool's backing equals the
+listing's bound backing. For a capacity-backed listing it MUST also require at least
+one available unit. A source it cannot confirm MUST be refused as retryable. A
+buyer's exit MUST NOT be rechecked.
+
+#### Scenario: The pool stops advertising API credits
+
+- **WHEN** a buyer negotiates against a listing whose pool no longer advertises `api_credits`
+- **THEN** the seller rejects with a declared-match reason
+
+#### Scenario: The route is withdrawn
+
+- **WHEN** a buyer negotiates against a listing whose route is registered as not enabled
+- **THEN** the seller rejects with a declared-match reason
+
+#### Scenario: The quota resource moves to another pool
+
+- **WHEN** a buyer negotiates against a listing whose quota resource is now declared in a pool other than the one its binding records, even one declaring the same backing
+- **THEN** the seller rejects with a declared-match reason
+
+#### Scenario: Quota is exhausted
+
+- **WHEN** a buyer negotiates against a capacity-backed listing whose quota resource has no available unit
+- **THEN** the seller rejects with the availability reason
+
+#### Scenario: The credits service cannot be reached
+
+- **WHEN** the listing's source cannot be confirmed
+- **THEN** a seller decision that would counter or accept, and any acceptance, is refused as retryable

@@ -21,7 +21,9 @@ required field MUST be refused before it is published: the domain's listing
 codec refuses it on the storefront's publication path, and a registry serving
 the inference specification refuses it against the served shape at publication
 and in its dry-run validation. The codec also holds what the served shape
-cannot express, the unit rate and the one-asset rule.
+cannot express, the unit rate and the one-asset rule. The inference filter
+specification that requires no address is its specification version `2`; the
+schema identity and its version are unchanged.
 
 A route SHOULD derive `model_id` by the domain's derivation rule — the
 upstream owner and repository name, lowercased, with revision and quantization
@@ -96,8 +98,8 @@ version change.
 #### Scenario: Seller declares no sellable quantity
 
 - **WHEN** a route is registered with a zero declared quantity
-- **THEN** no listing is published for it, because version 1 admits only the
-  backed value, and the provider declares a cap instead
+- **THEN** no listing is published for it, because the filter specification
+  admits only the backed value, and the provider declares a cap instead
 
 #### Scenario: Declared credits are sold out and later replenished
 
@@ -129,3 +131,33 @@ authority resolves from the route at issuance.
   but serve under different names
 - **THEN** the two grants' digested service identities differ, and each
   credential's base URL is the address its own seller's route registers
+
+### Requirement: The buyer plugin discovers by model card under the inference schema
+
+The inference buyer plugin MUST declare the `inference` schema identity and
+MUST query only registries declaring it. It MUST offer discovery filters for
+model, model family, quantization, modality, supported parameter, provenance,
+minimum context length, and the rate bounds, compiled from the registry's
+served filter specification, and MUST resolve the rate-bound co-requirement
+from that specification rather than from code, refusing an unpaired bound
+before sending it. A completed purchase MUST give the buyer the key, the
+base URL issued with it, and the served model name.
+
+#### Scenario: A buyer searches by model
+
+- **WHEN** a buyer lists inference offers for a `model_id` with a compute
+  registry, an API-credits registry, and an inference registry configured
+- **THEN** only the registry declaring the `inference` schema is queried and
+  only listings for that model are returned
+
+#### Scenario: Buyer bounds a rate without naming an asset
+
+- **WHEN** a buyer asks the plugin for a rate bound and no `rate_card_asset`
+- **THEN** the plugin, compiling against the served specification, refuses
+  before sending
+
+#### Scenario: A buyer completes a purchase
+
+- **WHEN** a purchase settles and a key is issued
+- **THEN** the buyer is shown the key, the base URL, and the model name needed
+  for a first request

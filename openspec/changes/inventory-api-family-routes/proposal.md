@@ -30,8 +30,10 @@ creates each listing from a request's arguments.
   and the storefront's `[seed]` table are removed for both domains.
 - **No address on a listing.** The model card loses `endpoint`, and an
   API-credits listing its `base_url`.
-- **The address at issuance.** Issuance refuses a resource with no route,
-  returns the route's address, and records it with the grant. The delivery
+- **The address at issuance.** Issuance refuses a resource with no route —
+  retryably while a declared resource awaits its route, finally otherwise —
+  and a request naming another service than the route's; it returns the
+  route's address and records it with the grant. The delivery
   carries it as the buyer's base URL, and the storefront records it as the
   address issued. The key's secret still travels through the storefront's
   private result; removing that store is
@@ -58,6 +60,8 @@ creates each listing from a request's arguments.
   from a request.
 - `deployment-state`: stacks register routes by document; a deployed
   API-credit pair is upgraded to routes.
+- `settlement-configuration`: an api-family storefront reads an unread
+  registry again at each derivation pass.
 
 ## Non-Goals
 
@@ -90,7 +94,7 @@ creates each listing from a request's arguments.
   roots and buyer plugins; the inference gateway's card; both stacks and
   lanes; the registry's inference filter specification.
 - Wire: route registration, import and read routes; the issuance response
-  gains the address and two refusals; the model card loses `endpoint` and
+  gains the address and three refusals; the model card loses `endpoint` and
   gains `api_style`; `publish-from-quota` is removed. Database: the
   authority's endpoint record and the address recorded with a grant; a new
   listing source envelope version at the storefront. Deployment: a
@@ -102,13 +106,19 @@ creates each listing from a request's arguments.
 ## Permanent documentation impact
 
 - [x] Existing subsystem specification — `api-family`, `inference`,
-      `api-credits`, `storefront-publication`, `deployment-state`.
+      `api-credits`, `storefront-publication`, `deployment-state`,
+      `settlement-configuration`, and the companions of the first three.
 - [x] `docs/development/ARCHITECTURE.md` — the authority for an api-family
-      route and its address.
+      route and its address; a route among the publication sources.
 - [x] `docs/development/DEPLOYMENT_AND_CONFIG.md` — route documents and
       offers in the stacks.
+- [x] `docs/development/TESTING.md` — lanes mount a route document and offers.
+- [x] `docs/development/ROADMAP.md` — the goal's gap row leaves its table and
+      its current state says what a listing is derived from.
 - [x] `docs/operator-handbook.md` and `docs/release-handbook.md` — the
       API-credit upgrade and the retired seed.
+- [x] `docs/cookbooks/vllm-apicredits-seller.md` — a route and an offer in
+      place of a seed.
 
 ### Knowledge to promote
 
@@ -116,31 +126,44 @@ creates each listing from a request's arguments.
   `docs/development/ARCHITECTURE.md`, "Authority boundaries" and "Runtime
   service map"; `openspec/specs/api-family/spec.md` and its companion's
   "Conceptual model".
-- D2: a route is a capacity declaration carrying the served facts and an
-  endpoint record — `openspec/specs/api-family/spec.md` and companion;
-  `openspec/specs/inference/spec.md` and `openspec/specs/api-credits/spec.md`
-  for each domain's resource block.
+- D2: a route is a capacity declaration carrying the served facts in one
+  attribute and an endpoint record — `openspec/specs/api-family/spec.md` and
+  companion; `openspec/specs/inference/spec.md` and
+  `openspec/specs/api-credits/spec.md` with their companions, for each
+  domain's resource block.
 - D3: api-family listings are derived from routes and offers —
   `openspec/specs/api-family/spec.md`,
-  `openspec/specs/storefront-publication/spec.md`; the offers table in
-  `docs/development/DEPLOYMENT_AND_CONFIG.md`.
-- D4: one enabled route per service identity in a pool —
-  `openspec/specs/api-family/spec.md`; the reason several routes are declined
-  in the `api-family` companion's "Current limits".
-- D5: the operator registers routes by document and by route —
-  `openspec/specs/api-family/spec.md`; `docs/operator-handbook.md`.
+  `openspec/specs/storefront-publication/spec.md` and its
+  `configuration.md`, `openspec/specs/settlement-configuration/spec.md` and
+  its `configuration.md`; the `inference` and `api-credits` companions; the
+  offers table in `docs/development/DEPLOYMENT_AND_CONFIG.md`;
+  `docs/cookbooks/vllm-apicredits-seller.md`.
+- D4: one enabled route per service identity in a pool, held to the grants
+  recorded on its resource — `openspec/specs/api-family/spec.md`; the reason
+  several routes are declined in the `api-family` companion's "Current
+  limits"; the `api-credits` companion, which says several listings may sell
+  one resource.
+- D5: the operator registers routes by document and by route, and the
+  document is authoritative when submitted —
+  `openspec/specs/api-family/spec.md`; `docs/operator-handbook.md`;
+  the document's path in `docs/development/DEPLOYMENT_AND_CONFIG.md`.
 - D6: a disabled route is a withdrawn source —
-  `openspec/specs/api-family/spec.md`, `openspec/specs/api-credits/spec.md`.
+  `openspec/specs/api-family/spec.md`, `openspec/specs/api-credits/spec.md`
+  (publication and the source recheck).
 - D7: a delivery records the address issued —
-  `openspec/specs/api-family/spec.md` and companion.
+  `openspec/specs/api-family/spec.md` and companion;
+  `openspec/specs/inference/spec.md`, the buyer plugin's requirement.
 - D8: a key is bound to its route through its first grant, and issuance
   refuses and records by route — `openspec/specs/api-family/spec.md` and
   companion's section on the authority.
 - D9: the registered address is the one buyers call —
   `openspec/specs/inference/architecture.md`.
 - D10: the upgrade of a deployed API-credit pair —
-  `openspec/specs/deployment-state/spec.md`; `docs/operator-handbook.md`;
-  `docs/release-handbook.md`, "Compatibility to retire".
+  `openspec/specs/deployment-state/spec.md`; `docs/operator-handbook.md`,
+  including where the service a resource was sold as is read from;
+  `docs/release-handbook.md`, "Compatibility to retire"; the inference filter
+  specification's version in `openspec/specs/inference/spec.md`;
+  `docs/development/TESTING.md`; `docs/development/ROADMAP.md`.
 
 ## Status
 

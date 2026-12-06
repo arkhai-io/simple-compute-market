@@ -108,22 +108,31 @@ In one transaction the authority writes two records:
 
 - **The capacity declaration** in the site ledger: the route id as the resource
   id, the domain's offering mode as the resource type, `capacity.units`, the
-  pool, `enabled`, and the `resource` block as the declaration's domain view
-  configuration. `site-capacity` requires a projected resource's descriptive
-  facts to derive from one authoritative record, its capacity declaration, and
-  a domain's publication view to be built from the declaration; so the served
-  facts live there and not in a second table. The authority supplies the site
-  router's resource-inventory hook, which publishes them as the row's
-  `publication_views` entry under the resource's kind, as compute's views are
-  published.
+  pool, `enabled`, and the `resource` block as the single declaration
+  attribute `api_resource`, the declaration's domain view configuration in
+  `site-capacity`'s sense, as bare metal's `bare_metal_publication` is.
+  `site-capacity` requires a projected resource's descriptive facts to derive
+  from one authoritative record, its capacity declaration, and a domain's
+  publication view to be built from the declaration; so the served facts live
+  there and not in a second table. The authority supplies the site router's
+  resource-inventory hook, which omits `api_resource` from the row's
+  attributes and publishes it as the row's `publication_views` entry under the
+  block's `kind`. A claim matches only the attributes it names, and none names
+  `api_resource`, so it constrains no admission. `kit/site` does not change.
 - **The endpoint record** in the authority's own table, keyed by the route id,
   holding `base_url`. `site-capacity` forbids a projected entry a "connection
   address, or tenant-facing address", so the address is in neither the
   declaration nor any projection. The authority checks only that it is an
   absolute `http` or `https` URL; it does not probe it.
 
-A declaration with no endpoint record projects as not enabled, so a resource
-registered some other way yields no listing.
+The hook publishes a domain view only for a declaration that has an endpoint
+record. A declaration with none projects as the site projects any
+declaration, with its own `enabled` state, and with no view of the domain; a
+storefront derives a listing only from a row carrying its domain's view, so a
+resource registered some other way yields no listing. The projected `enabled`
+stays the declaration's own, which `site-capacity` requires and which the
+site's other projections and its availability snapshot read from the same
+ledger.
 
 Each domain validates its own `resource` block by `kind`. The facts on the
 route are every statement of what is served: for inference the model identity,
@@ -140,8 +149,12 @@ nothing here could enforce one.
 `GET /api/v1/routes` returns the registered routes with their endpoints to the
 `seller` and `service` roles.
 
-Rejected: stating the address and facts as the declaration's `attributes`,
-which claims match by equality and every projection carries; two calls, one
+Rejected: stating the address as an attribute, which the capacity-bucket
+projection and a reservation's match payload carry even when a view consumes
+it; stating the served facts as separate top-level attributes, which splits
+them between attributes and a view and makes each a claim key nothing uses; a
+view-configuration field of its own in the site kit's declaration, a change
+to a kit compute shares for what an attribute already does; two calls, one
 for the declaration and one for the route, which admit a half-registered
 route; and the name `reach` for the address, which renames the `inference`
 specification's existing `endpoint`.
@@ -165,7 +178,9 @@ chain             = "anvil"
 
 A route with no offer publishes nothing, and an offer with no route publishes
 nothing. An offer the storefront cannot read holds its listing. A storefront
-derives at most one open listing per route.
+derives at most one open listing per route: a second offer naming a service
+identity an earlier offer names is refused, naming the route, and derives
+nothing.
 
 `POST /api/v1/listings/publish-from-quota`, the storefront CLI's publish
 command, and the startup seed are removed for both domains. The publish route
@@ -204,8 +219,18 @@ A provider with several model servers for one served name puts them behind
 one address with its own ingress and registers that address. Several routes
 may share an address.
 
-A route's service identity does not change under its route id: a
-re-registration that changes it is refused against the stored declaration. A
+A route's service identity does not change under its route id. A registration
+is refused when its service identity differs from the one the stored
+declaration's `api_resource` states. Where the stored declaration states none
+— a quota declaration a release without routes wrote — the identity must be
+one an issuance grant recorded under that resource names: a service no such
+grant names is refused, naming the services recorded; where the grants name
+several, as that release allowed, the registration's choice among them is
+admitted, and keys scoped to the others keep their balance and take no
+top-up; with no grant recorded nothing is checked. The grants are the
+authority's only record of what a resource was sold as, and it cannot change
+them, so refusing a choice among several would leave the operator no way
+forward. A
 route replaced under a new id closes its listing and publishes another; an
 address changed in place under the same id changes neither the listing nor a
 key's scope.
@@ -234,6 +259,16 @@ capacity to "an operator", and as compute declares capacity:
 - **By route**, `PUT /api/v1/routes/{route_id}` and
   `POST /api/v1/routes/definitions/import`, the latter with a validate-only
   mode, admit the operator alone.
+
+Route documents follow
+`docs/guidance/engineering/definition-documents.md`: a document is
+authoritative when it is submitted. A startup with a changed document, or an
+import, replaces every route it names whose stored form differs, one changed
+by request since included; a restart against an unchanged document leaves
+such a route as it is. An import's answer, validate-only included, names each
+route it creates, updates, or leaves unchanged, so a validate-only import
+before a release shows which stored routes the document would replace. A
+refused entry refuses the whole document.
 
 The family authority's route table admits the operator alone on the site's
 `PUT /api/v1/capacity/resources/{resource_id}`. A storefront holding the
@@ -300,17 +335,29 @@ a top-up outside that scope is already refused. With the route id as the
 resource and the route's service identity as the service, that grant binds
 the key to the route. No field is added to a key.
 
-Issuance, after it has looked for a recorded fulfillment and answered a repeat
-from it:
+Issuance judges the route after it has looked for a recorded fulfillment and
+answered a repeat from it, and before it judges the key, so a storefront's
+mistake is not named as a fault of the buyer's key:
 
-- refuses `route_unavailable` when the resource has no endpoint record;
-- refuses `route_unavailable` when the route is disabled and no live hold
-  exists for the purchase. A hold placed while the route was enabled commits:
-  the buyer has paid, and a refusal's default consequence releases capacity
-  without a refund;
-- refuses `route_service_mismatch` when the request's service differs from
-  the route's registered service identity. The storefront's statement of it
-  is advisory beside the authority's record.
+| Refusal | Status | Class | When |
+|---|---|---|---|
+| `route_not_registered` | 503 | retried; the hold stands and no failure action runs | the resource has a declaration and no endpoint record |
+| `route_unavailable` | 409 | final | the resource has no declaration, or its route is disabled and no live hold exists for the purchase |
+| `route_service_mismatch` | 409 | final | the request's service differs from the route's registered service identity |
+
+A hold placed while the route was enabled commits after the route is
+withdrawn: the buyer has paid. The storefront's statement of the service is
+advisory beside the authority's record, and a retry cannot change it.
+
+A resource declared but not yet registered as a route is one a release
+without routes left, awaiting the operator's document; the selling library
+retries a 5xx answer and fails any other, and the authority upgrades before
+its storefront, so the refusal is a 503 that the released storefront retries
+too. The retry lasts as long as the purchase's own re-drive: an escrow
+purchase until its funding expires, a payments purchase until the route is
+registered or the operator refunds. On a final refusal the failure policy
+runs as it does for any refused issuance: an escrow is not collected, and a
+payment stays held unless the policy or the operator refunds it.
 
 The issuance response carries the route's `base_url`, outside the request
 digest, which covers the request's inputs. The authority records the address
@@ -325,7 +372,10 @@ is the authority's.
 
 Checking a key against the route a request was sent to is the request path's.
 
-Rejected: reusing `key_out_of_scope` or `fulfillment_conflict` for the new
+Rejected: one `route_unavailable` for both the missing and the withdrawn
+route, which either fails a purchase awaiting its route or retries a
+withdrawn route without end; and reusing `key_out_of_scope` or
+`fulfillment_conflict` for the new
 refusals — the first refuses a key, and a new key's issuance has none; the
 second means the fulfillment identity is bound to another request.
 
@@ -366,8 +416,12 @@ and a migration seeds only fixed rows. The operator:
 1. replaces `[seed]` with `[[offers]]`. A storefront refuses to start on a
    configuration stating `[seed]`, naming its replacements;
 2. writes a route document naming each existing quota resource id with its
-   address. The import adopts the existing declaration and adds its endpoint
-   record; keys, grants and balances are untouched;
+   address and the service it was sold as. The import adopts the existing
+   declaration and adds its endpoint record, holding the service to the
+   grants recorded on the resource (D4); keys, grants and balances are
+   untouched. A resource never sold has no grant to hold it to, and a
+   misspelled service there refuses a purchase in flight; the operator
+   handbook says where the service is read from;
 3. upgrades the authority, then the storefront, in the order the pair already
    upgrades.
 
@@ -376,16 +430,25 @@ derivation identity was the listing itself, so no earlier listing is adopted.
 The listing source envelope takes a new version. A listing bound under the
 earlier one is never reopened, and while open closes through source
 reconciliation, as VM listings bound before shapes do; its row and binding
-are kept. Before any lifecycle loop runs, the storefront carries a seller's
-close and pause from each such listing to the listing derived for its
-resource and offer. While the authority cannot be reached such listings are
+are kept. Before any lifecycle loop runs, the storefront carries seller
+state to each route's derived listing from its predecessors: the earlier
+listings whose bound resource is the route's and whose recorded service name
+is the route's service identity. The successor is bound closed by its seller,
+and unpublished, only when every predecessor was closed by its seller: an
+open or reconciliation-closed predecessor shows the seller left that service
+on sale, and nothing the seller closed reopens, since the earlier listings
+stay closed. It is bound paused when any open predecessor was paused. State
+is carried only as the successor is first bound; a successor that exists is
+never altered, so one its seller resumed stays open across restarts. An
+earlier listing with no route for its resource, another service name, or no
+offer carries nothing, closes, and is reported at startup with its reason. While the authority cannot be reached such listings are
 held; when it answers and publishes no route for them they close. The
 storefront does not refuse to start over them.
 
 **Purchases in flight.** A purchase accepted before the upgrade settles on its
 recorded acceptance; issuance resolves the address from the route by the
-accepted resource id, and with no route registered yet it is retried, never
-delivered without an address.
+accepted resource id, and with no route registered yet it is refused
+`route_not_registered` and retried (D8), never delivered without an address.
 
 Rejected: adopting an earlier listing under its listing id, which rewrites an
 immutable binding and invents a rule for several listings on one resource; and
@@ -429,7 +492,14 @@ that still seeds its quota as the seller.
 - The inference lane's second listing is registered as the seller and
   published through the removed route today; it becomes a second route and a
   second offer in the lane's mounted documents, present at startup.
-- The VM carry-over module is VM-specific: a pattern, not a dependency.
+- The VM carry-over module is VM-specific: a pattern, not a dependency. It
+  closes an existing successor at every start, which this design does not
+  copy.
+- Not verified: that the site ledger offers a public read of a stored
+  declaration within a session, which D4's comparison needs; the lock order
+  between the key service's lock and the ledger's serialization.
+- D4's uniqueness is a scan under the ledger's serialization, not a database
+  constraint.
 - API credits is treated as deployed because `marketplace-v0.4.0` carries its
   wheels; that release promoted no API-credits image or chart.
 

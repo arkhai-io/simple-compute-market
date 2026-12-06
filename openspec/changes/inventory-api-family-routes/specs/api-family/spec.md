@@ -8,24 +8,33 @@ capacity in units, whether it is enabled, the address buyers call, and its
 domain's resource block naming what is served. Registering a route MUST write,
 in one transaction, a capacity declaration in the site ledger — the route's
 identity as the resource identity, the domain's offering mode as the resource
-type, and the resource block as the declaration's domain view configuration —
-and an endpoint record holding the address. The address MUST be an absolute
-`http` or `https` URL, MUST NOT be probed, and MUST NOT appear in the
-declaration or in any projection.
+type, and the resource block as one declaration attribute that is the
+declaration's domain view configuration — and an endpoint record holding the
+address. The address MUST be an absolute `http` or `https` URL, MUST NOT be
+probed, and MUST NOT appear in the declaration or in any projection. Each
+domain MUST validate its own resource block, by its kind, at registration.
 
 The authority MUST refuse a registration that would give a pool two enabled
-routes with one service identity, and a re-registration that changes a route's
-service identity. A route MUST NOT be deleted: it is withdrawn by registering
-it not enabled, and its records stay.
+routes with one service identity. It MUST refuse a registration whose service
+identity differs from the one its stored declaration states; where the stored
+declaration states none, it MUST refuse a service identity that no issuance
+grant recorded under that resource names, naming the services recorded, MUST
+admit any one of the services those grants name, and MUST check nothing where
+no grant is recorded. A route MUST NOT be deleted: it is withdrawn by
+registering it not enabled, and its records stay.
 
 Registration — one route, or a route-definitions document, with a mode that
 validates a document without applying it — and the site's capacity resource
 declaration MUST admit the operator alone. A read of the registered routes
-with their addresses MUST admit the seller and service roles. At startup the
-authority MUST reconcile a route-definitions document from a configured path
-once per document digest, replacing each route the document names whole and
-keeping each it does not name, MUST stop when the document cannot be applied,
-and MUST NOT report healthy before the reconciliation has run.
+with their addresses MUST admit the seller and service roles. A
+route-definitions document is authoritative when submitted: applying one MUST
+replace each route it names whose stored form differs, MUST keep each route it
+does not name, MUST apply nothing when any entry is refused, and MUST answer
+with each route it created, updated, or left unchanged, as its validating mode
+does without applying. At startup the authority MUST apply a
+route-definitions document from a configured path once per document digest,
+MUST stop when the document cannot be applied, and MUST NOT report healthy
+before it has done so.
 
 #### Scenario: A route is registered
 
@@ -33,6 +42,18 @@ and MUST NOT report healthy before the reconciliation has run.
   address, and a resource block
 - **THEN** the site ledger holds its declaration and the authority its
   endpoint record, both or neither
+
+#### Scenario: A route states an address that is not a URL
+
+- **WHEN** the operator registers a route whose address is not an absolute
+  `http` or `https` URL
+- **THEN** the registration is refused and nothing is written
+
+#### Scenario: A resource block is of another domain's kind
+
+- **WHEN** the operator registers at one domain's authority a route whose
+  resource block names another domain's kind
+- **THEN** the registration is refused and nothing is written
 
 #### Scenario: A second route serves the same identity
 
@@ -46,17 +67,72 @@ and MUST NOT report healthy before the reconciliation has run.
   service identity
 - **THEN** the registration is refused and the stored route is unchanged
 
+#### Scenario: A route names a service no grant on its resource records
+
+- **WHEN** the operator registers, over a resource whose stored declaration
+  states no service identity, a route naming a service that none of the
+  resource's issuance grants names
+- **THEN** the registration is refused naming the services recorded, and
+  nothing is written
+
+#### Scenario: A resource's grants name several services
+
+- **WHEN** the operator registers, over a resource whose issuance grants name
+  two services, a route naming one of them
+- **THEN** the route is registered, and every key scoped to the other service
+  keeps its balance
+
 #### Scenario: A storefront declares a capacity resource
 
 - **WHEN** a caller holding the seller role declares a capacity resource at
   the authority
 - **THEN** the request is refused as one only the operator may make
 
+#### Scenario: A storefront registers a route
+
+- **WHEN** a caller holding the seller role registers a route or submits a
+  route-definitions document
+- **THEN** the request is refused as one only the operator may make
+
+#### Scenario: A service reads the routes
+
+- **WHEN** a caller holding the seller or the service role reads the
+  registered routes
+- **THEN** it receives each route with its address
+
 #### Scenario: A later document omits a route
 
 - **WHEN** the authority starts with a route-definitions document that does
   not name a route an earlier document registered
 - **THEN** the route is kept as it was
+
+#### Scenario: A route changed by request survives a restart
+
+- **GIVEN** a route the operator changed by request after the document
+  registered it
+- **WHEN** the authority restarts with the same document
+- **THEN** the route is as the request left it
+
+#### Scenario: A changed document replaces a route changed by request
+
+- **GIVEN** a route the operator changed by request after the document
+  registered it
+- **WHEN** the authority starts with a changed document that still names the
+  route
+- **THEN** the route is as the document states it
+
+#### Scenario: A document is validated without applying it
+
+- **WHEN** the operator submits a route-definitions document in the
+  validating mode
+- **THEN** the answer names each route the document would create, update, or
+  leave unchanged, and no route is changed
+
+#### Scenario: A document holds a refused entry
+
+- **WHEN** a route-definitions document holds one entry the authority refuses
+- **THEN** no entry of the document is applied, and at startup the authority
+  stops without reporting healthy
 
 #### Scenario: A route is withdrawn
 
@@ -68,41 +144,48 @@ and MUST NOT report healthy before the reconciliation has run.
 
 The authority MUST publish each route's resource block as the domain
 publication view of its resource-pool projection entry, built from the route's
-declaration, and MUST project a declaration that has no endpoint record as not
-enabled. Each domain MUST validate its own resource block at registration.
+declaration, MUST withhold the attribute holding the block from the entry's
+attributes, and MUST publish that view only for a declaration that has an
+endpoint record. A declaration with no endpoint record MUST project as the
+site projects any declaration, with its own enabled state and no view of the
+domain.
 
 #### Scenario: A storefront reads the projection
 
 - **WHEN** a storefront reads the resource-pool projection of an authority
   holding one enabled route
-- **THEN** the route's entry carries its served facts under its domain's view
-  and no address
+- **THEN** the route's entry carries its served facts under its domain's view,
+  no attribute repeating them, and no address
 
 #### Scenario: A resource has no endpoint record
 
 - **WHEN** the site ledger holds a declaration no route registered
-- **THEN** its projected entry is not enabled
+- **THEN** its projected entry carries its own enabled state and no view of
+  the domain, and a storefront derives no listing from it
 
 ### Requirement: Api-family listings are derived from registered routes
 
 An api-family storefront MUST derive its listings from the site projections it
 holds of its authority, joined with the offers its configuration states, and
-MUST NOT create a listing from a request's arguments. For each enabled route
-whose service identity an offer names it MUST derive one listing: what is
-served from the route's publication view, and the display name, price, and
-settlement options from the offer. It MUST derive at most one open listing per
-route, MUST publish nothing for a route no offer names or an offer no route
-serves, and MUST hold a listing whose offer it cannot read.
+MUST NOT create a listing from a request's arguments. For each enabled route —
+a projected entry carrying its domain's publication view — whose service
+identity an offer names it MUST derive one listing: what is served from the
+route's publication view, and the display name, price, and settlement options
+from the offer. An offer MUST NOT state a served fact. The storefront MUST
+derive at most one open listing per route: it MUST refuse, naming the route, a
+second offer naming a service identity an earlier offer names. It MUST publish
+nothing for a route no offer names or an offer no route serves, and MUST hold
+a listing whose offer it cannot read.
 
-A route that is not enabled, or that the projection no longer carries, MUST
-close its listing as a withdrawn source whether or not the listing's backing
-bounds availability, and an acceptance against such a listing MUST be refused
-as a declared mismatch; the storefront MUST read the route's own enabled state
-from the projection. A listing so closed MUST reopen under the same identity
-when its route is enabled again, unless its seller closed it. A storefront
-that cannot reach its authority MUST close and reopen nothing. A seller MUST
-be able to reopen, through the storefront's resume route, a listing they
-closed.
+A route that is not enabled, or that the projection no longer carries with its
+view, MUST close its listing as a withdrawn source whether or not the
+listing's backing bounds availability, and an acceptance against such a
+listing MUST be refused as a declared mismatch; the storefront MUST read the
+route's own enabled state from the projection. A listing so closed MUST reopen
+under the same identity when its route is enabled again, unless its seller
+closed it. A storefront that cannot reach its authority MUST close and reopen
+nothing. A seller MUST be able to reopen, through the storefront's resume
+route, a listing they closed.
 
 #### Scenario: Two routes serve two models
 
@@ -116,6 +199,35 @@ closed.
   names
 - **THEN** no listing is published for it
 
+#### Scenario: An offer has no route
+
+- **WHEN** the storefront's configuration states an offer for a service
+  identity no enabled route has
+- **THEN** no listing is published for it
+
+#### Scenario: Two offers name one service identity
+
+- **WHEN** the storefront's configuration states two offers for the service
+  identity of one route
+- **THEN** one listing is derived for the route, and the second offer is
+  refused naming the route
+
+#### Scenario: An offer states a served fact
+
+- **WHEN** an offer states a field its route's publication view states
+- **THEN** the offer is refused and no listing is derived from it
+
+#### Scenario: An offer cannot be read
+
+- **WHEN** a published listing's offer can no longer be read
+- **THEN** the listing is held, neither refreshed nor closed
+
+#### Scenario: A request asks for a listing
+
+- **WHEN** a seller's request asks the storefront to create a listing from its
+  arguments
+- **THEN** the storefront serves no such route and no listing is created
+
 #### Scenario: An unbacked route is withdrawn
 
 - **WHEN** the operator registers as not enabled a route in a pool whose
@@ -123,11 +235,28 @@ closed.
 - **THEN** the route's open listing closes, and an acceptance against it is
   refused as a declared mismatch
 
+#### Scenario: A route leaves the projection
+
+- **WHEN** the projection the storefront holds no longer carries an open
+  listing's route with its view
+- **THEN** the listing closes as a withdrawn source
+
 #### Scenario: A withdrawn route is enabled again
 
 - **WHEN** a route whose listing reconciliation closed is registered enabled
   again
 - **THEN** the same listing reopens
+
+#### Scenario: A seller-closed listing's route is enabled again
+
+- **WHEN** a route is registered enabled again while its listing is closed by
+  its seller
+- **THEN** the listing stays closed
+
+#### Scenario: The authority cannot be reached
+
+- **WHEN** the storefront cannot read its authority's projections
+- **THEN** it closes and reopens no listing
 
 #### Scenario: A seller reopens their own close
 
@@ -137,21 +266,48 @@ closed.
 ### Requirement: Issuance resolves and records the route's address
 
 The authority MUST answer a repeated issuance from its recorded fulfillment
-before judging the route. For a fulfillment it has not recorded it MUST
-refuse, naming the refusal, a resource with no endpoint record, a route that
-is not enabled unless a live quota hold exists for the purchase, and a request
-whose service identity differs from the route's. A hold placed while its route
-was enabled MUST commit after the route is withdrawn.
+before judging the route, and MUST judge the route before the key. For a
+fulfillment it has not recorded it MUST refuse, naming the refusal:
+
+- as a route not registered, with a status its callers retry, a resource that
+  has a declaration and no endpoint record, keeping any quota hold placed for
+  the purchase;
+- as an unavailable route, finally, a resource with no declaration, and a
+  route that is not enabled unless a live quota hold exists for the purchase;
+- as a service mismatch, finally, a request whose service identity differs
+  from the route's.
+
+A hold placed while its route was enabled MUST commit after the route is
+withdrawn. The selling library MUST retry an issuance refused as a route not
+registered, running no failure action, for as long as the purchase is
+re-driven.
 
 An issuance result MUST carry the route's address, outside the request digest.
 The authority MUST record the address it returned with the grant and MUST
-return that recorded address on every repeat, whatever the route's address has
-become; comparing a result with its request MUST NOT compare the address.
+return that recorded address on every repeat, whatever the route's address or
+enabled state has become; comparing a result with its request MUST NOT compare
+the address.
 
-#### Scenario: A resource has no route
+#### Scenario: A resource awaits its route
 
-- **WHEN** issuance is requested over a resource with no endpoint record
-- **THEN** it is refused as an unavailable route and nothing is granted
+- **WHEN** a purchase accepted before routes existed is settled while its
+  resource has a declaration and no endpoint record
+- **THEN** issuance is refused as a route not registered, no failure action
+  runs, the purchase's hold stands, and the re-driven issuance grants under
+  the same fulfillment identity once the operator registers the route
+
+#### Scenario: A resource has no declaration
+
+- **WHEN** issuance is requested over a resource the site ledger does not hold
+- **THEN** it is refused finally as an unavailable route and nothing is
+  granted
+
+#### Scenario: A withdrawn route has no hold
+
+- **WHEN** issuance is requested over a route that is not enabled, with no
+  live quota hold for the purchase
+- **THEN** it is refused finally as an unavailable route and nothing is
+  granted
 
 #### Scenario: A route is withdrawn after acceptance
 
@@ -163,13 +319,26 @@ become; comparing a result with its request MUST NOT compare the address.
 
 - **WHEN** an issuance request's service identity differs from the registered
   identity of the route it names
-- **THEN** it is refused as a service mismatch
+- **THEN** it is refused finally as a service mismatch, nothing is granted,
+  and no key is changed
+
+#### Scenario: A top-up names another service
+
+- **WHEN** a top-up request onto an existing key names a service that differs
+  both from its route's and from the key's scope
+- **THEN** it is refused as a service mismatch, not as a key out of scope
 
 #### Scenario: An issuance is repeated after the address changed
 
 - **WHEN** a route's address is changed and an issuance already granted over
   it is requested again
 - **THEN** the result carries the address the first answer carried
+
+#### Scenario: An issuance is repeated after the route was withdrawn
+
+- **WHEN** a route is registered as not enabled and an issuance already
+  granted over it is requested again
+- **THEN** the recorded result is returned
 
 ### Requirement: A delivery records the address its issuance returned
 
@@ -192,17 +361,37 @@ carry an address.
   settled after its resource's route is registered
 - **THEN** the delivered base URL is the route's, resolved at issuance
 
+#### Scenario: Issuance evidence is signed
+
+- **WHEN** the selling library signs the issuance evidence of a delivery
+- **THEN** the evidence states no address, and the authority's signed answer
+  is kept as it was received
+
+#### Scenario: A domain's projection names an address
+
+- **WHEN** a domain's issuance projection returns a subject carrying an
+  address
+- **THEN** the subject is refused before any issuance is requested
+
 ### Requirement: A listing bound before routes is closed and succeeded
 
 A storefront MUST NOT reopen a listing bound under the listing source envelope
 that preceded routes, MUST close such a listing through source reconciliation
-while it is open, and MUST keep its row and binding. Before any lifecycle loop
-runs it MUST carry a seller's close and a seller's pause from each such
-listing to the listing derived for the same resource and offer, so that
-carrying them twice changes nothing. While its authority cannot be reached it
-MUST hold such listings. It MUST refuse to start on a configuration that
-states a seed listing, naming the offers and the route-definitions document
-that replace it.
+while it is open, and MUST keep its row and binding. While its authority
+cannot be reached it MUST hold such listings.
+
+Before any lifecycle loop runs the storefront MUST carry seller state to each
+route's derived listing from its predecessors: the earlier listings whose
+bound resource is the route's and whose recorded service name is the route's
+service identity. It MUST bind the successor closed by its seller, and
+unpublished, only when every predecessor was closed by its seller, and MUST
+bind it paused when any open predecessor was paused. It MUST carry state only
+as it first binds the successor and MUST NOT alter a successor that exists. An
+earlier listing with no route for its resource, another service name, or no
+offer MUST carry nothing and MUST be reported at startup with its reason.
+
+The storefront MUST refuse to start on a configuration that states a seed
+listing, naming the offers and the route-definitions document that replace it.
 
 #### Scenario: A deployed storefront is upgraded
 
@@ -211,11 +400,42 @@ that replace it.
 - **THEN** each earlier listing closes and stays closed, and a listing derived
   from its route is published
 
-#### Scenario: A seller had closed an earlier listing
+#### Scenario: Every earlier listing of a route was closed by its seller
 
-- **WHEN** a storefront starts holding an earlier listing its seller closed
-- **THEN** the listing derived for the same resource and offer is bound closed
-  by its seller and is not published
+- **WHEN** a storefront starts holding earlier listings of one resource and
+  service, all closed by their seller
+- **THEN** the listing derived for that route is bound closed by its seller
+  and is not published
+
+#### Scenario: One earlier listing of a route was left open
+
+- **WHEN** a storefront starts holding two earlier listings of one resource
+  and service, one closed by its seller and one open
+- **THEN** the listing derived for that route is published
+
+#### Scenario: An earlier listing was paused
+
+- **WHEN** a storefront starts holding an open earlier listing that was paused
+- **THEN** the listing derived for its route is bound paused
+
+#### Scenario: An earlier listing names another service
+
+- **WHEN** a storefront starts holding an earlier listing whose service name
+  differs from its resource's route's
+- **THEN** the listing closes, nothing is carried from it, and startup reports
+  it with its reason
+
+#### Scenario: A seller resumed a carried successor
+
+- **GIVEN** a successor bound closed by its seller that its seller has resumed
+- **WHEN** the storefront restarts
+- **THEN** the successor stays open
+
+#### Scenario: The authority cannot be reached at upgrade
+
+- **WHEN** a storefront holding open listings bound before routes starts
+  while its authority cannot be reached
+- **THEN** it holds them, closing none
 
 #### Scenario: A configuration still states a seed
 
@@ -284,3 +504,43 @@ resolves at issuance.
   one its durable binding recorded at creation
 - **THEN** the source check before every seller decision and acceptance
   refuses the listing as a declared mismatch
+
+### Requirement: Each domain composes the authority kit in its own service root
+
+The authority library MUST own the key service, the prepaid ledger, the
+quota-as-capacity composition, the provider's routes and their endpoint
+records, the models and migration chain, the
+framework-free route services, and the route-declaration adapter, and MUST NOT
+construct an application, install authentication, or mount routes. Each
+API-selling domain MUST have a service composition root that creates the
+application, reads configuration, constructs the authority library's
+collaborators, installs the site kit's authentication over the adapted
+declarations, mounts the authority's routers and any routes the domain
+contributes, and passes the library its issuance label and one validated,
+immutable capacity profile — offering mode, seeded pool provider, identity, and
+label, deliverable and advertisable modes, and backing.
+The authority library MUST read every such value from the profile and MUST name
+no domain's value itself. Deployments of different domains MUST NOT share a
+database or key namespace.
+
+#### Scenario: The API-credits root composes the kit
+
+- **WHEN** the API-credits service starts
+- **THEN** its distribution name, image, entry point, and version response
+  are unchanged, and every authority behaviour is served by
+  the authority library under the `api-credits` label and the API-credits
+  capacity profile
+
+#### Scenario: A reservation under another offering mode
+
+- **WHEN** a root passes a profile whose offering mode is `inference` and a
+  reservation names `inference`
+- **THEN** the authority admits it, and a reservation naming `api_credits` is
+  refused under that profile
+
+#### Scenario: A domain contributes a route
+
+- **WHEN** a domain's service root mounts a router its own package supplies
+  beside the authority's routers
+- **THEN** the route is served behind the same authentication, resolves to
+  exactly one declaration, and the authority library is unchanged
