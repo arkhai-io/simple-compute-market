@@ -6,10 +6,10 @@ import pytest
 from pydantic import ValidationError
 
 from arkhai_inference.listings.models import INFERENCE_KIND
-from arkhai_inference.routes import InferenceRouteResource
+from arkhai_inference.routes import INFERENCE_ROUTE_KIND, InferenceRouteResource
 
 BLOCK = {
-    "kind": "inference.v1",
+    "kind": "inference.route.v1",
     "model_id": "meta-llama/llama-3.1-8b-instruct",
     "served_model_name": "llama-3.1-8b",
     "artifact_ref": "hf://meta-llama/Llama-3.1-8B-Instruct",
@@ -27,7 +27,9 @@ def test_a_block_names_its_served_model_as_its_service_identity():
     resource = InferenceRouteResource.model_validate(BLOCK, strict=True)
 
     assert resource.service_identity == "llama-3.1-8b"
-    assert InferenceRouteResource.KIND == INFERENCE_KIND == resource.kind
+    assert InferenceRouteResource.KIND == INFERENCE_ROUTE_KIND == resource.kind
+    # The block's contract is its own, not the listing's.
+    assert INFERENCE_ROUTE_KIND != INFERENCE_KIND
     assert resource.model_dump(mode="json", exclude_none=True) == BLOCK
 
 
@@ -42,8 +44,10 @@ def test_the_interface_style_defaults_and_the_optional_facts_may_be_omitted():
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"kind": "apicredits.v1"},
-        {"served_model_name": " "},
+        {"kind": "api_credits.route.v1"},
+        {"kind": INFERENCE_KIND},
+        {"served_model_name": ""},
+        {"served_model_name": "m" * 256},
         {"model_id": "not a model id"},
         {"artifact_digest": "sha256:short"},
         {"api_style": "anthropic.v1"},

@@ -10,23 +10,37 @@ in one transaction, a capacity declaration in the site ledger — the route's
 identity as the resource identity, the domain's offering mode as the resource
 type, and the resource block as one declaration attribute that is the
 declaration's domain view configuration — and an endpoint record holding the
-address. The address MUST be an absolute `http` or `https` URL, MUST NOT be
+address. A route's identity MUST be admitted wherever the site admits it as a
+resource's — one to 255 characters with no `/`. The address MUST be an
+absolute `http` or `https` URL with a host, MUST hold no whitespace or control
+character, no credentials, no query, and no fragment, and any port it states
+MUST be in range; it MUST be stored and delivered as given, MUST NOT be
 probed, and MUST NOT appear in the declaration or in any projection. Each
-domain MUST validate its own resource block, by its kind, at registration.
+domain MUST validate its own resource block at registration, by a kind that
+names the block's own contract and not the listing's.
 
 The authority MUST refuse a registration that would give a pool two enabled
-routes with one service identity. It MUST refuse a registration whose service
+routes with one service identity, judging a single request against the routes
+as stored and a route-definitions document against the routes as the whole
+document leaves them, whatever the order of its entries. A service identity
+MUST be one to 255 characters, and one no grant already records MUST have no
+surrounding whitespace and no control character. The authority MUST refuse a registration whose service
 identity differs from the one its stored declaration states; where the stored
 declaration states none, it MUST refuse a service identity that no issuance
 grant recorded under that resource names, naming the services recorded, MUST
 admit any one of the services those grants name, and MUST check nothing where
-no grant is recorded. A route MUST NOT be deleted: it is withdrawn by
-registering it not enabled, and its records stay.
+no grant is recorded. The authority MUST refuse, writing nothing, the site's
+capacity resource declaration for a resource that has an endpoint record, so
+that a route's declaration is written only by registering the route. A route
+MUST NOT be deleted: it is withdrawn by registering it not enabled, and its
+records stay.
 
 Registration — one route, or a route-definitions document, with a mode that
 validates a document without applying it — and the site's capacity resource
 declaration MUST admit the operator alone. A read of the registered routes
-with their addresses MUST admit the seller and service roles. A
+with their addresses MUST admit the seller and service roles, and an export
+of them as a route-definitions document that applies unchanged MUST admit the
+operator alone. A
 route-definitions document is authoritative when submitted: applying one MUST
 replace each route it names whose stored form differs, MUST keep each route it
 does not name, MUST apply nothing when any entry is refused, and MUST answer
@@ -47,6 +61,19 @@ before it has done so.
 
 - **WHEN** the operator registers a route whose address is not an absolute
   `http` or `https` URL
+- **THEN** the registration is refused and nothing is written
+
+#### Scenario: A route is named as an existing resource is
+
+- **WHEN** the operator registers a route whose identity is one the site
+  already holds a declaration under, with characters a narrower pattern would
+  refuse
+- **THEN** the route is registered under that identity
+
+#### Scenario: A route states an address with a query or credentials
+
+- **WHEN** the operator registers a route whose address carries a query,
+  credentials, a fragment, whitespace, or a port out of range
 - **THEN** the registration is refused and nothing is written
 
 #### Scenario: A resource block is of another domain's kind
@@ -81,6 +108,35 @@ before it has done so.
   two services, a route naming one of them
 - **THEN** the route is registered, and every key scoped to the other service
   keeps its balance
+
+#### Scenario: A document moves an identity between routes
+
+- **WHEN** a route-definitions document withdraws one route and enables
+  another with the same service identity, in either order
+- **THEN** the document is applied
+
+#### Scenario: A document leaves two routes one identity
+
+- **WHEN** a route-definitions document, as a whole, leaves two enabled routes
+  of one pool with one service identity
+- **THEN** it is refused naming both entries, and nothing is applied
+
+#### Scenario: A route's resource is declared as capacity
+
+- **WHEN** the operator declares, through the site's capacity resource
+  declaration, a resource that has an endpoint record
+- **THEN** the declaration is refused as a conflict and the route is unchanged
+
+#### Scenario: A resource that is no route is declared as capacity
+
+- **WHEN** a capacity resource with no endpoint record is declared
+- **THEN** it is declared as the site declares any
+
+#### Scenario: The routes are exported
+
+- **WHEN** the operator exports the registered routes and applies the export
+  as a route-definitions document
+- **THEN** every route is left unchanged
 
 #### Scenario: A storefront declares a capacity resource
 
@@ -265,7 +321,14 @@ route, a listing they closed.
 
 ### Requirement: Issuance resolves and records the route's address
 
-The authority MUST answer a repeated issuance from its recorded fulfillment
+An issuance result that carries an address MUST be a version of the result of
+its own, and the request MUST keep its version and its digest. A request MUST
+name, outside its digest, the result versions its caller accepts. To a caller
+that names none the authority MUST issue as it did before routes and answer
+the earlier version, with no address and none of the refusals below.
+
+To a caller that accepts the version carrying an address, the authority MUST
+answer a repeated issuance from its recorded fulfillment
 before judging the route, and MUST judge the route before the key. For a
 fulfillment it has not recorded it MUST refuse, naming the refusal:
 
@@ -282,11 +345,12 @@ withdrawn. The selling library MUST retry an issuance refused as a route not
 registered, running no failure action, for as long as the purchase is
 re-driven.
 
-An issuance result MUST carry the route's address, outside the request digest.
+Such a result MUST carry the route's address, outside the request digest.
 The authority MUST record the address it returned with the grant and MUST
 return that recorded address on every repeat, whatever the route's address or
-enabled state has become; comparing a result with its request MUST NOT compare
-the address.
+enabled state has become; on a repeat of a grant with no recorded address it
+MUST record and return the route's address then. Comparing a result with its
+request MUST NOT compare the address.
 
 #### Scenario: A resource awaits its route
 
@@ -327,6 +391,21 @@ the address.
 - **WHEN** a top-up request onto an existing key names a service that differs
   both from its route's and from the key's scope
 - **THEN** it is refused as a service mismatch, not as a key out of scope
+
+#### Scenario: A caller of the earlier release requests an issuance
+
+- **WHEN** a request naming no accepted result version asks for an issuance
+  over a resource, whether or not it is a route
+- **THEN** the authority issues as it did before routes and answers the
+  earlier result version, with no address
+
+#### Scenario: A grant made before routes is repeated
+
+- **WHEN** an issuance granted before its resource was a route is requested
+  again, by a caller accepting the version carrying an address, after the
+  route is registered
+- **THEN** the recorded grant is returned with the route's address, which is
+  recorded with it
 
 #### Scenario: An issuance is repeated after the address changed
 

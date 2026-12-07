@@ -29,9 +29,10 @@ import logging
 import re
 import uuid
 from collections import OrderedDict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import injected_time
@@ -114,9 +115,12 @@ def _call(
     """One request bound from its declaration: method, path, and the resource it acts on."""
 
     declaration = route(operation)
-    path = _PATH_PARAMETER.sub(lambda match: str(path_params[match.group(1)]), declaration["path"])
-    if re.fullmatch(declaration["path"], path) is None:
+    if any(re.fullmatch(r"[^/]+", str(value)) is None for value in path_params.values()):
         raise ValueError(f"{operation}: path parameters do not bind {declaration['path']!r}")
+    # Each parameter is one escaped segment; the resource signed is the value itself.
+    path = _PATH_PARAMETER.sub(
+        lambda match: quote(str(path_params[match.group(1)]), safe=""), declaration["path"]
+    )
     resource: str | None = None
     if (name := declaration.get("path_resource")) is not None:
         resource = str(path_params[name])
@@ -271,8 +275,18 @@ def _issue(request: IssuanceRequest, timeout: float) -> _Call:
     return _call(operations.ISSUE, body=payload, timeout=timeout)
 
 
-def _issuance_get(fulfillment_id: str, timeout: float) -> _Call:
-    return _call(operations.ISSUANCE_GET, fulfillment_id=fulfillment_id, timeout=timeout)
+def _issuance_get(fulfillment_id: str, result_version: int | None, timeout: float) -> _Call:
+    params = None if result_version is None else {"result_version": result_version}
+    return _call(operations.ISSUANCE_GET, fulfillment_id=fulfillment_id, params=params, timeout=timeout)
+
+
+def _accepted(result_versions: Sequence[int] | None) -> list[int] | None:
+    if result_versions is None:
+        return None
+    accepted = sorted(set(result_versions))
+    if not accepted:
+        raise ValueError("result_versions must name at least one version, or be left unset")
+    return accepted
 
 
 def _key_get(key_id: str, timeout: float) -> _Call:
@@ -406,6 +420,11 @@ class AuthorityClient:
     ``caller_role`` is the role a signed request asserts: the storefront's
     ``seller`` by default, or ``admin`` for an operator registering routes,
     reading the authority's status or setting its time.
+
+    ``result_versions`` are the issuance result versions this caller accepts,
+    named on every issuance it submits and reads. The client reads both; left
+    unset, it names none and the authority answers the first version, which
+    carries no address.
     """
 
     def __init__(
@@ -419,8 +438,10 @@ class AuthorityClient:
         expected_authorities: TrustedIdentitySet | None = None,
         max_response_skew: int = 300,
         caller_role: str = SELLER_ROLE,
+        result_versions: Sequence[int] | None = None,
     ) -> None:
         _require_both(signer, expected_authorities)
+        self._result_versions = _accepted(result_versions)
         self._service_url = service_url.rstrip("/")
         self._admin_key = admin_key
         self._transport = transport
@@ -436,6 +457,12 @@ class AuthorityClient:
     @property
     def signing_enabled(self) -> bool:
         return self._signer is not None
+
+    def _accepting(self) -> dict[str, list[int]]:
+        return {} if self._result_versions is None else {"result_versions": self._result_versions}
+
+    def _read_version(self) -> int | None:
+        return None if self._result_versions is None else self._result_versions[-1]
 
     async def close(self) -> None:
         """Close the HTTP client and the transport it was given."""
@@ -485,14 +512,16 @@ class AuthorityClient:
         The request is bound to this client's label before anything is sent, so
         another label's command never reaches the authority.
         """
-        bound = self._request_model.model_validate(request.model_dump(mode="json"))
+        bound = self._request_model.model_validate(
+            {**request.model_dump(mode="json"), **self._accepting()}
+        )
         return _issued(self._result, await self._request(_issue(bound, timeout), request_id))
 
     async def get_issuance(
         self, fulfillment_id: str, *, timeout: float = 10.0, request_id: str | None = None
     ) -> IssuanceResult | None:
         """One committed grant, without its secret, or None when unknown."""
-        return _found_issuance(self._result, await self._request(_issuance_get(fulfillment_id, timeout), request_id))
+        return _found_issuance(self._result, await self._request(_issuance_get(fulfillment_id, self._read_version(), timeout), request_id))
 
     async def get_key(
         self, key_id: str, *, timeout: float = 10.0, request_id: str | None = None
@@ -611,8 +640,10 @@ class SyncAuthorityClient:
         expected_authorities: TrustedIdentitySet | None = None,
         max_response_skew: int = 300,
         caller_role: str = SELLER_ROLE,
+        result_versions: Sequence[int] | None = None,
     ) -> None:
         _require_both(signer, expected_authorities)
+        self._result_versions = _accepted(result_versions)
         self._service_url = service_url.rstrip("/")
         self._admin_key = admin_key
         self._transport = transport
@@ -628,6 +659,12 @@ class SyncAuthorityClient:
     @property
     def signing_enabled(self) -> bool:
         return self._signer is not None
+
+    def _accepting(self) -> dict[str, list[int]]:
+        return {} if self._result_versions is None else {"result_versions": self._result_versions}
+
+    def _read_version(self) -> int | None:
+        return None if self._result_versions is None else self._result_versions[-1]
 
     def close(self) -> None:
         """Close the HTTP client and the transport it was given."""
@@ -671,14 +708,16 @@ class SyncAuthorityClient:
         self, request: IssuanceRequest, *, timeout: float = 30.0, request_id: str | None = None
     ) -> IssuanceResult:
         """Commit, or retrieve on an exact retry, the immutable issuance request; see ``AuthorityClient``."""
-        bound = self._request_model.model_validate(request.model_dump(mode="json"))
+        bound = self._request_model.model_validate(
+            {**request.model_dump(mode="json"), **self._accepting()}
+        )
         return _issued(self._result, self._request(_issue(bound, timeout), request_id))
 
     def get_issuance(
         self, fulfillment_id: str, *, timeout: float = 10.0, request_id: str | None = None
     ) -> IssuanceResult | None:
         """One committed grant, without its secret, or None when unknown."""
-        return _found_issuance(self._result, self._request(_issuance_get(fulfillment_id, timeout), request_id))
+        return _found_issuance(self._result, self._request(_issuance_get(fulfillment_id, self._read_version(), timeout), request_id))
 
     def get_key(
         self, key_id: str, *, timeout: float = 10.0, request_id: str | None = None

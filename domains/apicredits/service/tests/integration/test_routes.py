@@ -20,6 +20,7 @@ from arkhai_api_client.client import ROUTE_DEFINITIONS_REFUSED
 from arkhai_api_contracts import refusals
 from arkhai_api_contracts.models import Route, RouteDocument
 from market_identity import canonical_json
+from market_site_client.client import SiteCapacityAdminClientError
 from market_site_client.fixtures.resource_pools import validate_resource_pool_projection
 
 from apicredits_service.migrate import CHAIN
@@ -41,7 +42,7 @@ from .composition import (
 ADDRESS = "https://api.provider.example"
 
 
-def document(service: str = "weather", *, units: int = 50, base_url: str = ADDRESS, kind: str = "apicredits.v1"):
+def document(service: str = "weather", *, units: int = 50, base_url: str = ADDRESS, kind: str = "api_credits.route.v1"):
     return RouteDocument(
         pool_id="default",
         capacity={"units": units},
@@ -50,7 +51,7 @@ def document(service: str = "weather", *, units: int = 50, base_url: str = ADDRE
     )
 
 
-def entry(route_id: str, service: str, *, units: int = 50, kind: str = "apicredits.v1") -> str:
+def entry(route_id: str, service: str, *, units: int = 50, kind: str = "api_credits.route.v1") -> str:
     return (
         f"  - route_id: {route_id}\n"
         f"    pool_id: default\n"
@@ -121,7 +122,7 @@ async def test_a_registration_the_authority_refuses_names_its_reason(service: Se
 
     refusals_seen = {}
     for name, call in {
-        "kind": lambda: admin.register_route("model", document(kind="inference.v1")),
+        "kind": lambda: admin.register_route("model", document(kind="inference.route.v1")),
         "taken": lambda: admin.register_route("weather-2", document()),
         "changed": lambda: admin.register_route("weather", document("forecast")),
     }.items():
@@ -180,7 +181,7 @@ async def test_a_validating_import_changes_nothing_and_an_applying_one_answers_w
 
 async def test_an_import_with_a_refused_entry_applies_nothing(service: Service) -> None:
     admin = operator(service)
-    text = "routes:\n" + entry("weather", "weather") + entry("model", "model", kind="inference.v1")
+    text = "routes:\n" + entry("weather", "weather") + entry("model", "model", kind="inference.route.v1")
 
     with pytest.raises(AuthorityError) as refused:
         await admin.import_route_definitions(text)
@@ -250,7 +251,9 @@ async def test_a_document_with_a_refused_entry_stops_the_start_before_the_servic
             served = True
 
     assert not served
-    assert [problem.code for problem in rejected.value.problems] == [refusals.ROUTE_SERVICE_TAKEN]
+    assert [(problem.path, problem.code) for problem in rejected.value.problems] == [
+        ("routes[0]", refusals.ROUTE_SERVICE_TAKEN), ("routes[1]", refusals.ROUTE_SERVICE_TAKEN),
+    ]
     assert service.rows("SELECT COUNT(*) FROM route_endpoints") == [(0,)]
     assert service.rows("SELECT COUNT(*) FROM definition_document_imports") == [(0,)]
 
@@ -263,32 +266,73 @@ async def test_the_resource_pool_projection_carries_a_routes_served_facts_as_its
 
     validate_resource_pool_projection(projection)
     rows = {row["physical_resource_id"]: row for pool in projection["resource_pools"] for row in pool["resources"]}
-    assert rows["weather"]["publication_views"] == {"apicredits.v1": {"kind": "apicredits.v1", "service": "weather"}}
+    assert rows["weather"]["publication_views"] == {"api_credits.route.v1": {"kind": "api_credits.route.v1", "service": "weather"}}
     assert rows["weather"]["attributes"] == {}
     assert "publication_views" not in rows["svc-quota"]
     assert rows["svc-quota"]["attributes"] == {"service": "weather-api"}
     assert ADDRESS not in canonical_json(projection).decode()
 
 
-async def test_an_issuance_over_a_route_carries_its_address_and_a_repeat_the_one_recorded(service: Service) -> None:
+V1 = "arkhai.api-credits.issuance-result.v1"
+V2 = "arkhai.api-credits.issuance-result.v2"
+
+
+async def test_a_caller_accepting_the_second_result_version_is_answered_the_routes_address(service: Service) -> None:
     admin = operator(service)
     await admin.register_route("svc-quota", document("weather-api", units=1000))
-    seller = seller_client(service.app)
+    seller = seller_client(service.app, result_versions=(1, 2))
 
     issued = await seller.submit_issuance(credit_request("neg-addressed", 5))
     await admin.register_route("svc-quota", document("weather-api", units=1000, base_url="https://moved.example"))
     repeated = await seller.submit_issuance(credit_request("neg-addressed", 5))
 
-    assert (issued.base_url, repeated.base_url, repeated.already_issued) == (ADDRESS, ADDRESS, True)
+    assert (issued.schema, issued.base_url) == (V2, ADDRESS)
+    assert (repeated.base_url, repeated.already_issued) == (ADDRESS, True)
     assert (await seller.get_issuance(issued.fulfillment_id)).base_url == ADDRESS
     assert (await seller.submit_issuance(credit_request("neg-later", 5))).base_url == "https://moved.example"
 
 
-async def test_an_issuance_over_a_plain_quota_resource_is_answered_without_an_address(service: Service) -> None:
+async def test_a_caller_naming_no_result_version_is_answered_the_first_over_a_route(service: Service) -> None:
+    await operator(service).register_route("svc-quota", document("weather-api", units=1000))
+    seller = seller_client(service.app)
+    request = credit_request("neg-earlier", 5)
+
+    issued = await seller.submit_issuance(request)
+    read = await seller.get_issuance(request.fulfillment_id)
+
+    for answer in (issued, read):
+        # The fields the answer set: the address is absent from it, not null.
+        assert answer.schema == V1 and "base_url" not in answer.model_fields_set
+    assert (issued.balance, read.balance) == (5, 5)
+    assert service.rows("SELECT COUNT(*) FROM grant_addresses") == [(0,)]
+
+
+async def test_a_grant_answered_the_first_version_is_repeated_with_the_routes_address(service: Service) -> None:
+    await operator(service).register_route("svc-quota", document("weather-api", units=1000))
+    request = credit_request("neg-upgraded", 5)
+    first = await seller_client(service.app).submit_issuance(request)
+
+    repeated = await seller_client(service.app, result_versions=(1, 2)).submit_issuance(request)
+
+    assert (repeated.schema, repeated.base_url, repeated.key_id) == (V2, ADDRESS, first.key_id)
+    assert service.rows("SELECT base_url FROM grant_addresses") == [(ADDRESS,)]
+
+
+async def test_the_sites_capacity_declaration_is_refused_for_a_route(service: Service) -> None:
+    await operator(service).register_route("svc-quota", document("weather-api", units=1000))
+
+    with pytest.raises(SiteCapacityAdminClientError) as refused:
+        await seed_quota(service.app)
+
+    assert getattr(refused.value, "status_code", None) == 409
+    assert [route.capacity.units for route in await seller_client(service.app).list_routes()] == [1000]
+    await seed_quota(service.app, resource_id="plain-quota")
+
+
+async def test_an_issuance_over_a_plain_quota_resource_is_answered_the_first_version(service: Service) -> None:
     await seed_quota(service.app)
     request = credit_request("neg-plain", 5)
+    seller = seller_client(service.app, result_versions=(1, 2))
 
-    seller = seller_client(service.app)
-
-    assert (await seller.submit_issuance(request)).base_url is None
-    assert (await seller.get_issuance(request.fulfillment_id)).base_url is None
+    for answer in (await seller.submit_issuance(request), await seller.get_issuance(request.fulfillment_id)):
+        assert answer.schema == V1 and "base_url" not in answer.model_fields_set

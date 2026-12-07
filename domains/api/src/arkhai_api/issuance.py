@@ -27,7 +27,7 @@ from arkhai_api.labels import IssuanceLabel
 
 _SAFE_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,254}$")
 REQUEST_SCHEMA_PATTERN = r"^arkhai\.[a-z0-9-]+\.issuance-request\.v1$"
-RESULT_SCHEMA_PATTERN = r"^arkhai\.[a-z0-9-]+\.issuance-result\.v1$"
+RESULT_SCHEMA_PATTERN = r"^arkhai\.[a-z0-9-]+\.issuance-result\.v[12]$"
 DIGEST_PATTERN = r"^sha256:[0-9a-f]{64}$"
 # The canonical JSON integer domain (RFC 8785), which the request digest
 # carries the charge in; the authority's ledger admits it as well.
@@ -37,6 +37,14 @@ MAX_REQUEST_CHARGE = 2**53 - 1
 ACCEPTED_TERMS_FIELDS = ("accepted_terms", "terms_digest", "request_charge")
 # A result's address is omitted when unset, never serialised as null.
 ADDRESS_FIELDS = ("base_url",)
+# The result versions: the second carries the address buyers call. A request
+# names those its caller accepts in ``result_versions``, which no digest covers
+# and which is omitted when unset; a caller naming none is answered the first
+# version.
+RESULT_VERSION = 1
+ADDRESSED_RESULT_VERSION = 2
+RESULT_VERSIONS_FIELDS = ("result_versions",)
+ResultVersion = Annotated[int, Field(strict=True, ge=1)]
 RequestCharge = Annotated[int, Field(strict=True, ge=1, le=MAX_REQUEST_CHARGE)]
 _REQUEST_CHARGE = TypeAdapter(RequestCharge)
 
@@ -95,6 +103,7 @@ class IssuanceRequest(_IssuanceContract):
     accepted_terms: dict[str, Any] | None = None
     terms_digest: str | None = Field(default=None, pattern=DIGEST_PATTERN)
     request_charge: RequestCharge | None = None
+    result_versions: list[ResultVersion] | None = Field(default=None, min_length=1, max_length=16)
 
     @model_validator(mode="after")
     def validate_accepted_terms(self) -> Self:
@@ -110,15 +119,15 @@ class IssuanceRequest(_IssuanceContract):
     # Unannotated: a return annotation would replace the published serialisation schema.
     @model_serializer(mode="wrap")
     def _omit_unset_terms(self, handler: SerializerFunctionWrapHandler):
-        return omit_unset(handler(self), ACCEPTED_TERMS_FIELDS)
+        return omit_unset(handler(self), ACCEPTED_TERMS_FIELDS + RESULT_VERSIONS_FIELDS)
 
 
 class IssuanceResult(_IssuanceContract):
     """The committed grant as its requester sees it; the bearer secret never serializes.
 
-    ``base_url`` is the address buyers call, as the authority resolved it when
-    it committed the grant. It is no input of the request, so no digest covers
-    it, and it is omitted where the authority recorded none.
+    ``base_url`` is the address buyers call, as the authority resolved it. It
+    is no input of the request, so no digest covers it. The second result
+    version carries it and the first never does.
     """
 
     schema: str = Field(pattern=RESULT_SCHEMA_PATTERN)
@@ -148,6 +157,8 @@ class IssuanceResult(_IssuanceContract):
     def validate_result(self) -> Self:
         if self.grant_id != self.fulfillment_id:
             raise ValueError("grant_id must equal fulfillment_id")
+        if self.schema.endswith(".v2") != (self.base_url is not None):
+            raise ValueError("the second result version, and it alone, carries base_url")
         if self.key_mode == "existing" and self.secret is not None:
             raise ValueError("existing-key top-up must not return a secret")
         if self.secret is not None and not self.secret.startswith(f"{self.key_id}."):
@@ -235,11 +246,12 @@ def issuance_result_model(label: IssuanceLabel) -> type[IssuanceResult]:
         return result
 
     schema = label.issuance_result_schema
+    addressed = label.addressed_issuance_result_schema
     return create_model(
         "IssuanceResult",
         __base__=IssuanceResult,
         __validators__={"holds_under_label": model_validator(mode="after")(holds_under_label)},
-        schema=(Literal[schema], schema),  # type: ignore[valid-type]
+        schema=(Literal[schema, addressed], schema),  # type: ignore[valid-type]
     )
 
 
@@ -256,6 +268,7 @@ def issuance_request(
     accepted_terms: dict[str, Any] | None = None,
     terms_digest: str | None = None,
     request_charge: int | None = None,
+    result_versions: list[int] | None = None,
 ) -> IssuanceRequest:
     """One grant's command under ``label``, its identity and digest computed from the inputs."""
 
@@ -287,4 +300,5 @@ def issuance_request(
         accepted_terms=accepted_terms,
         terms_digest=terms_digest,
         request_charge=request_charge,
+        result_versions=result_versions,
     )

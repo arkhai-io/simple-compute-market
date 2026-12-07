@@ -14,9 +14,9 @@ import json
 import secrets as _secrets
 import threading
 from datetime import timezone
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping, Optional, Sequence
 
-from arkhai_api.issuance import accepted_terms_digest
+from arkhai_api.issuance import ADDRESSED_RESULT_VERSION, accepted_terms_digest
 from market_identity import Identity, IdentityScheme, canonical_json
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
@@ -183,16 +183,20 @@ class KeysService:
         accepted_terms: Mapping[str, Any] | None = None,
         terms_digest: str | None = None,
         request_charge: int | None = None,
+        result_versions: Sequence[int] | None = None,
     ) -> dict[str, Any]:
         """Atomically commit one immutable grant under ``fulfillment_id``.
 
         Accepted terms are stored beside the grant and read back only through
         ``verify`` and ``list_grants``; the result is the same with or without them.
 
-        Where the resource is a route, the result carries the route's address,
-        recorded beside the grant; a repeat returns the recorded one. The
-        address is no input of the request, so no digest or replay comparison
-        covers it.
+        ``result_versions`` are the result versions the caller accepts, which
+        no digest or replay comparison covers. To a caller accepting the
+        version that carries an address, a grant over a route answers that
+        version with the route's address, recorded beside the grant; a repeat
+        returns the recorded one, and a repeat of a grant with none recorded
+        records and returns the route's then. Any other caller is answered the
+        first version, with no address and none recorded.
         """
 
         owner = _principal(owner_scheme, owner_id, field="owner")
@@ -217,8 +221,10 @@ class KeysService:
             accepted_terms=terms,
             terms_digest=terms_digest,
             request_charge=request_charge,
+            result_versions=None if result_versions is None else list(result_versions),
         )
         pinned = (terms_digest, request_charge)
+        addressed = ADDRESSED_RESULT_VERSION in (result_versions or ())
 
         with self._lock, self._session_factory() as db:
             prior = (
@@ -239,7 +245,7 @@ class KeysService:
                     pinned=pinned,
                     prior_terms=db.get(GrantTerms, prior.id),
                 )
-                return self._reissue(db, prior)
+                return self._reissue(db, prior, addressed=addressed)
 
             secret: str | None = None
             if key_target.mode == "existing":
@@ -333,8 +339,7 @@ class KeysService:
             )
             db.add(grant)
             key.balance = new_balance
-            route = db.get(RouteEndpointRecord, resource_id)
-            base_url = None if route is None else str(route.base_url)
+            base_url = self._route_address(db, resource_id) if addressed else None
             try:
                 if terms is not None or base_url is not None:
                     db.flush()
@@ -371,7 +376,7 @@ class KeysService:
                     pinned=pinned,
                     prior_terms=db.get(GrantTerms, prior.id),
                 )
-                return self._reissue(db, prior)
+                return self._reissue(db, prior, addressed=addressed)
             db.refresh(grant)
             return self._grant_result(
                 grant,
@@ -429,7 +434,7 @@ class KeysService:
                 "fulfillment_id is already bound to a different issuance request",
             )
 
-    def _reissue(self, db: Session, prior: CreditGrant) -> dict[str, Any]:
+    def _reissue(self, db: Session, prior: CreditGrant, *, addressed: bool) -> dict[str, Any]:
         """Return the committed grant and rotate only an unused new-key secret."""
 
         key = db.get(ApiKey, prior.key_id)
@@ -450,18 +455,31 @@ class KeysService:
                 secret = _new_secret(key.key_id)
                 key.secret_hash = _hash_secret(secret)
                 db.commit()
+        base_url: str | None = None
+        if addressed:
+            base_url = self._recorded_address(db, prior)
+            if base_url is None:
+                base_url = self._route_address(db, str(prior.resource_id))
+                if base_url is not None:
+                    db.add(GrantAddress(grant_id=prior.id, base_url=base_url))
+                    db.commit()
         return self._grant_result(
             prior,
             key,
             secret=secret,
             already_issued=True,
-            base_url=self._recorded_address(db, prior),
+            base_url=base_url,
         )
 
     @staticmethod
     def _recorded_address(db: Session, grant: CreditGrant) -> str | None:
         recorded = db.get(GrantAddress, grant.id)
         return None if recorded is None else str(recorded.base_url)
+
+    @staticmethod
+    def _route_address(db: Session, resource_id: str) -> str | None:
+        route = db.get(RouteEndpointRecord, resource_id)
+        return None if route is None else str(route.base_url)
 
     def _grant_result(
         self,
@@ -476,11 +494,14 @@ class KeysService:
         committed_at = grant.granted_at
         if committed_at.tzinfo is None:
             committed_at = committed_at.replace(tzinfo=timezone.utc)
-        # Absent, never null, where no address is recorded.
-        address = {} if base_url is None else {"base_url": base_url}
+        # The address is absent, never null, from the first result version.
+        versioned = (
+            {"schema": self._label.issuance_result_schema}
+            if base_url is None
+            else {"schema": self._label.addressed_issuance_result_schema, "base_url": base_url}
+        )
         return {
-            **address,
-            "schema": self._label.issuance_result_schema,
+            **versioned,
             "fulfillment_id": grant.fulfillment_id,
             "grant_id": grant.fulfillment_id,
             "negotiation_id": grant.negotiation_id,
@@ -571,8 +592,14 @@ class KeysService:
             raise IssuanceError(QUOTA_EXHAUSTED, "quota commitment disappeared")
         return str(committed["capacity_reservation_id"])
 
-    def get_credit_issuance(self, fulfillment_id: str) -> dict[str, Any] | None:
-        """Return a committed grant projection without bearer material."""
+    def get_credit_issuance(
+        self, fulfillment_id: str, *, result_version: int | None = None
+    ) -> dict[str, Any] | None:
+        """Return a committed grant projection without bearer material.
+
+        A caller naming the version that carries an address, or a later one,
+        is answered it where the grant records one; a read records nothing.
+        """
 
         with self._lock, self._session_factory() as db:
             grant = (
@@ -590,7 +617,11 @@ class KeysService:
                 key,
                 secret=None,
                 already_issued=True,
-                base_url=self._recorded_address(db, grant),
+                base_url=(
+                    self._recorded_address(db, grant)
+                    if result_version is not None and result_version >= ADDRESSED_RESULT_VERSION
+                    else None
+                ),
             )
 
     # ------------------------------------------------------------------

@@ -13,6 +13,7 @@ from arkhai_api_authority import (
     AuthorityRouteService,
     KeysService,
     ProviderRouteService,
+    RouteLedger,
     RouteRegistry,
     SystemRouteService,
     create_db_engine,
@@ -51,7 +52,7 @@ def initialise_database(engine: Engine) -> None:
 def build_capacity_ledger(
     session_factory: "sessionmaker[Session]",
 ) -> CapacityLedgerService:
-    """The site ledger over the service's database.
+    """The site ledger over the service's database, which declares no resource a route is registered under.
 
     Its pool reader is the pool authority's, over the ``resource_pools`` table
     the service seeds, with no host requirement: a quota is delivered through
@@ -61,7 +62,7 @@ def build_capacity_ledger(
     invariant either, since quota resources carry no host, and a quota is
     counted in the ledger's neutral ``units``.
     """
-    return CapacityLedgerService(
+    return RouteLedger(
         session_factory=session_factory,
         pool_facts=ResourcePoolFacts(),
     )

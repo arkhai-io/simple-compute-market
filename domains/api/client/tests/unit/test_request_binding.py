@@ -46,7 +46,7 @@ def _request(quantity: int = 2):
 ISSUANCE = _request()
 CALLS = {
     operations.ISSUE: (module._issue(ISSUANCE, 30.0), ISSUANCE.fulfillment_id),
-    operations.ISSUANCE_GET: (module._issuance_get("f-1", 10.0), "f-1"),
+    operations.ISSUANCE_GET: (module._issuance_get("f-1", None, 10.0), "f-1"),
     operations.KEY_GET: (module._key_get("k1", 10.0), "k1"),
     operations.KEYS_LIST: (module._keys_list("active", None, 10.0), None),
     operations.KEY_GRANTS_LIST: (module._key_grants_list("k1", 10.0), "k1"),
@@ -315,10 +315,36 @@ def _answer(**fields) -> dict:
     }
 
 
+def test_a_route_identity_is_escaped_in_the_path_and_signed_as_itself():
+    call = module._route_put("weather quota?#100%", _ROUTE, 10.0)
+
+    assert call.path == "/api/v1/routes/weather%20quota%3F%23100%25"
+    assert call.resource == "weather quota?#100%"
+    stated = _stated(_prepared(call, role=ADMIN_ROLE), canonical_json(call.body))
+    assert stated is not None and stated.resource == "weather quota?#100%"
+    with pytest.raises(ValueError):
+        module._route_put("a/b", _ROUTE, 10.0)
+
+
+@pytest.mark.parametrize("client_class", [AuthorityClient, SyncAuthorityClient])
+def test_a_client_names_the_result_versions_it_was_given_and_none_otherwise(client_class):
+    naming_none = client_class("http://authority", label=LABEL)
+    accepting = client_class("http://authority", label=LABEL, result_versions=(2, 1))
+
+    assert (naming_none._accepting(), naming_none._read_version()) == ({}, None)
+    assert (accepting._accepting(), accepting._read_version()) == ({"result_versions": [1, 2]}, 2)
+    read = module._issuance_get("f-1", 2, 10.0)
+    assert read.params == {"result_version": 2}
+    assert module._issuance_get("f-1", None, 10.0).params is None
+    with pytest.raises(ValueError):
+        client_class("http://authority", label=LABEL, result_versions=())
+
+
 def test_an_issuance_result_carries_the_address_the_authority_returned():
     model = issuance_result_model(LABEL)
 
-    issued = module._issued(model, httpx.Response(200, json=_answer(base_url="https://api.provider.example")))
+    addressed = _answer(schema=LABEL.addressed_issuance_result_schema, base_url="https://api.provider.example")
+    issued = module._issued(model, httpx.Response(200, json=addressed))
     plain = module._issued(model, httpx.Response(200, json=_answer()))
 
     assert issued.base_url == "https://api.provider.example"

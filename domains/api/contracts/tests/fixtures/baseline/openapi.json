@@ -421,6 +421,23 @@
             "title": "Resource Id",
             "type": "string"
           },
+          "result_versions": {
+            "anyOf": [
+              {
+                "items": {
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                "maxItems": 16,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Versions"
+          },
           "schema": {
             "const": "arkhai.api-credits.issuance-request.v1",
             "default": "arkhai.api-credits.issuance-request.v1",
@@ -537,8 +554,11 @@
             "type": "string"
           },
           "schema": {
-            "const": "arkhai.api-credits.issuance-result.v1",
             "default": "arkhai.api-credits.issuance-result.v1",
+            "enum": [
+              "arkhai.api-credits.issuance-result.v1",
+              "arkhai.api-credits.issuance-result.v2"
+            ],
             "title": "Schema",
             "type": "string"
           },
@@ -1009,7 +1029,8 @@
           },
           "route_id": {
             "maxLength": 255,
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "minLength": 1,
+            "pattern": "^[^/]+$",
             "title": "Route Id",
             "type": "string"
           }
@@ -1174,7 +1195,7 @@
       },
       "RouteEndpoint": {
         "additionalProperties": false,
-        "description": "The address buyers call: an absolute ``http`` or ``https`` URL, never probed.",
+        "description": "The address buyers call, kept as given and never probed.\n\nAn absolute ``http`` or ``https`` URL with a host, holding no whitespace or\ncontrol character, no credentials, no query and no fragment, and any port\nit states in range.",
         "properties": {
           "base_url": {
             "maxLength": 2048,
@@ -2023,6 +2044,25 @@
             "schema": {
               "title": "Fulfillment Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "The result version the caller accepts; the first when unset.",
+            "in": "query",
+            "name": "result_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The result version the caller accepts; the first when unset.",
+              "title": "Result Version"
             }
           }
         ],

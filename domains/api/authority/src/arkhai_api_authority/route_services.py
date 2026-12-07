@@ -95,6 +95,7 @@ class AuthorityRouteService:
                 accepted_terms=request.accepted_terms,
                 terms_digest=request.terms_digest,
                 request_charge=request.request_charge,
+                result_versions=request.result_versions,
             )
         except IssuanceError as exc:
             logger.info("[ISSUANCE] refused fulfillment=%s: %s", request.fulfillment_id, exc.reason)
@@ -112,8 +113,8 @@ class AuthorityRouteService:
         )
         return result
 
-    def get_issuance(self, fulfillment_id: str) -> dict[str, Any]:
-        result = self._keys.get_credit_issuance(fulfillment_id)
+    def get_issuance(self, fulfillment_id: str, *, result_version: int | None = None) -> dict[str, Any]:
+        result = self._keys.get_credit_issuance(fulfillment_id, result_version=result_version)
         if result is None:
             raise RouteRefusal(404, {"detail": "issuance not found"})
         return result

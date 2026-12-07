@@ -15,6 +15,7 @@ from arkhai_api_authority.keys_service import IssuanceError, KeysService, derive
 from arkhai_api_authority.migrations import authority_chain
 from arkhai_api_authority.profile import AuthorityConfig, CapacityProfile
 from arkhai_api_authority.resource_inventory import route_resource_inventory
+from arkhai_api_authority.route_ledger import RouteLedger
 from arkhai_api_authority.route_services import (
     AuthorityRouteService,
     ProviderRouteService,
@@ -37,6 +38,7 @@ __all__ = [
     "ProviderRouteService",
     "ResolvedReplayStore",
     "RouteDefinitionsRejected",
+    "RouteLedger",
     "RouteRefusal",
     "RouteRegistrationError",
     "RouteRegistry",

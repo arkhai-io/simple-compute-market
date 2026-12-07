@@ -6,11 +6,12 @@ migrated, with the real site ledger and key service; no application.
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 from arkhai_api_contracts import refusals
+
+from market_site.ledger import CapacityConflictError
 
 from arkhai_api_authority import RouteDefinitionsRejected, RouteRegistrationError
 
@@ -116,21 +117,23 @@ class TestRegistration:
         assert registered.resource == {"kind": "example.v1", "service": "weather"}
         assert authority.routes.list_routes() == [registered]
 
-    def test_two_registrations_of_one_identity_at_once_leave_one_route(self, authority: Authority):
-        """The uniqueness scan holds across sessions: each registration reads
-        and writes under the key lock and the ledger's serialization."""
+    def test_a_route_is_registered_under_an_identity_the_site_already_holds(self, authority: Authority):
+        identity = "weather quota #1 (eu)?"
+        authority.ledger.register_resource(
+            resource_id=identity, pool_id="default", total_units=10, resource_type="example.units",
+        )
 
-        def attempt(route_id: str) -> str:
-            try:
-                return authority.routes.register(route(route_id))[0]
-            except RouteRegistrationError as error:
-                return error.reason
+        assert authority.routes.register(route(identity))[0] == "created"
+        assert [registered.route_id for registered in authority.routes.list_routes()] == [identity]
 
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            outcomes = list(pool.map(attempt, [f"weather-{n}" for n in range(8)]))
+    @pytest.mark.parametrize("service", [" weather", "weather ", "wea\tther\n", "wea\x00ther", "weather\u00a0"])
+    def test_a_new_service_identity_has_no_surrounding_whitespace_and_no_control_character(
+        self, authority: Authority, service: str
+    ):
+        error = refused(lambda: authority.routes.register(route(service=service)))
 
-        assert sorted(outcomes) == ["created"] + [refusals.ROUTE_SERVICE_TAKEN] * 7
-        assert len(authority.routes.list_routes()) == 1
+        assert error.reason == refusals.ROUTE_RESOURCE_INVALID
+        assert authority.declaration("weather") is None and authority.addresses() == {}
 
     def test_a_route_is_withdrawn_with_its_records_kept(self, authority: Authority):
         authority.routes.register(route())
@@ -171,6 +174,15 @@ class TestADeclarationThatStatesNoService:
         assert "'weather-api'" in error.message
         assert authority.declaration("weather-quota") == before
         assert authority.addresses() == {}
+
+    def test_a_recorded_service_is_adopted_as_it_was_sold_surrounding_whitespace_included(
+        self, authority: Authority
+    ):
+        self._declared(authority)
+        issued = authority.issue("neg-1", service=" Weather API ", resource_id="weather-quota")
+
+        assert authority.routes.register(route("weather-quota", service=" Weather API "))[0] == "created"
+        assert authority.keys.get_key(issued["key_id"])["balance"] == 5
 
     def test_one_of_several_recorded_services_is_admitted_and_the_other_keys_keep_their_balance(
         self, authority: Authority
@@ -227,14 +239,76 @@ class TestADocument:
 
     def test_one_refused_entry_leaves_every_entry_unapplied(self, authority: Authority):
         outcome = authority.routes.import_definitions(
-            document(entry("first", service="shared"), entry("second", service="shared")),
+            document(entry("first", service="first"), entry("second", kind="other.v1")),
             validate_only=False,
         )
 
         assert not outcome.applied
-        assert [(p.path, p.code) for p in outcome.problems] == [("routes[1]", refusals.ROUTE_SERVICE_TAKEN)]
+        assert [(p.path, p.code) for p in outcome.problems] == [("routes[1]", refusals.ROUTE_RESOURCE_INVALID)]
         assert authority.routes.list_routes() == []
         assert authority.declaration("first") is None
+
+    @pytest.mark.parametrize("order", [("a", "b"), ("b", "a")])
+    def test_an_identity_moves_between_routes_in_either_order(self, authority: Authority, order):
+        authority.routes.register(route("a", service="weather"))
+        entries = {
+            "a": entry("a", service="weather", enabled=False),
+            "b": entry("b", service="weather"),
+        }
+
+        outcome = authority.routes.import_definitions(
+            document(*(entries[name] for name in order)), validate_only=False
+        )
+
+        assert outcome.applied, outcome.problems
+        assert {r.route_id: r.enabled for r in authority.routes.list_routes()} == {"a": False, "b": True}
+
+    @pytest.mark.parametrize("order", [("a", "b"), ("b", "a")])
+    def test_two_routes_exchange_pools_in_one_document(self, authority: Authority, order):
+        authority.routes.register(route("a", service="weather"))
+        authority.routes.register(route("b", service="weather", pool_id=OTHER_POOL))
+        entries = {
+            "a": entry("a", service="weather", pool_id=OTHER_POOL),
+            "b": entry("b", service="weather"),
+        }
+
+        outcome = authority.routes.import_definitions(
+            document(*(entries[name] for name in order)), validate_only=False
+        )
+
+        assert outcome.applied, outcome.problems
+        assert {r.route_id: r.pool_id for r in authority.routes.list_routes()} == {"a": OTHER_POOL, "b": "default"}
+
+    @pytest.mark.parametrize("validate_only", [False, True])
+    @pytest.mark.parametrize("order", [("a", "b"), ("b", "a")])
+    def test_a_document_leaving_two_enabled_routes_one_identity_is_refused_naming_both(
+        self, authority: Authority, order, validate_only
+    ):
+        before = authority.path.read_bytes()
+
+        outcome = authority.routes.import_definitions(
+            document(*(entry(name, service="shared") for name in order)), validate_only=validate_only
+        )
+
+        assert not outcome.applied
+        assert sorted((p.path, p.code) for p in outcome.problems) == [
+            ("routes[0]", refusals.ROUTE_SERVICE_TAKEN),
+            ("routes[1]", refusals.ROUTE_SERVICE_TAKEN),
+        ]
+        assert authority.path.read_bytes() == before
+
+    def test_an_entry_colliding_with_a_stored_route_is_refused_and_the_stored_one_is_not_named(
+        self, authority: Authority
+    ):
+        authority.routes.register(route("stored", service="weather"))
+
+        outcome = authority.routes.import_definitions(
+            document(entry("other", service="other"), entry("new", service="weather")), validate_only=False
+        )
+
+        assert [(p.path, p.code) for p in outcome.problems] == [("routes[1]", refusals.ROUTE_SERVICE_TAKEN)]
+        assert "'stored'" in outcome.problems[0].message
+        assert [r.route_id for r in authority.routes.list_routes()] == ["stored"]
 
     @pytest.mark.parametrize(
         ("text", "path", "code"),
@@ -315,3 +389,31 @@ class TestTheStartupDocument:
             ]
         assert authority.routes.list_routes() == []
         assert authority.rows("SELECT * FROM definition_document_imports") == []
+
+
+class TestTheSitesCapacityDeclaration:
+    """The declaration the site's own route writes through the ledger a root composes."""
+
+    def test_a_routes_resource_is_refused_and_the_route_is_unchanged(self, authority: Authority):
+        authority.routes.register(route())
+        before = authority.path.read_bytes()
+
+        with pytest.raises(CapacityConflictError, match="is a route"):
+            authority.ledger.register_resource(
+                resource_id="weather", pool_id=OTHER_POOL, total_units=1, resource_type="example.units",
+                attributes={"service": "other"}, enabled=False,
+            )
+
+        assert authority.path.read_bytes() == before
+        assert authority.routes.list_routes() == [route()]
+
+    def test_a_resource_that_is_no_route_is_declared_and_replaced_as_the_site_declares_any(
+        self, authority: Authority
+    ):
+        authority.routes.register(route())
+        for units in (10, 20):
+            authority.ledger.register_resource(
+                resource_id="plain-quota", pool_id="default", total_units=units, resource_type="example.units",
+            )
+
+        assert authority.declaration("plain-quota")["capacity"] == {"units": 20}

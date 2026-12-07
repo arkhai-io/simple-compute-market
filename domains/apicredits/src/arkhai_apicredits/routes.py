@@ -5,27 +5,21 @@
 
 from __future__ import annotations
 
-from typing import ClassVar, Literal
+from typing import ClassVar, Final, Literal
 
-from arkhai_api_contracts.models import RouteResource
-from pydantic import Field, field_validator
+from arkhai_api_contracts.models import RouteResource, ServiceIdentity
+from pydantic import Field
 
-API_CREDITS_ROUTE_KIND = "apicredits.v1"
+#: The block's own contract, which is not the listing's kind.
+API_CREDITS_ROUTE_KIND: Final = "api_credits.route.v1"
 
 
 class ApiCreditsRouteResource(RouteResource):
     KIND: ClassVar[str] = API_CREDITS_ROUTE_KIND
 
-    kind: Literal["apicredits.v1"]
-    service: str = Field(min_length=1, max_length=255)
+    kind: Literal[API_CREDITS_ROUTE_KIND]  # type: ignore[valid-type]
+    service: ServiceIdentity
     openapi_url: str | None = Field(default=None, min_length=1)
-
-    @field_validator("service")
-    @classmethod
-    def _non_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("must be non-empty")
-        return value
 
     @property
     def service_identity(self) -> str:

@@ -33,7 +33,9 @@ creates each listing from a request's arguments.
 - **The address at issuance.** Issuance refuses a resource with no route —
   retryably while a declared resource awaits its route, finally otherwise —
   and a request naming another service than the route's; it returns the
-  route's address and records it with the grant. The delivery
+  route's address, in a new version of the issuance result that a caller
+  asks for, and records it with the grant. A storefront of the earlier
+  release is answered as before. The delivery
   carries it as the buyer's base URL, and the storefront records it as the
   address issued. The key's secret still travels through the storefront's
   private result; removing that store is
@@ -93,8 +95,9 @@ creates each listing from a request's arguments.
   libraries; the inference and API-credits domains, storefronts, service
   roots and buyer plugins; the inference gateway's card; both stacks and
   lanes; the registry's inference filter specification.
-- Wire: route registration, import and read routes; the issuance response
-  gains the address and three refusals; the model card loses `endpoint` and
+- Wire: route registration, import, export and read routes; the issuance
+  result gains a version carrying the address, the request names the result
+  versions it accepts, and issuance gains three refusals; the model card loses `endpoint` and
   gains `api_style`; `publish-from-quota` is removed. Database: the
   authority's endpoint record and the address recorded with a grant; a new
   listing source envelope version at the storefront. Deployment: a
@@ -161,7 +164,8 @@ creates each listing from a request's arguments.
 - D10: the upgrade of a deployed API-credit pair —
   `openspec/specs/deployment-state/spec.md`; `docs/operator-handbook.md`,
   including where the service a resource was sold as is read from;
-  `docs/release-handbook.md`, "Compatibility to retire"; the inference filter
+  `docs/release-handbook.md`, "Compatibility to retire", for the seed and for
+  the earlier issuance result version; the inference filter
   specification's version in `openspec/specs/inference/spec.md`;
   `docs/development/TESTING.md`; `docs/development/ROADMAP.md`.
 

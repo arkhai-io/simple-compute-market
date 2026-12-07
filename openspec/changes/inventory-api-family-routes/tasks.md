@@ -303,6 +303,162 @@ Touches `domains/api/authority` (`keys_service.py`, `models.py`,
       bare-metal suite, as in section 1. End-to-end: confirmed none reads
       the address; lanes not run in this session.
 
+### Review round 1
+
+Fixes accepted at the triage of implementation review 03
+(`reviews/03-implementation.triage.md`), in the packages sections 1–3 touched.
+
+- [x] R1.1 **Route identities (F1).** Admit as a route's identity what the
+      site admits as a resource's, one to 255 characters with no `/`, and
+      escape it in the client's request path (D2). Unit tests of the model
+      and the client's path; a library integration test registering a route
+      over an existing declaration whose identity the earlier pattern
+      refused.
+      Done: `Route.route_id` is one to 255 characters with no `/` — `.`,
+      `..` and control characters included, as the site admits them, which
+      a path cannot address reliably: for the review — and the
+      client escapes each path parameter as one segment, signing the
+      identity itself. Unit: the contracts' `test_models.py` and the
+      client's `test_request_binding.py`. Library integration: a route
+      registered over a declaration named `weather quota #1 (eu)?`
+      (`test_routes.py`). Not exercised over HTTP with such an identity.
+- [x] R1.2 **The address rule (F2).** Refuse an address holding whitespace
+      or a control character, credentials, a query, a fragment, or a port out
+      of range, keeping the string as given (D2). Unit tests of each refused
+      form and of an IPv6 literal, a percent-encoded path, and
+      `http://inference-gateway:8090/v1` admitted unchanged.
+      Done in `RouteEndpoint`; the string is kept as given, and a colon
+      with no port is refused too. Unit: seven admitted forms and
+      twenty-two refused in the contracts' `test_models.py`.
+- [x] R1.3 **The service identity (F8).** One type in the contracts package
+      for a block's service identity, one to 255 characters, used by both
+      domains' blocks; refuse surrounding whitespace and control characters
+      only where no grant on the resource records the identity (D4). Unit
+      tests, and a library integration test adopting a resource whose grants
+      record a service with surrounding whitespace.
+      Done: `ServiceIdentity` in `arkhai_api_contracts.models`, used by
+      both blocks; the registry refuses surrounding whitespace and
+      unprintable characters, as `route_resource_invalid`, only where no
+      grant on the resource records the identity. Unit: both domains'
+      `test_route_resource.py`. Library integration: five refused new
+      identities, and a resource whose grant records ` Weather API `
+      adopted under it.
+- [x] R1.4 **The block kinds.** `inference.route.v1` and
+      `api_credits.route.v1`, each defined once in its domain's package and
+      naming the block's own contract (D2). Update the tests and the view
+      key they assert.
+      Done: `INFERENCE_ROUTE_KIND` and `API_CREDITS_ROUTE_KIND`, each the
+      one definition its block's `kind` and `KIND` read; tests and view
+      keys updated.
+- [x] R1.5 **A route's declaration is the route's (F4).** Resolve, in both
+      service roots, a ledger whose capacity resource declaration refuses, as
+      a conflict, a resource that has an endpoint record, taking the key
+      service's lock before the ledger's serialization as a registration
+      does; a resource with none is declared as before (D4). Library
+      integration tests: a route's declaration unchanged after a refused
+      declaration; a resource that is no route still declared. Application
+      integration test per root: the site's capacity declaration answers 409
+      for a route. Seed the unreadable block of the resource-inventory tests
+      in the database directly.
+      Done without a `kit/site` change: `RouteLedger`
+      (`arkhai_api_authority.route_ledger`) subclasses the site's ledger
+      and overrides `register_resource`, the one method the site's
+      capacity route calls, refusing a resource with an endpoint record as
+      a `CapacityConflictError` under the key service's lock and then the
+      ledger's serialization; both roots compose it. Library integration:
+      `TestTheSitesCapacityDeclaration`. Application integration: a 409
+      through the site's admin client in each service's `test_routes.py`,
+      signed as the seller, whom the declaration still admits until
+      section 6. The inventory tests write the unreadable block with SQL.
+      Only that method is guarded: the ledger's in-session registration,
+      which the registry alone calls in these roots, is not, so D4's
+      "every path" holds by what the roots compose. The subclass refuses
+      what its base performs, which `implementation.md` warns against; the
+      base already raises the same error for its own conflicts.
+- [x] R1.6 **A document is judged as a whole (F6).** Judge one enabled route
+      per service identity of the routes as the whole document leaves them,
+      reporting each named entry in a collision and no collision that names
+      none; a single registration keeps its check (D5). Library integration
+      tests: both orders of a withdrawal and an enabling apply alike; two
+      routes exchange pools in one document; two enabled entries of one
+      identity are refused in either order with nothing written; the
+      validating mode reports the same.
+      Done: a document's entries are written without the per-entry
+      identity check, then every named entry left sharing an identity with
+      another enabled route of its pool is reported. Library integration:
+      the move, the exchange and the two-entry collision each in both
+      orders, the collision in the validating mode too, and, in one order,
+      an entry colliding with a stored route the document does not name.
+- [x] R1.7 **The result's version (F3).** A result carrying an address is
+      `issuance-result.v2`; the request keeps its version and digest and
+      names, outside the digest, the result versions its caller accepts; the
+      authority answers `v2` with the address only to a caller accepting it
+      and `v1` otherwise; the family's client accepts both and asks for `v2`;
+      a repeat of a grant with no recorded address, from a caller accepting
+      `v2`, records and returns the route's address (D8). Unit tests of the
+      models and digests, including that a request with and without the
+      accepted versions has one digest; library integration tests of each
+      case; an application integration test per root that a request naming
+      no version is answered `v1` over a route. Re-record the baselines.
+      Done: `IssuanceLabel.addressed_issuance_result_schema`;
+      `IssuanceRequest.result_versions`, omitted when unset and in no
+      digest; `IssuanceResult` and `IssuanceResponse` admit both versions,
+      the second carrying `base_url` and the first never. The key service
+      records an address only for a caller accepting version 2, and on
+      such a caller's repeat of a grant with none recorded. A caller
+      accepting version 2 over a resource with no endpoint record is
+      answered version 1 until section 6 refuses it. The replay taken on a
+      concurrent duplicate insert is by reading only. Unit: one
+      digest with and without the field, equal to the recorded pin
+      (`domains/api/tests/unit/test_issuance_pins.py`). Library
+      integration: `test_issuance_address.py` (10 passed). Application
+      integration per root, and the baselines re-recorded (`openapi.json`
+      alone changed).
+      Two readings the design does not state, for the review: the client
+      names versions only when constructed with `result_versions`, so no
+      storefront asks for version 2 until 6.3 passes it; and the read,
+      `GET /api/v1/issuance/{id}`, takes the accepted version as the query
+      `result_version`, answers version 2 only where an address is
+      recorded, and records nothing.
+      Read at `marketplace-v0.4.0`: its request names no version, so its
+      answer is version 1 with no unknown field; not run against that
+      release's client.
+- [x] R1.8 **Absent, not null (F7).** Assert through the typed client that a
+      `v1` answer's fields do not include the address, for an issuance and
+      its read.
+      Done: both services assert `"base_url" not in
+      answer.model_fields_set` on a version 1 issuance and its read.
+- [x] R1.9 **Controlled interleavings (F5).** Replace the thread race in the
+      routes' integration tests with a registration paused after its
+      declaration is written and a second, of the same identity, held at the
+      lock, on the site ledger tests' pattern, with bounded waits and durable
+      rows asserted; add the same for an issuance against a registration,
+      and for R1.5's refusal against a registration.
+      Done: `test_route_interleavings.py` replaces the thread race. A
+      test-only ledger subclass pauses the registering thread after its
+      declaration is written; the registration resumes only once the second
+      actor has asked for the lock, each wait bounded at ten seconds, and
+      the final rows show the order. The tests replace the instances'
+      lock attributes with a reporting lock, as the site ledger's do. Three cases: a second registration, an issuance,
+      and the site's declaration.
+- [x] R1.10 **Verification.** `make -C domains/api/authority test`, `make -C
+      domains/api/contracts test`, `make -C domains/api/client test`, `make
+      -C domains/inference test`, `make -C domains/apicredits test`, the two
+      service suites, the pre-commit run.
+      End-to-end: `e2e_credits_deal`, `e2e_credits_payment_deal` and
+      `e2e_inference_deal` show a storefront naming no result version is
+      answered as before, since no storefront asks for `v2` until section 6.
+      Done: vocabulary 81 passed, authority 192, contracts 106, client 50,
+      selling 239 (source unchanged); `make -C domains/inference test` 207
+      + 59 + 92 + 22 + 45; `make -C domains/apicredits test` 27
+      + 149 + 297 + 73 + 13. No
+      version moves: each package was stepped once for this change in
+      sections 1 and 3. The pre-commit run reports only the four accepted
+      `owner` lines; its local `make test` stops at the Linux-only
+      bare-metal suite. End-to-end: the lanes were not run in this session,
+      so that a storefront naming no version is answered as before rests on
+      the application tests and on validation's pipeline.
+
 ## 4. Derivation in the selling library
 
 Delivers listing derivation from routes and offers inside the family's
@@ -393,15 +549,18 @@ Touches `domains/api/authority` (`admission.py`, `keys_service.py`,
       declaration in the family authority's own route table, leaving the
       site kit's contracts as they are (D5). Application integration test
       per service root: a seller's declaration is refused.
-- [ ] 6.2 Judge the route in issuance after the repeat lookup and before the
+- [ ] 6.2 Judge the route in issuance, for a caller accepting the result
+      version that carries an address, after the repeat lookup and before the
       key: `route_not_registered` (503) for a declaration with no endpoint
       record, the hold kept; `route_unavailable` (409) for no declaration, and
       for a route not enabled with no live hold, a hold placed while enabled
       committing; `route_service_mismatch` (409) for another service than the
       route's (D8). Library integration tests, one per scenario, including a
       top-up naming another service and a repeat after withdrawal.
-- [ ] 6.3 In the selling library, retry an issuance refused as a route not
-      registered with no failure action, for as long as the purchase is
+- [ ] 6.3 In the selling library, ask for the result version that carries
+      an address, raising the library's and both storefronts' bound on the
+      family vocabulary to the release that defines it; retry an issuance
+      refused as a route not registered with no failure action, for as long as the purchase is
       re-driven; deliver and record, as the address issued, the address the
       result carried, serving it from that record; retain the authority's
       signed answer as received; state no address in signed issuance
@@ -516,7 +675,11 @@ beside them, `e2e-tests` (`compose.inference-lane.yml`,
       balance unchanged; a document naming a service none of a resource's
       grants records stops the service; a storefront database holding earlier
       listings closes each with its row kept and publishes a derived
-      successor, with seller state carried (D10).
+      successor, with seller state carried; a purchase the earlier service
+      granted, its answer lost, is repeated by the upgraded storefront and
+      delivered with its route's address, under each mechanism; a request
+      naming no result version is issued and answered as the earlier service
+      answered it (D8, D10).
 - [ ] 8.4 Verification. `make -C e2e-tests test-unit` for the stack and lane
       configuration suites, `make test-release-tooling
       TESTS="scripts/tests/test_lane_compose.py"`, the two service and two
@@ -534,7 +697,8 @@ Implements D7's buyer side, D5 and D10's operating procedure, and
 schema".
 
 Touches `domains/inference/buyer`, `domains/apicredits/buyer`,
-`domains/api/buying`, `docs/operator-handbook.md`,
+`domains/api/buying`, `domains/api/authority`, `domains/api/contracts`,
+`domains/api/client`, `docs/operator-handbook.md`,
 `docs/release-handbook.md`, `docs/cookbooks/vllm-apicredits-seller.md`,
 `docs/development/DEPLOYMENT_AND_CONFIG.md`, `docs/development/TESTING.md`.
 
@@ -549,8 +713,9 @@ Touches `domains/inference/buyer`, `domains/apicredits/buyer`,
       the API-credit pair's upgrade to routes — offers in place of `[seed]`,
       a route per existing quota resource, and that a resource's service is
       the earlier listing's `service_name` (D5, D10).
-- [ ] 9.3 Add the retired `[seed]` table to `docs/release-handbook.md`,
-      "Compatibility to retire" (D10), and rewrite
+- [ ] 9.3 Add the retired `[seed]` table, and the earlier issuance result
+      version the authority still answers, to `docs/release-handbook.md`,
+      "Compatibility to retire" (D8, D10), and rewrite
       `docs/cookbooks/vllm-apicredits-seller.md`'s seed and `base_url` steps
       as a route and an offer (D3).
 - [ ] 9.4 Describe the stacks in
@@ -560,7 +725,16 @@ Touches `domains/inference/buyer`, `domains/apicredits/buyer`,
       `docs/development/TESTING.md`, "4. System Integration Tests
       (End-to-End)", that the api-family lanes mount a route document and
       offers (D5).
-- [ ] 9.5 Verification. `make -C domains/inference/buyer test`, `make -C
+- [ ] 9.4a Serve `GET /api/v1/routes/definitions/export` to the operator
+      alone, answering a route-definitions document that applies unchanged,
+      with its route declaration, client method and re-recorded baselines;
+      say in the operator handbook that it holds registered routes only and
+      cannot write an upgrade's first document (D5). Application integration
+      test: an export applied leaves every route unchanged; a seller is
+      refused.
+- [ ] 9.5 Verification. `make -C domains/api/authority test`, `make -C
+      domains/api/contracts test`, `make -C domains/api/client test`, `make
+      -C domains/inference/buyer test`, `make -C
       domains/apicredits/buyer test`, `make -C domains/api/buying test`,
       `make check-doc-citations CHANGE=inventory-api-family-routes`, the
       pre-commit run.

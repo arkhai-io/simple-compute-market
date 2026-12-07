@@ -171,6 +171,30 @@ def test_each_label_accepts_only_its_own_request():
     assert issuance_request_digest(INFERENCE, request) != request.request_digest
 
 
+def test_the_result_versions_a_caller_accepts_are_outside_the_digest_and_omitted_when_unset():
+    inputs = CASES[0]["inputs"]
+    fields = dict(
+        negotiation_id=inputs["negotiation_id"],
+        owner=Identity.model_validate(inputs["owner"]),
+        service=inputs["service"],
+        resource_id=inputs["resource_id"],
+        quantity=inputs["quantity"],
+        key=KeyDisposition.model_validate(inputs["key"]),
+    )
+    plain = issuance_request(API_CREDITS, **fields)
+    accepting = issuance_request(API_CREDITS, **fields, result_versions=[1, 2])
+
+    assert accepting.request_digest == plain.request_digest == CASES[0]["expected"]["request_digest"]
+    assert issuance_request_digest(API_CREDITS, accepting) == plain.request_digest
+    assert "result_versions" not in plain.model_dump(mode="json")
+    assert accepting.model_dump(mode="json") == {**plain.model_dump(mode="json"), "result_versions": [1, 2]}
+    model = issuance_request_model(API_CREDITS)
+    assert model.model_validate(plain.model_dump(mode="json")).result_versions is None
+    for refused in ([], [0], ["2"], [True]):
+        with pytest.raises(ValidationError):
+            model.model_validate({**plain.model_dump(mode="json"), "result_versions": refused})
+
+
 def test_a_result_holds_only_under_its_label():
     inputs = CASES[0]["inputs"]
     identity = fulfillment_id(API_CREDITS, inputs["negotiation_id"])
@@ -193,10 +217,18 @@ def test_a_result_holds_only_under_its_label():
     result = issuance_result_model(API_CREDITS).model_validate(wire)
     assert result.secret == wire["secret"]
     assert "secret" not in result.model_dump(mode="json")
-    # The address is no part of a grant with none recorded, and is carried when one is.
+    # The first version never carries the address; the second always does.
     assert "base_url" not in result.model_dump(mode="json")
-    addressed = issuance_result_model(API_CREDITS).model_validate({**wire, "base_url": "https://api.provider.example"})
+    second = {**wire, "schema": API_CREDITS.addressed_issuance_result_schema}
+    addressed = issuance_result_model(API_CREDITS).model_validate({**second, "base_url": "https://api.provider.example"})
     assert addressed.model_dump(mode="json")["base_url"] == "https://api.provider.example"
+    for mismatched in ({**wire, "base_url": "https://api.provider.example"}, second):
+        with pytest.raises(ValidationError):
+            issuance_result_model(API_CREDITS).model_validate(mismatched)
+    with pytest.raises(ValidationError):
+        issuance_result_model(API_CREDITS).model_validate(
+            {**wire, "schema": "arkhai.api-credits.issuance-result.v3"}
+        )
     with pytest.raises(ValidationError):
         issuance_result_model(INFERENCE).model_validate({**wire, "schema": INFERENCE.issuance_result_schema})
     with pytest.raises(ValidationError):

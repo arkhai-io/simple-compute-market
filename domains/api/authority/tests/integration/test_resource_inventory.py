@@ -80,11 +80,7 @@ def test_a_declaration_no_route_registered_is_projected_as_the_site_projects_it(
 
 def test_a_route_whose_block_cannot_be_read_projects_the_views_problem(authority: Authority):
     authority.routes.register(route())
-    # The site's capacity declaration replaces a route's declaration whole.
-    authority.ledger.register_resource(
-        resource_id="weather", pool_id="default", total_units=100, resource_type=PROFILE.offering_mode,
-        attributes={"api_resource": {"kind": "example.v1"}, "region": "eu"},
-    )
+    authority.set_attributes("weather", {"api_resource": {"kind": "example.v1"}, "region": "eu"})
 
     row = projected(authority)["weather"]
 
@@ -96,9 +92,7 @@ def test_a_route_whose_block_cannot_be_read_projects_the_views_problem(authority
 
 def test_a_route_whose_declaration_lost_its_block_projects_the_views_problem(authority: Authority):
     authority.routes.register(route())
-    authority.ledger.register_resource(
-        resource_id="weather", pool_id="default", total_units=100, resource_type=PROFILE.offering_mode,
-    )
+    authority.set_attributes("weather", {})
 
     row = projected(authority)["weather"]
 

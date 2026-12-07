@@ -37,6 +37,11 @@ class IssuanceLabel:
         return f"arkhai.{self.name}.issuance-result.v1"
 
     @property
+    def addressed_issuance_result_schema(self) -> str:
+        """The result version that carries the address buyers call."""
+        return f"arkhai.{self.name}.issuance-result.v2"
+
+    @property
     def evidence_protocol(self) -> str:
         return f"arkhai.{self.name}.issuance-evidence.v1"
 

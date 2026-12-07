@@ -13,6 +13,7 @@ def test_a_label_spells_every_schema_string():
     assert label.fulfillment_id_prefix == "weather-fulfillment.v1"
     assert label.issuance_request_schema == "arkhai.weather.issuance-request.v1"
     assert label.issuance_result_schema == "arkhai.weather.issuance-result.v1"
+    assert label.addressed_issuance_result_schema == "arkhai.weather.issuance-result.v2"
     assert label.evidence_protocol == "arkhai.weather.issuance-evidence.v1"
     assert label.evidence_capability == "weather.issuance.v1"
     assert label.portable_fulfillment_ref_schema == "arkhai.weather.portable-fulfillment-ref.v1"

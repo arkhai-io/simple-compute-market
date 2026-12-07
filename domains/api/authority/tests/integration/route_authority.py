@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from arkhai_api_authority import (
     KeysService,
+    RouteLedger,
     RouteRegistry,
     create_db_engine,
     create_session_factory,
@@ -47,7 +49,14 @@ class Authority:
         return dict(self.rows("SELECT route_id, base_url FROM route_endpoints"))
 
     def issue(
-        self, negotiation_id: str, *, service: str, resource_id: str, quantity: int = 5, key_id: str | None = None
+        self,
+        negotiation_id: str,
+        *,
+        service: str,
+        resource_id: str,
+        quantity: int = 5,
+        key_id: str | None = None,
+        result_versions: list[int] | None = None,
     ) -> dict:
         key_mode = "new" if key_id is None else "existing"
         request = issuance_request(
@@ -58,11 +67,19 @@ class Authority:
             fulfillment_id=request.fulfillment_id, negotiation_id=negotiation_id,
             owner_scheme=OWNER.scheme.value, owner_id=OWNER.identifier, service=service,
             resource_id=resource_id, quantity=quantity, key_mode=key_mode, key_id=key_id,
-            request_digest=request.request_digest,
+            request_digest=request.request_digest, result_versions=result_versions,
         )
 
+    def set_attributes(self, resource_id: str, attributes: dict) -> None:
+        """Write a declaration's attributes in the database itself, as nothing the authority serves can for a route."""
+        with sqlite3.connect(self.path) as connection:
+            connection.execute(
+                "UPDATE capacity_buckets SET attributes = ? WHERE backing_resource_id = ?",
+                (json.dumps(attributes), resource_id),
+            )
 
-def compose(tmp_path: Path) -> Authority:
+
+def compose(tmp_path: Path, ledger_class: type[CapacityLedgerService] = RouteLedger) -> Authority:
     path = tmp_path / "authority.db"
     engine = create_db_engine(f"sqlite:///{path}", is_sqlite=True)
     migrate_database(engine, CHAIN)
@@ -75,7 +92,7 @@ def compose(tmp_path: Path) -> Authority:
             )
         )
     session_factory = create_session_factory(engine)
-    ledger = CapacityLedgerService(session_factory, pool_facts=ResourcePoolFacts())
+    ledger = ledger_class(session_factory, pool_facts=ResourcePoolFacts())
     return Authority(
         path=path,
         session_factory=session_factory,

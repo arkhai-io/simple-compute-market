@@ -215,6 +215,7 @@ def seller_client(
     transport: httpx.AsyncBaseTransport | None = None,
     signer: Signer = STOREFRONT_SIGNER,
     role: str = "seller",
+    result_versions: tuple[int, ...] | None = None,
 ) -> AuthorityClient:
     # Read after the composition, which imports the configuration module afresh.
     label = importlib.import_module("apicredits_service.config").ISSUANCE_LABEL
@@ -225,6 +226,7 @@ def seller_client(
         signer=signer,
         expected_authorities=AUTHORITY,
         caller_role=role,
+        result_versions=result_versions,
     )
 
 

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from functools import cache
-from typing import Any, ClassVar, Literal
+import unicodedata
+from typing import Annotated, Any, ClassVar, Literal
 from urllib.parse import urlsplit
 
 from market_identity import Identity
@@ -14,6 +15,7 @@ from pydantic import (
     SerializerFunctionWrapHandler,
     StrictBool,
     StrictInt,
+    StringConstraints,
     create_model,
     field_validator,
     model_serializer,
@@ -59,6 +61,7 @@ __all__ = [
     "RouteEndpoint",
     "RouteListResponse",
     "RouteResource",
+    "ServiceIdentity",
     "UsageListResponse",
     "VerifyRequest",
     "VerifyResponse",
@@ -98,10 +101,11 @@ class IssuanceResponse(BaseModel):
 @cache
 def issuance_response_model(label: IssuanceLabel) -> type[IssuanceResponse]:
     schema = label.issuance_result_schema
+    addressed = label.addressed_issuance_result_schema
     return create_model(
         "IssuanceResponse",
         __base__=IssuanceResponse,
-        schema=(Literal[schema], schema),  # type: ignore[valid-type]
+        schema=(Literal[schema, addressed], schema),  # type: ignore[valid-type]
     )
 
 
@@ -218,11 +222,18 @@ class UsageListResponse(BaseModel):
     total: int
 
 
+# A block's service identity, bounded as an issuance's service is. Whether it
+# may carry surrounding whitespace is the authority's to judge, against the
+# grants a resource already records.
+ServiceIdentity = Annotated[str, StringConstraints(min_length=1, max_length=255)]
+
+
 class RouteResource(BaseModel):
     """What a route serves, as its domain states it.
 
-    A domain binds ``kind`` to its literal, names it as ``KIND``, and answers
-    its service identity: the one fact a grant names and a pool holds once
+    A domain binds ``kind`` to the literal naming this block's own contract,
+    names it as ``KIND``, and answers its service identity, a
+    `ServiceIdentity` field: the one fact a grant names and a pool holds once
     among its enabled routes.
     """
 
@@ -246,7 +257,12 @@ class RouteCapacity(BaseModel):
 
 
 class RouteEndpoint(BaseModel):
-    """The address buyers call: an absolute ``http`` or ``https`` URL, never probed."""
+    """The address buyers call, kept as given and never probed.
+
+    An absolute ``http`` or ``https`` URL with a host, holding no whitespace or
+    control character, no credentials, no query and no fragment, and any port
+    it states in range.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -255,13 +271,23 @@ class RouteEndpoint(BaseModel):
     @field_validator("base_url")
     @classmethod
     def _absolute_http_url(cls, value: str) -> str:
+        if any(character.isspace() or unicodedata.category(character) == "Cc" for character in value):
+            raise ValueError("base_url must hold no whitespace or control character")
         try:
             parts = urlsplit(value)
             host = parts.hostname
+            # Reading the port refuses one that is not a number in range.
+            port = parts.port
         except ValueError as exc:
-            raise ValueError("base_url must be an absolute http or https URL") from exc
+            raise ValueError("base_url must be an absolute http or https URL with a port in range") from exc
         if parts.scheme not in {"http", "https"} or not host:
             raise ValueError("base_url must be an absolute http or https URL")
+        if port == 0 or parts.netloc.endswith(":"):
+            raise ValueError("base_url must state a port in range")
+        if "@" in parts.netloc:
+            raise ValueError("base_url must carry no credentials")
+        if "?" in value or "#" in value:
+            raise ValueError("base_url must carry no query and no fragment")
         return value
 
 
@@ -284,8 +310,8 @@ class RouteDocument(BaseModel):
 class Route(RouteDocument):
     """A registered route, and one entry of a route-definitions document."""
 
-    # One path segment a request binds unescaped.
-    route_id: str = Field(max_length=255, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]*$")
+    # Whatever the site admits as a resource's identity: one path segment.
+    route_id: str = Field(min_length=1, max_length=255, pattern=r"^[^/]+$")
 
 
 class RouteListResponse(BaseModel):

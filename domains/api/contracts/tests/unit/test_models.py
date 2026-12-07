@@ -82,7 +82,7 @@ def test_the_response_is_bound_to_its_label_and_carries_the_secret():
     assert "private" not in repr(response)
     assert "base_url" not in response.model_dump(mode="json")
     addressed = models.issuance_response_model(API_CREDITS).model_validate(
-        {**wire, "base_url": "https://api.provider.example"}
+        {**wire, "schema": API_CREDITS.addressed_issuance_result_schema, "base_url": "https://api.provider.example"}
     )
     assert addressed.model_dump(mode="json")["base_url"] == "https://api.provider.example"
     with pytest.raises(ValidationError):
@@ -170,17 +170,48 @@ def test_a_route_document_is_enabled_unless_it_says_otherwise_and_carries_its_bl
 
 @pytest.mark.parametrize(
     "base_url",
-    ["http://models.provider.example", "https://models.provider.example:8443/v1", "http://127.0.0.1:8000"],
+    [
+        "http://models.provider.example",
+        "https://models.provider.example:8443/v1",
+        "https://models.provider.example/v1/",
+        "http://127.0.0.1:8000",
+        "http://[::1]:8000/v1",
+        "https://api.provider.example/a%20b",
+        "http://inference-gateway:8090/v1",
+    ],
 )
-def test_an_absolute_http_or_https_address_is_admitted(base_url):
+def test_an_absolute_http_or_https_address_is_admitted_and_kept_as_given(base_url):
     assert models.RouteEndpoint(base_url=base_url).base_url == base_url
 
 
 @pytest.mark.parametrize(
     "base_url",
-    ["", "models.provider.example/v1", "/v1", "ftp://models.provider.example", "https://", "https:///v1", "http://[::1"],
+    [
+        "",
+        "models.provider.example/v1",
+        "/v1",
+        "ftp://models.provider.example",
+        "https://",
+        "https:///v1",
+        "http://[::1",
+        " https://api.provider.example",
+        "https://api.provider.example ",
+        "https://api.provider.example/a b",
+        "https://api.provider.example/\nx",
+        "https://api\t.provider.example",
+        "https://api.provider.example/\x7f",
+        "https://user:secret@api.provider.example",
+        "https://user@api.provider.example",
+        "https://api.provider.example/v1?key=1",
+        "https://api.provider.example/v1?",
+        "https://api.provider.example/v1#top",
+        "https://api.provider.example:0",
+        "https://api.provider.example:/v1",
+        "https://api.provider.example:65536",
+        "https://api.provider.example:port",
+    ],
 )
-def test_an_address_that_is_not_an_absolute_http_or_https_url_is_refused(base_url):
+def test_an_address_the_rule_refuses(base_url):
     with pytest.raises(ValidationError):
         models.RouteEndpoint(base_url=base_url)
 
@@ -201,7 +232,12 @@ def test_a_malformed_route_document_is_refused(overrides):
         models.RouteDocument.model_validate(_route_document(**overrides))
 
 
-@pytest.mark.parametrize("route_id", ["", "a/b", "a b", "a?b", "a%2Fb", ".a", "a" * 256])
-def test_a_route_identity_is_one_path_segment(route_id):
+@pytest.mark.parametrize("route_id", ["weather", "svc_quota", "a b", "a?b#c", "100%", ".hidden", "é", "a" * 255])
+def test_a_route_identity_is_whatever_the_site_admits_for_a_resource(route_id):
+    assert models.Route.model_validate(_route_document(route_id=route_id)).route_id == route_id
+
+
+@pytest.mark.parametrize("route_id", ["", "a/b", "/", "a" * 256])
+def test_a_route_identity_is_one_path_segment_of_at_most_255_characters(route_id):
     with pytest.raises(ValidationError):
         models.Route.model_validate(_route_document(route_id=route_id))

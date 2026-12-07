@@ -29,8 +29,10 @@ storefront started while its authority is unreachable still starts, as it does t
 An upgrade of a Compose deployment holding an API-credit storefront and service that a
 release without routes ran MUST keep the service's keys, grants, balances, and quota
 declarations and the storefront's listings and bindings. The service's route-definitions
-document MUST be able to name an existing quota resource as a route, which adopts its
-declaration and adds its address.
+document MUST be able to name an existing quota resource as a route, whatever identity the
+earlier release admitted for it, which adopts its declaration and adds its address. A
+storefront of the earlier release that requests an issuance from the upgraded service MUST
+be answered as the earlier service answered it.
 
 #### Scenario: The operator names existing quota resources as routes
 
@@ -45,6 +47,18 @@ declaration and adds its address.
   for an existing quota resource, a service none of its grants records
 - **THEN** the service stops naming the services recorded, and every key, grant, and
   balance is as it was
+
+#### Scenario: The earlier storefront meets the upgraded service
+
+- **WHEN** a storefront of the earlier release requests an issuance from the upgraded
+  credits service before it is itself upgraded
+- **THEN** the key is issued and the answer is one that storefront accepts
+
+#### Scenario: A purchase granted before the upgrade is repeated after it
+
+- **WHEN** the upgraded storefront repeats an issuance the earlier service granted, whose
+  answer was lost
+- **THEN** the purchase is delivered with its route's address
 
 #### Scenario: The storefront is upgraded after the service
 

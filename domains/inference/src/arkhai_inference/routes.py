@@ -7,13 +7,12 @@ is scoped to and the model server answers under.
 
 from __future__ import annotations
 
-from typing import ClassVar, Literal
+from typing import ClassVar, Final, Literal
 
-from arkhai_api_contracts.models import RouteResource
+from arkhai_api_contracts.models import RouteResource, ServiceIdentity
 from pydantic import Field, field_validator
 
 from arkhai_inference.listings.models import (
-    INFERENCE_KIND,
     MODEL_ID_PATTERN,
     OPENAI_V1_API_STYLE,
     SHA256_PATTERN,
@@ -22,13 +21,16 @@ from arkhai_inference.listings.models import (
     Quantization,
 )
 
+#: The block's own contract, which is not the listing's kind.
+INFERENCE_ROUTE_KIND: Final = "inference.route.v1"
+
 
 class InferenceRouteResource(RouteResource):
-    KIND: ClassVar[str] = INFERENCE_KIND
+    KIND: ClassVar[str] = INFERENCE_ROUTE_KIND
 
-    kind: Literal["inference.v1"]
+    kind: Literal[INFERENCE_ROUTE_KIND]  # type: ignore[valid-type]
     model_id: str = Field(pattern=MODEL_ID_PATTERN)
-    served_model_name: str = Field(min_length=1)
+    served_model_name: ServiceIdentity
     artifact_ref: str = Field(min_length=1)
     artifact_digest: str | None = Field(default=None, pattern=SHA256_PATTERN)
     api_style: Literal["openai.v1"] = OPENAI_V1_API_STYLE
@@ -39,7 +41,7 @@ class InferenceRouteResource(RouteResource):
     supported_parameters: list[str]
     provenance: Provenance
 
-    @field_validator("served_model_name", "artifact_ref")
+    @field_validator("artifact_ref")
     @classmethod
     def _non_blank(cls, value: str) -> str:
         if not value.strip():

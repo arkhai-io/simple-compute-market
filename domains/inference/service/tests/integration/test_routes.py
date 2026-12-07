@@ -21,7 +21,7 @@ from arkhai_api_contracts.models import Route, RouteDocument
 from arkhai_inference.label import INFERENCE_LABEL
 from market_identity import Ed25519Signer, Identity
 from market_identity import canonical_json
-from market_site_client.client import SiteCapacityAdminClient, SiteCapacityClient
+from market_site_client.client import SiteCapacityAdminClient, SiteCapacityAdminClientError, SiteCapacityClient
 from market_site_client.fixtures.resource_pools import validate_resource_pool_projection
 
 from tests.integration.signed_service import (
@@ -40,7 +40,7 @@ ADDRESS = "https://models.provider.example/v1"
 
 def block(served_model_name: str = "llama-3.1-8b", **overrides) -> dict:
     return {
-        "kind": "inference.v1",
+        "kind": "inference.route.v1",
         "model_id": "meta-llama/llama-3.1-8b-instruct",
         "served_model_name": served_model_name,
         "artifact_ref": "hf://meta-llama/Llama-3.1-8B-Instruct",
@@ -130,7 +130,7 @@ async def test_a_block_that_is_not_an_inference_resource_and_a_second_route_for_
 
     seen = {}
     for name, route_id, resource in (
-        ("another domain's kind", "weather", {"kind": "apicredits.v1", "service": "weather"}),
+        ("another domain's kind", "weather", {"kind": "api_credits.route.v1", "service": "weather"}),
         ("an address in the block", "llama-b", block("llama-b", base_url=ADDRESS)),
         ("a served name taken", "llama-2", block()),
     ):
@@ -194,16 +194,15 @@ async def test_the_resource_pool_projection_carries_a_routes_served_facts_as_its
 
     validate_resource_pool_projection(projection)
     ((row,),) = [pool["resources"] for pool in projection["resource_pools"]]
-    assert row["publication_views"] == {"inference.v1": block()}
+    assert row["publication_views"] == {"inference.route.v1": block()}
     assert (row["attributes"], row["enabled"]) == ({}, True)
     assert ADDRESS not in canonical_json(projection).decode()
 
 
-async def test_an_issuance_over_a_route_carries_the_routes_address(app) -> None:
-    await client(app, OPERATOR_SIGNER, "admin").register_route("llama", document())
-    request = issuance_request(
+def purchase(negotiation_id: str):
+    return issuance_request(
         INFERENCE_LABEL,
-        negotiation_id="neg-addressed",
+        negotiation_id=negotiation_id,
         # A development principal never used on any network.
         owner=Identity(scheme="eip191", identifier="0xabcdef0000000000000000000000000000000001"),
         service="llama-3.1-8b",
@@ -212,6 +211,42 @@ async def test_an_issuance_over_a_route_carries_the_routes_address(app) -> None:
         key=KeyDisposition(mode="new"),
     )
 
-    issued = await client(app, STOREFRONT_SIGNER, "seller").submit_issuance(request)
 
-    assert (issued.base_url, issued.balance) == (ADDRESS, 5)
+async def test_a_caller_accepting_the_second_result_version_is_answered_the_routes_address(app) -> None:
+    await client(app, OPERATOR_SIGNER, "admin").register_route("llama", document())
+    storefront = AuthorityClient(
+        BASE_URL, label=INFERENCE_LABEL, transport=httpx.ASGITransport(app=app), signer=STOREFRONT_SIGNER,
+        expected_authorities=AUTHORITIES, result_versions=(1, 2),
+    )
+
+    issued = await storefront.submit_issuance(purchase("neg-addressed"))
+
+    assert (issued.schema, issued.base_url, issued.balance) == (
+        INFERENCE_LABEL.addressed_issuance_result_schema, ADDRESS, 5,
+    )
+    assert (await storefront.get_issuance(issued.fulfillment_id)).base_url == ADDRESS
+
+
+async def test_a_caller_naming_no_result_version_is_answered_the_first_over_a_route(app) -> None:
+    await client(app, OPERATOR_SIGNER, "admin").register_route("llama", document())
+    storefront = client(app, STOREFRONT_SIGNER, "seller")
+    request = purchase("neg-earlier")
+
+    for answer in (await storefront.submit_issuance(request), await storefront.get_issuance(request.fulfillment_id)):
+        assert answer.schema == INFERENCE_LABEL.issuance_result_schema
+        assert "base_url" not in answer.model_fields_set
+
+
+async def test_the_sites_capacity_declaration_is_refused_for_a_route(app) -> None:
+    await client(app, OPERATOR_SIGNER, "admin").register_route("llama", document())
+    capacity = SiteCapacityAdminClient(
+        BASE_URL, signer=STOREFRONT_SIGNER, expected_authorities=AUTHORITIES, transport=httpx.ASGITransport(app=app)
+    )
+
+    with pytest.raises(SiteCapacityAdminClientError) as refused:
+        await capacity.register_resource("llama", total_units=1, resource_type="inference", pool_id="default")
+
+    assert getattr(refused.value, "status_code", None) == 409
+    assert await client(app, STOREFRONT_SIGNER, "seller").list_routes() == [
+        Route(route_id="llama", **document().model_dump())
+    ]

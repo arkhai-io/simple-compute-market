@@ -10,6 +10,9 @@ declaration with no endpoint record is no route.
 Every registration runs under the key service's mutation lock and then the
 ledger's serialization, the order issuance takes them in, so the grants and the
 declarations a registration is judged against cannot change before it commits.
+The site's own capacity declaration, which would replace a route's declaration
+whole, is refused for a route by the ledger a root composes
+(``arkhai_api_authority.route_ledger``).
 
 A route-definitions document names routes under a top-level ``routes`` list,
 each entry a route with its ``route_id``::
@@ -23,7 +26,9 @@ each entry a route with its ``route_id``::
         resource: {kind: example.v1, service: weather}
 
 An entry replaces the route it names whole, a route the document does not name
-is kept, and one refused entry leaves the whole document unapplied. A startup
+is kept, and one refused entry leaves the whole document unapplied. One enabled
+route per service identity is judged of the routes as the whole document
+leaves them, so the order of its entries does not matter. A startup
 applies a document only when its digest differs from the one last applied, so
 a route changed by request survives a restart against an unchanged document.
 """
@@ -32,6 +37,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -194,6 +200,7 @@ class RouteRegistry:
         self._ledger = capacity_ledger
         self._offering_mode = config.profile.offering_mode
         self._resource = config.profile.route_resource
+        self._lock = MUTATION_LOCK
 
     def register(self, route: Route) -> tuple[str, Route]:
         """Register one route whole; answers ``created``, ``updated`` or
@@ -204,7 +211,7 @@ class RouteRegistry:
         stored declaration states, and, where that declaration states none, one
         no issuance grant on the resource names.
         """
-        with MUTATION_LOCK, self._ledger.serialized():
+        with self._lock, self._ledger.serialized():
             stored = self._stored_declarations()
             with self._session_factory() as db:
                 change = self._register_in_session(db, stored, route)
@@ -218,7 +225,7 @@ class RouteRegistry:
         submitted document reconciles whatever digest a startup recorded, and
         records none.
         """
-        with MUTATION_LOCK, self._ledger.serialized():
+        with self._lock, self._ledger.serialized():
             stored = self._stored_declarations()
             with self._session_factory() as db:
                 outcome = self._reconcile_in_session(db, stored, yaml_text)
@@ -242,7 +249,7 @@ class RouteRegistry:
             raise FileNotFoundError(f"Configured route-definitions file does not exist: {path}")
         yaml_text = path.read_text(encoding="utf-8")
         digest = hashlib.sha256(yaml_text.encode("utf-8")).hexdigest()
-        with MUTATION_LOCK, self._ledger.serialized():
+        with self._lock, self._ledger.serialized():
             stored = self._stored_declarations()
             with self._session_factory() as db, db.begin():
                 recorded = db.get(DefinitionDocumentImport, ROUTE_DOCUMENT_KIND)
@@ -312,7 +319,9 @@ class RouteRegistry:
 
         Stored state is consulted only for a structurally valid document. Each
         refusal precedes its entry's writes, so the session holds exactly the
-        accepted entries, and the caller commits only a valid outcome.
+        accepted entries, and the caller commits only a valid outcome. One
+        enabled route per service identity is judged once every entry is
+        written, of the routes as the document leaves them.
         """
         routes, structural = parse_route_definitions(yaml_text)
         if structural:
@@ -321,15 +330,54 @@ class RouteRegistry:
         problems: list[RouteDefinitionProblem] = []
         for index, route in enumerate(routes):
             try:
-                change = self._register_in_session(db, stored, route)
+                change = self._register_in_session(db, stored, route, judge_identity=False)
             except RouteRegistrationError as exc:
                 problems.append(_problem(f"routes[{index}]", exc.reason, exc.message))
                 continue
             getattr(diff, change).append(route.route_id)
+        problems.extend(self._shared_identities(db, stored, routes))
         return RouteDefinitionsOutcome(diff, tuple(problems))
 
-    def _register_in_session(self, db: Session, stored: dict[str, _Declaration], route: Route) -> str:
-        """Judge and write one route; ``stored`` follows what the session has written."""
+    def _shared_identities(
+        self, db: Session, stored: dict[str, _Declaration], routes: Sequence[Route]
+    ) -> list[RouteDefinitionProblem]:
+        """Each entry the document leaves sharing a service identity with another enabled route of its pool.
+
+        A collision among routes the document does not name is not the
+        document's, and is not reported.
+        """
+        registered = {route_id for (route_id,) in db.query(RouteEndpointRecord.route_id)}
+        holders: dict[tuple[str | None, str], list[str]] = {}
+        for route_id, declaration in stored.items():
+            identity = self._service_identity(declaration.block)
+            if declaration.enabled and route_id in registered and identity is not None:
+                holders.setdefault((declaration.pool_id, identity), []).append(route_id)
+        problems: list[RouteDefinitionProblem] = []
+        for index, route in enumerate(routes):
+            declaration = stored.get(route.route_id)
+            if declaration is None or not declaration.enabled:
+                continue
+            identity = self._service_identity(declaration.block)
+            others = sorted(set(holders.get((declaration.pool_id, identity), [])) - {route.route_id})
+            if others:
+                problems.append(
+                    _problem(
+                        f"routes[{index}]",
+                        ROUTE_SERVICE_TAKEN,
+                        f"route {route.route_id!r} would serve {identity!r} in pool "
+                        f"{declaration.pool_id!r} beside {', '.join(repr(other) for other in others)}",
+                    )
+                )
+        return problems
+
+    def _register_in_session(
+        self, db: Session, stored: dict[str, _Declaration], route: Route, *, judge_identity: bool = True
+    ) -> str:
+        """Judge and write one route; ``stored`` follows what the session has written.
+
+        A document's entries leave ``judge_identity`` to the judgement of the
+        whole document.
+        """
         try:
             resource: RouteResource = self._resource.model_validate(route.resource, strict=True)
         except ValidationError as exc:
@@ -364,8 +412,17 @@ class RouteRegistry:
                     f"resource {route.route_id!r} was sold as {', '.join(repr(s) for s in recorded)}, "
                     f"and no issuance grant on it names {identity!r}",
                 )
+            # A recorded identity is admitted as it was sold; a new one is held to the stricter form.
+            if not recorded and (
+                identity != identity.strip()
+                or any(unicodedata.category(character) == "Cc" for character in identity)
+            ):
+                raise RouteRegistrationError(
+                    ROUTE_RESOURCE_INVALID,
+                    f"service identity {identity!r} must have no surrounding whitespace and no control character",
+                )
         addresses = {row.route_id: row for row in db.query(RouteEndpointRecord)}
-        if route.enabled:
+        if route.enabled and judge_identity:
             for other_id, other in stored.items():
                 if (
                     other_id != route.route_id
