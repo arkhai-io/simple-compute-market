@@ -179,7 +179,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-api-selling"
-version = "0.7.0"
+version = "0.8.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-api" },
@@ -204,7 +204,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_api_selling-0.7.0-py3-none-any.whl" },
+    { path = "arkhai_api_selling-0.8.0-py3-none-any.whl" },
 ]
 
 [[package]]

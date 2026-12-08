@@ -129,8 +129,10 @@ In one transaction the authority writes two records:
   its trailing slash or lack of one included, and does not probe it.
 
 A route's identity is any identifier a release could have declared a
-resource under: one to 255 characters with no `/` and no control character,
-and not `.` or `..`, which no released client could send. So every quota
+resource under: one to 255 characters with no `/` and no ASCII control
+character, and not `.` or `..`, which no released client could send. The
+control characters beyond ASCII are admitted as any non-ASCII character is,
+since a released client would have sent them escaped. So every quota
 resource a release declared can be named as a route; the client escapes the
 identity in a request's path. A narrower rule would leave such a resource no
 route, and a key is scoped to its resource, so a new identity could not take

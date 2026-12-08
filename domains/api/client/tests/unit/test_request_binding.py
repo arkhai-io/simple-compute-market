@@ -354,7 +354,9 @@ def test_an_issuance_result_carries_the_address_the_authority_returned():
     assert issued.model_dump(mode="json")["base_url"] == "https://api.provider.example"
 
 
-@pytest.mark.parametrize("route_id", ["wéather", "天気", " weather", "weather ", ".", "..", "a\tb"])
+@pytest.mark.parametrize(
+    "route_id", ["wéather", "天気", "a\u0085b", " weather", "weather ", ".", "..", "a\tb", "a\x1fb", "a\x7f"]
+)
 def test_an_identity_a_signed_request_cannot_carry_is_refused_by_name(route_id):
     with pytest.raises(module.UnaddressableRouteIdentity) as refused:
         module._route_put(route_id, _ROUTE, 10.0)

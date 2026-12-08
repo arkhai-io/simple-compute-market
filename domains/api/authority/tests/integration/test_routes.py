@@ -245,7 +245,13 @@ class TestADocument:
         assert outcome.applied, outcome.problems
         assert sorted(r.route_id for r in authority.routes.list_routes()) == [" padded ", "天気"]
 
-    @pytest.mark.parametrize("route_id", ['"."', '".."', '"a\\tb"'])
+    def test_a_document_registers_an_identity_holding_a_control_character_beyond_ascii(self, authority: Authority):
+        outcome = authority.routes.import_definitions(document(entry('"a\\x85b"', service="nel")), validate_only=False)
+
+        assert outcome.applied, outcome.problems
+        assert [r.route_id for r in authority.routes.list_routes()] == ["a\u0085b"]
+
+    @pytest.mark.parametrize("route_id", ['"."', '".."', '"a\\tb"', '"a\\x7fb"'])
     def test_a_document_naming_an_identity_no_release_could_declare_is_refused(self, authority: Authority, route_id):
         outcome = authority.routes.import_definitions(document(entry("ok").replace("route_id: ok", f"route_id: {route_id}")), validate_only=False)
 

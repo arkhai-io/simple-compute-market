@@ -27,7 +27,6 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-import unicodedata
 import uuid
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
@@ -333,15 +332,15 @@ class UnaddressableRouteIdentity(ValueError):
     """A route identity no signed request can carry.
 
     One that is not ASCII, or has surrounding whitespace, is registered by a
-    route-definitions document; ``.``, ``..`` and one holding a control
+    route-definitions document; ``.``, ``..`` and one holding an ASCII control
     character are no route's identity at all.
     """
 
     def __init__(self, route_id: str) -> None:
         super().__init__(
             f"route identity {route_id!r} cannot be carried by a signed request: it is not "
-            "ASCII, has surrounding whitespace or a control character, or is '.' or '..'; "
-            "a route-definitions document registers the first two"
+            "ASCII, has surrounding whitespace or an ASCII control character, or is '.' "
+            "or '..'; a route-definitions document registers the first two"
         )
         self.route_id = route_id
 
@@ -351,7 +350,7 @@ def _route_put(route_id: str, document: RouteDocument, timeout: float) -> _Call:
         not route_id.isascii()
         or route_id != route_id.strip()
         or route_id in {".", ".."}
-        or any(unicodedata.category(character) == "Cc" for character in route_id)
+        or any(ord(character) < 0x20 or ord(character) == 0x7F for character in route_id)
     ):
         raise UnaddressableRouteIdentity(route_id)
     return _call(

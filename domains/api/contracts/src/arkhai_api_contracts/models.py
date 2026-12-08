@@ -318,8 +318,8 @@ class Route(RouteDocument):
     def _addressable(cls, value: str) -> str:
         if value in {".", ".."}:
             raise ValueError("route_id must not be '.' or '..'")
-        if any(unicodedata.category(character) == "Cc" for character in value):
-            raise ValueError("route_id must hold no control character")
+        if any(ord(character) < 0x20 or ord(character) == 0x7F for character in value):
+            raise ValueError("route_id must hold no ASCII control character")
         return value
 
 

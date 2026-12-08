@@ -12,7 +12,7 @@ type, and the resource block as one declaration attribute that is the
 declaration's domain view configuration — and an endpoint record holding the
 address. A route's identity MUST be admitted wherever a release could have
 declared a resource under it — one to 255 characters with no `/` and no
-control character, and not `.` or `..` — and the family's client MUST refuse,
+ASCII control character, and not `.` or `..` — and the family's client MUST refuse,
 naming it, an identity a signed request cannot carry, which is registered by
 document alone. The address MUST be an
 absolute `http` or `https` URL with a host, MUST hold no whitespace or control

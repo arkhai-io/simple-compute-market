@@ -557,18 +557,104 @@ Touches `domains/api/selling` (`publication.py`, `quota_listing.py`,
 `capacity.py`, `contributions.py`, new offers and derivation modules) and its
 tests.
 
-- [ ] 4.1 Read offers from configuration as a validated model keyed by
+- [x] 4.0 A route's identity refuses the ASCII control characters,
+      U+0000–U+001F and U+007F, and admits those beyond ASCII as it admits any
+      non-ASCII character, by document; the client's own refusal follows the
+      same rule (D2). In `domains/api/contracts` and `domains/api/client`.
+      Unit tests of the model and the client, and a library integration test
+      in `domains/api/authority` that a document registers an identity holding
+      U+0085.
+      Done: `Route.route_id` and the client's `_route_put` test for a code
+      point below U+0020 or U+007F in place of Unicode category `Cc`. The
+      client already refuses every non-ASCII identity, so U+0085 is refused
+      there as not ASCII and registered by document. Unit: the contracts'
+      `test_models.py` (U+0085 and U+009F admitted, U+001F and U+007F
+      refused) and the client's `test_request_binding.py`. Library
+      integration: a document registers `a\u0085b`, and one naming U+007F is
+      refused (`test_routes.py`). Neither package's version moves: section 1
+      stepped both for this change.
+- [x] 4.1 Read offers from configuration as a validated model keyed by
       service identity — display name, price terms, settlement clauses or
       escrows — refusing an offer that states a served fact, and a second
       offer for one service identity, naming the route (D3). Unit tests.
-- [ ] 4.2 Hold the authority's site projections in the publication kit's
+      Done: `read_offers` (`arkhai_api_selling.offers`) returns `Offers`:
+      each `Offer` by service identity, and an `OfferProblem` per refused
+      entry (`offer_states_served_fact`, `offer_duplicate`,
+      `offer_unreadable`), naming keys and never a value. What a domain's
+      listings derive from is one optional contribution, `RoutePublication`
+      (`contributions.py`): the view's kind, the identity field, the served
+      facts an offer may not state, and the mapping. Unit:
+      `tests/unit/test_offers.py` (15 passed).
+      Readings the design does not state: the library reads only the
+      identity, `settlement_clauses` and `accepted_escrows` of an offer and
+      keeps every other key as the domain's `terms`, so a display name and
+      price are validated by the domain's mapping, not here. The first offer
+      for an identity stands and later ones are refused. A duplicate is known
+      when the table is read, where no route is; the cycle reports each
+      refused entry under the route its identity serves (4.2), and one for an
+      identity no route serves is reported only in `Offers.problems`.
+- [x] 4.2 Hold the authority's site projections in the publication kit's
       projection state and derive, on each change, one candidate per enabled
       projected entry that carries the domain's view and whose service
       identity an offer names, through a per-domain mapping in the selling
       contributions; nothing for a route without an offer or an offer without
       a route; a listing whose offer cannot be read held (D3). Library
       integration tests against a doubled projection, one per scenario.
-- [ ] 4.3 Read the projected route's own `enabled` on the declared side of
+      Done: `ListingDerivation` (`arkhai_api_selling.derivation`). One cycle
+      reads each site's held resource-pool generation from the kit's
+      `SiteProjectionState`, joins its routes with the offers, and drives
+      core's publication runner through the kit's `PublicationCycleDriver`,
+      `RefusedCandidates`, `PublicationRuntime`, `converge_registries` and
+      `retire_unheld_listings`. `kit/site` and `kit/capacity-publication`
+      are unchanged, and the design's unverified note is settled: the
+      runner's database handling fits the selling library's client, whose
+      callbacks ignore the path and use the async client through the driver.
+      `step` polls and runs a cycle; `reconciler` runs one on a capacity
+      event's availability. Composed by no storefront: neither bundle sets
+      `route_publication`. "On each change" is not wired: the projection
+      state's wake is section 7's, and the tests call `step` themselves.
+      Library integration: `tests/integration/test_derivation.py` (32
+      passed) over the real store, projection state, driver and publication
+      runtime, with the authority and one registry doubled
+      (`tests/routed.py`, built from the site client's projection fixtures).
+      It covers each scenario of the requirement but "A request asks for a
+      listing" (section 7) and "A seller reopens their own close" (5.3). No
+      test produces the `pool_unavailable` refusal.
+      Readings the design does not state, for the review:
+      - A candidate's escrows, options and demands come from an injected
+        builder, `settlement_terms`; the library has none of its own, and
+        the tests program it. Section 7 composes it from the settlement
+        composition, with the wait on an unknown mechanism.
+      - A site decides nothing unless its generation is loaded: one never
+        read, or whose last poll failed, derives, closes and reopens
+        nothing. The compute storefronts derive from a stale generation;
+        this is stricter, for D6's "closes and reopens nothing".
+      - Availability is read from the authority once per cycle, or taken
+        from the capacity event; where it cannot be read the cycle decides
+        nothing. The cycle closes an exhausted backed listing and reopens
+        it, so a storefront composes `ListingDerivation.reconciler` in place
+        of `QuotaPublication.reconciler`, not beside it: the latter knows no
+        offer and would reopen a listing whose offer was removed.
+      - "Cannot be read" is an entry stating a served fact, one whose
+        settlement terms are no list of tables, one naming no identity, and
+        an offers value that is no list. The last two may be any listing's
+        offer, so they hold every listing no readable offer names.
+      - An offer removed closes its listing through reconciliation and
+        reopens it when the offer returns; D3 says only that it publishes
+        nothing.
+      - A listing the domain's mapping, schema or guards refuse is reported
+        `listing_unbuildable`, and an open listing under its identity held.
+      - A derivation's identity is its site, pool, route and service
+        identity: a binding's pool never changes, so a route moved to
+        another pool derives another listing.
+      - A cycle publishes no listing its seller closed, republishes no
+        open paused one, and keeps both's stored terms current, so a resume
+        publishes what a cycle would. A paused listing that reconciliation
+        closed reopens with its route as it was: published where a registry
+        had accepted it, and otherwise opened locally with no registry
+        told, its close having told none either.
+      Not done: a preview of a cycle (the compute cycles' dry run).
+- [x] 4.3 Read the projected route's own `enabled` on the declared side of
       the source check: a route not enabled, or no longer projected with its
       view, closes its listing as a withdrawn source, backed or not, and
       refuses an acceptance as a declared mismatch; exhaustion stays the
@@ -577,10 +663,39 @@ tests.
       authority closes and reopens nothing (D6; `api-credits`, "An API-credit
       listing is rechecked against its source"). Library integration tests,
       including an unbacked route withdrawn.
-- [ ] 4.4 Verification. `make -C domains/api/selling test` (unit and library
+      Done: one pure judgement, `route_source_verdict`
+      (`quota_listing.py`), read by the acceptance check's declared side
+      (`build_listing_source_check`), by `QuotaPublication`'s source
+      reconciliation (`_bound_pools`), and by the cycle. It judges nothing
+      for a bundle with no `route_publication`, so both storefronts
+      reconcile as before. Library integration, in `test_derivation.py`: a
+      backed and an unbacked route withdrawn, closed and reopened under the
+      same listing; a member, and a view, leaving the projection; the
+      seller's close kept; an unreachable authority; exhaustion closing a
+      backed listing and no unbacked one; an acceptance refused as a
+      declared mismatch, the check called directly over the real store, not
+      through a negotiation; `close_on_source_mismatch` and
+      `reopen_after_capacity_change` reading the route. Unit: the verdict's
+      cases and `projected_routes` in `tests/unit/test_quota_listing.py` (23
+      passed).
+      A reading the design does not state: a route whose view the site could
+      not build (`publication_view_problems`) holds its listing, and an
+      acceptance against it is unverifiable, as a bare-metal resource with
+      view problems is held; the delta's "no longer carries with its view"
+      is read as a route with neither view nor problems. A disabled route
+      closes whatever its problems.
+- [x] 4.4 Verification. `make -C domains/api/selling test` (unit and library
       integration), the two storefront suites unchanged, the pre-commit run.
       End-to-end: none; no storefront composes the derivation until
       section 7.
+      Done, on the round's whole tree: selling 319 passed, contracts 116,
+      client 60, authority 207, selling-alkahest 36,
+      selling-arkhai-payments 9, the inference storefront 92 and the
+      API-credits storefront 297, both as before, the inference service 59,
+      the API-credits service 151, `cd domains/api && uv run pytest` 81.
+      `arkhai-api-selling` stepped once to 0.8.0; wheels rebuilt and locks
+      refreshed (selling, its two mechanism libraries, both storefronts).
+      End-to-end: confirmed none; no lane was run in this session.
 
 ## 5. Earlier listings and seller state
 

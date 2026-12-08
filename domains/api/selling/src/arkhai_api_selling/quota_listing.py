@@ -6,6 +6,7 @@ binding, never the published listing.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -23,14 +24,17 @@ from market_core import MarketDomainContract
 from market_policy.listing_source import ListingSourceVerdict
 from market_resource_pools_contracts import ResolvedPool, read_site_declarations
 
-from arkhai_api_selling.contributions import SellingContributions
+from arkhai_api_selling.contributions import RoutePublication, SellingContributions
 from arkhai_api_selling.issuance import (
     MissingQuotaResource,
     issuance_subject,
     decode_stored,
 )
 
+#: A listing created over a quota resource by request; its derivation identity is the listing.
 LISTING_SOURCE_SCHEMA_VERSION = 1
+#: A listing derived from a route and its offer, which are its derivation identity.
+ROUTE_LISTING_SOURCE_SCHEMA_VERSION = 2
 ACCEPTED_LISTING_SLOT = "listing"
 
 
@@ -248,6 +252,74 @@ def prepare_listing_binding(
     )
 
 
+def route_derivation_key(
+    contributions: SellingContributions,
+    domain: MarketDomainContract,
+    *,
+    site_id: str,
+    pool_id: str,
+    resource_id: str,
+    service_identity: str,
+) -> str:
+    """The derivation identity of the listing derived from a route and its offer.
+
+    An offer is keyed by its service identity. The pool is part of the identity
+    because a binding's pool never changes: a route moved to another pool
+    derives another listing.
+    """
+    return build_storefront_derivation_key(
+        site_id=site_id,
+        offering_mode=contributions.offering_mode,
+        binding=registration(contributions, domain).binding,
+        source_identity={
+            "pool_id": pool_id,
+            "route_id": resource_id,
+            "service_identity": service_identity,
+        },
+    )
+
+
+def prepare_route_listing_binding(
+    contributions: SellingContributions,
+    *,
+    listing_id: str,
+    site_id: str,
+    pool: QuotaPool,
+    resource_id: str,
+    service_identity: str,
+    domain: MarketDomainContract,
+) -> StorefrontListingBinding:
+    """The immutable binding recorded with a listing derived from a route."""
+    source = {
+        "kind": contributions.listing_source_kind,
+        "schema_version": ROUTE_LISTING_SOURCE_SCHEMA_VERSION,
+        "payload": {
+            "site_id": site_id,
+            "pool_id": pool.pool_id,
+            "resource_id": resource_id,
+            "service_identity": service_identity,
+        },
+    }
+    return StorefrontListingBinding.from_source_envelope(
+        listing_id=listing_id,
+        site_id=site_id,
+        pool_id=pool.pool_id,
+        physical_resource_id=resource_id,
+        binding=registration(contributions, domain).binding,
+        derivation_key=route_derivation_key(
+            contributions,
+            domain,
+            site_id=site_id,
+            pool_id=pool.pool_id,
+            resource_id=resource_id,
+            service_identity=service_identity,
+        ),
+        source_envelope=source,
+        last_reconciled_at=injected_time.now_datetime().isoformat(),
+        capacity_backing=pool.declaration.backing.label,
+    )
+
+
 async def listing_binding(repository: Any, listing_id: str) -> PublicationBinding | None:
     """The listing's capacity binding, built from its durable record alone."""
     durable = await repository.load_listing_binding(listing_id=listing_id)
@@ -258,10 +330,21 @@ async def listing_binding(repository: Any, listing_id: str) -> PublicationBindin
 
 @dataclass(frozen=True)
 class BoundQuotaSource:
-    """A listing's capacity binding and the pool its durable record names."""
+    """A listing's capacity binding, the pool its durable record names, and its source envelope's version.
+
+    ``service_identity`` and ``derivation_key`` are those of a listing derived
+    from a route; a listing created by request records neither.
+    """
 
     binding: PublicationBinding
     pool_id: str
+    schema_version: int = LISTING_SOURCE_SCHEMA_VERSION
+    service_identity: str | None = None
+    derivation_key: str | None = None
+
+    @property
+    def derived_from_route(self) -> bool:
+        return self.schema_version == ROUTE_LISTING_SOURCE_SCHEMA_VERSION
 
 
 async def listing_source(repository: Any, listing_id: str) -> BoundQuotaSource | None:
@@ -269,7 +352,15 @@ async def listing_source(repository: Any, listing_id: str) -> BoundQuotaSource |
     durable = await repository.load_listing_binding(listing_id=listing_id)
     if durable is None or not durable.physical_resource_id or not durable.pool_id:
         return None
-    return BoundQuotaSource(_publication_binding(durable), durable.pool_id)
+    envelope = json.loads(durable.source_envelope_json)
+    identity = (envelope.get("payload") or {}).get("service_identity")
+    return BoundQuotaSource(
+        _publication_binding(durable),
+        durable.pool_id,
+        schema_version=int(envelope["schema_version"]),
+        service_identity=identity if isinstance(identity, str) else None,
+        derivation_key=durable.derivation_key,
+    )
 
 
 def _publication_binding(durable: StorefrontListingBinding) -> PublicationBinding:
@@ -279,6 +370,113 @@ def _publication_binding(durable: StorefrontListingBinding) -> PublicationBindin
         offering_mode=durable.binding.offering_mode,
         source_id=durable.physical_resource_id,
     )
+
+
+#: The route is not enabled, is projected without its view, or serves another identity.
+ROUTE_WITHDRAWN = "route_withdrawn"
+#: The site could not build the route's publication view, so what it serves is unknown.
+ROUTE_UNREADABLE = "route_unreadable"
+
+
+@dataclass(frozen=True)
+class ProjectedRoute:
+    """One projected pool member as a domain's route publication reads it.
+
+    ``view`` is the member's publication view under the domain's kind, and
+    ``service_identity`` the identity that view names; both are None for a
+    member no route registered.
+    """
+
+    pool_id: str
+    resource_id: str
+    enabled: bool
+    view: Mapping[str, Any] | None
+    view_problems: tuple[str, ...]
+    service_identity: str | None
+
+    @property
+    def publishable(self) -> bool:
+        return self.enabled and self.service_identity is not None
+
+
+def projected_routes(
+    route_publication: RoutePublication, resource_pools: Sequence[Mapping[str, Any]]
+) -> list[ProjectedRoute]:
+    """Every member of every projected pool, read as a route."""
+    routes: list[ProjectedRoute] = []
+    for pool in resource_pools:
+        for member in pool.get("resources") or ():
+            view = (member.get("publication_views") or {}).get(route_publication.view_kind)
+            view = dict(view) if isinstance(view, Mapping) else None
+            identity = view.get(route_publication.identity_field) if view is not None else None
+            problems = (member.get("publication_view_problems") or {}).get(
+                route_publication.view_kind
+            )
+            routes.append(
+                ProjectedRoute(
+                    pool_id=str(pool.get("pool_id")),
+                    resource_id=str(member.get("physical_resource_id")),
+                    # The member's own enablement, which the site projects from its declaration.
+                    enabled=member.get("enabled") is True,
+                    view=view,
+                    view_problems=tuple(str(problem) for problem in problems or ()),
+                    service_identity=identity if isinstance(identity, str) and identity else None,
+                )
+            )
+    return routes
+
+
+@dataclass(frozen=True)
+class RouteVerdict:
+    """Why a bound listing's route does not support it: a reason code and its detail."""
+
+    reason: str
+    detail: str
+
+
+def route_source_verdict(
+    contributions: SellingContributions,
+    resource_pools: Sequence[Mapping[str, Any]],
+    source: BoundQuotaSource,
+) -> RouteVerdict | None:
+    """Judge a bound listing against its route as the projection carries it, or ``None`` when it stands.
+
+    The declared side of a derived listing's source: a route that is not
+    enabled, that the projection carries without its view or not at all, or that
+    serves another identity is withdrawn, whether or not the pool's backing
+    bounds availability. A listing created by request, and a domain that
+    derives no listing from routes, are judged by nothing here.
+    """
+    publication = contributions.route_publication
+    if publication is None:
+        return None
+    if not source.derived_from_route:
+        return None
+    resource_id = source.binding.source_id
+    route = next(
+        (
+            route
+            for route in projected_routes(publication, resource_pools)
+            if route.pool_id == source.pool_id and route.resource_id == resource_id
+        ),
+        None,
+    )
+    if route is None or not route.enabled:
+        return RouteVerdict(ROUTE_WITHDRAWN, f"route {resource_id!r} is not enabled")
+    if route.view_problems:
+        return RouteVerdict(
+            ROUTE_UNREADABLE,
+            f"route {resource_id!r} projects no readable view: " + "; ".join(route.view_problems),
+        )
+    if route.service_identity is None:
+        return RouteVerdict(
+            ROUTE_WITHDRAWN, f"resource {resource_id!r} is not projected as a route"
+        )
+    if route.service_identity != source.service_identity:
+        return RouteVerdict(
+            ROUTE_WITHDRAWN, f"route {resource_id!r} serves another service than the listing's"
+        )
+    return None
 
 
 #: Check one listing, by id, against its own source.
@@ -293,8 +491,9 @@ def build_listing_source_check(
 
     It is a declared mismatch when the listing's projection does not name the
     bound quota resource, or the resource has left the bound pool, or that pool is
-    disabled, stops advertising the offering mode, or changes its backing. An
-    unreadable source is unverifiable, which the runtime refuses as retryable.
+    disabled, stops advertising the offering mode, or changes its backing, or,
+    for a listing derived from a route, its route is withdrawn. An unreadable source is
+    unverifiable, which the runtime refuses as retryable.
     """
 
     async def check(repository: Any, listing_id: str) -> ListingSourceVerdict:
@@ -347,6 +546,12 @@ def build_listing_source_check(
                     "declared_mismatch",
                     "the pool's backing differs from the listing's",
                     ("capacity_backing",),
+                )
+            route = route_source_verdict(contributions, projection["resource_pools"], source)
+            if route is not None:
+                return ListingSourceVerdict(
+                    "unverifiable" if route.reason == ROUTE_UNREADABLE else "declared_mismatch",
+                    route.detail,
                 )
             return None
 

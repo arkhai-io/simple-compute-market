@@ -67,6 +67,43 @@ IssuanceProjection = Callable[[Mapping[str, Any]], IssuanceSubject]
 PublicationMapping = Callable[[Mapping[str, Any], QuotaSource], Mapping[str, Any]]
 """Maps an operator's publication request and its quota source to a ``listing_resource``."""
 
+
+@dataclass(frozen=True)
+class RouteSource:
+    """The projected route a listing is derived from."""
+
+    site_id: str
+    pool_id: str
+    resource_id: str
+    offering_mode: str
+
+
+RouteListingMapping = Callable[[Mapping[str, Any], Mapping[str, Any], RouteSource], Mapping[str, Any]]
+"""Maps a route's publication view, an offer's terms, and the route to a ``listing_resource``."""
+
+
+@dataclass(frozen=True)
+class RoutePublication:
+    """How a domain's listings derive from its authority's routes.
+
+    ``view_kind`` is the key the authority publishes a route's served facts
+    under. ``identity_field`` names the service identity in that view and in an
+    offer. ``served_facts`` are the view's other fields, which an offer may not
+    state.
+    """
+
+    view_kind: str
+    identity_field: str
+    served_facts: frozenset[str]
+    listing_resource: RouteListingMapping
+
+    def __post_init__(self) -> None:
+        if not self.view_kind.strip() or not self.identity_field.strip():
+            raise ValueError("view_kind and identity_field must be non-empty")
+        if self.identity_field in self.served_facts:
+            raise ValueError("the identity field keys an offer and is no served fact")
+
+
 PublicationGuard = Callable[[Mapping[str, Any]], str | None]
 """Returns why a ``listing_resource`` may not be published, or ``None``."""
 
@@ -108,6 +145,9 @@ class SellingContributions:
     acceptance_hook: AcceptanceHook | None = None
     public_result_extension: PublicResultExtension | None = None
     refusal_noun: str = "credit"
+    # Unset, the storefront derives no listing from a route, and every bound
+    # listing is reconciled as its quota resource alone supports it.
+    route_publication: RoutePublication | None = None
 
     def __post_init__(self) -> None:
         if not _KIND.fullmatch(self.kind):

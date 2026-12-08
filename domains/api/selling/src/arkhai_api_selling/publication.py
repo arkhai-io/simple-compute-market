@@ -29,18 +29,22 @@ from arkhai_api_selling.quota_listing import (
     QuotaListingSource,
     QuotaPool,
     QuotaPoolUnavailable,
+    ROUTE_UNREADABLE,
     listing_binding,
     listing_source,
     quota_pool,
     reopenable_listing_ids,
+    route_source_verdict,
     stale_open_listing_ids,
 )
 
 logger = logging.getLogger(__name__)
 
-#: The listing's bound pool could not be read; nothing about its source is known.
+#: The listing's bound pool, or its route's served facts, could not be read;
+#: nothing about its source is known.
 SOURCE_UNCONFIRMED = "source_unconfirmed"
-#: The bound pool does not hold, enable, or advertise the listing's resource.
+#: The bound pool does not hold, enable, or advertise the listing's resource, or
+#: the listing's route is withdrawn.
 SOURCE_MISMATCH = "source_mismatch"
 #: The bound pool declares a backing other than the listing's.
 BACKING_CHANGED = "backing_changed"
@@ -279,7 +283,12 @@ class QuotaPublication:
     async def _bound_pools(
         self, bound: dict[str, BoundQuotaSource], db: Any
     ) -> dict[str, QuotaPool | QuotaPoolUnavailable | None]:
-        """Each listing's bound pool as its site declares it now; ``None`` where the site cannot be read."""
+        """Each listing's bound pool as its site declares it now.
+
+        ``None`` where the site, or the route's served facts, cannot be read; a
+        ``QuotaPoolUnavailable`` where the pool, or the listing's route, does
+        not support the listing.
+        """
         capacity = self._capacity.runtime(lambda: db)
         pools_by_site: dict[str, list[dict[str, Any]] | None] = {}
         pools: dict[str, QuotaPool | QuotaPoolUnavailable | None] = {}
@@ -298,7 +307,7 @@ class QuotaPublication:
                 pools[listing_id] = None
                 continue
             try:
-                pools[listing_id] = quota_pool(
+                pool = quota_pool(
                     self._contributions,
                     site_pools,
                     resource_id=binding.source_id,
@@ -306,6 +315,14 @@ class QuotaPublication:
                 )
             except QuotaPoolUnavailable as exc:
                 pools[listing_id] = exc
+                continue
+            route = route_source_verdict(self._contributions, site_pools, source)
+            if route is None:
+                pools[listing_id] = pool
+            elif route.reason == ROUTE_UNREADABLE:
+                pools[listing_id] = None
+            else:
+                pools[listing_id] = QuotaPoolUnavailable(route.detail)
         return pools
 
     async def close_on_source_mismatch(self, db: Any) -> list[str]:
