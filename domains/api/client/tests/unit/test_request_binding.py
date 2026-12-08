@@ -331,10 +331,12 @@ def test_a_client_names_the_result_versions_it_was_given_and_none_otherwise(clie
     naming_none = client_class("http://authority", label=LABEL)
     accepting = client_class("http://authority", label=LABEL, result_versions=(2, 1))
 
-    assert (naming_none._accepting(), naming_none._read_version()) == ({}, None)
-    assert (accepting._accepting(), accepting._read_version()) == ({"result_versions": [1, 2]}, 2)
-    read = module._issuance_get("f-1", 2, 10.0)
-    assert read.params == {"result_version": 2}
+    assert (naming_none._accepting(), naming_none._result_versions) == ({}, None)
+    assert (accepting._accepting(), accepting._result_versions) == ({"result_versions": [1, 2]}, [1, 2])
+    read = module._issuance_get("f-1", [1, 2], 10.0)
+    assert read.params == {"result_versions": [1, 2]}
+    assert _prepared(read).url == "http://authority/api/v1/issuance/f-1?result_versions=1&result_versions=2"
+    assert _stated(_prepared(read), b"") is not None
     assert module._issuance_get("f-1", None, 10.0).params is None
     with pytest.raises(ValueError):
         client_class("http://authority", label=LABEL, result_versions=())
@@ -350,3 +352,11 @@ def test_an_issuance_result_carries_the_address_the_authority_returned():
     assert issued.base_url == "https://api.provider.example"
     assert plain.base_url is None and "base_url" not in plain.model_dump(mode="json")
     assert issued.model_dump(mode="json")["base_url"] == "https://api.provider.example"
+
+
+@pytest.mark.parametrize("route_id", ["wéather", "天気", " weather", "weather ", ".", "..", "a\tb"])
+def test_an_identity_a_signed_request_cannot_carry_is_refused_by_name(route_id):
+    with pytest.raises(module.UnaddressableRouteIdentity) as refused:
+        module._route_put(route_id, _ROUTE, 10.0)
+
+    assert refused.value.route_id == route_id and repr(route_id) in str(refused.value)

@@ -6,6 +6,7 @@ from arkhai_api_client.client import (
     AuthorityClient,
     AuthorityError,
     SyncAuthorityClient,
+    UnaddressableRouteIdentity,
 )
 
 __all__ = [
@@ -14,4 +15,5 @@ __all__ = [
     "AuthorityClient",
     "AuthorityError",
     "SyncAuthorityClient",
+    "UnaddressableRouteIdentity",
 ]

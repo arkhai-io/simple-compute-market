@@ -43,6 +43,7 @@ ADDRESS_FIELDS = ("base_url",)
 # version.
 RESULT_VERSION = 1
 ADDRESSED_RESULT_VERSION = 2
+SUPPORTED_RESULT_VERSIONS = (RESULT_VERSION, ADDRESSED_RESULT_VERSION)
 RESULT_VERSIONS_FIELDS = ("result_versions",)
 ResultVersion = Annotated[int, Field(strict=True, ge=1)]
 RequestCharge = Annotated[int, Field(strict=True, ge=1, le=MAX_REQUEST_CHARGE)]

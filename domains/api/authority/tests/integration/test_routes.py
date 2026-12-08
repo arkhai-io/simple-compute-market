@@ -237,6 +237,21 @@ class TestADocument:
         assert (outcome.diff.created, outcome.diff.updated) == (["new"], ["moved"])
         assert authority.path.read_bytes() == before
 
+    def test_a_document_registers_an_identity_no_signed_request_can_carry(self, authority: Authority):
+        outcome = authority.routes.import_definitions(
+            document(entry("天気", service="weather"), entry('" padded "', service="padded")), validate_only=False
+        )
+
+        assert outcome.applied, outcome.problems
+        assert sorted(r.route_id for r in authority.routes.list_routes()) == [" padded ", "天気"]
+
+    @pytest.mark.parametrize("route_id", ['"."', '".."', '"a\\tb"'])
+    def test_a_document_naming_an_identity_no_release_could_declare_is_refused(self, authority: Authority, route_id):
+        outcome = authority.routes.import_definitions(document(entry("ok").replace("route_id: ok", f"route_id: {route_id}")), validate_only=False)
+
+        assert [(p.path, p.code) for p in outcome.problems] == [("routes[0].route_id", "invalid_value")]
+        assert authority.routes.list_routes() == []
+
     def test_one_refused_entry_leaves_every_entry_unapplied(self, authority: Authority):
         outcome = authority.routes.import_definitions(
             document(entry("first", service="first"), entry("second", kind="other.v1")),

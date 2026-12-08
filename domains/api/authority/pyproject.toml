@@ -5,7 +5,7 @@ license = "MIT"
 description = "The api family's authority library: the key service and prepaid ledger, quota as capacity, persistence and migrations, framework-free route services, and the route-declaration adapter, composed by each domain's service root."
 requires-python = ">=3.12,<3.14"
 dependencies = [
-    "arkhai-api>=0.2.0",
+    "arkhai-api>=0.3.0",
     "arkhai-api-contracts>=0.6.0",
     "arkhai-injected-time>=0.1.0",
     # The admission core a service root installs, and its replay store over the

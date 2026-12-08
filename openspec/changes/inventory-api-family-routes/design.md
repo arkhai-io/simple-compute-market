@@ -128,11 +128,15 @@ In one transaction the authority writes two records:
   port it states is in range. It stores and delivers the address as given,
   its trailing slash or lack of one included, and does not probe it.
 
-A route's identity is any identifier the site admits for a resource, one to
-255 characters with no `/`, so every quota resource a release declared can be
-named as a route; the client escapes it in a request's path. A narrower rule
-would leave such a resource no route, and a key is scoped to its resource, so
-a new identity could not take its place.
+A route's identity is any identifier a release could have declared a
+resource under: one to 255 characters with no `/` and no control character,
+and not `.` or `..`, which no released client could send. So every quota
+resource a release declared can be named as a route; the client escapes the
+identity in a request's path. A narrower rule would leave such a resource no
+route, and a key is scoped to its resource, so a new identity could not take
+its place. An identity a signed request cannot carry — non-ASCII, or with
+surrounding whitespace — is registered and withdrawn by document alone, and
+the client refuses it by name.
 
 The hook publishes a domain view only for a declaration that has an endpoint
 record. A declaration with none projects as the site projects any
@@ -254,7 +258,8 @@ capacity resource declaration replaces a declaration whole, its
 conflict, for a resource that has an endpoint record; a resource with none is
 declared as the site declares any. The refusal is made in the ledger the
 site's route writes through, under the lock a registration holds, so these
-rules hold on every path that writes a route's declaration.
+rules hold on every declaration write the service roots serve; the ledger's
+in-session writers, which the registry alone calls there, are not guarded.
 
 A
 route replaced under a new id closes its listing and publishes another; an
@@ -398,8 +403,14 @@ A result that carries an address is a new version of the issuance result,
 know, and a versioned contract is not changed in place
 (`docs/guidance/engineering/versioning.md`). The request keeps its version,
 since its schema is inside the request digest and a grant made before this
-release must still answer its repeat. A request names the result versions its
-caller accepts, outside the digest. To a caller that accepts `v2` the
+release must still answer its repeat. A request, and a read of an issuance,
+may name the result versions its caller accepts, outside the digest. The
+authority answers the highest version it supports among those named, chosen
+from the names alone and never from the resource's state, and refuses as
+`result_version_unsupported` (422, final, naming those it supports), before
+it writes anything, a request or read naming none it supports; a version's
+rules are its own, so a caller cannot escape the route's by naming the
+earlier version too. To a caller that accepts `v2` the
 authority judges the route as above and answers `v2` with the route's
 `base_url`; to a caller that names none it issues as the release without
 routes did and answers `v1`, with no address and none of the three refusals,
@@ -409,11 +420,17 @@ retired with the release that follows.
 
 The authority records the address it returned beside the grant, and a repeat
 returns the recorded address whatever the route says now, since a retry
-answers from the outcome recorded. A repeat of a grant with no recorded
-address — one made before routes, or answered `v1` — from a caller that
-accepts `v2` records and returns the route's address then, so a purchase whose
-first answer was lost across an upgrade is still delivered with an address. A
-result comparison does not include the address.
+answers from the outcome recorded. A repeat is never judged as a route, since
+its grant is committed and a final refusal would run the failure policy over
+a credit that stands. A repeat of a grant with no recorded address — one made
+before routes, or answered `v1` — from a caller that accepts `v2` records and
+returns the address of the resource's endpoint record, whatever the route's
+enabled state or service, so a purchase whose first answer was lost across an
+upgrade is still delivered with an address; where the resource has no
+endpoint record the repeat is refused `route_not_registered`, retried, with
+nothing written and no secret rotated, until the operator registers the
+route. A read records nothing. A result comparison does not include the
+address.
 
 The storefront keeps the authority's signed answer and delivers its address.
 The storefront's own issuance evidence does not state the address, which is
@@ -536,6 +553,9 @@ package it is the first to change.
    are re-recorded.
 4. **The remainder.** The buyer commands, the seller cookbook, and the
    operator's and release documents.
+
+Until round 3 adds the refusals, a caller accepting `v2` over a resource with
+no endpoint record is answered `v1`; no caller names a version before then.
 
 The authority rules in round 3 cannot precede it: each breaks a lane that
 still seeds its quota as the seller. The filter specification cannot follow

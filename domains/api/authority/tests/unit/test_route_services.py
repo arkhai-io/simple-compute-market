@@ -274,3 +274,12 @@ def test_an_applying_import_with_a_problem_is_refused_and_a_validating_one_is_an
 
     assert _refusal(lambda: service.import_definitions(RouteDefinitionsImportRequest(yaml_text="x"))) == (422, body)
     assert service.import_definitions(RouteDefinitionsImportRequest(yaml_text="x", validate_only=True)) == body
+
+
+def test_a_request_and_a_read_naming_no_supported_version_are_refused_naming_those_supported():
+    refused = IssuanceError(refusals.RESULT_VERSION_UNSUPPORTED, "why")
+    service = AuthorityRouteService(_Keys(issue=refused, get_credit_issuance=refused))
+    body = {"error": refusals.RESULT_VERSION_UNSUPPORTED, "detail": "why", "supported_result_versions": [1, 2]}
+
+    assert _refusal(lambda: service.issue(_request())) == (422, body)
+    assert _refusal(lambda: service.get_issuance("f-1", result_versions=[3])) == (422, body)

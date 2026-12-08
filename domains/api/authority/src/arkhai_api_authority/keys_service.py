@@ -16,13 +16,18 @@ import threading
 from datetime import timezone
 from typing import Any, Mapping, Optional, Sequence
 
-from arkhai_api.issuance import ADDRESSED_RESULT_VERSION, accepted_terms_digest
+from arkhai_api.issuance import (
+    ADDRESSED_RESULT_VERSION,
+    RESULT_VERSION,
+    SUPPORTED_RESULT_VERSIONS,
+    accepted_terms_digest,
+)
 from market_identity import Identity, IdentityScheme, canonical_json
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from arkhai_api_contracts.models import KeyDisposition, issuance_request_model
-from arkhai_api_contracts.refusals import CHARGE_MISMATCH
+from arkhai_api_contracts.refusals import CHARGE_MISMATCH, RESULT_VERSION_UNSUPPORTED
 from market_site.ledger import CapacityConflictError, CapacityLedgerService
 
 from arkhai_api_authority.models import (
@@ -56,6 +61,25 @@ class IssuanceError(Exception):
         super().__init__(message)
         self.reason = reason
         self.message = message
+
+
+def select_result_version(named: Sequence[int] | None) -> int:
+    """The result version answered to a caller naming ``named``.
+
+    The highest the authority supports among them, chosen from the names alone
+    and never from the resource's state; the first to a caller naming none. A
+    caller naming none the authority supports is refused.
+    """
+    if named is None:
+        return RESULT_VERSION
+    supported = [version for version in named if version in SUPPORTED_RESULT_VERSIONS]
+    if not supported:
+        raise IssuanceError(
+            RESULT_VERSION_UNSUPPORTED,
+            "none of the result versions named is supported; supported: "
+            + ", ".join(str(version) for version in SUPPORTED_RESULT_VERSIONS),
+        )
+    return max(supported)
 
 
 def _hash_secret(secret: str) -> str:
@@ -191,13 +215,15 @@ class KeysService:
         ``verify`` and ``list_grants``; the result is the same with or without them.
 
         ``result_versions`` are the result versions the caller accepts, which
-        no digest or replay comparison covers. To a caller accepting the
-        version that carries an address, a grant over a route answers that
-        version with the route's address, recorded beside the grant; a repeat
-        returns the recorded one, and a repeat of a grant with none recorded
-        records and returns the route's then. Any other caller is answered the
-        first version, with no address and none recorded.
+        no digest or replay comparison covers; `select_result_version` chooses
+        the one answered, and refuses before anything is written. Where that is
+        the version carrying an address, a grant over a route answers it with
+        the route's address, recorded beside the grant; a repeat returns the
+        recorded one, and a repeat of a grant with none recorded records and
+        returns the route's then. Otherwise the first version is answered, with
+        no address and none recorded.
         """
+        addressed = select_result_version(result_versions) == ADDRESSED_RESULT_VERSION
 
         owner = _principal(owner_scheme, owner_id, field="owner")
         if owner is None:
@@ -224,7 +250,6 @@ class KeysService:
             result_versions=None if result_versions is None else list(result_versions),
         )
         pinned = (terms_digest, request_charge)
-        addressed = ADDRESSED_RESULT_VERSION in (result_versions or ())
 
         with self._lock, self._session_factory() as db:
             prior = (
@@ -593,13 +618,15 @@ class KeysService:
         return str(committed["capacity_reservation_id"])
 
     def get_credit_issuance(
-        self, fulfillment_id: str, *, result_version: int | None = None
+        self, fulfillment_id: str, *, result_versions: Sequence[int] | None = None
     ) -> dict[str, Any] | None:
         """Return a committed grant projection without bearer material.
 
-        A caller naming the version that carries an address, or a later one,
-        is answered it where the grant records one; a read records nothing.
+        The version answered is chosen as an issuance's is. The one carrying an
+        address is answered only where the grant records one; a read records
+        nothing.
         """
+        addressed = select_result_version(result_versions) == ADDRESSED_RESULT_VERSION
 
         with self._lock, self._session_factory() as db:
             grant = (
@@ -617,11 +644,7 @@ class KeysService:
                 key,
                 secret=None,
                 already_issued=True,
-                base_url=(
-                    self._recorded_address(db, grant)
-                    if result_version is not None and result_version >= ADDRESSED_RESULT_VERSION
-                    else None
-                ),
+                base_url=self._recorded_address(db, grant) if addressed else None,
             )
 
     # ------------------------------------------------------------------

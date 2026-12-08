@@ -310,8 +310,17 @@ class RouteDocument(BaseModel):
 class Route(RouteDocument):
     """A registered route, and one entry of a route-definitions document."""
 
-    # Whatever the site admits as a resource's identity: one path segment.
+    # Any identity a release could have declared a resource under: one path segment.
     route_id: str = Field(min_length=1, max_length=255, pattern=r"^[^/]+$")
+
+    @field_validator("route_id")
+    @classmethod
+    def _addressable(cls, value: str) -> str:
+        if value in {".", ".."}:
+            raise ValueError("route_id must not be '.' or '..'")
+        if any(unicodedata.category(character) == "Cc" for character in value):
+            raise ValueError("route_id must hold no control character")
+        return value
 
 
 class RouteListResponse(BaseModel):

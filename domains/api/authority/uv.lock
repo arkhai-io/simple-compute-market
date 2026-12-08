@@ -72,7 +72,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "arkhai-api", specifier = ">=0.2.0" },
+    { name = "arkhai-api", specifier = ">=0.3.0" },
     { name = "arkhai-api-contracts", specifier = ">=0.6.0" },
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "arkhai-kit-authenticated-requests", extras = ["sqlalchemy"], specifier = ">=0.2.0" },

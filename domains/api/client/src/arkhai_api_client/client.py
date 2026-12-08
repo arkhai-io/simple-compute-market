@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import unicodedata
 import uuid
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
@@ -186,8 +187,12 @@ def _prepare(
         headers = {ADMIN_KEY_HEADER: admin_key} if admin_key else {}
         return _Prepared(url, headers, None, call.body, call.params, None)
     content = b"" if call.body is None else canonical_json(call.body)
+    # A list is a repeated key, each value in its order.
     suffix = encode_query(
-        (key, str(value)) for key, value in (call.params or {}).items() if value is not None
+        (key, str(item))
+        for key, value in (call.params or {}).items()
+        if value is not None
+        for item in (value if isinstance(value, list) else [value])
     )
     now = injected_time.now()
     resolved_request_id = request_id or uuid.uuid4().hex
@@ -275,8 +280,8 @@ def _issue(request: IssuanceRequest, timeout: float) -> _Call:
     return _call(operations.ISSUE, body=payload, timeout=timeout)
 
 
-def _issuance_get(fulfillment_id: str, result_version: int | None, timeout: float) -> _Call:
-    params = None if result_version is None else {"result_version": result_version}
+def _issuance_get(fulfillment_id: str, result_versions: list[int] | None, timeout: float) -> _Call:
+    params = None if result_versions is None else {"result_versions": result_versions}
     return _call(operations.ISSUANCE_GET, fulfillment_id=fulfillment_id, params=params, timeout=timeout)
 
 
@@ -324,7 +329,31 @@ def _key_adjust(key_id: str, delta: int, reason: str, timeout: float) -> _Call:
     )
 
 
+class UnaddressableRouteIdentity(ValueError):
+    """A route identity no signed request can carry.
+
+    One that is not ASCII, or has surrounding whitespace, is registered by a
+    route-definitions document; ``.``, ``..`` and one holding a control
+    character are no route's identity at all.
+    """
+
+    def __init__(self, route_id: str) -> None:
+        super().__init__(
+            f"route identity {route_id!r} cannot be carried by a signed request: it is not "
+            "ASCII, has surrounding whitespace or a control character, or is '.' or '..'; "
+            "a route-definitions document registers the first two"
+        )
+        self.route_id = route_id
+
+
 def _route_put(route_id: str, document: RouteDocument, timeout: float) -> _Call:
+    if (
+        not route_id.isascii()
+        or route_id != route_id.strip()
+        or route_id in {".", ".."}
+        or any(unicodedata.category(character) == "Cc" for character in route_id)
+    ):
+        raise UnaddressableRouteIdentity(route_id)
     return _call(
         operations.ROUTE_PUT, route_id=route_id, body=document.model_dump(mode="json"), timeout=timeout
     )
@@ -422,9 +451,10 @@ class AuthorityClient:
     reading the authority's status or setting its time.
 
     ``result_versions`` are the issuance result versions this caller accepts,
-    named on every issuance it submits and reads. The client reads both; left
-    unset, it names none and the authority answers the first version, which
-    carries no address.
+    named on every issuance it submits and reads; the authority answers the
+    highest it supports among them and refuses a caller naming none it
+    supports. The client reads both versions; left unset, it names none and
+    the authority answers the first, which carries no address.
     """
 
     def __init__(
@@ -460,9 +490,6 @@ class AuthorityClient:
 
     def _accepting(self) -> dict[str, list[int]]:
         return {} if self._result_versions is None else {"result_versions": self._result_versions}
-
-    def _read_version(self) -> int | None:
-        return None if self._result_versions is None else self._result_versions[-1]
 
     async def close(self) -> None:
         """Close the HTTP client and the transport it was given."""
@@ -521,7 +548,7 @@ class AuthorityClient:
         self, fulfillment_id: str, *, timeout: float = 10.0, request_id: str | None = None
     ) -> IssuanceResult | None:
         """One committed grant, without its secret, or None when unknown."""
-        return _found_issuance(self._result, await self._request(_issuance_get(fulfillment_id, self._read_version(), timeout), request_id))
+        return _found_issuance(self._result, await self._request(_issuance_get(fulfillment_id, self._result_versions, timeout), request_id))
 
     async def get_key(
         self, key_id: str, *, timeout: float = 10.0, request_id: str | None = None
@@ -562,7 +589,9 @@ class AuthorityClient:
     ) -> Route:
         """Register one route whole; the ``admin`` role alone may.
 
-        A refusal raises :class:`AuthorityError` with the registration's reason.
+        A refusal raises :class:`AuthorityError` with the registration's reason,
+        and an identity a signed request cannot carry
+        :class:`UnaddressableRouteIdentity`, before anything is sent.
         """
         return Route.model_validate(_answered(await self._request(_route_put(route_id, document, timeout), request_id)))
 
@@ -663,9 +692,6 @@ class SyncAuthorityClient:
     def _accepting(self) -> dict[str, list[int]]:
         return {} if self._result_versions is None else {"result_versions": self._result_versions}
 
-    def _read_version(self) -> int | None:
-        return None if self._result_versions is None else self._result_versions[-1]
-
     def close(self) -> None:
         """Close the HTTP client and the transport it was given."""
         if self._http is not None:
@@ -717,7 +743,7 @@ class SyncAuthorityClient:
         self, fulfillment_id: str, *, timeout: float = 10.0, request_id: str | None = None
     ) -> IssuanceResult | None:
         """One committed grant, without its secret, or None when unknown."""
-        return _found_issuance(self._result, self._request(_issuance_get(fulfillment_id, self._read_version(), timeout), request_id))
+        return _found_issuance(self._result, self._request(_issuance_get(fulfillment_id, self._result_versions, timeout), request_id))
 
     def get_key(
         self, key_id: str, *, timeout: float = 10.0, request_id: str | None = None

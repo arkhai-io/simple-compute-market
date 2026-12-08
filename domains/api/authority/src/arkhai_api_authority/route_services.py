@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from importlib.metadata import PackageNotFoundError, version as _distribution_version
 from typing import Any
 
 import injected_time
+from arkhai_api.issuance import SUPPORTED_RESULT_VERSIONS
 from arkhai_api_contracts.models import (
     IssuanceRequest,
     Route,
@@ -15,7 +16,11 @@ from arkhai_api_contracts.models import (
     RouteDefinitionsImportResponse,
     RouteDocument,
 )
-from arkhai_api_contracts.refusals import ROUTE_POOL_UNKNOWN, ROUTE_RESOURCE_INVALID
+from arkhai_api_contracts.refusals import (
+    RESULT_VERSION_UNSUPPORTED,
+    ROUTE_POOL_UNKNOWN,
+    ROUTE_RESOURCE_INVALID,
+)
 from injected_time import TimeRouteError, TimeRouteService
 from pydantic import ValidationError
 
@@ -46,6 +51,7 @@ _ISSUANCE_STATUS = {
     FULFILLMENT_CONFLICT: 409,
     KEY_OUT_OF_SCOPE: 409,
     TERMS_DIGEST_MISMATCH: 422,
+    RESULT_VERSION_UNSUPPORTED: 422,
 }
 _CONSUME_STATUS = {
     KEY_NOT_FOUND: 404,
@@ -66,6 +72,13 @@ class RouteRefusal(Exception):
         super().__init__(f"{status_code}: {dict(body)}")
         self.status_code = status_code
         self.body = dict(body)
+
+
+def _issuance_refusal(error: IssuanceError) -> RouteRefusal:
+    body: dict[str, Any] = {"error": error.reason, "detail": error.message}
+    if error.reason == RESULT_VERSION_UNSUPPORTED:
+        body["supported_result_versions"] = list(SUPPORTED_RESULT_VERSIONS)
+    return RouteRefusal(_ISSUANCE_STATUS.get(error.reason, 409), body)
 
 
 def _not_found(key_id: str) -> RouteRefusal:
@@ -99,9 +112,7 @@ class AuthorityRouteService:
             )
         except IssuanceError as exc:
             logger.info("[ISSUANCE] refused fulfillment=%s: %s", request.fulfillment_id, exc.reason)
-            raise RouteRefusal(
-                _ISSUANCE_STATUS.get(exc.reason, 409), {"error": exc.reason, "detail": exc.message}
-            ) from exc
+            raise _issuance_refusal(exc) from exc
         except ValueError as exc:
             raise RouteRefusal(422, {"detail": str(exc)}) from exc
         logger.info(
@@ -113,8 +124,13 @@ class AuthorityRouteService:
         )
         return result
 
-    def get_issuance(self, fulfillment_id: str, *, result_version: int | None = None) -> dict[str, Any]:
-        result = self._keys.get_credit_issuance(fulfillment_id, result_version=result_version)
+    def get_issuance(
+        self, fulfillment_id: str, *, result_versions: Sequence[int] | None = None
+    ) -> dict[str, Any]:
+        try:
+            result = self._keys.get_credit_issuance(fulfillment_id, result_versions=result_versions)
+        except IssuanceError as exc:
+            raise _issuance_refusal(exc) from exc
         if result is None:
             raise RouteRefusal(404, {"detail": "issuance not found"})
         return result

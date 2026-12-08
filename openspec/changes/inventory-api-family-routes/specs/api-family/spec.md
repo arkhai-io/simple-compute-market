@@ -10,8 +10,11 @@ in one transaction, a capacity declaration in the site ledger — the route's
 identity as the resource identity, the domain's offering mode as the resource
 type, and the resource block as one declaration attribute that is the
 declaration's domain view configuration — and an endpoint record holding the
-address. A route's identity MUST be admitted wherever the site admits it as a
-resource's — one to 255 characters with no `/`. The address MUST be an
+address. A route's identity MUST be admitted wherever a release could have
+declared a resource under it — one to 255 characters with no `/` and no
+control character, and not `.` or `..` — and the family's client MUST refuse,
+naming it, an identity a signed request cannot carry, which is registered by
+document alone. The address MUST be an
 absolute `http` or `https` URL with a host, MUST hold no whitespace or control
 character, no credentials, no query, and no fragment, and any port it states
 MUST be in range; it MUST be stored and delivered as given, MUST NOT be
@@ -322,10 +325,16 @@ route, a listing they closed.
 ### Requirement: Issuance resolves and records the route's address
 
 An issuance result that carries an address MUST be a version of the result of
-its own, and the request MUST keep its version and its digest. A request MUST
-name, outside its digest, the result versions its caller accepts. To a caller
-that names none the authority MUST issue as it did before routes and answer
-the earlier version, with no address and none of the refusals below.
+its own, and the request MUST keep its version and its digest. A request MAY
+name, outside its digest, the result versions its caller accepts, and a read
+of an issuance MAY name them too; a request naming none is a caller of the
+earlier release. The authority MUST answer the highest version it supports
+among those named, choosing from the names alone, and MUST refuse, naming the
+versions it supports and before writing anything, a request or read that
+names none it supports. To a caller that names none the authority MUST issue
+as it did before routes and answer the earlier version, with no address and
+none of the refusals below. The family's client MUST read both versions and
+MUST name the versions its composer gives it, and none where it gives none.
 
 To a caller that accepts the version carrying an address, the authority MUST
 answer a repeated issuance from its recorded fulfillment
@@ -348,9 +357,13 @@ re-driven.
 Such a result MUST carry the route's address, outside the request digest.
 The authority MUST record the address it returned with the grant and MUST
 return that recorded address on every repeat, whatever the route's address or
-enabled state has become; on a repeat of a grant with no recorded address it
-MUST record and return the route's address then. Comparing a result with its
-request MUST NOT compare the address.
+enabled state has become. A repeat MUST NOT be judged as a route: on a repeat
+of a grant with no recorded address the authority MUST record and return the
+address of the resource's endpoint record, whatever the route's enabled state
+or service, and where the resource has none MUST refuse the repeat as a route
+not registered, writing nothing. A read MUST record nothing: it answers the
+version carrying an address only where the grant records one. Comparing a
+result with its request MUST NOT compare the address.
 
 #### Scenario: A resource awaits its route
 
@@ -406,6 +419,46 @@ request MUST NOT compare the address.
   route is registered
 - **THEN** the recorded grant is returned with the route's address, which is
   recorded with it
+
+#### Scenario: A caller names a version the authority does not support
+
+- **WHEN** a request or a read names only result versions the authority does
+  not support
+- **THEN** it is refused naming the versions supported, and nothing is granted
+  or changed
+
+#### Scenario: A caller names both versions
+
+- **WHEN** a request names the earlier version and the version carrying an
+  address
+- **THEN** it is judged and answered as one naming the later alone
+
+#### Scenario: A grant with no recorded address is repeated before its route is registered
+
+- **WHEN** a caller accepting the version carrying an address repeats an
+  issuance whose grant records no address, over a resource with no endpoint
+  record
+- **THEN** the repeat is refused as a route not registered, the grant and its
+  key are unchanged, and a later repeat, once the route is registered, is
+  answered with its address
+
+#### Scenario: A grant with no recorded address is repeated after its route was withdrawn
+
+- **WHEN** such a repeat is made over a route registered as not enabled
+- **THEN** it is answered with the route's address, which is recorded
+
+#### Scenario: An issuance is read by a caller accepting the address
+
+- **WHEN** a grant with no recorded address is read by a caller naming the
+  version carrying an address, after its route is registered
+- **THEN** the earlier version is returned and no address is recorded
+
+#### Scenario: A route identity cannot be carried by a request
+
+- **WHEN** the family's client is asked to register a route whose identity is
+  not ASCII
+- **THEN** it refuses, naming the identity, and a route-definitions document
+  naming that identity is applied
 
 #### Scenario: An issuance is repeated after the address changed
 

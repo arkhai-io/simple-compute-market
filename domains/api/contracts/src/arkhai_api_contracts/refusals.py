@@ -1,4 +1,4 @@
-"""The machine-readable reasons the authority refuses a consumption or a route's registration with."""
+"""The machine-readable reasons the authority refuses a consumption, an issuance's result version, or a route's registration with."""
 
 KEY_NOT_FOUND = "key_not_found"
 KEY_REVOKED = "key_revoked"
@@ -12,6 +12,10 @@ CHARGE_MISMATCH = "charge_mismatch"
 
 # The refusals of a key or its credit.
 CONSUME_REFUSALS = (KEY_NOT_FOUND, KEY_REVOKED, INSUFFICIENT_CREDITS, KEY_OUT_OF_SCOPE)
+
+# An issuance, or a read of one, naming no result version the authority
+# supports; the refusal's body names those it does.
+RESULT_VERSION_UNSUPPORTED = "result_version_unsupported"
 
 # A route's registration. The block is refused by its domain, another domain's
 # kind included.

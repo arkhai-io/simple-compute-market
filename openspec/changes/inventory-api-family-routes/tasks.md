@@ -423,6 +423,12 @@ Fixes accepted at the triage of implementation review 03
       Read at `marketplace-v0.4.0`: its request names no version, so its
       answer is version 1 with no unknown field; not run against that
       release's client.
+      *Correction (review 04, F3):* the client does not ask for `v2` of
+      itself: it reads both versions and names versions only when composed
+      with `result_versions`, which no composer passes until task 6.3. The
+      duplicate-insert branch is not by reading only: it replays through the
+      repeat, which may rotate an unused new key's secret and, for a caller
+      accepting `v2`, record the route's address.
 - [x] R1.8 **Absent, not null (F7).** Assert through the typed client that a
       `v1` answer's fields do not include the address, for an issuance and
       its read.
@@ -458,6 +464,87 @@ Fixes accepted at the triage of implementation review 03
       bare-metal suite. End-to-end: the lanes were not run in this session,
       so that a storefront naming no version is answered as before rests on
       the application tests and on validation's pipeline.
+
+### Review round 1, second review
+
+Fixes accepted at the triage of implementation review 04
+(`reviews/04-implementation.triage.md`).
+
+- [x] R2.1 **The version answered (F1).** Answer the highest result version
+      the authority supports among those a request or read names, chosen
+      from the names alone, through one selection both use; refuse, before
+      any write, one naming none supported, as `result_version_unsupported`
+      (422, final), its body naming those supported; the read takes the same
+      repeated `result_versions` the request takes, and the client sends it
+      (D8). Library integration tests: a request and a read naming only an
+      unsupported version are refused with nothing written; one naming an
+      unsupported and a supported version is answered the supported one; one
+      naming both versions is answered as the later alone. Re-record the
+      baselines.
+      Done: `select_result_version` in the key service, called first by
+      an issuance and by a read; `result_version_unsupported` answers 422
+      with `supported_result_versions` in its body. The read takes repeated
+      `result_versions`, which the client signs and sends as it sends them
+      on a request. Library integration: `test_issuance_address.py` (18
+      passed), the refusals asserted on the database file's bytes.
+      Application integration: one refused request and read through the
+      typed client in the credits service, its read of a fulfilment never
+      granted; the body's `supported_result_versions` is asserted at unit
+      level and through the refusal's detail. `openapi.json` re-recorded for
+      the read's parameter. A read naming an unsupported version of an
+      issuance that does not exist is refused 422, not 404, since the
+      selection comes first.
+- [x] R2.2 **Identities a request cannot carry (F4).** Refuse `.`, `..` and
+      any control character as a route's identity; have the client refuse,
+      by an error of its own naming the identity, one a signed request cannot
+      carry (D2). Unit tests of the model and the client; a library
+      integration test that a document registers a non-ASCII identity.
+      Done: `Route.route_id` refuses `.`, `..` and any control character;
+      the client raises `UnaddressableRouteIdentity`, naming the identity,
+      for one that is not ASCII or has surrounding whitespace, and for
+      `.`, `..` and a control character, before it sends. Unit: the contracts' and the client's tests. Library
+      integration: a document registers `天気` and ` padded `, and one
+      naming `.`, `..` or a tab is refused.
+- [x] R2.3 **The interleavings prove the lock (F5).** Before each test
+      releases its paused holder, assert that the lock the holder took cannot
+      be acquired and that the second actor has no outcome; correct the
+      docstrings to say what orders each pair.
+      Done: before the paused registration resumes, each test asserts
+      that neither the key service's lock nor the ledger's serialization
+      can be taken without blocking and that the second actor has no
+      outcome, and first that the lock the second actor asks for is the
+      key service's. The issuance case is now a repeat of a grant with no
+      recorded address, which performs no ledger operation before it reads
+      the endpoint record, so the key service's lock alone orders it. The
+      docstring says so, and that the ledger's serialization alone would
+      order a second registration and the site's declaration. The ledger's
+      own lock is read through its private attribute, as the site kit's
+      tests read it. With a lock that failed to exclude, "no outcome"
+      could still pass by timing; the final rows then show it.
+- [x] R2.4 **An escaped identity through an application (F6).** In the
+      API-credits service's route tests, register, read, change and withdraw,
+      as the operator through the typed client, a route whose identity needs
+      escaping.
+      Done: `weather quota #1 (eu)? 100%` is registered, read by the
+      seller, changed and withdrawn through the typed client, and its
+      endpoint row asserted, in the credits service's `test_routes.py`.
+- [x] R2.5 **Documents and code agree (F3, F7).** Correct the route ledger's
+      docstring to what it guards. The delta and D4 are corrected by the
+      triage.
+      Done: the docstring names `register_resource` as the one guarded
+      method and says why the in-session writers are not.
+- [x] R2.6 **Verification.** `make -C domains/api/authority test`, `make -C
+      domains/api/contracts test`, `make -C domains/api/client test`, the two
+      service suites, `cd domains/api && uv run pytest`, the pre-commit run.
+      End-to-end: `e2e_credits_deal`, `e2e_credits_payment_deal` and
+      `e2e_inference_deal`, whose storefronts name no result version.
+      Done: authority 205 passed, contracts 113, client 57, credits
+      service 151, inference service 59, `cd domains/api && uv run pytest`
+      81. The pre-commit run reports only the four accepted `owner` lines;
+      its local `make test` stops at the Linux-only bare-metal suite.
+      Not rerun: the two domains' storefront, buyer and gateway suites and
+      the selling library, whose sources and tests this round does not
+      touch. End-to-end: lanes not run in this session.
 
 ## 4. Derivation in the selling library
 
@@ -555,8 +642,13 @@ Touches `domains/api/authority` (`admission.py`, `keys_service.py`,
       record, the hold kept; `route_unavailable` (409) for no declaration, and
       for a route not enabled with no live hold, a hold placed while enabled
       committing; `route_service_mismatch` (409) for another service than the
-      route's (D8). Library integration tests, one per scenario, including a
-      top-up naming another service and a repeat after withdrawal.
+      route's (D8). A repeat is not judged as a route: before any rotation of
+      a secret, a repeat of a grant with no recorded address over a resource
+      with no endpoint record is refused `route_not_registered`, nothing
+      written, and one over an endpoint record is answered with its address
+      whatever the route's enabled state or service. Library integration
+      tests, one per scenario, including a top-up naming another service, a
+      repeat after withdrawal, and a repeat before the route is registered.
 - [ ] 6.3 In the selling library, ask for the result version that carries
       an address, raising the library's and both storefronts' bound on the
       family vocabulary to the release that defines it; retry an issuance
@@ -677,7 +769,8 @@ beside them, `e2e-tests` (`compose.inference-lane.yml`,
       listings closes each with its row kept and publishes a derived
       successor, with seller state carried; a purchase the earlier service
       granted, its answer lost, is repeated by the upgraded storefront and
-      delivered with its route's address, under each mechanism; a request
+      delivered with its route's address, under each mechanism, staying
+      pending while its resource has no route; a request
       naming no result version is issued and answered as the earlier service
       answered it (D8, D10).
 - [ ] 8.4 Verification. `make -C e2e-tests test-unit` for the stack and lane

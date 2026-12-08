@@ -72,13 +72,14 @@ def make_keys_router(get_service: Callable[[], AuthorityRouteService]) -> APIRou
     )
     def get_issuance(
         fulfillment_id: str,
-        result_version: int | None = Query(
-            default=None, ge=1, description="The result version the caller accepts; the first when unset."
+        result_versions: list[int] | None = Query(
+            default=None,
+            description="The result versions the caller accepts, repeated; the first is answered when unset.",
         ),
         service: AuthorityRouteService = Depends(get_service),
     ) -> IssuanceResponse:
         try:
-            return IssuanceResponse(**service.get_issuance(fulfillment_id, result_version=result_version))
+            return IssuanceResponse(**service.get_issuance(fulfillment_id, result_versions=result_versions))
         except RouteRefusal as refusal:
             return _refused(refusal)
 

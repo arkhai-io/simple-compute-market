@@ -10,6 +10,9 @@ from pathlib import Path
 
 import pytest
 from arkhai_api.issuance import fulfillment_id
+from arkhai_api_contracts.refusals import RESULT_VERSION_UNSUPPORTED
+
+from arkhai_api_authority import IssuanceError
 
 from tests.integration.profiles import LABEL, PROFILE
 from tests.integration.route_authority import Authority, compose, route
@@ -34,8 +37,8 @@ def issue(authority: Authority, negotiation_id: str = "neg-1", *, result_version
     )
 
 
-def read(authority: Authority, negotiation_id: str = "neg-1", result_version: int | None = 2) -> dict:
-    return authority.keys.get_credit_issuance(fulfillment_id(LABEL, negotiation_id), result_version=result_version)
+def read(authority: Authority, negotiation_id: str = "neg-1", result_versions=BOTH) -> dict:
+    return authority.keys.get_credit_issuance(fulfillment_id(LABEL, negotiation_id), result_versions=result_versions)
 
 
 def test_a_caller_accepting_the_second_version_is_answered_the_routes_address_recorded_with_the_grant(
@@ -46,7 +49,6 @@ def test_a_caller_accepting_the_second_version_is_answered_the_routes_address_re
     assert (issued["schema"], issued["base_url"]) == (V2, FIRST)
     assert authority.rows("SELECT base_url FROM grant_addresses") == [(FIRST,)]
     assert (read(authority)["schema"], read(authority)["base_url"]) == (V2, FIRST)
-    assert read(authority, result_version=3)["base_url"] == FIRST
 
 
 @pytest.mark.parametrize("result_versions", [None, [1]])
@@ -56,7 +58,7 @@ def test_a_caller_naming_no_second_version_is_issued_and_answered_as_before_rout
     issued = issue(authority, result_versions=result_versions)
     repeated = issue(authority, result_versions=result_versions)
 
-    for answer in (issued, repeated, read(authority, result_version=None), read(authority, result_version=1)):
+    for answer in (issued, repeated, read(authority, result_versions=None), read(authority, result_versions=[1])):
         assert answer["schema"] == V1 and "base_url" not in answer
     assert (issued["balance"], repeated["already_issued"]) == (5, True)
     assert authority.rows("SELECT COUNT(*) FROM grant_addresses") == [(0,)]
@@ -68,7 +70,7 @@ def test_a_recorded_address_is_withheld_from_a_caller_that_does_not_accept_it(au
     repeated = issue(authority, result_versions=None)
 
     assert repeated["schema"] == V1 and "base_url" not in repeated
-    assert "base_url" not in read(authority, result_version=None)
+    assert "base_url" not in read(authority, result_versions=None)
 
 
 def test_a_repeat_and_a_read_return_the_recorded_address_after_the_routes_changed(authority: Authority):
@@ -145,3 +147,41 @@ def test_a_resource_with_no_endpoint_record_is_answered_the_first_version(author
     for answer in (plain(), plain(), read(authority, "neg-plain")):
         assert answer["schema"] == V1 and "base_url" not in answer
     assert authority.rows("SELECT COUNT(*) FROM grant_addresses") == [(0,)]
+
+
+@pytest.mark.parametrize("named", [[3], [0, 7]])
+def test_a_request_and_a_read_naming_no_supported_version_are_refused_with_nothing_written(
+    authority: Authority, named
+):
+    before = authority.path.read_bytes()
+
+    with pytest.raises(IssuanceError) as refused:
+        issue(authority, result_versions=named)
+    assert refused.value.reason == RESULT_VERSION_UNSUPPORTED and "1, 2" in refused.value.message
+    assert authority.path.read_bytes() == before
+
+    issue(authority)
+    granted = authority.path.read_bytes()
+    with pytest.raises(IssuanceError) as refused:
+        read(authority, result_versions=named)
+    assert refused.value.reason == RESULT_VERSION_UNSUPPORTED
+    with pytest.raises(IssuanceError):
+        issue(authority, result_versions=named)
+    assert authority.path.read_bytes() == granted
+
+
+@pytest.mark.parametrize(("named", "schema"), [([2, 3], V2), ([1, 3], V1), ([1, 2], V2), ([2, 1], V2), ([2], V2)])
+def test_the_highest_supported_version_named_is_answered_for_a_request_and_a_read(
+    authority: Authority, named, schema
+):
+    issued = issue(authority, result_versions=named)
+
+    assert issued["schema"] == read(authority, result_versions=named)["schema"] == schema
+    assert ("base_url" in issued) == (schema == V2)
+
+
+def test_a_caller_naming_both_versions_is_judged_as_one_naming_the_later_alone(authority: Authority):
+    both, later = issue(authority, "neg-both", result_versions=[1, 2]), issue(authority, "neg-later", result_versions=[2])
+
+    assert (both["schema"], both["base_url"]) == (later["schema"], later["base_url"]) == (V2, FIRST)
+    assert authority.rows("SELECT COUNT(*) FROM grant_addresses") == [(2,)]

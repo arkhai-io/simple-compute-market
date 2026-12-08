@@ -336,3 +336,37 @@ async def test_an_issuance_over_a_plain_quota_resource_is_answered_the_first_ver
 
     for answer in (await seller.submit_issuance(request), await seller.get_issuance(request.fulfillment_id)):
         assert answer.schema == V1 and "base_url" not in answer.model_fields_set
+
+
+async def test_a_route_whose_identity_needs_escaping_is_registered_read_changed_and_withdrawn(
+    service: Service,
+) -> None:
+    identity = "weather quota #1 (eu)? 100%"
+    admin = operator(service)
+
+    registered = await admin.register_route(identity, document())
+    assert registered.route_id == identity
+    assert [route.route_id for route in await seller_client(service.app).list_routes()] == [identity]
+
+    changed = await admin.register_route(identity, document(units=7))
+    withdrawn = await admin.register_route(identity, document(units=7).model_copy(update={"enabled": False}))
+
+    assert (changed.capacity.units, withdrawn.enabled) == (7, False)
+    assert [(route.route_id, route.capacity.units, route.enabled) for route in await admin.list_routes()] == [
+        (identity, 7, False)
+    ]
+    assert service.rows("SELECT route_id FROM route_endpoints") == [(identity,)]
+
+
+async def test_a_caller_naming_only_an_unsupported_result_version_is_refused(service: Service) -> None:
+    await operator(service).register_route("svc-quota", document("weather-api", units=1000))
+    request = credit_request("neg-unsupported", 5)
+    newer = seller_client(service.app, result_versions=(3,))
+
+    for call in (lambda: newer.submit_issuance(request), lambda: newer.get_issuance(request.fulfillment_id)):
+        with pytest.raises(AuthorityError) as refused:
+            await call()
+        assert (refused.value.reason, refused.value.status_code) == (refusals.RESULT_VERSION_UNSUPPORTED, 422)
+        assert "supported: 1, 2" in refused.value.detail
+    assert service.rows("SELECT COUNT(*) FROM credit_grants") == [(0,)]
+    assert (await seller_client(service.app, result_versions=(2, 3)).submit_issuance(request)).schema == V2

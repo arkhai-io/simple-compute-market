@@ -232,12 +232,14 @@ def test_a_malformed_route_document_is_refused(overrides):
         models.RouteDocument.model_validate(_route_document(**overrides))
 
 
-@pytest.mark.parametrize("route_id", ["weather", "svc_quota", "a b", "a?b#c", "100%", ".hidden", "é", "a" * 255])
-def test_a_route_identity_is_whatever_the_site_admits_for_a_resource(route_id):
+@pytest.mark.parametrize(
+    "route_id", ["weather", "svc_quota", "a b", " a ", "a?b#c", "100%", ".hidden", "...", "é", "a" * 255]
+)
+def test_a_route_identity_a_release_could_have_declared_is_admitted(route_id):
     assert models.Route.model_validate(_route_document(route_id=route_id)).route_id == route_id
 
 
-@pytest.mark.parametrize("route_id", ["", "a/b", "/", "a" * 256])
+@pytest.mark.parametrize("route_id", ["", "a/b", "/", ".", "..", "a\nb", "a\x00", "a\x7f", "a" * 256])
 def test_a_route_identity_is_one_path_segment_of_at_most_255_characters(route_id):
     with pytest.raises(ValidationError):
         models.Route.model_validate(_route_document(route_id=route_id))

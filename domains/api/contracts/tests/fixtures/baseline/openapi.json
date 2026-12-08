@@ -2047,22 +2047,24 @@
             }
           },
           {
-            "description": "The result version the caller accepts; the first when unset.",
+            "description": "The result versions the caller accepts, repeated; the first is answered when unset.",
             "in": "query",
-            "name": "result_version",
+            "name": "result_versions",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "minimum": 1,
-                  "type": "integer"
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "The result version the caller accepts; the first when unset.",
-              "title": "Result Version"
+              "description": "The result versions the caller accepts, repeated; the first is answered when unset.",
+              "title": "Result Versions"
             }
           }
         ],
