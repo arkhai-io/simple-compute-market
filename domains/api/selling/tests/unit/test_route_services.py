@@ -32,6 +32,7 @@ from arkhai_api_selling.route_services import (
     SettleRoutes,
     SystemRoutes,
 )
+from arkhai_api_selling.publication import ResumeRefused
 from tests.bundles import BUYER, CLAIMANT, EXAMPLE, STRANGER, accepted_agreement
 
 CLAIMANT_SIGNER = Ed25519Signer(bytes(range(2, 34)))
@@ -68,6 +69,7 @@ class _Publication:
         self.published: list[dict] = []
         self.resumed: list[dict] = []
         self.outcome = "published"
+        self.refused: ResumeRefused | None = None
 
     def refusal(self, listing):
         return self._refusal
@@ -80,6 +82,8 @@ class _Publication:
         return False
 
     async def resume(self, db, listing):
+        if self.refused is not None:
+            raise self.refused
         self.resumed.append(listing)
         return {"status": self.outcome}
 
@@ -132,7 +136,7 @@ async def test_listing_reads_and_a_missing_listing():
     assert (refused.status_code, refused.detail) == (404, "Listing L-9 not found")
 
 
-async def test_a_pause_is_recorded_and_a_resume_answers_reconciliations_outcome():
+async def test_a_pause_is_recorded_and_a_resume_answers_publications_outcome():
     db = _Listings({"L-1": _listing_row()})
     publication = _Publication()
     routes = _listing_routes(db, publication)
@@ -160,7 +164,7 @@ async def test_a_resume_the_guards_refuse_leaves_the_listing_paused():
     assert publication.resumed == []
 
 
-async def test_a_resume_of_a_listing_its_seller_closed_is_handed_to_reconciliation():
+async def test_a_resume_of_a_listing_its_seller_closed_is_handed_to_publication():
     row = {**_listing_row(), "status": "closed", "closed_by": "seller"}
     db = _Listings({"L-1": row})
     publication = _Publication()
@@ -171,16 +175,30 @@ async def test_a_resume_of_a_listing_its_seller_closed_is_handed_to_reconciliati
     assert publication.resumed == [row]
 
 
-@pytest.mark.parametrize("outcome", ["closed", "held", "withheld"])
-async def test_a_resume_answers_what_reconciliation_decided(outcome):
+async def test_a_resume_withheld_says_so():
     db = _Listings({"L-1": _listing_row()})
     publication = _Publication()
-    publication.outcome = outcome
+    publication.outcome = "withheld"
 
     resumed = await _listing_routes(db, publication).resume("L-1")
 
-    assert (resumed.paused, resumed.registry_status) == (False, outcome)
-    assert "resumed" in resumed.message and "published to registry" not in resumed.message
+    assert (resumed.paused, resumed.registry_status) == (False, "withheld")
+    assert "withheld from registries" in resumed.message
+
+
+@pytest.mark.parametrize(
+    ("confirmed", "status", "error"),
+    [(True, 409, "listing_source_unsupported"), (False, 503, "listing_source_unavailable")],
+)
+async def test_a_resume_its_source_refuses_maps_to_a_conflict_or_an_unavailable(confirmed, status, error):
+    db = _Listings({"L-1": _listing_row()})
+    publication = _Publication()
+    publication.refused = ResumeRefused(confirmed=confirmed, reason="route 'r' is not enabled")
+
+    refused = await _refused(_listing_routes(db, publication).resume("L-1"))
+
+    assert (refused.status_code, refused.detail["error"]) == (status, error)
+    assert ("reason" in refused.detail, "hint" in refused.detail) == (confirmed, not confirmed)
 
 
 async def test_a_resume_of_a_listing_reconciliation_closed_is_refused_and_changes_nothing():

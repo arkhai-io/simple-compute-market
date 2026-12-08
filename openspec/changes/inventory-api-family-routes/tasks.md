@@ -978,6 +978,147 @@ and the single-pass lock are task 7.1's.
       imports helpers and a fixture from sibling test modules, as
       `test_exact_retries.py` there does.
 
+### Review round 2, second review
+
+Fixes accepted at the triage of implementation review 10
+(`reviews/10-implementation.triage.md`), which reverses review 08's resume
+rule: a resume writes nothing unless it publishes.
+
+- [x] R4.1 **A resume writes nothing unless it publishes (F1, F2).**
+      `QuotaPublication.resume` runs the acceptance's source check before
+      any write. Supports: clear the seller's close and the pause, publish
+      or reopen as the seller, answer `published`. Cannot confirm: refuse
+      503 `listing_source_unavailable` with a hint to send a new request
+      (the route records its outcome, so an exact retry is answered the
+      same), writing nothing. Declared mismatch, unavailable, or a view
+      problem: refuse 409 `listing_source_unsupported` naming the reason,
+      writing nothing. No terms: unchanged (open, unpaused, `withheld`).
+      Reconciliation-closed or bound before routes: unchanged 409s. Drop the
+      `_bound_pools` pre-check from `resume` and the two-write conversion.
+      Correct the docstrings of `resume` (`publication.py`) and the resume
+      route (`route_services.py`). Library integration tests: each outcome
+      writes what it says and nothing else, for a bundle with and without
+      `route_publication`; a refused resume followed by a pass and a cycle
+      leaves the close and the pause; a second resume after the source
+      returns publishes. Update the selling and both storefronts' existing
+      resume tests, and add one application integration test per storefront
+      of a refusal through its `StorefrontClient` (D3).
+      Done: `QuotaPublication.resume` runs the source check first and
+      raises `ResumeRefused` where it does not match, before any write; the
+      route answers it 503 `listing_source_unavailable` with its hint, or
+      409 `listing_source_unsupported` with the check's reason. The
+      conversion of a seller's close and the `_bound_pools` pre-check are
+      gone, and the answers `closed` and `held` with them. Library
+      integration: `tests/integration/test_listing_resume.py` (31 passed):
+      each refusal leaves the stored row equal to what it was and tells no
+      registry, for a seller-closed and for a paused listing, under a
+      deriving bundle and one publishing from quota; a refused resume
+      followed by the two quota passes and a cycle, the source readable
+      again, keeps the seller's close, and likewise the pause; a second
+      resume after the source returns publishes. The candidate is checked by
+      the publication hook before the pause is cleared; no test reaches that
+      check failing after the source check passed, the two refusing alike.
+      A registry that fails after the listing is opened leaves it open and
+      unpaused, for convergence, as every publish does. Unit: the
+      route's mapping of the refusal (`test_route_services.py`).
+      Application integration, through each storefront's `StorefrontClient`:
+      a seller's close resumed and published, a reconciliation close
+      answered 409, an exhausted listing answered 409 and an unreadable
+      site 503, each of the last two leaving a seller-closed row as it was
+      (4 tests in each storefront's `test_listing_resume.py`); a paused
+      listing's refusal is shown at library level only.
+      Readings: the 409 names the source check's reason, which the check
+      writes for the seller's log; the resume route admits the
+      administrator alone. That an exact retry replays the 503 is the
+      route's recorded declaration and has no test here. A view problem
+      answers 409 because the check answers it a declared mismatch (R3.3).
+- [x] R4.2 **The open predecessor's pause decides (rule 1).** In
+      `carryover.py`, bind the successor paused when any open predecessor
+      was paused or, where none is open, when any predecessor its seller did
+      not close was paused. Library integration tests for an open, unpaused
+      predecessor beside a reconciliation-closed, paused one (published,
+      unpaused), and for reconciliation-closed predecessors only (paused)
+      (D10).
+      Done in `carried_state`. Library integration, in
+      `test_earlier_listings.py` (27 passed): an open, unpaused predecessor
+      beside a reconciliation-closed, paused one publishes the successor
+      unpaused; reconciliation-closed predecessors alone, one paused, bind
+      it paused and unpublished.
+- [x] R4.3 **An unresolvable pool holds its listing (rule 2).** Hold only on
+      `QuotaPoolUnresolvable`; a pool that is disabled, no longer advertises
+      the mode, or no longer holds the resource still closes. In
+      `derivation.py`'s close reasons, hold a derived listing whose pool's
+      declarations do not resolve, exhausted or not. In quota publication's
+      passes (`publication.py`, the source problem the close and reopen read),
+      hold such a listing rather than close it as a mismatch, and reopen
+      none. The acceptance's refusal as a declared mismatch is unchanged.
+      Library integration tests for a derived listing, exhausted and not,
+      and for a quota pass; an API-credits storefront test that a pass over
+      an unresolvable pool closes nothing, recorded in the task note as a
+      correction to deployed behaviour (D3, the `api-credits` delta).
+      Done: the cycle's close reason catches `QuotaPoolUnresolvable` first
+      and decides nothing; `_bound_pools` keeps it and the source problem
+      reads it as unconfirmed, so `close_on_source_mismatch` closes
+      nothing and `reopen_after_capacity_change` reopens nothing. The
+      exhaustion pass reads the pools of the listings it would close and
+      leaves those whose declarations do not resolve, as the `api-credits`
+      delta's scenario asks, exhausted or not; the task named only the
+      source problem. That pass now reads the site for the listings it
+      would close; a site that cannot be read leaves them to close as
+      before. One API-credits test installed its site double only after
+      calling the pass, and now installs it first. Library integration: a derived listing held with five
+      units and with none, its row unchanged and the source check still a
+      declared mismatch (`test_derivation.py`, 36 passed); the three quota
+      passes over a pool that does not resolve (`test_publication.py`),
+      of which the reopen's assertion held before the fix too. A disabled
+      or unadvertising pool still closes in the cycle
+      (`test_derivation.py`), and an unadvertising one in the quota pass
+      (`test_publication.py`); no quota-pass test disables a pool.
+      For the owner: the hold comes before the route is read, so a derived
+      listing whose route is not enabled stays open while its pool does
+      not resolve, against the `api-credits` delta's close of a route not
+      enabled. Left as the task states it.
+      This corrects deployed behaviour: `marketplace-v0.3.0` and `0.4.0`
+      closed an API-credit listing whose pool's declarations did not
+      resolve. An API-credits storefront test shows the source and the
+      exhaustion pass closing nothing (`test_publish_reconcile.py`); it
+      calls the composed publication's passes directly, not a client.
+- [x] R4.4 **The reopen pass skips a listing recording no term (F4).** In
+      `reopen_after_capacity_change`, pick candidates only where
+      `records_settlement_terms(row)` beside the guards' refusal; this also
+      covers the failure policy's capacity release in both storefronts. One
+      library integration test: a pass over a reconciliation-closed listing
+      recording no term reopens the others and finishes.
+      Done. Library integration: with one of 250 closed listings recording
+      no term, the pass reopens the other 249 and leaves that one closed
+      (`test_publication.py`, 10 passed).
+- [x] R4.5 **The client comment names the current values (F5).** Correct the
+      `registry_status` comment in
+      `core/storefront-client/src/storefront_client/models.py`: the registry
+      outcome, and a quota-backed storefront also answers `withheld`. No
+      further version step: the branch already steps
+      `arkhai-core-storefront-client` above `origin/dev`'s.
+      Done: the comment says the registry outcome, absent on pause, and
+      that a quota-backed storefront also answers `withheld`.
+- [x] R4.6 **Checks.** The selling library, both storefronts,
+      selling-alkahest and selling-arkhai-payments suites, a test-before run
+      of each new test where it should fail, the pre-commit run, and a
+      fresh-context check of the diff; record each.
+      Done: selling 366 passed, the inference storefront 96, the API-credits
+      storefront 302, selling-alkahest 36, selling-arkhai-payments 9, the
+      storefront client 120. Test-before at the earlier fix commit, selling
+      tests only: `test_listing_resume.py` 18 failed, `test_earlier_listings.py`
+      1, `test_publication.py` 2, `test_derivation.py` 2, run before the
+      fresh-context fixes; the storefront tests were not run that way,
+      since they need the selling wheel rebuilt from that commit. The
+      pre-commit run reports only the four accepted `owner` lines; its
+      local `make test` stops at the Linux-only bare-metal suite. No
+      version moves. No lane was run.
+      The fresh-context check found an exhausted listing in an unresolvable
+      pool still closed by the quota exhaustion pass, the pause cleared
+      before the publication hook's check, and four notes overstating their
+      tests; each is settled above. It was not run again afterwards.
+
 ## 6. The authority's route rules take effect
 
 Delivers the operator-only capacity declaration, the three issuance refusals,

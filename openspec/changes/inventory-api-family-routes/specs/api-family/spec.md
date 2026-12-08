@@ -237,8 +237,8 @@ nothing for a route no offer names or an offer no route serves. An open
 listing whose offer is removed MUST close through reconciliation and reopen
 under the same identity when the offer is stated again, unless its seller
 closed it. The storefront MUST hold, neither refreshing nor closing it, a
-listing whose offer it cannot read or whose derived listing the domain
-refuses to build, and MUST hold every listing while an offer entry cannot be
+listing whose offer it cannot read, whose derived listing the domain refuses
+to build, or whose route's pool declarations do not resolve, and MUST hold every listing while an offer entry cannot be
 attributed to a service identity. It MUST NOT publish a listing its seller
 closed, MUST NOT republish an open paused one, and MUST NOT publish by any
 path a listing that records neither a settlement option nor an accepted
@@ -247,7 +247,9 @@ last complete generation, and a site never loaded MUST decide nothing.
 
 Where a storefront derives its listings, the derivation cycle alone MUST
 close and reopen them, one pass at a time: it MUST close an exhausted backed
-listing whatever else holds it, and a failed delivery's release MUST reopen
+listing whatever else holds it, but MUST hold one whose route's pool
+declarations do not resolve, against which an acceptance is refused as a
+declared mismatch, and a failed delivery's release MUST reopen
 only through an entry that closes and then reopens existing listings on the
 availability it is given.
 
@@ -262,12 +264,17 @@ route's own enabled state from the projection. A listing so closed MUST reopen
 under the same identity when its route is enabled again, unless its seller
 closed it. A storefront that cannot reach its authority MUST close and reopen
 nothing. A seller MUST be able to reopen, through the storefront's resume
-route, a listing they closed: the resume MUST clear the seller's close and the
-pause and reconcile the listing at once, publishing it where its source
-supports it, closing it by reconciliation where its route is withdrawn or
-exhausted, holding it where the source cannot be read, and withholding it
-from every registry while it records neither a settlement option nor an
-accepted escrow. A resume of a listing reconciliation closed MUST be refused
+route, a listing they closed whose source supports it. The resume MUST run
+the source check an acceptance runs before it writes anything: where the
+check supports the listing, it MUST clear the seller's close and the pause
+and publish it; where the check cannot confirm the source, it MUST be
+refused as unavailable for a new request, writing nothing; where the check
+answers a declared mismatch or unavailable, or the route's view cannot be
+built, it MUST be refused as a conflict naming the reason, writing nothing,
+and the listing MUST NOT reopen by itself when its source returns. A resume
+of a listing that records neither a settlement option nor an accepted escrow
+MUST open it and clear its pause without the check and withhold it from
+every registry. A resume of a listing reconciliation closed MUST be refused
 as a conflict, leaving it as it was. A seller's close and pause bind the
 listing: a route moved to another pool or registered under another identity
 derives a listing they do not bind.
@@ -343,9 +350,16 @@ derives a listing they do not bind.
 
 - **WHEN** a seller resumes a listing they closed whose route is registered as
   not enabled
-- **THEN** the seller's close is cleared, the listing is closed by
-  reconciliation and not published, and it reopens when the route is enabled
-  again
+- **THEN** the resume is refused as a conflict naming the withdrawn route, the
+  listing stays closed by its seller with its pause as it was, and it
+  does not reopen when the route is enabled again until its seller resumes it
+
+#### Scenario: A seller resumes a listing whose source cannot be confirmed
+
+- **WHEN** a seller resumes a listing they closed while its site cannot be
+  read
+- **THEN** the resume is refused as unavailable, nothing is written, and a
+  new resume once the site is read publishes it where its source supports it
 
 #### Scenario: A seller resumes a listing with no terms yet
 
@@ -393,8 +407,8 @@ derives a listing they do not bind.
 
 #### Scenario: A seller reopens their own close
 
-- **WHEN** a seller resumes a listing they closed
-- **THEN** the listing is open and reconciled like any other
+- **WHEN** a seller resumes a listing they closed whose source supports it
+- **THEN** the listing is open, published, and reconciled like any other
 
 ### Requirement: Issuance resolves and records the route's address
 
@@ -585,20 +599,24 @@ A storefront MUST NOT reopen a listing bound under the listing source envelope
 that preceded routes, MUST close such a listing by reconciliation while it is
 open, in the derivation cycle and only after its seller's state is carried,
 and MUST keep its row and binding. While its authority cannot be reached, or
-its route's view or its offer cannot be read, it MUST hold such listings.
+its route's view or its offer cannot be read, or the domain refuses to build
+its derived listing, it MUST hold such listings.
 
 At the head of every derivation cycle the storefront MUST carry seller state to each
 route's derived listing from its predecessors: the earlier listings whose
 bound resource is the route's and whose recorded service name is the route's
 service identity. It MUST bind the successor closed by its seller, and
 unpublished, only when every predecessor was closed by its seller, and MUST
-bind it paused when any open predecessor was paused. It MUST carry state only
+bind it paused when any open predecessor was paused or, where no predecessor
+is open, when any predecessor its seller did not close was paused. It MUST
+carry state only
 as it first binds the successor and MUST NOT alter a successor that exists. An
 earlier listing with no route for its resource, another service name, no
 offer, or a route whose pool is disabled or no longer advertises the mode MUST
 carry nothing and MUST be reported, with its reason, by the cycle that first
 reads the authority. One whose route's pool cannot be resolved MUST be held
-until the pool resolves, so that its seller's pause is carried.
+until the pool resolves, as a derived listing is, because an unknown
+declaration is not a withdrawn one.
 
 The storefront MUST refuse to start on a configuration that states a seed
 listing, naming the offers and the route-definitions document that replace it.
@@ -632,14 +650,33 @@ listing, naming the offers and the route-definitions document that replace it.
 
 - **WHEN** a storefront starts holding an earlier listing whose service name
   differs from its resource's route's
-- **THEN** the listing closes, nothing is carried from it, and startup reports
-  it with its reason
+- **THEN** the listing closes, nothing is carried from it, and the cycle
+  reports it with its reason
 
 #### Scenario: A seller resumed a carried successor
 
 - **GIVEN** a successor bound closed by its seller that its seller has resumed
 - **WHEN** the storefront restarts
 - **THEN** the successor stays open
+
+#### Scenario: An open, unpaused predecessor outweighs a closed, paused one
+
+- **WHEN** a route's predecessors are an open, unpaused earlier listing and a
+  paused one reconciliation closed
+- **THEN** the successor is bound open and unpaused
+
+#### Scenario: Only reconciliation-closed predecessors
+
+- **WHEN** a route's predecessors were all closed by reconciliation, one of
+  them paused
+- **THEN** the successor is bound paused
+
+#### Scenario: A derived listing's pool cannot be resolved
+
+- **WHEN** a cycle reads an open derived listing whose route's pool
+  declarations do not resolve, its route exhausted or not
+- **THEN** the listing is held, neither closed nor refreshed, and an
+  acceptance against it is refused as a declared mismatch
 
 #### Scenario: An earlier listing's pool cannot be resolved
 

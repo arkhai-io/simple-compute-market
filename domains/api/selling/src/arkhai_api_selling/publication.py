@@ -31,6 +31,7 @@ from arkhai_api_selling.quota_listing import (
     QuotaPool,
     BOUND_BEFORE_ROUTES,
     QuotaPoolUnavailable,
+    QuotaPoolUnresolvable,
     ROUTE_UNREADABLE,
     build_listing_source_check,
     listing_binding,
@@ -43,8 +44,8 @@ from arkhai_api_selling.quota_listing import (
 
 logger = logging.getLogger(__name__)
 
-#: The listing's bound pool, or its route's served facts, could not be read;
-#: nothing about its source is known.
+#: The listing's bound pool, its declarations, or its route's served facts
+#: could not be read; nothing about its source is known.
 SOURCE_UNCONFIRMED = "source_unconfirmed"
 #: The bound pool does not hold, enable, or advertise the listing's resource, or
 #: the listing's route is withdrawn, or the listing was bound before routes.
@@ -54,13 +55,24 @@ BACKING_CHANGED = "backing_changed"
 
 #: A resumed listing records no settlement term, so no registry is told of it.
 WITHHELD = "withheld"
-#: A resumed listing's source could not be verified, so nothing was published.
-HELD = "held"
 
 LISTING_PAGE = 200
 
 _CONSUMING = frozenset({"reserved", "committed", "lease_truncated"})
 _MIXED = frozenset({"capacity_changed"})
+
+
+class ResumeRefused(Exception):
+    """A resume the listing's source does not allow; nothing was written.
+
+    ``confirmed`` is whether the source was read: unset, it could not be, and
+    a later resume may succeed.
+    """
+
+    def __init__(self, *, confirmed: bool, reason: str) -> None:
+        super().__init__(reason)
+        self.confirmed = confirmed
+        self.reason = reason
 
 
 class PublicationRefused(CapacityBindingError):
@@ -222,18 +234,17 @@ class QuotaPublication:
         return source is not None and not source.derived_from_route
 
     async def resume(self, db: Any, listing: Mapping[str, Any]) -> dict[str, Any]:
-        """Clear the pause and the seller's close, then reconcile the listing at once.
+        """Publish a listing its seller resumes, or refuse and write nothing.
 
-        The listing is published where the source check an acceptance runs
-        supports it. Where that check answers a declared mismatch or
-        unavailable, it is closed by reconciliation and nothing is published,
-        so it reopens when its source returns. Where the source cannot be
-        verified, or the site could not build its route's view, an open
-        listing is left as it is, and one its seller closed becomes closed by
-        reconciliation: open, the registry's record of its close would have a
-        later pass publish it unchecked. A listing recording neither a
-        settlement option nor an accepted escrow is opened and withheld from
-        every registry.
+        The source check an acceptance runs decides before any write. Where
+        it supports the listing, the seller's close and the pause are cleared
+        and the listing is published. Where it cannot confirm the source, or
+        answers that the source does not support the listing, the resume is
+        refused with ``ResumeRefused`` and the listing stays as its seller
+        left it. A listing recording neither a settlement option nor an
+        accepted escrow is opened and withheld from every registry. A registry
+        that fails after the listing is opened leaves it open, for convergence
+        to repair.
         """
         listing_id = str(listing["listing_id"])
         closed = listing.get("status") == "closed"
@@ -242,36 +253,19 @@ class QuotaPublication:
             if closed:
                 await db.update_listing(listing_id=listing_id, status="open", reopened_by="seller")
             return {"status": WITHHELD}
-        candidate = await publication_candidate(self._contributions, db, listing)
-        source = await listing_source(db, listing_id)
-        unconfirmed = source is None or (await self._bound_pools({listing_id: source}, db))[
-            listing_id
-        ] is None
-        verdict = None if unconfirmed else await self._source_check(db, listing_id)
-        held = verdict is None or verdict.outcome == "unverifiable"
-        await db.set_listing_paused(listing_id=listing_id, paused=False)
-        if verdict is not None and verdict.outcome == "matches":
-            if closed:
-                return await self.runtime(db).reopen(candidate, reopened_by="seller")
-            return await self.runtime(db).publish(candidate)
-        if closed:
-            # No registry holds a closed listing, so none is told. The store
-            # keeps a seller's close on any other close, so it is cleared first.
-            await db.update_listing(listing_id=listing_id, status="open", reopened_by="seller")
-            try:
-                await db.update_listing(
-                    listing_id=listing_id, status="closed", closed_by="reconciliation"
-                )
-            except Exception:
-                await db.update_listing(listing_id=listing_id, status="closed", closed_by="seller")
-                raise
-        elif not held:
-            result = await self.runtime(db).reconcile(
-                ReconciliationPlan(close=(BoundListing(listing_id, candidate.binding),))
+        verdict = await self._source_check(db, listing_id)
+        if verdict.outcome != "matches":
+            raise ResumeRefused(
+                confirmed=verdict.outcome != "unverifiable", reason=verdict.reason or verdict.outcome
             )
-            if listing_id in result["failed_closes"]:
-                raise RuntimeError(f"listing {listing_id!r} could not be closed")
-        return {"status": HELD if held else "closed"}
+        candidate = await publication_candidate(self._contributions, db, listing)
+        QuotaPublicationHooks(
+            self._contributions, db, publisher=self._registry().publisher
+        ).validate_candidate(candidate)
+        await db.set_listing_paused(listing_id=listing_id, paused=False)
+        if closed:
+            return await self.runtime(db).reopen(candidate, reopened_by="seller")
+        return await self.runtime(db).publish(candidate)
 
     async def close(self, db: Any, listing_id: Any) -> dict[str, Any]:
         """Close the listing as its seller."""
@@ -356,6 +350,14 @@ class QuotaPublication:
                 lambda: None, available
             ),
         )
+        if ids:
+            # A listing whose pool's declarations do not resolve is held, exhausted or not.
+            pools = await self._bound_pools({listing_id: bound[listing_id] for listing_id in ids}, db)
+            ids = [
+                listing_id
+                for listing_id in ids
+                if not isinstance(pools[listing_id], QuotaPoolUnresolvable)
+            ]
         plan = ReconciliationPlan(
             close=tuple(BoundListing(listing_id, bound[listing_id].binding) for listing_id in ids)
         )
@@ -368,9 +370,10 @@ class QuotaPublication:
         """Each listing's bound pool as its site declares it now.
 
         ``None`` where the site, or the route's served facts, cannot be read,
-        and for a listing bound before routes; a
-        ``QuotaPoolUnavailable`` where the pool, or the listing's route, does
-        not support the listing.
+        and for a listing bound before routes; a ``QuotaPoolUnresolvable``
+        where the pool's declarations do not resolve, which confirms nothing
+        either; any other ``QuotaPoolUnavailable`` where the pool, or the
+        listing's route, does not support the listing.
         """
         capacity = self._capacity.runtime(lambda: db)
         pools_by_site: dict[str, list[dict[str, Any]] | None] = {}
@@ -396,6 +399,10 @@ class QuotaPublication:
                     resource_id=binding.source_id,
                     pool_id=source.pool_id,
                 )
+            except QuotaPoolUnresolvable as exc:
+                # Declarations that cannot be read confirm nothing.
+                pools[listing_id] = exc
+                continue
             except QuotaPoolUnavailable as exc:
                 pools[listing_id] = exc
                 continue
@@ -449,7 +456,7 @@ class QuotaPublication:
         candidates = []
         for listing_id in ids:
             row = await db.load_listing(listing_id=listing_id)
-            if row is not None and self.refusal(row) is None:
+            if row is not None and self.refusal(row) is None and records_settlement_terms(row):
                 candidates.append(await publication_candidate(self._contributions, db, row))
         result = await self.runtime(db).reconcile(ReconciliationPlan(reopen=tuple(candidates)))
         return list(result["reopened"])
@@ -477,7 +484,7 @@ def _source_problem(
     source: BoundQuotaSource, pool: QuotaPool | QuotaPoolUnavailable | None
 ) -> str | None:
     """Why ``source`` does not match its bound pool, or ``None``; a changed backing always mismatches."""
-    if pool is None:
+    if pool is None or isinstance(pool, QuotaPoolUnresolvable):
         return SOURCE_UNCONFIRMED
     if isinstance(pool, QuotaPoolUnavailable):
         return SOURCE_MISMATCH

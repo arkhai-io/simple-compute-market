@@ -62,6 +62,7 @@ from pydantic import ValidationError
 
 from arkhai_api_selling.issuance import SettlementRefusal, accepted_agreement
 from arkhai_api_selling.listings import ListingService, SettlementMechanismUnreachable
+from arkhai_api_selling.publication import ResumeRefused
 from arkhai_api_selling.publish_route import PublishFromQuotaRequest, PublishFromQuotaResponse
 from arkhai_api_selling.system import SystemService
 
@@ -120,8 +121,6 @@ class QuotaSettleRequest(SettleRequest):
 
 
 _RESUMED = {
-    "closed": "Listing resumed; its source does not support it, so it is closed until it does.",
-    "held": "Listing resumed; its source could not be verified, so nothing was published.",
     "withheld": "Listing resumed; it is withheld from registries until its settlement terms are derived.",
 }
 
@@ -179,14 +178,14 @@ class ListingRoutes:
         )
 
     async def resume(self, listing_id: str) -> PauseListingResponse:
-        """Clear the pause and the seller's close, and reconcile the listing at once.
+        """Publish a listing its seller resumes, clearing the pause and the seller's close.
 
-        The resume records the seller's intent; whether the listing is
-        published is decided by its source, as ``QuotaPublication.resume``
-        describes. A listing the domain's guards refuse stays as it is. A
-        listing reconciliation closed is not the seller's to re-list: it
-        reopens when its source supports it again. A listing bound before
-        routes is never reopened.
+        Every refusal writes nothing. A listing whose source cannot be
+        confirmed answers 503, and one whose source does not support it 409,
+        as ``QuotaPublication.resume`` decides. A listing the domain's guards
+        refuse stays as it is. A listing reconciliation closed is not the
+        seller's to re-list: it reopens when its source supports it again. A
+        listing bound before routes is never reopened.
         """
         db, row = await self._listing(listing_id)
         closed = row.get("status") == "closed"
@@ -213,7 +212,20 @@ class ListingRoutes:
         refusal = self._publication.refusal(row)
         if refusal is not None:
             raise RouteRefusal(409, refusal)
-        result = await self._publication.resume(db, row)
+        try:
+            result = await self._publication.resume(db, row)
+        except ResumeRefused as exc:
+            if exc.confirmed:
+                raise RouteRefusal(
+                    409, {"error": "listing_source_unsupported", "reason": exc.reason}
+                ) from exc
+            raise RouteRefusal(
+                503,
+                {
+                    "error": "listing_source_unavailable",
+                    "hint": "The listing is unchanged; resume it again with a new request.",
+                },
+            ) from exc
         registry_status = result.get("status", "unknown")
         return PauseListingResponse(
             listing_id=listing_id,

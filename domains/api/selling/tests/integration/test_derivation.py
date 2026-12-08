@@ -491,3 +491,20 @@ async def test_a_listing_the_domain_refuses_to_build_holds_the_one_published(tmp
     assert await store.db.load_listing(listing_id=listing_id) == before
     assert store.registry.sent == []
     assert [refusal["reason"] for refusal in _of(report, "refuse")] == [LISTING_UNBUILDABLE]
+
+
+@pytest.mark.parametrize("units", [5, 0])
+async def test_a_listing_whose_pool_cannot_be_resolved_is_held_exhausted_or_not(
+    tmp_path, authority, units
+):
+    store, listing_id = await _published(tmp_path, authority)
+    before = await store.db.load_listing(listing_id=listing_id)
+
+    authority.backing = "no-such-backing"
+    authority.route("route-a", "alpha", units=units)
+    await store.cycle()
+
+    assert await store.db.load_listing(listing_id=listing_id) == before
+    assert store.registry.sent == []
+    check = build_listing_source_check(ROUTED, lambda _repository: store.capacity)
+    assert (await check(store.db, listing_id)).outcome == "declared_mismatch"

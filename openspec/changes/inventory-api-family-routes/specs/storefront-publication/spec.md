@@ -94,6 +94,54 @@ refuse to start, naming the model.
 - **THEN** the storefront refuses the request, since the conditions a listing advertises
   are derived from the storefront's own configuration, and creates no listing
 
+### Requirement: A seller's close is durable
+
+Every close of a listing MUST record whether its seller or reconciliation closed it,
+and a closed listing MUST NOT be recorded without that reason. Reopening a listing
+MUST clear it. A later close of a listing its seller closed, by any write, MUST keep
+the seller as its reason.
+
+No reconciliation path — a capacity event, the publication loop, or any other — MUST
+reopen a listing its seller closed, and publication MUST NOT bind a replacement listing
+under that listing's derivation identity. A seller MUST be able to reopen a listing
+they closed whose source supports it, after which it is reconciled like any open
+listing. A storefront that checks the source on a seller's request to reopen MUST
+check it before writing anything, and MUST refuse a listing whose source it cannot
+confirm as retryable, and one whose source does not support it with a conflict naming
+the reason, leaving the listing unchanged. A seller request to reopen a listing
+reconciliation closed MUST be refused with a conflict naming the reason, because its
+source does not currently support it.
+
+#### Scenario: A seller closes a listing
+
+- **WHEN** a seller closes an open listing and a later capacity event or publication cycle finds its slice available
+- **THEN** the listing stays closed and no replacement listing is published for that slice
+
+#### Scenario: A seller reopens a listing they closed
+
+- **WHEN** a seller resumes a listing they closed whose source supports it
+- **THEN** it reopens, its closure reason is cleared, and it is published and reconciled like any open listing
+
+#### Scenario: A seller reopens a listing their source no longer supports
+
+- **WHEN** a seller resumes a listing they closed whose source a storefront checks and finds withdrawn or exhausted
+- **THEN** the request is refused with a conflict naming the reason and the listing stays closed by its seller
+
+#### Scenario: A seller tries to reopen a reconciliation close
+
+- **WHEN** a seller resumes a listing that reconciliation closed
+- **THEN** the request is refused with a conflict naming the closure reason and the listing is unchanged
+
+#### Scenario: Reconciliation closes a listing its seller already closed
+
+- **WHEN** reconciliation writes a close for a listing its seller closed
+- **THEN** the listing's closure reason remains the seller, and no later reconciliation reopens it
+
+#### Scenario: A close names no reason
+
+- **WHEN** a writer closes a listing without recording who closed it
+- **THEN** the write is refused
+
 ## REMOVED Requirements
 
 ### Requirement: API-credit listing creation waits for or names an unreachable mechanism

@@ -29,8 +29,11 @@ SITE = "quota"
 class _Site:
     """The quota site's pool projection: one pool holding ``quota-a``."""
 
-    def __init__(self, *, advertised: tuple[str, ...] = ("example",)) -> None:
+    def __init__(
+        self, *, advertised: tuple[str, ...] = ("example",), backing: str = "backed"
+    ) -> None:
         self._advertised = advertised
+        self._backing = backing
 
     def site_client(self, site_id: str) -> "_Site":
         assert site_id == SITE
@@ -47,7 +50,7 @@ class _Site:
                         "policy_tags": {
                             "deliverable_modes": ["example"],
                             "advertisable_modes": list(self._advertised),
-                            "capacity_backing": "backed",
+                            "capacity_backing": self._backing,
                         },
                     },
                 }
@@ -211,6 +214,33 @@ async def test_reconciliation_reopens_every_listing_but_one_its_guard_refuses(tm
     assert len(reopened) == COUNT - 1
     assert "L-000" not in reopened
     assert (await client.load_listing(listing_id="L-000"))["status"] == "closed"
+
+
+async def test_the_reopen_pass_skips_a_listing_recording_no_term_and_reopens_the_rest(tmp_path):
+    client = await _storefront(tmp_path)
+    await _publication().close_after_capacity_change(client, {(SITE, "quota-a"): 0})
+    await client.update_listing(listing_id="L-000", accepted_escrows=[], settlement_options=[])
+
+    reopened = await _publication().reopen_after_capacity_change(client, {(SITE, "quota-a"): 5})
+
+    assert len(reopened) == COUNT - 1 and "L-000" not in reopened
+    assert (await client.load_listing(listing_id="L-000"))["status"] == "closed"
+
+
+async def test_a_pool_whose_declarations_do_not_resolve_closes_and_reopens_nothing(tmp_path):
+    client = await _storefront(tmp_path)
+    unresolvable = _publication(_Site(backing="no-such-backing"))
+
+    assert await unresolvable.close_on_source_mismatch(client) == []
+    assert await _statuses(client) == {"open": COUNT}
+
+    assert await unresolvable.close_after_capacity_change(client, {(SITE, "quota-a"): 0}) == []
+    assert await _statuses(client) == {"open": COUNT}
+
+    await _publication().close_after_capacity_change(client, {(SITE, "quota-a"): 0})
+
+    assert await unresolvable.reopen_after_capacity_change(client, {(SITE, "quota-a"): 5}) == []
+    assert await _statuses(client) == {"closed": COUNT}
 
 
 _A = "https://registry-a.example"

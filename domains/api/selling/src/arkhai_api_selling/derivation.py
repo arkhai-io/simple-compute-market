@@ -531,6 +531,8 @@ class _Cycle:
             pool = quota_pool(
                 self._contributions, pools, resource_id=resource_id, pool_id=source.pool_id
             )
+        except QuotaPoolUnresolvable:
+            return None
         except QuotaPoolUnavailable:
             return ROUTE_WITHDRAWN
         if backing_changed(source.binding, pool.declaration.backing):

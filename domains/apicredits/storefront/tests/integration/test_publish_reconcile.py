@@ -450,6 +450,9 @@ async def test_a_resource_moved_to_another_pool_does_not_reopen_its_listing(
     it was bound to, even when the new pool declares the same backing."""
     monkeypatch.setattr(container, "_sqlite_client", db)
     await _insert_listing(db, "L-moved", "svc-a", "open")
+    monkeypatch.setattr(
+        container.QUOTA_CAPACITY, "runtime", lambda factory: _QuotaRuntime({"svc-a": 0})
+    )
     exhausted = await _QuotaRuntime({"svc-a": 0}).availability()
     assert await container.QUOTA_PUBLICATION.close_after_capacity_change(db, exhausted) == ["L-moved"]
 
@@ -460,6 +463,24 @@ async def test_a_resource_moved_to_another_pool_does_not_reopen_its_listing(
 
     assert await container.QUOTA_PUBLICATION.reopen_after_capacity_change(db, released) == []
     assert (await db.load_listing(listing_id="L-moved"))["status"] == "closed"
+
+
+async def test_a_pass_over_a_pool_whose_declarations_do_not_resolve_closes_nothing(db, monkeypatch):
+    """Declarations that cannot be read confirm nothing of a listing's source."""
+    monkeypatch.setattr(container, "_sqlite_client", db)
+    await _insert_listing(db, "L-held", "svc-a", "open")
+    monkeypatch.setattr(
+        container.QUOTA_CAPACITY,
+        "runtime",
+        lambda factory: _QuotaRuntime({"svc-a": 5}, backing="no-such-backing"),
+    )
+
+    assert await container.QUOTA_PUBLICATION.close_on_source_mismatch(db) == []
+    assert (
+        await container.QUOTA_PUBLICATION.close_after_capacity_change(db, {("tokens", "svc-a"): 0})
+        == []
+    )
+    assert (await db.load_listing(listing_id="L-held"))["status"] == "open"
 
 
 async def _reconcile_release(db, monkeypatch, runtime):

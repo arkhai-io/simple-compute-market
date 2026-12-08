@@ -57,9 +57,13 @@ creates each listing from a request's arguments.
   issuance resolves and records a route's address.
 - `inference`: the model card carries no address, and what is served comes
   from the route.
-- `api-credits`: a listing is derived from a route and states no address.
+- `api-credits`: a listing is derived from a route and states no address;
+  a listing whose pool's declarations do not resolve is held rather than
+  closed, correcting deployed behaviour to `storefront-publication`'s rule.
 - `storefront-publication`: api-family listings are derived, never created
-  from a request.
+  from a request; a storefront that checks a seller's resume against the
+  source refuses it, writing nothing, where the source does not support the
+  listing.
 - `deployment-state`: stacks register routes by document; a deployed
   API-credit pair is upgraded to routes.
 - `settlement-configuration`: an api-family storefront reads an unread
@@ -104,7 +108,10 @@ creates each listing from a request's arguments.
   route-definitions document per authority and offers per storefront.
 - Compatibility: read against `marketplace-v0.4.0`, which carries API
   credits. Interfaces take their version bumps; listings, quota
-  declarations, keys and grants roll forward.
+  declarations, keys and grants roll forward. A deployed API-credits
+  storefront that closed a listing over an unresolvable pool now holds it,
+  and a seller's resume of a listing its source does not support is refused
+  rather than reopened.
 
 ## Permanent documentation impact
 

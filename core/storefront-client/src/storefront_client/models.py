@@ -344,7 +344,8 @@ class ListingPauseResponse:
 
     listing_id: str = ""
     paused: bool = False
-    registry_status: str = ""   # "published" | "disabled" | "error" | "" (absent on pause)
+    # The registry outcome, absent on pause; a quota-backed storefront also answers "withheld".
+    registry_status: str = ""
     message: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
 

@@ -10,8 +10,8 @@ left it:
 
 - every predecessor closed by its seller binds the successor closed by its
   seller and unpublished;
-- any paused predecessor its seller did not close binds it paused and
-  unpublished.
+- any open, paused predecessor binds it paused and unpublished; where none
+  is open, any paused predecessor its seller did not close does.
 
 A successor that exists is never altered, so one its seller resumed stays open.
 An earlier listing with no route for its resource, another service name, or no
@@ -136,10 +136,11 @@ def carried_state(predecessors: Sequence[EarlierListing]) -> tuple[bool, bool]:
     seller_closed = bool(predecessors) and all(
         listing.status == "closed" and listing.closed_by == "seller" for listing in predecessors
     )
-    # A listing keeps its pause when reconciliation closes it.
+    # An open predecessor's pause decides. Where none is open, the pause a
+    # listing keeps when reconciliation closes it does.
+    still_open = [listing for listing in predecessors if listing.status == "open"]
     paused = any(
-        listing.paused and not (listing.status == "closed" and listing.closed_by == "seller")
-        for listing in predecessors
+        listing.paused for listing in still_open or predecessors if listing.closed_by != "seller"
     )
     return seller_closed, paused
 

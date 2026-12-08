@@ -234,9 +234,17 @@ nothing there: their exhaustion close would close an earlier listing before
 its seller's state is carried, and their reopen knows nothing of an offer, a
 pause, or a listing never published. The cycle judges exhaustion before the
 reasons it holds a listing for, so a held listing whose route has no unit
-left still closes. A failed delivery's release reopens through an entry that
-only closes and then reopens existing listings on the availability it is
-given, with no carry-over, no new listing and no convergence, as the VM
+left still closes, except one whose route's pool declarations do not resolve:
+its backing cannot be read, so the cycle holds it, and an acceptance against
+it is refused as a declared mismatch until the pool resolves. Such a listing
+is held whether derived or earlier (D10), neither closed nor refreshed,
+because an unknown declaration is not a withdrawn one (`storefront-publication`,
+"Backing is declared by the projected pool"); a pool that is disabled, no
+longer advertises the mode, or no longer holds the resource closes it as a
+withdrawn source (D6). Quota publication's passes, while a storefront runs
+them, hold such a listing too. A failed delivery's release reopens through
+an entry that only closes and then reopens existing listings on the
+availability it is given, with no carry-over, no new listing and no convergence, as the VM
 storefront's failed-deal path applies one predicate over held projections. A
 storefront runs one derivation pass at a time, under a lock made for the
 event loop it runs on, taken before the pass snapshots its projections and
@@ -244,19 +252,27 @@ not held across the poll of the authority; a seller's resume does not take
 it, and a cycle's convergence repairs a resume that raced its close.
 
 A seller's close stays the seller's: reconciliation never reopens it. A
-resume records the seller's intent and reconciliation decides publication:
-the storefront's `resume` route clears the seller's close and the pause, and
-the listing is reconciled at once — published where its source supports it,
-closed by reconciliation where its route is withdrawn or exhausted, so that it
-reopens when the source returns, held where the source cannot be read, and
-withheld from every registry while it records neither a settlement option nor
-an accepted escrow, which a successor bound by the carry-over does until a
-cycle writes its terms. So a seller can always reopen what they closed
-(`storefront-publication`, "A seller's close is durable"), and no path
-reopens a listing its source does not support. No listing that records
-neither a settlement option nor an accepted escrow is published by any path.
-A resume of a listing reconciliation closed, or bound before routes, is
-refused as a conflict.
+resume publishes or writes nothing unless the listing's source supports it.
+The storefront's `resume` route first runs the source check an acceptance
+runs. Where it supports the listing, the seller's close and the pause are
+cleared and the listing is published. Where it cannot confirm the source, the
+resume is refused as unavailable (`listing_source_unavailable`, 503) and
+nothing is written. Where it answers a declared mismatch or unavailable, or
+the route's view could not be built, the resume is refused as a conflict
+naming the reason (`listing_source_unsupported`, 409) and nothing is written:
+a listing its seller closed stays theirs, and does not reopen by itself when
+its source returns, so the seller resumes it again then. The route records
+its outcome, so an exact retry is answered the recorded refusal; a new
+request runs the check again. A listing recording neither a settlement option
+nor an accepted escrow, as a successor bound by the carry-over does until a
+cycle writes its terms, is opened unpaused without the check and withheld
+from every registry. So no path reopens a listing its source does not support
+(`storefront-publication`, "Source publication and capacity availability
+reconcile separately"), and a seller reopens what they closed once its source
+supports it (`storefront-publication`, "A seller's close is durable"). No
+listing that records neither a settlement option nor an accepted escrow is
+published by any path. A resume of a listing reconciliation closed, or bound
+before routes, is refused as a conflict.
 
 A seller's close and pause bind the listing, whose identity includes its
 route and its pool. A route moved to another pool, or replaced under a new
@@ -566,16 +582,19 @@ is the route's service identity. The successor is bound closed by its seller,
 and unpublished, only when every predecessor was closed by its seller: an
 open or reconciliation-closed predecessor shows the seller left that service
 on sale, and nothing the seller closed reopens, since the earlier listings
-stay closed. It is bound paused when any open predecessor was paused. State
+stay closed. It is bound paused when any open predecessor was paused or,
+where none is open, when any predecessor its seller did not close was paused:
+a reconciliation close keeps the pause, and an open, unpaused predecessor
+shows the seller is selling that service now. State
 is carried only as the successor is first bound; a successor that exists is
 never altered, so one its seller resumed stays open across restarts. An
 earlier listing with no route for its resource, another service name, or no
 offer, or whose route's pool is disabled or no longer advertises the mode,
 carries nothing, closes, and is reported, with its reason, by the cycle that
 first reads the authority. One whose route's pool cannot be resolved is held
-until it resolves: a declaration that cannot be read is not an operator's
-act, and closing the listing would lose its seller's pause, which is read
-from an open predecessor. While the authority cannot be reached such listings are
+until it resolves, as a derived listing is (D3): an unknown declaration is
+not a withdrawn one (`storefront-publication`, "Backing is declared by the
+projected pool"). While the authority cannot be reached such listings are
 held; when it answers and publishes no route for them they close. The
 storefront does not refuse to start over them.
 

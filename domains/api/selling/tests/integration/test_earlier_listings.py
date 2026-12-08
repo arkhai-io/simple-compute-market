@@ -398,3 +398,45 @@ async def test_an_earlier_listing_with_no_successor_is_logged_by_the_first_cycle
     assert [record.getMessage() for record in caplog.records if "no successor" in record.getMessage()] == [
         f"[CARRY-OVER] listing old bound before routes has no successor: {NO_ROUTE}"
     ]
+
+
+async def test_an_open_unpaused_earlier_listing_decides_over_a_paused_one_reconciliation_closed(
+    tmp_path, authority
+):
+    store = _storefront(tmp_path, authority)
+    await store.earlier_listing("left-open", route_id="route-a", product="alpha")
+    await store.earlier_listing(
+        "exhausted",
+        route_id="route-a",
+        product="alpha",
+        status="closed",
+        closed_by="reconciliation",
+        paused=True,
+    )
+
+    await store.cycle()
+
+    successor = await _successor(store)
+    assert (successor["status"], successor["paused"]) == ("open", False)
+    assert ("publish", successor["listing_id"]) in store.registry.sent
+
+
+async def test_reconciliation_closed_earlier_listings_alone_carry_a_pause_one_of_them_had(
+    tmp_path, authority
+):
+    store = _storefront(tmp_path, authority)
+    for listing_id, paused in (("exhausted-1", False), ("exhausted-2", True)):
+        await store.earlier_listing(
+            listing_id,
+            route_id="route-a",
+            product="alpha",
+            status="closed",
+            closed_by="reconciliation",
+            paused=paused,
+        )
+
+    await store.cycle()
+
+    successor = await _successor(store)
+    assert (successor["status"], successor["paused"]) == ("open", True)
+    assert ("publish", successor["listing_id"]) not in store.registry.sent

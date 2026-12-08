@@ -85,12 +85,16 @@ class QuotaSite:
 
     def __init__(self, units: dict[str, int]) -> None:
         self.units = units
+        #: Raised by every read of the site, once set.
+        self.error: Exception | None = None
 
     def site_client(self, site_id: str) -> "QuotaSite":
         assert site_id == SITE
         return self
 
     async def resource_pool_projection(self) -> dict[str, Any]:
+        if self.error is not None:
+            raise self.error
         return {
             "resource_pools": [
                 {
@@ -120,6 +124,8 @@ class QuotaSite:
         return self
 
     async def snapshot(self) -> list[dict[str, Any]]:
+        if self.error is not None:
+            raise self.error
         return [
             {"resource_id": rid, "available_units": units} for rid, units in self.units.items()
         ]

@@ -29,6 +29,8 @@ class _CreditsSite:
 
     def __init__(self, units: int) -> None:
         self.units = units
+        #: Raised by every read of the site, once set.
+        self.error: Exception | None = None
 
     def client(self) -> "_CreditsSite":
         return self
@@ -42,6 +44,8 @@ class _CreditsSite:
         return self.site(site_id)
 
     async def resource_pool_projection(self) -> dict:
+        if self.error is not None:
+            raise self.error
         return {
             "resource_pools": [
                 {
@@ -60,6 +64,8 @@ class _CreditsSite:
         }
 
     async def snapshot(self) -> list[dict]:
+        if self.error is not None:
+            raise self.error
         return [{"resource_id": "svc-quota", "available_units": self.units}]
 
     async def availability(self) -> dict[tuple[str, str], int]:
@@ -151,18 +157,40 @@ async def test_a_listing_reconciliation_closed_answers_a_conflict_and_stays_clos
     assert registry.sent == []
 
 
-async def test_an_exhausted_listing_its_seller_closed_is_resumed_into_a_reconciliation_close(
+async def _refused(seller, admin, site, registry, change) -> tuple[StorefrontClientError, dict, dict]:
+    """Publish and close a listing, apply ``change`` to its site, and resume it."""
+    created = await _listings(seller).publish_from_quota(_supplied_escrows())
+    await seller.close_listing(created.listing_id)
+    before = await _row(created.listing_id)
+    registry.sent.clear()
+    change(site)
+    with pytest.raises(StorefrontClientError) as refused:
+        await admin.resume_listing(created.listing_id)
+    assert registry.sent == []
+    return refused.value, before, await _row(created.listing_id)
+
+
+async def test_a_resume_of_an_exhausted_listing_answers_a_conflict_and_writes_nothing(
     storefront, site, registry
 ):
     async with _composed() as (seller, admin):
-        created = await _listings(seller).publish_from_quota(_supplied_escrows())
-        await seller.close_listing(created.listing_id)
-        registry.sent.clear()
-        site.units = 0
+        refused, before, after = await _refused(
+            seller, admin, site, registry, lambda site: setattr(site, "units", 0)
+        )
 
-        resumed = await admin.resume_listing(created.listing_id)
-        row = await _row(created.listing_id)
+    assert refused.status_code == 409
+    assert "listing_source_unsupported" in str(refused)
+    assert after == before and after["closed_by"] == "seller"
 
-    assert (resumed.paused, resumed.registry_status) == (False, "closed")
-    assert (row["status"], row["closed_by"]) == ("closed", "reconciliation")
-    assert registry.sent == []
+
+async def test_a_resume_while_the_site_cannot_be_read_answers_unavailable_and_writes_nothing(
+    storefront, site, registry
+):
+    async with _composed() as (seller, admin):
+        refused, before, after = await _refused(
+            seller, admin, site, registry, lambda site: setattr(site, "error", ConnectionError("site down"))
+        )
+
+    assert refused.status_code == 503
+    assert "listing_source_unavailable" in str(refused)
+    assert after == before and after["closed_by"] == "seller"
