@@ -12,10 +12,17 @@ import json
 import pytest
 
 from arkhai_api_selling.carryover import AUTHORITY_UNREAD
-from arkhai_api_selling.derivation import NO_OFFER, NO_ROUTE, OTHER_SERVICE
+from arkhai_api_selling.derivation import (
+    NO_OFFER,
+    NO_ROUTE,
+    OTHER_SERVICE,
+    POOL_UNAVAILABLE,
+    POOL_UNRESOLVABLE,
+)
 from arkhai_api_selling.quota_listing import (
     BOUND_BEFORE_ROUTES,
     LISTING_SOURCE_SCHEMA_VERSION,
+    ROUTE_UNREADABLE,
     build_listing_source_check,
 )
 from arkhai_api_selling.route_services import ListingRoutes, RouteRefusal
@@ -83,12 +90,11 @@ async def test_earlier_listings_are_held_while_the_authority_cannot_be_reached(t
     await store.earlier_listing("old", route_id="route-a", product="alpha")
     authority.error = ConnectionError("authority down")
 
-    startup = await store.derivation.carry_over(store.db)
     await store.cycle()
     closed = await store.publication.close_on_source_mismatch(store.db)
 
     assert await store.statuses() == {"old": ("open", None)}
-    assert (startup.held, closed) == ({"old": AUTHORITY_UNREAD}, [])
+    assert closed == []
 
     authority.error = None
     await store.cycle()
@@ -116,19 +122,14 @@ async def test_every_earlier_listing_closed_by_its_seller_binds_the_successor_se
             listing_id, route_id="route-a", product="alpha", status="closed", closed_by="seller"
         )
 
-    startup = await store.derivation.carry_over(store.db)
+    await store.cycle()
 
     successor = await _successor(store)
     assert (successor["status"], successor["closed_by"]) == ("closed", "seller")
-    assert startup.successors == {
+    assert store.derivation.carry_over_report()["successors"] == {
         "old-1": successor["listing_id"],
         "old-2": successor["listing_id"],
     }
-
-    await store.cycle()
-
-    after = await _successor(store)
-    assert (after["status"], after["closed_by"]) == ("closed", "seller")
     assert store.registry.sent == []
 
 
@@ -138,9 +139,6 @@ async def test_one_earlier_listing_left_open_publishes_the_successor(tmp_path, a
         "shut", route_id="route-a", product="alpha", status="closed", closed_by="seller"
     )
     await store.earlier_listing("left-open", route_id="route-a", product="alpha")
-
-    startup = await store.derivation.carry_over(store.db)
-    assert (startup.successors, await store.derived()) == ({}, {})
 
     await store.cycle()
 
@@ -165,33 +163,48 @@ async def test_a_reconciliation_closed_earlier_listing_shows_the_service_was_lef
         "exhausted", route_id="route-a", product="alpha", status="closed", closed_by="reconciliation"
     )
 
-    await store.derivation.carry_over(store.db)
     await store.cycle()
 
     assert (await _successor(store))["status"] == "open"
 
 
-async def test_an_open_paused_earlier_listing_binds_the_successor_paused(tmp_path, authority):
+@pytest.mark.parametrize(
+    "earlier",
+    [{"status": "open"}, {"status": "closed", "closed_by": "reconciliation"}],
+)
+async def test_a_paused_earlier_listing_its_seller_did_not_close_binds_the_successor_paused(
+    tmp_path, authority, earlier
+):
     store = _storefront(tmp_path, authority)
-    await store.earlier_listing("old", route_id="route-a", product="alpha", paused=True)
+    await store.earlier_listing("old", route_id="route-a", product="alpha", paused=True, **earlier)
 
-    await store.derivation.carry_over(store.db)
     await store.cycle()
 
     successor = await _successor(store)
     assert (successor["status"], successor["paused"]) == ("open", True)
     assert successor["settlement_options"] == [{"option_id": "option-1", "price": 1}]
-    assert store.registry.sent == [("closed", "old")]
+    assert ("publish", successor["listing_id"]) not in store.registry.sent
     assert (await store.statuses())["old"] == ("closed", "reconciliation")
 
 
-async def test_state_is_carried_by_the_first_cycle_where_startup_could_not_read_the_authority(
-    tmp_path, authority
-):
+async def test_a_paused_earlier_listing_its_seller_closed_carries_no_pause(tmp_path, authority):
+    store = _storefront(tmp_path, authority)
+    await store.earlier_listing(
+        "shut", route_id="route-a", product="alpha", status="closed", closed_by="seller", paused=True
+    )
+    await store.earlier_listing("left-open", route_id="route-a", product="alpha")
+
+    await store.cycle()
+
+    assert (await _successor(store))["paused"] is False
+
+
+async def test_state_is_carried_by_the_first_cycle_that_reads_the_authority(tmp_path, authority):
     store = _storefront(tmp_path, authority)
     await store.earlier_listing("old", route_id="route-a", product="alpha", paused=True)
     authority.error = ConnectionError("authority down")
-    await store.derivation.carry_over(store.db)
+    await store.cycle()
+    assert await store.derived() == {}
     authority.error = None
 
     await store.cycle()
@@ -219,15 +232,82 @@ async def test_an_earlier_listing_with_no_successor_carries_nothing_closes_and_i
         "old", route_id="route-a", product="alpha", status="open", paused=True
     )
 
-    startup = await store.derivation.carry_over(store.db)
+    await store.cycle()
 
-    assert startup.not_carried == {"old": reason} and startup.successors == {}
-    assert store.derivation.carry_over_report()["not_carried"] == {"old": reason}
+    report = store.derivation.carry_over_report()
+    assert (report["not_carried"], report["successors"]) == ({"old": reason}, {})
+    assert (await store.statuses())["old"] == ("closed", "reconciliation")
+    assert all(not row["paused"] for row in (await store.derived()).values())
+
+
+@pytest.mark.parametrize("change", ["disabled", "unadvertised"])
+async def test_an_earlier_listing_whose_pool_is_disabled_closes_with_nothing_carried(
+    tmp_path, authority, change
+):
+    if change == "disabled":
+        authority.pool_enabled = False
+    else:
+        authority.advertised = ("other",)
+    store = _storefront(tmp_path, authority)
+    await store.earlier_listing("old", route_id="route-a", product="alpha", paused=True)
 
     await store.cycle()
 
+    assert store.derivation.carry_over_report()["not_carried"] == {"old": POOL_UNAVAILABLE}
+    assert await store.statuses() == {"old": ("closed", "reconciliation")}
+
+
+async def test_an_earlier_listing_whose_pool_cannot_be_resolved_is_held_until_it_resolves(tmp_path):
+    authority = Authority(backing="no-such-backing")
+    authority.route("route-a", "alpha")
+    store = _storefront(tmp_path, authority)
+    await store.earlier_listing("old", route_id="route-a", product="alpha", paused=True)
+
+    await store.cycle()
+
+    assert await store.statuses() == {"old": ("open", None)}
+    assert store.derivation.carry_over_report()["held"] == {"old": POOL_UNRESOLVABLE}
+
+    authority.backing = "backed"
+    await store.cycle()
+
+    successor = await _successor(store)
+    assert (successor["status"], successor["paused"]) == ("open", True)
     assert (await store.statuses())["old"] == ("closed", "reconciliation")
-    assert all(not row["paused"] for row in (await store.derived()).values())
+
+
+async def test_an_earlier_listing_is_held_while_the_site_cannot_build_its_routes_view(
+    tmp_path, authority
+):
+    authority.route("route-a", "alpha", problems=("product: Field required",))
+    store = _storefront(tmp_path, authority)
+    await store.earlier_listing("old", route_id="route-a", product="alpha", paused=True)
+
+    await store.cycle()
+
+    assert await store.statuses() == {"old": ("open", None)}
+    assert store.derivation.carry_over_report()["held"] == {"old": ROUTE_UNREADABLE}
+
+    authority.route("route-a", "alpha")
+    await store.cycle()
+
+    assert (await _successor(store))["paused"] is True
+
+
+@pytest.mark.parametrize(
+    "offers", [[{"product": "alpha", "weights": "w-9"}], [{"product": "alpha", "label": 7}]]
+)
+async def test_an_earlier_listing_is_held_while_its_successor_cannot_be_told(
+    tmp_path, authority, offers
+):
+    store = Storefront(tmp_path / "storefront.db", authority, offers=offers)
+    await store.earlier_listing("old", route_id="route-a", product="alpha", paused=True)
+
+    await store.cycle()
+    closed = await store.publication.close_on_source_mismatch(store.db)
+
+    assert await store.statuses() == {"old": ("open", None)}
+    assert closed == [] and list(store.derivation.carry_over_report()["held"]) == ["old"]
 
 
 async def test_a_successor_its_seller_resumed_stays_open_across_a_restart(tmp_path, authority):
@@ -235,7 +315,6 @@ async def test_a_successor_its_seller_resumed_stays_open_across_a_restart(tmp_pa
     await store.earlier_listing(
         "old", route_id="route-a", product="alpha", status="closed", closed_by="seller"
     )
-    await store.derivation.carry_over(store.db)
     await store.cycle()
     successor_id = (await _successor(store))["listing_id"]
     routes = ListingRoutes(
@@ -244,10 +323,9 @@ async def test_a_successor_its_seller_resumed_stays_open_across_a_restart(tmp_pa
     await routes.resume(successor_id)
 
     restarted = Storefront(tmp_path / "storefront.db", authority, offers=[ALPHA])
-    startup = await restarted.derivation.carry_over(restarted.db)
     await restarted.cycle()
 
-    assert startup.successors == {"old": successor_id}
+    assert restarted.derivation.carry_over_report()["successors"] == {"old": successor_id}
     assert await restarted.statuses() == {
         "old": ("closed", "seller"),
         successor_id: ("open", None),
@@ -275,22 +353,6 @@ async def test_a_paused_successor_never_published_reopens_unpublished_after_exha
     assert ("open", successor_id) not in store.registry.sent
 
 
-@pytest.mark.parametrize(
-    "offers", [[{"product": "alpha", "weights": "w-9"}], [{"product": "alpha", "label": 7}]]
-)
-async def test_an_earlier_listing_is_held_while_its_successor_cannot_be_told(
-    tmp_path, authority, offers
-):
-    store = Storefront(tmp_path / "storefront.db", authority, offers=offers)
-    await store.earlier_listing("old", route_id="route-a", product="alpha", paused=True)
-
-    await store.cycle()
-    closed = await store.publication.close_on_source_mismatch(store.db)
-
-    assert await store.statuses() == {"old": ("open", None)}
-    assert closed == [] and list(store.derivation.carry_over_report()["held"]) == ["old"]
-
-
 async def test_a_seller_cannot_resume_an_earlier_listing_they_closed(tmp_path, authority):
     store = _storefront(tmp_path, authority)
     await store.earlier_listing(
@@ -309,3 +371,30 @@ async def test_a_seller_cannot_resume_an_earlier_listing_they_closed(tmp_path, a
     )
     assert await store.statuses() == {"old": ("closed", "seller")}
     assert store.registry.sent == []
+
+
+async def test_an_earlier_listing_at_a_site_never_read_is_reported_held(tmp_path, authority):
+    store = _storefront(tmp_path, authority)
+    await store.earlier_listing("old", route_id="route-a", product="alpha")
+
+    await store.derivation.run(store.db, availability={(SITE, "route-a"): 5})
+
+    assert store.derivation.carry_over_report()["held"] == {"old": AUTHORITY_UNREAD}
+    assert await store.statuses() == {"old": ("open", None)}
+
+
+async def test_an_earlier_listing_with_no_successor_is_logged_by_the_first_cycle_alone(
+    tmp_path, caplog
+):
+    authority = Authority()
+    authority.route("route-z", "alpha")
+    store = _storefront(tmp_path, authority)
+    await store.earlier_listing("old", route_id="route-a", product="alpha")
+
+    with caplog.at_level("WARNING", logger="arkhai_api_selling.derivation"):
+        await store.cycle()
+        await store.cycle()
+
+    assert [record.getMessage() for record in caplog.records if "no successor" in record.getMessage()] == [
+        f"[CARRY-OVER] listing old bound before routes has no successor: {NO_ROUTE}"
+    ]

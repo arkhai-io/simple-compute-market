@@ -4,12 +4,14 @@ A listing bound before routes is never reopened, and the listing derived from
 its route has another identity, so a seller's close or pause of the earlier
 listing would not reach it. A route's predecessors are the earlier listings of
 its resource whose recorded service name is the route's service identity. Their
-state is carried only as the successor is first bound, and bound before any of
-them is closed, so it is read as the seller left it:
+state is carried only as the successor is first bound, at the head of each
+derivation cycle and before any of them is closed, so it is read as the seller
+left it:
 
 - every predecessor closed by its seller binds the successor closed by its
   seller and unpublished;
-- any open, paused predecessor binds it paused and unpublished.
+- any paused predecessor its seller did not close binds it paused and
+  unpublished.
 
 A successor that exists is never altered, so one its seller resumed stays open.
 An earlier listing with no route for its resource, another service name, or no
@@ -39,7 +41,7 @@ from arkhai_api_selling.quota_listing import (
 
 logger = logging.getLogger(__name__)
 
-#: The earlier listing's site holds no loaded projection, so its route is unknown.
+#: The earlier listing's site holds no generation of its projection, so its route is unknown.
 AUTHORITY_UNREAD = "authority_unread"
 
 
@@ -134,7 +136,11 @@ def carried_state(predecessors: Sequence[EarlierListing]) -> tuple[bool, bool]:
     seller_closed = bool(predecessors) and all(
         listing.status == "closed" and listing.closed_by == "seller" for listing in predecessors
     )
-    paused = any(listing.status == "open" and listing.paused for listing in predecessors)
+    # A listing keeps its pause when reconciliation closes it.
+    paused = any(
+        listing.paused and not (listing.status == "closed" and listing.closed_by == "seller")
+        for listing in predecessors
+    )
     return seller_closed, paused
 
 

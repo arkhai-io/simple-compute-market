@@ -119,6 +119,13 @@ class QuotaSettleRequest(SettleRequest):
     settlement_mechanism: str | None = None
 
 
+_RESUMED = {
+    "closed": "Listing resumed; its source does not support it, so it is closed until it does.",
+    "held": "Listing resumed; its source could not be verified, so nothing was published.",
+    "withheld": "Listing resumed; it is withheld from registries until its settlement terms are derived.",
+}
+
+
 class ListingRoutes:
     """The listing routes: reads, the administrator's pause and resume, the seller's publish and close."""
 
@@ -172,12 +179,14 @@ class ListingRoutes:
         )
 
     async def resume(self, listing_id: str) -> PauseListingResponse:
-        """Clear the pause and re-list; a listing the domain's guards refuse stays as it is.
+        """Clear the pause and the seller's close, and reconcile the listing at once.
 
-        A listing its seller closed is reopened, locally and then at every
-        registry, and an open one is republished. A listing reconciliation
-        closed is not the seller's to re-list: it reopens when its source
-        supports it again. A listing bound before routes is never reopened.
+        The resume records the seller's intent; whether the listing is
+        published is decided by its source, as ``QuotaPublication.resume``
+        describes. A listing the domain's guards refuse stays as it is. A
+        listing reconciliation closed is not the seller's to re-list: it
+        reopens when its source supports it again. A listing bound before
+        routes is never reopened.
         """
         db, row = await self._listing(listing_id)
         closed = row.get("status") == "closed"
@@ -193,7 +202,7 @@ class ListingRoutes:
                     ),
                 },
             )
-        if closed and await self._publication.bound_before_routes(db, listing_id):
+        if await self._publication.bound_before_routes(db, listing_id):
             raise RouteRefusal(
                 409,
                 {
@@ -204,17 +213,15 @@ class ListingRoutes:
         refusal = self._publication.refusal(row)
         if refusal is not None:
             raise RouteRefusal(409, refusal)
-        await db.set_listing_paused(listing_id=listing_id, paused=False)
-        if closed:
-            publish_result = await self._publication.reopen(db, row)
-        else:
-            publish_result = await self._publication.publish(db, row)
-        registry_status = publish_result.get("status", "unknown")
+        result = await self._publication.resume(db, row)
+        registry_status = result.get("status", "unknown")
         return PauseListingResponse(
             listing_id=listing_id,
             paused=False,
             registry_status=registry_status,
-            message=f"Listing resumed and {registry_status} to registry.",
+            message=_RESUMED.get(
+                registry_status, f"Listing resumed and {registry_status} to registry."
+            ),
         )
 
     async def publish_from_quota(self, body: PublishFromQuotaRequest) -> PublishFromQuotaResponse:

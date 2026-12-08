@@ -102,6 +102,9 @@ ROUTED: SellingContributions = replace(
 )
 """The neutral bundle deriving its listings from routes."""
 
+PUBLISHED_FROM_QUOTA: SellingContributions = replace(ROUTED, route_publication=None)
+"""The same bundle deriving nothing from routes, as a storefront publishing from quota."""
+
 ROUTED_DOMAIN = replace(
     DOMAIN,
     codecs=ImmutableCodecCapability(
@@ -116,10 +119,16 @@ ROUTED_DOMAIN = replace(
 
 
 class Authority:
-    """The authority as the storefront's site clients reach it; ``error`` makes every call fail."""
+    """The authority as the storefront's site clients reach it; ``error`` makes every call fail.
+
+    ``backing`` is its one pool's; a label no backing is registered for leaves
+    the pool's declarations unresolvable.
+    """
 
     def __init__(self, *, backing: str = "backed") -> None:
         self.backing = backing
+        self.pool_enabled = True
+        self.advertised: tuple[str, ...] = ("example",)
         self.members: dict[str, dict[str, Any]] = {}
         self.units: dict[str, int] = {}
         self.error: Exception | None = None
@@ -159,7 +168,8 @@ class Authority:
                 build_resource_pool_row(
                     "default",
                     capacity_backing=self.backing,
-                    advertisable_modes=("example",),
+                    advertisable_modes=self.advertised,
+                    enabled=self.pool_enabled,
                     resources=[self.members[name] for name in sorted(self.members)],
                 )
             ]
@@ -205,6 +215,9 @@ class _Capacity:
         self._authority = authority
 
     def runtime(self, _factory: Any) -> "_Capacity":
+        return self
+
+    def client(self, _factory: Any) -> "_Capacity":
         return self
 
     def site_client(self, site_id: str) -> Authority:
@@ -253,7 +266,10 @@ def option(price: int = 1) -> dict[str, Any]:
 
 
 class Storefront:
-    """A storefront deriving its listings: real persistence and publication, the authority and registry doubled.
+    """A storefront: real persistence and publication, the authority and registry doubled.
+
+    Under ``ROUTED`` it derives its listings; under ``PUBLISHED_FROM_QUOTA`` it
+    holds only listings created over a quota resource.
 
     ``offers`` is the configuration's offers table, read at each cycle.
     ``terms`` are the settlement terms a candidate publishes, or the error its
@@ -261,21 +277,28 @@ class Storefront:
     """
 
     def __init__(
-        self, db_path: Path, authority: Authority, *, offers: Any, registry: Registry | None = None
+        self,
+        db_path: Path,
+        authority: Authority,
+        *,
+        offers: Any = None,
+        registry: Registry | None = None,
+        bundle: SellingContributions = ROUTED,
     ) -> None:
+        self.bundle = bundle
         self.authority = authority
         self.registry = registry or Registry()
         self.offers = offers
         self.terms: PublicationPayload | Exception = PublicationPayload(
             settlement_options=(option(),)
         )
-        self.db: StorefrontSQLiteClient = create_tables(db_path, ROUTED)
+        self.db: StorefrontSQLiteClient = create_tables(db_path, bundle)
         self.projections = SiteProjectionState(
             AggregateCapacityClient({SITE: authority}), on_resource_pool_change=lambda: None
         )
         self.capacity = _Capacity(authority)
         self.publication = QuotaPublication(
-            ROUTED,
+            bundle,
             capacity=self.capacity,
             registry=lambda: RegistryPublication(
                 enabled=True,
@@ -285,6 +308,8 @@ class Storefront:
                 publisher=lambda: CLAIMANT,
             ),
         )
+        if bundle.route_publication is None:
+            return
         self.derivation = ListingDerivation(
             ROUTED,
             domain=lambda: ROUTED_DOMAIN,
@@ -333,6 +358,7 @@ class Storefront:
         status: str = "open",
         closed_by: str | None = None,
         paused: bool = False,
+        escrows_only: bool = False,
     ) -> None:
         """A listing as it was bound before routes: created over a quota resource, stating an address."""
         resource = {
@@ -343,7 +369,7 @@ class Storefront:
         }
         await self.db.upsert_listing_with_binding(
             binding=prepare_listing_binding(
-                ROUTED,
+                self.bundle,
                 listing_id=listing_id,
                 site_id=SITE,
                 listing_resource=resource,
@@ -356,8 +382,8 @@ class Storefront:
             created_at="2026-01-01T00:00:00Z",
             updated_at="2026-01-01T00:00:00Z",
             listing_resource=resource,
-            accepted_escrows=[],
-            settlement_options=[option()],
+            accepted_escrows=[{"chain_name": "dev"}] if escrows_only else [],
+            settlement_options=[] if escrows_only else [option()],
             demands=[],
             fulfillment_resource=None,
             max_duration_seconds=None,

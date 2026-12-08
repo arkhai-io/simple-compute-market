@@ -182,7 +182,10 @@ specification's existing `endpoint`.
 
 An api-family storefront holds its authority's site projections in the
 publication kit's per-process projection state and reconciles on every
-change, as the compute storefronts do. For each enabled route in the
+change, as the compute storefronts do. A site whose refresh fails keeps its
+last complete generation, reported stale, and its listings keep deriving from
+it, as `storefront-publication` requires of every storefront deriving from
+projections; a site never loaded decides nothing. For each enabled route in the
 resource-pool projection it builds one listing candidate from the route's
 publication view joined with an offer in the storefront's configuration:
 
@@ -215,10 +218,56 @@ The kit's projection state, cycle driver, candidate, binding and reconcile
 types are used as they are; the family's selling library gains its own
 reconcile cycle, as each compute domain has one.
 
-A seller's close stays the seller's: reconciliation never reopens it, and the
-storefront's `resume` route reopens a listing its seller closed, as the VM and
-bare-metal routes do, which `storefront-publication`'s "A seller's close is
-durable" already requires.
+An offer that is removed closes its listing through reconciliation, and one
+stated again reopens it under the same identity unless its seller closed it.
+A listing is held, neither refreshed nor closed, while its offer cannot be
+read or the domain refuses to build it; an offer entry that cannot be
+attributed to a service identity holds every listing, since any could be its.
+The cycle publishes no listing its seller closed and republishes no open
+paused one. The library reads only an offer's service identity and settlement
+terms; the rest is the domain's mapping, and a candidate's settlement terms
+come from a builder the storefront injects from its settlement composition.
+
+Where a storefront derives its listings, the derivation cycle alone closes
+and reopens them. The reconciliation passes of quota publication decide
+nothing there: their exhaustion close would close an earlier listing before
+its seller's state is carried, and their reopen knows nothing of an offer, a
+pause, or a listing never published. The cycle judges exhaustion before the
+reasons it holds a listing for, so a held listing whose route has no unit
+left still closes. A failed delivery's release reopens through an entry that
+only closes and then reopens existing listings on the availability it is
+given, with no carry-over, no new listing and no convergence, as the VM
+storefront's failed-deal path applies one predicate over held projections. A
+storefront runs one derivation pass at a time, under a lock made for the
+event loop it runs on, taken before the pass snapshots its projections and
+not held across the poll of the authority; a seller's resume does not take
+it, and a cycle's convergence repairs a resume that raced its close.
+
+A seller's close stays the seller's: reconciliation never reopens it. A
+resume records the seller's intent and reconciliation decides publication:
+the storefront's `resume` route clears the seller's close and the pause, and
+the listing is reconciled at once — published where its source supports it,
+closed by reconciliation where its route is withdrawn or exhausted, so that it
+reopens when the source returns, held where the source cannot be read, and
+withheld from every registry while it records neither a settlement option nor
+an accepted escrow, which a successor bound by the carry-over does until a
+cycle writes its terms. So a seller can always reopen what they closed
+(`storefront-publication`, "A seller's close is durable"), and no path
+reopens a listing its source does not support. No listing that records
+neither a settlement option nor an accepted escrow is published by any path.
+A resume of a listing reconciliation closed, or bound before routes, is
+refused as a conflict.
+
+A seller's close and pause bind the listing, whose identity includes its
+route and its pool. A route moved to another pool, or replaced under a new
+identity, derives a new listing that is open and unpaused whatever its seller
+did to the earlier one, as a moved Physical Resource does in bare metal;
+moved back, the earlier listing is found as its seller left it. The
+carry-over from listings bound before routes is another matter: it re-keys
+the same supply under a change of the platform's, where a pool move is new
+supply by the listing's identity. A seller takes a service off sale across
+such changes by removing its offer, which is service-wide and a change of
+configuration; a listing's close is not a lasting refusal to sell a service.
 
 Rejected: keeping the publish command and reading only the served facts from
 the route, which leaves the commercial terms as command arguments and a new
@@ -342,6 +391,12 @@ only of supply availability bounds.
 The listing reopens under the same identity when the route is enabled again,
 unless its seller closed it. An authority that cannot be reached closes and
 reopens nothing.
+
+A route the projection carries with a problem building its view holds its
+listing, neither refreshed nor closed, unless the route is not enabled; an
+acceptance against it is refused as a declared mismatch naming the site's
+problem, since a retry cannot succeed until the operator registers the route
+again, as bare metal refuses an opening whose view the site could not build.
 
 Disabling a route stops new sales. Keys sold on it keep their balance; whether
 they are admitted is the request path's, which `meter-inference-usage` owns.
@@ -501,8 +556,11 @@ derivation identity was the listing itself, so no earlier listing is adopted.
 The listing source envelope takes a new version. A listing bound under the
 earlier one is never reopened, and while open closes through source
 reconciliation, as VM listings bound before shapes do; its row and binding
-are kept. Before any lifecycle loop runs, the storefront carries seller
-state to each route's derived listing from its predecessors: the earlier
+are kept, and it is closed by the derivation cycle once its seller's state
+is carried, never by source reconciliation before. At the head of every
+derivation cycle, and not at startup, where no listing is derived, the
+storefront carries seller state to each route's derived listing from its
+predecessors: the earlier
 listings whose bound resource is the route's and whose recorded service name
 is the route's service identity. The successor is bound closed by its seller,
 and unpublished, only when every predecessor was closed by its seller: an
@@ -512,7 +570,12 @@ stay closed. It is bound paused when any open predecessor was paused. State
 is carried only as the successor is first bound; a successor that exists is
 never altered, so one its seller resumed stays open across restarts. An
 earlier listing with no route for its resource, another service name, or no
-offer carries nothing, closes, and is reported at startup with its reason. While the authority cannot be reached such listings are
+offer, or whose route's pool is disabled or no longer advertises the mode,
+carries nothing, closes, and is reported, with its reason, by the cycle that
+first reads the authority. One whose route's pool cannot be resolved is held
+until it resolves: a declaration that cannot be read is not an operator's
+act, and closing the listing would lose its seller's pause, which is read
+from an open predecessor. While the authority cannot be reached such listings are
 held; when it answers and publishes no route for them they close. The
 storefront does not refuse to start over them.
 
@@ -566,10 +629,14 @@ it: a registry serving the earlier specification refuses a card with no
 
 ## Notes for planning
 
-- Not verified: that the publication runner's database handling fits the
-  selling library's client; that nothing compares a digest over a listing
-  resource across the upgrade; that the authority's client exposes the signed
-  response for the storefront to keep.
+- Not verified: that nothing compares a digest over a listing resource across
+  the upgrade; that the authority's client exposes the signed response for
+  the storefront to keep. The publication runner's database handling fits
+  the selling library's client.
+- A duplicate offer for an identity no route serves is reported only among
+  the offers' problems; the storefront's status should carry it. The cycle
+  has no preview. A resume racing a cycle's close of the same listing is
+  repaired by the cycle's convergence and is not locked out.
 - No test fixture holds a populated v0.3.0 or v0.4.0 API-credits database,
   only schema fixtures; the upgrade test builds earlier-envelope listings
   itself, as the VM carry-over test does.

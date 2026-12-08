@@ -63,7 +63,10 @@ async def test_every_reconciliation_ends_by_converging_then_sweeping_the_registr
 
 def _candidate(listing_resource, mode="example"):
     binding = SimpleNamespace(offering_mode=mode)
-    return SimpleNamespace(payload={"listing_resource": listing_resource}, binding=binding)
+    return SimpleNamespace(
+        payload={"listing_resource": listing_resource, "accepted_escrows": [{"chain_name": "dev"}]},
+        binding=binding,
+    )
 
 
 def test_a_candidate_must_be_the_domains_listing_under_its_offering_mode():

@@ -42,6 +42,10 @@ class QuotaPoolUnavailable(ValueError):
     """The quota resource's pool cannot back a listing now."""
 
 
+class QuotaPoolUnresolvable(QuotaPoolUnavailable):
+    """The pool's declarations do not resolve, so what it backs cannot be read."""
+
+
 @dataclass(frozen=True)
 class QuotaPool:
     """The pool a quota resource belongs to, as its site declares it now."""
@@ -83,7 +87,7 @@ def quota_pool(
     pool_id = holding
     declarations = read_site_declarations(resource_pools)
     if pool_id in declarations.unresolvable:
-        raise QuotaPoolUnavailable(
+        raise QuotaPoolUnresolvable(
             f"pool {pool_id!r} is unresolvable: "
             + ", ".join(declarations.unresolvable[pool_id])
         )
@@ -497,8 +501,9 @@ def build_listing_source_check(
     bound quota resource, or the resource has left the bound pool, or that pool is
     disabled, stops advertising the offering mode, or changes its backing, or,
     for a domain deriving its listings from routes, the listing's route is
-    withdrawn or the listing was bound before routes. An unreadable source is
-    unverifiable, which the runtime refuses as retryable.
+    withdrawn, the site could not build its route's view, or the listing was
+    bound before routes. An unreadable source is unverifiable, which the
+    runtime refuses as retryable.
     """
 
     async def check(repository: Any, listing_id: str) -> ListingSourceVerdict:
@@ -554,10 +559,9 @@ def build_listing_source_check(
                 )
             route = route_source_verdict(contributions, projection["resource_pools"], source)
             if route is not None:
-                return ListingSourceVerdict(
-                    "unverifiable" if route.reason == ROUTE_UNREADABLE else "declared_mismatch",
-                    route.detail,
-                )
+                # A view the site could not build stays so until the operator
+                # registers the route again, so a retry cannot succeed.
+                return ListingSourceVerdict("declared_mismatch", route.detail)
             return None
 
         async def available() -> ListingSourceVerdict | None:

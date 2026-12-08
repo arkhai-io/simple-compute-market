@@ -233,18 +233,44 @@ route's publication view, and the display name, price, and settlement options
 from the offer. An offer MUST NOT state a served fact. The storefront MUST
 derive at most one open listing per route: it MUST refuse, naming the route, a
 second offer naming a service identity an earlier offer names. It MUST publish
-nothing for a route no offer names or an offer no route serves, and MUST hold
-a listing whose offer it cannot read.
+nothing for a route no offer names or an offer no route serves. An open
+listing whose offer is removed MUST close through reconciliation and reopen
+under the same identity when the offer is stated again, unless its seller
+closed it. The storefront MUST hold, neither refreshing nor closing it, a
+listing whose offer it cannot read or whose derived listing the domain
+refuses to build, and MUST hold every listing while an offer entry cannot be
+attributed to a service identity. It MUST NOT publish a listing its seller
+closed, MUST NOT republish an open paused one, and MUST NOT publish by any
+path a listing that records neither a settlement option nor an accepted
+escrow. A site whose projection refresh fails MUST keep deriving from its
+last complete generation, and a site never loaded MUST decide nothing.
 
-A route that is not enabled, or that the projection no longer carries with its
-view, MUST close its listing as a withdrawn source whether or not the
+Where a storefront derives its listings, the derivation cycle alone MUST
+close and reopen them, one pass at a time: it MUST close an exhausted backed
+listing whatever else holds it, and a failed delivery's release MUST reopen
+only through an entry that closes and then reopens existing listings on the
+availability it is given.
+
+A route the projection carries with a problem building its view MUST hold its
+listing unless the route is not enabled, and an acceptance against it MUST be
+refused as a declared mismatch naming the site's problem. A route that is not
+enabled, or that the projection carries with neither its view nor a problem
+building it, MUST close its listing as a withdrawn source whether or not the
 listing's backing bounds availability, and an acceptance against such a
 listing MUST be refused as a declared mismatch; the storefront MUST read the
 route's own enabled state from the projection. A listing so closed MUST reopen
 under the same identity when its route is enabled again, unless its seller
 closed it. A storefront that cannot reach its authority MUST close and reopen
 nothing. A seller MUST be able to reopen, through the storefront's resume
-route, a listing they closed.
+route, a listing they closed: the resume MUST clear the seller's close and the
+pause and reconcile the listing at once, publishing it where its source
+supports it, closing it by reconciliation where its route is withdrawn or
+exhausted, holding it where the source cannot be read, and withholding it
+from every registry while it records neither a settlement option nor an
+accepted escrow. A resume of a listing reconciliation closed MUST be refused
+as a conflict, leaving it as it was. A seller's close and pause bind the
+listing: a route moved to another pool or registered under another identity
+derives a listing they do not bind.
 
 #### Scenario: Two routes serve two models
 
@@ -286,6 +312,54 @@ route, a listing they closed.
 - **WHEN** a seller's request asks the storefront to create a listing from its
   arguments
 - **THEN** the storefront serves no such route and no listing is created
+
+#### Scenario: An offer is removed and stated again
+
+- **WHEN** an open listing's offer is removed from the storefront's
+  configuration, and later stated again
+- **THEN** the listing closes through reconciliation, and the same listing
+  reopens
+
+#### Scenario: The site could not build a route's view
+
+- **WHEN** the projection carries an enabled route with a problem building its
+  view, and a buyer accepts against its listing
+- **THEN** the listing is held, neither refreshed nor closed, and the
+  acceptance is refused as a declared mismatch naming the site's problem
+
+#### Scenario: A held listing's route is exhausted
+
+- **WHEN** a backed listing is held because its offer cannot be read, and its
+  route has no unit left
+- **THEN** the listing closes as unavailable
+
+#### Scenario: A site's refresh fails
+
+- **WHEN** the storefront cannot refresh a site's projection it had loaded
+- **THEN** that site's listings keep deriving from its last complete
+  generation
+
+#### Scenario: A seller resumes a listing whose route is withdrawn
+
+- **WHEN** a seller resumes a listing they closed whose route is registered as
+  not enabled
+- **THEN** the seller's close is cleared, the listing is closed by
+  reconciliation and not published, and it reopens when the route is enabled
+  again
+
+#### Scenario: A seller resumes a listing with no terms yet
+
+- **WHEN** a seller resumes a successor that records neither a settlement
+  option nor an accepted escrow
+- **THEN** the listing is open and withheld from every registry, and a later
+  cycle that writes its terms publishes it
+
+#### Scenario: A route is moved to another pool
+
+- **WHEN** the operator registers a route, whose listing its seller closed, in
+  another pool
+- **THEN** a new listing is derived for it, open, and the earlier listing
+  stays closed by its seller
 
 #### Scenario: An unbacked route is withdrawn
 
@@ -508,19 +582,23 @@ carry an address.
 ### Requirement: A listing bound before routes is closed and succeeded
 
 A storefront MUST NOT reopen a listing bound under the listing source envelope
-that preceded routes, MUST close such a listing through source reconciliation
-while it is open, and MUST keep its row and binding. While its authority
-cannot be reached it MUST hold such listings.
+that preceded routes, MUST close such a listing by reconciliation while it is
+open, in the derivation cycle and only after its seller's state is carried,
+and MUST keep its row and binding. While its authority cannot be reached, or
+its route's view or its offer cannot be read, it MUST hold such listings.
 
-Before any lifecycle loop runs the storefront MUST carry seller state to each
+At the head of every derivation cycle the storefront MUST carry seller state to each
 route's derived listing from its predecessors: the earlier listings whose
 bound resource is the route's and whose recorded service name is the route's
 service identity. It MUST bind the successor closed by its seller, and
 unpublished, only when every predecessor was closed by its seller, and MUST
 bind it paused when any open predecessor was paused. It MUST carry state only
 as it first binds the successor and MUST NOT alter a successor that exists. An
-earlier listing with no route for its resource, another service name, or no
-offer MUST carry nothing and MUST be reported at startup with its reason.
+earlier listing with no route for its resource, another service name, no
+offer, or a route whose pool is disabled or no longer advertises the mode MUST
+carry nothing and MUST be reported, with its reason, by the cycle that first
+reads the authority. One whose route's pool cannot be resolved MUST be held
+until the pool resolves, so that its seller's pause is carried.
 
 The storefront MUST refuse to start on a configuration that states a seed
 listing, naming the offers and the route-definitions document that replace it.
@@ -562,6 +640,19 @@ listing, naming the offers and the route-definitions document that replace it.
 - **GIVEN** a successor bound closed by its seller that its seller has resumed
 - **WHEN** the storefront restarts
 - **THEN** the successor stays open
+
+#### Scenario: An earlier listing's pool cannot be resolved
+
+- **WHEN** a cycle reads an open, paused earlier listing whose route's pool
+  declarations do not resolve
+- **THEN** the listing is held, and once the pool resolves its successor is
+  bound paused
+
+#### Scenario: An earlier listing's pool is disabled
+
+- **WHEN** a cycle reads an earlier listing whose route's pool is disabled
+- **THEN** the listing closes, nothing is carried from it, and the cycle
+  reports it with its reason
 
 #### Scenario: The authority cannot be reached at upgrade
 

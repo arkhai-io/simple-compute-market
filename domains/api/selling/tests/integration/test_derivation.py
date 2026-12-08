@@ -17,6 +17,7 @@ from arkhai_api_selling.derivation import (
     AVAILABILITY_UNKNOWN,
     LISTING_UNBUILDABLE,
     OFFER_WITHDRAWN,
+    POOL_UNAVAILABLE,
     SITE_PROJECTION_UNKNOWN,
     UNAVAILABLE,
     VIEW_UNBUILDABLE,
@@ -274,15 +275,17 @@ async def test_the_source_check_answers_a_withdrawn_unbacked_route_as_a_declared
     assert (verdict.outcome, verdict.reason) == ("declared_mismatch", "route 'route-a' is not enabled")
 
 
-async def test_the_source_check_answers_a_route_whose_view_cannot_be_read_as_unverifiable(
+async def test_the_source_check_answers_a_view_the_site_could_not_build_as_a_declared_mismatch(
     tmp_path, authority
 ):
     store, listing_id = await _published(tmp_path, authority)
     check = build_listing_source_check(ROUTED, lambda _repository: store.capacity)
 
     authority.route("route-a", "alpha", problems=("product: Field required",))
+    verdict = await check(store.db, listing_id)
 
-    assert (await check(store.db, listing_id)).outcome == "unverifiable"
+    assert verdict.outcome == "declared_mismatch"
+    assert "product: Field required" in verdict.reason
 
 
 @pytest.mark.parametrize("left", ["member", "view"])
@@ -326,10 +329,7 @@ async def test_an_unreachable_authority_closes_and_reopens_nothing(tmp_path, aut
     report = await store.cycle()
 
     assert await store.statuses() == {listing_id: ("open", None)}
-    assert {hold["reason"] for hold in _of(report, "hold")} == {
-        SITE_PROJECTION_UNKNOWN,
-        AVAILABILITY_UNKNOWN,
-    }
+    assert [hold["reason"] for hold in _of(report, "hold")] == [AVAILABILITY_UNKNOWN]
 
     authority.error = None
     await store.cycle()
@@ -342,15 +342,38 @@ async def test_an_unreachable_authority_closes_and_reopens_nothing(tmp_path, aut
     assert store.registry.sent == [("closed", listing_id)]
 
 
-async def test_a_capacity_event_decides_nothing_at_a_site_whose_last_poll_failed(tmp_path, authority):
+async def test_a_site_whose_refresh_fails_keeps_deriving_from_its_last_complete_generation(
+    tmp_path, authority
+):
     store, listing_id = await _published(tmp_path, authority)
-    authority.error = ConnectionError("authority down")
+    authority.route("route-a", "alpha", enabled=False)
+    authority.error = ConnectionError("projection unreadable")
     await store.projections.poll_once()
 
-    report = await store.derivation.run(store.db, availability={(SITE, "route-a"): 0})
+    store.offers = [{"product": "alpha", "label": "Alpha, renamed"}]
+    report = await store.derivation.run(store.db, availability={(SITE, "route-a"): 5})
 
+    assert not _of(report, "hold")
     assert await store.statuses() == {listing_id: ("open", None)}
-    assert [hold["reason"] for hold in _of(report, "hold")] == [SITE_PROJECTION_UNKNOWN]
+    assert store.registry.published[listing_id]["listing_resource"]["label"] == "Alpha, renamed"
+
+
+@pytest.mark.parametrize("change", ["disabled", "unadvertised"])
+async def test_a_route_whose_pool_is_disabled_or_stops_advertising_the_mode_is_refused(
+    tmp_path, authority, change
+):
+    if change == "disabled":
+        authority.pool_enabled = False
+    else:
+        authority.advertised = ("other",)
+    store = Storefront(tmp_path / "storefront.db", authority, offers=[ALPHA])
+
+    report = await store.cycle()
+
+    assert await store.statuses() == {}
+    assert [(item["reason"], item["resource_id"]) for item in _of(report, "refuse")] == [
+        (POOL_UNAVAILABLE, "route-a")
+    ]
 
 
 async def test_a_site_whose_projection_was_never_read_derives_nothing(tmp_path, authority):

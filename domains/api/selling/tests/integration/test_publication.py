@@ -99,6 +99,8 @@ async def _storefront(tmp_path) -> SQLiteClient:
             created_at="2026-01-01T00:00:00Z",
             updated_at="2026-01-01T00:00:00Z",
             listing_resource=resource,
+            # Published as the seed publishes: accepted escrows and no settlement option.
+            accepted_escrows=[{"chain_name": "dev"}],
             fulfillment_resource=None,
             max_duration_seconds=None,
             storefront_url="https://seller.example",

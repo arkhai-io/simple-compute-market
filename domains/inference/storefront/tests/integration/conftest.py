@@ -111,6 +111,19 @@ class QuotaSite:
     async def availability(self) -> dict[tuple[str, str], int]:
         return {(SITE, rid): units for rid, units in self.units.items()}
 
+    def client(self) -> "QuotaSite":
+        return self
+
+    def site(self, site_id: str) -> "QuotaSite":
+        if site_id != SITE:
+            raise KeyError(site_id)
+        return self
+
+    async def snapshot(self) -> list[dict[str, Any]]:
+        return [
+            {"resource_id": rid, "available_units": units} for rid, units in self.units.items()
+        ]
+
 
 class Registries:
     """The registries a publication pass sends to, recording each listing it
@@ -243,12 +256,15 @@ def app(seams: server.InferenceCompositionSeams | None = None) -> Any:
 class Clients:
     seller: ListingClient
     public: StorefrontClient
+    storefront: StorefrontClient
+    admin: StorefrontClient
 
 
 @asynccontextmanager
 async def running(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Clients]:
     """The app through its lifespan on the database its migration command built,
-    with the seller's typed listing client and a public one."""
+    with the seller's typed listing client, the seller's and the administrator's
+    storefront clients, and a public one."""
 
     async def no_startup_tasks(*, domain: Any) -> None:
         return None
@@ -267,10 +283,18 @@ async def running(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Clients]:
             caller_role="seller",
             expected_publishers=publishers,
             transport=transport,
-        ) as seller, StorefrontClient("http://seller", transport=transport) as public:
+        ) as seller, StorefrontClient(
+            "http://seller",
+            signer=ADMIN_SIGNER,
+            caller_role="admin",
+            expected_publishers=publishers,
+            transport=transport,
+        ) as admin, StorefrontClient("http://seller", transport=transport) as public:
             yield Clients(
                 seller=ListingClient(
                     seller, request_model=PublishFromQuotaRequest
                 ),
                 public=public,
+                storefront=seller,
+                admin=admin,
             )

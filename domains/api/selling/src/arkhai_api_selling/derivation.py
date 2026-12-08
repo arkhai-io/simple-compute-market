@@ -7,8 +7,9 @@ identity an offer names, is one candidate: what is served from the view, the
 commercial terms from the offer. A candidate is published, refreshed, or
 reopened; a listing whose route is withdrawn, whose offer is gone, or whose
 backed route is exhausted closes; a listing bound before routes closes and is
-never reopened. Nothing closes or reopens at a site whose projection is not
-loaded, or while the authority's availability cannot be read. A listing whose
+never reopened. A site whose refresh failed keeps deriving from its last
+complete generation. Nothing closes or reopens at a site never loaded, or
+while the authority's availability cannot be read. A listing whose
 offer, or whose route's served facts, cannot be read is held as it is. Every
 cycle ends by converging the registries on each listing's local status.
 
@@ -76,6 +77,7 @@ from arkhai_api_selling.quota_listing import (
     BoundQuotaSource,
     ProjectedRoute,
     QuotaPoolUnavailable,
+    QuotaPoolUnresolvable,
     listing_source,
     prepare_route_listing_binding,
     projected_routes,
@@ -97,12 +99,14 @@ Raises ``NoSettlementOption`` where the candidate could publish none.
 Availability = Callable[[], Awaitable[Mapping[tuple[str, str], int]]]
 """Reads each quota resource's available units from the authority, keyed by site and resource."""
 
-#: The site holds no loaded projection, so nothing is known of its routes.
+#: The site holds no generation of its projection, so nothing is known of its routes.
 SITE_PROJECTION_UNKNOWN = "site_projection_unknown"
 #: The authority's availability could not be read.
 AVAILABILITY_UNKNOWN = "availability_unknown"
-#: The route's pool is disabled or unresolvable, or does not advertise the offering mode.
+#: The route's pool is disabled, or does not advertise the offering mode.
 POOL_UNAVAILABLE = "pool_unavailable"
+#: The route's pool's declarations do not resolve.
+POOL_UNRESOLVABLE = "pool_unresolvable"
 #: The domain's mapping, schema, or guards refuse the listing the route and offer yield.
 LISTING_UNBUILDABLE = "listing_unbuildable"
 #: No offer names the listing's service identity.
@@ -117,6 +121,7 @@ OTHER_SERVICE = "its route serves another service"
 NO_OFFER = "no offer names its service"
 
 _TERMS = ("accepted_escrows", "settlement_options", "demands")
+_HELD_STATES = (ProjectionState.loaded, ProjectionState.stale)
 
 
 def _source_of(candidate: Mapping[str, Any]) -> dict[str, Any]:
@@ -185,26 +190,16 @@ class ListingDerivation:
             stage_event=self._stage_event,
         )
 
-    async def carry_over(self, db: Any) -> CarryOverReport:
-        """The startup step: read the authority once, and bind each successor carrying seller state.
-
-        Run before any loop. A site that does not answer leaves its earlier
-        listings held; the first cycle that reads it carries their state.
-        """
-        await self._projections().poll_once()
-        cycle = self._cycle(db)
-        cycle.derive({})
-        self._carry_over = await cycle.carry_over()
-        if self._carry_over.not_carried:
-            logger.warning(
-                "[STARTUP] %d listing(s) bound before routes have no successor: %s",
-                len(self._carry_over.not_carried),
-                "; ".join(
-                    f"{listing_id}: {reason}"
-                    for listing_id, reason in sorted(self._carry_over.not_carried.items())
-                ),
-            )
-        return self._carry_over
+    def _record_carry_over(self, report: CarryOverReport) -> None:
+        """Keep the cycle's carry-over, logging each listing with no successor once."""
+        for listing_id, reason in sorted(report.not_carried.items()):
+            if self._carry_over.not_carried.get(listing_id) != reason:
+                logger.warning(
+                    "[CARRY-OVER] listing %s bound before routes has no successor: %s",
+                    listing_id,
+                    reason,
+                )
+        self._carry_over = report
 
     def carry_over_report(self) -> dict[str, Any]:
         """The latest carry-over's outcome, for the storefront's status."""
@@ -225,7 +220,7 @@ class ListingDerivation:
                     )
         if availability is not None:
             cycle.derive(availability)
-            self._carry_over = await cycle.carry_over()
+            self._record_carry_over(await cycle.carry_over())
             await cycle.publish()
         if self._derivation_log is not None:
             self._derivation_log.record(
@@ -283,11 +278,12 @@ class _Cycle:
         self.report = PublicationCycleReport()
         self._driver = PublicationCycleDriver()
         # Every site's held generation is read together, so one cycle reads one
-        # generation of each. Only a loaded one decides anything.
+        # generation of each. A site whose refresh failed keeps its last
+        # complete generation; one never loaded decides nothing.
         self._pools: dict[str, list[dict[str, Any]]] = {}
         for site_id in site_ids:
             view = projections.view(site_id, RESOURCE_POOL)
-            if view.state is ProjectionState.loaded and view.value is not None:
+            if view.value is not None and view.state in _HELD_STATES:
                 self._pools[site_id] = list(view.value)
             else:
                 self.report.record(
@@ -299,6 +295,7 @@ class _Cycle:
         self._routes: dict[tuple[str, str], ProjectedRoute] = {}
         self._candidates: dict[str, dict[str, Any]] = {}
         self._unbuildable: set[str] = set()
+        self._unresolvable: set[tuple[str, str]] = set()
         self._pending: dict[int, dict[str, Any]] = {}
         self._refusals = RefusedCandidates(
             self.report,
@@ -353,6 +350,10 @@ class _Cycle:
                 resource_id=route.resource_id,
                 pool_id=route.pool_id,
             )
+        except QuotaPoolUnresolvable as exc:
+            self._unresolvable.add((site_id, route.resource_id))
+            self.report.record("refuse", **source, reason=POOL_UNRESOLVABLE, error=str(exc))
+            return
         except QuotaPoolUnavailable as exc:
             self.report.record("refuse", **source, reason=POOL_UNAVAILABLE, error=str(exc))
             return
@@ -421,6 +422,8 @@ class _Cycle:
             return NoSuccessor(ROUTE_UNREADABLE, held=True)
         if route is None or not route.publishable:
             return NoSuccessor(NO_ROUTE)
+        if (listing.site_id, route.resource_id) in self._unresolvable:
+            return NoSuccessor(POOL_UNRESOLVABLE, held=True)
         identity = str(route.service_identity)
         if listing.service_name != identity:
             return NoSuccessor(OTHER_SERVICE)
@@ -765,6 +768,7 @@ __all__ = [
     "LISTING_UNBUILDABLE",
     "OFFER_WITHDRAWN",
     "POOL_UNAVAILABLE",
+    "POOL_UNRESOLVABLE",
     "SITE_PROJECTION_UNKNOWN",
     "UNAVAILABLE",
     "VIEW_UNBUILDABLE",

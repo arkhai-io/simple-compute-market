@@ -23,6 +23,7 @@ from registry_client import ListingRequest, UpdateListingRequest
 
 from arkhai_api_selling.capacity import QuotaCapacity, Reconcile, SQLiteClientFactory
 from arkhai_api_selling.contributions import SellingContributions
+from arkhai_api_selling.issuance import decode_stored
 from arkhai_api_selling.pricing import domain_listing_resource
 from arkhai_api_selling.quota_listing import (
     BoundQuotaSource,
@@ -31,6 +32,7 @@ from arkhai_api_selling.quota_listing import (
     BOUND_BEFORE_ROUTES,
     QuotaPoolUnavailable,
     ROUTE_UNREADABLE,
+    build_listing_source_check,
     listing_binding,
     listing_source,
     quota_pool,
@@ -49,6 +51,11 @@ SOURCE_UNCONFIRMED = "source_unconfirmed"
 SOURCE_MISMATCH = "source_mismatch"
 #: The bound pool declares a backing other than the listing's.
 BACKING_CHANGED = "backing_changed"
+
+#: A resumed listing records no settlement term, so no registry is told of it.
+WITHHELD = "withheld"
+#: A resumed listing's source could not be verified, so nothing was published.
+HELD = "held"
 
 LISTING_PAGE = 200
 
@@ -81,6 +88,13 @@ class RegistryPublication:
     client_factory: Callable[[], Any]
     # The principal the storefront publishes under at every registry.
     publisher: Callable[[], Identity]
+
+
+def records_settlement_terms(listing: Mapping[str, Any]) -> bool:
+    """Whether a stored listing records a settlement option or an accepted escrow."""
+    return any(
+        decode_stored(listing.get(name)) for name in ("settlement_options", "accepted_escrows")
+    )
 
 
 async def publication_candidate(
@@ -120,6 +134,10 @@ class QuotaPublicationHooks:
         reason = publication_refusal(self._contributions, resource)
         if reason is not None:
             raise PublicationRefused(reason)
+        if not records_settlement_terms(candidate.payload):
+            raise PublicationRefused(
+                f"{noun} listing records neither a settlement option nor an accepted escrow"
+            )
 
     async def binding_for_listing(self, listing_id: str) -> PublicationBinding | None:
         return await listing_binding(self._db, listing_id)
@@ -166,6 +184,10 @@ class QuotaPublication:
         self._contributions = contributions
         self._capacity = capacity
         self._registry = registry
+        # The check an acceptance runs, over the same capacity client.
+        self._source_check = build_listing_source_check(
+            contributions, lambda repository: capacity.client(lambda: repository)
+        )
 
     def runtime(self, db: Any) -> PublicationRuntime[dict[str, Any]]:
         registry = self._registry()
@@ -199,11 +221,57 @@ class QuotaPublication:
         source = await listing_source(db, listing_id)
         return source is not None and not source.derived_from_route
 
-    async def reopen(self, db: Any, listing: Mapping[str, Any]) -> dict[str, Any]:
-        """Reopen, as its seller, a listing its seller closed, and republish it."""
-        return await self.runtime(db).reopen(
-            await publication_candidate(self._contributions, db, listing), reopened_by="seller"
-        )
+    async def resume(self, db: Any, listing: Mapping[str, Any]) -> dict[str, Any]:
+        """Clear the pause and the seller's close, then reconcile the listing at once.
+
+        The listing is published where the source check an acceptance runs
+        supports it. Where that check answers a declared mismatch or
+        unavailable, it is closed by reconciliation and nothing is published,
+        so it reopens when its source returns. Where the source cannot be
+        verified, or the site could not build its route's view, an open
+        listing is left as it is, and one its seller closed becomes closed by
+        reconciliation: open, the registry's record of its close would have a
+        later pass publish it unchecked. A listing recording neither a
+        settlement option nor an accepted escrow is opened and withheld from
+        every registry.
+        """
+        listing_id = str(listing["listing_id"])
+        closed = listing.get("status") == "closed"
+        if not records_settlement_terms(listing):
+            await db.set_listing_paused(listing_id=listing_id, paused=False)
+            if closed:
+                await db.update_listing(listing_id=listing_id, status="open", reopened_by="seller")
+            return {"status": WITHHELD}
+        candidate = await publication_candidate(self._contributions, db, listing)
+        source = await listing_source(db, listing_id)
+        unconfirmed = source is None or (await self._bound_pools({listing_id: source}, db))[
+            listing_id
+        ] is None
+        verdict = None if unconfirmed else await self._source_check(db, listing_id)
+        held = verdict is None or verdict.outcome == "unverifiable"
+        await db.set_listing_paused(listing_id=listing_id, paused=False)
+        if verdict is not None and verdict.outcome == "matches":
+            if closed:
+                return await self.runtime(db).reopen(candidate, reopened_by="seller")
+            return await self.runtime(db).publish(candidate)
+        if closed:
+            # No registry holds a closed listing, so none is told. The store
+            # keeps a seller's close on any other close, so it is cleared first.
+            await db.update_listing(listing_id=listing_id, status="open", reopened_by="seller")
+            try:
+                await db.update_listing(
+                    listing_id=listing_id, status="closed", closed_by="reconciliation"
+                )
+            except Exception:
+                await db.update_listing(listing_id=listing_id, status="closed", closed_by="seller")
+                raise
+        elif not held:
+            result = await self.runtime(db).reconcile(
+                ReconciliationPlan(close=(BoundListing(listing_id, candidate.binding),))
+            )
+            if listing_id in result["failed_closes"]:
+                raise RuntimeError(f"listing {listing_id!r} could not be closed")
+        return {"status": HELD if held else "closed"}
 
     async def close(self, db: Any, listing_id: Any) -> dict[str, Any]:
         """Close the listing as its seller."""

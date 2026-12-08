@@ -66,7 +66,8 @@ class _Publication:
     def __init__(self, refusal: str | None = None) -> None:
         self._refusal = refusal
         self.published: list[dict] = []
-        self.reopened: list[dict] = []
+        self.resumed: list[dict] = []
+        self.outcome = "published"
 
     def refusal(self, listing):
         return self._refusal
@@ -78,9 +79,9 @@ class _Publication:
     async def bound_before_routes(self, db, listing_id):
         return False
 
-    async def reopen(self, db, listing):
-        self.reopened.append(listing)
-        return {"status": "published"}
+    async def resume(self, db, listing):
+        self.resumed.append(listing)
+        return {"status": self.outcome}
 
 
 class _ListingService:
@@ -131,7 +132,7 @@ async def test_listing_reads_and_a_missing_listing():
     assert (refused.status_code, refused.detail) == (404, "Listing L-9 not found")
 
 
-async def test_pause_and_resume_republish_only_what_the_guards_admit():
+async def test_a_pause_is_recorded_and_a_resume_answers_reconciliations_outcome():
     db = _Listings({"L-1": _listing_row()})
     publication = _Publication()
     routes = _listing_routes(db, publication)
@@ -141,9 +142,9 @@ async def test_pause_and_resume_republish_only_what_the_guards_admit():
     assert paused.message == "Listing paused. New negotiations will receive 503."
 
     resumed = await routes.resume("L-1")
-    assert (resumed.paused, db.paused["L-1"], resumed.registry_status) == (False, False, "published")
+    assert (resumed.paused, resumed.registry_status) == (False, "published")
     assert resumed.message == "Listing resumed and published to registry."
-    assert publication.published == [_listing_row()]
+    assert publication.resumed == [_listing_row()]
 
 
 async def test_a_resume_the_guards_refuse_leaves_the_listing_paused():
@@ -156,10 +157,10 @@ async def test_a_resume_the_guards_refuse_leaves_the_listing_paused():
 
     assert (refused.status_code, refused.detail) == (409, "blocked")
     assert db.paused["L-1"] is True
-    assert publication.published == []
+    assert publication.resumed == []
 
 
-async def test_a_resume_reopens_a_listing_its_seller_closed():
+async def test_a_resume_of_a_listing_its_seller_closed_is_handed_to_reconciliation():
     row = {**_listing_row(), "status": "closed", "closed_by": "seller"}
     db = _Listings({"L-1": row})
     publication = _Publication()
@@ -167,7 +168,19 @@ async def test_a_resume_reopens_a_listing_its_seller_closed():
     resumed = await _listing_routes(db, publication).resume("L-1")
 
     assert (resumed.paused, resumed.registry_status) == (False, "published")
-    assert (publication.reopened, publication.published) == ([row], [])
+    assert publication.resumed == [row]
+
+
+@pytest.mark.parametrize("outcome", ["closed", "held", "withheld"])
+async def test_a_resume_answers_what_reconciliation_decided(outcome):
+    db = _Listings({"L-1": _listing_row()})
+    publication = _Publication()
+    publication.outcome = outcome
+
+    resumed = await _listing_routes(db, publication).resume("L-1")
+
+    assert (resumed.paused, resumed.registry_status) == (False, outcome)
+    assert "resumed" in resumed.message and "published to registry" not in resumed.message
 
 
 async def test_a_resume_of_a_listing_reconciliation_closed_is_refused_and_changes_nothing():
@@ -180,7 +193,7 @@ async def test_a_resume_of_a_listing_reconciliation_closed_is_refused_and_change
     assert refused.status_code == 409
     assert refused.detail["error"] == "listing_closed_by_reconciliation"
     assert db.paused["L-1"] is True
-    assert (publication.reopened, publication.published) == ([], [])
+    assert publication.resumed == []
 
 
 async def test_publish_passes_the_request_to_the_listing_service_and_maps_its_refusals():

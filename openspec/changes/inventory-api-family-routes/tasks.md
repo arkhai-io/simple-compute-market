@@ -816,6 +816,168 @@ storage changes) and its tests.
       bundle's `route_publication`, which is also what turns the earlier
       listings' rule on.
 
+### Review round 2
+
+Fixes accepted at the triage of implementation review 08
+(`reviews/08-implementation.triage.md`), in the selling library and the two
+storefronts' tests. The cycle-alone rule, the failure policy's reopen entry
+and the single-pass lock are task 7.1's.
+
+- [x] R3.1 **A resume records intent; reconciliation decides (F1, F6).**
+      The resume route clears the seller's close and the pause, then
+      reconciles the listing at once: it publishes it where the source check
+      an acceptance runs supports it; closes it by reconciliation, publishing
+      nothing, where that check answers a declared mismatch or unavailable;
+      holds it where the check cannot verify the source; and withholds it
+      from every registry, answering so, while it records neither a
+      settlement option nor an accepted escrow. A resume of a listing
+      reconciliation closed, or bound before routes, stays a conflict. The
+      publish path refuses, as a backstop, a listing recording neither a
+      settlement option nor an accepted escrow, and no other (D3). Library
+      integration tests for each case, for a bundle with and without
+      `route_publication`, including a listing published with accepted
+      escrows and no settlement option, which still publishes.
+      Done: `QuotaPublication.resume` (`publication.py`), which the resume
+      route calls after its two conflicts. It runs the acceptance's own
+      source check, built over the same capacity client, so neither
+      storefront's composition changes. The backstop is in the publication
+      hook's candidate check (`records_settlement_terms`), which every
+      publish, reopen and registry repair passes through. The route answers
+      `registry_status` `published`, `closed`, `held` or `withheld`.
+      Library integration: `tests/integration/test_listing_resume.py` (25
+      passed), the route service over the real store and publication
+      runtime, each outcome for a deriving bundle and for one publishing
+      from quota, including a listing with accepted escrows and no
+      settlement option. A listing bound before routes is refused whatever
+      its status, before anything is written.
+      Readings the design does not state:
+      - Where the source cannot be verified, a seller-closed listing becomes
+        closed by reconciliation, answered `held`: left open, the registry's
+        record of its close would have convergence publish it unchecked. An
+        open, paused one is left open and is not republished.
+      - A route whose view the site could not build is held the same way,
+        though the source check answers it a declared mismatch (R3.3): the
+        delta has such a route hold its listing. A derived listing whose
+        pool does not resolve is closed by reconciliation, as the cycle
+        closes it.
+      - A seller's close is turned into a reconciliation close by two
+        writes, an open as the seller and then a close; the store keeps a
+        seller's close on any other close. No registry is told between
+        them. Where the second fails the seller's close is restored and the
+        resume fails, which a test shows; nothing holds the listing across
+        them, and a process stopped between them leaves it open.
+      - The pause is cleared only once the source is judged. A local close
+        that fails fails the resume.
+      - A withheld listing skips the source check; the cycle judges it.
+      - An open, paused listing whose source does not support it is closed
+        by reconciliation at every registry.
+      - The backstop made two existing fixtures state an accepted escrow
+        (`test_publication.py`, `test_reconcile_order.py`): they published
+        listings recording no term, which no path creates.
+      - `storefront_client`'s comment on `registry_status` names three
+        values; the new ones are not added there (`core/storefront-client`
+        is outside this round).
+- [x] R3.2 **The resume through each storefront (F4).** One application
+      integration test per storefront, through its client, over a listing
+      published from quota: a seller's close then a resume publishes it
+      again with its close cleared; a listing reconciliation closed answers
+      409 `listing_closed_by_reconciliation` and stays closed; an exhausted
+      seller-closed one is resumed into a reconciliation close.
+      Done: `tests/integration/test_listing_resume.py` in each storefront (3
+      passed each), through the seller's and the administrator's
+      `StorefrontClient` over the composed application and its lifespan,
+      the site and the registry doubled at the seams the harnesses already
+      use (`QUOTA_CAPACITY.runtime`, the publication's registry). Each
+      asserts the answer, the stored status and who closed it, and what the
+      registry was sent. The inference harness gained an administrator
+      client and the site double the calls the source check makes.
+      Seen once in the API-credits suite and not on two reruns:
+      `test_exact_retries.py`'s close case compares `updated_at`, which a
+      retry crossing a second changes. It is not this round's and is not
+      fixed here.
+- [x] R3.3 **A view the site could not build (F3).** An acceptance against a
+      listing whose route the projection carries with a view problem is
+      refused as a declared mismatch naming the site's problem; the listing
+      is still held (D6). Correct the source check and its test.
+      Done: the source check answers every route verdict as a declared
+      mismatch, its reason carrying the site's problems; the cycle, source
+      reconciliation and a resume still hold the listing. Library
+      integration: the corrected case in `test_derivation.py`, the check
+      called directly and not through a negotiation.
+- [x] R3.4 **An earlier listing's pool (F3).** An earlier listing whose
+      route's pool cannot be resolved is held; one whose pool is disabled or
+      no longer advertises the mode closes with nothing carried (D10).
+      Library integration tests of both, the first with a paused listing
+      whose successor is bound paused once the pool resolves. Check whether a
+      listing keeps its pause once closed; where it does, read a
+      predecessor's pause from a reconciliation-closed listing too, and say
+      in the note what was found.
+      Done: `quota_pool` raises `QuotaPoolUnresolvable`, a kind of
+      `QuotaPoolUnavailable`, for declarations that do not resolve; the
+      cycle reports that route refused (`pool_unresolvable`) and the
+      carry-over holds its earlier listings, while a disabled or
+      unadvertising pool closes them as `pool_unavailable`. Library
+      integration, in `test_earlier_listings.py` (25 passed): both, the
+      first with a paused listing whose successor is bound paused once the
+      pool resolves.
+      Found: a listing keeps its pause when reconciliation closes it (the
+      store's status update does not touch the flag; shown by a derived
+      listing closed and reopened still paused). So a predecessor's pause
+      is read from any paused predecessor its seller did not close, open or
+      reconciliation closed, with a test of each and of a seller-closed
+      paused one carrying none. A derived listing whose pool does not
+      resolve still closes, as before; only earlier listings are held.
+- [x] R3.5 **A stale projection (F3).** A site whose refresh fails keeps
+      deriving from its last complete generation, as the publication kit's
+      state reports it; a site never loaded decides nothing (D3). Correct
+      the tests that pin the earlier reading.
+      Done: a cycle reads a site's held generation while the kit's state
+      reports it loaded or stale, and holds a site with none.
+      `kit/capacity-publication` is unchanged. Library integration: a site
+      whose poll failed refreshes its listing from the generation it holds,
+      on a capacity event's availability; a site never read derives
+      nothing. A cycle that reads availability itself still decides nothing
+      while the authority does not answer; one run on a capacity event's
+      availability derives from the stale generation.
+- [x] R3.6 **Carry-over in the cycle only (F3).** Remove the startup
+      carry-over and its poll; every cycle carries first (D10). Correct its
+      tests and the report's wording.
+      Done: `ListingDerivation.carry_over` and its poll are removed; a cycle
+      carries first, keeps its report for `carry_over_report`, and logs each
+      earlier listing with no successor once, which a test shows. Tests
+      drive cycles only. A cycle that cannot read availability carries
+      nothing and leaves the last report as it was.
+- [x] R3.7 **Untested branches (F8).** Library integration tests of the
+      `pool_unavailable` refusal of a candidate and of the carry-over's hold
+      on a view problem.
+      Done, library integration: a route whose pool is disabled, or does
+      not advertise the mode, is refused `pool_unavailable` and publishes
+      nothing (`test_derivation.py`, 34 passed); an earlier listing is held
+      while the site cannot build its route's view, and carried once it can
+      (`test_earlier_listings.py`).
+- [x] R3.8 **Verification.** `make -C domains/api/selling test`, `make -C
+      domains/inference/storefront test`, `make -C domains/apicredits/storefront
+      test`, `make -C domains/api/selling-alkahest test`, `make -C
+      domains/api/selling-arkhai-payments test`, the pre-commit run.
+      End-to-end: `e2e_credits_deal`, `e2e_credits_payment_deal` and
+      `e2e_inference_deal`, whose storefronts publish from quota; none calls
+      the resume route.
+      Done: selling 354 passed, the inference storefront 95, the API-credits
+      storefront 300, selling-alkahest 36, selling-arkhai-payments 9. No
+      version moves: section 4 stepped the selling library, and the
+      storefronts change in tests only. The pre-commit run reports only the
+      four accepted `owner` lines; its local `make test` stops at the
+      Linux-only bare-metal suite. End-to-end: no lane was run in this
+      session.
+      A fresh-context check of the fixes found a resume closing an open
+      listing bound before routes, a resume closing a listing whose route's
+      view could not be built, the two-write conversion failing open, a
+      failed close answered as closed, and three test names claiming more
+      than they show; each is fixed and tested. It was not run again after
+      those fixes. Left as it found them: the API-credits resume test
+      imports helpers and a fixture from sibling test modules, as
+      `test_exact_retries.py` there does.
+
 ## 6. The authority's route rules take effect
 
 Delivers the operator-only capacity declaration, the three issuance refusals,
@@ -891,7 +1053,30 @@ Touches `domains/api/selling` (`listings.py`, `lifecycle.py`,
       that waits while the authority cannot be reached or a mechanism an
       offer uses is unknown, logs once and derives nothing for an offer whose
       configuration fails, and reads again an unread registry at each pass
-      (D3). Application integration tests per storefront: two routes and two
+      (D3). The derivation cycle alone closes and reopens a deriving
+      storefront's listings: compose `ListingDerivation.reconciler` in place
+      of quota publication's in both containers, and remove quota
+      publication's three reconciliation passes once no bundle is left
+      without `route_publication`; have the cycle judge exhaustion before
+      the reasons it holds a listing for; give `ListingDerivation` an entry
+      that only closes and then reopens existing listings on the
+      availability it is given, returning those reopened, and wire it as the
+      failure policy's `reopen_listings` in both storefronts'
+      `fulfillment_service.py`; run one pass at a time under a lock made for
+      the running event loop, taken before the pass snapshots its
+      projections, not held across the poll of the authority and not taken
+      by a resume, with the reopen entry calling the unlocked body (D3).
+      Library integration tests: a held listing closes at zero units; the
+      reopen entry reopens an exhausted listing, carries nothing, publishes
+      no new listing and leaves closed one whose offer was removed; a
+      controlled interleaving of two passes, of two carry-overs, and of the
+      lock met on two event loops in turn, the paused pass shown to hold the
+      lock. Build each candidate's settlement terms from the storefront's
+      settlement composition. Report the cycle's no-successor listings in the
+      storefront's status. A verdict-level case in each storefront's
+      listing-source tests that a listing whose route is registered as not
+      enabled is refused as a declared mismatch (`api-credits`, "The route
+      is withdrawn"). Application integration tests per storefront: two routes and two
       offers publish two listings; the storefront starts before its
       authority and publishes once it answers.
 - [ ] 7.2 Remove `POST /api/v1/listings/publish-from-quota`, the storefront
