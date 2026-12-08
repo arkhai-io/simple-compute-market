@@ -376,6 +376,8 @@ def _publication_binding(durable: StorefrontListingBinding) -> PublicationBindin
 ROUTE_WITHDRAWN = "route_withdrawn"
 #: The site could not build the route's publication view, so what it serves is unknown.
 ROUTE_UNREADABLE = "route_unreadable"
+#: The listing was bound before listings were derived from routes.
+BOUND_BEFORE_ROUTES = "bound_before_routes"
 
 
 @dataclass(frozen=True)
@@ -444,14 +446,16 @@ def route_source_verdict(
     The declared side of a derived listing's source: a route that is not
     enabled, that the projection carries without its view or not at all, or that
     serves another identity is withdrawn, whether or not the pool's backing
-    bounds availability. A listing created by request, and a domain that
-    derives no listing from routes, are judged by nothing here.
+    bounds availability. A listing bound before routes is never supported. A
+    domain that derives no listing from routes judges nothing here.
     """
     publication = contributions.route_publication
     if publication is None:
         return None
     if not source.derived_from_route:
-        return None
+        return RouteVerdict(
+            BOUND_BEFORE_ROUTES, "the listing was bound before listings were derived from routes"
+        )
     resource_id = source.binding.source_id
     route = next(
         (
@@ -492,7 +496,8 @@ def build_listing_source_check(
     It is a declared mismatch when the listing's projection does not name the
     bound quota resource, or the resource has left the bound pool, or that pool is
     disabled, stops advertising the offering mode, or changes its backing, or,
-    for a listing derived from a route, its route is withdrawn. An unreadable source is
+    for a domain deriving its listings from routes, the listing's route is
+    withdrawn or the listing was bound before routes. An unreadable source is
     unverifiable, which the runtime refuses as retryable.
     """
 

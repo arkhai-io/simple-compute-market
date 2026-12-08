@@ -21,6 +21,8 @@ from core_storefront.multi_registry_client import RegistryListings
 from core_storefront.publication_runner import PublicationPayload
 from market_capacity_publication import SiteProjectionState
 from market_core import ImmutableCodecCapability
+from market_resource_pools_contracts import ResolvedPool
+from market_resource_pools_contracts.backing import BACKED
 from market_site_client.fixtures.resource_pools import (
     build_projected_resource,
     build_resource_pool_projection,
@@ -38,7 +40,7 @@ from arkhai_api_selling.derivation import ListingDerivation
 from arkhai_api_selling.offers import read_offers
 from arkhai_api_selling.persistence import StorefrontSQLiteClient
 from arkhai_api_selling.publication import QuotaPublication, RegistryPublication
-from arkhai_api_selling.quota_listing import listing_source
+from arkhai_api_selling.quota_listing import QuotaPool, listing_source, prepare_listing_binding
 from tests.bundles import CLAIMANT, DOMAIN, EXAMPLE, create_tables
 
 SITE = "quota"
@@ -322,3 +324,43 @@ class Storefront:
             for row in await self.db.list_listings(limit=200)
         }
 
+    async def earlier_listing(
+        self,
+        listing_id: str,
+        *,
+        route_id: str,
+        product: str,
+        status: str = "open",
+        closed_by: str | None = None,
+        paused: bool = False,
+    ) -> None:
+        """A listing as it was bound before routes: created over a quota resource, stating an address."""
+        resource = {
+            "product": product,
+            "quota": route_id,
+            "url": "https://api.provider.example",
+            "offering_mode": "example",
+        }
+        await self.db.upsert_listing_with_binding(
+            binding=prepare_listing_binding(
+                ROUTED,
+                listing_id=listing_id,
+                site_id=SITE,
+                listing_resource=resource,
+                pool=QuotaPool("default", ResolvedPool(BACKED, frozenset({"example"}), True)),
+                domain=ROUTED_DOMAIN,
+            ),
+            status=status,
+            closed_by=closed_by,
+            paused=paused,
+            created_at="2026-01-01T00:00:00Z",
+            updated_at="2026-01-01T00:00:00Z",
+            listing_resource=resource,
+            accepted_escrows=[],
+            settlement_options=[option()],
+            demands=[],
+            fulfillment_resource=None,
+            max_duration_seconds=None,
+            storefront_url=STOREFRONT_URL,
+            seller_principal=CLAIMANT,
+        )

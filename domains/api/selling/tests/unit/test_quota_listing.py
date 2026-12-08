@@ -10,6 +10,7 @@ from market_resource_pools_contracts.backing import BACKED, UNBACKED
 
 from arkhai_api_selling.issuance import MissingQuotaResource
 from arkhai_api_selling.quota_listing import (
+    BOUND_BEFORE_ROUTES,
     ROUTE_UNREADABLE,
     ROUTE_WITHDRAWN,
     BoundQuotaSource,
@@ -318,3 +319,10 @@ def test_a_route_absent_from_the_listings_pool_is_withdrawn():
 
     assert verdict.reason == ROUTE_WITHDRAWN
 
+
+def test_a_listing_bound_before_routes_is_never_supported_where_listings_derive_from_routes():
+    pools = _route_pools({"enabled": True, **_view()})
+    earlier = _route_source(schema_version=1, service_identity=None)
+
+    assert route_source_verdict(ROUTED, pools, earlier).reason == BOUND_BEFORE_ROUTES
+    assert route_source_verdict(EXAMPLE, pools, earlier) is None

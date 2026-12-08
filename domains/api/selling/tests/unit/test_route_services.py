@@ -66,12 +66,20 @@ class _Publication:
     def __init__(self, refusal: str | None = None) -> None:
         self._refusal = refusal
         self.published: list[dict] = []
+        self.reopened: list[dict] = []
 
     def refusal(self, listing):
         return self._refusal
 
     async def publish(self, db, listing):
         self.published.append(listing)
+        return {"status": "published"}
+
+    async def bound_before_routes(self, db, listing_id):
+        return False
+
+    async def reopen(self, db, listing):
+        self.reopened.append(listing)
         return {"status": "published"}
 
 
@@ -149,6 +157,30 @@ async def test_a_resume_the_guards_refuse_leaves_the_listing_paused():
     assert (refused.status_code, refused.detail) == (409, "blocked")
     assert db.paused["L-1"] is True
     assert publication.published == []
+
+
+async def test_a_resume_reopens_a_listing_its_seller_closed():
+    row = {**_listing_row(), "status": "closed", "closed_by": "seller"}
+    db = _Listings({"L-1": row})
+    publication = _Publication()
+
+    resumed = await _listing_routes(db, publication).resume("L-1")
+
+    assert (resumed.paused, resumed.registry_status) == (False, "published")
+    assert (publication.reopened, publication.published) == ([row], [])
+
+
+async def test_a_resume_of_a_listing_reconciliation_closed_is_refused_and_changes_nothing():
+    db = _Listings({"L-1": {**_listing_row(), "status": "closed", "closed_by": "reconciliation"}})
+    db.paused["L-1"] = True
+    publication = _Publication()
+
+    refused = await _refused(_listing_routes(db, publication).resume("L-1"))
+
+    assert refused.status_code == 409
+    assert refused.detail["error"] == "listing_closed_by_reconciliation"
+    assert db.paused["L-1"] is True
+    assert (publication.reopened, publication.published) == ([], [])
 
 
 async def test_publish_passes_the_request_to_the_listing_service_and_maps_its_refusals():

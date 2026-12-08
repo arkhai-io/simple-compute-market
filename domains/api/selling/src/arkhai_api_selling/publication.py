@@ -28,6 +28,7 @@ from arkhai_api_selling.quota_listing import (
     BoundQuotaSource,
     QuotaListingSource,
     QuotaPool,
+    BOUND_BEFORE_ROUTES,
     QuotaPoolUnavailable,
     ROUTE_UNREADABLE,
     listing_binding,
@@ -44,7 +45,7 @@ logger = logging.getLogger(__name__)
 #: nothing about its source is known.
 SOURCE_UNCONFIRMED = "source_unconfirmed"
 #: The bound pool does not hold, enable, or advertise the listing's resource, or
-#: the listing's route is withdrawn.
+#: the listing's route is withdrawn, or the listing was bound before routes.
 SOURCE_MISMATCH = "source_mismatch"
 #: The bound pool declares a backing other than the listing's.
 BACKING_CHANGED = "backing_changed"
@@ -191,6 +192,19 @@ class QuotaPublication:
             await publication_candidate(self._contributions, db, listing)
         )
 
+    async def bound_before_routes(self, db: Any, listing_id: str) -> bool:
+        """Whether the listing was bound before its domain derived listings from routes."""
+        if self._contributions.route_publication is None:
+            return False
+        source = await listing_source(db, listing_id)
+        return source is not None and not source.derived_from_route
+
+    async def reopen(self, db: Any, listing: Mapping[str, Any]) -> dict[str, Any]:
+        """Reopen, as its seller, a listing its seller closed, and republish it."""
+        return await self.runtime(db).reopen(
+            await publication_candidate(self._contributions, db, listing), reopened_by="seller"
+        )
+
     async def close(self, db: Any, listing_id: Any) -> dict[str, Any]:
         """Close the listing as its seller."""
         if not isinstance(listing_id, str) or not listing_id.strip():
@@ -285,7 +299,8 @@ class QuotaPublication:
     ) -> dict[str, QuotaPool | QuotaPoolUnavailable | None]:
         """Each listing's bound pool as its site declares it now.
 
-        ``None`` where the site, or the route's served facts, cannot be read; a
+        ``None`` where the site, or the route's served facts, cannot be read,
+        and for a listing bound before routes; a
         ``QuotaPoolUnavailable`` where the pool, or the listing's route, does
         not support the listing.
         """
@@ -319,7 +334,9 @@ class QuotaPublication:
             route = route_source_verdict(self._contributions, site_pools, source)
             if route is None:
                 pools[listing_id] = pool
-            elif route.reason == ROUTE_UNREADABLE:
+            elif route.reason in (ROUTE_UNREADABLE, BOUND_BEFORE_ROUTES):
+                # A listing bound before routes is closed by the derivation
+                # cycle alone, once its seller's state is carried.
                 pools[listing_id] = None
             else:
                 pools[listing_id] = QuotaPoolUnavailable(route.detail)

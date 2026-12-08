@@ -172,13 +172,43 @@ class ListingRoutes:
         )
 
     async def resume(self, listing_id: str) -> PauseListingResponse:
-        """Resume and republish; a listing the domain's guards refuse stays paused."""
+        """Clear the pause and re-list; a listing the domain's guards refuse stays as it is.
+
+        A listing its seller closed is reopened, locally and then at every
+        registry, and an open one is republished. A listing reconciliation
+        closed is not the seller's to re-list: it reopens when its source
+        supports it again. A listing bound before routes is never reopened.
+        """
         db, row = await self._listing(listing_id)
+        closed = row.get("status") == "closed"
+        if closed and row.get("closed_by") != "seller":
+            raise RouteRefusal(
+                409,
+                {
+                    "error": "listing_closed_by_reconciliation",
+                    "closed_by": row.get("closed_by"),
+                    "hint": (
+                        "Its source does not currently support this listing; it "
+                        "reopens when the source does."
+                    ),
+                },
+            )
+        if closed and await self._publication.bound_before_routes(db, listing_id):
+            raise RouteRefusal(
+                409,
+                {
+                    "error": "listing_bound_before_routes",
+                    "hint": "The listing derived from its route succeeds it; resume that one.",
+                },
+            )
         refusal = self._publication.refusal(row)
         if refusal is not None:
             raise RouteRefusal(409, refusal)
         await db.set_listing_paused(listing_id=listing_id, paused=False)
-        publish_result = await self._publication.publish(db, row)
+        if closed:
+            publish_result = await self._publication.reopen(db, row)
+        else:
+            publish_result = await self._publication.publish(db, row)
         registry_status = publish_result.get("status", "unknown")
         return PauseListingResponse(
             listing_id=listing_id,

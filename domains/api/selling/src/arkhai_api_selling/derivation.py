@@ -6,7 +6,8 @@ Each enabled route carrying the domain's publication view, whose service
 identity an offer names, is one candidate: what is served from the view, the
 commercial terms from the offer. A candidate is published, refreshed, or
 reopened; a listing whose route is withdrawn, whose offer is gone, or whose
-backed route is exhausted closes. Nothing closes or reopens at a site whose projection is not
+backed route is exhausted closes; a listing bound before routes closes and is
+never reopened. Nothing closes or reopens at a site whose projection is not
 loaded, or while the authority's availability cannot be read. A listing whose
 offer, or whose route's served facts, cannot be read is held as it is. Every
 cycle ends by converging the registries on each listing's local status.
@@ -49,6 +50,14 @@ from market_core import MarketDomainContract
 from market_identity import Identity
 
 from arkhai_api_selling.capacity import Reconcile, SQLiteClientFactory
+from arkhai_api_selling.carryover import (
+    CarryOverReport,
+    EarlierListing,
+    NoSuccessor,
+    Successor,
+    carry_over_seller_state,
+    recorded_service_name,
+)
 from arkhai_api_selling.contributions import RouteSource, SellingContributions
 from arkhai_api_selling.issuance import decode_stored, issuance_subject
 from arkhai_api_selling.offers import OFFER_DUPLICATE, OFFER_UNREADABLE, Offers
@@ -61,6 +70,7 @@ from arkhai_api_selling.publication import (
     publication_refusal,
 )
 from arkhai_api_selling.quota_listing import (
+    BOUND_BEFORE_ROUTES,
     ROUTE_UNREADABLE,
     ROUTE_WITHDRAWN,
     BoundQuotaSource,
@@ -101,6 +111,10 @@ OFFER_WITHDRAWN = "offer_withdrawn"
 UNAVAILABLE = "unavailable"
 #: The site could not build the route's publication view.
 VIEW_UNBUILDABLE = "publication_view_unbuildable"
+
+NO_ROUTE = "no route is registered for its resource"
+OTHER_SERVICE = "its route serves another service"
+NO_OFFER = "no offer names its service"
 
 _TERMS = ("accepted_escrows", "settlement_options", "demands")
 
@@ -154,6 +168,7 @@ class ListingDerivation:
         self._storefront_url = storefront_url
         self._stage_event = stage_event
         self._derivation_log = derivation_log
+        self._carry_over = CarryOverReport()
 
     def _cycle(self, db: Any) -> _Cycle:
         return _Cycle(
@@ -170,6 +185,31 @@ class ListingDerivation:
             stage_event=self._stage_event,
         )
 
+    async def carry_over(self, db: Any) -> CarryOverReport:
+        """The startup step: read the authority once, and bind each successor carrying seller state.
+
+        Run before any loop. A site that does not answer leaves its earlier
+        listings held; the first cycle that reads it carries their state.
+        """
+        await self._projections().poll_once()
+        cycle = self._cycle(db)
+        cycle.derive({})
+        self._carry_over = await cycle.carry_over()
+        if self._carry_over.not_carried:
+            logger.warning(
+                "[STARTUP] %d listing(s) bound before routes have no successor: %s",
+                len(self._carry_over.not_carried),
+                "; ".join(
+                    f"{listing_id}: {reason}"
+                    for listing_id, reason in sorted(self._carry_over.not_carried.items())
+                ),
+            )
+        return self._carry_over
+
+    def carry_over_report(self) -> dict[str, Any]:
+        """The latest carry-over's outcome, for the storefront's status."""
+        return self._carry_over.as_dict()
+
     async def run(
         self, db: Any, *, availability: Mapping[tuple[str, str], int] | None = None
     ) -> dict[str, Any]:
@@ -185,6 +225,7 @@ class ListingDerivation:
                     )
         if availability is not None:
             cycle.derive(availability)
+            self._carry_over = await cycle.carry_over()
             await cycle.publish()
         if self._derivation_log is not None:
             self._derivation_log.record(
@@ -372,6 +413,43 @@ class _Cycle:
             raise ValueError("the derived listing names another service or resource than its route")
         return resource
 
+    # -- carry-over ------------------------------------------------------
+
+    def _successor(self, listing: EarlierListing) -> Successor | NoSuccessor:
+        route = self._routes.get((listing.site_id, listing.resource_id))
+        if route is not None and route.enabled and route.view_problems:
+            return NoSuccessor(ROUTE_UNREADABLE, held=True)
+        if route is None or not route.publishable:
+            return NoSuccessor(NO_ROUTE)
+        identity = str(route.service_identity)
+        if listing.service_name != identity:
+            return NoSuccessor(OTHER_SERVICE)
+        key = self._key(listing.site_id, route.pool_id, route.resource_id, identity)
+        candidate = self._candidates.get(key)
+        if candidate is not None:
+            return Successor(
+                pool=candidate["pool"],
+                service_identity=identity,
+                listing_resource=candidate["listing_resource"],
+                derivation_key=key,
+            )
+        if key in self._unbuildable:
+            return NoSuccessor(LISTING_UNBUILDABLE, held=True)
+        if self._offers.unreadable(identity):
+            return NoSuccessor(OFFER_UNREADABLE, held=True)
+        return NoSuccessor(NO_OFFER if self._offers.offer(identity) is None else POOL_UNAVAILABLE)
+
+    async def carry_over(self) -> CarryOverReport:
+        return await carry_over_seller_state(
+            self._contributions,
+            self._db,
+            domain=self._domain,
+            resolve=self._successor,
+            loaded_sites=frozenset(self._pools),
+            seller_principal=self._seller_principal,
+            storefront_url=self._storefront_url,
+        )
+
     # -- publication -----------------------------------------------------
 
     async def publish(self) -> None:
@@ -414,7 +492,7 @@ class _Cycle:
             source = await listing_source(self._db, listing_id)
             if source is None or source.binding.site_id not in self._pools:
                 continue
-            reason = self._close_reason(source)
+            reason = self._close_reason(source, row)
             if reason is not None:
                 reasons[listing_id] = reason
         if not reasons:
@@ -426,13 +504,26 @@ class _Cycle:
             self.report.record("fail", listing_id=listing_id, reason="local_close_failed")
         return list(result["closed"])
 
-    def _close_reason(self, source: BoundQuotaSource) -> str | None:
+    def _close_reason(self, source: BoundQuotaSource, row: Mapping[str, Any]) -> str | None:
         """Why an open listing closes this cycle, or None where it stands or is held."""
         site_id = source.binding.site_id
         pools = self._pools[site_id]
         resource_id = source.binding.source_id
         if not source.derived_from_route:
-            return None
+            # Held only while whether it has a successor cannot be told.
+            outcome = self._successor(
+                EarlierListing(
+                    listing_id=str(row.get("listing_id")),
+                    site_id=site_id,
+                    resource_id=resource_id,
+                    service_name=recorded_service_name(self._contributions, row),
+                    status="open",
+                    closed_by=None,
+                    paused=bool(row.get("paused")),
+                )
+            )
+            held = isinstance(outcome, NoSuccessor) and outcome.held
+            return None if held else BOUND_BEFORE_ROUTES
         try:
             pool = quota_pool(
                 self._contributions, pools, resource_id=resource_id, pool_id=source.pool_id

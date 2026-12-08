@@ -709,14 +709,31 @@ Touches `domains/api/selling` (`quota_listing.py`, `publication.py`,
 `route_services.py`, a carry-over module, `migrations.py` if the binding's
 storage changes) and its tests.
 
-- [ ] 5.1 Bind derived listings under a new listing source envelope version
+- [x] 5.1 Bind derived listings under a new listing source envelope version
       whose derivation identity is the route and its offer; never reopen a
       listing bound under the earlier version, close one through source
       reconciliation while open, keeping its row and binding, and hold it
       while the authority cannot be reached (D10). Library integration tests
       that build earlier-envelope listings directly, as the VM carry-over
       test does.
-- [ ] 5.2 Carry seller state before any lifecycle loop, only as a successor
+      Done: `prepare_route_listing_binding` binds under the bundle's
+      listing-source kind at `schema_version` 2
+      (`ROUTE_LISTING_SOURCE_SCHEMA_VERSION`), its payload the site, pool,
+      route and service identity; version 1 stays the request-created
+      listing's. No storage changes, so no migration. Where a bundle
+      contributes `route_publication`, `route_source_verdict` answers
+      `bound_before_routes` for a version 1 listing: the cycle closes it
+      once the site is read, reconciliation's reopen and the resume route
+      refuse it, and the source check answers a declared mismatch.
+      `QuotaPublication`'s own source reconciliation leaves it as
+      unconfirmed, so only the cycle, which carries its seller's state
+      first, closes it. Library integration:
+      `tests/integration/test_earlier_listings.py` (17 passed with 5.2's),
+      its earlier listings written directly with `prepare_listing_binding`.
+      Differs from the plan: the envelope version was written with section
+      4's derivation, which needs an identity to bind under; section 4's
+      commit carries the binding and this one the earlier listings' rule.
+- [x] 5.2 Carry seller state before any lifecycle loop, only as a successor
       is first bound: a route's predecessors are the earlier listings of its
       resource whose recorded service name is its service identity; the
       successor is bound seller-closed and unpublished only when every
@@ -726,13 +743,78 @@ storage changes) and its tests.
       existing successor is never altered (D10). Library integration tests,
       one per scenario of the requirement, including a resumed successor
       across a restart.
-- [ ] 5.3 Let the storefront's resume route reopen a listing its seller
+      Done: `carry_over_seller_state` (`arkhai_api_selling.carryover`), a
+      module of the family's own that copies nothing from the VM one and
+      alters no successor that exists. `ListingDerivation.carry_over` is the
+      startup step: it polls the authority once and binds each successor
+      that carries state; `carry_over_report` answers which earlier listings
+      have a successor, which carry nothing and why (no route for its
+      resource, another service, no offer), and which are held. Library
+      integration, in `test_earlier_listings.py`: each scenario of the
+      requirement but the refused seed (section 7), the restart being a
+      second derivation over the same database file.
+      Readings and departures, for the review:
+      - Every cycle runs the same carry-over before it closes anything. A
+        startup that cannot read the authority carries nothing, and the
+        design names no later moment; without this an open, paused
+        predecessor would close before its pause was carried.
+      - A successor bound here records no settlement terms. The cycle that
+        follows writes them without publishing. A resume before a cycle has
+        built them would publish a listing with no settlement option;
+        nothing guards that.
+      - A predecessor is matched by site, resource and service name, not
+        pool. An earlier listing is held, not closed, while its site is
+        unread, its route's view or its offer cannot be read, or its
+        successor's listing cannot be built; the hold on an unreadable view
+        has no test. One whose route's pool is disabled or unresolvable is
+        closed with nothing carried, a fourth reason beside the delta's
+        three.
+      - The report is not in any storefront's status yet: section 7
+        composes the step and the status field.
+      - The startup step makes one poll of the authority before the loops
+        start, where a storefront's startup waits on no authority today. How
+        long an unanswered poll takes was not measured.
+- [x] 5.3 Let the storefront's resume route reopen a listing its seller
       closed, as the VM and bare-metal routes do (D3;
       `storefront-publication`, "A seller's close is durable"). Library
       integration test of the route service.
-- [ ] 5.4 Verification. `make -C domains/api/selling test`, the two
+      Done: `ListingRoutes.resume` reopens a seller-closed listing through
+      `QuotaPublication.reopen` (the kit runtime's reopen as the seller),
+      republishes an open one, and refuses one reconciliation closed with
+      409 `listing_closed_by_reconciliation`, as the bare-metal route
+      answers; that the code matches the bare-metal route's was read, not
+      tested. It refuses a seller-closed listing bound before routes, 409
+      `listing_bound_before_routes`. Library integration:
+      `tests/integration/test_listing_resume.py` (3 passed) and one case in
+      `test_earlier_listings.py`, the route service over the real store and
+      publication runtime with the registry doubled. Unit: two cases in
+      `test_route_services.py`. A resume does not check the source: a
+      seller-closed listing whose route is withdrawn reopens, and the next
+      cycle that reads the authority closes it.
+      This is live in both storefronts now, unlike the rest of the round:
+      before, a resume of a closed listing cleared its pause and republished
+      it while it stayed closed locally. No storefront test exercised that.
+- [x] 5.4 Verification. `make -C domains/api/selling test`, the two
       storefront suites unchanged, the pre-commit run.
       End-to-end: none; no storefront composes this until section 7.
+      Done: the suites and counts of 4.4, run on the round's whole tree. No
+      version moves: section 4 stepped the selling library. End-to-end:
+      confirmed none exercises an earlier listing, the carry-over or the
+      seller's reopen; no lane was run in this session.
+      The fresh-context check of sections 4 and 5 found the resume route
+      reopening an earlier listing, a paused listing republished on its
+      reopen, source reconciliation closing an earlier listing before its
+      state was carried, an offer's refusal unreported, and three test names
+      claiming an acceptance; each is fixed and tested. Its two citations of
+      delta headings in docstrings were removed.
+      For section 7: compose `ListingDerivation` with the storefront's
+      `QuotaPublication`, one `SiteProjectionState` over
+      `QUOTA_CAPACITY`'s aggregate client, `read_offers` over the `offers`
+      setting, and a `settlement_terms` built from the settlement
+      composition; register `carry_over` as a startup step, `step` as a
+      loop step, and `reconciler` as the capacity reconciler; set each
+      bundle's `route_publication`, which is also what turns the earlier
+      listings' rule on.
 
 ## 6. The authority's route rules take effect
 
