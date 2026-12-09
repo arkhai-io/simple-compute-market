@@ -2,30 +2,47 @@
 
 ## Why
 
-`market login` crashes with an unhandled pydantic `ValidationError` traceback, "an
-active principal may belong to only one profile", when the key the account service
-writes back is already the active principal of another profile. One case is a profile
-bound to the same account under an earlier issuer URL, after the account service moves
-to a new one. The service side completes: authorization, the sign-in callback, the
-token grant and the writeback. But nothing is stored, and the session the login
-obtained is left to lapse.
+`market login` cannot keep the account's key when the key the account service writes
+back is already the active principal of another profile. One case is a profile bound
+to the same account under an earlier issuer URL, after the account service moves to a
+new one. The service side completes: authorization, the sign-in callback, the token
+grant and the writeback. Then login fails in one of two ways:
+
+- When the name the new profile would take is the holding profile's — the common case,
+  since a first login names its profile `account` — the name check refuses with a false
+  message naming the same principal twice as two keys, and tells the buyer to choose
+  another name.
+- With another name, the profile store's own invariant, "an active principal may belong
+  to only one profile", refuses the write as a pydantic `ValidationError` no layer above
+  it handles, and the buyer sees a traceback.
+
+Nothing is stored either way, and the session the login obtained is left live at the
+account service, as it is after every other refusal following sign-in.
 
 `AccountLogin.login` renews a profile bound to the account under the same issuer and
-refuses a taken profile name. It never checks whether the key's principal is already
-active in another profile before `BuyerProfileService.create_account_profile` adds one,
-so the profile store's own invariant refuses the write as an exception no layer above
-it handles.
+refuses a taken profile name, but never checks whether the key's principal is already
+active in another profile before `BuyerProfileService.create_account_profile` adds one.
 
 ## What Changes
 
-- **Login refuses instead of crashing.** When the written-back key's principal is
-  active in another profile, `market login` refuses with an `AccountLoginError`. The
-  error names the profile that holds the key and says how to proceed, and the login
-  stores nothing (design D1).
-- **The session obtained does not outlive the refusal**, if the design session settles
-  that it should be revoked (open question Q1).
-- **A profile bound under an earlier issuer** gets the remedy the design session
-  chooses (open question Q2).
+- **Login refuses instead of crashing** (D1). When the written-back key is held by
+  another profile, `market login` refuses before its name check and before storing
+  anything, naming the profile, its binding, and how to proceed. A retired profile under
+  the name login would use is refused in its own words.
+- **A profile bound under an earlier issuer is retired, not rebound** (D2). The remedy
+  the refusal names is `market profile retire`, then a login under another name or after
+  deleting the retired profile.
+- **A login refused after sign-in revokes its session** (D3), best effort, for every
+  such refusal; a failed revocation never hides the refusal.
+- **The holder is found by one kit function, and the store's invariant fails typed**
+  (D4): `market_identity.profiles` gains `principal_holder`, the profile service a query
+  over it and a guard in `create_account_profile`, and the store's validation failures
+  are raised as `ProfileStoreError`.
+
+### Non-goals
+
+- Rebinding a profile to another issuer (D2).
+- Rotating an account's key.
 
 ## Capabilities
 
@@ -36,7 +53,10 @@ None.
 ### Modified Capabilities
 
 - `marketplace-identity`: "Login writes the account key into an account-bound profile"
-  gains the refusal and its scenario.
+  gains the holder refusal, the retired profile's name refusal, the name refusal's
+  alignment with the default name, and the revocation of a refused login's session, with
+  their scenarios. "Durable local buyer profiles separate metadata from credentials"
+  gains that a store invariant's failure is reported as a profile-store refusal.
 
 ## Dependencies and Related Changes
 
@@ -54,6 +74,20 @@ None.
 
 ### Knowledge to promote
 
-- D1: the refusal, to `marketplace-identity`'s login requirement.
-- Q2, once settled: the remedy for a profile bound under an earlier issuer, to
-  `docs/buyer-quickstart.md` if it is a step a buyer takes.
+- D1: the holder refusal, its message and remedy, and the name refusal's wording, to
+  `openspec/specs/marketplace-identity/spec.md` (archive), "Login writes the account key
+  into an account-bound profile", and `marketplace-identity/architecture.md`, "Account
+  login and the account service".
+- D2: that a profile bound under another issuer is retired rather than rebound, and that
+  an account binding is fixed once bound, to `marketplace-identity/architecture.md`,
+  "Account login and the account service". The remedy is in the refusal itself, so
+  `docs/buyer-quickstart.md` gains nothing.
+- D3: a refused login's revocation of its session to `marketplace-identity/spec.md`
+  (archive), "Login writes the account key into an account-bound profile", and
+  `marketplace-identity/architecture.md`, "Account login and the account service".
+- D4: `principal_holder` as the one rule for a principal's holder, and the store's
+  invariant failing as `ProfileStoreError`, to `marketplace-identity/architecture.md`,
+  "Local buyer profile boundary"; the typed failure to `marketplace-identity/spec.md`
+  (archive), "Durable local buyer profiles separate metadata from credentials".
+- D5: no permanent destination — the implementation cadence orders this change's work
+  alone.
