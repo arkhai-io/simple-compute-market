@@ -47,7 +47,9 @@ from core_registry.db.database import get_db
 # Spec models
 # ---------------------------------------------------------------------------
 
-ValueType = Literal["string", "integer", "number", "boolean", "address", "decimal_text"]
+ValueType = Literal[
+    "string", "integer", "number", "boolean", "address", "decimal_text", "utc_instant", "region"
+]
 Op = Literal["in", "range", "not_in", "exists"]
 AliasKind = Literal["lower_bound", "upper_bound"]
 OnMissing = Literal["fail", "pass"]
@@ -195,6 +197,13 @@ def load_filter_spec(
             if query_name in seen_queries:
                 raise ValueError(f"duplicate query name in spec: {query_name!r}")
             seen_queries.add(query_name)
+
+    for declaration in spec.filters:
+        # A region matches by containment, which only set membership states.
+        if declaration.value_type == "region" and declaration.op != "in":
+            raise ValueError(
+                f"filter {declaration.name!r}: value_type 'region' admits only op 'in'"
+            )
 
     by_name = {declaration.name: declaration for declaration in spec.filters}
     for declaration in spec.filters:

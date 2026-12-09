@@ -13,6 +13,12 @@ Set-theoretic op model (closed set):
   at least one resolved value falls inside the interval
 * ``exists: bool`` — does the path resolve to anything
 
+Two value types compare by meaning rather than equality. A ``utc_instant``
+compares parsed UTC instants, and a stored value that is not one is no value,
+so ``on_missing`` decides it. A ``region`` admits only ``in``, and a query value
+matches a document region it equals, contains, or is contained by, under the
+packaged region table (``core_registry.regions``).
+
 Array projections in the path (``$.foo[*].bar``) get array-projection
 semantics for free: "at least one element matches."  Scalar paths
 collapse to a singleton resolution set.
@@ -55,15 +61,18 @@ the spec-loader edge (one parse per filter at startup).
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from typing import Any
 
 from jsonpath_ng.ext import parse as _jsonpath_parse
+from market_core import parse_utc_instant
 from market_core.schemas import settlement_option_asset, settlement_option_lifecycle
 from market_deal_lifecycle.projections import LIFECYCLE_QUERY_FIELDS, project_terms
 
 from core_registry.api.filter_spec import FilterDecl, FilterSpec
+from core_registry.regions import region_table
 
 
 # ---------------------------------------------------------------------------
@@ -73,12 +82,12 @@ from core_registry.api.filter_spec import FilterDecl, FilterSpec
 
 @dataclass(frozen=True)
 class _Range:
-    min: float | int | Decimal | None
-    max: float | int | Decimal | None
+    min: float | int | Decimal | datetime | None
+    max: float | int | Decimal | datetime | None
     min_inclusive: bool
     max_inclusive: bool
 
-    def contains(self, x: float | int) -> bool:
+    def contains(self, x: float | int | Decimal | datetime) -> bool:
         if self.min is not None:
             if x < self.min:
                 return False
@@ -158,6 +167,18 @@ def _coerce_scalar(raw: str, value_type: str, filter_name: str) -> Any:
                 f"{filter_name}: expected finite decimal text, got {raw!r}"
             )
         return parsed
+    if value_type == "utc_instant":
+        instant = parse_utc_instant(raw)
+        if instant is None:
+            raise FilterParamError(
+                f"{filter_name}: expected a UTC instant such as 2027-01-15T00:00:00Z, got {raw!r}"
+            )
+        return instant
+    if value_type == "region":
+        problem = region_table().problem(raw)
+        if problem is not None:
+            raise FilterParamError(f"{filter_name}: {problem}")
+        return raw
     if value_type == "boolean":
         if raw.lower() in ("true", "1", "yes"):
             return True
@@ -462,6 +483,21 @@ def evaluate(listing: dict[str, Any], crit: Criterion) -> bool:
         if not resolved:
             return crit.on_missing == "pass"
 
+    if crit.value_type == "utc_instant":
+        instants = [parse_utc_instant(v) for v in resolved]
+        resolved = [v for v in instants if v is not None]
+        if not resolved:
+            return crit.on_missing == "pass"
+
+    if crit.value_type == "region":
+        table = region_table()
+        return any(
+            table.matches(query, document)
+            for document in resolved
+            if isinstance(document, str)
+            for query in crit.values or ()
+        )
+
     if crit.op == "in":
         # passes iff at least one resolved value matches any set member
         sset = set(crit.values or ())
@@ -477,7 +513,7 @@ def evaluate(listing: dict[str, Any], crit: Criterion) -> bool:
         return any(
             rng.contains(v)
             for v in resolved
-            if isinstance(v, (int, float, Decimal))
+            if isinstance(v, (int, float, Decimal, datetime))
         )
 
     if crit.op == "exists":

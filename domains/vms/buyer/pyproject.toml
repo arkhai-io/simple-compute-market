@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-vms-buyer"
-version = "0.14.1"
+version = "0.14.2"
 license = "MIT"
 description = "The VM buyer domain of the market CLI: discover sellers, negotiate, place orders. Pure HTTP client; no server, no agent runtime."
 requires-python = ">=3.12,<3.14"
@@ -20,7 +20,7 @@ dependencies = [
   "arkhai-core>=0.6.0",
   "arkhai-injected-time>=0.1.0",
   "arkhai-kit-alkahest>=0.12.0",
-  "arkhai-kit-contact-exchange==0.6.1",
+  "arkhai-kit-contact-exchange==0.6.2",
   "arkhai-kit-arkhai-payments>=0.8.0",
   "arkhai-kit-identity==0.7.0",
   "arkhai-kit-deal-lifecycle>=0.3.0",
@@ -30,7 +30,7 @@ dependencies = [
   "arkhai-kit-deal-lifecycle-contracts>=0.4.0",
   "arkhai-kit-config>=0.5.0",
   "arkhai-kit-policy",
-  "arkhai-kit-settlement-runtime==0.9.1",
+  "arkhai-kit-settlement-runtime==0.9.2",
   "arkhai-vms>=0.9.0",
   "arkhai-vms-listings>=0.9.0",
   "arkhai-vms-negotiation>=0.7.0",

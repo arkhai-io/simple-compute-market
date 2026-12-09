@@ -552,3 +552,34 @@ def test_requires_allows_one_directional_supply(tmp_path: Path) -> None:
     spec = load_filter_spec(path)
     assert spec.filters[1].requires == ["asking_rate_asset"]
     assert spec.filters[0].requires == []
+
+
+@pytest.mark.parametrize("op", ["range", "not_in", "exists"])
+def test_a_region_filter_admits_only_in(tmp_path: Path, op: str) -> None:
+    path = _write(
+        tmp_path,
+        f"""
+        version: 1
+        listing_shape:
+          type: object
+        filters:
+          - {{name: region, path: "$.regions[*]", op: {op}, value_type: region, alias_kind: lower_bound, on_missing: fail}}
+        """,
+    )
+    with pytest.raises(ValueError, match="admits only op 'in'"):
+        load_filter_spec(path)
+
+
+def test_the_demand_value_types_load(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        """
+        version: 1
+        listing_shape:
+          type: object
+        filters:
+          - {name: region, path: "$.regions[*]", op: in, value_type: region, on_missing: fail}
+          - {name: start_from, path: $.start_window.latest, op: range, value_type: utc_instant, alias_kind: lower_bound, on_missing: pass}
+        """,
+    )
+    assert [f.value_type for f in load_filter_spec(path).filters] == ["region", "utc_instant"]
