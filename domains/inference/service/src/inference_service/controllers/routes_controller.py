@@ -7,6 +7,7 @@ from typing import Callable
 from arkhai_api_authority import ProviderRouteService, RouteRefusal
 from arkhai_api_contracts.models import (
     Route,
+    RouteDefinitionsExportResponse,
     RouteDefinitionsImportRequest,
     RouteDefinitionsImportResponse,
     RouteDocument,
@@ -38,6 +39,20 @@ def make_routes_router(get_service: Callable[[], ProviderRouteService]) -> APIRo
             return service.import_definitions(body)
         except RouteRefusal as refusal:
             return JSONResponse(status_code=refusal.status_code, content=refusal.body)
+
+    @router.get(
+        "/definitions/export",
+        response_model=RouteDefinitionsExportResponse,
+        summary="Export the registered routes as a route-definitions document",
+    )
+    def export_definitions(
+        service: ProviderRouteService = Depends(get_service),
+    ) -> RouteDefinitionsExportResponse:
+        """Every registered route, as a document an import applies unchanged.
+
+        A declaration with no endpoint record is no route and is not exported.
+        """
+        return RouteDefinitionsExportResponse(**service.export_definitions())
 
     @router.put(
         "/{route_id}",

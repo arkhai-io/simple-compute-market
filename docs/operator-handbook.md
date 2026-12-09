@@ -22,7 +22,8 @@ It sits beside three other kinds of document:
 
 The provisioning service can be given three documents describing what its site
 holds: a pool document, a host document, and a capacity document. A fourth, the
-relay document, belongs to the VM domain; this chapter covers the first three.
+relay document, belongs to the VM domain; this chapter covers the first three,
+and the API-credit and inference services' route document.
 Each is a YAML file mounted like any
 configuration file, named by its path setting, and under Helm supplied as the
 provisioning chart's `definitions.<kind>` value, which the chart renders,
@@ -31,6 +32,9 @@ mounts, and names for the service. The method every kind follows is
 order startup imports them in, and how each kind here applies the method, are
 `physical-provisioning`'s
 ["Definition documents"](../openspec/specs/physical-provisioning/configuration.md#definition-documents).
+The API-credit and inference services take one document of their own, the
+route-definitions document, which follows the same method
+([Route definitions](#route-definitions)).
 
 What that method means for running a site:
 
@@ -59,9 +63,14 @@ and applies nothing:
 | Pools | `POST /api/v1/pools/validate` | `POST /api/v1/pools/import` |
 | Hosts | `POST /api/v1/hosts/definitions/import` with `"validate_only": true` | the same, without `validate_only` |
 | Capacity | `POST /api/v1/capacity/definitions/import` with `"validate_only": true` | the same, without `validate_only` |
+| Routes, at the API-credit or inference service | `POST /api/v1/routes/definitions/import` with `"validate_only": true` | the same, without `validate_only` |
 
 Each takes the document's text as `yaml_text`, and each admits the
-administrator alone. A clean validation is the release's go-ahead; a refusal
+administrator alone. An API-credit or inference service refusing its route
+document never reports healthy. Its storefront does not wait for it: the
+storefront starts, and its listing derivation waits for the service. The
+repository's Compose stacks start the storefront only once the service is
+healthy. A clean validation is the release's go-ahead; a refusal
 names each problem by its location in the document.
 
 ### Pool definitions
@@ -650,6 +659,82 @@ storefront publishes from a declaration is in the
   it, holds its listing, and reports it by name. The machine's pool must state
   a `region`. Do not put authoritative hardware in `bare_metal_publication`:
   publication-only data is never a source of the listing's shape.
+
+### Route definitions
+
+A route is what an API-credit or inference provider serves at one address: the
+credits it may sell, whether it is on sale, the address buyers call, and what is
+served there. The API-credit or inference service holds its provider's routes,
+and its storefront derives one listing from each route whose service an offer in
+its configuration names. The contract is the
+[`api-family` specification](../openspec/specs/api-family/spec.md).
+
+A route document holds a top-level `routes` list. It is configured by
+`route_definitions_path`, set as `APICREDITS_ROUTE_DEFINITIONS_PATH` or
+`INFERENCE_ROUTE_DEFINITIONS_PATH`; the Compose stacks mount it at
+`/etc/arkhai/routes.yaml`. Unset, the default, routes are registered only through
+the API. Each entry is a whole route, with the fields of
+`PUT /api/v1/routes/{route_id}` and its `route_id`:
+
+```yaml
+routes:
+  - route_id: weather-quota
+    pool_id: default
+    capacity: {units: 50000}
+    enabled: true                 # optional, default true
+    endpoint: {base_url: "https://api.provider.example"}
+    resource:
+      kind: api_credits.route.v1
+      service: weather-api
+      openapi_url: "https://api.provider.example/openapi.json"
+```
+
+An inference route states what it serves in a resource of kind
+`inference.route.v1` — `model_id`, `served_model_name`, `artifact_ref`,
+`context_length`, `quantization`, `architecture`, `supported_parameters` and
+`provenance`, and optionally `artifact_digest`, `max_completion_tokens` and
+`api_style` (`openai.v1`, the only style) — and its storefront's offer names its
+`served_model_name`. An API-credit route's service is `service`, beside an
+optional `openapi_url`, and its offer names it as `service`. Every fact of what
+is served is the route's; an offer states only what the storefront sells it
+for, and one stating a served fact is refused.
+
+- **An entry replaces the route it names whole.** A route the document does not
+  name is kept; a route is never deleted, and is withdrawn by
+  `enabled: false`, which closes its listing and keeps every key sold on it.
+- **A changed document replaces a route changed by request.** A start against a
+  changed document, or an import, replaces every route it names whose stored
+  form differs, including one changed since through
+  `PUT /api/v1/routes/{route_id}`; a restart against an unchanged document
+  leaves that route as it is.
+- **Validate before the release that mounts a changed document.** A validating
+  import names each route the document would create, update, or leave
+  unchanged, so it shows which stored routes, a route changed by request among
+  them, the release would replace.
+- **One enabled route per service in a pool.** It is judged of the routes as the
+  whole document leaves them, so the order of its entries does not matter: one
+  document can withdraw a route and enable another with its service, or
+  exchange two routes' pools. A route's service never changes under its
+  `route_id`; register another route instead.
+- **The address is the one buyers call.** Register what answers buyers — the
+  gateway that checks their keys, never the model server behind it. It is kept
+  as given and never probed. It is in no listing: a buyer is given it with
+  their key, and keeps the address issued even after you change it in place,
+  which changes neither the listing nor the scope of a key sold on the route.
+- **Validation is strict and whole.** A quoted number is an error, and any
+  problem applies nothing.
+
+The routes are registered by the administrator alone, by document or by route;
+the storefront and the gated application read them through
+`GET /api/v1/routes`. `PUT /api/v1/capacity/resources/{resource_id}` at these
+services also admits the administrator alone, and refuses a route's resource.
+
+`GET /api/v1/routes/definitions/export`, for the administrator alone, answers
+`yaml_text`, a document holding every registered route, which an import applies
+unchanged: use it to bring routes changed by request into the mounted document.
+It holds registered routes only. A quota resource that is not yet a route is not
+in it, so it cannot write the first document of an upgrade
+([Upgrading an API-credit pair to routes](#upgrading-an-api-credit-pair-to-routes)).
 
 ## Ansible configuration
 
@@ -1722,6 +1807,65 @@ sequence:
    artifacts together. After effects resume, recover forward from accepted
    settlement plans and operation identities; never change mechanism priority
    to redirect an accepted deal.
+
+### Upgrading an API-credit pair to routes
+
+A storefront and credits service of marketplace 0.4.0 or earlier publish a
+listing from the storefront's `[seed]`, whose resource the storefront
+registered at the service. This release derives listings from routes instead
+([Route definitions](#route-definitions)), and no migration writes a route: the
+address is in the storefront's configuration, and the route is the operator's
+to state. Upgrade the pair as follows.
+
+1. **Back up and preview both databases**, as steps 1 and 2 of
+   [the procedure](#the-procedure) say.
+2. **Write a route document naming each existing quota resource.** List the
+   service's resources (`GET /api/v1/capacity/resources`, with the `admin`
+   role). For each, write an entry whose `route_id` is the resource's
+   `resource_id`, whose `pool_id` and `capacity.units` are its own, whose
+   `endpoint.base_url` is the address its listing stated (the `[seed]`'s
+   `base_url`), and whose `resource` is
+   `{kind: api_credits.route.v1, service: ..., openapi_url: ...}`. The
+   `service` is the earlier listing's `service_name`
+   (`apicredits-storefront listings`, or the `[seed]`'s `service_name`): the service
+   its keys were issued under. The import adopts the resource with its keys,
+   grants and balances untouched, and refuses a service none of the resource's
+   grants names, naming those they do. Where its grants name several services,
+   name one: keys of the others keep their balance and take no top-up. A
+   resource never sold has no grant to check the service against, so check it
+   against the listing: a purchase already accepted there names that service,
+   and is refused if the route names another.
+3. **Replace `[seed]` with `[[offers]]`** in the storefront's configuration,
+   and remove `capacity.seed_site`. The offer's `service` is the route's;
+   `description`, `price_per_token`, `token` and `chain` move from `[seed]` to
+   the offer; `resource_id`, `total_units`, `base_url` and `openapi_url` are the
+   route's now. A storefront stating `[seed]` refuses to start, naming what
+   replaces it.
+4. **Upgrade the service first, with the document mounted**, then the
+   storefront. A document the service cannot apply stops it before it reports
+   healthy, naming each problem and writing nothing: correct the document and
+   start it again. Until the storefront is upgraded, the service answers its
+   issuance as before, with no address and none of the route refusals, but
+   refuses its seed's capacity declaration, which only the administrator may
+   now make: an earlier storefront restarted in between publishes nothing from
+   its seed. Upgrade the storefront next.
+5. **Roll back both together**, each over its backup.
+
+Once the upgraded storefront reads the service, each listing published before
+routes closes, with its row kept, and the route's derived listing is published
+in its place, carrying its seller's state: closed by its seller, and unpublished, only if
+every earlier listing of its resource and service was; paused if one that was
+open was paused, or, where none was open, if one its seller had not closed
+was. An earlier listing with no successor — no route for its
+resource, a route for another service, or no offer — is reported with its reason
+in the storefront's status (`GET /api/v1/system/status`, under
+`publication_derivation`). A purchase accepted before the upgrade is delivered
+with its route's address; until its resource's route is registered it waits,
+its hold kept, and is retried.
+
+The export ([Route definitions](#route-definitions)) holds registered routes
+only, so it cannot write this first document; it can capture the routes once
+they are registered.
 
 ### What the upgrade from v0.3.0 changes
 

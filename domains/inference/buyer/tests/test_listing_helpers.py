@@ -13,7 +13,7 @@ _CARD = {
     "served_model_name": "stub-instruct",
     "context_length": 8192,
     "quantization": "none",
-    "endpoint": {"base_url": "http://inference-gateway:8105/v1"},
+    "api_style": "openai.v1",
     "rate_card": {"asset": "0xabc", "prompt_credits_per_million": 0, "completion_credits_per_million": 0, "request_credits": 1},
 }
 
@@ -39,7 +39,14 @@ def test_columns_are_quantization_context_provenance_and_request_charge():
 def test_details_carry_the_cards_fields():
     details = dict(CONTRIBUTIONS.rendering.details(_CARD))
     assert details["Served as"] == "stub-instruct"
-    assert details["Base URL"] == "http://inference-gateway:8105/v1"
+    assert details["Interface"] == "openai.v1"
     assert details["Rate asset"] == "0xabc"
     assert details["Request charge"] == "1"
     assert details["Attestation"] == "-"
+
+
+def test_details_show_no_address_even_where_an_earlier_card_states_one():
+    earlier = {**_CARD, "endpoint": {"base_url": "http://inference-gateway:8105/v1"}}
+    rows = CONTRIBUTIONS.rendering.details(earlier)
+    assert "Base URL" not in dict(rows)
+    assert all("inference-gateway" not in value for _, value in rows)

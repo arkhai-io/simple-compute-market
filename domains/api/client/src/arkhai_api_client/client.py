@@ -54,6 +54,7 @@ from arkhai_api_contracts.models import (
     IssuanceRequest,
     IssuanceResult,
     Route,
+    RouteDefinitionsExportResponse,
     RouteDefinitionsImportRequest,
     RouteDefinitionsImportResponse,
     RouteDocument,
@@ -363,6 +364,10 @@ def _route_definitions_import(yaml_text: str, validate_only: bool, timeout: floa
     return _call(operations.ROUTE_DEFINITIONS_IMPORT, body=body.model_dump(mode="json"), timeout=timeout)
 
 
+def _route_definitions_export(timeout: float) -> _Call:
+    return _call(operations.ROUTE_DEFINITIONS_EXPORT, timeout=timeout)
+
+
 def _routes_list(timeout: float) -> _Call:
     return _call(operations.ROUTES_LIST, timeout=timeout)
 
@@ -605,6 +610,12 @@ class AuthorityClient:
         """
         return _imported(await self._request(_route_definitions_import(yaml_text, validate_only, timeout), request_id))
 
+    async def export_route_definitions(self, *, timeout: float = 30.0, request_id: str | None = None) -> str:
+        """Every registered route as a route-definitions document, which applies
+        unchanged; the ``admin`` role alone may."""
+        answer = _answered(await self._request(_route_definitions_export(timeout), request_id))
+        return RouteDefinitionsExportResponse.model_validate(answer).yaml_text
+
     async def list_routes(self, *, timeout: float = 10.0, request_id: str | None = None) -> list[Route]:
         """Every registered route with its address."""
         return RouteListResponse.model_validate(_answered(await self._request(_routes_list(timeout), request_id))).routes
@@ -789,6 +800,11 @@ class SyncAuthorityClient:
     ) -> RouteDefinitionsImportResponse:
         """Apply or validate a route-definitions document; see ``AuthorityClient``."""
         return _imported(self._request(_route_definitions_import(yaml_text, validate_only, timeout), request_id))
+
+    def export_route_definitions(self, *, timeout: float = 30.0, request_id: str | None = None) -> str:
+        """Every registered route as a route-definitions document; see ``AuthorityClient``."""
+        answer = _answered(self._request(_route_definitions_export(timeout), request_id))
+        return RouteDefinitionsExportResponse.model_validate(answer).yaml_text
 
     def list_routes(self, *, timeout: float = 10.0, request_id: str | None = None) -> list[Route]:
         """Every registered route with its address."""

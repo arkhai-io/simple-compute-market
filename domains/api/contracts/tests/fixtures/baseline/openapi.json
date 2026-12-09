@@ -1113,6 +1113,20 @@
         "title": "RouteDefinitionsDiff",
         "type": "object"
       },
+      "RouteDefinitionsExportResponse": {
+        "properties": {
+          "yaml_text": {
+            "description": "Every registered route as a route-definitions document, which applies unchanged.",
+            "title": "Yaml Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "yaml_text"
+        ],
+        "title": "RouteDefinitionsExportResponse",
+        "type": "object"
+      },
       "RouteDefinitionsImportRequest": {
         "properties": {
           "validate_only": {
@@ -2574,6 +2588,28 @@
           }
         },
         "summary": "List the registered routes with their addresses",
+        "tags": [
+          "routes"
+        ]
+      }
+    },
+    "/api/v1/routes/definitions/export": {
+      "get": {
+        "description": "Every registered route, as a document an import applies unchanged.\n\nA declaration with no endpoint record is no route and is not exported.",
+        "operationId": "export_definitions_api_v1_routes_definitions_export_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RouteDefinitionsExportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Export the registered routes as a route-definitions document",
         "tags": [
           "routes"
         ]

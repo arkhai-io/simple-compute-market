@@ -18,8 +18,9 @@ Two caller roles: ``seller`` is the storefront, which issues against settled
 deals and administers keys; ``service`` is the gated application, which only
 spends and checks, so a compromised one cannot mint grants or revoke keys.
 Request authentication admits ``admin``, the operator, on every route whatever
-its declaration names, so the status and time-setting routes and a route's
-registration, which name no role, admit the operator alone.
+its declaration names, so the status and time-setting routes, a route's
+registration and the routes' export, which name no role, admit the operator
+alone.
 """
 
 from __future__ import annotations
@@ -134,6 +135,13 @@ AUTHORITY_ROUTES: tuple[dict, ...] = (
         "operation": operations.ROUTE_DEFINITIONS_IMPORT,
         "roles": _ADMIN_ONLY,
         "exact_retry": _RECORDED,
+    },
+    {
+        "method": "GET",
+        "path": r"/api/v1/routes/definitions/export",
+        "operation": operations.ROUTE_DEFINITIONS_EXPORT,
+        "roles": _ADMIN_ONLY,
+        "exact_retry": _RERUN,
     },
     {
         "method": "PUT",

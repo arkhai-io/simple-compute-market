@@ -31,6 +31,9 @@ route per service identity is judged of the routes as the whole document
 leaves them, so the order of its entries does not matter. A startup
 applies a document only when its digest differs from the one last applied, so
 a route changed by request survives a restart against an unchanged document.
+An export is every registered route as such a document, which applies
+unchanged; a declaration with no endpoint record is no route, so it is not
+exported.
 """
 
 from __future__ import annotations
@@ -189,6 +192,17 @@ def parse_route_definitions(
     return tuple(routes), tuple(problems)
 
 
+def dump_route_definitions(routes: Sequence[Route]) -> str:
+    """``routes`` as a route-definitions document that parses back to them.
+
+    Every character beyond printable ASCII is escaped and no line is folded,
+    so an identity holding a line separator, or surrounding whitespace,
+    survives the round trip.
+    """
+    document = {"routes": [route.model_dump(mode="json") for route in routes]}
+    return yaml.safe_dump(document, sort_keys=False, allow_unicode=False, width=2**31 - 1)
+
+
 class RouteRegistry:
     """The routes an authority holds, over its database and the site ledger it hosts."""
 
@@ -295,6 +309,10 @@ class RouteRegistry:
             for resource in sorted(resources, key=lambda item: item["resource_id"])
             if resource["resource_id"] in addresses
         ]
+
+    def export_definitions(self) -> str:
+        """Every registered route as a route-definitions document."""
+        return dump_route_definitions(self.list_routes())
 
     def _stored_declarations(self) -> dict[str, _Declaration]:
         return {

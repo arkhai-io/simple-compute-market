@@ -9,7 +9,6 @@ _RESOURCE = {
     "service_name": "weather-api",
     "description": "Forecasts, 1 token per call",
     "openapi_url": "http://api.example/openapi.json",
-    "base_url": "http://api.example",
 }
 
 
@@ -20,7 +19,7 @@ def test_summary_names_the_service_and_its_description():
     assert rendering.summary(rendering.resource("not json")) == "-"
 
 
-def test_columns_and_details_name_the_openapi_and_base_urls():
+def test_columns_and_details_name_the_openapi_url():
     rendering = CONTRIBUTIONS.rendering
     assert [(header, value(_RESOURCE)) for header, value in rendering.columns] == [
         ("OpenAPI", "http://api.example/openapi.json")
@@ -29,5 +28,9 @@ def test_columns_and_details_name_the_openapi_and_base_urls():
         "Service": "weather-api",
         "Description": "Forecasts, 1 token per call",
         "OpenAPI URL": "http://api.example/openapi.json",
-        "Base URL": "http://api.example",
     }
+
+
+def test_details_show_no_address_even_where_an_earlier_listing_states_one():
+    earlier = {**_RESOURCE, "base_url": "http://api.example"}
+    assert dict(CONTRIBUTIONS.rendering.details(earlier)) == dict(CONTRIBUTIONS.rendering.details(_RESOURCE))

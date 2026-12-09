@@ -43,6 +43,7 @@ def _request_charge(resource: Mapping[str, Any]) -> str:
 
 
 def _details(resource: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
+    # The address a buyer calls is the one issued with the key, never a card's.
     rate_card = resource.get("rate_card") or {}
     attestation = resource.get("attestation") or {}
     return (
@@ -54,7 +55,7 @@ def _details(resource: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
         ("Provenance", _text(resource.get("provenance"))),
         ("Quantization", _text(resource.get("quantization"))),
         ("Context length", _text(resource.get("context_length"))),
-        ("Base URL", _text((resource.get("endpoint") or {}).get("base_url"))),
+        ("Interface", _text(resource.get("api_style"))),
         ("Rate asset", _text(rate_card.get("asset"))),
         ("Request charge", _request_charge(resource)),
         ("Attestation", _text(attestation.get("kind"))),

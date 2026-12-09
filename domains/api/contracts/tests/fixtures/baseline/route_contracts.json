@@ -310,6 +310,15 @@
     {
       "allowed_roles": [],
       "body_resource": null,
+      "exact_retry": "rerun",
+      "method": "GET",
+      "operation": "credits_route_definitions_export",
+      "path_resource": null,
+      "pattern": "/api/v1/routes/definitions/export"
+    },
+    {
+      "allowed_roles": [],
+      "body_resource": null,
       "exact_retry": "recorded",
       "method": "PUT",
       "operation": "credits_route_put",

@@ -266,3 +266,26 @@ async def test_the_sites_capacity_declaration_is_refused_for_a_route(app) -> Non
     assert await client(app, STOREFRONT_SIGNER, "seller").list_routes() == [
         Route(route_id="llama", **document().model_dump())
     ]
+
+
+async def test_an_export_applied_by_the_operator_leaves_every_route_unchanged(app) -> None:
+    admin = client(app, OPERATOR_SIGNER, "admin")
+    await admin.register_route("llama", document())
+    await admin.register_route(
+        "other", document(block("other-instruct", max_completion_tokens=8192, artifact_digest="sha256:" + "0" * 64))
+    )
+    registered = await admin.list_routes()
+
+    exported = await admin.export_route_definitions()
+    applied = await admin.import_route_definitions(exported)
+
+    assert applied.applied and applied.problems == []
+    assert (applied.diff.created, applied.diff.updated, sorted(applied.diff.unchanged)) == ([], [], ["llama", "other"])
+    assert await admin.list_routes() == registered
+
+
+async def test_a_seller_and_the_gateway_export_no_routes(app) -> None:
+    for signer, role in ((STOREFRONT_SIGNER, "seller"), (GATEWAY_SIGNER, "service")):
+        with pytest.raises(AuthorityError) as refused:
+            await client(app, signer, role).export_route_definitions()
+        assert refused.value.status_code == 403

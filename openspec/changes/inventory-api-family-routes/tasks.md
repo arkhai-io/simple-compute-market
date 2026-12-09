@@ -1911,37 +1911,118 @@ Touches `domains/inference/buyer`, `domains/apicredits/buyer`,
 `docs/release-handbook.md`, `docs/cookbooks/vllm-apicredits-seller.md`,
 `docs/development/DEPLOYMENT_AND_CONFIG.md`, `docs/development/TESTING.md`.
 
-- [ ] 9.1 Stop showing a base URL from a listing in both buyer plugins'
+- [x] 9.1 Stop showing a base URL from a listing in both buyer plugins'
       listing views, showing the interface style or the interface
       description the card publishes; the credentials view keeps the base URL
       issued (D7). Unit tests of both plugins' views.
-- [ ] 9.2 Write the operator's procedure in `docs/operator-handbook.md`:
+      Done: the inference plugin's listing details show `Interface`, the
+      card's `api_style`, in place of `Base URL`; the API-credits plugin's
+      drop `Base URL` and keep `OpenAPI URL`, the interface description. Each
+      reads no address from a listing, so one an earlier listing still states
+      is not shown. The credentials view (`arkhai_api_buying.common`) is
+      unchanged. Unit: each plugin's `test_listing_helpers.py`, including an
+      earlier card or listing stating an address shown without it (inference
+      buyer 23 passed, API-credits buyer 74). No version moves:
+      `arkhai-inference-buyer` is not on `origin/dev`, and the branch already
+      steps `arkhai-apicredits-buyer` above `origin/dev`'s 0.9.1.
+- [x] 9.2 Write the operator's procedure in `docs/operator-handbook.md`:
       under "Definition documents", route definitions — the document, its
       path, the validating import before a release, that a changed document
       replaces a route changed by request; under "Upgrading a deployment",
       the API-credit pair's upgrade to routes — offers in place of `[seed]`,
       a route per existing quota resource, and that a resource's service is
       the earlier listing's `service_name` (D5, D10).
-- [ ] 9.3 Add the retired `[seed]` table, and the earlier issuance result
+      Done: "Route definitions" under "Definition documents" (the document and
+      each domain's resource block, `route_definitions_path` and its two
+      variables, an entry replacing its route whole, a changed document
+      replacing a route changed by request, the validating import, one enabled
+      route per service judged of the whole document, the address registered
+      being the gateway's, who may register, read and export), with a row in
+      the chapter's validate-and-apply table; "Upgrading an API-credit pair to
+      routes" under "Upgrading a deployment" (a route per existing quota
+      resource, its service the earlier listing's `service_name` and how the
+      grants hold it, `[seed]`'s keys mapped onto the route and the offer,
+      the service upgraded first with the document mounted, rolled back
+      together, and what the storefront then does with earlier listings and
+      purchases in flight). The mapping of `[seed]`'s keys was read from
+      `storefront.credits.toml` at `marketplace-v0.4.0`. 1.3's note asked the
+      handbook to say a document's entries are judged in order; R1.6 made them
+      judged as a whole, which is what it says. No Helm chart deploys these
+      services, so the section names none.
+- [x] 9.3 Add the retired `[seed]` table, and the earlier issuance result
       version the authority still answers, to `docs/release-handbook.md`,
       "Compatibility to retire" (D8, D10), and rewrite
       `docs/cookbooks/vllm-apicredits-seller.md`'s seed and `base_url` steps
       as a route and an offer (D3).
-- [ ] 9.4 Describe the stacks in
+      Done: two rows, `First released in` left for the cut. The `[seed]`
+      refusal retires at the second release after the one first carrying it,
+      as the table's other configuration rows do; the first result version at
+      the release after it, as D8 says ("retired with the release that
+      follows"). The cookbook's `[seed]` is an `[[offers]]` entry beside a
+      route document the credits service mounts, its flow and Compose sketch
+      name the route, its non-local notes set the route's address to the
+      gateway's, and the buyer's call goes to the base URL issued with the key.
+      Readings: the `[seed]` row names both storefronts' refusals, though only
+      the API-credit storefront was released with a seed; the cookbook's other
+      settings were left as they were.
+- [x] 9.4 Describe the stacks in
       `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Per-domain stack
       composition" — the route-definitions document, its configuration key,
       and the storefront's offers table — and in
       `docs/development/TESTING.md`, "4. System Integration Tests
       (End-to-End)", that the api-family lanes mount a route document and
       offers (D5).
-- [ ] 9.4a Serve `GET /api/v1/routes/definitions/export` to the operator
+      Done: a paragraph after the stack list (the path each base file names,
+      `route_definitions_path` and its variables, the overlay binding the
+      document, the start after the service's health, `[[offers]]` keyed by
+      the service identity) and the overlays' rows naming the documents each
+      binds; in `TESTING.md`, the API-credit and inference lanes' bullets name
+      the document each mounts, the offers, and what the scenarios assert of
+      the delivered address. Description only; the procedures are 9.2's.
+- [x] 9.4a Serve `GET /api/v1/routes/definitions/export` to the operator
       alone, answering a route-definitions document that applies unchanged,
       with its route declaration, client method and re-recorded baselines;
       say in the operator handbook that it holds registered routes only and
       cannot write an upgrade's first document (D5). Application integration
       test: an export applied leaves every route unchanged; a seller is
       refused.
-- [ ] 9.5 Verification. `make -C domains/api/authority test`, `make -C
+      Done: `ROUTE_DEFINITIONS_EXPORT` in `AUTHORITY_ROUTES`, naming no role
+      and `rerun`, as a read; `RouteDefinitionsExportResponse` (`yaml_text`);
+      `RouteRegistry.export_definitions` over `dump_route_definitions`
+      (`arkhai_api_authority.routes`), which writes `list_routes` as YAML with
+      every character beyond printable ASCII escaped and no line folded: with
+      characters left unescaped, U+0085 and U+2028 in an identity were read
+      back as line breaks, which a probe showed; `ProviderRouteService` and a
+      `GET /definitions/export` in both roots' routes controllers;
+      `export_route_definitions` on both clients, returning the text an
+      import takes. The handbook's "Route definitions" says what 9.4a asks.
+      Unit: the declaration's roles and exact retry (contracts
+      `test_routes.py`, the authority's `test_declarations.py`), the
+      client's binding (`test_request_binding.py`), and the document's round
+      trip (the authority's `test_route_document.py`, 34 cases): route and
+      service identities a document must quote or escape (surrounding
+      whitespace, non-ASCII, U+0085, U+2028, U+00A0, YAML indicators and
+      quotes, `yes`, `off`, `null`, `007`, `1.5`, 255 characters), a withdrawn
+      route, an IPv6 address with a trailing slash, nested and null resource
+      fields, a long value kept on one line, and no route. Library
+      integration, the authority's `test_routes.py` (`TestTheExport`): routes,
+      one holding U+0085 and one withdrawn in another pool, exported and
+      applied over the real database, every route and declaration unchanged;
+      a declaration with no endpoint record not exported; no route, an empty
+      document that validates. Application integration through the typed
+      client: in the credits service, routes registered by request, one
+      whose identity needs escaping, and by document, one non-ASCII and one
+      later withdrawn by request, beside a quota declaration that is no route,
+      exported and applied by the operator, each named unchanged and the
+      routes read equal; the seller and the gated application refused 403. In
+      the inference service, two routes with full model blocks, one with the
+      optional fields, likewise; the storefront and the gateway refused 403.
+      Baselines: `routes.json`, `openapi.json` and `route_contracts.json`
+      re-recorded with `--write` (50 lines added, none removed);
+      `refusals.json`, `version.json` and `configuration.json`
+      byte-identical. No version moves: section 1 stepped the contracts, the
+      authority, the client and both service roots for this change.
+- [x] 9.5 Verification. `make -C domains/api/authority test`, `make -C
       domains/api/contracts test`, `make -C domains/api/client test`, `make
       -C domains/inference/buyer test`, `make -C
       domains/apicredits/buyer test`, `make -C domains/api/buying test`,
@@ -1949,6 +2030,31 @@ Touches `domains/inference/buyer`, `domains/apicredits/buyer`,
       pre-commit run.
       End-to-end: none exercises a buyer's listing view; `e2e_inference_deal`
       and `e2e_credits_deal` read the credentials view's base URL.
+      Done: authority 264 passed, contracts 116, client 60, the inference
+      buyer 23, the API-credits buyer 74, buying 70, and, for 9.4a's
+      controllers, the credits service 158 and the inference service 62.
+      `make check-doc-citations` passes. Wheels rebuilt and locks refreshed;
+      no lock changed. The pre-commit run reports only the four accepted
+      `owner` lines; its local `make test` stops at the Linux-only
+      bare-metal suite, and `make check-repository` passes.
+      Test-before at `123f8006d`: each buyer's `test_listing_helpers.py`
+      fails by assertion (2 failed in each: the details naming an address);
+      the authority's `test_route_document.py` fails as it is collected, the
+      dump not existing there; the service tests were not run that way.
+      End-to-end: confirmed none exercises the listing view or the export;
+      the credentials view's base URL is unchanged, so the lanes were not run.
+      The fresh-context check of the section found: the handbook's chapter
+      introduction still covering three documents; its claim that a
+      storefront does not start before its service, which only the stacks'
+      Compose dependency makes so; the upgrade's interval overstated, since
+      an earlier storefront's seed declaration is refused by the upgraded
+      service; both retirement rows naming no document; the export's escaping
+      tested only at library level (now a unit test, the library and
+      application tests one case each); and two 9.4a wordings. Each is fixed
+      above. For the owner: `retiring-compatibility.md` asks a retired path
+      to leave a refusal naming the old form, and retiring the `[seed]`
+      refusal leaves a storefront that ignores `[seed]`; the row is written
+      as the task asks. The check was not run again after the fixes.
 
 ## 10. Closeout
 

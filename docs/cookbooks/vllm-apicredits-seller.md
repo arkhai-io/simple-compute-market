@@ -10,11 +10,13 @@ whether to discover from it.
 The flow is:
 
 ```text
-Seller storefront -> Registry: publish an api_credits listing
+Operator          -> Credits service: register the gateway as a route
+Seller storefront -> Credits service: read the routes
+Seller storefront -> Registry: publish an api_credits listing for each offered route
 Buyer             -> Registry: discover the listing
 Buyer             -> Storefront: negotiate and settle escrow
-Storefront        -> Credits service: issue a bearer credential
-Buyer             -> vLLM gateway: call OpenAI-compatible endpoints
+Storefront        -> Credits service: issue a bearer credential and the route's address
+Buyer             -> vLLM gateway: call OpenAI-compatible endpoints at that address
 Gateway           -> Credits service: verify and consume credits
 Gateway           -> vLLM: proxy authorized requests
 ```
@@ -65,8 +67,8 @@ side. The registry is not part of the seller's settlement authority.
 
 ## Storefront config
 
-The API-credits storefront needs a registry, credits service, seed listing, and
-at least one complete settlement registration. Alkahest uses a seller wallet
+The API-credits storefront needs a registry, a credits service, an offer for
+each route it sells, and at least one complete settlement registration. Alkahest uses a seller wallet
 and chain. The local Alkahest demo config looks like this:
 
 ```toml
@@ -117,17 +119,37 @@ policies = []
 [pricing]
 default_min_price = "1"
 
-[seed]
-resource_id = "vllm-chat-quota"
-total_units = 100
-service_name = "vllm-chat"
+[[offers]]
+service = "vllm-chat"
+description = "Prepaid OpenAI-compatible vLLM chat credits"
 price_per_token = "1"
 token = "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0"
 chain = "anvil"
-base_url = "http://vllm-gateway:8080"
-openapi_url = "http://vllm-gateway:8080/openapi.json"
-description = "Prepaid OpenAI-compatible vLLM chat credits"
 ```
+
+The offer states only what the storefront sells the route for. What is sold —
+the credits, the service, the address buyers call, and its interface description
+— is the route's, which the operator registers at the credits service, here
+in the route-definitions document the service applies at startup
+(`config/routes.credits.yaml`):
+
+```yaml
+routes:
+  - route_id: vllm-chat-quota
+    pool_id: default
+    capacity: {units: 100}
+    endpoint: {base_url: "http://vllm-gateway:8080"}
+    resource:
+      kind: api_credits.route.v1
+      service: vllm-chat
+      openapi_url: "http://vllm-gateway:8080/openapi.json"
+```
+
+The storefront derives one listing from each route whose `service` an offer
+names, and publishes it once the credits service answers. The listing states no
+address: the buyer is given the route's address with their key. The route's
+fields, and what the operator may change, are the operator handbook's
+["Route definitions"](../operator-handbook.md#route-definitions).
 
 
 For non-local deployments:
@@ -135,8 +157,10 @@ For non-local deployments:
 - Replace the dev private key with the seller wallet.
 - Replace `chains.anvil` with the target chain, RPC URL, chain ID, and
   Alkahest address config.
-- Set `token` to the ERC-20 accepted for payment on that chain.
-- Set `base_url` and `openapi_url` to buyer-reachable gateway URLs.
+- Set the offer's `token` to the ERC-20 accepted for payment on that chain.
+- Set the route's `endpoint.base_url` and `openapi_url` to buyer-reachable
+  gateway URLs. Register the gateway, never the vLLM server behind it, which
+  would let a buyer's key skip the credit check.
 - Use a real `admin_api_key` shared only by seller infrastructure.
 
 ## Compose shape
@@ -164,6 +188,9 @@ credits-service:
   environment:
     APICREDITS_DATABASE_URL: sqlite:////tmp/apicredits.db
     APICREDITS_STOREFRONT_ADMIN_KEY: ${APICREDITS_ADMIN_KEY}
+    APICREDITS_ROUTE_DEFINITIONS_PATH: /etc/arkhai/routes.yaml
+  volumes:
+    - ./config/routes.credits.yaml:/etc/arkhai/routes.yaml:ro
 
 credits-storefront:
   image: ${ARKHAI_APICREDITS_STOREFRONT_IMAGE:-arkhai:apicredits-storefront}
@@ -297,7 +324,7 @@ market credits credentials show --from <run-id> --json
 ```
 
 Use the secret from the buyer environment when calling the gated vLLM
-endpoint:
+endpoint, at the base URL issued with the key, which `credentials show` names:
 
 ```bash
 curl -s http://vllm-gateway:8080/v1/chat/completions \

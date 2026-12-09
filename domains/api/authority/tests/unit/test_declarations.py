@@ -53,6 +53,7 @@ def test_the_contracts_naming_no_role_admit_the_administrator_alone():
         operations.SYSTEM_STATUS,
         operations.SYSTEM_TIME,
         operations.ROUTE_DEFINITIONS_IMPORT,
+        operations.ROUTE_DEFINITIONS_EXPORT,
         operations.ROUTE_PUT,
     ):
         contract = contracts[operation]
@@ -82,6 +83,7 @@ DESIGNED = {
     operations.SYSTEM_STATUS: (ExactRetry.RERUN, False),
     operations.ROUTE_PUT: (ExactRetry.RECORDED, True),
     operations.ROUTE_DEFINITIONS_IMPORT: (ExactRetry.RECORDED, False),
+    operations.ROUTE_DEFINITIONS_EXPORT: (ExactRetry.RERUN, False),
     operations.ROUTES_LIST: (ExactRetry.RERUN, False),
 }
 

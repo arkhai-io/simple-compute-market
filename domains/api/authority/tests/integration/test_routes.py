@@ -14,6 +14,7 @@ from arkhai_api_contracts import refusals
 from market_site.ledger import CapacityConflictError
 
 from arkhai_api_authority import RouteDefinitionsRejected, RouteRegistrationError
+from arkhai_api_authority.routes import parse_route_definitions
 
 from tests.integration.profiles import PROFILE
 from tests.integration.route_authority import OTHER_POOL, Authority, compose, document, entry, route
@@ -355,6 +356,53 @@ class TestADocument:
         assert (path, code) in [(p.path, p.code) for p in outcome.problems]
         assert not outcome.applied
         assert authority.routes.list_routes() == []
+
+
+class TestTheExport:
+    #: The escaping itself is the unit tests'; one identity a document must escape.
+    IDENTITIES = ("weather", "a\u0085b")
+
+    def _registered(self, authority: Authority) -> list:
+        for index, identity in enumerate(self.IDENTITIES):
+            authority.routes.register(route(identity, service=f"service-{index}", units=index))
+        authority.routes.register(route("withdrawn", service="withdrawn", pool_id=OTHER_POOL, enabled=False))
+        return authority.routes.list_routes()
+
+    def test_an_export_applied_leaves_every_route_unchanged(self, authority: Authority):
+        registered = self._registered(authority)
+        declarations = sorted(authority.ledger.list_resources(), key=lambda r: r["resource_id"])
+
+        exported = authority.routes.export_definitions()
+        outcome = authority.routes.import_definitions(exported, validate_only=False)
+
+        assert outcome.applied, outcome.problems
+        assert (outcome.diff.created, outcome.diff.updated) == ([], [])
+        assert sorted(outcome.diff.unchanged) == sorted(r.route_id for r in registered)
+        assert authority.routes.list_routes() == registered
+        assert sorted(authority.ledger.list_resources(), key=lambda r: r["resource_id"]) == declarations
+
+    def test_an_export_names_every_route_as_registered_and_parses_back_to_them(self, authority: Authority):
+        registered = self._registered(authority)
+
+        exported = authority.routes.export_definitions()
+
+        assert exported.isascii()
+        assert parse_route_definitions(exported) == (tuple(registered), ())
+
+    def test_a_declaration_with_no_endpoint_record_is_not_exported(self, authority: Authority):
+        authority.ledger.register_resource(
+            resource_id="weather-quota", pool_id="default", total_units=100, resource_type="example.units",
+            attributes={"service": "weather-api"},
+        )
+        authority.routes.register(route())
+
+        assert parse_route_definitions(authority.routes.export_definitions()) == ((route(),), ())
+
+    def test_with_no_route_the_export_names_none(self, authority: Authority):
+        exported = authority.routes.export_definitions()
+
+        assert parse_route_definitions(exported) == ((), ())
+        assert authority.routes.import_definitions(exported, validate_only=True).valid
 
 
 class TestTheStartupDocument:

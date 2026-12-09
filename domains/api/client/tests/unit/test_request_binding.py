@@ -264,13 +264,17 @@ _ROUTE = RouteDocument(
 def test_the_operators_route_calls_bind_their_declarations_and_sign_as_admin():
     put = module._route_put("weather", _ROUTE, 10.0)
     imported = module._route_definitions_import("routes: []", True, 30.0)
+    exported = module._route_definitions_export(30.0)
     assert (put.method, put.path, put.resource, put.body) == (
         "PUT", "/api/v1/routes/weather", "weather", {"enabled": True, **_ROUTE.model_dump(mode="json")}
     )
     assert (imported.method, imported.path, imported.resource, imported.body) == (
         "POST", "/api/v1/routes/definitions/import", None, {"yaml_text": "routes: []", "validate_only": True}
     )
-    for call in (put, imported):
+    assert (exported.method, exported.path, exported.resource, exported.body) == (
+        "GET", "/api/v1/routes/definitions/export", None, None
+    )
+    for call in (put, imported, exported):
         assert route(call.operation)["roles"] == ()
         prepared = _prepared(call, role=ADMIN_ROLE)
         stated = _stated(prepared, prepared.content or b"")

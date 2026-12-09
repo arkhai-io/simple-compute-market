@@ -491,7 +491,13 @@ project of its own:
   sample app with no verify cache, so every request re-verifies its key and a
   top-up is visible to the next request; the cache's own behaviour, including no
   service call on a key known to be exhausted, is proven by the gate's
-  conformance trace.
+  conformance trace. The credits service applies the route-definitions document
+  `compose.apicredits-local.yml` mounts, `domains/apicredits/routes.credits.yaml`,
+  whose one route is the sample app's address, and the storefront's lane
+  configuration offers that route's service. Both deals buy the listing derived
+  from it and assert the delivered base URL is the route's address;
+  `e2e_credits_deal` also steps the storefront's derivation and reads that the
+  listing states no address.
 - **Inference lane** (`make -C e2e-tests test-e2e-inference`): the inference
   registry, service, gateway, model stub, and storefront, compute-schema and
   API-credit-schema registries of the lane's own that discovery is routed away
@@ -501,7 +507,14 @@ project of its own:
   a 402, a second purchase tops it up, a completion is streamed, a key bought
   under another listing is refused at this gateway, and after an hour of lane
   time the last credit is charged once. The stub answers with a digest of the
-  prompt, so the scenario asserts exact responses.
+  prompt, so the scenario asserts exact responses. The inference service applies
+  the lane's route-definitions document, `domains/inference/routes.inference.lane.yaml`,
+  mounted by `compose.inference-lane.yml` over the development stack's: two
+  routes with their own served names, both at the gateway's address. The
+  storefront's lane configuration offers both, so both listings are derived from
+  one derivation pass the scenario steps before discovery; it asserts the
+  delivered base URL is the gateway's, and the key bought under the other route
+  is the one refused there.
 
 Each lane also runs the payments double and the mediation double
 (`compose.payments-double.yml`): its payment storefront — Bob, the bare-metal

@@ -69,6 +69,7 @@ def test_each_operation_is_declared_once_and_looked_up_by_name():
     assert route(operations.SYSTEM_TIME)["roles"] == ()
     assert route(operations.ROUTE_PUT)["roles"] == ()
     assert route(operations.ROUTE_DEFINITIONS_IMPORT)["roles"] == ()
+    assert route(operations.ROUTE_DEFINITIONS_EXPORT)["roles"] == ()
     assert route(operations.ROUTES_LIST)["roles"] == ("seller", "service")
     with pytest.raises(KeyError):
         route("credits_unknown")

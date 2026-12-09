@@ -12,6 +12,7 @@ from arkhai_api.issuance import SUPPORTED_RESULT_VERSIONS
 from arkhai_api_contracts.models import (
     IssuanceRequest,
     Route,
+    RouteDefinitionsExportResponse,
     RouteDefinitionsImportRequest,
     RouteDefinitionsImportResponse,
     RouteDocument,
@@ -251,6 +252,10 @@ class ProviderRouteService:
         if not outcome.valid and not request.validate_only:
             raise RouteRefusal(422, body)
         return body
+
+    def export_definitions(self) -> dict[str, Any]:
+        """Every registered route as a document an import applies unchanged."""
+        return RouteDefinitionsExportResponse(yaml_text=self._registry.export_definitions()).model_dump(mode="json")
 
     def list_routes(self) -> dict[str, Any]:
         routes = [route.model_dump(mode="json") for route in self._registry.list_routes()]

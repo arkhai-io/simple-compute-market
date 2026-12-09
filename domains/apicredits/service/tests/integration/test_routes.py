@@ -105,6 +105,36 @@ async def test_a_seller_registers_no_route_and_submits_no_document(service: Serv
     assert service.rows("SELECT COUNT(*) FROM route_endpoints") == [(0,)]
 
 
+async def test_an_export_applied_by_the_operator_leaves_every_route_unchanged(service: Service) -> None:
+    admin = operator(service)
+    await admin.register_route("weather", document(units=7))
+    await admin.register_route("weather quota #1 (eu)? 100%", document("escaped"))
+    imported = await admin.import_route_definitions("routes:\n" + entry("天気", "tenki") + entry("withdrawn", "retired"))
+    assert imported.applied
+    await admin.register_route("withdrawn", RouteDocument(**{**document("retired").model_dump(), "enabled": False}))
+    await seed_quota(service.app, "no-route")
+    registered = await admin.list_routes()
+
+    exported = await admin.export_route_definitions()
+    applied = await admin.import_route_definitions(exported)
+
+    assert applied.applied and applied.problems == []
+    assert (applied.diff.created, applied.diff.updated) == ([], [])
+    assert sorted(applied.diff.unchanged) == sorted(route.route_id for route in registered)
+    assert await admin.list_routes() == registered
+    assert "no-route" not in exported
+    assert [r["resource_id"] for r in await capacity_client(service.app).list_resources()].count("no-route") == 1
+
+
+async def test_only_the_operator_exports_the_routes(service: Service) -> None:
+    await operator(service).register_route("weather", document())
+
+    for caller in (seller_client(service.app), seller_client(service.app, signer=GATED_SIGNER, role="service")):
+        with pytest.raises(AuthorityError) as refused:
+            await caller.export_route_definitions()
+        assert refused.value.status_code == 403
+
+
 async def test_an_address_that_is_not_a_url_is_refused_and_nothing_is_written(service: Service) -> None:
     body = {**document().model_dump(mode="json"), "endpoint": {"base_url": "api.provider.example"}}
 

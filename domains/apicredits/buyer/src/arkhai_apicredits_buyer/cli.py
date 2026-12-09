@@ -41,8 +41,8 @@ def _details(resource: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
     rows = [("Service", str(resource.get("service_name") or "-"))]
     if resource.get("description"):
         rows.append(("Description", str(resource["description"])))
+    # The address a buyer calls is the one issued with the key, never a listing's.
     rows.append(("OpenAPI URL", str(resource.get("openapi_url") or "-")))
-    rows.append(("Base URL", str(resource.get("base_url") or "-")))
     return tuple(rows)
 
 

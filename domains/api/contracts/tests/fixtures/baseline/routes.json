@@ -140,6 +140,11 @@
     "path": "/api/v1/routes"
   },
   {
+    "method": "GET",
+    "name": "export_definitions",
+    "path": "/api/v1/routes/definitions/export"
+  },
+  {
     "method": "POST",
     "name": "import_definitions",
     "path": "/api/v1/routes/definitions/import"

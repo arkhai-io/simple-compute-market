@@ -55,6 +55,7 @@ __all__ = [
     "RouteCapacity",
     "RouteDefinitionProblem",
     "RouteDefinitionsDiff",
+    "RouteDefinitionsExportResponse",
     "RouteDefinitionsImportRequest",
     "RouteDefinitionsImportResponse",
     "RouteDocument",
@@ -350,6 +351,12 @@ class RouteDefinitionsImportRequest(BaseModel):
     validate_only: bool = Field(
         default=False,
         description="Report the problems and the planned changes without applying either.",
+    )
+
+
+class RouteDefinitionsExportResponse(BaseModel):
+    yaml_text: str = Field(
+        description="Every registered route as a route-definitions document, which applies unchanged."
     )
 
 
