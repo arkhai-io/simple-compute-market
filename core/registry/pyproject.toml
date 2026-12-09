@@ -49,6 +49,10 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 addopts = ["--tb=short", "-v"]
 filterwarnings = ["ignore:EdDSA is deprecated:UserWarning"]
+markers = [
+    "postgresql: the PostgreSQL variant of an integration test, which make test-registry-postgres selects",
+    "sqlite_only(reason): an integration test reading what only SQLite has, run on SQLite alone",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/core_registry"]

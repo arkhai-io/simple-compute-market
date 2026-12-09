@@ -215,7 +215,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-introduction-custody"
-version = "0.1.0"
+version = "0.2.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -224,7 +224,7 @@ dependencies = [
     { name = "sqlalchemy" },
 ]
 wheels = [
-    { path = "arkhai_kit_introduction_custody-0.1.0-py3-none-any.whl" },
+    { path = "arkhai_kit_introduction_custody-0.2.0-py3-none-any.whl" },
 ]
 
 [[package]]

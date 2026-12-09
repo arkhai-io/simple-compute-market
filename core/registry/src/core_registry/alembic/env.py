@@ -6,13 +6,17 @@ upgrade run on one connection. Run any other way, such as ``alembic revision``
 during development, the environment opens its own from the database URL the
 registry's settings name, read without any other setting
 (:func:`core_registry.settings_source.load_database_settings`).
+
+On PostgreSQL the version table is made wide enough for the registry's
+revision ids before any revision runs (:func:`_version_table_fits`).
 """
 
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import create_engine, pool
+from sqlalchemy import Connection, create_engine, inspect, pool
 
+from core_registry.db.migrations import VERSION_TABLE
 from core_registry.db.models import Base
 from core_registry.settings_source import load_database_settings
 
@@ -31,6 +35,44 @@ def _database_url() -> str:
     )
 
 
+#: The width of the version table's column. Alembic creates it as
+#: ``VARCHAR(32)``, shorter than the registry's dated revision ids: SQLite ignores
+#: the bound, and PostgreSQL refuses to record a longer id.
+VERSION_COLUMN_LENGTH = 255
+
+
+def _version_table_fits(connection: Connection) -> None:
+    """On PostgreSQL, create the version table at ``VERSION_COLUMN_LENGTH``, or
+    widen a narrower one, in the transaction the revisions run in.
+
+    Alembic finds the table present and creates none of its own. A database a
+    narrower table held could never record a revision after the baseline, so
+    widening it is all that one owes.
+    """
+
+    if connection.dialect.name != "postgresql":
+        return
+    inspector = inspect(connection)
+    if not inspector.has_table(VERSION_TABLE):
+        connection.exec_driver_sql(
+            f"CREATE TABLE {VERSION_TABLE} (version_num VARCHAR({VERSION_COLUMN_LENGTH}) NOT NULL, "
+            f"CONSTRAINT {VERSION_TABLE}_pkc PRIMARY KEY (version_num))"
+        )
+        return
+    (column,) = [c for c in inspector.get_columns(VERSION_TABLE) if c["name"] == "version_num"]
+    if (column["type"].length or VERSION_COLUMN_LENGTH) < VERSION_COLUMN_LENGTH:
+        connection.exec_driver_sql(
+            f"ALTER TABLE {VERSION_TABLE} ALTER COLUMN version_num TYPE VARCHAR({VERSION_COLUMN_LENGTH})"
+        )
+
+
+def _run_online(connection: Connection) -> None:
+    context.configure(connection=connection, target_metadata=target_metadata)
+    with context.begin_transaction():
+        _version_table_fits(connection)
+        context.run_migrations()
+
+
 def run_migrations_offline() -> None:
     context.configure(
         url=_database_url(),
@@ -45,15 +87,11 @@ def run_migrations_offline() -> None:
 def run_migrations_online() -> None:
     connection = config.attributes.get("connection")
     if connection is not None:
-        context.configure(connection=connection, target_metadata=target_metadata)
-        with context.begin_transaction():
-            context.run_migrations()
+        _run_online(connection)
         return
     engine = create_engine(_database_url(), poolclass=pool.NullPool)
     with engine.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata)
-        with context.begin_transaction():
-            context.run_migrations()
+        _run_online(connection)
 
 
 if context.is_offline_mode():

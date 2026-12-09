@@ -9,7 +9,6 @@ the registry's no case proves.
 
 from __future__ import annotations
 
-import sqlite3
 import time
 from collections.abc import Iterator
 
@@ -20,8 +19,8 @@ from fastapi.routing import APIRoute
 from injected_time import InjectedTime
 from market_authenticated_requests import REPLAY_TABLE, RouteAdmission
 from market_identity import ExactRetry, Signer, TrustedIdentitySet
-from request_replay.harness import DoubleDispatchCase, assert_complete, run_double_dispatch, sqlite_snapshot
-from sqlalchemy.engine import make_url
+from request_replay.harness import DoubleDispatchCase, assert_complete, run_double_dispatch
+from sqlalchemy import create_engine, inspect, text
 
 from registry_client import RegistryClient, RegistryClientError
 from registry_client.models import ListingRequest, UpdateListingRequest, ValidatePublishRequest
@@ -171,11 +170,22 @@ def _client(signer: Signer, registry_authority: Signer) -> RegistryClient:
 
 
 def _snapshot(registry_database: str):
-    path = make_url(registry_database).database
+    """Every table's rows but the replay store's, each table's in a fixed order,
+    read through SQLAlchemy so the snapshot is the same on either database."""
 
     def snapshot() -> object:
-        with sqlite3.connect(path) as connection:
-            return sqlite_snapshot(connection, exclude={REPLAY_TABLE})
+        engine = create_engine(registry_database)
+        try:
+            with engine.connect() as connection:
+                names = sorted(set(inspect(connection).get_table_names()) - {REPLAY_TABLE})
+                return {
+                    name: sorted(
+                        (tuple(row) for row in connection.execute(text(f'SELECT * FROM "{name}"'))), key=repr
+                    )
+                    for name in names
+                }
+        finally:
+            engine.dispose()
 
     return snapshot
 

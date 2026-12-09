@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 import injected_time
 from sqlalchemy import (
@@ -17,10 +17,37 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import relationship
+from sqlalchemy.types import TypeDecorator
 import enum
 
 
 Base = declarative_base()
+
+
+class UtcDateTime(TypeDecorator):
+    """A UTC instant, written with its zone and read back with none on every database.
+
+    SQLite keeps no zone, so it reads a stored instant back naive; PostgreSQL's
+    ``timestamp with time zone`` reads it back aware. Read naive on both, the
+    registry compares and serves its times alike whichever database it runs on.
+    A naive value is UTC, and is written as such, so PostgreSQL never reads it in
+    its session's zone.
+    """
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    def process_result_value(self, value: datetime | None, dialect) -> datetime | None:
+        if value is None or value.tzinfo is None:
+            return value
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 def utcnow() -> datetime:
@@ -41,10 +68,10 @@ class Publisher(Base):
     # the publish payload on first sighting.
     storefront_url = Column(Text, nullable=True)
     created_at = Column(
-        DateTime(timezone=True), nullable=False, default=utcnow
+        UtcDateTime(), nullable=False, default=utcnow
     )
     updated_at = Column(
-        DateTime(timezone=True),
+        UtcDateTime(),
         nullable=False,
         default=utcnow,
         onupdate=utcnow,
@@ -77,11 +104,11 @@ class PublisherIdentity(Base):
     scheme = Column(String, nullable=False)
     identifier = Column(String, nullable=False)
     status = Column(String, nullable=False, default="primary", server_default="primary")
-    active_until = Column(DateTime(timezone=True), nullable=True)
-    retired_at = Column(DateTime(timezone=True), nullable=True)
-    disabled_at = Column(DateTime(timezone=True), nullable=True)
+    active_until = Column(UtcDateTime(), nullable=True)
+    retired_at = Column(UtcDateTime(), nullable=True)
+    disabled_at = Column(UtcDateTime(), nullable=True)
     created_at = Column(
-        DateTime(timezone=True), nullable=False, default=utcnow
+        UtcDateTime(), nullable=False, default=utcnow
     )
 
     publisher = relationship("Publisher", back_populates="identities")
@@ -120,10 +147,10 @@ class PublisherIdentityRotation(Base):
     expires_at = Column(Integer, nullable=False)
     status = Column(String, nullable=False)
     applied_at = Column(
-        DateTime(timezone=True), nullable=False, default=utcnow
+        UtcDateTime(), nullable=False, default=utcnow
     )
-    retire_at = Column(DateTime(timezone=True), nullable=True)
-    retired_at = Column(DateTime(timezone=True), nullable=True)
+    retire_at = Column(UtcDateTime(), nullable=True)
+    retired_at = Column(UtcDateTime(), nullable=True)
 
     publisher = relationship("Publisher", back_populates="rotations")
 
@@ -181,10 +208,10 @@ class Listing(Base):
         default=OrderStatusEnum.open,
     )
     created_at = Column(
-        DateTime(timezone=True), nullable=False, default=utcnow
+        UtcDateTime(), nullable=False, default=utcnow
     )
     updated_at = Column(
-        DateTime(timezone=True),
+        UtcDateTime(),
         nullable=False,
         default=utcnow,
         onupdate=utcnow,
@@ -332,8 +359,8 @@ class ApiKey(Base):
     key_hash = Column(String, nullable=False, unique=True)  # sha256(raw_key)
     scope = Column(String, nullable=False, server_default="read")  # "read" | "write"
     created_at = Column(
-        DateTime(timezone=True), nullable=False, default=utcnow
+        UtcDateTime(), nullable=False, default=utcnow
     )
-    revoked_at = Column(DateTime(timezone=True), nullable=True)
+    revoked_at = Column(UtcDateTime(), nullable=True)
 
     __table_args__ = (Index("idx_api_keys_revoked_at", "revoked_at"),)
