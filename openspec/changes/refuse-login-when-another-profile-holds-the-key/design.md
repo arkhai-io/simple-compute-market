@@ -166,12 +166,17 @@ would end nothing.
 "Having kept no session" bounds the handler by where each write commits. Once the
 profile is written, or a renewed token stored, nothing after can fail — the certificate
 cache write is best effort. Each of the four typed failures is raised before a
-replacement takes effect: the provider raises `CredentialProviderError` when its staged
-write or its rename fails, and the profile repository raises `ProfileStoreError` or its
-revision conflict before it writes. A failure after a rename — a directory fsync or a
-`chmod`, in the provider or the repository — is raised as an untyped `OSError`, which is
-not one of the four, so the handler never revokes a token that may already be stored.
-Nothing in this change translates such a failure into one of the four.
+replacement takes effect: the secret-file provider raises `CredentialProviderError` when
+its staged write or its rename fails, and the profile repository raises
+`ProfileStoreError` or its revision conflict before it writes. A failure after a rename
+— a directory fsync or a `chmod`, in the provider or the repository — is raised as an
+untyped `OSError`, which is not one of the four, so the handler never revokes a token
+that may already be stored. A keyring backend may write an entry and then raise, so the
+keyring provider reads the entry back when its write raises: holding the value written,
+the store succeeded and returns; holding anything else, nothing was replaced and it
+raises `CredentialProviderError`; when the read-back fails too, the outcome is unknown
+and it re-raises the backend's exception untyped, which the handler does not revoke on
+either. Nothing in this change translates an unknown outcome into one of the four.
 
 The rule is logout's: no session outlives the CLI's hold on it. A refused login held its
 token only in memory, but left it live at the account service until it lapsed — thirty
@@ -237,8 +242,9 @@ not name, as `profile_credential_references` lists them; when the reload fails t
 deletes nothing, since a leftover secret is harmless and a profile naming a deleted one
 is not. A secret the provider creates but then fails to report stored is the
 provider's to remove: the secret-file provider's exclusive create, whose directory
-fsync fails after the file exists, removes the file and raises the fsync's `OSError`
-unchanged, so the service is never left with a secret it was not told was stored. The original exception propagates unchanged, so a failure after a rename stays
+fsync fails after the file exists, attempts to remove the file and raises the fsync's
+`OSError` unchanged; a removal that fails too leaves an orphan secret no profile names,
+which is harmless. The original exception propagates unchanged, so a failure after a rename stays
 an untyped `OSError` and D3's handler never revokes on it.
 
 Rejected: a change of its own, whose design and review would outweigh a fix in the file
@@ -277,7 +283,11 @@ asserted on the token sent, since the double ends the session for either. Unit t
 and retired profiles, and a store invariant failing as `ProfileStoreError`. Unit tests
 in `core/buyer` show, at each of D6's four sites, a store replacement failing after its
 rename keeping the secrets the visible store names, and one failing before it deleting
-them. The delta's scenarios state each behaviour.
+them. The delta's scenarios state each of these behaviours. Unit tests in `kit/identity`
+also show a keyring write that raises returning when the entry holds the value written,
+raising `CredentialProviderError` when it does not, and re-raising the backend's
+exception when the read-back fails; an integration test shows a repeated login whose
+keyring raises after writing keeping the new session, unrevoked.
 
 ## Design promotion record
 

@@ -26,6 +26,7 @@ from urllib.parse import parse_qs
 
 import httpx
 import injected_time
+import keyring
 import pytest
 from lane_double_controls import AccountPrivateKey, Rule
 from market_config.config_loader import set_user_config_path
@@ -334,6 +335,31 @@ def test_a_repeated_login_replaces_the_session_token_and_cached_certificate(
     assert cache.read_text(encoding="ascii") == grants["authorization_code"]["access_token"]
     assert cache.read_text(encoding="ascii") != first_certificate
     assert len(memory_keyring.entries) == 2
+
+
+def test_a_repeated_login_whose_keyring_raises_after_writing_keeps_the_new_session(
+    tmp_path: Path, memory_keyring: MemoryKeyring, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    double = AccountDouble()
+    grants = _grant_answers(double)
+    first, _ = _login(double, tmp_path)
+    session = ("arkhai-market", f"{first.profile.profile_id}/session")
+    write = memory_keyring.set_password
+
+    def write_then_raise(service: str, username: str, password: str) -> None:
+        write(service, username, password)
+        raise keyring.errors.PasswordSetError("the backend reported a failure after writing")
+
+    monkeypatch.setattr(memory_keyring, "set_password", write_then_raise)
+
+    second, _ = _login(double, tmp_path)
+
+    assert not second.created
+    assert memory_keyring.entries[session] == grants["refresh_token"]["refresh_token"]
+    assert "/revoke" not in double.paths()
+    # Both logins' sessions are live at the issuer: the stored one was not revoked.
+    with double.controls() as controls:
+        assert controls.revoke_refresh_tokens(SUBJECT).ended == 2
 
 
 @pytest.mark.parametrize("state", ("blocked", "unnormalized"))

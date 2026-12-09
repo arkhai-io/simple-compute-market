@@ -299,6 +299,38 @@ held as soon as the refresh answers (D3), and login's use of `profile_holding` (
       the redaction assertion, D6's sentence and 4.9's item for the provider rollback,
       and the test module's docstring naming every substituted answer. Declined: fixing
       the certificate refresh here (recorded as unowned, above).
+      Fix, pre-closeout review 24 (F1 and F2; outside this section's plan, in
+      `kit/identity`): F1, `KeyringCredentialProvider.store` reads the entry back when
+      `set_password` raises an `Exception`. Holding the value written, the store
+      returns; holding anything else, it raises `CredentialProviderError` chained to
+      the backend's exception; when the read-back fails too, it re-raises the
+      backend's exception unchanged, untyped, so login's handler does not revoke a
+      token that may be stored. An interrupt from `set_password` is wrapped as before.
+      D3, the design's verification and 4.9 now say so. F2, `_create_exclusive`'s
+      docstring and D6 say only that removing the file is attempted, and that a
+      removal that fails leaves an orphan secret no profile names; the code is
+      unchanged. No further version bump: 0.8.0 is this change's unreleased bump of
+      `arkhai-kit-identity`, and `core/buyer` changes only a test.
+      Evidence: unit (kit) `tests/unit/test_credentials.py` — a write that raises
+      after writing is stored, one that raises without writing is a
+      `CredentialProviderError` with the old token kept, one whose read-back fails
+      raises the backend's exception with no cause or context added — and `make -C
+      kit/identity test`, 709 passed; integration (core/buyer)
+      `test_a_repeated_login_whose_keyring_raises_after_writing_keeps_the_new_session`
+      — the new token stored, no `/revoke` sent, both logins' sessions live at the
+      double — and `make -C core/buyer test`, 322 passed. `change-workflow run
+      test-before --at 0553cc2c1` failed the stored and untyped kit cases and the
+      integration test (the login refused and revoked), and passed the
+      provider-error case, which keeps the behaviour the fix preserves.
+      `change-workflow run pre-commit` passed: after-functional-change, `make
+      validate-local TREE=f985293562925abbfc4d19d4bd006a0f4327a00c` (dist-clean,
+      check-packaging, `make test` passed in 639s), and `make check-repository`. An
+      earlier run failed only because the tree changed under it. Fresh-context check:
+      taken, `raise exc from None` replaced by a bare `raise`, which kept the
+      backend's chain the docstring calls unchanged, and the verification paragraph
+      no longer implying a delta scenario for the read-back. Declined: an interrupt
+      raised inside `set_password` stays wrapped as `CredentialProviderError`, which
+      predates this change and lies outside the decision.
 
 ## 4. Closeout
 
@@ -347,15 +379,18 @@ held as soon as the refresh answers (D3), and login's use of `profile_holding` (
         profile bound under another issuer is retired rather than rebound, and an account
         binding is fixed once bound (D2); a refused login revokes the session it obtained,
         best effort, holding the rotated token from the refresh's answer, a refused
-        answer's included through `RefreshAnswerRefused` (D3); the
+        answer's included through `RefreshAnswerRefused` (D3), and never on a write
+        whose outcome is unknown, the keyring provider reading its entry back when a
+        write raises (D3); the
         sentence "A failure after either secret is stored deletes what was stored" and the
         `--profile` sentence revised to the new rules (D1, D6).
       - `openspec/specs/marketplace-identity/architecture.md`, "Local buyer profile
         boundary": `principal_holder` as the one rule for a principal's holder, used by
         login, the profile service's guard and the store, and the store's invariant
         failing as `ProfileStoreError` (D4); a failed mutation deleting only the secrets
-        the store as it stands does not name, and the secret-file provider removing a
-        file it created exclusively when the directory fsync after it fails (D6).
+        the store as it stands does not name, and the secret-file provider attempting to
+        remove a file it created exclusively when the directory fsync after it fails
+        (D6); the keyring provider's read-back after a write that raises (D3).
       - `openspec/specs/marketplace-identity/spec.md`, "Durable local buyer profiles
         separate metadata from credentials" (D4, D6) and "Login writes the account key
         into an account-bound profile" (D1, D3), written by the archive's merge.

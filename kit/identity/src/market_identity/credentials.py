@@ -161,15 +161,39 @@ class KeyringCredentialProvider:
             raise CredentialProviderError(reference, "generate", "backend error") from exc
 
     def store(self, reference: CredentialReference, secret: bytes, *, replace: bool = False) -> None:
+        """Store ``secret`` as :meth:`CredentialProvider.store` does.
+
+        A backend may write the entry and then raise, so when the write raises the
+        entry is read back: holding the value written, the write took effect and the
+        store returns; holding anything else, nothing was replaced and the failure is
+        a :class:`CredentialProviderError`. When the read-back fails too, whether the
+        entry was replaced is unknown, and the backend's exception propagates
+        unchanged, untyped, so no caller takes it for a write that did not happen.
+        """
+
         value = _storable(reference, secret).decode("utf-8")
         service, entry = _keyring_parts(reference)
         keyring = self._backend(reference, "store")
         try:
             if not replace and keyring.get_password(service, entry) is not None:
                 raise CredentialProviderError(reference, "store", "entry already exists")
-            keyring.set_password(service, entry, value)
         except CredentialProviderError:
             raise
+        except BaseException as exc:
+            raise CredentialProviderError(reference, "store", "backend error") from exc
+        try:
+            keyring.set_password(service, entry, value)
+        except Exception as exc:
+            unknown = False
+            try:
+                held = keyring.get_password(service, entry)
+            except Exception:
+                unknown = True
+            if unknown:
+                raise
+            if held == value:
+                return
+            raise CredentialProviderError(reference, "store", "backend error") from exc
         except BaseException as exc:
             raise CredentialProviderError(reference, "store", "backend error") from exc
 
@@ -444,9 +468,9 @@ def _storable(reference: CredentialReference, secret: bytes) -> bytes:
 def _create_exclusive(path: Path, payload: bytes, reference: CredentialReference, operation: str) -> None:
     """Create ``path`` as :func:`_write_exclusive` does and fsync its directory.
 
-    When the directory fsync fails, the file just created is removed before the
-    failure propagates unchanged, so a caller told the write failed is never left
-    with a secret it does not know was stored.
+    When the directory fsync fails, removing the file just created is attempted
+    before the failure propagates unchanged. A removal that fails too leaves the
+    file in place, unreported: an orphan secret at a reference no profile names.
     """
 
     _write_exclusive(path, payload, reference, operation)

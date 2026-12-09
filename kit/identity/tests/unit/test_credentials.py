@@ -478,6 +478,81 @@ def test_a_keyring_store_round_trips_and_replaces_only_when_asked(monkeypatch: p
     assert provider.load(session) == b"refresh-token-two"
 
 
+class _BackendFault(Exception):
+    """The exception a keyring backend raises in these tests."""
+
+
+def _faulty_keyring(
+    monkeypatch: pytest.MonkeyPatch, *, writes: bool, read_back: bool
+) -> dict[tuple[str, str], str]:
+    """A keyring whose ``set_password`` raises, after writing the entry when
+    ``writes``; once it has raised, ``get_password`` raises unless ``read_back``."""
+
+    values: dict[tuple[str, str], str] = {}
+    raised = False
+
+    class Keyring:
+        @staticmethod
+        def get_keyring():
+            return SimpleNamespace(priority=1)
+
+        @staticmethod
+        def get_password(service: str, entry: str) -> str | None:
+            if raised and not read_back:
+                raise _BackendFault("read refused")
+            return values.get((service, entry))
+
+        @staticmethod
+        def set_password(service: str, entry: str, value: str) -> None:
+            nonlocal raised
+            if writes:
+                values[(service, entry)] = value
+            raised = True
+            raise _BackendFault("write reported failure")
+
+    monkeypatch.setattr(importlib, "import_module", lambda name: Keyring)
+    return values
+
+
+_SESSION = CredentialReference(provider=CredentialProviderKind.KEYRING, locator="arkhai-market/profile:session")
+
+
+def test_a_keyring_write_that_raises_after_writing_the_value_is_stored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    values = _faulty_keyring(monkeypatch, writes=True, read_back=True)
+    values[("arkhai-market", "profile:session")] = "refresh-token-one"
+
+    KeyringCredentialProvider().store(_SESSION, b"refresh-token-two", replace=True)
+
+    assert values[("arkhai-market", "profile:session")] == "refresh-token-two"
+
+
+def test_a_keyring_write_that_raises_without_writing_is_a_provider_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    values = _faulty_keyring(monkeypatch, writes=False, read_back=True)
+    values[("arkhai-market", "profile:session")] = "refresh-token-one"
+
+    with pytest.raises(CredentialProviderError, match="backend error") as raised:
+        KeyringCredentialProvider().store(_SESSION, b"refresh-token-two", replace=True)
+
+    assert isinstance(raised.value.__cause__, _BackendFault)
+    assert values[("arkhai-market", "profile:session")] == "refresh-token-one"
+
+
+def test_a_keyring_write_whose_outcome_cannot_be_read_back_raises_untyped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _faulty_keyring(monkeypatch, writes=True, read_back=False)
+
+    with pytest.raises(_BackendFault, match="write reported failure") as raised:
+        KeyringCredentialProvider().store(_SESSION, b"refresh-token-two", replace=True)
+
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
+
+
 def test_the_environment_provider_refuses_to_store_and_writes_nothing() -> None:
     environ: dict[str, str] = {}
     reference = CredentialReference(provider=CredentialProviderKind.ENVIRONMENT, locator="BUYER_SEED")
