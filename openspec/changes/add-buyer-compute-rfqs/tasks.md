@@ -34,6 +34,50 @@ structures), and their tests.
 - [ ] 1.3 Check every other asset a storefront publishes — each rate-structure entry's and each settlement option price's — against `ASSET_PATTERN` before publication in both storefronts, holding the pool and reporting it in system status as an unreadable declaration (D9; "A storefront publishes only assets the registry admits"). Verify in each storefront's tests (`domains/vms/storefront/tests/`, beside `test_listing_shape_resolution.py`; `domains/bare_metal/storefront/tests/test_http_publication_rates.py`): a pool whose declared asset is `US dollar` is held and reported unreadable, and one declaring `USD` publishes with that rate.
 - [ ] 1.4 Verification point: `make test-registry` (unit and application integration), `make -C kit/resource-pools-contracts test` (unit), the VM storefront's and the bare-metal suites (`make domains-test-storefront`, `make domains-test-bare-metal`) pass, and `change-workflow run pre-commit add-buyer-compute-rfqs` reports no failure. End-to-end: every lane's publication scenarios publish under version 10 — `e2e_listing_shapes` and `e2e_vm_introduction` in the VM lane, `e2e_bare_metal_publication` in the bare-metal lane; none exercises a refused asset, and none is owed.
 
+Section 1 notes — the implementation stopped at 1.1 and the change returns to design.
+
+- **What was found.** D9's pattern `^[A-Za-z0-9:._-]{1,66}$` refuses the asset form the Arkhai
+  payments mechanism publishes, `<code>/<scale>`: `USD/6` and `USD/2`. The design describes the
+  pattern as admitting "a currency code, a ticker or a `0x` address", and its `/`-free character
+  class misses that form, which is the scaled code
+  `kit/arkhai-payments/src/market_arkhai_payments/settlement_config.py`'s
+  `clause_rate_minor_units` reads (`asset.rsplit("/", 1)[1]` is the precision). The lanes publish
+  it to the compute registry as settlement option prices. `e2e-tests/tests/e2e/roles/scenarios/vms/composed_listing.py`
+  publishes `"asset": "USD/6"`, `bare_metal/purchase_driver.py` asserts `option.price_asset == "USD/6"`,
+  and `helpers/recurring_purchase_stages.py` sets `ASSET = "USD/6"`. So under version 10 as
+  designed, every lane publishing an Arkhai payments option would be refused, against 1.4's
+  end-to-end statement. The pattern is stated in D9, in the registry-discovery delta's version 10
+  requirement and its `asking_rate` paragraph (which the RFQ declaration's `target_rate` inherits),
+  and in the storefront-publication delta, so the fix is a design decision, not a plan edit.
+- **Evidence.** With the spec moved to version 10 as written, `make test-registry` gave 198 unit
+  tests passed and, in application integration, 233 passed and 1 failed:
+  `tests/integration/test_listings.py::TestPublishOrder::test_rate_option_naming_approval_window_round_trips`,
+  whose existing settlement option priced in `USD/6` is now refused with HTTP 422.
+- **Options.**
+  - (a) Admit one scale suffix, e.g. `^[A-Za-z0-9:._-]{1,63}(/[0-9]{1,2})?$`. This keeps free text
+    out and admits every asset form a registered mechanism publishes today: a code, a ticker, a
+    `0x` address, and a scaled code. Recommended.
+  - (b) Add `/` to the character class, `^[A-Za-z0-9:._/-]{1,66}$`. Simpler, but it admits any
+    number of slashes anywhere.
+  - (c) Bound only the asking-rate and rate-structure assets, leaving the settlement option price
+    asset to its mechanism's registration. This drops part of D9's "no free text in a list" for
+    option prices.
+- **What was and was not done.** The worktree's work in progress, committed with this note:
+  - `core/registry/src/core_registry/filter-spec.yaml` moved to version 10, with the pattern on
+    the three assets as designed and the additive `sla_min` lower-bound filter over
+    `$.listing_resource.sla`. `query_aliases` is left out, since a filter's own name is already
+    its query name and the loader refuses a duplicate.
+  - `core/registry/tests/unit/test_filter_spec.py` asserts version 10.
+  - A new application-integration suite, `core/registry/tests/integration/test_listing_assets.py`,
+    through the typed client: asking-rate, rate-structure and settlement option price assets in
+    free text refused naming the field; `USD` and a `0x` address accepted; `sla_min=99.5`; a
+    listing stored before the bound served by read and search. All of its cases passed in the run
+    above.
+  - Not done: no version bump yet (`arkhai-core-registry` 0.8.0), tasks 1.2 and 1.3, the index row
+    (left at `ready for implementation`), pre-commit, and the fresh-context check. No task is
+    checked. Whichever pattern design settles replaces the one in `filter-spec.yaml`, and the
+    suite gains a `USD/6` case if it is admitted.
+
 ## 2. The filter grammar's `utc_instant` and `region` value types
 
 Delivers the grammar D7 and D8 need, for listings and RFQs alike ("The filter grammar

@@ -12,7 +12,7 @@
 # registries whose declared id matches; registries without the header match
 # any domain for compatibility with pre-identity deployments.
 
-version: 9
+version: 10
 
 schema:
   id: compute.market
@@ -53,6 +53,14 @@ listing_shape:
   # rate there would publish, store, and match no rate bound. Each
   # prohibition's `description` names its replacement, which the publication
   # refusal quotes.
+  #
+  # v10: every asset a listing names -- `pricing.asking_rate.asset`, each
+  # `pricing.rate_structure` entry's, and each settlement option price's --
+  # matches `^[A-Za-z0-9:._-]{1,66}$`, which admits a currency code, a ticker
+  # or a `0x` address and no free text, so an asset reads as a code wherever a
+  # listing is shown. A listing stored before is served as stored; its next
+  # publication must fit. The storefronts check the same pattern before they
+  # publish (`market_resource_pools_contracts.ASSET_PATTERN`).
   required: [listing_id, listing_resource, storefront_url]
   not:
     anyOf:
@@ -195,7 +203,7 @@ listing_shape:
           required: [amount, asset, period]
           properties:
             amount: {type: string, pattern: '^(0|[1-9][0-9]*)(\.[0-9]+)?$'}
-            asset: {type: string, minLength: 1}
+            asset: {type: string, pattern: '^[A-Za-z0-9:._-]{1,66}$'}
             period: {type: string, enum: [hour]}
         # The resolved per-family rates the seller prices shapes from, keyed
         # by family. The schema names no family: which families a listing's
@@ -209,7 +217,7 @@ listing_shape:
               additionalProperties: false
               required: [asset, rate, per]
               properties:
-                asset: {type: string, minLength: 1}
+                asset: {type: string, pattern: '^[A-Za-z0-9:._-]{1,66}$'}
                 rate: {type: string, pattern: '^[0-9]+([.][0-9]+)?$'}
                 per: {type: string, minLength: 1}
     accepted_escrows:
@@ -250,7 +258,7 @@ listing_shape:
             additionalProperties: false
             required: [asset, rates]
             properties:
-              asset: {type: string, minLength: 1}
+              asset: {type: string, pattern: '^[A-Za-z0-9:._-]{1,66}$'}
               rates:
                 type: array
                 items:
@@ -314,6 +322,8 @@ filters:
   - {name: internet_download_mbps_min, query_name: internet_download_mbps, query_aliases: [internet_download_mbps_min], path: $.listing_resource.internet_download_mbps, op: range, value_type: integer, alias_kind: lower_bound, on_missing: fail}
   - {name: internet_upload_mbps_min,   query_name: internet_upload_mbps,   query_aliases: [internet_upload_mbps_min],   path: $.listing_resource.internet_upload_mbps,   op: range, value_type: integer, alias_kind: lower_bound, on_missing: fail}
   - {name: open_ports_count_min,       query_name: open_ports_count,       query_aliases: [open_ports_count_min],       path: $.listing_resource.open_ports_count,       op: range, value_type: integer, alias_kind: lower_bound, on_missing: fail}
+  # `sla` matches an exact value; `sla_min` is a buyer's lower bound beside it.
+  - {name: sla_min,                                                                                          path: $.listing_resource.sla,                    op: range, value_type: number,  alias_kind: lower_bound, on_missing: fail}
 
   # Asking-rate filters. The amount is decimal text compared exactly, and a
   # bound is meaningless without the asset and period it is quoted in, so
