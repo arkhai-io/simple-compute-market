@@ -34,7 +34,7 @@ from market_deal_servicing import (
     seller_retention,
 )
 from market_deal_servicing.evidence import EvidenceSession, in_transaction, transaction
-from market_deal_servicing.journal import stable_ref
+from market_deal_servicing.journal import payment_unobserved, stable_ref
 from market_identity import Identity, canonical_json
 
 from .lifecycle_records import commitment_ref, register_agreement
@@ -105,7 +105,9 @@ class BareMetalLifecycle:
     def binding(self, negotiation_id):
         agreement, data = self.agreement(negotiation_id)
         with transaction(self.path) as conn:
-            register_agreement(conn, self.agreement_bytes(negotiation_id), data)
+            register_agreement(
+                conn, self.agreement_bytes(negotiation_id), data, pool_bound=self.runtime.db.pool_bound,
+            )
         return LifecycleRouteBinding(
             buyer=Identity.model_validate(agreement.buyer),
             seller=Identity.model_validate(agreement.seller),
@@ -366,8 +368,10 @@ class BareMetalLifecycle:
         record = session.read(negotiation_id)
         requests = session.requests(negotiation_id)
         return classify_journal(
-            event, seller=record.seller, term_end=record.term_end,
-            available=record.available_at is not None, intents=session.intents(negotiation_id),
+            event, seller=record.seller, term_end=record.term_end, deadline=record.deadline,
+            available=record.available_at is not None,
+            payment_unobserved=payment_unobserved(session, record, event.effective_at),
+            intents=session.intents(negotiation_id),
             requests=requests,
             classifications={request.source_ref: self.classification_for(session, negotiation_id, request.source_ref)
                              for request in requests},
@@ -437,9 +441,13 @@ class BareMetalLifecycle:
         site classifier. Unfinished deliveries are re-driven by the family's
         re-drive routine, never by this cycle.
         """
+        pool_bound = self.runtime.db.pool_bound
         return ServicingCycle(
             self.path, domain="bare-metal", loop=SERVICING_LOOP, seller=self.seller, end=self.end,
             respondents=self, signer=self.runtime.marketplace_signer, clock=lambda: self.clock(),
+            # Each cycle reads an unresolved deal's pool through the reader its
+            # registration reads.
+            **({"pool_bound": pool_bound} if pool_bound is not None else {}),
             recovery=[
                 ("site-report recovery", lambda deal: self.recover_site(deal.negotiation_id)),
             ],

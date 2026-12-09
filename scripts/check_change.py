@@ -7,7 +7,10 @@ change — the change index, its task list, the agent skills, the indexed
 capabilities' specifications against their indexes with the change's deltas
 counted, each design decision's destination, and the strict OpenSpec validation —
 and then this repository's command for the hook, which is this one: comment
-hygiene, the change's documentation citations, and the written rules the change's
+hygiene, the change's documentation citations, the citations of what the change
+wrote or broke as the workflow's own citation check reads them, which
+`.agents/workflow.toml` turns off and `scripts/check_citations.py` holds here, and
+the written rules the change's
 own work must keep — no history wording in the comments it adds, one version step
 per package it bumps, a reason for each import it adds inside a function, a
 capability index listing every capability, and the guidance kept layered — every
@@ -61,6 +64,7 @@ def checks(change: str, base: str) -> list[tuple[str, list[str]]]:
     return [
         ("comment hygiene", [*make, "check-comment-hygiene"]),
         ("documentation citations", [*make, "check-doc-citations", f"CHANGE={change}"]),
+        ("citations", [*make, "check-citations", f"CHANGE={change}", lands_on]),
         ("history wording", [*make, "check-history-wording", lands_on]),
         ("version bumps", [*make, "check-version-bumps", lands_on]),
         ("local imports", [*make, "check-local-imports", lands_on]),

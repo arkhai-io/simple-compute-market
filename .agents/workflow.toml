@@ -6,7 +6,9 @@
 [workflow]
 # Engine, every command that reads this file: the change workflow versions this
 # repository accepts, checked before anything else here.
-version = ">=0.1, <0.2"
+version = ">=0.2, <0.3"
+# Run the local build the version store's `local` names, until 0.2.0 is released.
+builds = "local"
 
 [repository]
 # Engine, guarded push: refuses to push these, whichever step asks.
@@ -49,7 +51,9 @@ test-before = "python3 \"$(git rev-parse --path-format=absolute --git-common-dir
 [defaults]
 # Engine, `run pre-commit` and `check change`: the workflow's default checks this
 # repository has turned off, each with its reason.
-disable = []
+disable = [
+  { check = "citations", reason = "Its documents cannot be configured, and it reads docs/attachments/, records of the revision each names; scripts/check_citations.py, the same check reading every document but the attachments, runs in make check-repository instead" },
+]
 
 [openspec]
 # Engine, `change-workflow openspec` and the default pre-commit's strict

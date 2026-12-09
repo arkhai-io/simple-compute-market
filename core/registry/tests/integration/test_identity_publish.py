@@ -201,8 +201,8 @@ async def test_an_exact_retry_of_a_publication_is_answered_with_its_recorded_out
     registry_client,
     db_session,
 ):
-    first = await registry_client.publish_listing(_listing("replay-listing"), request_id="same-request", origin=injected_time.now())
     origin = injected_time.now()
+    first = await registry_client.publish_listing(_listing("replay-listing"), request_id="same-request", origin=origin)
     second = await registry_client.publish_listing(_listing("replay-listing"), request_id="same-request", origin=origin)
 
     assert second == first

@@ -47,6 +47,9 @@ EXPECTED: dict[str, tuple[ExactRetry, bool]] = {
     "provisioning_event_delivery_cycle": (_RECORDED, False),
     "provisioning_event_delivery_pause": (_RECORDED, False),
     "provisioning_event_delivery_resume": (_RECORDED, False),
+    "provisioning_capacity_reservation_watchdog_cycle": (_RECORDED, False),
+    "provisioning_capacity_reservation_watchdog_pause": (_RECORDED, False),
+    "provisioning_capacity_reservation_watchdog_resume": (_RECORDED, False),
     # Resuming a parked event destination, one transaction.
     "provisioning_event_destination_resume": (_RECORDED, True),
     "provisioning_lease_retry_release": (_RECORDED, True),

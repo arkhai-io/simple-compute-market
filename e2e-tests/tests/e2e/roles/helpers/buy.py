@@ -28,8 +28,9 @@ log = logging.getLogger(__name__)
 
 #: Discovery, every negotiation round, and the escrow's chain transaction.
 ESCROW_TIMEOUT_SECONDS = 120.0
-#: The buyer's signed settle request, which dispatches the fulfillment before
-#: it answers.
+#: The buyer's signed settle request. A storefront may answer it before the
+#: fulfillment is dispatched, as the VM storefront does for an Alkahest
+#: settlement, so the dispatch is waited for apart, as its stage event.
 SUBMIT_TIMEOUT_SECONDS = 60.0
 STAGE_EVENT_TIMEOUT_SECONDS = 30.0
 DRAIN_TIMEOUT_SECONDS = 30.0

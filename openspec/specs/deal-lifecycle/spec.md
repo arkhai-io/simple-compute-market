@@ -149,14 +149,19 @@ A settlement option MUST state its `price` (`asset`, `rates`; absent on a ratele
 - **WHEN** a seller publishes an Arkhai payments option with a one-day dispute window and a payer entitlement
 - **THEN** the option carries `price`, `settlement` and `lifecycle` as three objects, `settlement.schema` names the mechanism with its parameters beside it, and `lifecycle` holds the adjudication and early_termination terms
 
-### Requirement: The delivery deadline is the availability term the site or the clause sets
+### Requirement: The delivery deadline is the availability term the clause sets within the site's ceiling
 
-`delivery_deadline_seconds` MUST be a positive integer: the seconds after the later of the commitment instant and the Agreement start within which the resource is available to the buyer, as the storefront's durable `available` record. A compute option whose mechanism has a lifecycle adapter MUST carry the deadline its site enforces where the site enforces one; where it enforces none, it MUST carry the deadline its settlement clause configures, which the seller's deal-servicing journal files non-delivery at, and MUST omit the term where the clause configures none. A default buyer MUST refuse such an option without it, unless explicitly opted out.
+`delivery_deadline_seconds` MUST be a positive integer: the seconds after the later of the commitment instant and the Agreement start within which the resource is available to the buyer, as the storefront's durable `available` record. A compute option whose mechanism has a lifecycle adapter MUST carry the deadline its settlement clause configures, which the seller's deal-servicing journal files non-delivery at, never above the delivery deadline its site's pool resolves; where the clause configures none, it MUST carry the pool's value; with neither, it MUST omit the term. The site's activation deadline is the seller's capacity safeguard, recorded from the site's own commit, and is not the buyer's deadline. A default buyer MUST refuse such an option without the term, unless explicitly opted out.
 
 #### Scenario: A default buyer meets an option without a deadline
 
 - **WHEN** a default buyer is offered a compute Arkhai payments option with no `delivery_deadline_seconds`
 - **THEN** it refuses the option unless its operator has explicitly opted out
+
+#### Scenario: A clause promises less than the site's ceiling
+
+- **WHEN** a seller's clause configures 1200 seconds for a pool that resolves 1800
+- **THEN** the option carries 1200 seconds, and the seller's journal files non-delivery at 1200 seconds after the later of the commitment instant and the Agreement start
 
 ### Requirement: An option without a lifecycle adapter makes no delivery promise
 
@@ -169,7 +174,7 @@ An option whose mechanism has no lifecycle adapter MUST carry no `lifecycle`, an
 
 ### Requirement: Lifecycle terms are part of the selected option
 
-The shared codec MUST own optional lifecycle terms beside price and schema-owned settlement parameters. The canonical option ID MUST include price, settlement and lifecycle, omitting lifecycle when absent. Compute delivery deadlines MUST follow site policy where the site enforces one, else the settlement clause's configured deadline, and MUST follow default buyer acceptance; bond MUST remain reserved until supported.
+The shared codec MUST own optional lifecycle terms beside price and schema-owned settlement parameters. The canonical option ID MUST include price, settlement and lifecycle, omitting lifecycle when absent. Compute delivery deadlines MUST follow the settlement clause's configured deadline, never above the delivery deadline the site's pool resolves, else the pool's value where the clause configures none, and MUST follow default buyer acceptance; bond MUST remain reserved until supported.
 
 #### Scenario: A term changes the option ID
 
@@ -178,9 +183,9 @@ The shared codec MUST own optional lifecycle terms beside price and schema-owned
 
 #### Scenario: The delivery deadline is the site's
 
-- **WHEN** a compute storefront publishes an option for a pool whose effective `delivery_deadline_seconds` is 1800
-- **THEN** the option's `lifecycle.delivery_deadline_seconds` is 1800 and the site's activation deadline for a deal on it is the same 1800 seconds after the later of the commitment instant and the Agreement start
-- **AND** a pool that enforces no deadline yields an option carrying its settlement clause's configured deadline, or, where the clause configures none, an option without the term, which the default buyer refuses
+- **WHEN** a compute storefront publishes an option for a pool whose resolved `delivery_deadline_seconds` is 1800 and whose clause configures none
+- **THEN** the option's `lifecycle.delivery_deadline_seconds` is 1800, and the site's activation deadline for a deal on it is 1800 seconds after the later of the site's commit and the Agreement start, which follows the deal's approval
+- **AND** a clause configuring 3600 for the same pool yields an option carrying 1800, and a pool that resolves none yields an option carrying its clause's configured deadline, or, where the clause configures none, an option without the term, which the default buyer refuses
 
 ### Requirement: The adjudication term names the dispute authority
 
@@ -606,7 +611,7 @@ Non-delivery MUST be established when `available` is not durably recorded by the
 
 ### Requirement: Cause classification is owned by end service
 
-End service MUST classify verified evidence as lawful (entitled stop, term end/exhaustion, ruling, surrender), seller failure (unentitled withdrawal, provisioning/start failure, activation lapse, established non-delivery) or pending, and correlate site reports with their controllers. It MUST follow evidence and entitlements, never event kind or arrival order; admission refusal or a later stop MUST NOT erase earlier non-delivery or alone create a penalty. Physical work MUST NOT wait for it.
+End service MUST classify verified evidence as lawful (entitled stop, term end/exhaustion, ruling, surrender), seller failure (unentitled withdrawal, provisioning or start failure, activation lapse, established non-delivery) or pending, and correlate site reports with their controllers. It MUST follow evidence and entitlements, never event kind or arrival order; admission refusal or a later stop MUST NOT erase earlier non-delivery or alone create a penalty. Physical work MUST NOT wait for it.
 
 Each compute domain's payment watch MUST classify every verified payment final stop it records, once-only deals' included, through one compute-family classifier bound to the deal's accepted entitlements and the Agreement's end: a payer or payee stop is an entitled stop when the deal entitles that party, an authority stop is a ruling, a `terms` stop effective at or after the Agreement's end is the term end and one effective before it is exhaustion, and any other cause or an unentitled party's stop stays pending. A payment stop recorded earlier with a pending classification MUST be resolved through the pending-correction resolution once the watch next reads it and the classifier classifies it.
 
@@ -659,25 +664,33 @@ Each compute domain's payment watch MUST classify every verified payment final s
 
 ### Requirement: Pending correction resolves in the same journal
 
-record_end MUST atomically retain any pending-classification slot beside the end. resolve_correction(source_ref, expected_revision, evidence, classification, filing_intent?, controlling_source_ref?) MUST atomically discharge it, adopt a verified controlling source's filing, or journal the fixed-basis filing in that journal, without changing the original request. Stale revisions MUST retry without a synthetic end or second journal. Physical work MUST NOT await classification.
+record_end MUST atomically retain any pending-classification slot beside the end. resolve_correction(source_ref, expected_revision, evidence, classification, filing_intent?, controlling_source_ref?) MUST atomically discharge it, adopt a verified controlling source's filing, or journal the fixed-basis filing in that journal, without changing the original request's source identity, instant, actor, cause, source or evidence. Where it resolves a request against a verified controlling source the stored request does not yet name, it MUST record that controlling source on the stored request in the same transaction as its classification, so the request is that end's evidence and never selected as an end of its own; a repeated resolution naming the same controlling source and classification MUST be admitted without change, and one naming another controlling source MUST be refused. Stale revisions MUST retry without a synthetic end or second journal. Physical work MUST NOT await classification.
 
 #### Scenario: Evidence arrives after a pending end
 
 - **WHEN** later verified evidence resolves an end's pending classification as seller failure
 - **THEN** the same journal atomically resolves the slot and records its fixed-basis filing without repeating physical work
 
+#### Scenario: An echo at the same instant as the stop it echoes
+
+- **GIVEN** an unconfirmed-funding end recorded at 12:15 with its classification pending
+- **WHEN** the watch records the payment authority's stop effective at 12:15, and the pending end is resolved as its echo
+- **THEN** the stored request names the stop as its controlling end, its attribution is unchanged, and the deal's selected end is the stop, though the local end's source identity sorts first
+
 ### Requirement: Revised cases carry their prior rulings
 
-A prior mechanical delivery_end ruling MUST route a revision to an operator. Revised or linked cases MUST carry prior ruling and effect references and net prior authority effects after unknown originals resolve.
+A `delivery_end` that revises an earlier one on the same Agreement MUST be filed as a case of its own, carrying nothing that names the case it revises; the dispute authority identifies the revised case from its own record, as the latest earlier `delivery_end` case on the Agreement in the order it accepted them. SCM MUST rely on the dispute authority to rule a payee-endorsed revision ending no later than the revised claim mechanically, after every earlier case on the Agreement has closed or applied its effects, and to net it against the effects earlier cases applied, the premature-stop penalty taken at most once per Agreement; any other revision is an operator's. SCM MUST record the delivery end a revision's ruling applies as it records any ruling's, and MUST NOT compute or send a remedy of its own.
 
 #### Scenario: A revision follows a ruling
 
-- **WHEN** the seller revises a delivery_end on a case the authority has already ruled
-- **THEN** the revised case carries the prior ruling and effect references
+- **GIVEN** a seller's `delivery_end` filing ruled with a stop at its claimed end and the premature-stop penalty
+- **WHEN** the storefront files the payee's revision to an earlier end and the authority rules it
+- **THEN** the storefront records the ruling's earlier delivery end, classified as a ruling, and sends no stop or reverse of its own
+- **AND** the ruling reverses only the earnings between the two ends and takes no second penalty
 
 ### Requirement: Filing identities and revised requests are safe across callers
 
-The dispute adapter MUST bind the semantic filing identity to commitment, Agreement authority, cause/end revision and fixed request, and MUST resolve or adopt the equivalent case without a concurrent-writer duplicate. An unresolved original writer MUST remain retryable rather than become a terminal rejection. Unsupported identity or revision mapping MUST report repair required, not allocate another key or use append as amendment.
+The dispute adapter MUST bind the semantic filing identity to commitment, Agreement authority, cause/end revision and fixed request, and MUST resolve or adopt the equivalent case without a concurrent-writer duplicate. An unresolved original writer MUST remain retryable rather than become a terminal rejection. A `delivery_end` whose claim differs from every `delivery_end` already filed on the Agreement, by either party, MUST be filed at once as a new case under a writer reservation of its own fixed request, and MUST stay pending, not rejected, while the caller's own earlier `delivery_end` filing is of unknown outcome, or once the authority has refused it outright, the deal then repair required. The storefront MUST send a deal's `delivery_end` filings in the order it journaled them, and a later one only once every earlier one is accepted or rejected, reporting it pending until then; for an earlier filing whose writer reservation marketplace 0.4.0's adapter recorded, which names no claim, this order is what keeps a changed claim behind it. An identity or revision mapping the adapter cannot prove safe MUST report repair required, not allocate another key or use append as amendment.
 
 #### Scenario: An original filing's result is unknown
 
@@ -688,6 +701,24 @@ The dispute adapter MUST bind the semantic filing identity to commitment, Agreem
 
 - **WHEN** operator recovery and online replay submit the same semantic filing identity concurrently
 - **THEN** both resolve one case, or refuse with repair required if the adapter cannot prove safe adoption
+
+#### Scenario: A changed claim follows a filed one
+
+- **GIVEN** a deal whose dispute authority holds the buyer's accepted `delivery_end(cause=payer)` case, and a later site report proving the seller's failure at an earlier instant
+- **WHEN** the storefront's filing step sends the payee's `delivery_end` for that earlier end
+- **THEN** it is filed as a new case on the Agreement, not answered repair required, and the deal is listed with that case open
+
+#### Scenario: A changed claim follows an original of unknown outcome from marketplace 0.4.0
+
+- **GIVEN** a deal whose writer reservation marketplace 0.4.0's adapter recorded for the seller's original `delivery_end`, whose outcome is unknown, and the buyer's accepted `delivery_end(cause=payer)` case
+- **WHEN** the storefront's filing step runs with the original and a changed claim both journaled, and the original's attempt ends of unknown outcome
+- **THEN** the changed claim is not sent and stays pending until the original is answered, and the authority files it after the original
+
+#### Scenario: A changed claim follows an original the authority refused
+
+- **GIVEN** a deal whose seller's original `delivery_end` filing the dispute authority refused outright, the deal listed repair required
+- **WHEN** the storefront's filing step sends a changed `delivery_end` claim for the deal
+- **THEN** the adapter answers it pending, not rejected and not filed, for as long as the refused claim holds its place before it
 
 ### Requirement: Delivery-end filings survive a crash
 
@@ -743,7 +774,7 @@ When the mechanism has no adapter the buyer half's `read` MUST return the author
 
 The seller half MUST offer `submit`, `read`, `list`, and `watch`. `list` MUST return bounded pages with a continuation token and each deal's negotiation ID, commitment reference, domain, mechanism, entitlements, lifecycle state, current deadline, open-extension flag and open cases. Once-only deals MUST run from verified commitment until delivery ends. Rejected required filings MUST remain terminal, set repair required, expose every filing outcome in read/list and MUST NOT auto-resubmit.
 
-A deal with a recorded end MUST be listed `ended` only when its resource is proven released, every payment part has a verified stop or end at the payment authority, and, when it names a dispute authority, a verified read of that authority has been saved and shows no case open; otherwise it MUST be listed `ending`, with `ending` naming each outstanding condition from a closed list — `release_pending`, `payment_running`, `case_open`, `case_unobserved` — whose text the lifecycle contracts carry. A dispute authority's first-page refusal of a record read that it also gives a reader who is no party — for `arkhai.mediation.v1`, `404 invalid_request`, its answer for an Agreement no party has filed on — MUST be read as a saved read showing no case, by the seller's and the buyer's reads alike. That read is not verified: it holds only on the premise, which the published contract gives no way to check, that the reader's credential authenticates the Agreement's party, so under a credential authenticating another account a deal MAY be listed `ended` while a case is open. A case opened after a deal was listed `ended` MUST return it to `ending`. The client shipped with the storefront MUST read every deal shape the list serves; a client released earlier is not owed reading it.
+A deal with a recorded end MUST be listed `ended` only when its resource is proven released, every payment part has a verified stop or end at the payment authority, every `delivery_end` filing its end journal holds has been accepted by the dispute authority, and, when it names a dispute authority, a verified read of that authority has been saved and shows no case open; otherwise it MUST be listed `ending`, with `ending` naming each outstanding condition from a closed list — `release_pending`, `payment_running`, `case_open`, `case_unobserved`, `filing_unanswered` — whose text the lifecycle contracts carry. `filing_unanswered` MUST name a journaled `delivery_end` filing that is unsent, waiting for the Agreement's start, or of pending or unknown outcome; a rejected filing shows repair required instead. The report of open deals a storefront cannot service MUST apply the same rule. A dispute authority's first-page refusal of a record read that it also gives a reader who is no party — for `arkhai.mediation.v1`, `404 invalid_request`, its answer for an Agreement no party has filed on — MUST be read as a saved read showing no case, by the seller's and the buyer's reads alike. That read is not verified: it holds only on the premise, which the published contract gives no way to check, that the reader's credential authenticates the Agreement's party, so under a credential authenticating another account a deal MAY be listed `ended` while a case is open. A case opened after a deal was listed `ended` MUST return it to `ending`. The client shipped with the storefront MUST read every deal shape the list serves; a client released earlier is not owed reading it.
 
 #### Scenario: A rejected filing is visible after restart
 
@@ -785,6 +816,19 @@ A deal with a recorded end MUST be listed `ended` only when its resource is prov
 - **WHEN** a deal's resource is still tearing down and a case is open
 - **THEN** it is `ending` with `ending` naming `release_pending` and `case_open`
 - **AND** once both clear and every part has stopped, it is `ended` with no `ending`
+
+#### Scenario: A filing waits for the Agreement's start
+
+- **GIVEN** a once-only deal ended as a seller failure before its Agreement's start, with nothing dispatched, whose `delivery_end` filing waits for that start, and a saved read of its dispute authority showing no case
+- **WHEN** the seller lists its deals before the start
+- **THEN** the deal is `ending` with `ending` naming `filing_unanswered`, never `ended`
+- **AND** once the filing is accepted and its case closes, the deal is `ended`
+
+#### Scenario: A filing's answer was lost
+
+- **GIVEN** a released deal whose `delivery_end` filing was sent and whose answer was lost
+- **WHEN** the seller lists its deals
+- **THEN** the deal is `ending` with `ending` naming `filing_unanswered` until the filing's outcome is resolved under its operation key
 
 ### Requirement: Adapters resolve per mechanism and arbiter
 
@@ -918,7 +962,7 @@ VM and bare-metal storefronts MUST expose seller `submit/read/list` under the ad
 
 ### Requirement: End service keeps the earliest final request
 
-End service MUST take attributed final requests from watched authority stops, dispute delivery rulings, verified site end reports and local delivery decisions, including buyer surrender and terminal settlement. It MUST retain the earliest T. Local decisions MUST NOT claim payment completion; money moves only at the payment authority.
+End service MUST take attributed final requests from watched authority stops, dispute delivery rulings, verified site end reports and local delivery decisions, including buyer surrender, an unconfirmed funded instant past its pool's bound, and terminal settlement, which reaches it through the one terminal-settlement step both compute domains compose. It MUST retain the earliest T among the requests that echo no other: a request classified as an echo of a recorded end, naming it as its controlling end, is evidence of that end and MUST NOT be selected as the deal's end, whatever its instant. Local decisions MUST NOT claim payment completion; money moves only at the payment authority.
 
 #### Scenario: A buyer tears down bare metal
 
@@ -930,9 +974,19 @@ End service MUST take attributed final requests from watched authority stops, di
 - **WHEN** a VM buyer sends `end_delivery`
 - **THEN** end service terminates the lease with the buyer as actor and the storefront's signed response acknowledges the end at that time
 
+#### Scenario: An echo names an earlier instant than the end it echoes
+
+- **WHEN** end service has recorded a deal's missed delivery deadline at 12:00 with its filing, and a site report of the same lease's activation lapse, timed on a clock behind the storefront's, names 11:59
+- **THEN** the report is retained as an echo of the missed deadline, the deal's end stays 12:00 with cause `non_delivery`, and no second filing is journaled
+
+#### Scenario: An authority stop read late governs an unconfirmed-funding end
+
+- **WHEN** end service has recorded an unconfirmed-funding end at 12:15, and the watch later records the payment authority's `terms` stop at 12:00
+- **THEN** the deal's end becomes 12:00, both requests remain, and teardown already begun is not restarted
+
 ### Requirement: The recorded end retains cause and source
 
-End service MUST durably keep final requests with stable source identities, actors, causes, instants and evidence references, including superseded requests, and MUST expose the earliest request's attribution and physical progress through lifecycle reads. Earlier evidence received after teardown begins MUST NOT resurrect delivery or duplicate physical effects; financial correction MUST use the dispute authority, not a storefront financial-end record.
+End service MUST durably keep final requests with stable source identities, actors, causes, instants and evidence references, including superseded requests and echoes, and MUST expose the attribution of the request it keeps as the deal's end, the earliest that echoes no other, and physical progress through lifecycle reads. Earlier evidence received after teardown begins MUST NOT resurrect delivery or duplicate physical effects; financial correction MUST use the dispute authority, not a storefront financial-end record.
 
 #### Scenario: A site reports an earlier end late
 
@@ -943,6 +997,11 @@ End service MUST durably keep final requests with stable source identities, acto
 
 - **WHEN** two final requests name the same earliest instant
 - **THEN** both source records remain and replay selects the same attribution without changing the end instant
+
+#### Scenario: An echo shares its controlling end's instant
+
+- **WHEN** a site's release-failure report echoes its activation-lapse report at the same instant, and the failure's source identity sorts first
+- **THEN** both source records remain and the lifecycle read attributes the end to the lapse
 
 ### Requirement: Site end reports are kept and returned to the buyer
 
@@ -1403,7 +1462,7 @@ For a deal whose committed seller projection is not once-only, end service's adm
 
 ### Requirement: Each deal's servicing steps run in one kit-owned order
 
-kit/deal-servicing MUST own the order in which a storefront services a page of deals, and each compute storefront's `deal-servicing` loop MUST run it, contributing only its domain's steps and a respondent port that answers whether an authority's credential is usable and builds a deal's dispute adapter from its binding. Each cycle MUST first discover counterparty cases, once per dispute authority, resolving each listed case to its local deal itself, then run for each deal: the authorities read, the domain's recovery steps, the physical end, local reconciliation, site-report correction, filing dispatch and the physical end again. Every step MUST run in its own error isolation, so a failed step does not skip the steps after it, and a failed discovery at one authority MUST NOT skip another authority's discovery or any deal's steps. A deal with no dispute authority, or whose authority's credential is unusable, MUST be left out of discovery. A cycle MUST page every registered deal, reading the payment and dispute authorities only for committed deals and dispatching filings only in its filing step, and MUST keep its page position durably in kit-owned servicing state. Local reconciliation MUST admit a missed delivery deadline and, once admission allows, record the deal's own term-end final request at the Agreement's end, classified as the term end, in every compute domain.
+kit/deal-servicing MUST own the order in which a storefront services a page of deals, and each compute storefront's `deal-servicing` loop MUST run it, contributing only its domain's steps and a respondent port that answers whether an authority's credential is usable and builds a deal's dispute adapter from its binding. Each cycle MUST first drive the physical end of every deal on its page, then discover counterparty cases, once per dispute authority, resolving each listed case to its local deal itself, then run for each deal: the authorities read, the domain's recovery steps, the physical end, local reconciliation, site-report correction, filing dispatch and the physical end again. Every step MUST run in its own error isolation, so a failed step does not skip the steps after it, a failed physical end in the leading pass MUST NOT skip another deal's, and a failed discovery at one authority MUST NOT skip another authority's discovery or any deal's steps. A deal with no dispute authority, or whose authority's credential is unusable, MUST be left out of discovery. A cycle MUST page every registered deal, reading the payment and dispute authorities only for committed deals and dispatching filings only in its filing step, and MUST keep its page position durably in kit-owned servicing state. Local reconciliation MUST admit a missed delivery deadline and, once admission allows, record the deal's own term-end final request at the Agreement's end, classified as the term end, in every compute domain. Local reconciliation MUST also record a payments deal's end on an unconfirmed funded instant once its pool's bound has passed, and resolve such an end once a verified read decides it, after the cycle's authorities read, in every compute domain.
 
 #### Scenario: A physical failure does not skip filings
 
@@ -1411,10 +1470,27 @@ kit/deal-servicing MUST own the order in which a storefront services a page of d
 - **WHEN** the `deal-servicing` loop runs a cycle
 - **THEN** local reconciliation, site-report correction and filing dispatch still run for that deal, and the physical end is attempted again after them
 
+#### Scenario: A recorded end waits behind no authority read
+
+- **GIVEN** a page whose earlier deals' payment and dispute authorities do not answer, and a later deal with an end recorded before the cycle
+- **WHEN** the `deal-servicing` loop runs a cycle
+- **THEN** the later deal's physical end is dispatched before any authority is read or any counterparty case discovered
+
+#### Scenario: An end a deal's own read discovers is torn down after its steps
+
+- **GIVEN** a deal whose payment authority's read records a stop as its end, followed on the page by deals whose dispute authority does not answer
+- **WHEN** the `deal-servicing` loop runs a cycle
+- **THEN** that deal's physical end runs in its own steps, before the later deals' steps
+
 #### Scenario: Both domains record their own term end
 
 - **WHEN** a VM deal and a bare-metal deal each reach the Agreement's end with no earlier end recorded
 - **THEN** each storefront records its own term-end final request classified as the term end, and drives its physical end
+
+#### Scenario: Both domains end an unconfirmed funded instant
+
+- **WHEN** a VM deal and a bare-metal deal, each from a pool stating a bound, pass their funded instant plus that bound with the payment authority out of reach
+- **THEN** each storefront's local reconciliation records the end with its classification pending after that cycle's failed authorities read, and the physical end runs in the deal's own steps
 
 #### Scenario: The page position survives a restart
 
@@ -1451,3 +1527,183 @@ submission is evaluated.
   arrives
 - **THEN** the storefront answers the recorded submission, and does not reject the
   retry as needing repair
+
+### Requirement: A site's activation-lapse report is classified by its cause and its phase
+
+The compute-family classification of a site's `lease_ended` report MUST treat a report carrying the activation-deadline phase as an activation lapse only when it carries the activation-lapse cause: an echo where the storefront recorded its own delivery-deadline failure, whichever of the two instants is earlier, a seller failure where nothing was available and no earlier lawful end is recorded, and unclassified while a deal that is not once-only waits for its payment observation. A report carrying the activation-deadline phase under cause `release_failed` MUST be read as an echo of the end already classified, not as a second end.
+
+#### Scenario: The site reclaims a lease the storefront never delivered
+
+- **WHEN** a once-only deal with nothing available receives a site report with the activation-lapse cause and phase, and no earlier lawful end is recorded
+- **THEN** end service classifies the end as a seller failure, an activation lapse
+
+#### Scenario: A teardown fails after a lapse
+
+- **WHEN** a site report with the activation-deadline phase and cause `release_failed` follows an activation-lapse report for the same lease
+- **THEN** it is retained as evidence and no second end is classified
+
+#### Scenario: A release fails at the site's claim
+
+- **WHEN** a once-only deal with nothing available and no earlier lawful end receives, from one site transaction, an activation-lapse report and then a report with the activation-deadline phase and cause `release_failed`
+- **THEN** end service classifies the first as a seller failure, an activation lapse, and retains the second as evidence of the same end
+
+#### Scenario: A site's clock runs behind the storefront's
+
+- **WHEN** the storefront has recorded a deal's missed delivery deadline, and then receives a site report with the activation-lapse cause and phase whose instant is earlier than that deadline
+- **THEN** end service classifies the report as an echo of the recorded failure, the deal's end stays the missed deadline, and no second filing is journaled
+
+### Requirement: A storefront acknowledges a lease-end report of a reservation outside its deals
+
+A compute storefront MUST answer a lease-end report pushed by the reporting site's own service peer, for a reservation none of its deals holds, such as one an administrator reserved, by acknowledging it and recording nothing. It MUST NOT answer such a report with 404, which the site reads as a storefront that takes no lease-end reports and parks every later report to it with.
+
+#### Scenario: An administrator's reservation is released
+
+- **WHEN** a site releases a reservation an administrator made outside any deal and pushes its lease-end report to the storefront
+- **THEN** the storefront acknowledges the report and records nothing, and the site's later reports to it are still delivered
+
+### Requirement: A funded instant no read confirms ends delivery at its pool's bound
+
+kit/deal-servicing MUST end a payments deal's delivery, in every compute domain, when its paid-through instant has passed unconfirmed for the number of seconds its pool stated. The paid-through instant is the instant past which the payment authority pays for nothing more, and MUST be the `deadline` of the latest verified payment view the watch saved for the deal, the earliest of each rate part's end, funded instant, pending stop and final stop; a pending stop counts because the earliest pending stop cannot be withdrawn, and the rule MUST NOT record a pending stop as the deal's end. A verified payment read whose instant, taken on the storefront's clock before the read is sent, is at or after that instant MUST confirm it only when it shows a later paid-through instant, which replaces it, or the mechanism's own stop, which the watch records as that end; a verified read showing neither MUST confirm nothing, and a failed, unverified or refused read MUST confirm nothing. The bound MUST be the `unconfirmed_funding_seconds` the deal's delivery record carries: a number of seconds, none, or unresolved. Each compute domain MUST resolve the deal's pool from its trusted listing binding and read its site projection's value for that pool when it first registers the deal, and pass it: a number for a pool stating one; none for a pool stating `none` or nothing, a pool the projection does not carry, or a trusted binding that names no pool; and unresolved where the projection cannot be read, the record then keeping the pool's site and pool identity. A missing binding or a failed binding lookup MUST NOT read as none: a failed lookup fails the registration, and a deal with no trusted binding is refused with a diagnosis. A record a marketplace 0.4.0 storefront wrote MUST read as none. A later registration MUST NOT change the bound. While the bound is unresolved the rule MUST record no end and delivery MUST NOT wait, and each cycle's local reconciliation MUST read the recorded pool again through a pool-bound reader the domain composes into the servicing cycle, keyed by the site and pool identity, and freeze the first number or none it answers under the record's revision in the reconciliation's own transaction, after which the rule applies as it would have from registration. Where the record carries a bound N and nothing has confirmed the paid-through instant, local reconciliation MUST record a final request once the storefront's clock is at or after that instant plus N, at that instant plus N, with its classification pending, its source naming the instant it counted from and its evidence the verified read that last reported it. A deal whose record carries no bound, a deal with no saved verified view or whose view has no deadline, and a deal whose deadline is at or after the Agreement's end MUST NOT be ended by this rule. The rule MUST read no balance, amount or price and MUST NOT derive an instant from them. Physical work MUST NOT wait for the end's classification.
+
+#### Scenario: The payment authority is out of reach past the funded instant
+
+- **GIVEN** a delivered on-demand deal whose pool stated 900 seconds, and whose last verified read, made at 11:58, reported the deal funded through 12:00
+- **WHEN** every read after 12:00 fails, and a cycle runs at 12:16
+- **THEN** the storefront records a final request at 12:15:00 with its classification pending, files nothing, and drives the deal's physical end
+
+#### Scenario: The bound has not yet passed
+
+- **GIVEN** the same deal, the payment authority out of reach since 12:00
+- **WHEN** a cycle runs at 12:05
+- **THEN** nothing is recorded
+
+#### Scenario: A read showing neither confirms nothing
+
+- **GIVEN** the same deal
+- **WHEN** a read at 12:05 verifies and shows the deal funded through 12:00 with no stop, and every later read fails until a cycle at 12:16
+- **THEN** the storefront records the final request at 12:15:00 with its classification pending
+
+#### Scenario: A top-up is read in time
+
+- **GIVEN** the same deal
+- **WHEN** a read at 12:01 verifies and shows the deal funded through 13:00
+- **THEN** nothing is recorded, and the rule counts from 13:00
+
+#### Scenario: A pool stating nothing serves on
+
+- **GIVEN** a delivered on-demand deal whose pool stated nothing, or `none`
+- **WHEN** the payment authority stays out of reach long past the deal's funded instant
+- **THEN** no end is recorded until a read succeeds, as under marketplace 0.4.0
+
+#### Scenario: A deal registered before the bound existed
+
+- **WHEN** a storefront upgraded from marketplace 0.4.0 services a deal a 0.4.0 storefront registered
+- **THEN** the deal's record carries no bound, and the deal serves on until a read succeeds
+
+#### Scenario: The pool's bound changes after registration
+
+- **GIVEN** a deal registered while its pool stated 900 seconds
+- **WHEN** the operator changes the pool to state 3600 seconds and the storefront registers the deal again
+- **THEN** the deal's record still carries 900 seconds
+
+#### Scenario: The pool cannot be read at registration
+
+- **GIVEN** a deal from a pool stating 900 seconds, registered while the storefront held no resource-pool generation for its site
+- **WHEN** the deal is delivered, and a later cycle's local reconciliation reads the pool once the projection has loaded
+- **THEN** the deal was delivered without waiting, its record carried an unresolved bound with the pool's site and pool identity until then, and from that cycle it carries 900 seconds, which no later read or registration changes
+
+#### Scenario: A listing bound to no pool
+
+- **WHEN** a deal is registered from a listing whose trusted binding names a specific resource and no pool
+- **THEN** its record carries no bound, and the deal serves on until a read succeeds
+
+#### Scenario: A deal with no trusted listing binding
+
+- **WHEN** a domain registers a deal whose listing has no trusted binding
+- **THEN** the registration is refused with a diagnosis, and no bound is recorded as none
+
+#### Scenario: A bound resolved after the instant plus N has passed
+
+- **GIVEN** a deal whose bound was unresolved, whose last verified read reported it paid through 12:00, and whose pool states 900 seconds
+- **WHEN** the payment authority stays out of reach, and the first cycle to read the pool runs at 12:30
+- **THEN** that cycle freezes 900 seconds and records the final request at 12:15:00 with its classification pending
+
+#### Scenario: A pending stop comes before the funded instant
+
+- **GIVEN** a delivered deal whose pool stated 900 seconds, and whose last verified read showed it reserved through 13:00 with a pending stop at 11:50
+- **WHEN** every read after 11:50 fails, and a cycle runs at 12:06
+- **THEN** the storefront records a final request at 12:05:00 with its classification pending, counted from 11:50, and records no end at 11:50 itself
+
+#### Scenario: The funded instant is the Agreement's end
+
+- **GIVEN** a deal whose saved view's deadline is the Agreement's end, its pool stating a bound
+- **WHEN** the payment authority is out of reach past the Agreement's end
+- **THEN** reconciliation records the term end at the Agreement's end, and this rule records nothing
+
+### Requirement: An end on an unconfirmed funded instant resolves on the authority's later read
+
+An end recorded on an unconfirmed paid-through instant MUST keep its classification pending until a verified payment read decides it, and MUST be resolved through the pending-correction resolution without changing the recorded end's attribution. A verified read showing the payment authority's stop effective at or before the recorded end MUST resolve it as an echo of that stop, whatever instant the read reports the deal reserved through, recording the stop on the request as its controlling end, with the stop's classification and no filing. Where that stop's own classification is pending, the recorded end MUST stay pending, with nothing filed and no second end recorded, and each cycle's local reconciliation MUST try again, resolving it as the stop's echo once the stop is classified. Only a verified read showing no such stop and the deal funded past the recorded end, by a later funded instant or by a stop effective after it, MUST resolve it as the seller's failure and journal the seller's `delivery_end(cause=payee)` filing on the recorded end, delivered when the deal was available.
+
+#### Scenario: Funds had run out
+
+- **GIVEN** an end recorded at 12:15 with its classification pending, counted from a funded instant of 12:00
+- **WHEN** the payment authority becomes readable and shows the rate part's `terms` stop effective at 12:00
+- **THEN** the watch records the stop at 12:00 classified exhaustion, which governs, the 12:15 end resolves as its echo, and nothing is filed
+
+#### Scenario: The deal had in fact been funded
+
+- **GIVEN** the same pending end at 12:15
+- **WHEN** the payment authority becomes readable and shows the deal funded through 13:00, a top-up the storefront never saw having reserved it
+- **THEN** the 12:15 end resolves as the seller's failure and the seller's `delivery_end(cause=payee)` filing is journaled with the 12:15 end, delivered
+
+#### Scenario: A stop decides before the reserved instant
+
+- **GIVEN** an end recorded at 12:05 with its classification pending, counted from a pending stop at 11:50 on a deal reserved through 13:00
+- **WHEN** the payment authority becomes readable and shows the part's final stop effective at 11:50, and the deal still reserved through 13:00
+- **THEN** the watch records the stop at 11:50, which governs, the 12:05 end resolves as its echo, and nothing is filed
+
+#### Scenario: The stop the end echoes is itself pending
+
+- **GIVEN** an end recorded at 12:05 with its classification pending, counted from a funded instant of 11:50, on a reserved deal whose entitlements let nobody end it early
+- **WHEN** the payment authority becomes readable and shows the buyer's stop effective at 11:50, which the watch records with its classification pending
+- **THEN** the 12:05 end stays pending, nothing is filed and no other end is recorded, and once the stop is classified a later cycle's local reconciliation resolves the 12:05 end as its echo with the stop's classification
+
+### Requirement: Terminal settlement reaches end service through one step in both compute domains
+
+Each compute storefront MUST route the settlement worker's terminal outcomes for an Alkahest obligation through one terminal-settlement step that kit/deal-servicing owns and both domains compose with one compute-family classifier, and MUST NOT end delivery on a terminal outcome by any other route. `expired`, `reclaimed` and `failed` MUST end the deal's delivery at the instant the storefront observes them, recorded with the cause `settlement_<outcome>`, source `settlement` and a source identity naming the obligation, classified as a payment `terms` stop is: the term end when that instant is at or after the Agreement's end, exhaustion before it, both lawful. The step MUST decide from the record's own state before the outcome reported: a record whose collection succeeded MUST be taken as `collected`, and one whose reclaim succeeded as `reclaimed`, whatever outcome the worker passed. `collected` and `manual_required` MUST end nothing, and a `manual_required` obligation stays on settlement servicing's operator status. Any other outcome, and a terminal report whose record names no obligation or no Agreement it serves, MUST end nothing, the step logging a diagnosed refusal naming the obligation, where the record has one, and the outcome received. The step MUST drive the deal's physical end once it records an end. An end a marketplace 0.4.0 storefront recorded for a terminal settlement MUST keep its recorded classification.
+
+#### Scenario: An escrow fails before the Agreement's end
+
+- **WHEN** the settlement worker reports `failed` for an Alkahest obligation on day ten of a thirty-day VM deal, and on a bare-metal deal alike
+- **THEN** each storefront records an end at the instant it observed the outcome, with cause `settlement_failed`, classified exhaustion, files nothing, and drives the physical end
+
+#### Scenario: An escrow expires uncollected
+
+- **WHEN** the settlement worker reports `expired` for an Alkahest obligation after the Agreement's end
+- **THEN** the end is recorded and classified the term end, and the term end reconciliation recorded at the Agreement's end still governs
+
+#### Scenario: The worker cannot tell
+
+- **WHEN** the settlement worker reports `manual_required` for an Alkahest obligation
+- **THEN** no end is recorded, and the obligation stays on operator status
+
+#### Scenario: The seller is paid
+
+- **WHEN** the settlement worker reports `collected`
+- **THEN** no end is recorded
+
+#### Scenario: A collection reported as a generic terminal state
+
+- **WHEN** the settlement worker reports `terminal` or `ready` for an Alkahest obligation whose record shows its collection succeeded
+- **THEN** the step takes it as `collected`: no end is recorded and no refusal is logged
+
+#### Scenario: The worker reports a generic terminal state
+
+- **WHEN** the settlement worker reports `terminal`, or another outcome than the five it names, for an Alkahest obligation whose record shows neither a succeeded collection nor a succeeded reclaim, or reports an outcome for a record naming no Agreement
+- **THEN** no end is recorded, and the step logs a diagnosed refusal naming the obligation and the outcome
+
+#### Scenario: A pending terminal-settlement end from 0.4.0
+
+- **GIVEN** a VM deal whose terminal settlement a marketplace 0.4.0 storefront recorded with its classification pending
+- **WHEN** an upgraded storefront services the deal
+- **THEN** the end and its pending classification stay as recorded

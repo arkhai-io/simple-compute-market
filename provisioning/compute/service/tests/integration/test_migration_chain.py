@@ -59,6 +59,7 @@ from eventing import metadata as EventingMetadata
 from market_fulfillment.db import Base as FulfillmentBase
 from market_resource_pools.db import Base as PoolsBase
 from market_site.db import Base as SiteBase
+from market_site.migrations import RESERVATION_ACTIVATION_DEADLINE
 from vm_provisioning_adapter.db import Base as VmBase
 
 from .floor_database import create_floor_database, floor_ids, floor_snapshot
@@ -285,11 +286,12 @@ def test_every_mapped_table_and_column_is_one_the_chain_creates(tmp_path):
 
 # The migrations the marketplace 0.4.0 release's chain held: every one through
 # the SSH connections' version 3, but the job failure migration merged after
-# that release among the job authority's.
+# that release among the job authority's, and the reservation activation
+# deadline merged after it among the site ledger's.
 _THROUGH_0_4_0 = tuple(
     m
     for m in CHAIN.migrations[: CHAIN.migrations.index(SSH_CONNECTIONS_VERSION_3) + 1]
-    if m is not JOB_FAILURE
+    if m not in (JOB_FAILURE, RESERVATION_ACTIVATION_DEADLINE)
 )
 _AFTER_0_4_0 = tuple(m.id for m in CHAIN.migrations if m not in _THROUGH_0_4_0)
 _DROP = "20261129_001_drop_provisioning_replay_reservations"
@@ -347,6 +349,34 @@ def _rows(path: Path, query: str) -> list[tuple]:
         return connection.execute(query).fetchall()
     finally:
         connection.close()
+
+
+def test_a_0_4_0_lease_carries_no_activation_deadline(tmp_path):
+    """Nothing is backfilled: a lease the 0.4.0 release committed is due only
+    at its lease end, and a fresh database builds the column."""
+    database = _0_4_0_database(tmp_path / "provisioning.db")
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute(
+            "INSERT INTO capacity_reservations (capacity_reservation_id, units, state, "
+            "lease_start_utc, lease_end_utc) VALUES "
+            "('r-1', 1, 'leased', '2026-11-01T00:00:00+00:00', '2026-11-02T00:00:00+00:00')"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    report = migrate_database(create_engine(f"sqlite:///{database}"))
+
+    assert RESERVATION_ACTIVATION_DEADLINE.id in report.applied
+    assert _rows(
+        database,
+        "SELECT capacity_reservation_id, state, lease_end_utc, activation_deadline_utc "
+        "FROM capacity_reservations",
+    ) == [("r-1", "leased", "2026-11-02T00:00:00+00:00", None)]
+    fresh = tmp_path / "fresh.db"
+    migrate_database(create_engine(f"sqlite:///{fresh}"))
+    assert _snapshot(database) == _snapshot(fresh)
 
 
 def test_the_0_4_0_replay_table_is_dropped_and_the_file_compacted(tmp_path):

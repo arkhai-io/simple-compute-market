@@ -17,6 +17,7 @@ from market_deal_lifecycle_contracts.models import (
 
 from market_deal_servicing import DealWatch, DeliveryRecord, EndSession, SellerDeal, SellerSession
 from market_deal_servicing.evidence import transaction
+from market_deal_servicing.journal import payment_unobserved
 
 DEADLINE = 600
 
@@ -249,3 +250,22 @@ async def test_a_commit_allowed_before_the_deadline_is_held_while_the_deadline_a
     assert [item.source_ref for item in requests] == ["delivery-deadline"]
     [*_, latest] = [intent for intent in intents if intent.kind == "authorization"]
     assert DeliveryAuthorization.model_validate(latest.result).reason == "delivery ended"
+
+
+def unobserved_at(rig, negotiation_id, instant):
+    with transaction(rig["path"]) as conn:
+        session = EndSession(conn)
+        return payment_unobserved(session, session.read(negotiation_id), instant)
+
+
+async def test_an_end_at_any_instant_waits_for_an_observation_made_at_or_after_it(rig):
+    """The rule the deadline barrier applies at the deadline holds at any
+    instant another end names, such as a site's lapse report."""
+    register(rig, "rate", once_only=False)
+    register(rig, "once", once_only=True)
+    register(rig, "unprojected")
+    assert unobserved_at(rig, "rate", 640)
+    await poll_at(rig, 650, view())
+    assert unobserved_at(rig, "rate", 651) and not unobserved_at(rig, "rate", 650)
+    assert not unobserved_at(rig, "once", 900) and not unobserved_at(rig, "unprojected", 900)
+

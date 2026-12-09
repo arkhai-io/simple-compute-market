@@ -77,6 +77,12 @@ any result evaluation against a live system, and any finding schema. This change
 declares what a scenario is and proves the declarations are admissible. Nothing
 in it runs a scenario.
 
+## New paths
+
+The paths this change creates, each marked possible where its design decides whether it does:
+
+- `tools/issue-discovery/config/capacity/scenarios/`
+
 ## Impact
 
 - Affected specs: `test-compatibility`

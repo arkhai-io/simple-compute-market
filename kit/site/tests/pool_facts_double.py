@@ -23,6 +23,7 @@ class PoolRecord:
     enabled: bool
     deliverable_modes: frozenset[str] | None
     needs_host: bool
+    delivery_deadline_seconds: int | None = None
 
 
 class PoolFactsDouble:
@@ -45,6 +46,7 @@ class PoolFactsDouble:
         *,
         enabled: bool = True,
         needs_host: bool = False,
+        delivery_deadline_seconds: int | None = None,
     ) -> None:
         """Store pool ``pool_id``, delivering ``modes``."""
         self.pools[pool_id] = PoolRecord(
@@ -52,6 +54,7 @@ class PoolFactsDouble:
             enabled=enabled,
             deliverable_modes=frozenset(modes),
             needs_host=needs_host,
+            delivery_deadline_seconds=delivery_deadline_seconds,
         )
 
     def change(self, pool_id: str, **facts) -> None:

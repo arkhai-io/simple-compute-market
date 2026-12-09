@@ -109,6 +109,36 @@ authority pin in public config. Never put a seed or marketplace private key in
 TOML. The secret-file provider requires a current-user-owned regular file and
 refuses to overwrite an existing file during generation.
 
+Instead of generating a key, a person with an Arkhai account can sign in through the
+account service, which holds the account's key and writes it back into a profile.
+Name the account service in `[Account]`
+([marketplace identity configuration, "Account login"](../openspec/specs/marketplace-identity/configuration.md#account-login)):
+
+```toml
+[Account]
+issuer = "https://accounts.example.net"
+client_id = "arkhai-market-cli"
+```
+
+```bash
+# Sign in in the browser; the key and the session go to the OS keyring.
+market login
+# A machine with no browser: approve the printed code from another device.
+market login --device --credential-file "$buyer_secret_dir/account.key"
+```
+
+The first login creates a profile named `account` (or `--profile NAME`) bound to the
+account, holding its key, and selects it only if no profile is selected; otherwise it
+names `market profile select account`. Logging in again renews the session and changes
+nothing else. Login refuses a `--profile` that holds another key, and the environment
+provider, which cannot store. While a registry's descriptor lists your account
+service, every request to it carries your account certificate; when no fresh one can
+be had the request is sent without it and `market` warns, naming `market login`.
+`market logout` revokes the session at the account service and deletes it locally,
+keeping the profile and its key; if the account service cannot be reached it changes
+nothing, and `market logout --local` ends the session on this machine alone. An
+account-bound profile cannot be rotated.
+
 Settlement mechanisms are explicit and disabled by default.
 
 For Arkhai payments, configure `[Settlement.arkhai_payments]` and the separate

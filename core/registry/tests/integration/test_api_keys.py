@@ -220,10 +220,16 @@ class TestWriteGate(_GateBase):
     async def test_reads_open_when_only_write_gated(self, raw_client):
         assert (await _probe_read(raw_client)).status_code == 200
 
-    async def test_write_401_without_key(self, raw_client):
+    async def test_write_without_key_is_refused_naming_the_write_key(self, raw_client):
         resp = await _probe_write(raw_client)
+        assert resp.status_code == 403
+        assert resp.json()["code"] == "admission_required"
+        assert resp.json()["accepts"] == ["write_key"]
+
+    async def test_write_401_with_an_unknown_key(self, raw_client):
+        resp = await _probe_write(raw_client, headers={"Authorization": "Bearer not-a-key"})
         assert resp.status_code == 401
-        assert "API key" in resp.json()["detail"]
+        assert resp.json()["detail"] == "Invalid or revoked API key"
 
     async def test_write_403_with_read_key(self, raw_client):
         raw, _ = await self._mint(raw_client, scope="read")

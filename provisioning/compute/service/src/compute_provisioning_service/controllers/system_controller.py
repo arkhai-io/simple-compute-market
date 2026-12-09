@@ -12,11 +12,15 @@ other route is under ``/api/v1/system``:
 - ``POST /system/check-leases``: one lease lifecycle cycle, run whether or not
   the watchdog's timer is paused, answering its counts.
 - ``POST /system/fulfillment-convergence/{run-cycle,advance-cycle,pause,resume}``,
-  ``POST /system/lease-watchdog/{pause,resume}`` and
-  ``POST /system/event-delivery/{run-cycle,pause,resume}``: the workers' controls. A
-  cycle answers the convergence diagnostics before and after it; a pause or
-  resume answers the worker's pause state: whether its timer is held, and
-  whether it is at its gate with no timer cycle running.
+  ``POST /system/lease-watchdog/{pause,resume}``,
+  ``POST /system/event-delivery/{run-cycle,pause,resume}`` and
+  ``POST /system/capacity-reservation-watchdog/{run-cycle,pause,resume}``: the
+  workers' controls. A convergence cycle answers the convergence diagnostics
+  before and after it, and an event delivery cycle each consumer's report; a
+  pause or resume, and a capacity-reservation watchdog cycle, answers the
+  worker's pause state: whether its timer is held, and whether it is at its
+  gate with no timer cycle running. Pausing event delivery holds the inline
+  delivery a command or lease-watchdog cycle asks for too.
 
 Health and status answer 503 with their body when degraded. A worker control
 answers 503 while its worker is not composed, and 409 when the request
@@ -55,6 +59,7 @@ def make_system_routers(
     lease_lifecycle: Callable[[], Any],
     convergence_watchdog: Callable[[], Any],
     event_delivery: Callable[[], Any],
+    capacity_reservation_watchdog: Callable[[], Any],
 ) -> tuple[APIRouter, APIRouter]:
     """The root health router and the ``/system`` router, over accessors.
 
@@ -234,7 +239,10 @@ def make_system_routers(
         summary="Pause timer-driven event delivery cycles (admin)",
     )
     async def pause_event_delivery() -> WorkerPauseResponse:
-        """Hold the timer at its gate; ``run-cycle`` still runs a cycle."""
+        """Hold the timer at its gate, and every inline delivery a command or
+        lease-watchdog cycle asks for after this answers, so the service sends
+        the storefront nothing until ``run-cycle`` runs a cycle. An inline
+        delivery already under way completes."""
         worker = require(event_delivery, "event delivery")
         worker.pause()
         return pause_state(worker)
@@ -248,6 +256,39 @@ def make_system_routers(
         worker = require(event_delivery, "event delivery")
         worker.resume()
         return pause_state(worker)
+
+    @system_router.post(
+        "/capacity-reservation-watchdog/run-cycle",
+        response_model=WorkerPauseResponse,
+        summary="Run one capacity-reservation watchdog cycle, paused or not (admin)",
+    )
+    async def run_capacity_reservation_watchdog_cycle() -> WorkerPauseResponse:
+        """The watchdog's production cycle: every hold past its expiry lapses,
+        each recording its release event for delivery."""
+        watchdog = require(capacity_reservation_watchdog, "the capacity-reservation watchdog")
+        await watchdog.run_cycle()
+        return pause_state(watchdog)
+
+    @system_router.post(
+        "/capacity-reservation-watchdog/pause",
+        response_model=WorkerPauseResponse,
+        summary="Pause timer-driven capacity-reservation watchdog cycles (admin)",
+    )
+    async def pause_capacity_reservation_watchdog() -> WorkerPauseResponse:
+        """Hold the timer at its gate; ``run-cycle`` still runs a cycle."""
+        watchdog = require(capacity_reservation_watchdog, "the capacity-reservation watchdog")
+        watchdog.pause()
+        return pause_state(watchdog)
+
+    @system_router.post(
+        "/capacity-reservation-watchdog/resume",
+        response_model=WorkerPauseResponse,
+        summary="Resume timer-driven capacity-reservation watchdog cycles (admin)",
+    )
+    async def resume_capacity_reservation_watchdog() -> WorkerPauseResponse:
+        watchdog = require(capacity_reservation_watchdog, "the capacity-reservation watchdog")
+        watchdog.resume()
+        return pause_state(watchdog)
 
     return health_router, system_router
 

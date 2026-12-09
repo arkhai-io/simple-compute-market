@@ -5,6 +5,9 @@ rotation's nonce, so a retry after any later write finds the rotation it applied
 and changes nothing; each answers that rotation before the checks that govern
 applying a new intent, so a caller who lost its acknowledgement learns what
 happened however late its retry arrives.
+
+Rotation and retirement are decided by the registry's write rule, and neither
+grants to an account: on a gated registry each needs an operator's write key.
 """
 
 from __future__ import annotations
@@ -22,8 +25,8 @@ from sqlalchemy import desc, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from core_registry.api.admission import READ_ROLES, WRITE_ROLES, registry_core
-from core_registry.api.api_key_auth import require_read_access, require_write_access
+from core_registry.api.admission import READ_ROLES, WRITE_ROLES, admit_write, registry_core
+from core_registry.api.api_key_auth import require_read_access
 from core_registry.api.utils import (
     find_identity_binding,
     find_publisher_by_id,
@@ -167,7 +170,7 @@ async def rotate_publisher_identity(
 ):
     """Idempotently promote a replacement principal with bounded overlap."""
 
-    require_write_access(request, db)
+    admit_write(admitted, request, db, accounts=False)
     if db.get_bind().dialect.name == "sqlite":
         # SQLite ignores SELECT ... FOR UPDATE. End the read transaction the
         # access check opened, then serialize the ownership transition before
@@ -369,7 +372,7 @@ async def retire_publisher_identity(
 ):
     """Retire the overlap principal after the replacement acknowledges authority."""
 
-    require_write_access(request, db)
+    admit_write(admitted, request, db, accounts=False)
     rotation = (
         db.query(PublisherIdentityRotation)
         .filter(

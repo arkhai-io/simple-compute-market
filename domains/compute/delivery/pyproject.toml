@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-compute-delivery"
-version = "0.3.0"
+version = "0.3.1"
 license = "MIT"
 description = "The compute family's delivery order: one path from an accepted deal to available compute, behind domain ports."
 requires-python = ">=3.12,<3.14"
@@ -14,9 +14,10 @@ dependencies = [
     "arkhai-kit-deal-lifecycle>=0.5.0",
     "arkhai-kit-deal-lifecycle-contracts>=0.1.0",
     # End service, admission, the end journal and seller evidence: the path
-    # relies on end service asking the payment adapter for every deal and
-    # holding back an answer that changed at an unchanged revision.
-    "arkhai-kit-deal-servicing>=0.4.0",
+    # relies on end service asking the payment adapter for every deal, holding
+    # back an answer that changed at an unchanged revision, and never selecting
+    # an echo of another request as the deal's end.
+    "arkhai-kit-deal-servicing>=0.5.0",
     # CapacityEffects and the listing's durable capacity binding.
     "arkhai-kit-capacity-publication>=0.13.0",
     # The site's refusal and unauthenticated-answer errors the path classifies.
@@ -24,7 +25,7 @@ dependencies = [
     # Fulfillment request, acceptance, status and lease wire models.
     "arkhai-compute-provisioning-contracts>=0.18.0",
     # Canonical JSON for the evidence bodies the end hand-off retains.
-    "arkhai-kit-identity==0.6.0",
+    "arkhai-kit-identity==0.7.0",
     "pydantic>=2.7",
 ]
 
@@ -48,4 +49,23 @@ dev = [
     # hosted payments adapter over the kit's fake payments service.
     "arkhai-kit-alkahest>=0.13.0",
     "arkhai-kit-arkhai-payments>=0.8.0",
+    # The commit's clock tests (tests/integration/test_commit_clocks.py) run
+    # the path against a real site, in process, on a clock of the site's own.
+    # None of these is a dependency of the wheel.
+    # The site's capacity router and ledger, the far side of the commit.
+    "arkhai-kit-site>=0.15.0",
+    # The admission core the router is mounted under, and its replay store.
+    "arkhai-kit-authenticated-requests>=0.1.0",
+    # Migrates the site ledger's schema and the replay store's table.
+    "arkhai-kit-schema-migrations>=0.2.0",
+    # AggregateCapacityClient, the storefront's production commit client.
+    "arkhai-core-storefront>=0.20.0",
+    # The site's process clock, set apart from the storefront's by an offset.
+    "arkhai-injected-time>=0.1.0",
+    # The application the router is mounted in.
+    "fastapi>=0.115.0",
+    # ASGITransport: the typed client reaches that application in memory.
+    "httpx>=0.27",
+    # The site ledger's engine and sessions.
+    "sqlalchemy>=2.0",
 ]

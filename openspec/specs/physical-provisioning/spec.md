@@ -4140,6 +4140,85 @@ MUST be answered with it before the pool's delivery is checked.
   job
 - **THEN** the service answers that job and submits no second one
 
+### Requirement: A storefront hears from its site only through steps a pause holds
+
+Compute provisioning MUST send to a storefront only through its event delivery worker's consumers. A command or lease-watchdog cycle that records a lease-end or capacity-released event MUST, while event delivery is not paused, run the storefront consumers' delivery cycles for it before returning; a delivery that fails there MUST be logged, MUST NOT fail the command or cycle, and MUST be retried on the worker's timer. While event delivery is paused the event MUST stay recorded for the worker, and `POST /api/v1/system/event-delivery/run-cycle` MUST run its delivery attempt. A pause MUST hold every inline delivery that starts after the pause is acknowledged; an inline delivery already under way when the pause lands MAY still complete, and the worker's gate MAY count its timer cycles only. The capacity-reservation watchdog, which records a hold's expiry, MUST hold its timer at a gate while paused and MUST offer, through route contracts the provisioning client binds, a pause, a resume and one cycle that runs its production cycle, answering whether it is paused and at its gate, as the lease watchdog does.
+
+#### Scenario: A terminate while event delivery is paused
+
+- **GIVEN** event delivery paused, and the storefront reachable and accepting reports
+- **WHEN** the administrator terminates a lease
+- **THEN** the lease's end is recorded and its signed report is not sent to the storefront
+- **AND** one event-delivery cycle sends it, with its original identity and instant
+
+#### Scenario: A stepped watchdog cycle while event delivery is paused
+
+- **GIVEN** event delivery and the lease watchdog paused, a lease past its end, and the storefront reachable and accepting reports
+- **WHEN** one lease-watchdog cycle is stepped
+- **THEN** the lease's end and release are recorded and neither event reaches the storefront until event delivery is stepped
+
+#### Scenario: Unpaused delivery is unchanged
+
+- **GIVEN** the storefront reachable and accepting reports
+- **WHEN** event delivery is running and a command records a lease's end
+- **THEN** the report is delivered before the command returns, as before
+
+#### Scenario: The capacity-reservation watchdog is held
+
+- **GIVEN** the capacity-reservation watchdog paused and at its gate, and a hold past its expiry
+- **WHEN** no cycle is stepped
+- **THEN** the watchdog records no expiry
+- **AND** one stepped cycle expires the hold and records its event for delivery
+
+### Requirement: The lease watchdog releases a lease the site reports due
+
+The lease watchdog MUST act on the site's due read. Every transition the lease lifecycle makes out of `leased` for a lease it read as due — releasing it directly where nothing was dispatched, recording a release failure, or beginning to release it — MUST pass what the due read observed of the lease through the site authority port, and MUST be made before any provider effect of that transition. A lease whose transition the site refuses MUST be left untouched for a later cycle. A lease claimed at its activation deadline MUST follow the same release lifecycle and release guard as a lease claimed at its end, with provider calls outside the ledger's transactions. An activation deadline MUST NOT end a lease whose activation is recorded.
+
+#### Scenario: A storefront stops before delivery
+
+- **WHEN** an unactivated lease with nothing dispatched passes its activation deadline and the watchdog's release succeeds
+- **THEN** the lease is released through the ordinary guarded path, needing neither a storefront nor a payment service to do so
+
+#### Scenario: A storefront stops after activation
+
+- **WHEN** an activated lease passes its activation deadline with its lease end still ahead
+- **THEN** the watchdog does not release it
+
+#### Scenario: A create is in flight at the deadline
+
+- **WHEN** a lease is claimed at its activation deadline while its create operation is still in flight
+- **THEN** the lifecycle adopts the create's result and completes teardown, and capacity is not freed ahead of proven release
+
+#### Scenario: Activation lands between the due read and the release
+
+- **WHEN** the watchdog reads an unactivated lease as due at its deadline, and the lease is activated before the lifecycle releases it
+- **THEN** the site refuses the transition, no report or provider call is made, and the lease runs to its end
+
+### Requirement: An activation lapse is reported as an intended lease end
+
+The lease lifecycle MUST build the end context of a lease it claimed from what the due read observed: where the activation deadline made the lease due, the `lease_ended` report MUST state the activation-lapse cause, that deadline as its claimed deadline, and the phase naming the activation deadline; where the lease end made it due, it MUST state `expiry`, the end and phase `lease`. Where the deadline and the end are the same instant, the end MUST be reported. The report MUST state an intended end, as every `lease_ended` report does, and MUST NOT authorize a payment effect or be a prerequisite of the seller's `delivery_end` filing. A release failure recorded after a lapse claim MUST keep the lapse's phase under cause `release_failed`, and a failure recorded straight from `leased` MUST follow the lapse's own report, recorded in the same transaction, never stand in its place.
+
+#### Scenario: The watchdog claims an activation lapse
+
+- **WHEN** the watchdog's claim of an unactivated lease at its activation deadline succeeds
+- **THEN** the site records one `lease_ended` report carrying the lapse's cause, the deadline and its phase
+- **AND** capacity return is still reported separately, once release is proven
+
+#### Scenario: The release fails at the claim
+
+- **WHEN** the watchdog claims an unactivated lease at its activation deadline and the release decision is `UNRELEASABLE`
+- **THEN** the site records the lapse's report, then a report with the lapse's phase under cause `release_failed`, and the lease is `release_failed`
+
+#### Scenario: Deadline and end coincide
+
+- **WHEN** an unactivated lease's activation deadline and its lease end are the same instant and the watchdog claims it
+- **THEN** the report states `expiry` and phase `lease`
+
+#### Scenario: No report has reached the storefront
+
+- **WHEN** a deal misses its delivery deadline and no `lease_ended` report has reached its storefront
+- **THEN** nothing the site provides makes the seller's `delivery_end` filing wait for one
+
 ## Evidence
 
 - Bare-metal obligation servicing resolved from the accepted Agreement: `domains/bare_metal/storefront/tests/test_obligation_servicing.py` and `test_app_composition.py`.
@@ -4147,7 +4226,7 @@ MUST be answered with it before the pool's delivery is checked.
 - Multidimensional scheduling eligibility, including secondary-dimension rejection and GPU-only requests: `provisioning/compute/service/tests/integration/test_scheduling_composition.py`.
 - Persisted asynchronous job lifecycle and polling: `provisioning/compute/service/tests/integration/test_vms_api.py`.
 - Executor-specific release, failed-release capacity retention, retry, and force release: `provisioning/compute/service/tests/integration/test_bare_metal_leases_api.py`, `test_leases_api.py`, and `test_ledger_lease_lifecycle.py`.
-- Adapter composition and generic import boundaries: `provisioning/compute/service/tests/unit/test_composition.py` and `test_import_boundaries.py`.
+- Adapter composition and generic import boundaries: `provisioning/compute/service/tests/unit/test_authority_composition.py`, `test_route_table_composition.py`, and `test_import_boundaries.py`.
 - VM sizing precedence (committed reservation, pool default, unset), relay access-path selection, and teardown from the lease: `domains/vms/provisioning/adapter/tests/unit/test_vm_fulfillment_plan.py` (`TestSizingPrecedence`, `TestRelayAccessPath`, `TestTeardown`); the delivered credentials and endpoint: `provisioning/compute/service/tests/integration/test_fulfillment_api.py::TestStatusAndResultQueries`.
 - Relay administration, token confidentiality, rebinding, and definition-document reconciliation: `provisioning/compute/tests/integration/test_relay_administration.py`, `test_relay_port_allocator.py`, and `test_relay_port_leases.py`, over the family's own schema; VM's pool configuration's relay reference, `domains/vms/provisioning/adapter/tests/integration/test_relay_pool_configuration.py`; through the canonical client, `provisioning/compute/service/tests/integration/test_relays_api.py`; the service's importer, `provisioning/compute/service/tests/integration/test_definition_document_digest.py` and `test_definition_document_restart_safety.py`.
 - Relay ports held through fulfillment convergence, including a failed creation, and the reservation-released predicate reconciliation is given: `provisioning/compute/service/tests/integration/test_fulfillment_convergence.py`; their return with a reservation's capacity: `provisioning/compute/tests/integration/test_release.py` and `kit/site/tests/integration/test_ledger.py`.

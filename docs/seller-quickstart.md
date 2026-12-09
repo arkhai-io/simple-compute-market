@@ -783,9 +783,20 @@ perform these reads before deciding whether to retry the same close request.
 ## Offering on-demand and spot
 
 A storefront settling in Arkhai payments can also sell VMs by the period: an
-on-demand option, which runs until the buyer stops it or its balance runs out, and
-a spot option, which the seller may also stop after a notice. Both are paid period
-by period from the buyer's prepaid payments balance, up to the agreed term. The VM
+on-demand option, which runs until an effective stop is recorded by the payment
+authority or its agreed term ends, and a spot option, which the seller may also
+stop after a notice. Both are paid period by period from the buyer's prepaid payments balance,
+up to the agreed term. A seller does not infer a stop from a balance; recurring
+service follows verified payment-authority observations. A pool may optionally
+set `unconfirmed_funding_seconds` to bound service past the last verified funded
+instant when no verified read confirms further funding or a stop. When the
+storefront resolves the pool's value as omitted or `none`, the bound is absent;
+no default is inferred. The storefront reads the bound from the deal's
+pool at first registration. If that projection cannot yet be read, it retries
+each servicing cycle; once resolved, the bound stays with the deal. See the
+operator handbook's [Pool definitions](operator-handbook.md#pool-definitions) and
+[Serving rate deals](operator-handbook.md#serving-rate-deals) for configuration and
+handling. The VM
 storefront chart's production example,
 [`helm/charts/storefront/examples/production-values.yaml`](../helm/charts/storefront/examples/production-values.yaml),
 offers both. Under Compose, add these tables to the payments-only configuration

@@ -66,6 +66,7 @@ from market_storefront.contact_exchange import (
     build_vm_introduction_delivery,
 )
 from market_storefront.controllers.lease_reports import router as lease_reports_router
+from market_storefront.deal_lifecycle import pool_bound_reader
 from market_storefront.domain_runtime import validate_vm_storefront_domain
 from market_storefront.admission import PUBLIC_PATHS
 from market_storefront.admission import core as admission_core
@@ -283,6 +284,8 @@ def _build_settlement_composition(
     alkahest_clients,
     marketplace_signer,
     chain_probe=None,
+    delivery_deadline_for_pool=None,
+    pool_bound=None,
 ):
     from market_storefront.domain_runtime import build_settlement_runtime
 
@@ -292,6 +295,8 @@ def _build_settlement_composition(
         alkahest_clients=alkahest_clients,
         marketplace_signer=marketplace_signer,
         chain_probe=chain_probe,
+        delivery_deadline_for_pool=delivery_deadline_for_pool,
+        pool_bound=pool_bound,
     )
 
 
@@ -413,6 +418,14 @@ def _build_vm_services(
         alkahest_clients=alkahest_clients,
         marketplace_signer=marketplace_signer,
         chain_probe=alkahest_chain_probe,
+        # Publication caps each compute option's delivery deadline at the one
+        # its pool's site projects, as the projection state holds it.
+        delivery_deadline_for_pool=lambda site_id, pool_id: site_projections.pool_delivery_deadline(
+            site_id, pool_id,
+        ),
+        # A deal's unconfirmed-funding bound is its pool's, read from the same
+        # held projection at registration and while it is unresolved.
+        pool_bound=pool_bound_reader(site_projections),
     )
     negotiation_runtime = build_vm_negotiation_runtime(
         domain,

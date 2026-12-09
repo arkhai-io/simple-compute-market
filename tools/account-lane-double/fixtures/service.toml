@@ -1,0 +1,31 @@
+# The account lane double's identity as an account service, its client and its
+# control token.
+#
+# Every value in this file is a public deterministic development value, committed
+# for end-to-end lanes. Never use one on a public network, and never pin the
+# signing key below at a registry outside a lane.
+
+# The issuer the double answers as: a lane-private service name that resolves only
+# inside a lane, served under the lane CA. Its metadata names every endpoint
+# beneath it.
+issuer = "https://account-double:8443"
+
+# The one OAuth public client the double serves.
+client_id = "arkhai-market-cli"
+
+# A superseded refresh token is refused at any time. Presented within this many
+# seconds of lane time from the refresh that superseded it, the end included, it
+# revokes nothing; presented later, it revokes its session.
+refresh_reuse_grace_seconds = 10
+
+# The seed the double signs account certificates with: the SHA-256 of the label
+# "arkhai.market account lane double issuer key lane-2026-12-a". The key it
+# yields, which a lane's registry pins under kid below, is stated beside it, and
+# the double refuses to start if they disagree.
+signing_kid = "lane-2026-12-a"
+signing_seed = "37b7471519361dbb683b2e2c11bb36f4a6052941efb6a905885f4da5f177d5cc"
+signing_key_x = "sJNa-Vb3aiq5-b1eVM1RPMmSGzXzyHyP6UzQfaORhtE"
+
+# The bearer token of the double's control routes under /test/, on its
+# lane-private port.
+control_token = "account-lane-double-control-public-development-token"

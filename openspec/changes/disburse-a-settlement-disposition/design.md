@@ -14,7 +14,7 @@ See proposal.md — Why. The constraints that shape the approach:
   (`kit/settlement-runtime/src/market_settlement_runtime/sqlite_repository.py:1052-1105`),
   not in Python. Whatever replaces it has to stay a single-statement-visible predicate over
   one row plus the operation journal.
-- Alkahest's splitter arbiters are registered (`kit/alkahest/.../claims.py:143-199`) and take
+- Alkahest's splitter arbiters are registered (`kit/alkahest/src/market_alkahest/claims.py:143-199`) and take
   the split from an oracle's decision, not from the escrow. Any design that computes a split
   in the runtime contradicts the mechanism that already implements one.
 - `contact-exchange.v1` obligations carry no amount and invoke no funding machinery at all.

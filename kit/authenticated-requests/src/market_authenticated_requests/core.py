@@ -4,7 +4,8 @@ One core serves an authority in both forms. It verifies a request under
 ``kit/identity``'s version 3 profile, checks the route's operation and resource
 against what the request states, the audience against the authority's own signing
 principal, freshness, and the caller's role and principal against the authority's
-trust; reserves the request in the replay store; and answers every request that
+trust, and the account certificate the request carries against the issuers the
+authority trusts; reserves the request in the replay store; and answers every request that
 carries a request identity signed, refusals, recorded outcomes, and a handler's
 failure included. A request carrying no request identity -- a version 2 request
 among them -- is answered unsigned, since no identity may be invented to sign it.
@@ -17,6 +18,16 @@ before its admission outside the replay store.
 
 A request's ``@query`` is verified against the raw query string the authority
 received, which the wrapper and a route's admission hand the core as it arrived.
+
+Who signed is authenticated here, apart from what a signer may do, which each route
+decides. A request carrying ``Market-Account`` has its certificate verified at the
+core's own clock on every arrival, an exact retry included, before the request is
+reserved, and the verified account is admitted beside the principal; an authority
+trusting no issuer refuses every certificate, since a receiver that checks a
+message whole cannot ignore a credential it was handed. A failed certificate is
+refused with a signed 401 naming the check, as the core's other authentication
+refusals are. The request hash leaves the certificate out, so a retry re-signed with
+a refreshed certificate, or none, is the same request.
 
 A public operation's request states a request identity and carries no signature,
 audience, origin or content digest; the core answers it signed over that identity,
@@ -32,12 +43,15 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 import injected_time
 from market_identity import (
+    AccountCheck,
+    AccountIssuer,
+    AccountView,
     ExactRetry,
     Identity,
     RequestBinding,
@@ -50,6 +64,7 @@ from market_identity import (
     principal_text,
     sign_market_response,
     stated_request_binding,
+    verify_account_certificate,
     verify_market_request,
 )
 from market_identity.wire import REQUEST_PROFILE, RefusalCode
@@ -147,7 +162,9 @@ class Admitted:
     ``record`` and ``body`` are the request's evidence record and exact body, for
     a handler that keeps the request before it answers. ``exact_retry`` tells the
     handler it serves an exact retry of a request it has seen, which only a re-run
-    route dispatches.
+    route dispatches. ``account`` is the account the request's certificate
+    authenticated, ``None`` when it carried none; what it grants is the route's
+    policy.
     """
 
     request: VerifiedRequest
@@ -156,6 +173,7 @@ class Admitted:
     binding: RouteBinding
     attempt: Attempt
     exact_retry: bool
+    account: AccountView | None = None
     renewal: Renewal | None = field(default=None, repr=False)
 
     @property
@@ -189,6 +207,10 @@ class AdmissionCore:
     ``signer`` gives the authority's signing identity, whose principal a
     request's audience must list. ``trust`` gives whom it trusts in a role.
     ``store`` is the replay store bound to the authority's own database.
+    ``account_issuers`` are the account services whose certificates the authority
+    authenticates accounts from, none by default: a sequence, or a callable giving
+    them, read at each admission, for an authority that binds its issuers at
+    startup as it binds its signer.
     ``time_setting_operation`` names the operation that sets the time under
     injected time: while the installed source is settable, its request is
     exempt from both freshness bounds, every other check kept. ``clock`` is the
@@ -212,8 +234,14 @@ class AdmissionCore:
         clock: Callable[[], int] = injected_time.now,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         on_signed_outcome: Callable[[SignedOutcome], None] | None = None,
+        account_issuers: Sequence[AccountIssuer] | Callable[[], Sequence[AccountIssuer]] = (),
     ) -> None:
         self._settings = settings if settings is not None else AuthenticatedRequestsSettings()
+        if callable(account_issuers):
+            self._account_issuers = account_issuers
+        else:
+            fixed = tuple(account_issuers)
+            self._account_issuers = lambda: fixed
         self._signer = signer
         self._trust = trust
         self._max_skew = max_skew_seconds
@@ -375,6 +403,22 @@ class AdmissionCore:
             return self.answer(
                 route, 403, {"detail": _VERIFICATION_DETAIL[VerificationCode.WRONG_PRINCIPAL]}, verified=verified
             )
+        account = None
+        if request.account is not None:
+            # Verified on every arrival, before the replay store answers a retry from
+            # its recorded outcome: an invalid covered field is never accepted on
+            # that path, and a retry carries whatever certificate its caller holds.
+            authenticated = verify_account_certificate(
+                request.account, principal=request.principal, issuers=self._account_issuers(), now=self._clock()
+            )
+            if isinstance(authenticated, AccountCheck):
+                return self.answer(
+                    route,
+                    401,
+                    {"code": RefusalCode.ACCOUNT_CERTIFICATE_REFUSED.value, "check": authenticated.value},
+                    verified=verified,
+                )
+            account = authenticated
         try:
             admission = self._replay.admit(
                 Entry(
@@ -406,6 +450,7 @@ class AdmissionCore:
                 binding=binding,
                 attempt=admission.attempt,
                 exact_retry=admission.exact_retry,
+                account=account,
             )
             if binding.exact_retry is ExactRetry.RECORDED:
                 # A recorded request is never dispatched twice, so its lease must

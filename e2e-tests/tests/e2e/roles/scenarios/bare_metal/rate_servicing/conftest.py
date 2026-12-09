@@ -1,9 +1,10 @@
 """Fixtures every bare-metal rate servicing row takes; each module names its own row.
 
-A row module supplies ``rate_row``: the seller's notice its option states, and
-whether it pays from the lane's second payer. Each row's driver seeds a pool and
-machine of its own. The purchase, its driver and its cleanup are the bare-metal
-recurring purchase's (``test_bare_metal_recurring_purchase.py``) over that row.
+A row module supplies ``rate_row``: the seller's notice its option states,
+whether it pays from the lane's second payer, and the unconfirmed-funding bound
+its pool states, if any. Each row's driver seeds a pool and machine of its own.
+The purchase, its driver and its cleanup are the bare-metal recurring purchase's
+(``test_bare_metal_recurring_purchase.py``) over that row.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from market_pool_overrides import SyncPoolOverrideClient
 
 from tests.e2e.roles.buyer_cli import BuyerCli
 from tests.e2e.roles.helpers.cleanup import run_cleanup
+from tests.e2e.roles.helpers.mediation import MediationTarget, configured_mediation
 from tests.e2e.roles.helpers.payments import configured_payments, payment_setting
 from tests.e2e.roles.helpers.rate_servicing_stages import RateServicingState
 from tests.e2e.roles.helpers.recurring_purchase_stages import recurring_purchase_cleanup
@@ -41,6 +43,10 @@ class RateRow:
     payee_notice_seconds: int | None = None
     #: The row pays from the lane's second payer, which it funds itself.
     rate_payer: bool = False
+    #: The ``unconfirmed_funding_seconds`` tag the row's pool states, a whole
+    #: number of seconds or ``none``, written before the row's deal is
+    #: registered; the pool states nothing when unset.
+    unconfirmed_funding: int | str | None = None
 
 
 @dataclass
@@ -58,6 +64,14 @@ def payments_config() -> ArkhaiPaymentsConfig:
     assert config.livemode is False
     assert payment_setting("SELLER_ACCOUNT"), "PAYMENTS.SELLER_ACCOUNT is required for the pool override"
     return config
+
+
+@pytest.fixture(scope="module")
+def mediation_target() -> MediationTarget:
+    """The lane's mediation target, which a seller's filing is read from: a
+    blocked skip when none is configured, a failure when the lane's own is not
+    ready."""
+    return configured_mediation()
 
 
 @pytest.fixture(scope="module")
@@ -116,6 +130,7 @@ def deal_driver(
         seller_account=str(payment_setting("SELLER_ACCOUNT")),
         dispute_window=str(payment_setting("DISPUTE_WINDOW", "P7D")),
         payee_notice_seconds=rate_row.payee_notice_seconds,
+        unconfirmed_funding=rate_row.unconfirmed_funding,
     )
 
 

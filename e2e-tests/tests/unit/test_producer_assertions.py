@@ -13,13 +13,20 @@ event sequence.
 
 from __future__ import annotations
 
+import base64
 import copy
+import tomllib
+from pathlib import Path
 from typing import Any, Callable
 
 import pytest
+from joserfc import jwk
+from market_identity import AccountIssuer, Ed25519Signer, account_thumbprint
+from market_identity.fixtures.accounts import development_issuer_key, sign_certificate
 
 from tests.e2e.roles.helpers.producer_assertions import (
     ABSENT,
+    assert_account_login,
     assert_funds_exhausted,
     assert_payee_stop,
     assert_payee_stop_pending,
@@ -112,6 +119,102 @@ def _cases() -> list[tuple[str, dict[str, Any], Callable[[dict[str, Any]], None]
 
 CASES = _cases()
 IDS = [name for name, _, _ in CASES]
+
+
+@pytest.fixture
+def account_login_output() -> tuple[dict, AccountIssuer, Ed25519Signer, dict, dict, jwk.OKPKey]:
+    root = Path(__file__).resolve().parents[3]
+    fixture = tomllib.loads((root / "tools/account-lane-double/fixtures/service.toml").read_text())
+    signer = Ed25519Signer(b"a" * 32)
+    subject = "7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77"
+    audience = "urn:arkhai:market"
+    issuer = AccountIssuer.model_validate({
+        "issuer": fixture["issuer"], "audience": audience,
+        "keys": [{
+            "kty": "OKP", "crv": "Ed25519", "kid": fixture["signing_kid"],
+            "x": fixture["signing_key_x"],
+        }],
+    })
+    profile = {
+        "account": {"issuer": issuer.issuer, "subject": subject},
+        "primary_principal": signer.identity.model_dump(mode="json"),
+    }
+    header = {"typ": "at+jwt", "alg": "EdDSA", "kid": fixture["signing_kid"]}
+    claims = {
+        "iss": issuer.issuer, "aud": audience, "sub": subject,
+        "iat": T0, "exp": T0 + 1800, "cnf": {"jkt": account_thumbprint(signer.identity)},
+    }
+    seed = bytes.fromhex(fixture["signing_seed"])
+    key = jwk.OKPKey.import_key({
+        "kty": "OKP", "crv": "Ed25519", "kid": fixture["signing_kid"],
+        "x": fixture["signing_key_x"], "d": base64.urlsafe_b64encode(seed).rstrip(b"=").decode(),
+    })
+    return profile, issuer, signer, header, claims, key
+
+
+def test_login_assertion_accepts_the_issuer_signed_certificate(account_login_output) -> None:
+    profile, issuer, signer, header, claims, key = account_login_output
+    certificate = sign_certificate(header, claims, key)
+    assert_account_login(profile, certificate, principal=signer.identity,
+                         issuer=issuer, subject=claims["sub"], now=T0)
+
+
+@pytest.mark.parametrize(("name", "value", "expected"), [
+    ("typ", "JWT", "at+jwt"),
+    ("alg", "RS256", "EdDSA"),
+    ("iss", "https://accounts.example.net", "https://account-double:8443"),
+    ("aud", "urn:example:other", "urn:arkhai:market"),
+    ("sub", "another subject", "7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77"),
+])
+def test_login_assertion_reports_both_values_of_an_exact_claim(
+    account_login_output, name: str, value: str, expected: str,
+) -> None:
+    profile, issuer, signer, header, claims, key = account_login_output
+    subject = claims["sub"]
+    (header if name in header else claims)[name] = value
+    certificate = sign_certificate(header, claims, key)
+    with pytest.raises(AssertionError) as refused:
+        assert_account_login(profile, certificate, principal=signer.identity,
+                             issuer=issuer, subject=subject, now=T0)
+    assert f"certificate.{name}: expected {expected!r}, got {value!r}" in str(refused.value)
+
+
+def test_login_assertion_names_a_thumbprint_that_does_not_match(account_login_output) -> None:
+    profile, issuer, signer, header, claims, key = account_login_output
+    expected = claims["cnf"]["jkt"]
+    differing = account_thumbprint(Ed25519Signer(b"b" * 32).identity)
+    claims["cnf"]["jkt"] = differing
+    with pytest.raises(AssertionError) as refused:
+        assert_account_login(profile, sign_certificate(header, claims, key),
+                             principal=signer.identity, issuer=issuer, subject=claims["sub"], now=T0)
+    assert all(value in str(refused.value) for value in ("certificate.cnf.jkt", expected, differing))
+
+
+def test_login_assertion_names_a_lifetime_other_than_thirty_minutes(account_login_output) -> None:
+    profile, issuer, signer, header, claims, key = account_login_output
+    claims["exp"] = T0 + 1200
+    with pytest.raises(AssertionError, match=r"certificate.exp - iat: expected 1800 .*got 1200"):
+        assert_account_login(profile, sign_certificate(header, claims, key),
+                             principal=signer.identity, issuer=issuer, subject=claims["sub"], now=T0)
+
+
+def test_login_assertion_requires_a_signature_from_the_pinned_issuer(account_login_output) -> None:
+    profile, issuer, signer, header, claims, _ = account_login_output
+    another_key = development_issuer_key(label=header["kid"])
+    with pytest.raises(AssertionError, match="certificate verification: expected 'valid', got 'signature'"):
+        assert_account_login(profile, sign_certificate(header, claims, another_key),
+                             principal=signer.identity, issuer=issuer, subject=claims["sub"], now=T0)
+
+
+@pytest.mark.parametrize("name", ["account.issuer", "account.subject", "primary_principal"])
+def test_login_assertion_names_a_disagreeing_profile_field(account_login_output, name: str) -> None:
+    profile, issuer, signer, header, claims, key = account_login_output
+    expected = field(profile, name)
+    changed = _set(profile, name, "different")
+    with pytest.raises(AssertionError) as refused:
+        assert_account_login(changed, sign_certificate(header, claims, key),
+                             principal=signer.identity, issuer=issuer, subject=claims["sub"], now=T0)
+    assert all(value in str(refused.value) for value in (f"profile.{name}", repr(expected), "'different'"))
 
 
 def _set(output: dict[str, Any], path: str, value: Any) -> dict[str, Any]:

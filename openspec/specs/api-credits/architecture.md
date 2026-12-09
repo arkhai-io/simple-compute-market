@@ -94,7 +94,7 @@ legacy DTOs and the site ledger's existing correlation API retain escrow names.
 ## Implementation composition
 
 The storefront talks to the credits service through one domain-owned
-HTTP client, `CreditsServiceClient` (`domains/apicredits/settlement/credits_client.py`),
+HTTP client, `CreditsServiceClient` (`domains/apicredits/src/arkhai_apicredits/settlement/credits_client.py`),
 constructed once at the storefront's composition boundary
 (`apicredits_storefront/services/credits_service_client.py`'s
 `get_credits_service_client()`) and reused by every settlement and

@@ -775,9 +775,19 @@ storefront must declare `[Settlement.rate_servicing.arkhai_payments]` and
 billing period, reserve-ahead interval, account, asset, approval window,
 delivery deadline, and dispute window. A clause with
 `recurring.payee_notice_seconds` is Spot; without it, it is On-demand. The
-buyer is billed per period from prepaid TEST balance. The buyer's
-`market --config <buyer.toml> bare-metal end --run-id <run-id> --config
-<buyer.toml>` requests its stop under the accepted terms. For Spot only, the seller's notice command is
+buyer is billed per period from prepaid TEST balance. Recurring service
+follows verified payment-authority observations: a seller does not infer a stop
+from the balance. A pool may optionally set `unconfirmed_funding_seconds` to bound
+service past the last verified funded instant when no verified read confirms
+further funding or a stop. When the storefront resolves the pool's value as
+omitted or `none`, the bound is absent; no default is inferred. The storefront
+reads the bound from the deal's pool at first registration. If that projection cannot yet be read, it retries
+each servicing cycle; once resolved, the bound stays with the deal. See the
+operator handbook's [Pool definitions](operator-handbook.md#pool-definitions) and
+[Serving rate deals](operator-handbook.md#serving-rate-deals) for configuration and
+handling. The buyer's `market --config <buyer.toml> bare-metal end --run-id
+<run-id> --config <buyer.toml>` requests its stop under the accepted terms. For
+Spot only, the seller's notice command is
 `bare-metal-storefront deals preempt <negotiation-id> --operation-key <stable-key>`;
 retry with the same key and do not use it to end an On-demand deal. The buyer
 quickstart's [On-demand and spot](buyer-quickstart.md#7-on-demand-and-spot)

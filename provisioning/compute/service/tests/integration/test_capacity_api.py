@@ -8,6 +8,7 @@ from __future__ import annotations
 from compute_provisioning_ansible import ssh_connection
 
 import itertools
+import uuid
 from typing import Any
 
 import pytest
@@ -645,6 +646,69 @@ async def test_site_resource_pools_projection_surfaces_pool_metadata(
 
 
 @pytest.mark.asyncio
+async def test_the_projection_carries_the_deadline_each_pool_resolves_and_commits_meet(
+    capacity: CapacityApi, client_and_queue,
+):
+    """The projected deadline is the one the ledger bounds a commit with: a VM
+    pool stating nothing projects its provider's default, a pool stating
+    ``none`` projects no key, and a commit above the projected value is refused
+    while one at it is recorded."""
+    provisioning_client, _ = client_and_queue
+    for pool_id, tags in (
+        ("vm-defaulted", {}),
+        ("vm-unbounded", {"delivery_deadline_seconds": "none"}),
+    ):
+        await provisioning_client.pools.create_pool(
+            PoolCreate(
+                id=pool_id,
+                label=pool_id,
+                provider="vm.ansible",
+                policy_tags={
+                    "advertisable_modes": ["vm"],
+                    "deliverable_modes": ["vm"],
+                    "capacity_backing": "backed",
+                    **tags,
+                },
+                provider_config={"playbook_path": "playbooks/vm-operations.yaml"},
+            )
+        )
+    await capacity.register_hosts("kvm-deadline-1", "kvm-deadline-2")
+    await capacity.register(
+        "deadline-defaulted-001", pool_id="vm-defaulted", total_units=8,
+        host_id="kvm-deadline-1",
+    )
+    await capacity.register(
+        "deadline-unbounded-001", pool_id="vm-unbounded", total_units=8,
+        host_id="kvm-deadline-2",
+    )
+
+    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    data = await remote.resource_pool_projection()
+    validate_resource_pool_projection(data)
+    metadata = {row["pool_id"]: row["pool_metadata"] for row in data["resource_pools"]}
+
+    projected = metadata["vm-defaulted"]["delivery_deadline_seconds"]
+    assert projected == 1800
+    assert "delivery_deadline_seconds" not in metadata["vm-unbounded"]
+
+    async def commit(accepted: int) -> dict:
+        reserved = await capacity.site.reserve(
+            placement_key=f"placement-{uuid.uuid4()}",
+            claim={"offering_mode": "vm", "gpu_count": 1, "pool_id": "vm-defaulted"},
+        )
+        return await capacity.site.commit(
+            capacity_reservation_id=reserved["capacity_reservation_id"],
+            lease_end_utc="2099-01-01T00:00:00+00:00",
+            delivery_deadline_seconds=accepted,
+        )
+
+    with pytest.raises(SiteCapacityClientError) as refused:
+        await commit(projected + 1)
+    assert refused.value.status_code == 409
+    assert (await commit(projected))["activation_deadline_utc"] is not None
+
+
+@pytest.mark.asyncio
 async def test_site_resource_pools_projection_surfaces_region_sla_pricing_policy_tags(
     capacity: CapacityApi, client_and_queue,
 ):
@@ -705,6 +769,44 @@ async def test_site_resource_pools_projection_surfaces_region_sla_pricing_policy
         "sla": 99.9,
         "pricing": {"gpu": {"H200": {"min_price": "5.00"}}},
     }
+
+
+@pytest.mark.asyncio
+async def test_the_projection_carries_each_unconfirmed_funding_bound_verbatim(
+    capacity: CapacityApi, client_and_queue,
+):
+    """A pool's `unconfirmed_funding_seconds` reaches the storefront as stored:
+    a number, `none`, or no key where the pool states nothing, since no
+    provider declares a default."""
+    provisioning_client, _ = client_and_queue
+    stated = {"vm-bounded": 900, "vm-unbounded": "none", "vm-silent": None}
+    for pool_id, value in stated.items():
+        tags = {"advertisable_modes": ["vm"], "deliverable_modes": ["vm"],
+                "capacity_backing": "backed"}
+        if value is not None:
+            tags["unconfirmed_funding_seconds"] = value
+        await provisioning_client.pools.create_pool(
+            PoolCreate(
+                id=pool_id, label=pool_id, provider="vm.ansible", policy_tags=tags,
+                provider_config={"playbook_path": "playbooks/vm-operations.yaml"},
+            )
+        )
+    hosts = [f"kvm-funding-{index}" for index in range(len(stated))]
+    await capacity.register_hosts(*hosts)
+    for host_id, pool_id in zip(hosts, stated):
+        await capacity.register(
+            f"{pool_id}-001", pool_id=pool_id, total_units=8, host_id=host_id,
+        )
+
+    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    data = await remote.resource_pool_projection()
+    tags = {
+        row["pool_id"]: row["pool_metadata"]["policy_tags"] for row in data["resource_pools"]
+    }
+
+    assert tags["vm-bounded"]["unconfirmed_funding_seconds"] == 900
+    assert tags["vm-unbounded"]["unconfirmed_funding_seconds"] == "none"
+    assert "unconfirmed_funding_seconds" not in tags["vm-silent"]
 
 
 @pytest.mark.asyncio

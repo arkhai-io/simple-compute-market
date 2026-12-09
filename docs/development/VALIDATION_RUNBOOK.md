@@ -168,12 +168,13 @@ python3 -m unittest discover -s tests -p 'test_*.py' -v
 cd ..
 ```
 
-Integration-test harness unit tests:
+Integration-test harness unit and integration tests:
 
 ```bash
 cd e2e-tests
 make reinit
 .venv/bin/pytest tests/unit/ -v
+.venv/bin/pytest tests/integration/ -v
 cd ..
 ```
 
@@ -219,10 +220,9 @@ repository. The supported release is the one CI pins
 ([`chart-render-tests.md`, "The supported Helm"](../guidance/repository/chart-render-tests.md#the-supported-helm));
 the render log records whichever version actually ran.
 
-Policy training/RL dependencies are not part of the standard local validation.
-The old `domains/vms/tests` integration suite was removed in the latest pull;
-future training or RL validation should be documented separately when runnable
-tests are added back.
+Policy training/RL dependencies are not part of the standard local validation:
+no suite exercises training or RL, and its validation is documented here once
+runnable tests exist.
 
 ## 6. Known Exclusions For Local Mock Validation
 

@@ -12,6 +12,7 @@ from market_core.schemas import RateValue, SettlementOption, derive_settlement_o
 from market_arkhai_payments.fixtures import FakePaymentsClient, build_signed_receipt, dispute_lifecycle
 from arkhai_bare_metal_storefront.models import BareMetalSettleRequest
 from arkhai_bare_metal_storefront.fulfillment_service import BareMetalFulfillmentError
+from market_deal_servicing import EndSession
 from market_deal_servicing.journal import stable_ref
 from market_identity import Ed25519Signer
 from arkhai_bare_metal_storefront.settlement_composition import (
@@ -409,6 +410,37 @@ async def test_settlement_is_verified_idempotently_without_fulfillment_claims(
     assert ("materialize", "succeeded") in operations
     assert not {operation for operation, _state in operations} & {"collect", "reclaim"}
     assert legacy_claims == 0
+
+
+async def test_a_deal_not_paid_through_payments_commits_at_the_process_instant(
+    tmp_path, injected_source
+) -> None:
+    """An Alkahest deal's commitment instant is the time source's, never the database's.
+
+    The injected source runs behind the wall clock SQLite reads, so a commitment
+    stamped by the database differs from the instant the process holds.
+    """
+
+    async def verifier(**kwargs):
+        return 1
+
+    path = str(tmp_path / "storefront.db")
+    runtime, negotiation_id = await _accepted_runtime(path, verifier)
+    app = _app(runtime)
+    settled_at = injected_source.set(injected_source.now() + 30)
+
+    async with app.router.lifespan_context(app):
+        async with _buyer(app) as buyer:
+            await buyer.settle_evm(
+                ESCROW_UID, negotiation_id=negotiation_id, buyer_evm_address=BUYER
+            )
+
+    conn = sqlite3.connect(path)
+    try:
+        committed_at = EndSession(conn).read(negotiation_id).committed_at
+    finally:
+        conn.close()
+    assert committed_at == settled_at
 
 
 async def test_settlement_rejects_replacement_access_input_and_failed_verification(

@@ -803,9 +803,9 @@ outcome. The listing MUST NOT be treated as the servicing declaration.
 
 - Synchronous new/continue HTTP behavior and lossless uint256-domain persistence: `domains/vms/storefront/tests/integration/test_negotiate_controller.py`.
 - Thread message ordering, terminal detection, exact message authorship, and uint256-domain storage: `domains/vms/storefront/tests/unit/test_negotiation_thread.py`.
-- History reconstruction and policy-chain primitives: `core/storefront/tests/unit/test_negotiation_sync.py`.
-- Agreed-term commit and authenticated administrator authorship: `domains/vms/storefront/tests/services/test_negotiation_service.py` and `domains/vms/storefront/tests/integration/test_negotiations_api.py`.
+- Policy-chain primitives: `kit/policy/tests/unit/test_negotiation_strategy.py`.
+- Agreed-term commit and authenticated administrator authorship: `domains/vms/storefront/tests/unit/services/test_negotiation_service.py` and `domains/vms/storefront/tests/integration/test_negotiations_api.py`.
 - Fail-closed recovery ownership: `core/buyer/tests/unit/test_identity_recovery.py`.
-- Immutable listing-to-thread inheritance, cross-domain rejection, exact contract resolution, and restart binding: `domains/vms/storefront/tests/unit/test_domain_thread_bindings.py`, `test_sync_negotiation_domain.py`, and `core/storefront/tests/unit/test_domain_registry.py`.
+- Immutable listing-to-thread inheritance, cross-domain rejection, exact contract resolution, and restart binding: `core/storefront/tests/unit/test_domain_registry.py`.
 
 The complete live VM/bare-metal restart proof is owned by the multi-domain system lane and remains gated on the production bare-metal contribution.

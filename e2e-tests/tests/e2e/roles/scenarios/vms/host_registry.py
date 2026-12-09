@@ -51,6 +51,7 @@ from market_resource_pools_contracts.hints import (
     ADVERTISABLE_MODES_POLICY_TAG,
     CAPACITY_BACKING_POLICY_TAG,
     DELIVERABLE_MODES_POLICY_TAG,
+    UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG,
 )
 from market_resource_pools_contracts import PoolCreate, PoolUpdate
 from compute_provisioning_client import ComputeProvisioningError
@@ -66,6 +67,7 @@ E2E_DEAL_HOST = "kvm-deal"
 E2E_DEAL_CLI_HOST = "kvm-deal-cli"
 E2E_PAYMENT_DEAL_HOST = "kvm-payment-deal"
 E2E_PAYMENT_PURCHASE_HOST = "kvm-payment-purchase"
+E2E_ACTIVATION_LAPSE_HOST = "kvm-activation-lapse"
 E2E_RECURRING_PURCHASE_HOST = "kvm-recurring-purchase"
 E2E_MULTI_REGISTRY_HOST = "kvm-multi"
 E2E_NON_ERC20_HOST = "kvm-non-erc20"
@@ -84,11 +86,32 @@ E2E_DISPUTE_HOLD_PASSED_HOST = "kvm-dispute-hold-passed"
 E2E_RATE_FUNDS_EXHAUSTED_HOST = "kvm-rate-funds-exhausted"
 E2E_RATE_PREEMPTION_HOST = "kvm-rate-preemption"
 E2E_RATE_MAXIMUM_TERM_HOST = "kvm-rate-maximum-term"
+E2E_RATE_SETUP_BASELINE_HOST = "kvm-rate-setup-baseline"
+E2E_RATE_NOTICE_BUYER_STOP_HOST = "kvm-rate-notice-buyer-stop"
+E2E_RATE_NOTICE_REFUSED_HOST = "kvm-rate-notice-refused"
+E2E_RATE_LATE_START_HOST = "kvm-rate-late-start"
+E2E_RATE_UNDELIVERED_HOST = "kvm-rate-undelivered"
+E2E_RATE_UNSTARTED_HOST = "kvm-rate-unstarted"
+E2E_RATE_UNAVAILABLE_HOST = "kvm-rate-unavailable"
+E2E_RATE_UNCONFIRMED_EXHAUSTED_HOST = "kvm-rate-unconfirmed-exhausted"
+E2E_RATE_UNCONFIRMED_FUNDED_HOST = "kvm-rate-unconfirmed-funded"
+E2E_RATE_UNCONFIRMED_NONE_HOST = "kvm-rate-unconfirmed-none"
 #: The VM buyer watchdog's delivered-deal cases, on a deal of their own.
 E2E_RATE_WATCHDOG_HOST = "kvm-rate-watchdog"
 #: The VM rate-deal dispute rows, each on its own deal and so its own executor.
 E2E_RATE_SELLER_FILING_HOST = "kvm-rate-seller-filing"
 E2E_RATE_CONTESTED_CASE_HOST = "kvm-rate-contested-case"
+E2E_RATE_BUYER_END_UNREACHABLE_HOST = "kvm-rate-buyer-end-unreachable"
+E2E_RATE_LOST_FILING_HOST = "kvm-rate-lost-filing"
+E2E_RATE_HELD_RULING_HOST = "kvm-rate-held-ruling"
+E2E_RATE_SPOT_FILING_HOST = "kvm-rate-spot-filing"
+E2E_RATE_PENALTY_ABOVE_HOLDINGS_HOST = "kvm-rate-penalty-above-holdings"
+E2E_RATE_SETUP_ALONE_HELD_HOST = "kvm-rate-setup-alone-held"
+E2E_RATE_PAID_OUT_HOST = "kvm-rate-paid-out"
+E2E_RATE_SELLER_NEVER_FILES_HOST = "kvm-rate-seller-never-files"
+E2E_RATE_CONTESTED_EVIDENCE_HOST = "kvm-rate-contested-evidence"
+E2E_RATE_EARLIER_EVIDENCE_HOST = "kvm-rate-earlier-evidence"
+E2E_RATE_SITE_END_UNHEARD_HOST = "kvm-rate-site-end-unheard"
 #: The VM live verification scenarios, each on its own deal and so its own
 #: executor.
 E2E_LIVE_BUYER_STOP_HOST = "kvm-live-buyer-stop"
@@ -97,6 +120,7 @@ E2E_LIVE_PREEMPTION_HOST = "kvm-live-preemption"
 E2E_LIVE_TERM_END_HOST = "kvm-live-term-end"
 E2E_LIVE_SELLER_FILING_HOST = "kvm-live-seller-filing"
 E2E_LIVE_CONTESTED_CASE_HOST = "kvm-live-contested-case"
+E2E_LIVE_EARLIER_EVIDENCE_HOST = "kvm-live-earlier-evidence"
 
 #: One pool per scenario, for the same reason as one executor per scenario: a
 #: pool's `listing_mode` is resolved per pool, and its structural default flips to
@@ -107,6 +131,7 @@ E2E_DEAL_POOL_ID = "compute-e2e-deal-pool"
 E2E_DEAL_CLI_POOL_ID = "compute-e2e-deal-cli-pool"
 E2E_PAYMENT_DEAL_POOL_ID = "compute-e2e-payment-deal-pool"
 E2E_PAYMENT_PURCHASE_POOL_ID = "compute-e2e-payment-purchase-pool"
+E2E_ACTIVATION_LAPSE_POOL_ID = "compute-e2e-activation-lapse-pool"
 E2E_RECURRING_PURCHASE_POOL_ID = "compute-e2e-recurring-purchase-pool"
 E2E_MULTI_REGISTRY_POOL_ID = "compute-e2e-multi-pool"
 E2E_NON_ERC20_POOL_ID = "compute-e2e-non-erc20-pool"
@@ -121,15 +146,37 @@ E2E_DISPUTE_HOLD_PASSED_POOL_ID = "compute-e2e-dispute-hold-passed-pool"
 E2E_RATE_FUNDS_EXHAUSTED_POOL_ID = "compute-e2e-rate-funds-exhausted-pool"
 E2E_RATE_PREEMPTION_POOL_ID = "compute-e2e-rate-preemption-pool"
 E2E_RATE_MAXIMUM_TERM_POOL_ID = "compute-e2e-rate-maximum-term-pool"
+E2E_RATE_SETUP_BASELINE_POOL_ID = "compute-e2e-rate-setup-baseline-pool"
+E2E_RATE_NOTICE_BUYER_STOP_POOL_ID = "compute-e2e-rate-notice-buyer-stop-pool"
+E2E_RATE_NOTICE_REFUSED_POOL_ID = "compute-e2e-rate-notice-refused-pool"
+E2E_RATE_LATE_START_POOL_ID = "compute-e2e-rate-late-start-pool"
+E2E_RATE_UNDELIVERED_POOL_ID = "compute-e2e-rate-undelivered-pool"
+E2E_RATE_UNSTARTED_POOL_ID = "compute-e2e-rate-unstarted-pool"
+E2E_RATE_UNAVAILABLE_POOL_ID = "compute-e2e-rate-unavailable-pool"
+E2E_RATE_UNCONFIRMED_EXHAUSTED_POOL_ID = "compute-e2e-rate-unconfirmed-exhausted-pool"
+E2E_RATE_UNCONFIRMED_FUNDED_POOL_ID = "compute-e2e-rate-unconfirmed-funded-pool"
+E2E_RATE_UNCONFIRMED_NONE_POOL_ID = "compute-e2e-rate-unconfirmed-none-pool"
 E2E_RATE_WATCHDOG_POOL_ID = "compute-e2e-rate-watchdog-pool"
 E2E_RATE_SELLER_FILING_POOL_ID = "compute-e2e-rate-seller-filing-pool"
 E2E_RATE_CONTESTED_CASE_POOL_ID = "compute-e2e-rate-contested-case-pool"
+E2E_RATE_BUYER_END_UNREACHABLE_POOL_ID = "compute-e2e-rate-buyer-end-unreachable-pool"
+E2E_RATE_LOST_FILING_POOL_ID = "compute-e2e-rate-lost-filing-pool"
+E2E_RATE_HELD_RULING_POOL_ID = "compute-e2e-rate-held-ruling-pool"
+E2E_RATE_SPOT_FILING_POOL_ID = "compute-e2e-rate-spot-filing-pool"
+E2E_RATE_PENALTY_ABOVE_HOLDINGS_POOL_ID = "compute-e2e-rate-penalty-above-holdings-pool"
+E2E_RATE_SETUP_ALONE_HELD_POOL_ID = "compute-e2e-rate-setup-alone-held-pool"
+E2E_RATE_PAID_OUT_POOL_ID = "compute-e2e-rate-paid-out-pool"
+E2E_RATE_SELLER_NEVER_FILES_POOL_ID = "compute-e2e-rate-seller-never-files-pool"
+E2E_RATE_CONTESTED_EVIDENCE_POOL_ID = "compute-e2e-rate-contested-evidence-pool"
+E2E_RATE_EARLIER_EVIDENCE_POOL_ID = "compute-e2e-rate-earlier-evidence-pool"
+E2E_RATE_SITE_END_UNHEARD_POOL_ID = "compute-e2e-rate-site-end-unheard-pool"
 E2E_LIVE_BUYER_STOP_POOL_ID = "compute-e2e-live-buyer-stop-pool"
 E2E_LIVE_FUNDS_EXHAUSTED_POOL_ID = "compute-e2e-live-funds-exhausted-pool"
 E2E_LIVE_PREEMPTION_POOL_ID = "compute-e2e-live-preemption-pool"
 E2E_LIVE_TERM_END_POOL_ID = "compute-e2e-live-term-end-pool"
 E2E_LIVE_SELLER_FILING_POOL_ID = "compute-e2e-live-seller-filing-pool"
 E2E_LIVE_CONTESTED_CASE_POOL_ID = "compute-e2e-live-contested-case-pool"
+E2E_LIVE_EARLIER_EVIDENCE_POOL_ID = "compute-e2e-live-earlier-evidence-pool"
 
 #: The resource each VM dispute scenario lists. A listing's binding to its
 #: resource outlives the listing, so no two scenarios on one stack list the same.
@@ -151,12 +198,54 @@ E2E_RATE_MAXIMUM_TERM_RESOURCE_ID = "compute-e2e-rate-maximum-term-001"
 E2E_RATE_FUNDS_EXHAUSTED_GPU_MODEL = "RTX 4080 Super"
 E2E_RATE_PREEMPTION_GPU_MODEL = "RTX 4070 Super"
 E2E_RATE_MAXIMUM_TERM_GPU_MODEL = "RTX 4070 Ti"
+E2E_RATE_SETUP_BASELINE_RESOURCE_ID = "compute-e2e-rate-setup-baseline-001"
+E2E_RATE_SETUP_BASELINE_GPU_MODEL = "A40"
+E2E_RATE_NOTICE_BUYER_STOP_RESOURCE_ID = "compute-e2e-rate-notice-buyer-stop-001"
+E2E_RATE_NOTICE_BUYER_STOP_GPU_MODEL = "A10"
+E2E_RATE_NOTICE_REFUSED_RESOURCE_ID = "compute-e2e-rate-notice-refused-001"
+E2E_RATE_NOTICE_REFUSED_GPU_MODEL = "L4"
+E2E_RATE_LATE_START_RESOURCE_ID = "compute-e2e-rate-late-start-001"
+E2E_RATE_LATE_START_GPU_MODEL = "RTX A5000"
+E2E_RATE_UNDELIVERED_RESOURCE_ID = "compute-e2e-rate-undelivered-001"
+E2E_RATE_UNDELIVERED_GPU_MODEL = "V100"
+E2E_RATE_UNSTARTED_RESOURCE_ID = "compute-e2e-rate-unstarted-001"
+E2E_RATE_UNSTARTED_GPU_MODEL = "T4"
+E2E_RATE_UNAVAILABLE_RESOURCE_ID = "compute-e2e-rate-unavailable-001"
+E2E_RATE_UNAVAILABLE_GPU_MODEL = "RTX A6000"
 E2E_RATE_WATCHDOG_RESOURCE_ID = "compute-e2e-rate-watchdog-001"
 E2E_RATE_WATCHDOG_GPU_MODEL = "RTX 4070 Ti Super"
 E2E_RATE_SELLER_FILING_RESOURCE_ID = "compute-e2e-rate-seller-filing-001"
 E2E_RATE_SELLER_FILING_GPU_MODEL = "RTX 5070 Ti"
 E2E_RATE_CONTESTED_CASE_RESOURCE_ID = "compute-e2e-rate-contested-case-001"
 E2E_RATE_CONTESTED_CASE_GPU_MODEL = "RTX 5070"
+E2E_RATE_BUYER_END_UNREACHABLE_RESOURCE_ID = "compute-e2e-rate-buyer-end-unreachable-001"
+E2E_RATE_BUYER_END_UNREACHABLE_GPU_MODEL = "RTX A5500"
+E2E_RATE_LOST_FILING_RESOURCE_ID = "compute-e2e-rate-lost-filing-001"
+E2E_RATE_LOST_FILING_GPU_MODEL = "RTX A4500"
+E2E_RATE_HELD_RULING_RESOURCE_ID = "compute-e2e-rate-held-ruling-001"
+E2E_RATE_HELD_RULING_GPU_MODEL = "RTX A4000"
+E2E_RATE_SPOT_FILING_RESOURCE_ID = "compute-e2e-rate-spot-filing-001"
+E2E_RATE_SPOT_FILING_GPU_MODEL = "A100"
+E2E_RATE_PENALTY_ABOVE_HOLDINGS_RESOURCE_ID = "compute-e2e-rate-penalty-above-holdings-001"
+E2E_RATE_PENALTY_ABOVE_HOLDINGS_GPU_MODEL = "L40"
+E2E_RATE_SETUP_ALONE_HELD_RESOURCE_ID = "compute-e2e-rate-setup-alone-held-001"
+E2E_RATE_SETUP_ALONE_HELD_GPU_MODEL = "RTX 5090"
+E2E_RATE_PAID_OUT_RESOURCE_ID = "compute-e2e-rate-paid-out-001"
+E2E_RATE_PAID_OUT_GPU_MODEL = "RTX 6000 Ada"
+E2E_RATE_SELLER_NEVER_FILES_RESOURCE_ID = "compute-e2e-rate-seller-never-files-001"
+E2E_RATE_SELLER_NEVER_FILES_GPU_MODEL = "B100"
+E2E_RATE_CONTESTED_EVIDENCE_RESOURCE_ID = "compute-e2e-rate-contested-evidence-001"
+E2E_RATE_CONTESTED_EVIDENCE_GPU_MODEL = "B200"
+E2E_RATE_EARLIER_EVIDENCE_RESOURCE_ID = "compute-e2e-rate-earlier-evidence-001"
+E2E_RATE_EARLIER_EVIDENCE_GPU_MODEL = "GB10"
+E2E_RATE_SITE_END_UNHEARD_RESOURCE_ID = "compute-e2e-rate-site-end-unheard-001"
+E2E_RATE_SITE_END_UNHEARD_GPU_MODEL = "RTX 4000 Ada"
+E2E_RATE_UNCONFIRMED_EXHAUSTED_RESOURCE_ID = "compute-e2e-rate-unconfirmed-exhausted-001"
+E2E_RATE_UNCONFIRMED_EXHAUSTED_GPU_MODEL = "A30"
+E2E_RATE_UNCONFIRMED_FUNDED_RESOURCE_ID = "compute-e2e-rate-unconfirmed-funded-001"
+E2E_RATE_UNCONFIRMED_FUNDED_GPU_MODEL = "B300"
+E2E_RATE_UNCONFIRMED_NONE_RESOURCE_ID = "compute-e2e-rate-unconfirmed-none-001"
+E2E_RATE_UNCONFIRMED_NONE_GPU_MODEL = "RTX 4500 Ada"
 E2E_LIVE_BUYER_STOP_RESOURCE_ID = "compute-e2e-live-buyer-stop-001"
 E2E_LIVE_BUYER_STOP_GPU_MODEL = "RTX 3090 Ti"
 E2E_LIVE_FUNDS_EXHAUSTED_RESOURCE_ID = "compute-e2e-live-funds-exhausted-001"
@@ -169,6 +258,8 @@ E2E_LIVE_SELLER_FILING_RESOURCE_ID = "compute-e2e-live-seller-filing-001"
 E2E_LIVE_SELLER_FILING_GPU_MODEL = "RTX 3070 Ti"
 E2E_LIVE_CONTESTED_CASE_RESOURCE_ID = "compute-e2e-live-contested-case-001"
 E2E_LIVE_CONTESTED_CASE_GPU_MODEL = "RTX 3070"
+E2E_LIVE_EARLIER_EVIDENCE_RESOURCE_ID = "compute-e2e-live-earlier-evidence-001"
+E2E_LIVE_EARLIER_EVIDENCE_GPU_MODEL = "RTX 5000 Ada"
 
 
 def resource_gpus(resource: dict[str, Any]) -> tuple[int, str] | None:
@@ -211,6 +302,7 @@ def register_e2e_pool(
     pricing: dict[str, Any] | None = None,
     region: str | None = None,
     provider_config: dict[str, Any] | None = None,
+    unconfirmed_funding: int | str | None = None,
 ) -> Any:
     """Create the resource pool, idempotently, and return the pool row.
 
@@ -221,7 +313,10 @@ def register_e2e_pool(
     ahead of the storefront's configured defaults. `region`, when given, is the
     pool's `region` hint: the region its listings advertise, which a storefront
     takes from the pool rather than from its members, while a reservation matches
-    it against each member's declared `region` attribute.
+    it against each member's declared `region` attribute. `unconfirmed_funding`,
+    when given, is the pool's `unconfirmed_funding_seconds` tag: a whole number
+    of seconds, or `none`, which a storefront captures for a deal when it first
+    registers it. Omitted, the pool states nothing.
 
     `listing_mode` is a pool policy tag the storefront's publication resolves. It is
     passed explicitly rather than defaulted because the structural fallback —
@@ -255,6 +350,8 @@ def register_e2e_pool(
             **({"listing_shapes": listing_shapes} if listing_shapes is not None else {}),
             **({"pricing": pricing} if pricing is not None else {}),
             **({"region": region} if region is not None else {}),
+            **({UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG: unconfirmed_funding}
+               if unconfirmed_funding is not None else {}),
         }
         config_changed = provider_config is not None and existing.provider_config != provider_config
         if config_changed or any(tags.get(k) != v for k, v in wanted.items()):
@@ -280,6 +377,8 @@ def register_e2e_pool(
             **({"listing_shapes": listing_shapes} if listing_shapes is not None else {}),
             **({"pricing": pricing} if pricing is not None else {}),
             **({"region": region} if region is not None else {}),
+            **({UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG: unconfirmed_funding}
+               if unconfirmed_funding is not None else {}),
         },
         provider_config=provider_config or {},
     ))
@@ -383,12 +482,14 @@ def provision_e2e_executor(
     region: str | None = None,
     connection: ConnectionSubmission | None = None,
     provider_config: dict[str, Any] | None = None,
+    unconfirmed_funding: int | str | None = None,
     before_declare: Callable[[Any], Any] | None = None,
 ) -> Any:
     """Pool, executor host, and its one capacity declaration, in dependency order.
 
-    `listing_shapes`, `pricing`, `region`, and `capacity` are passed to the pool
-    and the declaration; see `register_e2e_pool` and `declare_e2e_capacity`.
+    `listing_shapes`, `pricing`, `region`, `unconfirmed_funding`, and `capacity`
+    are passed to the pool and the declaration; see `register_e2e_pool` and
+    `declare_e2e_capacity`.
     `connection` is the host's; see `register_e2e_host`.
 
     `sellable_units` is what the declaration offers and must match the scenario's
@@ -409,6 +510,7 @@ def provision_e2e_executor(
         pricing=pricing,
         region=region,
         provider_config=provider_config,
+        unconfirmed_funding=unconfirmed_funding,
     )
     host_row = register_e2e_host(
         provisioning_client, name=host, pool_id=pool_id, connection=connection

@@ -1,16 +1,20 @@
-"""What the capacity routes' wire refuses, under the admission core.
+"""What the capacity routes refuse and answer, under the admission core.
 
-Library integration over a real ledger and a real SQLite replay store. Each case
-is a rejection path the typed client does not construct, since its signatures
-require what these requests omit, so each request is signed raw; each asserts
-the refusal's status and that the ledger is unchanged.
+Library integration over a real ledger and a real SQLite replay store. A case
+reaches the routes through the typed client, and signs a request raw only for a
+rejection path the typed client does not construct, since its signatures require
+what that request omits or forbid what it carries; each refusal asserts its
+status and that the ledger is unchanged.
 """
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+from injected_time import InjectedTime
+from market_site_client import SiteCapacityClientError
 
 from .site_authority import (
     CLAIM,
@@ -78,3 +82,94 @@ async def test_a_release_naming_only_an_escrow_is_refused_and_releases_nothing(
     assert response.status_code == 400
     held = authority.ledger.get_reservation(reserved["capacity_reservation_id"])
     assert held["state"] == "reserved"
+
+
+# The commit's activation deadline, through the typed client under the admission
+# core: application integration of the site's own routes.
+
+
+async def test_a_commit_above_its_pools_deadline_answers_409_and_records_nothing(
+    authority: SiteAuthority,
+):
+    authority.ledger._pool_facts.change(POOL_ID, delivery_deadline_seconds=900)
+    reserved = await authority.client().reserve(
+        placement_key="neg-2:settlement", claim=CLAIM, request_id="reserve-above-pool"
+    )
+
+    with pytest.raises(SiteCapacityClientError) as refused:
+        await authority.client().commit(
+            capacity_reservation_id=reserved["capacity_reservation_id"],
+            lease_end_utc="2099-01-01T00:00:00+00:00",
+            delivery_deadline_seconds=1800,
+            request_id="commit-above-pool",
+        )
+
+    assert refused.value.status_code == 409
+    held = authority.ledger.get_reservation(reserved["capacity_reservation_id"])
+    assert (held["state"], held["activation_deadline_utc"]) == ("reserved", None)
+
+
+async def test_the_commits_signed_answer_carries_the_recorded_deadline(
+    authority: SiteAuthority, source: InjectedTime
+):
+    authority.ledger._pool_facts.change(POOL_ID, delivery_deadline_seconds=1800)
+    reserved = await authority.client().reserve(
+        placement_key="neg-3:settlement", claim=CLAIM, request_id="reserve-with-deadline"
+    )
+
+    committed = await authority.client().commit(
+        capacity_reservation_id=reserved["capacity_reservation_id"],
+        lease_end_utc="2099-01-01T00:00:00+00:00",
+        delivery_deadline_seconds=1200,
+        request_id="commit-with-deadline",
+    )
+
+    expected = datetime.fromtimestamp(source.now() + 1200, timezone.utc).isoformat()
+    assert committed["activation_deadline_utc"] == expected
+    assert authority.ledger.get_reservation(reserved["capacity_reservation_id"])[
+        "activation_deadline_utc"
+    ] == expected
+
+
+@pytest.mark.parametrize("value", [0, -60])
+async def test_a_commit_naming_a_deadline_that_is_not_positive_is_refused(
+    authority: SiteAuthority, value: int
+):
+    reserved = await authority.client().reserve(
+        placement_key="neg-4:settlement", claim=CLAIM, request_id=f"reserve-{value}"
+    )
+
+    with pytest.raises(SiteCapacityClientError) as refused:
+        await authority.client().commit(
+            capacity_reservation_id=reserved["capacity_reservation_id"],
+            lease_end_utc="2099-01-01T00:00:00+00:00",
+            delivery_deadline_seconds=value,
+            request_id=f"commit-not-positive-{value}",
+        )
+
+    assert refused.value.status_code == 422
+    assert authority.ledger.get_reservation(
+        reserved["capacity_reservation_id"]
+    )["state"] == "reserved"
+
+
+async def test_a_commit_naming_a_deadline_that_is_not_whole_seconds_is_refused(
+    authority: SiteAuthority,
+):
+    reserved = authority.ledger.reserve(placement_key="neg-5:settlement", claim=CLAIM)
+    reservation_id = reserved["capacity_reservation_id"]
+
+    # Rejection path: values the typed client's integer argument does not admit.
+    for index, value in enumerate((1.5, "1800", True)):
+        response = await send_signed(
+            authority.app,
+            "POST",
+            f"/api/v1/capacity/reservations/{reservation_id}/commit",
+            operation="capacity_commit",
+            resource=reservation_id,
+            request_id=f"commit-malformed-{index}",
+            body={"lease_end_utc": "2099-01-01T00:00:00+00:00", "delivery_deadline_seconds": value},
+        )
+        assert response.status_code == 422
+
+    assert authority.ledger.get_reservation(reservation_id)["state"] == "reserved"

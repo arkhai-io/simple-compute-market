@@ -52,6 +52,9 @@ def test_registry_dispatches_only_exact_selected_provider() -> None:
         def delete(self, reference: CredentialReference) -> None:
             raise AssertionError("not selected")
 
+        def store(self, reference: CredentialReference, secret: bytes, *, replace: bool = False) -> None:
+            raise AssertionError("not selected")
+
     reference = CredentialReference(
         provider=CredentialProviderKind.ENVIRONMENT,
         locator="EXACT_BUYER_SEED",
@@ -337,3 +340,121 @@ def test_reference_and_provider_errors_never_repr_secret_values() -> None:
     for value in (repr(reference), str(error), repr(error), repr(default_credential_registry())):
         assert canary not in value
         assert _encoded_seed() not in value
+
+
+def _secrets_directory(tmp_path: Path) -> Path:
+    directory = tmp_path / "secrets"
+    directory.mkdir(mode=0o700)
+    directory.chmod(0o700)
+    return directory
+
+
+def test_a_stored_secret_file_is_owner_only_and_loads_the_same_principal(tmp_path: Path) -> None:
+    reference = _file_reference(_secrets_directory(tmp_path) / "account.key")
+    provider = SecretFileCredentialProvider()
+
+    provider.store(reference, _encoded_seed().encode("ascii"))
+
+    assert oct(Path(reference.locator).stat().st_mode & 0o777) == "0o600"
+    assert create_signer(IdentityScheme.ED25519, provider.load(reference)).identity == (
+        Ed25519Signer(ED25519_SEED).identity
+    )
+
+
+def test_a_stored_secret_file_is_never_created_through_a_symlink(tmp_path: Path) -> None:
+    directory = _secrets_directory(tmp_path)
+    target = tmp_path / "elsewhere"
+    link = directory / "account.key"
+    link.symlink_to(target)
+    provider = SecretFileCredentialProvider()
+
+    for replace in (False, True):
+        with pytest.raises(CredentialProviderError):
+            provider.store(_file_reference(link), _encoded_seed().encode("ascii"), replace=replace)
+
+    assert not target.exists()
+    assert link.is_symlink()
+
+
+def test_a_store_never_overwrites_a_secret_unless_asked_to_replace_it(tmp_path: Path) -> None:
+    reference = _file_reference(_secrets_directory(tmp_path) / "session")
+    provider = SecretFileCredentialProvider()
+    provider.store(reference, b"refresh-token-one")
+
+    with pytest.raises(CredentialProviderError, match="already exists"):
+        provider.store(reference, b"refresh-token-two")
+    assert provider.load(reference) == b"refresh-token-one"
+
+    provider.store(reference, b"refresh-token-two", replace=True)
+    assert provider.load(reference) == b"refresh-token-two"
+    assert oct(Path(reference.locator).stat().st_mode & 0o777) == "0o600"
+    assert [entry.name for entry in Path(reference.locator).parent.iterdir()] == ["session"]
+
+
+def test_a_replacement_refuses_a_file_that_is_not_owner_only(tmp_path: Path) -> None:
+    path = _secrets_directory(tmp_path) / "session"
+    path.write_text("refresh-token-one", encoding="utf-8")
+    path.chmod(0o644)
+
+    with pytest.raises(CredentialProviderError, match="unsafe"):
+        SecretFileCredentialProvider().store(_file_reference(path), b"refresh-token-two", replace=True)
+    assert path.read_text(encoding="utf-8") == "refresh-token-one"
+
+
+def test_a_store_into_a_group_writable_directory_is_refused(tmp_path: Path) -> None:
+    directory = _secrets_directory(tmp_path)
+    directory.chmod(0o770)
+
+    with pytest.raises(CredentialProviderError, match="group/other"):
+        SecretFileCredentialProvider().store(_file_reference(directory / "account.key"), b"secret")
+    assert not (directory / "account.key").exists()
+
+
+@pytest.mark.parametrize("secret", [b"", b"\xff\xfe", b"a" * (16 * 1024 + 1)])
+def test_a_secret_no_provider_could_load_is_refused(tmp_path: Path, secret: bytes) -> None:
+    reference = _file_reference(_secrets_directory(tmp_path) / "account.key")
+
+    with pytest.raises(CredentialProviderError):
+        SecretFileCredentialProvider().store(reference, secret)
+    assert not Path(reference.locator).exists()
+
+
+def test_a_keyring_store_round_trips_and_replaces_only_when_asked(monkeypatch: pytest.MonkeyPatch) -> None:
+    values: dict[tuple[str, str], str] = {}
+
+    class Keyring:
+        @staticmethod
+        def get_keyring():
+            return SimpleNamespace(priority=1)
+
+        @staticmethod
+        def get_password(service: str, entry: str) -> str | None:
+            return values.get((service, entry))
+
+        @staticmethod
+        def set_password(service: str, entry: str, value: str) -> None:
+            values[(service, entry)] = value
+
+    monkeypatch.setattr(importlib, "import_module", lambda name: Keyring)
+    key = CredentialReference(provider=CredentialProviderKind.KEYRING, locator="arkhai-market/profile:key")
+    session = CredentialReference(provider=CredentialProviderKind.KEYRING, locator="arkhai-market/profile:session")
+    provider = KeyringCredentialProvider()
+
+    provider.store(key, _encoded_seed().encode("ascii"))
+    provider.store(session, b"refresh-token-one")
+    with pytest.raises(CredentialProviderError, match="already exists"):
+        provider.store(session, b"refresh-token-two")
+    provider.store(session, b"refresh-token-two", replace=True)
+
+    assert create_signer(IdentityScheme.ED25519, provider.load(key)).identity == Ed25519Signer(ED25519_SEED).identity
+    assert provider.load(session) == b"refresh-token-two"
+
+
+def test_the_environment_provider_refuses_to_store_and_writes_nothing() -> None:
+    environ: dict[str, str] = {}
+    reference = CredentialReference(provider=CredentialProviderKind.ENVIRONMENT, locator="BUYER_SEED")
+    registry = default_credential_registry(environ=environ)
+
+    with pytest.raises(CredentialProviderError, match="read-only"):
+        registry.store(reference, _encoded_seed().encode("ascii"))
+    assert environ == {}

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import fcntl
 import os
+import stat
 import tomllib
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -15,10 +18,12 @@ from market_config.config_loader import get_dotted, load_user_config
 
 from market_identity import (
     PROFILE_ROTATION_AUTHORITY,
+    AccountBinding,
     AuthorityBindingState,
     AuthorityPayerBinding,
     BuyerProfile,
     CredentialProviderError,
+    CredentialProviderKind,
     CredentialProviderRegistry,
     CredentialReference,
     Identity,
@@ -39,6 +44,7 @@ from market_identity import (
     retire_profile,
     rotate_profile,
     select_profile,
+    set_account_session,
     sign_rotation,
     set_authority_binding,
 )
@@ -313,6 +319,15 @@ class BuyerProfileService:
     ) -> ProfileOperationResult:
         current = self.repository.load()
         value = self._profile(current, profile)
+        if value.account is not None:
+            # The account service binds this key in every certificate it issues for
+            # the account and does not rotate it, so a replacement would be a key no
+            # certificate binds. Refused before any replacement is generated.
+            raise ProfileServiceError(
+                f"buyer profile {value.name!r} is bound to account "
+                f"{value.account.subject} at {value.account.issuer} and cannot rotate; "
+                "the account service holds its one key"
+            )
         primary = value.history_entry(value.primary_principal)
         current_signer = self._resolve_signer(
             primary.credential_reference,
@@ -444,6 +459,23 @@ class BuyerProfileService:
     ) -> ProfileDeletionResult:
         current = self.repository.load()
         value = self._profile(current, profile)
+        if value.account is not None:
+            with self.session_lock(value.profile_id):
+                current = self.repository.load()
+                return self._delete(current, current.profile(value.profile_id),
+                                    confirm_history_release=confirm_history_release,
+                                    delete_credentials=delete_credentials)
+        return self._delete(current, value, confirm_history_release=confirm_history_release,
+                            delete_credentials=delete_credentials)
+
+    def _delete(
+        self,
+        current: ProfileStore,
+        value: BuyerProfile,
+        *,
+        confirm_history_release: bool,
+        delete_credentials: bool,
+    ) -> ProfileDeletionResult:
         blockers = recoverable_run_ids(
             value.profile_id,
             directory=self.run_logs_directory,
@@ -451,6 +483,8 @@ class BuyerProfileService:
         references = tuple(
             entry.credential_reference for entry in value.principal_history
         )
+        if value.account is not None and value.account.session is not None:
+            references = (*references, value.account.session)
         candidate = delete_profile(
             current,
             value.profile_id,
@@ -478,6 +512,200 @@ class BuyerProfileService:
             profile_id=value.profile_id,
             deleted_credential_references=tuple(deleted),
         )
+
+    def selected_profile(self) -> BuyerProfile | None:
+        store = self.repository.load()
+        return None if store.selected_profile_id is None else store.selected()
+
+    def account_profile(self, issuer: str, subject: str) -> BuyerProfile | None:
+        """The profile bound to ``subject`` at ``issuer``, if any."""
+
+        for profile in self.repository.load().profiles:
+            account = profile.account
+            if account is not None and (account.issuer, account.subject) == (issuer, subject):
+                return profile
+        return None
+
+    def profile_named(self, name: str) -> BuyerProfile | None:
+        try:
+            return self.repository.load().profile_named(name)
+        except ProfileStoreError:
+            return None
+
+    def bound_profile(
+        self, profile: str | uuid.UUID | None
+    ) -> tuple[BuyerProfile, AccountBinding]:
+        """The named profile, or the selected one, with the account it is bound to."""
+
+        store = self.repository.load()
+        value = store.selected() if profile is None else self._profile(store, profile)
+        if value.account is None:
+            raise ProfileServiceError(f"buyer profile {value.name!r} is not bound to an account")
+        return value, value.account
+
+    @contextmanager
+    def session_lock(self, profile_id: uuid.UUID) -> Iterator[None]:
+        """Hold exclusive access to this profile's account session."""
+
+        store = self.repository.path
+        path = store.with_name(f".{profile_id}.session.lock")
+        with ExitStack() as stack:
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                directory = path.parent.stat()
+                if directory.st_uid != os.getuid() or directory.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+                    raise ProfileServiceError("the session lock directory must be owner-controlled")
+                descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+                # Closing releases the flock. Keeping the file lets later callers
+                # use the same inode as any waiters.
+                stack.callback(os.close, descriptor)
+                current = os.fstat(descriptor)
+                if not stat.S_ISREG(current.st_mode) or current.st_uid != os.getuid():
+                    raise ProfileServiceError("the session lock must be a regular file owned by the buyer")
+                os.fchmod(descriptor, 0o600)
+                fcntl.flock(descriptor, fcntl.LOCK_EX)
+            except OSError as exc:
+                raise ProfileServiceError("could not acquire the buyer profile's session lock") from exc
+            yield
+
+    def load_secret(self, reference: CredentialReference) -> bytes:
+        return self.providers.load(reference)
+
+    def create_account_profile(
+        self,
+        *,
+        profile_id: uuid.UUID,
+        name: str,
+        principal: Identity,
+        key_reference: CredentialReference,
+        key_secret: bytes,
+        account: AccountBinding,
+        refresh_token: bytes,
+    ) -> ProfileOperationResult:
+        """Create a profile holding an account's written-back key, bound to the account.
+
+        The key and the refresh token are stored at two exclusive references of one
+        provider, and the profile is selected only when none is. A failure after
+        either is stored deletes what was stored, so no secret outlives a profile
+        that was never written.
+        """
+
+        session = account.session
+        if session is None:
+            raise ProfileServiceError("a new account profile needs a session reference")
+        current = self.repository.load()
+        self._assert_name_available(current, name)
+        for existing in current.profiles:
+            if existing.account is not None and (
+                existing.account.issuer, existing.account.subject
+            ) == (account.issuer, account.subject):
+                raise ProfileServiceError(
+                    f"account {account.subject} at {account.issuer} is already bound to "
+                    f"profile {existing.name!r}"
+                )
+        stored: list[CredentialReference] = []
+        try:
+            self.providers.store(key_reference, key_secret)
+            stored.append(key_reference)
+            signer = self._resolve_signer(key_reference, principal.scheme)
+            if signer.identity != principal:
+                raise ProfileServiceError(
+                    "the stored key does not load as the written-back principal"
+                )
+            self.providers.store(session, refresh_token)
+            stored.append(session)
+            profile = new_profile(
+                name=name,
+                principal=principal,
+                credential_reference=key_reference,
+                account=account,
+            ).model_copy(update={"profile_id": profile_id})
+            candidate = add_profile(
+                current, profile, select=current.selected_profile_id is None
+            )
+            written = self.repository.replace(candidate, expected_revision=current.revision)
+        except BaseException:
+            for reference in reversed(stored):
+                self._cleanup_generated(reference)
+            raise
+        created = written.profile(profile_id)
+        return ProfileOperationResult(
+            profile=created,
+            selected=written.selected_profile_id == profile_id,
+            created=True,
+        )
+
+    def renew_account_session(
+        self, profile_id: uuid.UUID, *, refresh_token: bytes
+    ) -> ProfileOperationResult:
+        """Store a repeat login's refresh token at the bound profile's session
+        reference, replacing the one there; the profile changes only when its session
+        had ended, by naming the reference again."""
+
+        current = self.repository.load()
+        value = current.profile(profile_id)
+        if value.account is None:
+            raise ProfileServiceError(f"buyer profile {value.name!r} is not bound to an account")
+        session = value.account.session
+        if session is not None:
+            self.providers.store(session, refresh_token, replace=True)
+            return ProfileOperationResult(
+                profile=value,
+                selected=current.selected_profile_id == value.profile_id,
+                created=False,
+            )
+        primary = value.history_entry(value.primary_principal).credential_reference
+        session = _session_reference_beside(primary)
+        self.providers.store(session, refresh_token, replace=True)
+        try:
+            written = self.repository.replace(
+                set_account_session(current, value.profile_id, session),
+                expected_revision=current.revision,
+            )
+        except BaseException:
+            self._cleanup_generated(session)
+            raise
+        return ProfileOperationResult(
+            profile=written.profile(value.profile_id),
+            selected=written.selected_profile_id == value.profile_id,
+            created=False,
+        )
+
+    def store_session_token(self, profile_id: uuid.UUID, refresh_token: bytes) -> None:
+        """Replace the live session's refresh token, as an issuer rotating refresh
+        tokens hands out a new one with each refresh."""
+
+        value = self.repository.load().profile(profile_id)
+        if value.account is None or value.account.session is None:
+            raise ProfileServiceError(f"buyer profile {value.name!r} has no live session")
+        self.providers.store(value.account.session, refresh_token, replace=True)
+
+    def end_account_session(
+        self, profile_id: uuid.UUID, *, certificate_cache: Path
+    ) -> BuyerProfile:
+        """Delete the session's refresh token and cached certificate, and set the
+        session reference to ``null``; the account binding and the key stay."""
+
+        current = self.repository.load()
+        value = current.profile(profile_id)
+        if value.account is None or value.account.session is None:
+            return value
+        session = value.account.session
+        # The reference is nulled first: a profile never names a secret already
+        # deleted, while a deletion that fails after leaves only an unreferenced one.
+        # The cached certificate goes before the refresh token, so a token deletion
+        # that fails leaves no certificate behind.
+        written = self.repository.replace(
+            set_account_session(current, value.profile_id, None),
+            expected_revision=current.revision,
+        )
+        try:
+            certificate_cache.unlink(missing_ok=True)
+        except NotADirectoryError:
+            # A file occupying a parent directory means no certificate was cached.
+            pass
+        self.providers.delete(session)
+        return written.profile(value.profile_id)
 
     def resolve_fresh_signer(self) -> tuple[BuyerProfile, Signer]:
         store = self.repository.load()
@@ -642,6 +870,17 @@ class BuyerProfileService:
                         "legacy principal already belongs to another active profile"
                     )
         return None
+
+
+def _session_reference_beside(key: CredentialReference) -> CredentialReference:
+    """The session reference an account profile's key reference implies: the
+    keyring entry beside the key's, or the secret file beside it."""
+
+    if key.provider is CredentialProviderKind.KEYRING:
+        service, _, entry = key.locator.partition("/")
+        stem = entry.removesuffix("/key")
+        return CredentialReference(provider=key.provider, locator=f"{service}/{stem}/session")
+    return CredentialReference(provider=key.provider, locator=f"{key.locator}.session")
 
 
 def _read_legacy_principal(source: Path) -> Identity:

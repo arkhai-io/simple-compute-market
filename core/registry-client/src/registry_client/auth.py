@@ -13,6 +13,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from typing import Protocol
 
 import injected_time
 from market_identity import (
@@ -70,6 +71,28 @@ def request_route(method: str, path: str) -> tuple[str, str | None]:
 
 
 @dataclass(frozen=True)
+class NoCertificate:
+    """Why a certificate source has no certificate to give: ``reason`` says so in
+    words its caller can show, such as the issuer being unreachable or no session
+    being live."""
+
+    reason: str
+
+
+class CertificateSource(Protocol):
+    """Gives the account certificate a client carries in ``Market-Account``.
+
+    Asked before each signed request, so a retry carries whatever certificate the
+    source holds then; it answers the compact certificate, or :class:`NoCertificate`,
+    and the request is then signed without one.
+    """
+
+    def certificate(self) -> str | NoCertificate:
+        """The certificate to carry, or why there is none."""
+        ...
+
+
+@dataclass(frozen=True)
 class SignedRegistryRequest:
     """A request ready to send: its target with the query it signed, its headers,
     the binding its answer is verified against, and its evidence record."""
@@ -91,12 +114,14 @@ def sign_registry_request(
     query: Iterable[tuple[str, str]] = (),
     request_id: str | None = None,
     origin: int | None = None,
+    account: str | None = None,
 ) -> SignedRegistryRequest:
     """Sign one registry request under the version 3 profile.
 
     An exact retry passes the ``request_id`` and ``origin`` of the request it
     repeats; a first attempt passes neither, and its origin is the signing
-    instant.
+    instant. ``account`` is the account certificate the request carries in
+    ``Market-Account``, covered by its signature, or ``None`` for none.
     """
 
     operation, resource = request_route(method, path)
@@ -111,7 +136,7 @@ def sign_registry_request(
         origin=now if origin is None else origin,
     )
     signed = sign_market_request(
-        signer=signer, request=request, body=body, created=now, query=suffix, audience=audience
+        signer=signer, request=request, body=body, created=now, query=suffix, audience=audience, account=account
     )
     headers = dict(signed.headers)
     if body:
@@ -152,3 +177,35 @@ class RegistryClientError(Exception):
         self.status_code = status_code
         self.body = body
         super().__init__(f"{method} {url} → HTTP {status_code}\n{body}")
+
+
+#: The body code of a gated write the registry refused for want of a grant.
+ADMISSION_REQUIRED = "admission_required"
+
+
+class AdmissionRequiredError(RegistryClientError):
+    """A gated write the registry refused with ``admission_required``: it presented
+    no grant its route accepts.
+
+    ``accepts`` is what the route grants on, as the registry named it —
+    ``write_key``, and ``account`` where the route grants to accounts.
+    ``certificate_sent`` says whether the request carried an account certificate,
+    and ``no_certificate`` is the client's certificate source's reason when it
+    gave none, ``None`` where it gave one or the client has no source; so a caller
+    explains the refusal, and names its remedy, without reading the client.
+    """
+
+    def __init__(
+        self,
+        method: str,
+        url: str,
+        body: str,
+        *,
+        accepts: tuple[str, ...],
+        certificate_sent: bool,
+        no_certificate: NoCertificate | None,
+    ) -> None:
+        super().__init__(method, url, 403, body)
+        self.accepts = accepts
+        self.certificate_sent = certificate_sent
+        self.no_certificate = no_certificate

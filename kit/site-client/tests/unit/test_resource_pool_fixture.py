@@ -21,6 +21,7 @@ def _projection():
                 "broker",
                 capacity_backing="unbacked",
                 resources=[build_projected_resource("broker-1", capacity={"gpu_count": 8})],
+                delivery_deadline_seconds=1800,
             ),
         ]
     )
@@ -35,6 +36,8 @@ def test_what_the_builders_produce_validates():
     # Each pool's default delivery is the one its backing permits.
     assert backed["deliverable_modes"] == backed["advertisable_modes"]
     assert broker["deliverable_modes"] == []
+    assert "delivery_deadline_seconds" not in projection["resource_pools"][0]["pool_metadata"]
+    assert projection["resource_pools"][1]["pool_metadata"]["delivery_deadline_seconds"] == 1800
 
 
 @pytest.mark.parametrize(
@@ -58,6 +61,15 @@ def test_what_the_builders_produce_validates():
             lambda row: row["resources"][0].update(publication_view_problems={"v.1": "no"}),
             "problems",
         ),
+        *[
+            (
+                lambda row, value=value: row["pool_metadata"].update(
+                    delivery_deadline_seconds=value
+                ),
+                "delivery_deadline_seconds",
+            )
+            for value in (0, -1, True, "1800")
+        ],
     ],
 )
 def test_a_response_a_consumer_could_not_derive_from_is_refused(damage, message):

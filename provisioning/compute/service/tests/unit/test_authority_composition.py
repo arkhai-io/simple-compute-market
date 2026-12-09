@@ -37,6 +37,13 @@ from compute_provisioning.relays.rebinding import relay_host_pool_change
 from market_resource_pools import ResourcePoolFacts, StoredPoolFacts
 from market_site import PoolFacts, PoolFactsReader
 
+from bare_metal_provisioning_adapter.runtime import (
+    DEFAULT_DELIVERY_DEADLINE as BARE_METAL_DEFAULT_DELIVERY_DEADLINE,
+)
+from vm_provisioning_adapter.runtime import (
+    DEFAULT_DELIVERY_DEADLINE as VM_DEFAULT_DELIVERY_DEADLINE,
+)
+
 from compute_provisioning_service.container import Container
 
 
@@ -267,6 +274,22 @@ def test_the_ledger_reads_pools_through_the_containers_one_reader():
     assert ledger._pool_facts is pool_facts
     assert pool_facts.host_requirement == container.host_requirement()
     assert pool_facts.host_requirement
+
+
+def test_the_providers_default_delivery_deadlines_reach_the_ledgers_reader():
+    """A pool stating no delivery deadline resolves its provider's default, so
+    the reader the ledger judges each commit with holds both adapters' merged
+    declarations; a reader with none would let a VM or bare-metal pool stating
+    nothing set no ceiling on a commit."""
+    container = _container()
+
+    pool_facts = container.capacity_ledger_service()._pool_facts
+
+    assert pool_facts.delivery_deadlines is container.delivery_deadlines()
+    assert dict(pool_facts.delivery_deadlines) == {
+        **VM_DEFAULT_DELIVERY_DEADLINE,
+        **BARE_METAL_DEFAULT_DELIVERY_DEADLINE,
+    }
 
 
 def test_the_release_effect_registry_is_the_ledgers_and_composition_fills_it():

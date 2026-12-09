@@ -19,7 +19,7 @@ None.
 
 ### Modified Capabilities
 
-- `market-composition`: Public core/domain carrier boundaries use intentional typed contracts without replacing behavioral conformance.
+- `market-composition`: Public core and domain carrier boundaries use intentional typed contracts without replacing behavioral conformance.
 - `test-compatibility`: Included packages pass declared package-level typechecks and wheel marker verification in CI.
 - `deployment-state`: Published typed distributions include correct `py.typed` metadata and install independently.
 

@@ -95,7 +95,7 @@ Design phase; not planned.
   own `[Settlement].alkahest` section and wallet configuration and calling
   `market_storefront_kit.build_alkahest_clients`
   (`vms/storefront/server.py`, `apicredits/storefront/server.py`,
-  `bare_metal/storefront/runtime.py`). That factory, `kit/storefront/alkahest_clients.py`,
+  `bare_metal/storefront/runtime.py`). That factory, `kit/storefront/src/market_storefront_kit/alkahest_clients.py`,
   is why `kit/storefront` declares `arkhai-kit-alkahest` and `alkahest-py`, which the
   kit-areas text forbids and `ARCHITECTURE.md` records as a divergence: a kit that is
   not the Alkahest kit holds Alkahest in its scope. Arkhai payments and contact

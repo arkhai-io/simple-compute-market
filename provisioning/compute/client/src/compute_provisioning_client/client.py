@@ -458,6 +458,7 @@ def _rotate(role: str, rotation: RotationRequest) -> _Call:
 _CONVERGENCE = "/api/v1/system/fulfillment-convergence"
 _LEASE_WATCHDOG = "/api/v1/system/lease-watchdog"
 _EVENT_DELIVERY = "/api/v1/system/event-delivery"
+_CAPACITY_RESERVATION_WATCHDOG = "/api/v1/system/capacity-reservation-watchdog"
 _TERMINAL_FAILURES = frozenset({"failed", "cancelled"})
 
 
@@ -916,6 +917,30 @@ class ComputeProvisioningClient(SigningBase):
     async def resume_event_delivery(self, *, request_id: str | None = None) -> WorkerPauseResponse:
         return await self._run(_worker_pause(f"{_EVENT_DELIVERY}/resume"), request_id)
 
+    async def run_capacity_reservation_watchdog_cycle(
+        self, *, request_id: str | None = None
+    ) -> WorkerPauseResponse:
+        """Run one capacity-reservation watchdog cycle now, paused or not: every
+        hold past its expiry lapses. Answers the watchdog's pause state."""
+        return await self._run(
+            _worker_pause(f"{_CAPACITY_RESERVATION_WATCHDOG}/run-cycle"), request_id
+        )
+
+    async def pause_capacity_reservation_watchdog(
+        self, *, request_id: str | None = None
+    ) -> WorkerPauseResponse:
+        """Hold the capacity-reservation watchdog's timer; ``at_gate`` says whether it is held yet."""
+        return await self._run(
+            _worker_pause(f"{_CAPACITY_RESERVATION_WATCHDOG}/pause"), request_id
+        )
+
+    async def resume_capacity_reservation_watchdog(
+        self, *, request_id: str | None = None
+    ) -> WorkerPauseResponse:
+        return await self._run(
+            _worker_pause(f"{_CAPACITY_RESERVATION_WATCHDOG}/resume"), request_id
+        )
+
     async def set_time(self, now: int, *, request_id: str | None = None) -> TimeSettingResponse:
         """Set an injected service's time to ``now``, in Unix seconds.
 
@@ -1304,6 +1329,29 @@ class SyncComputeProvisioningClient(SigningBase):
 
     def resume_event_delivery(self, *, request_id: str | None = None) -> WorkerPauseResponse:
         return self._run(_worker_pause(f"{_EVENT_DELIVERY}/resume"), request_id)
+
+    def run_capacity_reservation_watchdog_cycle(
+        self, *, request_id: str | None = None
+    ) -> WorkerPauseResponse:
+        """See ``ComputeProvisioningClient.run_capacity_reservation_watchdog_cycle``."""
+        return self._run(
+            _worker_pause(f"{_CAPACITY_RESERVATION_WATCHDOG}/run-cycle"), request_id
+        )
+
+    def pause_capacity_reservation_watchdog(
+        self, *, request_id: str | None = None
+    ) -> WorkerPauseResponse:
+        """See ``ComputeProvisioningClient.pause_capacity_reservation_watchdog``."""
+        return self._run(
+            _worker_pause(f"{_CAPACITY_RESERVATION_WATCHDOG}/pause"), request_id
+        )
+
+    def resume_capacity_reservation_watchdog(
+        self, *, request_id: str | None = None
+    ) -> WorkerPauseResponse:
+        return self._run(
+            _worker_pause(f"{_CAPACITY_RESERVATION_WATCHDOG}/resume"), request_id
+        )
 
     def set_time(self, now: int, *, request_id: str | None = None) -> TimeSettingResponse:
         """See ``ComputeProvisioningClient.set_time``."""

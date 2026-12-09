@@ -20,8 +20,9 @@ replay state (tools/request-replay), bound to the authority's own database
 The identity kit owns principal normalization, signer and verifier protocols, the
 Ed25519 and EIP-191 implementations, the version 3 request profile and its wire names,
 the records of signed messages retained as evidence and their verifiers, the
-exact-retry declaration vocabulary, and rotation intents. It depends on the RFC 9421
-and structured-field libraries but on no HTTP framework, database, role composition,
+exact-retry declaration vocabulary, rotation intents, and the verification of account
+certificates ([Account certificates](#account-certificates)). It depends on the RFC 9421
+and structured-field libraries and a JOSE library, `joserfc`, but on no HTTP framework, database, role composition,
 domain, settlement mechanism, hosted provider, or chain runtime, so every client and
 contracts package may use it. Composition roots select credentials and inject signers;
 core roles and adapters see only a public principal and a signing operation. What an
@@ -47,7 +48,8 @@ body bytes sent
 ([Body-bound authenticated request and response version](spec.md#requirement-body-bound-authenticated-request-and-response-version)).
 The signature covers the method, RFC 9421's `@query`, the fields `Market-Role`,
 `Market-Operation`, `Market-Resource` where the operation has a target object,
-`Market-Audience`, `Market-Request-ID` and `Market-Request-Origin`, and the content
+`Market-Audience`, `Market-Request-ID`, `Market-Request-Origin`, and `Market-Account`
+where the signer authenticates an account, and the content
 digest ([`adversarial-design.md`, "A signed record is its signer's claim"](../../../docs/guidance/engineering/adversarial-design.md#a-signed-record-is-its-signers-claim)). Its `keyid` is the complete principal, `created` the signing instant, and
 `tag` the profile; `alg` is omitted, so the principal's scheme selects the
 cryptography through the verifier registry every marketplace proof dispatches on.
@@ -108,6 +110,23 @@ Each covered field answers one question an authority would otherwise take on tru
   so a proxy that re-encodes a query fails closed; a typed client builds both the
   signed value and the URL from the identity kit's one query encoding
   (`encode_query`).
+- **The account is a covered field where the signer authenticates one.**
+  `Market-Account` carries the signer's account certificate, a compact JWT
+  ([Account certificates](#account-certificates)), covered after
+  `market-request-origin` and before `content-digest`. Whether a signer authenticates
+  an account is part of the request's kind, as its principal's scheme is, and the
+  covered list declares it before any field is read: a request addressed by
+  `Market-Audience` uses one of four covered lists — with or without
+  `market-resource`, and with or without `market-account` — and the field's presence
+  never depends on the route, the authority's configuration or another field's value
+  ([`messaging.md`, "A message's kind fixes which fields it carries"](../../../docs/guidance/engineering/messaging.md#a-messages-kind-fixes-which-fields-it-carries)).
+  Leaving it out skips no check protecting the receiver: a grant to an account is then
+  not made, which costs only the sender
+  ([`adversarial-design.md`, "A party lies to gain, never to lose"](../../../docs/guidance/engineering/adversarial-design.md#a-party-lies-to-gain-never-to-lose)).
+  A signed delivery covering `@target-uri` is sent by an authority and never carries
+  it, a public operation's request carrying it is malformed as one carrying any
+  signed-only field is, and no response covers it. The certificate is covered but
+  left out of the request's hash ([Exact-retry resolution](#exact-retry-resolution)).
 
 The profile accepts one spelling of everything it signs: the covered components in
 the profile's order, the signature parameters `created`, `keyid`, `tag` in that order,
@@ -120,8 +139,8 @@ record of the signed values rebuilds the exact signature base
 A response is signed under `arkhai.market-response-signature.v3`. It covers `@status`
 and `content-digest` and binds its request through RFC 9421's `req` flag over the
 request's method, operation, resource where the request carries one, and request ID;
-a request and a response therefore each have two coverage lists, with and without the
-resource, and the operation fixes which. A caller verifies the proof, the body, the
+a response therefore has two coverage lists, with and without the resource, which the
+operation fixes, and a request has those two, each with or without the account. A caller verifies the proof, the body, the
 request binding and the exact expected authority principal before trusting any of
 them. Every answer to a request carrying a request identity is signed, refusals
 included ([The admission core](#the-admission-core)); an answer is unsigned only when
@@ -136,7 +155,8 @@ endpoint, so a delivery sent to one endpoint fails at another.
 name, the two profile tags, the refusal and exact-retry codes (`operation_not_served`,
 `operation_mismatch`, `audience_mismatch`, `unsupported_protocol`,
 `request_in_progress`, `exact_retry_outcome_unknown`, `exact_retry_expired`,
-`admission_unavailable`), and the field names of the evidence record. Every client
+`admission_unavailable`, `account_certificate_refused`), and the field names of the
+evidence record. Every client
 and authority imports them, so a field's spelling or a refusal's code has one
 definition the signer, the verifier and every reader share.
 
@@ -210,6 +230,28 @@ In both, the wrapper reads the request's whole body, which the digest covers, ha
 the application the same bytes, and holds the handler's response until it is recorded
 and signed.
 
+The core authenticates the signer's account on every route alike
+([Every authority authenticates the signer's account in its admission core](spec.md#requirement-every-authority-authenticates-the-signers-account-in-its-admission-core)).
+`AdmissionCore` takes the authority's `account_issuers` — `market_identity.AccountIssuer`
+entries, or a callable giving them that the core reads at each admission, as the
+registry binds its issuers at startup — empty by default. After the role and trust
+checks and before the replay reservation, it verifies a present `Market-Account` with
+`verify_account_certificate` at its own clock
+([Account certificates](#account-certificates)), and either refuses the request or
+adds the verified account to the admitted request as `Admitted.account`, `None` when
+the request carried no certificate. An authority trusting no issuer refuses every
+certificate, since a receiver that checks a message whole cannot ignore a credential
+it was handed
+([`adversarial-design.md`, "A message has one meaning, and is recognised whole before it is acted on"](../../../docs/guidance/engineering/adversarial-design.md#a-message-has-one-meaning-and-is-recognised-whole-before-it-is-acted-on)).
+The registry passes the issuers it pins
+([registry discovery configuration, "Account issuers"](../registry-discovery/configuration.md#account-issuers));
+the storefronts, the provisioning service and the API-credits service pass none. The
+certificate states no grant: who signed is authenticated here, for every route and
+service alike, and what an authenticated account may do is each route's policy, as the
+registry's write rule decides it
+([`messaging.md`, "Who signed is authenticated apart from what a signer may do"](../../../docs/guidance/engineering/messaging.md#who-signed-is-authenticated-apart-from-what-a-signer-may-do);
+[registry discovery, "Write admission"](../registry-discovery/architecture.md#write-admission)).
+
 Whichever form an authority uses, the wrapper is installed around the whole
 application, because in the dependency form no route's admission ever runs for a
 request no route serves. A request carrying a request identity that reaches a path or
@@ -232,6 +274,7 @@ carrying no request identity reaches the application and is answered unsigned.
 | A recorded attempt that ended without an outcome | 409 | `exact_retry_outcome_unknown` |
 | A recorded retry past its retention, or whose row is gone | 410 | `exact_retry_expired` |
 | The replay store fails while admitting | 503 | `admission_unavailable` |
+| The account certificate fails a check | 401 | `account_certificate_refused`, its `check` naming the first that failed |
 
 A changed reuse of a request ID is a signed 409, a proof outside the skew a signed
 401, and a role or principal the route does not admit a signed 403. A refusal body
@@ -326,7 +369,8 @@ bytes, and no header. A request record holds `protocol` (the signature's tag),
 `method`, `query` (the covered `@query`, `?` where the request had no query),
 `operation`, `resource` exactly when the request carried one, `request_id`,
 `timestamp` (the signature's `created`), `origin`, `audience` (each member a complete
-principal) and `proof` (the signature value alone, its scheme the principal's). A
+principal), `account` (the account certificate) exactly when the request carried
+`Market-Account`, and `proof` (the signature value alone, its scheme the principal's). A
 response record holds `protocol`, `principal`, `status`, `timestamp`, `proof`, and the
 method, operation, resource where present, and request ID of the request it answers.
 No digest is kept, since a verifier computes it from the body. The record reads as
@@ -336,6 +380,11 @@ Signing and verifying produce the record: the admission core's admission and sig
 outcome carry it, and the identity kit's client-side capture seam takes a record, its
 body and the principals it verified against, and verifies the record against the body
 before its sink runs.
+
+A certificate is no secret — it is useless without the key it binds — so a record
+keeps it among the covered values and the evidence verifiers rebuild the signature
+base with it. It names its account, so evidence of a request carrying one discloses
+that account to whoever the evidence is shown to.
 
 The record is for a message bound to an authority: a version 3 request carrying
 `Market-Audience`, and the response answering one. A delivery bound by `@target-uri`
@@ -380,6 +429,22 @@ to start an authority over an undeclared route, so a forgotten declaration fails
 startup rather than as a runtime refusal. Leasing applies to both kinds: an exact
 retry while the first attempt holds its lease is a signed 409 `request_in_progress`,
 and on a `RERUN` route one retry may reclaim an ended lease.
+
+The request hash an authority reserves a request under leaves `Market-Account` out, as
+it leaves out the audience, which says where a request is addressed and may change
+between attempts. The principal is already in the hash and the account is a fact about
+that principal, so the certificate adds nothing to what the request asks. An exact
+retry is re-signed with whatever certificate the caller holds then — refreshed, the
+same, or none — and the core verifies what each arrival carries against its own
+instant before it resolves the retry
+([`adversarial-design.md`, "A decision about time is made on its authority's clock"](../../../docs/guidance/engineering/adversarial-design.md#a-decision-about-time-is-made-on-its-authoritys-clock)):
+a `RECORDED` route's retry is answered from its recorded outcome for the whole
+retention, and a `RERUN` route's decides again under the current authentication
+([`adversarial-design.md`, "A retry is the same request"](../../../docs/guidance/engineering/adversarial-design.md#a-retry-is-the-same-request)).
+The evidence record keeps the certificate each attempt carried. A certificate in the
+hash would cut a recorded write's retention to its certificate's remaining life, and
+verifying a retry's certificate at its origin, the sender's claim, would let a
+backdated origin revive an expired certificate.
 
 A route is `RERUN` only where its domain recognises a repeat as already applied, so
 that a re-run after any later write to the same resource changes nothing and its
@@ -514,9 +579,319 @@ Core buyer orchestration resolves a `ResolvedBuyerIdentity` once. Fresh work use
 
 Profile-store and run-log migration is one recoverable commit protocol: all candidates are staged and validated, originals are retained behind a durable manifest, and a pre-activation failure restores every replacement. An unresolved manifest blocks runtime rather than admitting mixed legacy/profile identity.
 
+The profile store is at `schema_version` 2. A profile bound to an account carries
+`account`: the account service's issuer, the account's subject, and `session`, the
+credential reference of the login session's refresh token through the key's own
+provider, or `null` when no session is live. A profile login never wrote carries no
+`account` member. The account's key is the profile's ordinary primary key, and its
+refresh token a second credential reference, never metadata, so commands still
+resolve one identity from the selected profile and its provider, and an account-bound
+profile only adds the certificate its requests carry
+([Account login and the account service](#account-login-and-the-account-service)).
+Keeping the binding in the profile, rather than in a side file or a store of the
+account's own, keeps one profile in one validated, atomic document and the account's
+key visible to run recovery and retention.
+
+The first command that loads a version 1 store migrates it once, under the store's
+lock, through the same staged, validated, atomic replacement, each profile gaining no
+`account`; `ProfileRepository.load()` and every mutation finding version 1 migrate
+first. The runtime reads only version 2 and only the migration reads version 1, with
+the parser every version is read with. A failed migration leaves the version 1 store
+as it was — said so only after re-reading the file — and every load and mutation
+refuses buyer work until a later run migrates. The migration is a compatibility path,
+retiring as its row of the release handbook's
+["Compatibility to retire"](../../../docs/release-handbook.md#compatibility-to-retire)
+states.
+
+The keyring and secret-file providers `store` exactly a key or a refresh token the
+configured account service delivered at login, under the profile's exact reference,
+with generation's owner, mode and no-follow checks: exclusively, or, for a refreshed
+session, replacing an owner-only regular file by renaming a staged owner-only file
+over it. The environment provider, which cannot store, refuses. The keyring locator's
+entry may hold `/`-separated segments, so login's references are
+`arkhai-market/<profile UUID>/key` and `.../session`, or a secret file `PATH` and
+`PATH.session`.
+
+## Account login and the account service
+
+The **account service** signs a person up, holds their **Arkhai account** — the
+account's identity, a UUID — and vouches, in account certificates, that a key belongs
+to that account. It is outside this repository, which consumes it through a contract
+it publishes as the account service's obligations: the requirements of the
+[normative contract](spec.md) and the test vectors beside them, under
+`kit/identity/src/market_identity/fixtures/` (`account_certificates/vectors.json`,
+`account_service/vectors.json`), which the contract holds the hosted account service to
+and the lanes' double mirrors ([`TESTING.md`, "Private Service Dependencies"](../../../docs/development/TESTING.md#private-service-dependencies)).
+How the account service signs a person in upstream is its own concern.
+
+`market login` is an OAuth 2.0 public client of the account service its configuration
+names (`[Account]`, [`configuration.md`, "Account login"](configuration.md#account-login);
+[The buyer CLI logs in to its configured account service over verified TLS](spec.md#requirement-the-buyer-cli-logs-in-to-its-configured-account-service-over-verified-tls)).
+It reads the issuer's RFC 8414 metadata and signs in by the authorization code grant
+with PKCE on a loopback redirect, the CLI's own listener on an ephemeral `127.0.0.1`
+port, or with `--device` by the device authorization grant. With the one refresh token
+login yields it asks for access tokens by resource indicator: one for the metadata's
+`arkhai_key_writeback_endpoint`, whose URL is its resource, and one for the market,
+`urn:arkhai:market`, which is the account certificate. `core_buyer.account_login`
+holds the client (`AccountServiceClient`) and the login and logout (`AccountLogin`):
+Authlib runs the code grant, refresh and revocation, and the device grant's two
+standard requests sit beside it. Authlib's httpx integration warns on import that it
+is deprecated, so the client imports it only when it talks to the account service, and
+no other `market` command prints the warning.
+
+Every exchange is over verified TLS: the configured issuer is an `https` URL, the
+metadata's `issuer` equals it exactly, and every endpoint the metadata names —
+authorization, token, device authorization, revocation and writeback — is `https`,
+verified against the system's default roots or `[Account] ca_bundle_path` in their
+place; login refuses before sending anything when one fails, naming the setting or
+endpoint. No setting admits plain HTTP, since login receives a refresh token and a
+private key, and an opt-in in the buyer's configuration is one a real configuration
+would copy; the loopback redirect is the one exemption. The CLI never takes its issuer
+from a registry: a registry's descriptor names the issuers it trusts, but a CLI that
+logged in wherever a registry pointed would send its user's sign-in to an issuer a
+hostile registry chose, and then sign with a key that issuer wrote back and knows.
+
+Each Arkhai account has exactly one current Ed25519 key, so one account acts on the
+same records from the CLI and from any other client of the account service. Until
+buyers hold their own keys the account service holds that key, and **writeback** — the
+one exchange of the contract no standard defines — delivers it to the CLI
+([The account service writes back an account's one key](spec.md#requirement-the-account-service-writes-back-an-accounts-one-key)):
+a `GET` with the writeback token and no query, answered `no-store` with exactly the
+`arkhai.account-key-writeback.v1` body of the account's subject and private JWK. The
+request carries no selector and the answer one key, because the token already names
+the account and `cnf.jkt` binds exactly one key; the `format` tag versions the body.
+Before writing any profile state, login reconciles the key with the market certificate
+it obtained over that verified channel from its own configured issuer: the writeback
+`sub` equals the certificate's `sub`, the key's thumbprint its `cnf.jkt`, and on a
+repeat login the key's principal the bound profile's primary; a mismatch refuses login,
+naming both values, and stores nothing. The CLI reads the certificate's claims without
+verifying its signature, since it pins no issuer key and the certificate came over
+that channel.
+
+Login writes an account-bound profile and never replaces a key
+([Login writes the account key into an account-bound profile](spec.md#requirement-login-writes-the-account-key-into-an-account-bound-profile)):
+with no profile bound to the issuer and account it creates one, named by `--profile`
+or `account`, and selects it only when none is selected; with one bound, it stores the
+new refresh token at the same session reference and changes nothing else; a
+`--profile` holding another key is refused naming both principals, since a profile's
+history ties runs and payer bindings to its principal. A failure after either secret is
+stored deletes what was stored. Once the session is stored, login caches the sign-in
+grant's market certificate in the profile's certificate cache ("Account certificates"
+below), holding the profile's session lock, which a first login takes before it
+publishes the profile, so no command that finds the new profile can refresh and cache a
+newer certificate before login caches its own. The write is best effort: a login whose
+cache write fails still succeeds, and a later command obtains a certificate from the
+stored session. The certificate never reaches the CLI's output or the profile's
+metadata. `market logout` revokes the refresh token at the
+issuer first (RFC 7009) and, once the issuer answers `200`, nulls the session in the
+store and then deletes the cached certificate and the token, so a deletion that fails
+leaves an unreferenced secret rather than a profile naming a deleted one; a failed
+revocation changes nothing and names both remedies, running it again — revoking is
+safe to repeat — or `market logout --local`, which makes the same deletion without
+revoking and warns that the issuer has not confirmed it. A deletion that fails leaves
+the refresh token stored with no command to delete it, an unowned gap recorded in the
+[change index](../../changes/README.md). `market profile rotate` refuses an
+account-bound profile, which would move it to a key no certificate binds.
+
+The account's other clients sign with that one key without holding it. The hosted web
+client signs a person's version 3 requests through the account service's custody; it
+obtains no account certificate, so its requests carry no `Market-Account` and are
+admitted under their principal alone. That its requests verify under the principal the
+CLI's written-back key holds, for the account the CLI's certificate names, is an
+observation of the account login's live verification
+([`TESTING.md`, "Live verification"](../../../docs/development/TESTING.md#live-verification)).
+
+The account service is relied on to keep each account's one key in custody it can
+destroy per key, recording which keys it has held; to bind in a certificate only the
+key that belongs to the account it names; to sign certificates only with the keys
+registries pin; to deliver an account's key only to that account's own login; and to
+serve its metadata and every endpoint over `https`. It is not relied on for any
+authority's decision beyond a certificate's lifetime, nor for any request granted
+without an account: if it stops, grants to accounts stop when the caller's cached
+certificate expires, and the CLI signs without one. If it lies, it can sign as any
+buyer whose key it holds, and until buyers hold their own keys its operators can: that
+is the stated limit of this design, an open gap of the
+[roadmap](../../../docs/development/ROADMAP.md)'s Goal 9. Signing in again recovers the
+key on a new machine. The move to keys each device generates and holds needs nothing
+undone: the certificate binds the account from the start, the written-back key is an
+ordinary profile key nothing in the CLI ties to the service, the CLI never asks the
+service to sign, and the cutover destroys the service's copies, leaving each CLI's copy
+its user's own key. Keeping only ciphertext under factors the user holds, a key per
+device from the start, remote signing by the service, and bending a standard endpoint
+to deliver a private key were each weighed against this and rejected.
+
+## Account certificates
+
+An account certificate is a JWT access token (RFC 9068) the account service issues for
+the market's resource, stating that a key belongs to an Arkhai account until an expiry
+([An account certificate binds an Ed25519 key to an Arkhai account](spec.md#requirement-an-account-certificate-binds-an-ed25519-key-to-an-arkhai-account)):
+
+```json
+{"typ": "at+jwt", "alg": "EdDSA", "kid": "2026-12-a"}
+{
+  "iss": "https://accounts.example.net",
+  "sub": "7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77",
+  "aud": "urn:arkhai:market",
+  "client_id": "arkhai-market-cli",
+  "iat": 1795000000,
+  "exp": 1795001800,
+  "jti": "01JEXAMPLE7Q8R9S",
+  "cnf": {"jkt": "0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I"}
+}
+```
+
+`sub` is the account's UUID, and `cnf.jkt` (RFC 7800) the RFC 7638 thumbprint of the
+key's JWK, `{"crv":"Ed25519","kty":"OKP","x":<the principal's identifier>}`, which the
+identity kit derives from an Ed25519 principal, whose identifier is already the key's
+unpadded base64url; an EIP-191 principal is an address, from which no thumbprint can
+be derived, so it is never bound. Refresh is the standard refresh token grant. Once
+devices hold their own keys, a device proves possession at the token endpoint with
+DPoP and the service binds that key instead, and nothing an authority checks changes.
+The certificate states no roles: it is a fact about the signer, and claims it does not
+need — roles, an organization — would be additions a verifier ignores until it reads
+them. One audience serves the whole market rather than one per authority, since the
+key binding and the signed `Market-Audience` already stop anyone but the key holder
+reusing a certificate elsewhere.
+
+`market_identity.accounts` holds the verifier: `account_thumbprint`, `AccountIssuer`
+(an `https` issuer, its audience, its Ed25519 JWKs each with a `kid`, and its
+`max_lifetime_seconds`), `AccountView` (issuer, subject, principal and expiry) and
+`verify_account_certificate(token, *, principal, issuers, now)`. It accepts a
+certificate only when its `typ` is `at+jwt`, its `alg` `EdDSA`, its issuer one it
+trusts, its signature valid under one of that issuer's pinned keys, its `aud` the
+issuer's audience, its `exp` such that `now < exp <= now + max_lifetime_seconds` with
+no leeway, its `iat` and `sub` present, and its `cnf.jkt` the thumbprint of the
+request's signing principal, and it refuses with the first check that fails, in this
+order:
+
+| `check` | When |
+|---|---|
+| `malformed` | Not a compact JWS, another `typ` or `alg`, or a required claim missing or mistyped |
+| `principal_scheme` | The signer's principal is not Ed25519 |
+| `issuer_not_trusted` | The issuer is not among the authority's, which an authority trusting none answers to every certificate |
+| `signature` | No pinned key of the issuer verifies it, a missing or unknown `kid` included |
+| `audience` | `aud` is not the issuer's configured audience |
+| `expired` | `exp` is at or before the authority's instant |
+| `lifetime` | `exp` is later than the authority's instant plus `max_lifetime_seconds` |
+| `not_bound` | `cnf.jkt` is not the thumbprint of the signing principal |
+
+The admission core answers a refusal with a signed 401 whose body names the check,
+`{"code": "account_certificate_refused", "check": "expired"}`, disclosing the
+authority's expectation and never a secret. `joserfc` checks the signature and derives
+the thumbprint; the claims are read by hand, since that order and a bound from the
+verifier's instant are not what the library's claims registry checks. `joserfc` warns
+that RFC 9864 deprecates `EdDSA`; the contract fixes `EdDSA` with Ed25519-only pinned
+keys, so the curve ambiguity that deprecation retires cannot arise, and the module
+installs one process-wide filter for exactly that warning.
+
+`iat` is required, as RFC 9068 requires it, but not compared: a bound on `exp` from the
+verifier's instant needs no tolerance, while a check of `iat` would refuse every fresh
+certificate from an issuer whose clock runs ahead, and bounding `exp - iat` would pass
+a certificate dated in the future for as long as its issuer liked. The account service
+issues certificates for 30 minutes, which bounds how long a revoked account can still
+be granted anything. An authority checks `exp` against its own time source with no
+leeway, since the party that depends on two clocks agreeing covers their difference
+([`adversarial-design.md`, "Where two clocks must agree, the party that depends on it covers the difference"](../../../docs/guidance/engineering/adversarial-design.md#where-two-clocks-must-agree-the-party-that-depends-on-it-covers-the-difference)),
+and refuses an `exp` more than its issuer's `max_lifetime_seconds` — 3600 when unstated
+— after its instant, since the delay before a revocation takes effect is a cost the
+authority bears. The bound is at least 2100: the 30-minute issuance plus the market's
+default 300-second request skew for an issuer whose clock runs ahead; a lower bound
+would refuse every fresh certificate while the descriptor still listed the issuer. The
+bound cannot bring a revocation in sooner than issuance does; it is a ceiling against
+an issuer, or a stolen issuer key, minting longer certificates, and a tighter cap is
+shorter issuance, designed with the CLI's refresh margin.
+
+The CLI attaches its certificate wherever a registry trusts its issuer
+([The CLI attaches its certificate wherever a registry trusts its issuer](spec.md#requirement-the-cli-attaches-its-certificate-wherever-a-registry-trusts-its-issuer)).
+Each `market` command installs a fresh `RegistryAttachment`
+(`core_buyer.account_certificates`), as it installs its time source, and puts the
+previous one back when the command ends, since every domain's buyer commands reach
+registries through the orchestrator without knowing of accounts. At a command's first
+registry client it resolves the selected profile's certificate source; it reads each
+registry's descriptor once, by a public read of its own, before the first signed
+request there, carries nothing across commands — a copy of the authority's statement
+decides nothing
+([`adversarial-design.md`, "A copy of another party's rule only avoids a refusal"](../../../docs/guidance/engineering/adversarial-design.md#a-copy-of-another-partys-rule-only-avoids-a-refusal))
+— and gives the registry client the source only where the profile is account-bound and
+the descriptor's `accountIssuers` lists its issuer; an unreadable descriptor lists
+nothing. No other authority publishes a descriptor, so none receives a certificate.
+The source, `AccountCertificateSource`, implements the registry client's
+`CertificateSource`: asked before every signed request, an exact retry's included, it
+answers the certificate cached owner-only at
+`$XDG_STATE_HOME/arkhai/buyer/certificates/<profile UUID>.jwt` while at least twice
+the request skew — 600 seconds at the default — remains before its `exp`, so a first
+attempt signed late in its window still arrives before the certificate expires, and
+otherwise refreshes it through the profile's session, keeping a rotated refresh token.
+It reads the cache only while the profile has a session.
+
+The account service rotates the refresh token on every refresh and detects its reuse
+([The account service rotates refresh tokens and the CLI keeps the newest](spec.md#requirement-the-account-service-rotates-refresh-tokens-and-the-cli-keeps-the-newest);
+RFC 9700's rotation for a public client): a refresh's answer carries a new refresh token
+beside the certificate, and a token a newer one superseded is refused `invalid_grant` at
+any time. Presented past a reuse grace the service fixes, which runs from the refresh
+that superseded it, a superseded token revokes the session's refresh token and every
+access token the service checks itself, the writeback token among them (RFC 9700
+§4.14.2); within the grace the service may take the reuse for a benign race and revoke
+nothing, as the hosted account service does. A certificate the session already issued
+lives to its `exp`, since a verifier checks it offline and consults no revocation, so
+reuse detection ends the session, not the certificates it issued, which live at most 30
+minutes. The contract fixes no grace: its length is the service's.
+
+The CLI serializes its refreshes per profile, since two `market` processes refreshing
+at once would otherwise present one token, and the refused one would send without a
+certificate and tell a buyer whose session is live to run `market login`. The source
+takes an exclusive `flock` on the profile's session lock, an owner-only regular file,
+`.<profile UUID>.session.lock`, beside the profile store in an owner-controlled
+directory. It is not the store's own lock, so a refresh holding it never blocks another
+profile's work or the store's commits. Holding it, the source reads the session and the
+certificate cache again, answers a certificate another process cached meanwhile while
+the refresh margin remains, and otherwise refreshes with the token it read under the
+lock and stores the rotated token and the certificate before releasing it. Login's
+writeback refresh, a repeat login's renewal, logout and account deletion hold the same
+lock across their session mutation. When the token a refresh returned cannot be stored,
+the command still sends the certificate that refresh returned and warns, naming the
+issuer, that the refreshed session was not kept and `market login` is needed: the only
+copy of the current token is the process's, and the superseded token left in the store
+is refused at the next refresh.
+
+Attachment is best effort. When the source cannot obtain a fresh certificate — the
+issuer unreachable, the refresh token expired or revoked, no session, or `[Account]`
+naming another issuer — it answers `NoCertificate` with the reason, the request is
+signed without `Market-Account`, and the CLI warns once per command naming the issuer,
+the reason and `market login`, asking the issuer nothing more within the command. The
+request then authenticates as its principal alone and the route's policy decides: a
+read proceeds, and a gated write needing a grant is refused `admission_required`,
+which the registry client raises as `AdmissionRequiredError` with the route's
+`accepts`, whether a certificate was sent and the source's reason, and the CLI words
+from that with the issuer and the remedy, never reading the client's internals. The
+account service's silence is read as neither a grant nor a refusal; the CLI only
+proves less of who it is
+([`adversarial-design.md`, "An authority that cannot be reached has said nothing"](../../../docs/guidance/engineering/adversarial-design.md#an-authority-that-cannot-be-reached-has-said-nothing)),
+and work needing no account does not wait on that service. A refused write's outcome
+is recorded under its request ID, so a replacement goes under a new one. Leaving the
+certificate out costs only the sender, but for one case: a banned account could
+present as its bare principal, and since each account holds exactly one key, a deny of
+the account denies that principal too. Failing every request when no certificate can
+be had, failing only the operations a client marks as granted to accounts, and
+attaching only on such operations were rejected: the first stops reads with the
+account service, and the others put a copy of each authority's route policy in the
+client or make authenticating who signed route-specific.
+
 ## Protocol ownership
 
-Marketplace requests and payments-service calls have distinct authentication contracts. The marketplace uses the selected profile signer; Arkhai payment calls use the owner's WorkOS API key. Receipt verification uses the service's Ed25519 identity and `arkhai.payments.receipt.v1` framing through the identity kit. An Arkhai account UUID is an explicit payment resource, not a marketplace principal or profile credential.
+Marketplace requests and payments-service calls have distinct authentication contracts. The marketplace uses the selected profile signer; Arkhai payment calls use the owner's WorkOS API key. Receipt verification uses the service's Ed25519 identity and `arkhai.payments.receipt.v1` framing through the identity kit. An Arkhai account's UUID is an explicit payment resource there, and an account certificate's `sub` here; it is never a marketplace principal or a profile credential, and a certificate binds a principal to it.
+
+Account login and account authentication use published standards wherever one exists:
+the OAuth grants and metadata (RFC 6749, 7636, 8252, 8628, 8707, 7009, 8414) and bearer
+use (RFC 6750); the JWT access token (RFC 9068), its `cnf` claim (RFC 7800), and JWKs
+with their thumbprints (RFC 7517, 8037, 7638); and HTTP Message Signatures (RFC 9421).
+Three surfaces are the market's own: the writeback exchange, `Market-Account` and its
+covered position, and the refusal codes `account_certificate_refused` and the
+registry's `admission_required`. Every standard part runs on an existing library —
+Authlib for the OAuth client, `joserfc` for EdDSA, JWK thumbprints and the JWS — and
+nothing is a cryptographic construction of the market's own; an issuance protocol of
+the account service's own was rejected as one the double and the hosted service would
+share as the market's invention.
 
 ## Related contracts
 

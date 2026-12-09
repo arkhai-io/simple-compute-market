@@ -29,6 +29,10 @@ PAUSE_OPERATIONS = frozenset(
         "resume_fulfillment_convergence",
         "pause_lease_watchdog",
         "resume_lease_watchdog",
+        "pause_event_delivery",
+        "resume_event_delivery",
+        "pause_capacity_reservation_watchdog",
+        "resume_capacity_reservation_watchdog",
     }
 )
 #: The same operations' routes, for a call that posts to one without the
@@ -40,13 +44,25 @@ PAUSE_ROUTES = (
     "fulfillment-convergence/resume",
     "lease-watchdog/pause",
     "lease-watchdog/resume",
+    "event-delivery/pause",
+    "event-delivery/resume",
+    "capacity-reservation-watchdog/pause",
+    "capacity-reservation-watchdog/resume",
 )
 #: The hold helpers, which only a lane's conftest calls, to build its fixtures.
 HOLD_HELPER_NAMES = frozenset(
-    {"storefront_loops_held", "fulfillment_convergence_held", "lease_watchdog_held"}
+    {
+        "storefront_loops_held",
+        "fulfillment_convergence_held",
+        "lease_watchdog_held",
+        "event_delivery_held",
+        "capacity_reservation_watchdog_held",
+    }
 )
-#: The lane conftests' hold fixtures, each built on one hold helper.
-HOLD_FIXTURE_NAMES = HOLD_HELPER_NAMES | {"alice_loops_held", "bare_metal_storefront_loops_held"}
+#: The lane conftests' hold fixtures, each built on the hold helpers.
+HOLD_FIXTURE_NAMES = HOLD_HELPER_NAMES | {
+    "alice_loops_held", "alice_provisioning_held", "bare_metal_storefront_loops_held",
+}
 
 
 def _checked_sources() -> list[Path]:
@@ -182,8 +198,15 @@ def test_each_lane_conftest_holds_through_the_helpers():
     """The fixtures every held module names are the lanes' own, built on the
     hold helpers, so a module's ``usefixtures`` reaches the one mechanism."""
     for lane, fixtures in (
-        ("vms", {"storefront_loops_held", "alice_loops_held", "fulfillment_convergence_held", "lease_watchdog_held"}),
-        ("bare_metal", {"storefront_loops_held", "fulfillment_convergence_held", "lease_watchdog_held"}),
+        ("vms", {
+            "storefront_loops_held", "alice_loops_held", "fulfillment_convergence_held",
+            "lease_watchdog_held", "event_delivery_held", "capacity_reservation_watchdog_held",
+            "alice_provisioning_held",
+        }),
+        ("bare_metal", {
+            "storefront_loops_held", "fulfillment_convergence_held", "lease_watchdog_held",
+            "event_delivery_held", "capacity_reservation_watchdog_held",
+        }),
     ):
         conftest = ROLES / "scenarios" / lane / "conftest.py"
         tree = ast.parse(conftest.read_text(), filename=str(conftest))

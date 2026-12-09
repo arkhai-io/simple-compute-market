@@ -12,6 +12,7 @@ and reports it active with a VM access delivery.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
@@ -32,8 +33,12 @@ class LostAcknowledgement(SiteCapacityClientError):
 
 
 class DeliverySite:
-    def __init__(self, site_id: str) -> None:
+    """A site's capacity ledger; ``clock``, wall time unless given, stamps each
+    lease's activation, as the site's own clock does."""
+
+    def __init__(self, site_id: str, *, clock: Callable[[], int] | None = None) -> None:
         self.site_id = site_id
+        self.clock = clock
         self.site_names = (site_id,)
         self.rows: dict[str, dict[str, Any]] = {}
         self.keys: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -78,7 +83,8 @@ class DeliverySite:
         return self._answer("reserve", self.rows[reservation_id])
 
     async def commit(self, *, resource_id, capacity_reservation_id, lease_start_utc=None,
-                     lease_end_utc=None, idempotency_ref=None, deal_ref=None, site_id=None):
+                     lease_end_utc=None, idempotency_ref=None, deal_ref=None,
+                     delivery_deadline_seconds=None, site_id=None):
         self.commits.append((capacity_reservation_id, lease_start_utc, lease_end_utc))
         row = self.rows.get(capacity_reservation_id)
         if row is None:
@@ -115,7 +121,11 @@ class DeliverySite:
         if row["state"] != "leased":
             raise SiteCapacityClientError(f"reservation is {row['state']}", status_code=409)
         if row["activated_at_utc"] is None:
-            row["activated_at_utc"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+            now = (
+                datetime.fromtimestamp(self.clock(), timezone.utc) if self.clock is not None
+                else datetime.now(timezone.utc)
+            )
+            row["activated_at_utc"] = now.replace(microsecond=0).isoformat()
         return self._answer("activate", row)
 
 
@@ -127,6 +137,8 @@ class DeliveryProvisioning:
         self.scheduled: list[str] = []
         self.by_reservation: dict[str, str] = {}
         self.begins: list[Any] = []
+        #: Each early teardown requested, by reservation and the reason given.
+        self.terminations: list[tuple[str, str | None]] = []
         self.credentials = ({"role": "tenant", "password": "tenant-pw", "key_type": "generated"},)
 
     async def schedule_resource(self, request, *, site_id=None):
@@ -154,6 +166,12 @@ class DeliveryProvisioning:
             fulfillment_id=fulfillment_id, capacity_reservation_id=capacity_reservation_id,
             credentials=self.credentials,
         )
+
+    async def terminate_lease(self, capacity_reservation_id, *, site_id, reason=None):
+        """Accept the teardown request and answer the lease as still leased: the
+        site begins tearing it down and confirms its capacity's return later."""
+        self.terminations.append((capacity_reservation_id, reason))
+        return await self.get_lease(capacity_reservation_id, site_id=site_id)
 
     async def get_lease(self, capacity_reservation_id, *, site_id):
         row = self.site.rows[capacity_reservation_id]

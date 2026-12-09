@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 import pytest
+from market_identity.fixtures.accounts import development_account_issuer
 
 from core_registry.config import load_settings, profile_env_files
 
@@ -27,7 +28,7 @@ def _isolated(monkeypatch, tmp_path):
     for name in (
         "REGISTRY_AUTHORITY_ID", "REGISTRY_AUTHORITY_IDENTIFIER",
         "REGISTRY_DESCRIPTOR_DISPLAY_NAME", "REGISTRY_DESCRIPTOR_OPERATOR_IDENTITY",
-        "REGISTRY_DESCRIPTOR_RECOMMENDED_DISPUTE_AUTHORITIES",
+        "REGISTRY_DESCRIPTOR_RECOMMENDED_DISPUTE_AUTHORITIES", "REGISTRY_ACCOUNT_ISSUERS",
         "CONFIG_DIRECTORY", "ACTIVE_PROFILES",
     ):
         monkeypatch.delenv(name, raising=False)
@@ -168,3 +169,103 @@ def test_a_setting_that_is_not_a_positive_integer_is_refused(profiles, key, valu
 
     with pytest.raises(ValueError, match=key):
         load_settings(_selecting(profiles, "registry"))
+
+
+# The identity kit's development account issuer, pinned with its current and next
+# keys: public development fixtures, never for a public network.
+TWO_KEY_ISSUER = development_account_issuer(labels=("development-2026-12-a", "development-2026-12-b")).model_dump(
+    mode="json"
+)
+CURRENT_KEY, NEXT_KEY = TWO_KEY_ISSUER["keys"]
+
+
+def _issuers(profiles: Path, entries: object):
+    _profile(profiles, "registry", f"REGISTRY_ACCOUNT_ISSUERS='{json.dumps(entries)}'")
+    return load_settings(_selecting(profiles, "registry"))
+
+
+def _entry(**changes: object) -> dict:
+    entry = {key: value for key, value in TWO_KEY_ISSUER.items() if key != "max_lifetime_seconds"}
+    entry.update(changes)
+    return {key: value for key, value in entry.items() if value is not None}
+
+
+def test_no_account_issuers_are_trusted_by_default(profiles):
+    assert load_settings(_selecting(profiles, "")).account_issuers == ()
+
+
+def test_a_two_key_issuer_entry_is_parsed_with_the_default_lifetime_bound(profiles):
+    settings = _issuers(profiles, [_entry()])
+
+    (issuer,) = settings.account_issuers
+    assert issuer.issuer == "https://accounts.example.net"
+    assert issuer.audience == "urn:arkhai:market"
+    assert [key.kid for key in issuer.keys] == ["development-2026-12-a", "development-2026-12-b"]
+    assert issuer.max_lifetime_seconds == 3600
+
+
+def test_a_lifetime_bound_of_the_minimum_is_accepted(profiles):
+    (issuer,) = _issuers(profiles, [_entry(max_lifetime_seconds=2100)]).account_issuers
+
+    assert issuer.max_lifetime_seconds == 2100
+
+
+def test_two_issuers_are_parsed_in_order(profiles):
+    other = _entry(issuer="https://accounts.example.org", keys=[CURRENT_KEY])
+
+    settings = _issuers(profiles, [_entry(), other])
+
+    assert [issuer.issuer for issuer in settings.account_issuers] == [
+        "https://accounts.example.net", "https://accounts.example.org",
+    ]
+
+
+REFUSED_ENTRIES = {
+    "a missing audience": _entry(audience=None),
+    "no keys": _entry(keys=[]),
+    "an unknown member": _entry(roles=["buyer"]),
+    "a plain-HTTP issuer": _entry(issuer="http://accounts.example.net"),
+    "an EC key": _entry(keys=[{"kty": "EC", "crv": "P-256", "kid": "k", "x": CURRENT_KEY["x"]}]),
+    "an X25519 key": _entry(keys=[{**CURRENT_KEY, "crv": "X25519"}]),
+    "a key that is no Ed25519 public key": _entry(keys=[{**CURRENT_KEY, "x": "not-a-key"}]),
+    "a key without a kid": _entry(keys=[{key: value for key, value in CURRENT_KEY.items() if key != "kid"}]),
+    "a kid repeated within the entry": _entry(keys=[CURRENT_KEY, {**NEXT_KEY, "kid": CURRENT_KEY["kid"]}]),
+    "a lifetime bound of 2099": _entry(max_lifetime_seconds=2099),
+    "a lifetime bound that is not an integer": _entry(max_lifetime_seconds=2100.5),
+    "a lifetime bound given as a string": _entry(max_lifetime_seconds="3600"),
+}
+
+
+@pytest.mark.parametrize("case", list(REFUSED_ENTRIES))
+def test_a_malformed_issuer_entry_refuses_startup_naming_the_entry(profiles, case):
+    good = _entry(issuer="https://accounts.example.org", keys=[CURRENT_KEY])
+    bad = REFUSED_ENTRIES[case]
+
+    with pytest.raises(ValueError, match=r"REGISTRY_ACCOUNT_ISSUERS entry 1\b") as refused:
+        _issuers(profiles, [good, bad])
+
+    if "issuer" in bad:
+        assert json.dumps(bad["issuer"]) in str(refused.value)
+
+
+def test_an_entry_that_is_not_an_object_refuses_startup_naming_it(profiles):
+    with pytest.raises(ValueError, match=r"REGISTRY_ACCOUNT_ISSUERS entry 0 is refused"):
+        _issuers(profiles, ["https://accounts.example.net"])
+
+
+def test_a_duplicate_issuer_refuses_startup_naming_the_later_entry(profiles):
+    with pytest.raises(ValueError, match=r'entry 1 \("https://accounts.example.net"\) repeats an issuer'):
+        _issuers(profiles, [_entry(), _entry(keys=[NEXT_KEY])])
+
+
+def test_a_value_that_is_not_a_list_refuses_startup(profiles):
+    with pytest.raises(ValueError, match="REGISTRY_ACCOUNT_ISSUERS must be a JSON list"):
+        _issuers(profiles, _entry())
+
+
+def test_more_issuers_than_a_descriptor_states_refuse_startup(profiles):
+    entries = [_entry(issuer=f"https://accounts-{index}.example.net", keys=[CURRENT_KEY]) for index in range(65)]
+
+    assert len(_issuers(profiles, entries[:64]).account_issuers) == 64
+    with pytest.raises(ValueError, match="REGISTRY_ACCOUNT_ISSUERS names more than the 64 issuers"):
+        _issuers(profiles, entries)

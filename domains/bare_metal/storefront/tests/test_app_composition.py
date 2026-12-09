@@ -20,6 +20,8 @@ from core_storefront.identity_authority import (
     StorefrontIdentityAuthority,
 )
 
+from market_capacity_publication import PoolBoundUnavailable
+from market_deal_servicing import PoolBound
 from market_identity import Ed25519Signer, Eip191Signer, ExactRetry, TrustedIdentitySet
 from market_settlement_runtime import SettlementPublicationClause
 from settlement_compositions import alkahest_composition
@@ -425,6 +427,41 @@ def test_the_runtime_takes_its_principal_and_administrators_from_configuration(
     assert runtime.storefront_url == "http://seller:8000"
     assert [binding.site_id for binding in runtime.site_bindings] == [SITE_ID]
     assert runtime.pool_override_service() is not None
+
+
+def test_the_runtime_s_composition_reads_pool_deadlines_from_its_projection_state(monkeypatch, tmp_path):
+    """The composition's pool port is the runtime's one projection state, so
+    publication caps a compute option at the deadline that state holds."""
+    runtime = _configured_runtime(monkeypatch, tmp_path)
+    asked: list[tuple[str, str | None]] = []
+    monkeypatch.setattr(
+        runtime.site_projections, "pool_delivery_deadline",
+        lambda site_id, pool_id: asked.append((site_id, pool_id)) or 900,
+    )
+
+    assert runtime.settlement_composition.delivery_deadline_for_pool(SITE_ID, "pool-1") == 900
+    assert asked == [(SITE_ID, "pool-1")]
+
+
+@pytest.mark.parametrize(("answer", "read"), [(900, 900), (None, None), ("unavailable", PoolBound.UNAVAILABLE)])
+def test_the_runtime_reads_pool_bounds_from_its_projection_state(monkeypatch, tmp_path, answer, read):
+    """A deal's registration and each servicing cycle read its pool's bound
+    through the runtime's one projection state; a pool it cannot read answers
+    unavailable."""
+    runtime = _configured_runtime(monkeypatch, tmp_path)
+    asked: list[tuple[str, str]] = []
+
+    def projected(site_id, pool_id):
+        asked.append((site_id, pool_id))
+        if answer == "unavailable":
+            raise PoolBoundUnavailable("no generation held")
+        return answer
+
+    monkeypatch.setattr(runtime.site_projections, "pool_unconfirmed_funding", projected)
+
+    assert runtime.db.pool_bound(SITE_ID, "pool-1") == read
+    assert runtime.lifecycle.servicing().pool_bound(SITE_ID, "pool-1") == read
+    assert asked == [(SITE_ID, "pool-1")] * 2
 
 
 def _started_app(monkeypatch, tmp_path, document=None, *, migrated=True):
@@ -1086,7 +1123,8 @@ async def test_the_pool_port_s_deadline_for_the_candidate_reaches_the_option_bui
     monkeypatch, pool_deadline,
 ):
     """The composition looks the pool's deadline up for the candidate's site and
-    pool and hands it, or ``None``, to the option builder with the compute flag.
+    pool and hands it, or ``None``, to the option builder with the compute flag,
+    as the cap its clause's deadline is resolved through.
     What a builder does with ``None`` is its mechanism's, tested there."""
     lookups: list[tuple[str, str | None]] = []
 
@@ -1121,7 +1159,7 @@ async def test_the_pool_port_s_deadline_for_the_candidate_reaches_the_option_bui
 
     assert lookups == [("site-a", "pool-1")]
     (resources,) = built
-    assert (resources["compute"], resources["delivery_deadline_seconds"]) == (True, pool_deadline)
+    assert (resources["compute"], resources["pool_delivery_deadline"].seconds) == (True, pool_deadline)
 
 
 def test_a_contact_only_root_composes_its_obligation_worker(monkeypatch, tmp_path):

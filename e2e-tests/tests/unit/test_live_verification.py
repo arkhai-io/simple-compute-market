@@ -11,7 +11,10 @@ requirement when nothing ruled it; the buyer's contested case module then leaves
 only its ruling unproven, its filing and contest standing. A storefront's
 lifecycle read naming a missing dispute credential makes the contest a blocked
 skip naming that requirement, leaving the contest and ruling unproven and the
-filing made. A recurring option's
+filing made. A dispute authority whose advertisement names no mechanical
+revisions, or which the vendored contract's schema refuses, leaves the
+revision unproven naming that requirement, never made, while any other
+failure to read it fails. A recurring option's
 terms at a run's period are what the lanes' are at theirs, and a live purchase
 asks for the run's term. Every value below is a development fixture, never used
 on any network.
@@ -23,7 +26,12 @@ import dataclasses
 from datetime import timedelta
 from typing import Any
 
+import httpx
 import pytest
+from market_arkhai_mediation.client import MediationError
+from market_arkhai_mediation.contract import vectors
+from market_arkhai_mediation.fixtures.authority import MediationContractFake
+from market_deal_lifecycle.terms import DisputeAuthority
 from market_deal_lifecycle_contracts.models import LifecycleRead
 
 from tests.e2e.roles.helpers.compute_deal_stages import DURATION_HOURS
@@ -33,12 +41,14 @@ from tests.e2e.roles.helpers.live_verification import (
     live_provenance,
     live_settings,
 )
+from tests.e2e.roles.helpers.mediation import MediationTarget, describe_authority
 from tests.e2e.roles.helpers.qualification import (
     StageResult,
     declared_stages,
     observation_outcomes,
     stage_observations,
 )
+from tests.e2e.roles.helpers.rate_dispute_stages import RateDisputeState
 from tests.e2e.roles.helpers.rate_servicing_stages import SPOT_NOTICE_SECONDS
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
     LANE_RATE_TERMS,
@@ -50,19 +60,22 @@ from tests.e2e.roles.helpers.recurring_purchase_stages import (
     recurring_settlement,
 )
 from tests.e2e.roles.scenarios.vms.live import test_buyer_contested_case as contested_case
+from tests.e2e.roles.scenarios.vms.live import test_earlier_evidence as earlier_evidence
 from tests.e2e.roles.scenarios.vms.live.stages import (
     BUYERS_FILING,
     CREDENTIAL_REQUIREMENT,
     MISSING_CREDENTIAL_REPAIR,
     POLICY_RULING,
+    REVISION,
+    REVISION_REQUIREMENT,
     RULING_POLICY_REQUIREMENT,
     STOREFRONTS_CONTEST,
     LiveContestedCase09_StorefrontContests,
     LiveContestedCase10_PolicyRuling,
     LiveRateState,
+    revision_requirement_unmet,
     storefront_credential_missing,
 )
-from tests.e2e.roles.scenarios.vms.rate_dispute.stages import RateDisputeState
 from tests.e2e.roles.scenarios.vms.purchase_driver import VmLiveRatePurchaseDriver
 
 Failed = pytest.fail.Exception
@@ -345,6 +358,109 @@ def test_a_storefront_without_a_credential_leaves_the_contest_and_ruling_unprove
     assert outcomes[POLICY_RULING].reasons == (reason, prerequisite)
 
 
+# ---------------------------------------------------------------------------
+# The payee's revision's observation
+# ---------------------------------------------------------------------------
+
+def _served(description: Any, *, status: int = 200):
+    """The pinned authority's advertisement read through the harness's helper
+    and the mediation kit's client, the authority serving ``description`` at
+    its root; a body that is not a dict is sent as text."""
+    peer = MediationContractFake()
+    target = MediationTarget(
+        service_url=peer.authority["origin"], account=peer.authority["account"],
+        record_key=peer.authority["record_key"], api_key_env="MEDIATION_BUYER_API_KEY",
+        lane_owned=True, buyer_api_key="fixture-payer",
+    )
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if isinstance(description, dict):
+            return httpx.Response(status, json=description)
+        return httpx.Response(status, text=description)
+
+    authority = DisputeAuthority.model_validate(peer.authority)
+    return lambda: describe_authority(target, authority, transport=httpx.MockTransport(answer))
+
+
+def _without_revisions() -> dict[str, Any]:
+    description = vectors()["description"]
+    del description["automatic_rulings"]["delivery_end"]["revisions"]
+    return description
+
+
+def test_an_authority_advertising_mechanical_revisions_meets_the_requirement() -> None:
+    """The vendored description names the revisions it rules mechanically."""
+    assert revision_requirement_unmet(_served(vectors()["description"])) is None
+
+
+@pytest.mark.parametrize("description", [
+    pytest.param(_without_revisions(), id="no revisions"),
+    pytest.param({**vectors()["description"], "automatic_rulings": {}}, id="no delivery_end"),
+])
+def test_an_authority_ruling_no_revisions_is_the_unmet_requirement(description) -> None:
+    assert revision_requirement_unmet(_served(description)) == REVISION_REQUIREMENT
+
+
+def test_a_description_the_vendored_contract_refuses_is_the_unmet_requirement() -> None:
+    """A description in a shape the vendored schema refuses — the single-string
+    advertisement of an authority ruling one mechanical claim per Agreement —
+    names the requirement and the schema's refusal."""
+    refused = vectors()["description"]
+    refused["automatic_rulings"]["delivery_end"] = "payee_endorsed_delivery_end_once_per_agreement"
+
+    unmet = revision_requirement_unmet(_served(refused))
+
+    assert unmet is not None
+    assert unmet.startswith(f"{REVISION_REQUIREMENT}; the vendored contract refuses its "
+                            "description: "), unmet
+    assert "payee_endorsed_delivery_end_once_per_agreement" in unmet, unmet
+
+
+@pytest.mark.parametrize(("description", "status"), [
+    pytest.param({**vectors()["description"],
+                  "dispute": {**vectors()["description"]["dispute"],
+                              "account": "44444444-4444-4444-8444-444444444444"}}, 200,
+                 id="another authority"),
+    pytest.param("not a description", 200, id="no JSON"),
+    pytest.param(vectors()["description"], 503, id="an error status"),
+])
+def test_any_other_failure_of_the_read_is_raised_rather_than_unproven(description, status) -> None:
+    """Only the advertisement is the topology's requirement: a description
+    naming another authority than the pinned one, a body that is no JSON, or
+    an error answer is the authority's, and fails the stage."""
+    with pytest.raises(MediationError):
+        revision_requirement_unmet(_served(description, status=status))
+
+
+def _revision_outcomes(outcome_of) -> dict[str, Any]:
+    results = [StageResult(cls.__name__, frozenset(stage_observations(earlier_evidence, cls)),
+                           *outcome_of(cls.__name__))
+               for cls, _ in declared_stages(earlier_evidence)]
+    return {outcome.observation: outcome
+            for outcome in observation_outcomes(earlier_evidence.OBSERVATIONS, results)}
+
+
+def test_an_authority_ruling_no_revisions_leaves_the_revision_unproven() -> None:
+    """The module's ``mechanical_revisions`` fixture skips before its holds,
+    so every stage of the module is skipped at setup naming the requirement:
+    the revision is unproven by it, never made."""
+    reason = f"blocked: {revision_requirement_unmet(_served(_without_revisions()))}"
+
+    outcomes = _revision_outcomes(lambda stage: ("skipped", reason))
+
+    assert earlier_evidence.OBSERVATIONS == (REVISION,)
+    assert outcomes[REVISION].outcome == "unproven"
+    assert set(outcomes[REVISION].reasons) == {f"blocked: {REVISION_REQUIREMENT}"}
+
+
+def test_the_revision_is_made_only_when_every_stage_passed() -> None:
+    made = _revision_outcomes(lambda stage: ("passed", ""))
+    failed = _revision_outcomes(lambda stage: (
+        ("failed", "") if stage == "TestLiveRevision12_RevisionRulingRead" else ("passed", "")))
+
+    assert (made[REVISION].outcome, failed[REVISION].outcome) == ("made", "failed")
+
+
 def test_a_live_modules_state_carries_a_rate_dispute_rows_fields() -> None:
     """The live dispute stages hand each other what the lane twin's do, on the
     one state every live module builds."""
@@ -383,6 +499,22 @@ def test_a_recurring_clause_states_its_terms_period_and_reserve_ahead() -> None:
                                   delivery_deadline_seconds=300, terms=RateTerms(60))
 
     assert clause["recurring"] == {"period": "PT1M", "reserve_ahead_seconds": 60}
+
+
+def test_a_setup_priced_options_rate_part_follows_its_setup_once_part() -> None:
+    assert (LANE_RATE_TERMS.rate_part, LANE_RATE_TERMS.setup_once) == (0, 0)
+    priced = RateTerms(PERIOD_SECONDS, setup_amount=100_000)
+
+    assert (priced.rate_part, priced.setup_once) == (1, 100_000)
+
+
+def test_a_recurring_clause_states_a_setup_amount_only_where_its_terms_price_one() -> None:
+    def clause(terms: RateTerms) -> dict:
+        return recurring_settlement(seller_account="00000000-0000-4000-8000-0000000000b2",
+                                    delivery_deadline_seconds=300, terms=terms)["recurring"]
+
+    assert "setup_amount" not in clause(LANE_RATE_TERMS)
+    assert clause(RateTerms(PERIOD_SECONDS, setup_amount=100_000))["setup_amount"] == "100000"
 
 
 def test_a_live_purchase_asks_for_the_runs_term_in_seconds() -> None:

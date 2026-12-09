@@ -268,3 +268,46 @@ def test_a_record_with_a_query_verifies_and_fails_once_its_query_is_altered(sign
     assert verify_request_evidence(altered, body=BODY, trusted=_trusted(signer)).code == (
         VerificationCode.INVALID_PROOF
     )
+
+
+# An account certificate as a request carries it: evidence verification treats it
+# as a covered value, whatever certificate it is.
+ACCOUNT = "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJFZERTQSIsImtpZCI6ImEifQ.eyJzdWIiOiJ4In0.c2lnbmF0dXJl"
+
+
+@pytest.mark.parametrize("request_fields", [PUBLISH, UPDATE], ids=["targetless", "targeted"])
+def test_a_record_keeping_its_account_verifies_and_fails_without_it(
+    signer: Signer, request_fields: MarketRequest
+) -> None:
+    record = sign_market_request(
+        signer=signer, request=request_fields, body=BODY, created=SIGNED_AT,
+        audience=_trusted(AUTHORITY), account=ACCOUNT,
+    ).record
+    assert record is not None
+    kept = json.loads(record.model_dump_json())
+    without = {key: value for key, value in kept.items() if key != "account"}
+    replaced = kept | {"account": ACCOUNT + "x"}
+
+    verified = verify_request_evidence(kept, body=BODY, trusted=_trusted(signer))
+    assert verified.verified and verified.evidence is not None
+    assert verified.evidence.principal == signer.identity
+    assert verify_request_evidence(without, body=BODY, trusted=_trusted(signer)).code == (
+        VerificationCode.INVALID_PROOF
+    )
+    assert verify_request_evidence(replaced, body=BODY, trusted=_trusted(signer)).code == (
+        VerificationCode.INVALID_PROOF
+    )
+
+
+def test_a_record_of_a_request_without_an_account_gains_none_and_fails_with_one(signer: Signer) -> None:
+    record = sign_market_request(
+        signer=signer, request=PUBLISH, body=BODY, created=SIGNED_AT, audience=_trusted(AUTHORITY)
+    ).record
+    assert record is not None
+    kept = json.loads(record.model_dump_json())
+
+    assert "account" not in kept
+    assert verify_request_evidence(kept, body=BODY, trusted=_trusted(signer)).verified
+    assert verify_request_evidence(kept | {"account": ACCOUNT}, body=BODY, trusted=_trusted(signer)).code == (
+        VerificationCode.INVALID_PROOF
+    )

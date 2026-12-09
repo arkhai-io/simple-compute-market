@@ -15,7 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-from compute_provisioning_contracts.lease_ends import LEASE_ENDED_CALLBACK, LeaseEndedEvent, sign_lease_end
+from compute_provisioning_contracts.lease_ends import LeaseEndedEvent, sign_lease_end
 from site_trust import seeded_sites
 from storefront_client import StorefrontClient, StorefrontClientError
 
@@ -114,13 +114,11 @@ async def main():
                     source_state="active", reason="buyer-surrender:" + ack.operation_key,
                     caller=SELLER.identity,
                 ), site)
-                callback = LEASE_ENDED_CALLBACK["path"].format(capacity_reservation_id="reservation-pay")
                 async with StorefrontClient("http://test", signer=site, caller_role="service",
                                             expected_publishers=trust, transport=transport) as sender:
                     for _ in range(2):
-                        assert await sender.authenticated_request(
-                            "POST", callback, role="service", operation="lease_ended",
-                            resource="reservation-pay", body=report.model_dump(mode="json"),
+                        assert await sender.report_lease_ended(
+                            "reservation-pay", report.model_dump(mode="json"),
                         ) == {"status": "recorded"}
                 before = await client.read(state.negotiation_id)
                 assert before.delivery.progress == "tearing_down"
@@ -136,10 +134,7 @@ async def main():
                 async with StorefrontClient("http://test", signer=ADMIN, caller_role="service",
                                             expected_publishers=trust, transport=transport) as wrong_site:
                     try:
-                        await wrong_site.authenticated_request(
-                            "POST", callback, role="service", operation="lease_ended",
-                            resource="reservation-pay", body=report.model_dump(mode="json"),
-                        )
+                        await wrong_site.report_lease_ended("reservation-pay", report.model_dump(mode="json"))
                     except StorefrontClientError as exc:
                         assert exc.status_code == 403
                     else:

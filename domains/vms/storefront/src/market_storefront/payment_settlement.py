@@ -44,6 +44,7 @@ from market_arkhai_payments import (
     Refunded,
     reconcile_accepted_payments,
 )
+from market_deal_servicing import UntrustedListing
 from market_identity import Identity
 from market_arkhai_payments.models import SignedReceipt
 
@@ -166,6 +167,8 @@ class VmPaymentsCoordinator:
         agreement: dict[str, Any],
         data: PaymentSettlementData,
         receipt: Any,
+        *,
+        refunding: bool = False,
     ) -> Any:
         listing = await self.db.load_listing(listing_id=agreement["listing_id"])
         if not isinstance(listing, dict):
@@ -177,8 +180,30 @@ class VmPaymentsCoordinator:
         )
         await self._save(record)
         if self.lifecycle is not None:
-            await asyncio.to_thread(self.lifecycle.register, agreement, data, receipt)
+            await self._register(agreement, data, receipt, refunding=refunding)
         return record
+
+    async def _register(
+        self,
+        agreement: dict[str, Any],
+        data: PaymentSettlementData,
+        receipt: Any,
+        *,
+        refunding: bool = False,
+    ) -> None:
+        """Register the verified deal for delivery and servicing.
+
+        A deal whose listing has no trusted binding is refused with that
+        diagnosis: its pool, and so its unconfirmed-funding bound, cannot be
+        resolved, and is never taken as stating none. A refund goes on without
+        the registration: the deal is never delivered, so nothing serves it.
+        """
+        try:
+            await asyncio.to_thread(self.lifecycle.register, agreement, data, receipt)
+        except UntrustedListing as exc:
+            if not refunding:
+                raise PaymentSettlementError(409, str(exc)) from exc
+            logger.warning("refund goes on unregistered: %s", exc)
 
     async def start(self, negotiation_id: str, thread: dict[str, Any]) -> PaymentSettleResult:
         async with self._lock(negotiation_id):
@@ -191,7 +216,7 @@ class VmPaymentsCoordinator:
                 try:
                     entry.revalidate(evidence=record, thread=thread, verifier=self.stage)
                     if self.lifecycle is not None:
-                        await asyncio.to_thread(self.lifecycle.register, agreement, data, SignedReceipt.model_validate(
+                        await self._register(agreement, data, SignedReceipt.model_validate(
                             record.evidence["source"]["receipt"]
                         ))
                 except ValueError as exc:
@@ -353,7 +378,9 @@ class VmPaymentsCoordinator:
             if record is None or record.status != "verified":
                 # Refund state moves from verified evidence, so a payment the
                 # seller has not yet recorded is recorded first.
-                await self._record_verified(negotiation_id, raw, agreement, data, current.receipt)
+                await self._record_verified(
+                    negotiation_id, raw, agreement, data, current.receipt, refunding=True,
+                )
         await self._complete_refund(negotiation_id, agreement, data)
         return PaymentSettleResult(200, self._refund_payload(negotiation_id, data))
 

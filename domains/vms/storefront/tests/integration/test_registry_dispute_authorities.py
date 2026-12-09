@@ -74,6 +74,8 @@ def _descriptor(url: str) -> RegistryDescriptor:
         "displayName": "Test Registry",
         "operatorIdentity": "Test Operator",
         "schema": {"id": "compute.market", "version": "1"},
+        "accountIssuers": [],
+        "writeAdmission": {"gated": False},
         "recommendedDisputeAuthorities": [DISPUTE_ENTRY.model_dump(mode="json")],
     })
 

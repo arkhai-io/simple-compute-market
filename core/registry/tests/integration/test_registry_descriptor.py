@@ -2,14 +2,18 @@
 bootstrap that reads it.
 
 Application integration: the running registry, in process, through the typed
-client; the public operation's refusals through raw requests carrying a public
-request's identity, which the typed client never sends to a wrong path or method
-nor with signature fields; a replayed answer through a transport that returns it.
+client, its startup run where a test shows what startup derives; the public
+operation's refusals through raw requests carrying a public request's identity,
+which the typed client never sends to a wrong path or method nor with signature
+fields; a replayed answer through a transport that returns it.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
+from unittest.mock import MagicMock
 
 import httpx
 import injected_time
@@ -25,11 +29,13 @@ from market_identity import (
     verify_market_response,
 )
 from market_deal_lifecycle.configuration import authorities_by_registry, dispute_config
+from market_identity.fixtures.accounts import build_account_certificate, development_account_issuer
 from sqlalchemy import text
 
-from registry_client import RegistryClient, RegistryClientError, SyncRegistryClient
+from registry_client import CertificateSource, RegistryClient, RegistryClientError, SyncRegistryClient
 from core_registry.api.descriptor_routes import DESCRIPTOR_OPERATION
-from core_registry.main import api, app
+from core_registry.config import settings
+from core_registry.main import api, app, lifespan
 
 DESCRIPTOR_PATH = "/.well-known/arkhai/registry-descriptor.json"
 
@@ -88,6 +94,81 @@ async def test_typed_client_reads_authority_authenticated_descriptor(
     assert "No dispute authority is available" in reports[-1]
 
 
+async def _bootstrapped() -> RegistryDescriptor:
+    return await RegistryClient.bootstrap_registry_descriptor(
+        "http://test", allow_insecure_http=True, transport=httpx.ASGITransport(app=app)
+    )
+
+
+async def _read_with_a_certificate(signer: Ed25519Signer) -> int:
+    """A seller's listing read through the typed client, carrying a certificate
+    bound to its key; the status the registry answered, once verified."""
+
+    caller = Ed25519Signer(bytes(range(32)))
+    async with RegistryClient(
+        "http://test",
+        signer=caller,
+        caller_role="seller",
+        expected_registries=TrustedIdentitySet(identities=(signer.identity,)),
+        registry_authority="test-registry",
+        transport=httpx.ASGITransport(app=app),
+        certificates=MagicMock(
+            spec=CertificateSource,
+            **{"certificate.return_value": build_account_certificate(caller.identity, now=injected_time.now())},
+        ),
+    ) as client:
+        try:
+            await client.list_listings()
+        except RegistryClientError as refused:
+            assert json.loads(refused.body) == {"code": "account_certificate_refused", "check": "issuer_not_trusted"}
+            return refused.status_code
+    return 200
+
+
+# Each case's suite binding is the opposite of what it configures — the suite's
+# registry bound with the issuer where startup is configured with none, and with
+# none and an ungated descriptor where it is configured with the issuer and the
+# gate — so only startup's own binding and descriptor can pass it.
+@pytest.mark.parametrize(
+    ("issuers", "gated", "account_issuers"),
+    [((development_account_issuer(),), True, ()), ((), False, (development_account_issuer(),))],
+    ids=["gated-trusting-an-issuer", "open-trusting-none"],
+)
+async def test_startup_binds_the_configured_issuers_and_states_them_and_the_gate(
+    tmp_path, monkeypatch, registry_database, registry_authority, issuers, gated
+) -> None:
+    # The registry's own startup, over the suite's migrated database, with its
+    # signer's credential in a file as a deployment mounts it.
+    before = api.state.registry_descriptor.to_wire()
+    assert before["accountIssuers"] != [entry.issuer for entry in issuers] or before["writeAdmission"]["gated"] != gated
+    credential = tmp_path / "credential"
+    credential.write_text(base64.urlsafe_b64encode(bytes(range(1, 33))).rstrip(b"=").decode())
+    for name, value in {
+        "database_url": registry_database,
+        "registry_authority_id": "test-registry",
+        "registry_authority_scheme": "ed25519",
+        "registry_authority_identifier": registry_authority.identity.identifier,
+        "registry_authority_credential_file": str(credential),
+        "registry_descriptor_base_url": "http://test",
+        "registry_descriptor_display_name": "Test Registry",
+        "registry_descriptor_operator_identity": "test-operator",
+        "registry_descriptor_access_acquisition_pointer": None,
+        "require_read_api_key": False,
+        "bootstrap_api_key": None,
+        "account_issuers": issuers,
+        "require_write_api_key": gated,
+    }.items():
+        monkeypatch.setattr(settings, name, value)
+
+    async with lifespan(api):
+        descriptor = await _bootstrapped()
+        read = await _read_with_a_certificate(registry_authority)
+
+    assert descriptor.to_wire()["accountIssuers"] == [entry.issuer for entry in issuers]
+    assert descriptor.to_wire()["writeAdmission"] == {"gated": gated}
+    assert read == (200 if issuers else 401)
+
+
 def _descriptor(signer, *, base_url: str = "http://test", **fields) -> RegistryDescriptor:
     return RegistryDescriptor.model_validate(
         {
@@ -97,6 +178,8 @@ def _descriptor(signer, *, base_url: str = "http://test", **fields) -> RegistryD
             "displayName": "Test Registry",
             "operatorIdentity": "test-operator",
             "schema": {"id": "compute.market", "version": "1"},
+            "accountIssuers": [],
+            "writeAdmission": {"gated": False},
             **fields,
         }
     )

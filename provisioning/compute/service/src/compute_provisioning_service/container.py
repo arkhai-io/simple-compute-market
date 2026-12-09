@@ -54,11 +54,13 @@ from market_site.authority import LedgerSiteAuthority
 from market_site.ledger import CapacityLedgerService
 
 from bare_metal_provisioning_adapter.runtime import (
+    DEFAULT_DELIVERY_DEADLINE as BARE_METAL_DEFAULT_DELIVERY_DEADLINE,
     HOST_REQUIREMENT as BARE_METAL_HOST_REQUIREMENT,
     OPERATOR_REPAIRABLE_FAILURES as BARE_METAL_REPAIRABLE_FAILURES,
     build_bare_metal_runtime,
 )
 from vm_provisioning_adapter.runtime import (
+    DEFAULT_DELIVERY_DEADLINE as VM_DEFAULT_DELIVERY_DEADLINE,
     HOST_REQUIREMENT as VM_HOST_REQUIREMENT,
     build_vm_runtime,
 )
@@ -187,22 +189,38 @@ def _inventory_views(composed_adapters):
     return composed_adapters.inventory_views
 
 
+def _merge_provider_declarations(what: str, *declarations: Mapping[str, Any]) -> Mapping[str, Any]:
+    """One provider -> value map from each adapter package's static declaration.
+
+    The adapters' declarations are static because the ledger exists before any
+    provider instance does. A provider declaring one thing twice is refused, as
+    no order between the adapters says which declaration holds.
+    """
+    merged: dict[str, Any] = {}
+    for declaration in declarations:
+        for provider, value in declaration.items():
+            if provider in merged:
+                raise ValueError(f"provider {provider!r} declares its {what} twice")
+            merged[provider] = value
+    return MappingProxyType(merged)
+
+
 def _merge_host_requirements(*requirements: Mapping[str, bool]) -> Mapping[str, bool]:
     """One provider -> needs-host map for the ledger, scheduler, and composition.
 
-    Built from each adapter package's static declaration, because the ledger
-    exists before any provider instance does. Composition then refuses to start
-    if the result disagrees with the providers it registers.
+    Composition refuses to start if the result disagrees with the providers it
+    registers.
     """
-    merged: dict[str, bool] = {}
-    for requirement in requirements:
-        for provider, needs_host in requirement.items():
-            if provider in merged:
-                raise ValueError(
-                    f"provider {provider!r} declares its host requirement twice"
-                )
-            merged[provider] = needs_host
-    return MappingProxyType(merged)
+    return _merge_provider_declarations("host requirement", *requirements)
+
+
+def _merge_delivery_deadlines(*defaults: Mapping[str, int]) -> Mapping[str, int]:
+    """One provider -> default delivery deadline map for the pool-facts reader.
+
+    The ledger's ceiling on a commit and the projected value a storefront caps
+    its term at both resolve through it, so the two cannot disagree.
+    """
+    return _merge_provider_declarations("default delivery deadline", *defaults)
 
 
 def _make_connection_codecs(cfg) -> ConnectionCodecs:
@@ -441,7 +459,8 @@ def _make_lease_lifecycle(
     jobs,
 ):
     """The lease lifecycle, delivering what its transitions record for the
-    storefront through the event delivery worker before each command returns."""
+    storefront through the event delivery worker before each command returns,
+    unless the worker is paused, when the worker's next cycle delivers it."""
     return LeaseLifecycleService(
         cfg,
         site_authority,
@@ -568,6 +587,12 @@ class Container(containers.DeclarativeContainer):
         _merge_host_requirements(VM_HOST_REQUIREMENT, BARE_METAL_HOST_REQUIREMENT)
     )
 
+    delivery_deadlines = providers.Object(
+        _merge_delivery_deadlines(
+            VM_DEFAULT_DELIVERY_DEADLINE, BARE_METAL_DEFAULT_DELIVERY_DEADLINE
+        )
+    )
+
     lease_end_reports = providers.Singleton(LeaseEndReports, session_factory=session_factory)
 
     connection_codecs = providers.Singleton(_make_connection_codecs, cfg=config)
@@ -590,10 +615,12 @@ class Container(containers.DeclarativeContainer):
     # The site ledger reads every pool fact through this reader, which resolves
     # each pool's provider against the merged host requirement the scheduler
     # applies too, so admission and placement judge a pool's need for a host
-    # alike.
+    # alike, and each pool's delivery deadline against the providers' merged
+    # defaults.
     pool_facts = providers.Singleton(
         ResourcePoolFacts,
         host_requirement=host_requirement,
+        delivery_deadlines=delivery_deadlines,
     )
 
     capacity_ledger_service = providers.Singleton(
@@ -884,6 +911,8 @@ class Container(containers.DeclarativeContainer):
         job_executors=job_executor_table,
         components=status_components,
         identity_resolver=providers.Object(lambda: resolve_identity_context(settings)),
+        event_delivery=event_delivery_worker,
+        capacity_reservation_watchdog=capacity_reservation_watchdog,
     )
 
 

@@ -37,3 +37,34 @@ provider are in the operator handbook's
 A pool absent from the document is **disabled**: the document declares what the
 deployment offers, and a pool it does not name should not be scheduled
 ([`definition-documents.md`, "What a document does to entries it stops naming"](../../../docs/guidance/engineering/definition-documents.md#what-a-document-does-to-entries-it-stops-naming)).
+
+A pool's `policy_tags` may state `delivery_deadline_seconds`, in a pool document or
+through the pool API alike: a positive whole number of seconds, or the word `none`.
+Any other value refuses the write with the stored pool unchanged, a document entry
+reporting `invalid_delivery_deadline` at the tag's path. A pool stating nothing
+resolves its provider's declared default — 1800 seconds for `vm.ansible`, 7200 for
+`bare_metal.ansible`, none for a provider declaring none, as the API-credits provider
+does — and a pool stating `none` resolves none. The defaults are each provisioning
+adapter's data, not a service setting, and no setting turns the resolved value on or
+off ([architecture](architecture.md#capacity-bounds-and-listing-terms)). What the
+resolved value bounds, and what a change to the tag does to leases already committed,
+are the operator handbook's
+["Pool definitions"](../../../docs/operator-handbook.md#pool-definitions).
+
+A pool's `policy_tags` may also state `unconfirmed_funding_seconds`, how long a rate
+deal served from the pool outlasts a funded instant no verified payment read confirms:
+a positive whole number of seconds, or the word `none`. It is validated through the
+same shared check on every write surface, `validate_unconfirmed_funding` in
+`kit/resource-pools-contracts`, refusing zero, negatives, fractions, null, booleans and
+any other string with the stored pool unchanged, a document entry reporting
+`invalid_unconfirmed_funding` at the tag's path. A pool stating nothing, or `none`,
+projects no bound: no provider declares a default, since a pool written before the tag
+existed would otherwise gain an end on its running deals, and no service-level or
+site-wide setting turns a pool's bound on or off. The site projects the tag verbatim in
+the pool's `policy_tags`. A storefront reads it from its projection when it first
+registers a deal, from the pool the deal's listing binding names, and keeps it for the
+deal's life; a projection it cannot yet read leaves the deal's bound unresolved and read
+again each servicing cycle
+([deal lifecycle, "One end instant, transactional admission"](../deal-lifecycle/architecture.md#one-end-instant-transactional-admission)).
+How an operator chooses the value is the operator handbook's
+["Pool definitions"](../../../docs/operator-handbook.md#pool-definitions).

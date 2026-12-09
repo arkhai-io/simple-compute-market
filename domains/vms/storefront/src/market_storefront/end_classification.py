@@ -8,7 +8,7 @@ from arkhai_compute.end_classification import (
 )
 from compute_provisioning_contracts import LeaseEndedEvent, SignedLeaseEndedReport
 from market_deal_servicing.evidence import EvidenceSession
-from market_deal_servicing.journal import Classification, EndSession, stable_ref
+from market_deal_servicing.journal import Classification, EndSession, payment_unobserved, stable_ref
 
 
 def classification_for(end: EndSession, negotiation_id: str, source_ref: str) -> Classification | None:
@@ -23,8 +23,10 @@ def _site_classification(end, negotiation_id, event):
     record = end.read(negotiation_id)
     requests = end.requests(negotiation_id)
     return classify_journal(
-        event, seller=record.seller, term_end=record.term_end,
-        available=record.available_at is not None, intents=end.intents(negotiation_id),
+        event, seller=record.seller, term_end=record.term_end, deadline=record.deadline,
+        available=record.available_at is not None,
+        payment_unobserved=payment_unobserved(end, record, event.effective_at),
+        intents=end.intents(negotiation_id),
         requests=requests,
         classifications={request.source_ref: classification_for(end, negotiation_id, request.source_ref)
                          for request in requests},

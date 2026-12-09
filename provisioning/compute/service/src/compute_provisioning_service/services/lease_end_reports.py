@@ -29,7 +29,6 @@ import hashlib
 
 import injected_time
 from compute_provisioning_contracts import (
-    LEASE_ENDED_CALLBACK,
     LeaseEndedEvent,
     SignedLeaseEndedReport,
     sign_lease_end,
@@ -114,15 +113,10 @@ class LeaseEndReportDestination:
                 raise AbandonDelivery(f"the signed report of lease end {event_id} is not retained")
             report = SignedLeaseEndedReport.model_validate_json(row.report)
             capacity_reservation_id = str(row.capacity_reservation_id)
-        path = LEASE_ENDED_CALLBACK["path"].format(capacity_reservation_id=capacity_reservation_id)
         try:
-            answer = self._peer.client().authenticated_request(
-                "POST",
-                path,
-                role="service",
-                operation=LEASE_ENDED_CALLBACK["operation"],
-                resource=capacity_reservation_id,
-                body=report.model_dump(mode="json"),
+            answer = self._peer.client().report_lease_ended(
+                capacity_reservation_id,
+                report.model_dump(mode="json"),
                 request_id="lease-end-" + hashlib.sha256(event_id.encode()).hexdigest(),
             )
         except StorefrontClientError as exc:

@@ -16,8 +16,8 @@ CHANGE = "shape-bounds"
 # the specification indexes, the decisions' destinations, and the OpenSpec
 # validation — are the `pre-commit` hook's, run before this repository's command, so
 # none is here.
-NAMES = ["comment hygiene", "documentation citations", "history wording", "version bumps",
-         "local imports", "capability index", "guidance"]
+NAMES = ["comment hygiene", "documentation citations", "citations", "history wording",
+         "version bumps", "local imports", "capability index", "guidance"]
 
 
 def _found(lands_on: str | None = "dev"):
@@ -61,6 +61,8 @@ def test_every_check_passing_prints_one_line(tmp_path: Path) -> None:
     assert runner.commands == [
         ["make", "--no-print-directory", "check-comment-hygiene"],
         ["make", "--no-print-directory", "check-doc-citations", f"CHANGE={CHANGE}"],
+        ["make", "--no-print-directory", "check-citations", f"CHANGE={CHANGE}",
+         "CHANGE_BASE=dev"],
         ["make", "--no-print-directory", "check-history-wording", "CHANGE_BASE=dev"],
         ["make", "--no-print-directory", "check-version-bumps", "CHANGE_BASE=dev"],
         ["make", "--no-print-directory", "check-local-imports", "CHANGE_BASE=dev"],

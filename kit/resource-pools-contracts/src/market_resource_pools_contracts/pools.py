@@ -10,11 +10,13 @@ from pydantic import BaseModel, Field, model_validator
 from .asking_rates import validate_asking_rates
 from .capacity_bounds import validate_capacity_bounds
 from .hints import (
+    validate_delivery_deadline,
     validate_hold_preference,
     validate_listing_shapes,
     validate_pool_declarations,
     validate_pricing_rates,
     validate_sla_preference,
+    validate_unconfirmed_funding,
 )
 
 
@@ -29,6 +31,8 @@ def _require_valid_policy_tags(policy_tags: dict[str, Any]) -> None:
         validate_pool_declarations(policy_tags)
         + validate_hold_preference(policy_tags)
         + validate_sla_preference(policy_tags)
+        + validate_delivery_deadline(policy_tags)
+        + validate_unconfirmed_funding(policy_tags)
         + validate_listing_shapes(policy_tags)
         + validate_asking_rates(policy_tags)
         + validate_pricing_rates(policy_tags)

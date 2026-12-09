@@ -1,6 +1,6 @@
 [project]
 name = "mediation-lane-double"
-version = "0.2.1"
+version = "0.3.0"
 license = "MIT"
 description = "An HTTP double of an Arkhai mediation dispute authority for end-to-end lanes, answering from programmed rules"
 readme = "README.md"
@@ -11,7 +11,7 @@ dependencies = [
     "arkhai-kit-arkhai-payments>=0.6.0",
     "arkhai-kit-identity>=0.6.0",
     "arkhai-injected-time>=0.1.0",
-    "lane-double-controls>=0.1.0",
+    "lane-double-controls>=0.3.0",
     # The lane CA generator's, from tools/lane-double-controls/tls: the image build
     # runs it in this environment to write the leaf key, which is never committed.
     "cryptography>=43",

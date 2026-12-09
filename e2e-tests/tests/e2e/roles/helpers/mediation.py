@@ -28,17 +28,22 @@ the certificate verified against it, stay the target's own.
 No buyer command files a case on a deal still delivering, so where a scenario
 needs one the harness files as the buyer itself (``file_as_buyer``): through the
 mediation kit's dispute adapter over its typed client, as the buyer's lifecycle
-submits a filing, never a hand-built request. A scenario reads what the
-authority recorded the same way, as the buyer through that client
-(``read_record``), each entry verified against the record key the Agreement pins.
+submits a filing, never a hand-built request. A filing may carry evidence the
+buyer kept, each item in the envelope the dispute authority's contract gives
+evidence (``market_evidence``). A scenario reads what the authority recorded the
+same way, as the buyer through that client (``read_record``), each entry
+verified against the record key the Agreement pins, and reads the advertisement
+of the authority the buyer's registry recommends through it too
+(``recommended_authority``, ``describe_authority``).
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import ssl
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -54,14 +59,16 @@ from market_arkhai_mediation.models import ReadAfter
 from market_deal_lifecycle.adapters import (
     DeliveryEndIntent, DisputeAdapterTable, DisputeBinding, submit_dispute,
 )
-from market_deal_lifecycle.terms import decode_terms
+from market_deal_lifecycle.terms import DisputeAuthority, decode_terms
 from market_deal_lifecycle_buyer import FileEvidenceStore
-from market_deal_lifecycle_contracts.models import LifecycleCommand, LifecycleOutcome, Rejected
+from market_deal_lifecycle_contracts.models import (
+    EvidenceItem, LifecycleCommand, LifecycleOutcome, Rejected,
+)
 from market_identity import canonical_json
 from pydantic import SecretStr
 
 from e2e_harness.settings import settings
-from tests.e2e.roles.buyer_cli import _toml_quote
+from tests.e2e.roles.buyer_cli import _toml_quote, proxy_environment
 from tests.e2e.roles.helpers.payments import target_ready
 
 #: The interface every authority the harness files with serves.
@@ -197,11 +204,6 @@ def pinned_authority_difference(target: MediationTarget,
     return f"the Agreement pins the dispute authority {pinned}, not the run's target {ours}"
 
 
-#: The hosts a buyer process reaches directly when the run names a proxy: the
-#: forwards the harness gives it on loopback.
-_LOOPBACK = "127.0.0.1,localhost,::1"
-
-
 def buyer_mediation_environment(target: MediationTarget | None) -> dict[str, str]:
     """For the buyer processes the harness runs: the buyer's mediation token
     under the variable its credential names, and with MEDIATION.PROXY_URL the
@@ -211,10 +213,7 @@ def buyer_mediation_environment(target: MediationTarget | None) -> dict[str, str
     if target is None:
         return {}
     environment = {target.api_key_env: target.buyer_api_key} if target.buyer_api_key else {}
-    if target.proxy_url:
-        environment |= {"HTTPS_PROXY": target.proxy_url, "https_proxy": target.proxy_url,
-                        "NO_PROXY": _LOOPBACK, "no_proxy": _LOOPBACK}
-    return environment
+    return environment | proxy_environment(target.proxy_url)
 
 
 def buyer_dispute_credential_toml(target: MediationTarget | None) -> tuple[str, ...]:
@@ -299,19 +298,76 @@ def read_record(
     return asyncio.run(read())
 
 
+def recommended_authority(
+    target: MediationTarget, recommendations: Sequence[Mapping[str, Any]],
+) -> DisputeAuthority | None:
+    """The dispute authority a registry's recommendations name with the run's
+    target's identity, whole, its parameters included, as an Agreement made
+    from that recommendation pins it; None when they name none."""
+    ours = (INTERFACE, target.service_url, target.account, target.record_key)
+    for entry in recommendations:
+        if (entry.get("interface"), entry.get("origin"), entry.get("account"),
+                entry.get("record_key")) == ours:
+            return DisputeAuthority.model_validate(
+                {key: entry.get(key) for key in
+                 ("interface", "origin", "account", "record_key", "params")})
+    return None
+
+
+def describe_authority(
+    target: MediationTarget, authority: DisputeAuthority, *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> dict[str, Any]:
+    """The public description ``authority`` serves, its advertisement, read
+    through the mediation kit's public client with the buyer's credential, as
+    ``read_record`` reads the record.
+
+    The client returns it as the vendored contract's ``Description`` validates
+    it, and raises the kit's protocol error for a description that contract
+    refuses or one naming another authority than ``authority``.
+    ``transport`` replaces the network, for a test.
+    """
+    async def describe() -> dict[str, Any]:
+        async with MediationClient(authority, _buyer_credential(target),
+                                   transport=target_transport(target, transport),
+                                   ca_bundle=target.ca_bundle_path) as client:
+            return await client.describe()
+
+    return asyncio.run(describe())
+
+
+def market_evidence(item: EvidenceItem, producer: Mapping[str, Any]) -> dict[str, Any]:
+    """``item`` as a filing or an append carries it under the dispute
+    authority's contract: its exact canonical bytes, unpadded base64url, their
+    hash, its instant, and ``producer``, the party that kept it, as
+    ``scheme:identifier``. The mediation kit's append packages the seller's
+    evidence the same way (``MediationAdapter.build_append``), and its filing
+    checks each item's hash against its bytes before anything is sent."""
+    body = canonical_json(item)
+    return {
+        "kind": "arkhai.market-evidence.v1",
+        "producer": f"{producer['scheme']}:{producer['identifier']}",
+        "at": item.recorded_at,
+        "sha256": hashlib.sha256(body).hexdigest(),
+        "bytes": base64.urlsafe_b64encode(body).decode().rstrip("="),
+    }
+
+
 def file_as_buyer(
     target: MediationTarget, *, negotiation_id: str, transaction: str,
     agreement: Mapping[str, Any], store: Path, ended_at: int | None = None,
+    items: Sequence[Mapping[str, Any]] = (),
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> LifecycleOutcome:
     """File a delivery-end claim as the buyer on the accepted deal; the dispute
     adapter's lifecycle outcome.
 
     The claim is the one the buyer's ``market end`` sends: delivery ended now,
-    delivered, caused by the payer. The client is bound to the target's
-    identity, so an Agreement pinning another authority fails here before
-    anything is sent, and authenticates with the buyer's token, trusting the
-    target's CA bundle alone. The adapter takes its single-writer check and
+    delivered, caused by the payer. It carries ``items``, evidence the buyer
+    kept, each in its contract envelope (``market_evidence``). The client is
+    bound to the target's identity, so an Agreement pinning another authority
+    fails here before anything is sent, and authenticates with the buyer's
+    token, trusting the target's CA bundle alone. The adapter takes its single-writer check and
     idempotency keys from a buyer evidence store over ``store``, a directory of
     the caller's own, as the buyer's lifecycle supplies one. An accepted outcome's
     filing answer carries the case reference and each part's hold. ``transport``
@@ -331,7 +387,7 @@ def file_as_buyer(
                                    transport=target_transport(target, transport),
                                    ca_bundle=target.ca_bundle_path) as client:
             adapter = MediationAdapter(binding, dict(agreement), client)
-            request = adapter.build_request(intent)
+            request = adapter.delivery_end_request(intent, items=[dict(item) for item in items])
             if isinstance(request, Rejected):
                 return request
             command = LifecycleCommand(

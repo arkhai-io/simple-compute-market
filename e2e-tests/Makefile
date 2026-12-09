@@ -20,7 +20,7 @@ MODULE ?= contracts
 # CLI instead; this variable is for local development only.
 DIST_DIR ?= ../.dist
 
-.PHONY: build venv test test-e2e test-e2e-vm test-e2e-bare-metal test-e2e-apicredits \
+.PHONY: build venv test test-unit test-integration test-e2e test-e2e-vm test-e2e-bare-metal test-e2e-apicredits \
 	pull-release-images e2e-vm-down e2e-vm-logs e2e-bare-metal-down e2e-bare-metal-logs e2e-apicredits-down e2e-apicredits-logs
 
 # -----------------------------------------------------------------------
@@ -66,6 +66,9 @@ test:
 test-unit: reinit ## Unit tests only; no stack or external services
 	.venv/bin/pytest tests/unit $(PYTEST_ARGS)
 
+test-integration: reinit ## Integration tests of the harness's own helpers across a real boundary, such as a loopback server; no stack
+	.venv/bin/pytest tests/integration $(PYTEST_ARGS)
+
 # MODULE is a pytest marker expression, so it may be `a or b`.
 test-module:
 	ACTIVE_PROFILES=$(ACTIVE_PROFILES) \
@@ -108,20 +111,36 @@ BUYER_MODULE ?= e2e_deal_buyer_cli or e2e_buy
 # `e2e_vm_live_rate_servicing` and `e2e_vm_live_dispute` are in no lane either:
 # they need external payments and, for the disputes, mediation targets, refuse
 # the lane's own doubles, and a deployment runs them through `test-module`
-# against a topology it prepared. The six
+# against a topology it prepared; so is `e2e_account_login_live`, which needs a
+# hosted account service and the hosted web client's evidence, and which no
+# lane's `e2e_account_login` selects, a marker expression naming whole markers.
+# The six
 # `e2e_vm_dispute_*` scenarios each run on a deal of their own, and each removes
 # its rules from the lane's doubles when it ends, so they need no order among
 # themselves; lane time only moves forward, and a module after the hold-passed
 # one starts where that one left it. `e2e_vm_recurring_purchase` ends its
 # deal by the buyer's own stop before the deal's delivery deadline;
 # `e2e_vm_rate_servicing`'s rows each end a deal of their own, lane time set
-# as far as the maximum term's Agreement end; `e2e_vm_rate_watchdog` runs the
+# as far as the maximum term's Agreement end, the setup rows on the lane's
+# setup-priced option alone, and the non-delivery rows each removing their
+# rules from the lane's doubles when they end; `e2e_vm_rate_watchdog` runs the
 # shipped `market buy` in the harness's process on a deal of its own; and
-# `e2e_vm_rate_dispute`'s two rows each file and rule a case on a rate deal of
-# their own, removing their rules from the lane's doubles when they end.
-# `e2e_pool_declared_modes` stops at the reservation boundary: its reserve is
-# refused before a reservation exists, so it leaves none for a later module.
+# `e2e_vm_rate_dispute`'s thirteen rows each file a case on a rate deal of their
+# own, removing any rules they install on the lane's doubles when they end;
+# the buyer's end with the payment authority unreachable makes the payments
+# double unavailable only while its buyer first ends the deal, the penalty's
+# cap rows list the lane's setup-priced option alone, the case over a
+# paid-out part sets lane time past its stopped part's release, so a module
+# after it starts where it left it, the contested case carrying both
+# parties' evidence runs `market buy` in the harness's process, and the two
+# revision rows terminate their own lease at the site with event delivery held.
+# `e2e_vm_activation_lapse` sets lane time past its deal's activation deadline,
+# a few minutes ahead, and releases the lease it leaves; every module after it
+# starts from that instant. `e2e_pool_declared_modes` stops at the reservation
+# boundary: its reserve is refused before a reservation exists, so it leaves
+# none for a later module.
 E2E_MODULE ?= e2e_vm_payment_deal or e2e_vm_payment_purchase or e2e_vm_recurring_purchase \
+              or e2e_vm_activation_lapse \
               or e2e_vm_rate_servicing or e2e_vm_rate_watchdog or e2e_vm_rate_dispute \
               or e2e_deal or e2e_deal_buyer_cli or e2e_buy or multi_registry \
               or e2e_vm_dispute_ruled_end or e2e_vm_dispute_discount or e2e_vm_dispute_lost_filing \
@@ -130,16 +149,25 @@ E2E_MODULE ?= e2e_vm_payment_deal or e2e_vm_payment_purchase or e2e_vm_recurring
               or e2e_compute_dynamic_listings or e2e_alkahest_escrow_codecs \
               or e2e_alkahest_trusted_oracle \
               or e2e_listing_shapes or e2e_vm_introduction \
-              or e2e_non_erc20_settlement or e2e_pool_declared_modes
+              or e2e_non_erc20_settlement or e2e_pool_declared_modes \
+              or e2e_account_login
 # The API-credit lane's scenarios. The payment deal runs against the lane's
 # payments double.
 E2E_APICREDITS_MODULE ?= e2e_credits_deal or e2e_credits_payment_deal
 # The bare-metal lane's scenarios. `e2e_bare_metal_deal` is in neither lane: it
 # needs a real whole host to SSH into, which the pipeline never has.
+# `e2e_bare_metal_rate_dispute`'s six rows each file a case on a whole-host
+# rate deal of their own, removing any rules they install on the lane's doubles
+# when they end; the buyer's end with the payment authority unreachable makes
+# the payments double unavailable only while its buyer first ends the deal, the
+# contested case carrying both parties' evidence runs `market bare-metal buy` in
+# the harness's process, and the revision row terminates its own lease at the
+# site with event delivery held.
 E2E_BARE_METAL_MODULE ?= e2e_bare_metal_publication or e2e_bare_metal_introduction \
                          or e2e_bare_metal_unbacked_introduction or e2e_bare_metal_mock_deal \
                          or e2e_bare_metal_payment_deal or e2e_bare_metal_recurring_purchase \
-                         or e2e_bare_metal_rate_servicing or e2e_bare_metal_rate_watchdog
+                         or e2e_bare_metal_rate_servicing or e2e_bare_metal_rate_watchdog \
+                         or e2e_bare_metal_rate_dispute
 
 # The runner's profiles, from config/: each lane target layers the shared
 # payments profile and its own, `docker,payments-lane,<lane>-lane`, so the

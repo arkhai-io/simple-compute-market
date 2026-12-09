@@ -87,7 +87,7 @@ The job keeps its structured failure beside its error. `ansible_jobs.failure` ho
 
 The provisioning service records the site's event kinds and compute provisioning's in its own database, through one recorder its site ledger, job engine and lease lifecycle share, each in the transaction of the change it reports ([`operator-events.md`](../../../docs/guidance/repository/operator-events.md)); the kinds are the specification's requirement "Compute provisioning records operator-relevant events" and [`site-capacity`'s](../site-capacity/spec.md). The event store is `tools/eventing` ([`eventing`'s architecture](../eventing/architecture.md)), its tables built by the service's own chain from the component's schema step. Every event of a lease names the lease among its related references, so the events read by `lease:<reservation>` are its history.
 
-`EventDeliveryWorker` runs three consumers, then prunes, on its own timer, with a pause and a manual cycle that runs the same production cycle (`POST /api/v1/system/event-delivery/{pause,resume,run-cycle}`): `event-sinks`, delivering what the deployment's routes select to the sinks `[Events.sinks]` enables ([configuration](configuration.md#operator-events)), and the storefront peer's `lease-end-reports` and `capacity-released` ([Lease-end report delivery](#lease-end-report-delivery)). It holds each consumer under a runner name for its site, `compute-provisioning:<site>`, stable across restarts, since one process serves a site's database: a restarted service takes its own holds back at once. A route, sink or finally sink the eventing component refuses refuses the service's start, since the worker is composed before it serves. The administrator reads events through `GET /api/v1/events`, filtered by kind, severity, subject or related reference, each destination's delivery state through `GET /api/v1/events/deliveries`, and resumes a parked destination through `POST /api/v1/events/destinations/{name}/resume`, all through route contracts and the family client's typed methods.
+`EventDeliveryWorker` runs three consumers, then prunes, on its own timer, with a pause and a manual cycle that runs the same production cycle (`POST /api/v1/system/event-delivery/{pause,resume,run-cycle}`): `event-sinks`, delivering what the deployment's routes select to the sinks `[Events.sinks]` enables ([configuration](configuration.md#operator-events)), and the storefront peer's `lease-end-reports` and `capacity-released` ([Lease-end report delivery](#lease-end-report-delivery)). The pause holds the deliveries a command or lease-watchdog cycle asks for as well as the timer, so a paused service sends a storefront no report or callback until a cycle is run, and the service's status, `GET /api/v1/system/status`, reports the worker as its `event_delivery` check, `running` or `paused`, neither degrading the status. It holds each consumer under a runner name for its site, `compute-provisioning:<site>`, stable across restarts, since one process serves a site's database: a restarted service takes its own holds back at once. A route, sink or finally sink the eventing component refuses refuses the service's start, since the worker is composed before it serves. The administrator reads events through `GET /api/v1/events`, filtered by kind, severity, subject or related reference, each destination's delivery state through `GET /api/v1/events/deliveries`, and resumes a parked destination through `POST /api/v1/events/destinations/{name}/resume`, all through route contracts and the family client's typed methods.
 
 ## Selected-resource execution
 
@@ -255,14 +255,41 @@ is delivered once one is.
 **When deliveries leave.** Terminate, retry-release, force-release and a lease
 watchdog cycle that made a transition each run the two storefront consumers'
 cycles through the event delivery worker once their transitions have committed
-and before they return, so a report or callback leaves on the request or
-stepped cycle that recorded it; a failure there is logged and never fails the
-command. Retries, and events recorded on any other path, are delivered on the
+and before they return, unless event delivery is paused, so a report or
+callback leaves on the request or stepped cycle that recorded it; a failure
+there is logged and never fails the command. Retries, and events recorded on any other path, are delivered on the
 worker's timer. The lease watchdog delivers nothing of its own. Each consumer
 runs one cycle at a time, a delivery asked for during its cycle waiting for it
 and then reading what committed before it, and none waits for another
-consumer's deliveries or for pruning. A pause of the worker holds its timer,
-not a cycle a lease command asks for.
+consumer's deliveries or for pruning.
+
+**A pause holds the inline deliveries too.** While event delivery is paused,
+terminate, retry-release, force-release and a lease-watchdog cycle record their
+events and leave them for the worker: the command or cycle returns having sent
+nothing, and `POST /api/v1/system/event-delivery/run-cycle` delivers them, each
+under its original event identity, as does the timer once delivery is resumed.
+The pause holds the deliveries that start after it is acknowledged: an inline
+delivery reads the pause before it hands anything off, so one already under way
+when the pause lands may still reach the storefront, and the worker's `at_gate`
+counts its timer cycles only.
+The pause serves a caller that takes it before any traffic, as the lanes do,
+and an operator judging what is going wrong; neither needs an in-flight delivery
+drained. Draining inline deliveries at the gate was rejected: it would need a second
+count and its tests for a pause taken under traffic, which neither needs.
+
+**The capacity-reservation watchdog is held the same way.** It records each
+hold past its expiry as lapsed, the hold's lease end and its report among what
+the lapse records, and delivers nothing itself, so the event delivery worker
+sends the report. Its timer holds at a gate while paused, and its controls,
+`POST /api/v1/system/capacity-reservation-watchdog/{pause,resume,run-cycle}`,
+pause it, resume it and run one cycle, its production cycle, paused or not, each
+answering `paused` and `at_gate` (`WorkerPauseResponse`), as the lease watchdog's
+do. The routes have route contracts, and the provisioning client binds them
+(`pause_capacity_reservation_watchdog`, `resume_capacity_reservation_watchdog`,
+`run_capacity_reservation_watchdog_cycle`). The service's status reports it as
+its `capacity_reservation_watchdog` check: `running`, `paused`, or `disabled`
+when `capacity_reservation_watchdog_enabled` is false, none degrading the
+status; disabled, it runs no timer and its controls still run a cycle.
 
 **The upgrade from the storefront outboxes.** Migration
 `20261126_002_storefront_outboxes_to_event_store`, after the event store's
@@ -285,6 +312,32 @@ end, refuses the migration, which then writes nothing. The signed report and
 the callback keep their wire forms, and the migration runs once, so no
 compatibility path is kept.
 
+**A lease never activated ends as a lapse.** A lease the watchdog claims at its
+activation deadline is reported with cause `activation_lapsed`, the deadline as its
+claimed deadline and phase `activation`, beside `expiry`/`lease` for a lease claimed at
+its end and `hold_expired`/`reservation` for a lapsed hold
+([site capacity, "Intended-end evidence"](../site-capacity/architecture.md#intended-end-evidence)).
+The report is written with the claim, before teardown, and states an intended end like
+every other: proven return stays the capacity-released callback's, and the report
+authorizes nothing about money and is no prerequisite of the storefront's own deadline
+rule or its `delivery_end` filing, which a report that never arrives does not hold up.
+A release failure straight from `leased` records the lapse's report before its own,
+both under the lapse's phase.
+
+**A report of a reservation outside any deal is acknowledged.** Every release records
+a lease-end report, a reservation an administrator placed included, and the consumer
+parks a destination answering 404. So both storefronts answer the lease-ended callback
+for a reservation none of their deals holds with `{"status": "no_deal"}` and record
+nothing, after checking that the report names the reservation its path does and that
+the reporting site is a configured peer, as they check before recording against a deal
+(the VM storefront's `market_storefront/controllers/lease_reports.py`; the bare-metal
+storefront's `lease_ended` in `arkhai_bare_metal_storefront/api.py`). One
+administrative release therefore never parks the destination and holds back every
+later report until an administrator resumes it. The sender posts each report through
+the canonical storefront client's typed `report_lease_ended` operation
+(`core/storefront-client`), which owns the route, its `lease_ended` operation and the
+reservation resource, and sends the signed report's JSON object exactly as stored.
+
 VM/bare-metal ingress verifies the configured selected-site binding, retains the
 exact wrapper idempotently, and records source/actor/cause in end service. Buyer
 lifecycle reads expose that same evidence, not a storefront re-signing of it.
@@ -301,6 +354,8 @@ returns no capacity; normal release remains proof-driven below.
 ## Proof-driven release
 
 Release is proof-driven and split across two cooperating owners. Lease lifecycle decides when a reservation should release and owns the final capacity-return decision; it never dispatches a teardown itself. Fulfillment convergence (see `openspec/specs/fulfillment/spec.md#fulfillment-convergence-worker`) owns teardown dispatch, provider polling, and recovery through `torn_down`/`teardown_failed`. One provider-neutral release executor and one status port connect the two for every offering mode: release begins the fulfillment aggregate's teardown, and release status reads the aggregate's teardown state. The site authority releases capacity only after the fulfillment aggregate reaches `torn_down`, or an operator explicitly force-releases. Failure retains the reservation and records a retryable release state (`teardown_failed`), which convergence requeues without an operator prompting it. An explicit force release is an operator override with distinct audit meaning, not fabricated proof of executor success.
+
+Lease lifecycle acts on the site's due read, and every transition it makes out of `leased` for a lease it read as due — the direct release where nothing was dispatched, recording a release failure, and entering `releasing` — passes what that read observed of the lease, a `LeaseObservation` of its end, its activation deadline and whether an activation was recorded, through the `SiteAuthorityPort` wrappers, before any provider effect of the transition ([spec](spec.md#requirement-the-lease-watchdog-releases-a-lease-the-site-reports-due)). The site refuses the transition, writing nothing, where any of the three has changed — an activation or a truncation overtook the read — and the lifecycle yields to the lease's current state, leaving it for a later cycle ([site capacity, "Reservation lifecycle"](../site-capacity/architecture.md#reservation-lifecycle)). The lifecycle reads the fulfillment's release decision before it writes, so the undelivered lease the activation deadline exists for usually takes the direct release; a lease whose create is in flight at the deadline is claimed into `releasing` under its fulfillment, its capacity held, and released only once the create's result is adopted and its teardown proven, as for a lease claimed at its end. No database lock spans a provider call. The lifecycle builds each due lease's end context from what made it due (`_due_end_context` in `compute_provisioning.lease_lifecycle`): cause `activation_lapsed`, the deadline as `claimed_deadline` and effective instant, and phase `activation` where an unactivated lease's deadline came strictly before its end; `expiry`, the end and phase `lease` otherwise, so the end is what is reported when the two coincide ([spec](spec.md#requirement-an-activation-lapse-is-reported-as-an-intended-lease-end)). A retried release of such a lease, which carries no context of its own, builds one the same way. A release failure passes the context unchanged, and the ledger records the failure's own report under cause `release_failed` with the context's phase, so the site alone sets that cause and the lifecycle alone builds every end's context. An activation deadline never ends a lease whose activation is recorded.
 
 The release executor and status port are `compute_provisioning.release`'s, as is `compensable`, the one predicate deciding whether a `failed` aggregate is compensable. The site cannot see what was delivered, so the guard its ledger consults in every transaction that reclaims capacity, a `CapacityReleaseGuard`, is supplied by the provisioning composition: `FulfillmentReleaseGuard`, also in `compute_provisioning.release`, which permits a `torn_down` aggregate, or an undelivered one whose provenance proof holds.
 

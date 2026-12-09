@@ -33,6 +33,36 @@ separate mechanism resources and never determine profile selection. ConfigMaps,
 arguments, image layers, run logs, evidence, output, and examples contain no
 resolved signing value.
 
+## Account login
+
+The buyer's TOML names the account service `market login` signs in to in `[Account]`
+([`architecture.md`, "Account login and the account service"](architecture.md#account-login-and-the-account-service)):
+
+```toml
+[Account]
+issuer = "https://accounts.example.net"
+client_id = "arkhai-market-cli"
+# ca_bundle_path = "/etc/arkhai/account-ca.pem"
+```
+
+| Setting | Value | Meaning |
+|---|---|---|
+| `issuer` | An `https` URL naming a host | The account service, whose RFC 8414 metadata login reads and whose `issuer` must equal it exactly |
+| `client_id` | A non-empty string | The CLI's OAuth public client at that service |
+| `ca_bundle_path` | An absolute path, optional | A CA bundle the login client trusts in place of the system's default roots; nothing else reads it |
+
+`market login`, a certificate refresh and `market logout` read `[Account]`; a missing
+issuer, one whose scheme is not `https`, a missing `client_id`, a relative bundle path
+or a bundle that cannot be loaded refuses before any request, naming the setting. No
+setting admits plain HTTP. `market logout --local` needs no `[Account]`. A profile is
+bound to the issuer it logged in to, and a refresh with `[Account]` naming another
+issuer obtains no certificate. The issuer is never taken from a registry. Login writes
+the key and the refresh token through the profile's provider — the keyring, or with
+`--credential-file PATH` a secret file `PATH` and `PATH.session` — and refuses the
+environment provider; the certificate cache is under `XDG_STATE_HOME`. The lanes' buyer
+configuration names the account double, `https://account-double:8443`, with the lane CA
+as its `ca_bundle_path`.
+
 ## Signed request admission settings
 
 Every authority composes the admission core's settings

@@ -53,6 +53,7 @@ from .publication import (
 from .site_projections import (
     CAPACITY_BUCKET,
     RESOURCE_POOL,
+    PoolBoundUnavailable,
     SiteProjectionState,
     freshly_confirmed,
 )
@@ -67,6 +68,7 @@ __all__ = [
     "capacity_availability",
     "backing_changed",
     "CapacityBindingError",
+    "PoolBoundUnavailable",
     "CapacityEffects",
     "CapacityConfigurationError",
     "CapacityProjection",

@@ -47,8 +47,7 @@ decisions and open questions.
     reads `dev-env/identities` and checks them against `compose.yml`;
   - `e2e-tests/tests/unit/test_domain_stack_configuration.py` reads
     `domains/apicredits/compose.yml` and `compose.apicredits-local.yml`;
-  - `scripts/tests` reads `.github/workflows`, compose files, and
-    `manifests/published-distributions.json`.
+  - `scripts/tests` reads `.github/workflows` and compose files.
 
   Each anchors on the repository root through
   `Path(__file__).resolve().parents[N]`.

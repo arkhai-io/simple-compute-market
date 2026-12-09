@@ -107,6 +107,12 @@ class LeaseView(VersionedContractModel):
     #: older than the site's activation it says nothing about whether the lease
     #: was delivered. Optional, so a major-3 reader may ignore it.
     activated_at_utc: datetime | None = None
+    #: The instant on the site's clock by which the lease, unactivated, is due:
+    #: recorded once by its first commit, never defaulted or inferred. Null for
+    #: a lease on which the site recorded none, among them every lease committed
+    #: before the site recorded deadlines. Optional, so a major-3 reader may
+    #: ignore it.
+    activation_deadline_utc: datetime | None = None
     create_job_id: str | None = None
     status: LeaseState
     release_job_id: str | None = None

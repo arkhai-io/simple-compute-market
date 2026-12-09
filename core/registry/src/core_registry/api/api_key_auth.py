@@ -4,9 +4,11 @@ Access is gated independently per direction. When
 ``settings.require_read_api_key`` is True, read routes (discovery,
 lookups, system diagnostics) require ``Authorization: Bearer <key>``
 matching a non-revoked row. When ``settings.require_write_api_key`` is
-True, write routes (publish / update / delete listings, heartbeat)
-require such a key carrying ``write`` scope. A write key satisfies read
-routes too. Operators mint and revoke keys via the ``/admin/api-keys``
+True, a write needs a grant: a key carrying ``write`` scope, or, on a
+route that grants to accounts, an authenticated account, as the
+registry's write rule decides
+(:func:`core_registry.api.admission.admit_write`). A write key satisfies
+read routes too. Operators mint and revoke keys via the ``/admin/api-keys``
 routes, themselves gated by the ``REGISTRY_ADMIN_API_KEY`` env var (a
 single shared secret distinct from the api_keys table).
 
@@ -115,7 +117,7 @@ def require_admin_api_key(request: Request) -> None:
 
 def _verify_bearer(request: Request, db: Session) -> ApiKey:
     """Pull ``Authorization: Bearer <key>`` and resolve it to an active
-    row, or 401. Shared by the read and write gates."""
+    row, or 401."""
     auth = request.headers.get("Authorization", "")
     if not auth.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="API key required")
@@ -136,18 +138,3 @@ def require_read_access(
         return
     _verify_bearer(request, db)
 
-
-def require_write_access(
-    request: Request, db: Session = Depends(get_db),
-) -> None:
-    """Dependency for write routes. No-op when
-    ``settings.require_write_api_key`` is False (open publishing);
-    otherwise requires an active key carrying ``write`` scope. Note the
-    per-write signature checks still apply on top of this gate."""
-    if not settings.require_write_api_key:
-        return
-    row = _verify_bearer(request, db)
-    if row.scope != "write":
-        raise HTTPException(
-            status_code=403, detail="Write access requires a write-scoped API key"
-        )

@@ -1,6 +1,16 @@
 """Canonical marketplace principals, signers, the version 3 signed-message profile,
-and the evidence verifiers that read a retained message of either version."""
+the evidence verifiers that read a retained message of either version, and the
+account certificates that bind a principal's key to an Arkhai account."""
 
+from market_identity.accounts import (
+    AccountCheck,
+    AccountIssuer,
+    AccountIssuerKey,
+    AccountView,
+    account_thumbprint,
+    require_https_issuer,
+    verify_account_certificate,
+)
 from market_identity.canonical import (
     EMPTY_BODY,
     CanonicalizationError,
@@ -65,6 +75,7 @@ from market_identity.models import (
 from market_identity.profiles import (
     PROFILE_ROTATION_AUTHORITY,
     PROFILE_STORE_VERSION,
+    AccountBinding,
     AuthorityBindingState,
     AuthorityPayerBinding,
     BuyerProfile,
@@ -87,6 +98,7 @@ from market_identity.profiles import (
     retire_profile,
     rotate_profile,
     select_profile,
+    set_account_session,
     set_authority_binding,
 )
 from market_identity.records import RequestRecord, ResponseRecord, principal_text
@@ -114,12 +126,19 @@ from market_identity.codes import VerificationCode
 from market_identity.verification import RotationVerificationResult, verify_rotation
 
 __all__ = [
+    "AccountCheck",
+    "AccountIssuer",
+    "AccountIssuerKey",
+    "account_thumbprint",
+    "require_https_issuer",
+    "AccountView",
     "CapturedEnvelope",
     "EnvelopeCapture",
     "capture_envelope",
     "add_profile",
     "AuthenticatedRequest",
     "AuthenticatedResponse",
+    "AccountBinding",
     "AuthorityBindingState",
     "AuthorityPayerBinding",
     "build_public_request",
@@ -196,6 +215,7 @@ __all__ = [
     "RotationVerificationResult",
     "SecretFileCredentialProvider",
     "select_profile",
+    "set_account_session",
     "set_authority_binding",
     "sign_market_request",
     "sign_market_response",
@@ -209,6 +229,7 @@ __all__ = [
     "TrustedIdentitySet",
     "VerificationCode",
     "VerifiedRequest",
+    "verify_account_certificate",
     "verify_market_request",
     "verify_market_response",
     "verify_request_evidence",
