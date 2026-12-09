@@ -28,7 +28,8 @@ active in another profile before `BuyerProfileService.create_account_profile` ad
 - **Login refuses instead of crashing** (D1). When the written-back key is held by
   another profile, `market login` refuses before its name check and before storing
   anything, naming the profile, its binding, and how to proceed. A retired profile under
-  the name login would use is refused in its own words.
+  the name login would use is refused in its own words, and a retired profile bound to
+  the account is refused rather than renewed.
 - **A profile bound under an earlier issuer is retired, not rebound** (D2). The remedy
   the refusal names is `market profile retire`, then a login under another name or after
   deleting the retired profile.
@@ -38,11 +39,15 @@ active in another profile before `BuyerProfileService.create_account_profile` ad
   (D4): `market_identity.profiles` gains `principal_holder`, the profile service a query
   over it and a guard in `create_account_profile`, and the store's validation failures
   are raised as `ProfileStoreError`.
+- **A failed profile mutation deletes only the secrets the store does not name** (D6):
+  where a store replacement fails after its rename, the profile service keeps the
+  secrets the visible store names instead of deleting them.
 
 ### Non-goals
 
 - Rebinding a profile to another issuer (D2).
 - Rotating an account's key.
+- Reporting a failure after a store or secret rename as a refusal (D6).
 
 ## Capabilities
 
@@ -53,10 +58,12 @@ None.
 ### Modified Capabilities
 
 - `marketplace-identity`: "Login writes the account key into an account-bound profile"
-  gains the holder refusal, the retired profile's name refusal, the name refusal's
-  alignment with the default name, and the revocation of a refused login's session, with
-  their scenarios. "Durable local buyer profiles separate metadata from credentials"
-  gains that a store invariant's failure is reported as a profile-store refusal.
+  gains the holder refusal, the retired profile's name refusal, the refusal of a retired
+  bound profile, the name refusal's alignment with the default name, and the revocation
+  of a refused login's session, with their scenarios. "Durable local buyer profiles
+  separate metadata from credentials" gains that a store invariant's failure is reported
+  as a profile-store refusal, and that a mutation failing after its replacement became
+  visible keeps the secrets the visible store names.
 
 ## Dependencies and Related Changes
 
@@ -91,3 +98,7 @@ None.
   (archive), "Durable local buyer profiles separate metadata from credentials".
 - D5: no permanent destination — the implementation cadence orders this change's work
   alone.
+- D6: a failed mutation deleting only the secrets the store does not name, to
+  `marketplace-identity/spec.md` (archive), "Durable local buyer profiles separate
+  metadata from credentials", and `marketplace-identity/architecture.md`, "Local buyer
+  profile boundary".

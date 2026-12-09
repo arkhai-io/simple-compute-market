@@ -52,9 +52,27 @@ written-back key's principal: an active profile with that principal among its
 non-retired principals, primary or retained. That is the store's own invariant, so
 login refuses exactly what the store would refuse, including a predecessor key that a
 rotation retains. If such a profile exists, login refuses with an `AccountLoginError`
-and stores neither the key nor the refresh token. The renew path needs no check: a
-profile bound to the same issuer and subject whose primary is the key is the key's one
-holder, and a key differing from the primary is already refused by `reconcile`.
+and stores neither the key nor the refresh token. The renew path needs no check: an
+active profile bound to the same issuer and subject whose primary is the key is the
+key's one holder, and a key differing from the primary is already refused by
+`reconcile`.
+
+A profile bound to the issuer and subject that is retired is never renewed.
+`account_profile` finds a binding whatever the profile's state, and a retired profile
+keeps its last primary, so without a refusal login would store a session in a profile
+no command can use, and report success. At both binding lookups — before the writeback
+and the one after `reconcile` — login refuses a retired bound profile with an
+`AccountLoginError`, naming it, its binding and its retirement, and the remedy of
+deleting it and logging in again; `create_account_profile`'s binding check counts
+retired profiles, so deleting it is the one way back. Retirement stays final, as
+`rotate_profile` and `retire_profile` treat it:
+
+```
+login refused: profile 'account', bound to this account at https://id.example.net, is retired;
+nothing was stored, and the session this login obtained was revoked.
+To log in again, delete it (`market profile delete account --confirm-history-release`),
+then run `market login`.
+```
 
 The refusal is one message. It names the key, the profile and that profile's binding —
 "bound to this account at <issuer>", "bound to account <subject> at <issuer>", or
@@ -91,7 +109,9 @@ profile and the retirement for a retired one.
 
 Rejected: checking after the name check, which keeps the false message; checking only
 primaries, which leaves the store's refusal reachable through a retained key; a message
-per kind of holder, where only the binding's description differs.
+per kind of holder, where only the binding's description differs; reactivating a
+retired bound profile on login, which needs a lifecycle operation of its own that no
+one has asked for.
 
 ### D2 — A profile bound to the same account under another issuer is retired, not rebound
 
@@ -132,11 +152,23 @@ or replaces the refusal: it adds one sentence, naming the issuer and the failure
 saying the session is not kept on this machine and lapses at the account service, and
 the exit status stays the refusal's. An interrupt sends nothing.
 
-"Having kept no session" bounds the handler: once the profile is written, or a renewed
-token stored, nothing after can fail — the certificate cache write is best effort — and
-a provider failure storing a renewed token leaves the earlier stored token in place,
-since the provider replaces it by renaming a staged file, so revoking the new token ends
-only the new session.
+Login holds the writeback grant's rotated token as soon as the refresh answers: the
+refresh and the key request are separate steps in `login`, not one call returning both
+as `_writeback` does today, so a key request that fails after the refresh rotated the
+token still leaves login holding the rotated one to revoke. The account client's
+interface is unchanged. A service may answer a superseded token's revocation `200`
+without ending the session (RFC 7009), so revoking the sign-in's token in its place
+would end nothing.
+
+"Having kept no session" bounds the handler by where each write commits. Once the
+profile is written, or a renewed token stored, nothing after can fail — the certificate
+cache write is best effort. Each of the four typed failures is raised before a
+replacement takes effect: the provider raises `CredentialProviderError` when its staged
+write or its rename fails, and the profile repository raises `ProfileStoreError` or its
+revision conflict before it writes. A failure after a rename — a directory fsync or a
+`chmod`, in the provider or the repository — is raised as an untyped `OSError`, which is
+not one of the four, so the handler never revokes a token that may already be stored.
+Nothing in this change translates such a failure into one of the four.
 
 The rule is logout's: no session outlives the CLI's hold on it. A refused login held its
 token only in memory, but left it live at the account service until it lapsed — thirty
@@ -151,8 +183,11 @@ leaves the other refusals after sign-in leaving theirs with no reason to differ.
 
 - `market_identity.profiles` gains `principal_holder(store, principal)`, the active
   profile holding the principal among its non-retired principals, or `None` — the rule
-  the store's own validation applies. `rotate_profile`'s check that a replacement
-  principal belongs to no other profile is the same rule and may call it.
+  the store's own validation applies. It takes a validated `ProfileStore` and
+  `Identity`, whose models refuse an unknown scheme or a malformed identifier when they
+  are built, and like the module's other store functions it does not check its
+  arguments' types at runtime. `rotate_profile`'s check that a replacement principal
+  belongs to no other profile is the same rule and may call it.
 - `BuyerProfileService.profile_holding(principal)` answers it over a fresh load, beside
   `account_profile` and `profile_named`, the queries login already decides through.
   `AccountLogin.login` makes D1's check with it and composes the refusal, since only
@@ -178,9 +213,32 @@ leaving the store's validation error untyped, the exception no layer handles.
 One round, implemented in one session, then closeout: the kit's `principal_holder` and
 its typed validation failures with their unit tests; the service's query and the guard
 in `create_account_profile`; and login's check, its refusal, the name refusal's
-rewording and the revocation on refusal, with integration tests in
-`core/buyer/tests/integration/test_account_login.py` against the account double. The
-work is small and one flow, each slice tested through the next.
+rewording, the retired bound profile's refusal and the revocation on refusal, with
+integration tests in `core/buyer/tests/integration/test_account_login.py` against the
+account double; and D6's cleanup rule at its four sites, with unit tests in
+`core/buyer`. The work is small and one flow, each slice tested through the next.
+
+### D6 — A failed mutation deletes only the secrets the store does not name
+
+The profile service stores a secret, replaces the store, and on any failure deletes the
+secret it stored, in four places: creating a profile with a generated key, a rotation's
+replacement key, `create_account_profile`, and `renew_account_session` when the session
+had ended. `ProfileRepository._write_atomic` can raise after its rename, when its
+`chmod` or directory fsync fails, with the store naming the secret already in place;
+each site then deletes a secret the visible profile names, leaving a profile whose key
+or session is gone.
+
+One private service helper, used at the four sites, applies one rule: after `replace`
+raises, it reloads the store and deletes only the references the reloaded store does
+not name, as `profile_credential_references` lists them; when the reload fails too, it
+deletes nothing, since a leftover secret is harmless and a profile naming a deleted one
+is not. The original exception propagates unchanged, so a failure after a rename stays
+an untyped `OSError` and D3's handler never revokes on it.
+
+Rejected: a change of its own, whose design and review would outweigh a fix in the file
+and requirement this change already edits; a typed commit-uncertain error from the
+repository, which D3's handler and the CLI's account handler would each have to
+classify.
 
 ## Non-goals
 
@@ -190,6 +248,9 @@ work is small and one flow, each slice tested through the next.
   the roadmap's Goal 9). A repeat login receiving another key is already refused, and
   D1's holder counts retained predecessors, so the refusal stays right once rotation
   retains them.
+- Reporting a failure after a rename as a refusal (D6). It reaches the buyer as a
+  traceback, as today; it needs an I/O error after a successful rename, and typing it
+  would give the CLI a new error kind to classify.
 
 ## Open Questions
 
@@ -201,11 +262,16 @@ Integration tests of `market login` against the account double, with a real prof
 store, show: the refusal for a holder bound to the same account under another issuer,
 to another account, and to none, each message and remedy, and that nothing was stored;
 the refusal before the name check when the holder carries the name; the retired
-profile's name refusal; the session revoked on a refusal after sign-in, and a failed
-revocation reported without hiding the refusal. Unit tests in `kit/identity` show
-`principal_holder` over primaries, retained and retired principals and retired profiles,
-and a store invariant failing as `ProfileStoreError`. The delta's scenarios state each
-behaviour.
+profile's name refusal; the refusal of a retired bound profile at a later login; the
+session revoked on a refusal after sign-in, and a failed revocation reported without
+hiding the refusal; and, when the key request fails after the refresh rotated the
+token, the revocation request carrying the rotated token rather than the sign-in's —
+asserted on the token sent, since the double ends the session for either. Unit tests in
+`kit/identity` show `principal_holder` over primaries, retained and retired principals
+and retired profiles, and a store invariant failing as `ProfileStoreError`. Unit tests
+in `core/buyer` show, at each of D6's four sites, a store replacement failing after its
+rename keeping the secrets the visible store names, and one failing before it deleting
+them. The delta's scenarios state each behaviour.
 
 ## Design promotion record
 
@@ -216,3 +282,4 @@ behaviour.
 | D3 | `openspec/specs/marketplace-identity/spec.md`, "Login writes the account key into an account-bound profile"; `openspec/specs/marketplace-identity/architecture.md`, "Account login and the account service" |
 | D4 | `openspec/specs/marketplace-identity/architecture.md`, "Local buyer profile boundary"; the typed failure in `openspec/specs/marketplace-identity/spec.md`, "Durable local buyer profiles separate metadata from credentials" |
 | D5 | No permanent destination |
+| D6 | `openspec/specs/marketplace-identity/spec.md`, "Durable local buyer profiles separate metadata from credentials"; `openspec/specs/marketplace-identity/architecture.md`, "Local buyer profile boundary" |
