@@ -8,7 +8,7 @@ mutation would give one active principal to two profiles"). Touches `kit/identit
 only: `src/market_identity/profiles.py`, `src/market_identity/__init__.py`, its unit and
 integration tests, its `pyproject.toml`, and the exact pins on it.
 
-- [ ] 1.1 Add `principal_holder(store, principal)` to `market_identity.profiles` and
+- [x] 1.1 Add `principal_holder(store, principal)` to `market_identity.profiles` and
       export it from `market_identity`: the active profile holding `principal` among its
       non-retired principals (primary or retained), or `None`, the rule
       `ProfileStore.validate_store` applies; it takes a validated `ProfileStore` and
@@ -18,7 +18,17 @@ integration tests, its `pyproject.toml`, and the exact pins on it.
       `kit/identity/tests/unit/test_profiles.py` show it returns the holder for a primary
       and for a retained principal, `None` for a retired principal and for any principal
       of a retired profile, and `None` for a principal no profile holds.
-- [ ] 1.2 Raise the store's validation failures as `ProfileStoreError` (D4): the
+      Done: `principal_holder` compares by scheme and identifier, as `validate_store`
+      does; `rotate_profile`'s other-profile check now calls it. Unit
+      (`test_profiles.py`): holder for a primary and a retained principal, `None` for an
+      unknown principal, a retired principal, a retired profile, and a retired profile
+      keeping a retained principal (built through the model, which admits it though no
+      store function writes it) — passed. Differs from the plan: rotation's check had no
+      test, so `test_rotation_refuses_a_replacement_another_profile_holds` is added; and
+      for that last state, which only a hand-written store holds, rotation's check now
+      follows the store's rule (a retired profile holds nothing) where the old loop
+      refused, the one behaviour change.
+- [x] 1.2 Raise the store's validation failures as `ProfileStoreError` (D4): the
       `ProfileStore` that `_next_store` builds, and the validation in
       `ProfileRepository.replace` and `update`, each chaining the validation error as
       `_parse_store` does, naming the invariant the candidate broke. Verify: a unit test in
@@ -29,19 +39,37 @@ integration tests, its `pyproject.toml`, and the exact pins on it.
       `update` with such a candidate raise `ProfileStoreError` and leave the store file's
       bytes unchanged; existing tests expecting `ValueError` still pass, since
       `ProfileStoreError` subclasses it.
-- [ ] 1.3 Bump `arkhai-kit-identity` from 0.7.0 to 0.8.0, a minor bump for the new public
+      Done: one private `_validated_store` wraps the validation at all three sites
+      (`_next_store`, `replace`, `update`), raising `ProfileStoreError("profile store
+      candidate is invalid: <each error's message>")` chained to the `ValidationError`,
+      never quoting the candidate's input. Unit (`test_profiles.py`, `add_profile`) and
+      library integration (`test_profile_repository.py`, `replace` and `update` with an
+      unvalidated `model_construct` candidate, store bytes unchanged) — passed;
+      `change-workflow run test-before` shows the integration test failing at the base
+      with pydantic's `ValidationError`. Existing `ValidationError` tests build the
+      models directly and are unaffected.
+- [x] 1.3 Bump `arkhai-kit-identity` from 0.7.0 to 0.8.0, a minor bump for the new public
       function (`docs/guidance/engineering/versioning.md`, "Semantic versioning" and "One
       bump per unit of work"; `docs/guidance/repository/package-versions.md`, "A version
       changes when its contents change"); move every exact `arkhai-kit-identity==0.7.0`
       pin to `==0.8.0`, `core/buyer`'s among them, and relock with `make lock`
       (`docs/guidance/repository/locks.md`). Verify: `make check-version-bumps` passes and
       `git grep -n 'arkhai-kit-identity==0.7.0' -- '*.toml'` prints nothing.
-- [ ] 1.4 Verification point. `make dist`, then `make -C kit/identity test` (unit and
+      Done: 0.8.0, 25 exact pins moved, `make lock` rewrote 56 locks, each diff only
+      the identity version. `make check-version-bumps` passed; the grep prints nothing.
+      The packages whose pin moved take no bump of their own: each is already bumped
+      since the last release tag, so the pin changes only unreleased versions.
+- [x] 1.4 Verification point. `make dist`, then `make -C kit/identity test` (unit and
       library integration) passes; `change-workflow run pre-commit
       refuse-login-when-another-profile-holds-the-key` reports no failure.
       End-to-end: none exercises `principal_holder` or the typed refusal directly, and
       none is owed: no lane drives a store into a broken invariant, and the unit and
       integration levels prove both.
+      Done: `make dist` and `make -C kit/identity test` (704 passed); `change-workflow
+      run pre-commit` passed — `make validate-local` (packaging, every suite: `make
+      test` passed in 709s) and `make check-repository`. End-to-end confirmed: none.
+      Handoff: `_validated_store` is the one place a store candidate is validated
+      outside `_parse_store`; a later store path should go through it.
 
 ## 2. The profile service answers the holder, guards the write, and keeps visible secrets
 

@@ -24,6 +24,7 @@ from pydantic import (
     Field,
     SerializerFunctionWrapHandler,
     TypeAdapter,
+    ValidationError,
     ValidationInfo,
     field_validator,
     model_serializer,
@@ -494,9 +495,7 @@ class ProfileRepository:
             committed = candidate.model_copy(
                 update={"revision": expected_revision + 1}
             )
-            validated = ProfileStore.model_validate(
-                committed.model_dump(mode="python")
-            )
+            validated = _validated_store(committed.model_dump(mode="python"))
             self._write_atomic(validated)
             return validated
 
@@ -516,7 +515,7 @@ class ProfileRepository:
             candidate = transform(current)
             if candidate.revision != current.revision + 1:
                 raise ProfileRevisionConflict("profile-store update did not advance revision")
-            validated = ProfileStore.model_validate(candidate.model_dump(mode="python"))
+            validated = _validated_store(candidate.model_dump(mode="python"))
             self._write_atomic(validated)
             return validated
 
@@ -637,6 +636,28 @@ def _parse_store(payload: bytes) -> ProfileStore:
         return ProfileStore.model_validate_json(payload)
     except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
         raise ProfileStoreError("profile store is malformed or unsupported") from exc
+
+
+def _validated_store(document: dict[str, Any]) -> ProfileStore:
+    """The store ``document`` describes, or a ``ProfileStoreError`` naming each
+    invariant it breaks.
+
+    Pydantic's ``ValidationError`` is a ``ValueError`` but not a
+    ``ProfileStoreError``, so a candidate breaking an invariant would otherwise
+    escape every caller that reports profile-store refusals.
+    """
+
+    try:
+        return ProfileStore.model_validate(document)
+    except ValidationError as exc:
+        # Each error's message alone, never its input, which is the candidate's
+        # metadata.
+        broken = "; ".join(
+            dict.fromkeys(
+                error["msg"].removeprefix("Value error, ") for error in exc.errors()
+            )
+        )
+        raise ProfileStoreError(f"profile store candidate is invalid: {broken}") from exc
 
 
 # The parser every store version is read with, so the migration accepts exactly
@@ -761,14 +782,9 @@ def rotate_profile(
     result = verify_rotation(request, now=int(timestamp.timestamp()))
     if not result.current_valid or not result.replacement_valid or result.expired:
         raise ProfileStoreError("rotation requires valid current and replacement proofs")
-    for candidate in store.profiles:
-        for entry in candidate.principal_history:
-            if (
-                entry.principal == request.intent.replacement
-                and entry.state is not PrincipalState.RETIRED
-                and candidate.profile_id != profile.profile_id
-            ):
-                raise ProfileStoreError("replacement principal belongs to another profile")
+    holder = principal_holder(store, request.intent.replacement)
+    if holder is not None and holder.profile_id != profile.profile_id:
+        raise ProfileStoreError("replacement principal belongs to another profile")
     digest = hashlib.sha256(canonical_rotation_bytes(request.intent)).hexdigest()
     overlap_until = _iso(timestamp + timedelta(seconds=request.intent.overlap_seconds))
     history: list[ProfilePrincipal] = []
@@ -985,6 +1001,28 @@ def set_account_session(
     return _replace_profile(store, replacement)
 
 
+def principal_holder(store: ProfileStore, principal: Identity) -> BuyerProfile | None:
+    """The active profile holding ``principal`` among its non-retired principals,
+    primary or retained, or ``None`` when no profile does.
+
+    This is the rule ``ProfileStore.validate_store`` holds — an active principal
+    belongs to at most one profile — so a profile this returns is one that any store
+    giving ``principal`` to another profile as well would be refused for.
+    """
+
+    wanted = _identity_key(principal)
+    for profile in store.profiles:
+        if profile.state is not ProfileState.ACTIVE:
+            continue
+        if any(
+            _identity_key(entry.principal) == wanted
+            and entry.state is not PrincipalState.RETIRED
+            for entry in profile.principal_history
+        ):
+            return profile
+    return None
+
+
 def profile_credential_references(store: ProfileStore) -> tuple[CredentialReference, ...]:
     """Every credential reference the store names: each profile's keys and live
     account session."""
@@ -1020,10 +1058,12 @@ def _next_store(
     profiles: tuple[BuyerProfile, ...],
     selected: uuid.UUID | None,
 ) -> ProfileStore:
-    return ProfileStore(
-        revision=store.revision + 1,
-        selected_profile_id=selected,
-        profiles=profiles,
+    return _validated_store(
+        {
+            "revision": store.revision + 1,
+            "selected_profile_id": selected,
+            "profiles": profiles,
+        }
     )
 
 
