@@ -218,7 +218,7 @@ requires-dist = [
     { name = "arkhai-kit-authenticated-requests", specifier = ">=0.2.0" },
     { name = "arkhai-kit-capacity-publication", specifier = "==0.14.0" },
     { name = "arkhai-kit-config", specifier = ">=0.5.0" },
-    { name = "arkhai-kit-identity", specifier = "==0.7.0" },
+    { name = "arkhai-kit-identity", specifier = "==0.8.0" },
     { name = "arkhai-kit-negotiation-runtime", specifier = "==0.6.2" },
     { name = "arkhai-kit-policy", specifier = ">=0.7.0" },
     { name = "arkhai-kit-resource-pools-contracts", specifier = ">=0.5.0" },
@@ -259,7 +259,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-core-buyer"
-version = "0.10.1"
+version = "0.11.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -276,7 +276,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_core_buyer-0.10.1-py3-none-any.whl" },
+    { path = "arkhai_core_buyer-0.11.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -496,7 +496,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-identity"
-version = "0.7.0"
+version = "0.8.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -510,7 +510,7 @@ dependencies = [
     { name = "rfc8785" },
 ]
 wheels = [
-    { path = "arkhai_kit_identity-0.7.0-py3-none-any.whl" },
+    { path = "arkhai_kit_identity-0.8.0-py3-none-any.whl" },
 ]
 
 [[package]]
