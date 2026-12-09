@@ -587,3 +587,22 @@ def test_each_api_family_authority_applies_the_route_document_its_stack_mounts(
 
     path = service["environment"][variable]
     assert _mounts(service)[path] == str(REPO_ROOT / document)
+
+
+@pytest.mark.parametrize(
+    ("stack", "storefront", "authority"),
+    [
+        ("inference", "inference-storefront", "inference-service"),
+        ("full", "inference-storefront", "inference-service"),
+        ("apicredits", "credits-storefront", "credits-service"),
+        ("full", "credits-storefront", "credits-service"),
+    ],
+)
+def test_each_api_family_storefront_starts_once_its_authority_is_healthy(
+    stack: str, storefront: str, authority: str
+) -> None:
+    """An authority reports healthy only once it has applied its routes, so a
+    storefront started before then would derive from none."""
+    services = _render(stack)["services"]
+
+    assert services[storefront]["depends_on"][authority]["condition"] == "service_healthy"

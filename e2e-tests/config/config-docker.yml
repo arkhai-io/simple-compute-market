@@ -110,11 +110,10 @@ inference:
   registry_authority_id: "inference-registry"
   registry_scheme:       "ed25519"
   registry_identifier:   "QpkX0mKYYK2PMdhAweeYEpDGzdX_htGTGmZq-L0e9r8"
-  # The inference service's own principal, pinned when the scenario registers
-  # a second quota with it.
+  # The inference service's own principal.
   service_authority_identifier: "nS5GC-Q7uZtXKg2sep2iHsmiDYQEx6KdmME6c4-ah6A"
-  # The storefront's seller signer (Anvil 0), which publishes the scenario's
-  # second listing through the storefront's seller route.
+  # The storefront's seller signer (Anvil 0), which is also its administrator:
+  # the scenario steps the storefront's loops with it.
   seller_marketplace_credential: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
 
 # Second storefront (multi-registry scenario)

@@ -777,3 +777,57 @@ def test_the_pass_lock_serves_each_event_loop_it_is_met_on(tmp_path, authority):
     (listing_id,) = asyncio.run(store.statuses())
     assert store.registry.sent == [("publish", listing_id), ("publish", listing_id)]
     assert store.registry.published[listing_id]["listing_resource"]["label"] == "Alpha, renamed"
+
+
+class _Gate:
+    """Holds a call to the authority until released, once armed; ``reached`` is
+    set when a held call arrives."""
+
+    def __init__(self, call):
+        self._call = call
+        self.armed = False
+        self.reached = asyncio.Event()
+        self.released = asyncio.Event()
+
+    async def __call__(self, *args, **kwargs):
+        if self.armed:
+            self.reached.set()
+            await self.released.wait()
+        return await self._call(*args, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("read", "blocked_pass"),
+    [
+        ("resource_pool_projection_version", lambda store: store.derivation.step(store.db)),
+        ("availability", lambda store: store.derivation.run(store.db)),
+    ],
+    ids=["step-polling", "run-reading-availability"],
+)
+async def test_a_pass_reading_the_authority_holds_no_other_back(tmp_path, read, blocked_pass):
+    """A pass takes the lock only once the authority has answered: while one
+    waits on the authority's projections or its availability, the reopen entry
+    runs to its end, and the waiting pass finishes once the authority answers."""
+    authority = Authority()
+    authority.route("route-a", "alpha")
+    # Patched on the instance before the storefront is composed, which binds
+    # the availability read when it is.
+    gate = _Gate(getattr(authority, read))
+    setattr(authority, read, gate)
+    store = Storefront(tmp_path / "storefront.db", authority, offers=[ALPHA])
+    await store.cycle()
+
+    gate.armed = True
+    waiting = asyncio.ensure_future(blocked_pass(store))
+    try:
+        await asyncio.wait_for(gate.reached.wait(), WAIT)
+        reopened = await asyncio.wait_for(store.derivation.reopen(store.db, {(SITE, "route-a"): 5}), WAIT)
+        assert reopened == []
+        assert not waiting.done()
+    finally:
+        gate.released.set()
+        # Awaited on every path, so a failed assertion leaves no pass pending.
+        report = await asyncio.wait_for(waiting, WAIT)
+
+    assert "actions" in report
+    assert not store.derivation._pass_lock().locked()

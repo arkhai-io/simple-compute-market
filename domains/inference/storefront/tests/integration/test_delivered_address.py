@@ -1,8 +1,9 @@
 """A purchase is delivered with the address the authority resolved from its route.
 
-The buyer negotiates, settles, and reads its result through the storefront's
-typed client. Beyond the storefront, the chain is scripted at the Alkahest
-stage's injected escrow verifier and attestation client, and the inference
+The buyer negotiates and reads its result through the storefront's typed
+client, and settles by a raw signed request, as the suite's other settles do.
+Beyond the storefront, the chain is scripted at the Alkahest stage's injected
+escrow verifier and attestation client, and the inference
 authority at its HTTP boundary, answering the result version that carries the
 route's address. Every key and address is a deterministic development value.
 """

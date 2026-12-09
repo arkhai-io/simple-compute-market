@@ -566,9 +566,10 @@ result with its request MUST NOT compare the address.
 The selling library MUST deliver, as a credential's base URL, the address the
 authority's issuance result carried, MUST record it in the delivery's public
 result as the address issued, and MUST serve it from that record. It MUST
-retain the authority's signed issuance answer as received, and MUST NOT state
-the address in the issuance evidence it signs. An issuance subject MUST NOT
-carry an address.
+deliver and record only the address the issuance result carried, as the
+client accepted it, and MUST NOT state the address in the issuance evidence it
+signs. It keeps no copy of the authority's signed answer. An issuance subject
+MUST NOT carry an address.
 
 #### Scenario: A delivery is read after the route's address changed
 
@@ -585,8 +586,7 @@ carry an address.
 #### Scenario: Issuance evidence is signed
 
 - **WHEN** the selling library signs the issuance evidence of a delivery
-- **THEN** the evidence states no address, and the authority's signed answer
-  is kept as it was received
+- **THEN** the evidence states no address
 
 #### Scenario: A domain's projection names an address
 

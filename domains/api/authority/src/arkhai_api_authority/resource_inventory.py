@@ -20,9 +20,9 @@ from market_site.ledger import CapacityLedgerService
 from pydantic import ValidationError
 from sqlalchemy.orm import Session, sessionmaker
 
+from arkhai_api_authority.keys_service import API_RESOURCE_ATTRIBUTE
 from arkhai_api_authority.models import RouteEndpointRecord
 from arkhai_api_authority.profile import CapacityProfile
-from arkhai_api_authority.routes import API_RESOURCE_ATTRIBUTE
 
 
 def route_resource_inventory(

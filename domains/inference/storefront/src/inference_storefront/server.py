@@ -415,7 +415,7 @@ from inference_storefront.controllers.negotiate_controller import (  # noqa: E40
 from inference_storefront.controllers.negotiations_controller import (  # noqa: E402
     router as negotiations_router,
 )
-from inference_storefront.controllers.settle_controller import (  # noqa: E402  # noqa: E402
+from inference_storefront.controllers.settle_controller import (  # noqa: E402
     admin_settle_router,
     settlements_router,
 )

@@ -28,6 +28,7 @@ import pytest
 from arkhai_inference.schema import InferenceMaterialization
 
 from tests.e2e.roles.buyer_cli import BuyerCli
+from tests.e2e.roles.helpers.compute_deal import advance_storefront
 from tests.e2e.roles.helpers.domain_deal import (
     DealStage,
     DomainDealState,
@@ -85,6 +86,18 @@ def _reply(response: httpx.Response) -> str:
     return response.json()["choices"][0]["message"]["content"]
 
 
+def _listings_derived(inference_storefront_admin) -> None:
+    """Step the storefront's chain probe and then a derivation pass, so discovery
+    reads the listings derived from the lane's two routes instead of racing the
+    derivation's timer."""
+    advance_storefront(inference_storefront_admin, "alkahest-chain-probe")
+    advance_storefront(inference_storefront_admin, "listing-derivation")
+    listings = inference_storefront_admin.list_listings(status="open").listings
+    served = sorted(listing.listing_resource.get("served_model_name") for listing in listings)
+    assert served == [OTHER_MODEL, lane_setting("INFERENCE.SERVED_MODEL_NAME")], listings
+    assert not any("endpoint" in listing.listing_resource for listing in listings)
+
+
 @pytest.fixture(scope="module")
 def inference_deal_state() -> DomainDealState:
     return DomainDealState(domain_identity="inference.v1")
@@ -95,12 +108,15 @@ def test_inference_full_deal(
     inference_deal_state: DomainDealState,
     monkeypatch: pytest.MonkeyPatch,
     lane_time,
+    inference_storefront_admin,
 ) -> None:
     served_model = lane_setting("INFERENCE.SERVED_MODEL_NAME")
 
     # The lane registers a second model's route at the gateway beside the one it
-    # fronts, and the storefront offers both, so both listings are derived at
-    # startup: the model filter has one to leave out, and step (f) buys it.
+    # fronts, and the storefront offers both: a stepped derivation pass publishes
+    # both listings, so the model filter has one to leave out, and step (f)
+    # buys it.
+    _listings_derived(inference_storefront_admin)
 
     # --- a. The schema filter routes discovery to the inference registry -----
     # Wide enough that the table prints the model id whole.

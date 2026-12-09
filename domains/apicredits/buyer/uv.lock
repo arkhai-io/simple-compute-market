@@ -256,7 +256,7 @@ requires-dist = [
     { name = "arkhai-api-buying-alkahest", specifier = ">=0.2.0" },
     { name = "arkhai-api-buying-arkhai-payments", specifier = ">=0.1.2" },
     { name = "arkhai-apicredits-domain", specifier = ">=0.11.0" },
-    { name = "arkhai-core", specifier = ">=0.4.0" },
+    { name = "arkhai-core", specifier = ">=0.5.0" },
     { name = "arkhai-core-buyer", specifier = ">=0.9.0" },
     { name = "arkhai-kit-arkhai-mediation", specifier = ">=0.1.0" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8.0.0" },

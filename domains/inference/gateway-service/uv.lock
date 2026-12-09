@@ -212,7 +212,7 @@ requires-dist = [
     { name = "arkhai-api-gate", extras = ["signed"], specifier = ">=0.2.0" },
     { name = "arkhai-api-gateway", specifier = ">=0.1.0" },
     { name = "arkhai-core-storefront-client", specifier = ">=0.27.0" },
-    { name = "arkhai-inference-domain", specifier = ">=0.2.0" },
+    { name = "arkhai-inference-domain", specifier = ">=0.3.0" },
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "fastapi", specifier = ">=0.115.0" },
     { name = "httpx", specifier = ">=0.28.1" },

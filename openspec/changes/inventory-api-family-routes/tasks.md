@@ -1239,8 +1239,8 @@ Touches `domains/api/authority` (`admission.py`, `keys_service.py`,
       family vocabulary to the release that defines it; retry an issuance
       refused as a route not registered with no failure action, for as long as the purchase is
       re-driven; deliver and record, as the address issued, the address the
-      result carried, serving it from that record; retain the authority's
-      signed answer as received; state no address in signed issuance
+      result carried, serving it from that record; keep no copy of the
+      authority's signed answer; state no address in signed issuance
       evidence; refuse an issuance subject carrying an address (D7, D8).
       Remove `endpoint` from the issuance subject and from both domains'
       projections. Library integration tests for each scenario of the two
@@ -1776,6 +1776,127 @@ beside them, `e2e-tests` (`compose.inference-lane.yml`,
         double's control entry; the storefront upgrade test records the
         failure policy through the container's resolved policy, restored by
         `monkeypatch`.
+
+### Review round 3
+
+Fixes accepted at the triage of implementation review 13
+(`reviews/13-implementation.triage.md`). F1's document edits (the delta, D8,
+task 6.3's text, the index row) are made with them.
+
+- [x] R5.1 **Lower bounds admit only versions the code runs on (F2).** Raise,
+      with no version step: the inference gateway service's
+      `arkhai-inference-domain>=0.3.0`; the selling library's
+      `arkhai-kit-capacity-publication>=0.12.0`,
+      `arkhai-kit-negotiation-runtime>=0.7.0`, `arkhai-kit-policy>=0.7.0` and
+      `arkhai-core>=0.6.0`; the inference storefront's
+      `arkhai-kit-alkahest>=0.11.0`; `buying-arkhai-payments`'
+      `arkhai-api-buying>=0.4.0`; `arkhai-core>=0.5.0` in the inference
+      storefront, `buying-arkhai-payments`, `selling-alkahest`,
+      `selling-arkhai-payments`, the api buying library and both domains'
+      buyers; `selling-alkahest`'s `arkhai-kit-alkahest>=0.12.0` and
+      `arkhai-kit-settlement-runtime>=0.5.0`. Relock; the locks already
+      resolve above every new floor, so no locked `version` line may move —
+      if one does, stop and report it. The lowest-versions check is an
+      unowned row.
+      Done: the listed lower bounds raised in nine `pyproject.toml` files with
+      no version step; `make lock` changed only those requirement specifiers
+      (16 lines in 9 locks), and a comparison of every locked `version =` line
+      before and after shows none moved.
+- [x] R5.2 **The derivation lock is not held across the authority's reads
+      (F3a).** One parametrized library integration test in
+      `domains/api/selling/tests/integration/test_derivation.py`: with
+      `step` blocked in its poll, and with `run` blocked in its availability
+      read (each gated on an `asyncio.Event` patched onto the store's
+      instance), the reopen entry completes within the bounded wait; the
+      blocked pass is then released and finishes. No sleeps (D3).
+      Done: `test_a_pass_reading_the_authority_holds_no_other_back`
+      (`test_derivation.py`, library integration, parametrized): the
+      authority double's `resource_pool_projection_version`, for `step`'s
+      poll, or its `availability`, for `run`'s read, is held on an
+      `asyncio.Event` patched onto the double's instance before the storefront
+      harness is composed (which binds the availability read); while the pass
+      waits there, the reopen entry finishes within the bounded wait, then the
+      pass is released and finishes, the lock free. No sleeps. Selling 368
+      passed. Fails-first: no `test-before` run, since the code it pins is
+      unchanged; a probe holding the lock across each read failed both cases,
+      and passed once restored.
+- [x] R5.3 **The inference failure policy reopens through the derivation
+      (F3c).** An integration test in `domains/inference/storefront/tests/
+      integration/`, mirroring the API-credits storefront's
+      `test_settlement_fulfillment.py`, driving a refused issuance and
+      asserting `LISTING_DERIVATION.reopen` was awaited with the database and
+      the capacity double's availability.
+      Done: `tests/integration/test_failure_reopen.py` in the inference
+      storefront: a refused issuance through `fulfill_inference_obligation`,
+      the storefront's failure policy built over its real store with the
+      capacity runtime and the authority doubled, releases the hold by its
+      reservation and awaits `LISTING_DERIVATION.reopen` once with the database
+      and the double's availability. Integration over the storefront's own
+      binding, not through its client, as the API-credits test it mirrors
+      (107 passed). A probe wiring the policy's reopen to anything else failed
+      it.
+- [x] R5.4 **Inference discovery waits on a stepped derivation pass (F4).**
+      In the inference end-to-end scenario, step the storefront's
+      `listing-derivation` loop through its administrator before discovery,
+      as the API-credit scenario does (an admin fixture and
+      `advance_storefront`).
+      Done: the inference scenario's `inference_storefront_admin` fixture
+      (`conftest.py`), the storefront's administrator, its seller principal
+      with the lane's committed Anvil 0 development credential, steps
+      `alkahest-chain-probe` and then `listing-derivation` through
+      `advance_storefront` before discovery, and asserts both routes' listings
+      are open and state no `endpoint`. The lane configuration's comments on
+      the two keys it no longer uses for a second listing are corrected. Not
+      run here: the inference lane, which the fix commit's validation runs.
+- [x] R5.5 **Each storefront waits for a healthy authority (F4).** A
+      parametrized static test in `scripts/tests/test_lane_compose.py`
+      asserting each api-family storefront depends on its authority with
+      `condition: service_healthy`, in the inference, API-credit and full
+      stacks. Correct `test_delivered_address.py`'s docstring, which claims a
+      typed-client settle; its raw settle is an unowned row.
+      Done: `test_each_api_family_storefront_starts_once_its_authority_is_healthy`
+      (`scripts/tests/test_lane_compose.py`, 63 passed), over the rendered
+      inference, API-credit and full stacks. It describes configuration
+      already in place, so it passes at the round's commit too.
+      `test_delivered_address.py`'s docstring says its settle is a raw signed
+      request.
+- [x] R5.6 **One service-identity rule at the authority (F5), one marker
+      (F6).** Make `keys_service`'s copy public (the attribute name and the
+      reading of a stored block's service identity) and use it from
+      `routes.py` (and `resource_inventory.py`'s constant), deleting the
+      copy in `routes.py`, with no change of behaviour. Drop the second
+      `# noqa: E402` at `inference_storefront/server.py:418`.
+      Done: `keys_service.API_RESOURCE_ATTRIBUTE` and
+      `keys_service.stored_service_identity(route_resource, block)` are the
+      one rule; the key service's route judgement and `RouteRegistry` (whose
+      `_service_identity` now calls it) use both, `resource_inventory` the
+      attribute, and
+      `routes.py`'s constant and copy are gone. The two copies were identical,
+      so no behaviour changes: the authority's suite passes unchanged (226),
+      as do both services (60, 156). The doubled `# noqa: E402` at
+      `inference_storefront/server.py:418` is one.
+- [x] R5.7 **Checks.** The suites of every package touched, a test-before
+      run of the new tests where they should fail, the stack-config and
+      lane-compose suites, the pre-commit run, and a fresh-context check of
+      the diff; record each. R5.4 is proven by the inference lane, which the
+      fix commit's validation runs; a local run of that lane is optional.
+      Done: authority 226 passed, selling 368, selling-alkahest 41,
+      selling-arkhai-payments 9, buying 70, buying-arkhai-payments 10;
+      `make -C domains/inference test` 209 + 60 + 107 + 22 + 45; `make -C
+      domains/apicredits test` 27 + 156 + 298 + 73 + 13; the e2e unit suite
+      1710 passed with its two known macOS failures (the stack-configuration
+      and lane-time suites within it); `scripts/tests/test_lane_compose.py` 63
+      passed. Wheels rebuilt; locks as R5.1 says. Fails-first: R5.2 and R5.3
+      by probes, as their notes say; R5.4 and R5.5 describe behaviour already
+      in place. The pre-commit run reports only the four accepted `owner`
+      lines; its local `make test` stops at the Linux-only bare-metal suite.
+      A fresh-context check of the diff found R5.6 an exact move, no locked
+      version moved, and nothing beyond the tasks; fixed from it: R5.2's
+      pending pass awaited on every path, a docstring wrap, an import order,
+      and two note wordings. Left as the API-credits sibling does: R5.3 patches
+      the fulfillment module's imported names, and R5.4 steps the loop without
+      holding the storefront's loops. Not run: the inference lane (R5.4),
+      which the fix commit's validation runs.
 
 ## 9. Buyer commands and operating documents
 

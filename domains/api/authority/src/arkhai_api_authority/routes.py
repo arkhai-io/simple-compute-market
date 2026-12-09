@@ -65,13 +65,16 @@ from market_site.ledger import CapacityConflictError, CapacityLedgerService, Unk
 from pydantic import ValidationError
 from sqlalchemy.orm import Session, sessionmaker
 
-from arkhai_api_authority.keys_service import MUTATION_LOCK
+from arkhai_api_authority.keys_service import (
+    API_RESOURCE_ATTRIBUTE,
+    MUTATION_LOCK,
+    stored_service_identity,
+)
 from arkhai_api_authority.models import CreditGrant, DefinitionDocumentImport, RouteEndpointRecord
 from arkhai_api_authority.profile import AuthorityConfig
 
 logger = logging.getLogger(__name__)
 
-API_RESOURCE_ATTRIBUTE = "api_resource"
 ROUTE_DOCUMENT_KIND = "routes"
 
 _UNITS = "units"
@@ -304,13 +307,7 @@ class RouteRegistry:
         }
 
     def _service_identity(self, block: Any) -> str | None:
-        """The identity a stored block states; a block its domain cannot read states none."""
-        if not isinstance(block, Mapping):
-            return None
-        try:
-            return self._resource.model_validate(block).service_identity
-        except ValidationError:
-            return None
+        return stored_service_identity(self._resource, block)
 
     def _reconcile_in_session(
         self, db: Session, stored: dict[str, _Declaration], yaml_text: str

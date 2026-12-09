@@ -507,7 +507,8 @@ nothing written and no secret rotated, until the operator registers the
 route. A read records nothing. A result comparison does not include the
 address.
 
-The storefront keeps the authority's signed answer and delivers its address.
+The storefront delivers and records the address the issuance result carried,
+as its client accepted it; it keeps no copy of the authority's signed answer.
 The storefront's own issuance evidence does not state the address, which is
 the authority's fact. A buyer has no record by which to check that the address
 is the authority's.

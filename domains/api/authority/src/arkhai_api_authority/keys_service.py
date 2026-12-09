@@ -27,7 +27,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from arkhai_api_contracts.models import KeyDisposition, issuance_request_model
+from arkhai_api_contracts.models import KeyDisposition, RouteResource, issuance_request_model
 from arkhai_api_contracts.refusals import (
     CHARGE_MISMATCH,
     RESULT_VERSION_UNSUPPORTED,
@@ -47,8 +47,8 @@ from arkhai_api_authority.models import (
 )
 from arkhai_api_authority.profile import AuthorityConfig
 
-# The declaration attribute holding a route's resource block.
-_API_RESOURCE = "api_resource"
+#: The declaration attribute holding a route's resource block.
+API_RESOURCE_ATTRIBUTE = "api_resource"
 
 KEY_NOT_FOUND = "key_not_found"
 KEY_NOT_OWNED = "key_not_owned"
@@ -90,6 +90,16 @@ def select_result_version(named: Sequence[int] | None) -> int:
             + ", ".join(str(version) for version in SUPPORTED_RESULT_VERSIONS),
         )
     return max(supported)
+
+
+def stored_service_identity(route_resource: type[RouteResource], block: Any) -> str | None:
+    """The service identity a stored route block states; a block its domain cannot read states none."""
+    if not isinstance(block, Mapping):
+        return None
+    try:
+        return route_resource.model_validate(block).service_identity
+    except ValidationError:
+        return None
 
 
 def _hash_secret(secret: str) -> str:
@@ -559,22 +569,14 @@ class KeysService:
             raise IssuanceError(
                 ROUTE_UNAVAILABLE, f"route {resource_id!r} is not enabled and the purchase holds no quota on it"
             )
-        identity = self._route_service_identity(declaration)
+        identity = stored_service_identity(
+            self._profile.route_resource, declaration["attributes"].get(API_RESOURCE_ATTRIBUTE)
+        )
         if identity != service:
             raise IssuanceError(
                 ROUTE_SERVICE_MISMATCH,
                 f"route {resource_id!r} serves {identity!r}, not {service!r}",
             )
-
-    def _route_service_identity(self, declaration: Mapping[str, Any]) -> str | None:
-        """The service identity a route's stored block states; one its domain cannot read states none."""
-        block = declaration["attributes"].get(_API_RESOURCE)
-        if not isinstance(block, Mapping):
-            return None
-        try:
-            return self._profile.route_resource.model_validate(block).service_identity
-        except ValidationError:
-            return None
 
     def _holds(self, reservation: Mapping[str, Any] | None, resource_id: str) -> bool:
         """Whether ``reservation`` is a hold on ``resource_id``."""
