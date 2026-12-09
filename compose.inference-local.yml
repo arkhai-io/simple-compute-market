@@ -31,6 +31,7 @@ services:
   inference-service:
     volumes:
       - ./dev-env/identities/inference-service.ed25519:/run/secrets/arkhai/inference-service/credential:ro
+      - ./domains/inference/routes.inference.yaml:/etc/arkhai/routes.yaml:ro
   inference-gateway:
     volumes:
       - ./dev-env/identities/inference-gateway.ed25519:/run/secrets/arkhai/gateway-identity:ro

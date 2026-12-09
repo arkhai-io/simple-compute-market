@@ -569,3 +569,21 @@ def test_the_vm_lane_buyer_trusts_the_account_double_under_the_lane_ca_the_runne
     produced = _dry_run("test-buyer-machine", RUNNER_PROFILES="docker,payments-lane,vms-lane")
     assert produced.returncode == 0, produced.stderr
     assert f"{LANE_CA}:{account['ca_bundle_path']}:ro" in produced.stdout
+
+
+@pytest.mark.parametrize(
+    ("stack", "authority", "variable", "document"),
+    [
+        ("inference", "inference-service", "INFERENCE_ROUTE_DEFINITIONS_PATH", "domains/inference/routes.inference.lane.yaml"),
+        ("full", "inference-service", "INFERENCE_ROUTE_DEFINITIONS_PATH", "domains/inference/routes.inference.yaml"),
+        ("apicredits", "credits-service", "APICREDITS_ROUTE_DEFINITIONS_PATH", "domains/apicredits/routes.credits.yaml"),
+        ("full", "credits-service", "APICREDITS_ROUTE_DEFINITIONS_PATH", "domains/apicredits/routes.credits.yaml"),
+    ],
+)
+def test_each_api_family_authority_applies_the_route_document_its_stack_mounts(
+    stack: str, authority: str, variable: str, document: str
+) -> None:
+    service = _render(stack)["services"][authority]
+
+    path = service["environment"][variable]
+    assert _mounts(service)[path] == str(REPO_ROOT / document)

@@ -33,6 +33,7 @@ services:
     volumes:
       - ./dev-env/identities/api-credits-admin-key:/run/secrets/arkhai/api-credits-admin-key:ro
       - ./dev-env/identities/api-credits-service.ed25519:/run/secrets/arkhai/api-credits-service/credential:ro
+      - ./domains/apicredits/routes.credits.yaml:/etc/arkhai/routes.yaml:ro
   sample-app:
     volumes:
       - ./dev-env/identities/api-credits-admin-key:/run/secrets/arkhai/api-credits-admin-key:ro

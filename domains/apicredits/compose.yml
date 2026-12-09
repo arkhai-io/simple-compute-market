@@ -2,8 +2,8 @@
 #
 # The seller side of the token-gated-API market: a registry/indexer instance
 # speaking the api_credits schema, the credits service (keys / prepaid credits /
-# quota ledger), the credits storefront (self-seeds one quota-backed listing
-# once its dependencies answer), and a sample gated app behind the api family's
+# quota ledger), the credits storefront (derives a listing from each registered
+# route its configuration offers), and a sample gated app behind the api family's
 # bearer gate.
 # The buyer drives it with `market credits buy` through the root overlay's
 # one-shot buyer service. Mutable XDG profile/run state and the strict
@@ -89,9 +89,13 @@ services:
       # (main.py chooses one middleware or the other), which is why this
       # lands in the same change as both clients' signing.
       - APICREDITS_SITE_SIGNING_KEY_FILE=/run/secrets/arkhai/api-credits-service/credential
+      # The route-definitions document the service applies at startup, before
+      # it reports healthy; the deployment's overlay binds it here.
+      - APICREDITS_ROUTE_DEFINITIONS_PATH=/etc/arkhai/routes.yaml
       - APICREDITS_TRUSTED_PRINCIPALS=@json {"seller":[{"scheme":"eip191","identifier":"0x90f79bf6eb2c4f870365e785982e1f101e93b906"}],"service":[{"scheme":"ed25519","identifier":"w75DsOFODAFDR0gVcITNTSeEvG_SRQU9GyTulF2w7IM"}]}
-    # The admin credential and the authority's own signing credential, at the
-    # paths the two variables above name, are bound by the deployment's overlay.
+    # The admin credential, the authority's own signing credential and its
+    # route-definitions document, at the paths the variables above name, are
+    # bound by the deployment's overlay.
     volumes:
       - api-credits-service-data:/app/data
     restart: unless-stopped
@@ -153,9 +157,9 @@ services:
       start_period: 10s
 
   # 4. Credits storefront — quota-backed listings + issuance-backed
-  # settlement. Self-seeds one listing (storefront.credits.toml [seed] block)
-  # pointing at the sample app, from its listing-seed loop once the credits
-  # service and the chain answer.
+  # settlement. Derives a listing from the service's route for the sample app
+  # and its configuration's [[offers]], from its derivation loop once the
+  # credits service and the chain answer; the address is the route's.
   credits-storefront:
     image: arkhai:apicredits-storefront
     platform: linux/amd64

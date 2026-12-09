@@ -1,0 +1,44 @@
+# The inference end-to-end lane's routes: the stack's route, and a second
+# model's at the same gateway address, which the gateway does not serve, so a
+# key sold under it is refused there. Applied by the inference service at
+# startup. Deterministic development values; DO NOT use them on any public
+# network.
+#
+# A route is what the provider serves and where buyers call it: here the
+# deterministic model stub behind the gateway, which admits only paid
+# requests, so the registered address is the gateway's. The storefront sells it
+# under the offers its configuration states for each served name.
+routes:
+  - route_id: stub-instruct-quota
+    pool_id: default
+    # A large cap: an exhausted listing leaves discovery.
+    capacity: {units: 100000000}
+    enabled: true
+    endpoint: {base_url: "http://inference-gateway:8090/v1"}
+    resource:
+      kind: inference.route.v1
+      model_id: arkhai/stub-instruct
+      served_model_name: stub-instruct
+      artifact_ref: "dev://arkhai/stub-instruct"
+      api_style: openai.v1
+      context_length: 8192
+      quantization: none
+      architecture: {modality: "text->text", instruct_type: chat}
+      supported_parameters: [max_tokens, temperature, stream]
+      provenance: self-hosted
+  - route_id: other-instruct-quota
+    pool_id: default
+    capacity: {units: 1000000}
+    enabled: true
+    endpoint: {base_url: "http://inference-gateway:8090/v1"}
+    resource:
+      kind: inference.route.v1
+      model_id: arkhai/other-instruct
+      served_model_name: other-instruct
+      artifact_ref: "dev://arkhai/other-instruct"
+      api_style: openai.v1
+      context_length: 8192
+      quantization: none
+      architecture: {modality: "text->text"}
+      supported_parameters: [max_tokens, stream]
+      provenance: self-hosted

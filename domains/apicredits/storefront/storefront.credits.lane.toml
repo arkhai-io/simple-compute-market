@@ -1,6 +1,6 @@
 # API-credits seller in the API-credit end-to-end lane: storefront.credits.toml,
 # the full local stack's profile, plus payments settled against the lane's
-# payments double and a payment publication clause, so the seeded listing offers
+# payments double and a payment publication clause, so the derived listing offers
 # a payment option beside its Alkahest one. The two files differ only in those
 # additions, which e2e-tests/tests/unit/test_domain_stack_configuration.py holds
 # them to, so a change to one is made to both. compose.apicredits-lane.yml mounts
@@ -105,7 +105,6 @@ admin_key_file      = "/run/secrets/arkhai/api-credits-admin-key"
 [capacity]
 # Poll fast — the suite waits on delta-driven listing reconciliation.
 poll_interval = 1
-seed_site     = "default"
 # Deliberately overrides the shipped default of 0; see storefront.bob.toml.
 # Local compose profile with no untrusted buyers, kept on so the
 # two-phase reserve path stays under e2e coverage.
@@ -150,31 +149,25 @@ identities = [
 policies = []
 
 [pricing]
-# Fallback only — the seeded listing carries its own per-token rate.
+# Fallback only — the offer's listing carries its own per-token rate.
 default_min_price = "1"
-# The payment option every listing created without its own clauses offers, the
-# seeded one included: 1000 USD/6 base units per token to the seller's payee
-# account at the double, tools/payments-lane-double/fixtures/accounts.toml's
-# seller account. The seed's Alkahest escrow is offered beside it.
+# The payment option every offer stating no clauses of its own publishes: 1000
+# USD/6 base units per token to the seller's payee account at the double,
+# tools/payments-lane-double/fixtures/accounts.toml's seller account. The offer's Alkahest escrow is offered beside it.
 settlements = [
   { mechanism = "arkhai.payments.v1", asset = "USD/6", rate = "1000", per = "token", mechanism_input = { payee_account = "00000000-0000-4000-8000-0000000000b2", asset = "USD/6", window = "P7D", dispute_window_seconds = 1296000 } },
 ]
 
-[seed]
-# Demo self-seed (e2e): the storefront's listing-seed loop registers this
-# quota resource in the credits-service ledger and publishes a listing from
-# it once the credits service and the chain answer, so a fresh `compose up`
-# has something to discover. The listing's base_url points at the gated
-# sample app the buyer will consume.
-resource_id     = "weather-quota"
-total_units     = 100
-service_name    = "weather-api"
+[[offers]]
+# What the storefront sells the sample app's credits for, keyed by the route's
+# service; the route, with the sample app's address and interface description,
+# is registered at the credits service (domains/apicredits/routes.credits.yaml).
+# Its Alkahest escrow is offered beside the configured settlement clauses.
+service         = "weather-api"
+description     = "Prepaid weather-API credits"
 price_per_token = "1"
 token           = "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0"
 chain           = "anvil"
-base_url        = "http://sample-app:8085"
-openapi_url     = "http://sample-app:8085/openapi.json"
-description     = "Prepaid weather-API credits"
 
 # Every party of the lane runs one injected time, which the lane-time fixture
 # sets.

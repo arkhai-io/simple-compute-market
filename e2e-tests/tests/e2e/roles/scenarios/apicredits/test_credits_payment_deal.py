@@ -6,7 +6,7 @@
 The buyer is a wallet-free Ed25519 identity with only Arkhai payments enabled,
 so selection cannot fall back to Alkahest. The scenario needs a reachable
 payments service and the credits storefront configured for the same service,
-which the API-credit lane runs as its payments double, its seeded listing
+which the API-credit lane runs as its payments double, its derived listing
 offering a payment option. An absent external payments target reports blocked;
 an unready lane-owned one and invalid lane settings fail. The refund stage signs
 as the storefront's own principal through the seller's typed client and reads
@@ -40,6 +40,11 @@ from tests.e2e.roles.helpers.payments import (
     payment_setting,
 )
 from tests.e2e.roles.scenarios.apicredits.conftest import lane_setting
+
+# The address the lane's route for the sample app registers
+# (domains/apicredits/routes.credits.yaml), which the credits service resolves
+# at issuance; the listing states none.
+ROUTE_ADDRESS = "http://sample-app:8085"
 
 log = logging.getLogger(__name__)
 
@@ -153,6 +158,7 @@ def test_payment_deal_issues_credits_after_a_verified_receipt(
     )
     buy.wait_for_event("credentials_delivered", timeout=10.0)
     credentials = payment_buyer_cli.credentials("credits", buy.run_id)
+    assert credentials["base_url"].rstrip("/") == ROUTE_ADDRESS
     with httpx.Client(timeout=15) as client:
         consumed = client.get(
             f"{credentials['base_url'].rstrip('/')}/api/forecast",

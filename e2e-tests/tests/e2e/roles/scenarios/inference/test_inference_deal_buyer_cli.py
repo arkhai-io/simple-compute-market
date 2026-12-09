@@ -8,7 +8,8 @@
 
 The topology (the inference lane): a registry speaking the ``inference``
 schema, the inference service, the gateway in front of the deterministic model
-stub, the inference storefront (self-seeds one model-card listing), and the
+stub, the inference storefront (derives a model-card listing from each of the
+lane's two routes, both at the gateway's address), and the
 lane's own compute and API-credit registries, which the buyer pins but the
 schema filter leaves alone. The model is called through the gateway with the
 delivered key, exactly as a client of the served model would.
@@ -22,17 +23,9 @@ import logging
 import time
 from typing import Any
 
-import asyncio
-
 import httpx
 import pytest
 from arkhai_inference.schema import InferenceMaterialization
-from market_alkahest.alkahest import get_erc20_escrow_obligation_default
-from market_identity import Identity, IdentityScheme, TrustedIdentitySet, create_signer
-from market_site_client.client import SiteCapacityAdminClient
-from storefront_client.client import StorefrontClient
-
-from tests.e2e.roles.buyer_cli import _alkahest_addresses_path
 
 from tests.e2e.roles.buyer_cli import BuyerCli
 from tests.e2e.roles.helpers.domain_deal import (
@@ -49,9 +42,8 @@ pytestmark = pytest.mark.e2e_inference_deal
 
 MODEL_QUERY = 'model_id="arkhai/stub-instruct"'
 OTHER_MODEL = "other-instruct"
-OTHER_QUOTA = "other-instruct-quota"
 PROMPT = "hello"
-# One request credit per request (the seeded card's request_credits), so a key
+# One request credit per request (the offer's request_credits), so a key
 # bought for QUANTITY credits answers QUANTITY requests.
 QUANTITY = 4
 
@@ -93,58 +85,6 @@ def _reply(response: httpx.Response) -> str:
     return response.json()["choices"][0]["message"]["content"]
 
 
-async def _publish_other_listing() -> str:
-    """Register a second model's quota and publish its listing, as the seller.
-
-    The gateway fronts only the seeded model, so a key bought under this
-    listing is scoped to an offering it does not serve.
-    """
-    seller = create_signer(IdentityScheme.EIP191, lane_setting("INFERENCE.SELLER_MARKETPLACE_CREDENTIAL"))
-    authority = TrustedIdentitySet(identities=(Identity(
-        scheme="ed25519", identifier=lane_setting("INFERENCE.SERVICE_AUTHORITY_IDENTIFIER"),
-    ),))
-    site = SiteCapacityAdminClient(
-        lane_setting("INFERENCE.SERVICE_URL"), signer=seller, expected_authorities=authority,
-    )
-    await site.register_resource(
-        OTHER_QUOTA, total_units=1_000_000, resource_type="inference",
-        attributes={"service": OTHER_MODEL}, pool_id="default",
-    )
-    token = "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0"
-    escrow = get_erc20_escrow_obligation_default("anvil", config_path=_alkahest_addresses_path())
-    async with StorefrontClient(
-        lane_setting("INFERENCE.STOREFRONT_URL"), seller, caller_role="seller",
-        expected_publishers=TrustedIdentitySet(identities=(seller.identity,)),
-    ) as storefront:
-        published = await storefront.authenticated_request(
-            "POST", "/api/v1/listings/publish-from-quota",
-            role="seller", operation="create_listing",
-            body={
-                "resource_id": OTHER_QUOTA,
-                "accepted_escrows": [{
-                    "chain_name": "anvil",
-                    "escrow_address": str(escrow).lower(),
-                    "literal_fields": {"token": token},
-                    "rates": [{"field": "amount", "per": "credit", "value": "1"}],
-                }],
-                "paused": False,
-                "model_card": {
-                    "owner": "arkhai", "name": OTHER_MODEL, "artifact_ref": f"dev://arkhai/{OTHER_MODEL}",
-                    "provenance": "self-hosted", "served_model_name": OTHER_MODEL,
-                    "context_length": 8192, "quantization": "none",
-                    "architecture": {"modality": "text->text"},
-                    "supported_parameters": ["max_tokens", "stream"],
-                    "endpoint": {"base_url": lane_setting("INFERENCE.GATEWAY_URL").rstrip("/") + "/v1"},
-                    "rate_card": {
-                        "asset": token, "prompt_credits_per_million": 0,
-                        "completion_credits_per_million": 0, "request_credits": 1,
-                    },
-                },
-            },
-        )
-    return str(published["listing_id"])
-
-
 @pytest.fixture(scope="module")
 def inference_deal_state() -> DomainDealState:
     return DomainDealState(domain_identity="inference.v1")
@@ -158,10 +98,9 @@ def test_inference_full_deal(
 ) -> None:
     served_model = lane_setting("INFERENCE.SERVED_MODEL_NAME")
 
-    # A second model's listing, so the model filter has something to leave out;
-    # step (f) buys it.
-    other_listing = asyncio.run(_publish_other_listing())
-    log.info("[inference] published %s for %s", other_listing, OTHER_MODEL)
+    # The lane registers a second model's route at the gateway beside the one it
+    # fronts, and the storefront offers both, so both listings are derived at
+    # startup: the model filter has one to leave out, and step (f) buys it.
 
     # --- a. The schema filter routes discovery to the inference registry -----
     # Wide enough that the table prints the model id whole.
@@ -202,7 +141,10 @@ def test_inference_full_deal(
     creds = inference_buyer_cli.credentials("inference", buy.run_id)
     secret, base_url, key_id = creds["secret"], creds["base_url"], creds["key_id"]
     assert secret and key_id, "credentials event is incomplete"
-    assert base_url.rstrip("/") == lane_setting("INFERENCE.GATEWAY_URL").rstrip("/") + "/v1"
+    # The address the lane's route registers, which the authority resolved at
+    # issuance: the gateway's.
+    route_address = lane_setting("INFERENCE.GATEWAY_URL").rstrip("/") + "/v1"
+    assert base_url.rstrip("/") == route_address
     assert creds.get("service_name") == served_model, creds
     inference_deal_state.complete(
         DealStage.DELIVERY,
@@ -298,6 +240,8 @@ def test_inference_full_deal(
     other_creds = inference_buyer_cli.credentials("inference", other.run_id)
     assert other_creds["key_id"] != key_id
     assert other_creds["balance"] == 2
+    # Its route shares the gateway's address, which admits only the model it fronts.
+    assert other_creds["base_url"].rstrip("/") == route_address
     refused = _chat(base_url, other_creds["secret"], model=served_model)
     assert refused.status_code == 403, refused.text
     assert refused.json()["error"] == "key_out_of_scope"

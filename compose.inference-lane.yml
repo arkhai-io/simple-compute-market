@@ -37,6 +37,10 @@ services:
       # The stack's principals plus the lane's operator, `admin` (Anvil 9, a
       # development key never for a public network), which sets the service's time.
       - INFERENCE_TRUSTED_PRINCIPALS=@json {"seller":[{"scheme":"eip191","identifier":"0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"}],"service":[{"scheme":"ed25519","identifier":"iHX7NkwTJ0RDDsjwIpC_K4JRV3RKIxRDd-UY3Bgzmk4"}],"admin":[{"scheme":"eip191","identifier":"0xa0ee7a142d267c1f36714e4a8f75612f20a79720"}]}
+    volumes:
+      # The lane's routes, a second model's beside the stack's, in place of the
+      # stack's document.
+      - ./domains/inference/routes.inference.lane.yaml:/etc/arkhai/routes.yaml:ro
 
   inference-storefront:
     volumes:

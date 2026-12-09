@@ -3,9 +3,10 @@
 # The seller side of the inference market: a registry instance speaking the
 # inference schema, the inference service (keys, request credits, and the quota
 # ledger), the gateway in front of a model server, the deterministic model
-# stub, and the inference storefront (self-seeds one model-card listing on
-# startup). The `vllm` profile adds a real CPU model server; the gateway fronts
-# it only when told to, since a profile cannot change another service:
+# stub, and the inference storefront (derives one model-card listing from each
+# registered route its configuration offers). The `vllm` profile adds a real
+# CPU model server; the gateway fronts it only when told to, since a profile
+# cannot change another service:
 #   INFERENCE_MODEL_BASE_URL=http://model-server:8000/v1 docker compose \
 #     --profile vllm -f compose.inference.yml -f compose.inference-local.yml up -d
 #
@@ -59,12 +60,15 @@ services:
       - "8106:8086"
     environment:
       - INFERENCE_SITE_SIGNING_KEY_FILE=/run/secrets/arkhai/inference-service/credential
+      # The route-definitions document the service applies at startup, before
+      # it reports healthy; the deployment's overlay binds it here.
+      - INFERENCE_ROUTE_DEFINITIONS_PATH=/etc/arkhai/routes.yaml
       # Who may call, by role: `seller` is the inference storefront (eip191,
       # Anvil 0), `service` the gateway (ed25519). The public halves of the
       # development identities in dev-env/identities/.
       - INFERENCE_TRUSTED_PRINCIPALS=@json {"seller":[{"scheme":"eip191","identifier":"0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"}],"service":[{"scheme":"ed25519","identifier":"iHX7NkwTJ0RDDsjwIpC_K4JRV3RKIxRDd-UY3Bgzmk4"}]}
-    # The authority's own signing credential, at the path named above, is bound
-    # by the deployment's overlay.
+    # The authority's own signing credential and its route-definitions
+    # document, at the paths named above, are bound by the deployment's overlay.
     volumes:
       - inference-service-data:/app/data
     restart: unless-stopped
@@ -90,8 +94,8 @@ services:
         limits:
           memory: 128m
 
-  # A real CPU model server, served under the stub's model name so the seeded
-  # listing still describes it. Point the gateway at it with
+  # A real CPU model server, served under the stub's model name so the
+  # registered route still describes it. Point the gateway at it with
   # INFERENCE_MODEL_BASE_URL=http://model-server:8000/v1.
   model-server:
     image: ${VLLM_CPU_IMAGE:-public.ecr.aws/q9t5s3a7/vllm-cpu-release-repo:v0.10.2}
@@ -142,8 +146,9 @@ services:
         limits:
           memory: 256m
 
-  # The inference storefront: one quota-backed model-card listing seeded on
-  # startup, settled through Alkahest.
+  # The inference storefront: a model-card listing derived from each route its
+  # configuration offers, settled through Alkahest. It starts once the service
+  # reports healthy, which the service does only after applying its routes.
   inference-storefront:
     image: arkhai:inference-storefront
     platform: linux/amd64

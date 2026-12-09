@@ -1623,20 +1623,53 @@ beside them, `e2e-tests` (`compose.inference-lane.yml`,
 `tests/unit/test_domain_stack_configuration.py`),
 `scripts/tests/test_lane_compose.py`.
 
-- [ ] 8.1 Mount a route-definitions document in each api-family service and
+- [x] 8.1 Mount a route-definitions document in each api-family service and
       state offers in each storefront's configuration, in the development
       stacks and the lanes; order each storefront's start after its
       authority reports healthy (D5). The inference stack's route registers
       the gateway's address (D9). Proven by the stack-configuration and
       lane-compose unit suites.
-- [ ] 8.2 Move the inference scenario's second listing into the lane's route
+      Done: each api-family base file names its service's route-definitions
+      document by its container path (`INFERENCE_ROUTE_DEFINITIONS_PATH`,
+      `APICREDITS_ROUTE_DEFINITIONS_PATH`, `/etc/arkhai/routes.yaml`) and binds
+      no file; the development overlays bind the stack's document
+      (`domains/inference/routes.inference.yaml`, one route for the stub at
+      the gateway's address; `domains/apicredits/routes.credits.yaml`, the
+      sample app's route), and the inference lane's overlay binds its own over
+      it (`routes.inference.lane.yaml`, the stack's route and a second
+      model's). The four storefront configurations state `[[offers]]` in
+      place of `[seed]` and drop `capacity.seed_site`. Each storefront already
+      started only once its service reported healthy. Unit:
+      `test_domain_stack_configuration.py` (34 passed): the document
+      mounted at the named path in the development and lane layerings, every
+      route it registers offered by the storefront the same layering mounts,
+      the start ordered after the service's health, no configuration stating a
+      seed, and the lane's second route at the gateway's address.
+      `scripts/tests/test_lane_compose.py` (59 passed): in the rendered
+      inference and API-credits lanes and the full stack, each authority's
+      named path mounts the document its stack layers.
+      Reading: the inference storefront's two configurations stay equal but
+      for the lane's time, as a unit test holds them, so the development stack
+      states an offer for `other-instruct`, which no route of that stack
+      serves and which therefore publishes nothing.
+- [x] 8.2 Move the inference scenario's second listing into the lane's route
       document and offers as a second route with its own served name at the
       gateway's address, so both listings exist at startup and the scenario
       waits on no duration; assert the delivered base URL is the route's and
       that a key for the other route is refused at the shared address (D9).
       Update the API-credits scenarios to read the delivered address as the
       route's.
-- [ ] 8.3 Prove the upgrade at application-integration level for the
+      Done: the inference scenario no longer registers quota or publishes as
+      the seller: the lane's second route (`other-instruct-quota`,
+      `other-instruct`) and its offer derive both listings at startup, so the
+      scenario waits on nothing before discovery. It asserts the delivered
+      base URL is the route's (the gateway's) for the first key, and the same
+      address for the key bought under the other route, which the gateway
+      refuses as before. The API-credits scenarios step a derivation pass in
+      place of the seed and assert the open listing derived for `weather-api`
+      states no `base_url`, and each asserts the delivered base URL is the
+      sample app's route address. Not run until 8.4's lanes.
+- [x] 8.3 Prove the upgrade at application-integration level for the
       API-credits pair: a service database holding quota declarations, grants
       and keys as a release without routes wrote them, with a route document
       naming each resource, adopts each as a route with every key, grant and
@@ -1649,7 +1682,43 @@ beside them, `e2e-tests` (`compose.inference-lane.yml`,
       pending while its resource has no route; a request
       naming no result version is issued and answered as the earlier service
       answered it (D8, D10).
-- [ ] 8.4 Verification. `make -C e2e-tests test-unit` for the stack and lane
+      Done. Application integration, the credits service
+      (`tests/integration/test_upgrade_to_routes.py`, 3 passed): a database
+      holding a quota declaration, two grants on one key and their balance, as
+      a caller naming no result version leaves them, started again with a
+      mounted document naming the resource, adopts it as a route with its
+      address, every key and grant row unchanged; a document naming a service
+      no grant records stops the start (`route_service_unrecorded`, naming the
+      recorded service), every row unchanged and no endpoint record written;
+      after the upgrade, a caller naming no result version is answered the
+      first version with no address, and the upgraded storefront's repeat of
+      an earlier grant is answered the addressed version with the route's
+      address and the same key. Application integration, the credits
+      storefront (`tests/integration/test_upgrade_to_routes.py`, 298 passed
+      in the suite), through its `StorefrontClient` over the composed app and
+      lifespan: an open, paused earlier listing and a seller-closed one, each
+      stating a `base_url`, close (the first by reconciliation, the second
+      staying its seller's) with their rows and earlier bindings kept, and a
+      derivation pass binds each route's successor carrying seller state
+      (paused and unpublished; seller-closed), neither stating an address; a
+      resume then publishes the paused one, and a second pass changes nothing.
+      A paid purchase over a listing bound under the earlier envelope, its
+      first answer lost, stays provisioning while the authority answers
+      `route_not_registered`, its hold kept and no failure action run, then is
+      delivered with the route's address under one fulfillment identity, each
+      request naming `[2]`. Library integration, the Alkahest settlement
+      coordinator over the storefront's real store: the same for an escrowed
+      purchase, deferred while the route is unregistered, then fulfilled and
+      attested once with the route's address. Written by a subagent confined
+      to the storefront's tests; run again here.
+      Departures: the escrowed purchase's listing is bound to its route, not
+      under the earlier envelope, since the suite produces an Alkahest
+      acceptance only by negotiating, and a negotiation against an earlier
+      listing is refused; its accepted listing still states the earlier
+      address. In both mechanisms the lost answer is the current storefront's
+      first request; a request from an earlier-release storefront naming no
+      version is shown at the service.
+- [x] 8.4 Verification. `make -C e2e-tests test-unit` for the stack and lane
       configuration suites, `make test-release-tooling
       TESTS="scripts/tests/test_lane_compose.py"`, the two service and two
       storefront suites, the pre-commit run.
@@ -1657,6 +1726,56 @@ beside them, `e2e-tests` (`compose.inference-lane.yml`,
       delivered address, the out-of-scope refusal), `e2e_credits_deal` and
       `e2e_credits_payment_deal` (a derived listing bought and its address
       delivered, under each mechanism).
+      Done: `make -C e2e-tests test-unit` 1710 passed, its two failures the
+      known macOS ones (`test_scenario_lane_holds.py`'s two cases; its
+      `test_vm_guest_isolation.py` cannot be collected here); the stack and
+      lane-time configuration suites within it pass; `make
+      test-release-tooling TESTS="scripts/tests/test_lane_compose.py"` 59
+      passed; the credits service 156, the credits storefront 298, the
+      inference service 60 and storefront 106.
+      End-to-end, `bash run-lanes.local.sh` on this section's tree: VM PASSED
+      (1246 passed), bare metal PASSED (628), inference PASSED (1:
+      `e2e_inference_deal`, both routes' listings derived at startup, the
+      delivered address the gateway's, the other route's key refused there),
+      API credits failed 1 of 4: `test_credits_full_deal` asserted the derived
+      listing had no `base_url` key, where the listing resource states it null
+      (the optional field D10 keeps). The assertion now reads it null; the
+      API-credits lane alone was run again (the lane script limited to that
+      lane) and PASSED, 4 passed: `e2e_credits_deal` and
+      `e2e_credits_payment_deal`, a derived listing bought and its route's
+      address delivered under each mechanism. The other three lanes were not
+      run again after that change, which touches only the credits scenario,
+      the configuration comments, and the inference lane's offers (the second
+      offer moved from the development stack's file to the lane's).
+      A fresh-context check of the section found: the development stack
+      offering the lane's second model (moved to the lane file, the test
+      allowing it); a comment naming settlement clauses the stack's credits
+      configuration does not have (corrected); two unwrapped comment lines;
+      and these, recorded rather than changed:
+      - The inference scenario does not pause and step the storefront's loops
+        before discovery: both listings come from one derivation pass, the
+        same pass its first listing already waited on through the timer, and
+        the inference conftest has no administrator to step it. Left for
+        the owner: no row records it.
+      - 8.1's suites check that each route the stacks register is offered,
+        not that the documents or offers parse; the lanes show both do.
+      - 8.2: only the credits full-deal scenario steps a derivation pass and
+        reads the listing; the payment scenario asserts the delivered address
+        alone.
+      - 8.3: the service database is written by the current code (its
+        declaration by the operator), not the earlier schema with a
+        seller-declared quota; the earlier release's schema adoption is the
+        migration-floor tests'. The storefront test covers a paused and a
+        seller-closed predecessor; an open, unpaused one's published
+        successor is shown at library level (`test_earlier_listings.py`).
+      - A document the authority cannot apply restarts it under the stacks'
+        `restart: unless-stopped`; it never reports healthy, so the storefront
+        waiting on its health does not start. No stack-level test shows it.
+      - Declined: the credits scenarios state the sample app's route address
+        as a constant, since the lane's configuration holds it only as a
+        double's control entry; the storefront upgrade test records the
+        failure policy through the container's resolved policy, restored by
+        `monkeypatch`.
 
 ## 9. Buyer commands and operating documents
 

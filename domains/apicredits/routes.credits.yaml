@@ -1,0 +1,17 @@
+# The API-credits stack's routes, applied by the credits service at startup
+# from the path APICREDITS_ROUTE_DEFINITIONS_PATH names. Deterministic
+# development values; DO NOT use them on any public network.
+#
+# The route is the gated sample app a buyer calls with its key, so the
+# registered address is the sample app's. The storefront sells it under the
+# offer its configuration states for `weather-api`.
+routes:
+  - route_id: weather-quota
+    pool_id: default
+    capacity: {units: 100}
+    enabled: true
+    endpoint: {base_url: "http://sample-app:8085"}
+    resource:
+      kind: api_credits.route.v1
+      service: weather-api
+      openapi_url: "http://sample-app:8085/openapi.json"

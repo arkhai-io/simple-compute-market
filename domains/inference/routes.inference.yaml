@@ -1,0 +1,26 @@
+# The inference stack's routes, applied by the inference service at startup
+# from the path INFERENCE_ROUTE_DEFINITIONS_PATH names. Deterministic
+# development values; DO NOT use them on any public network.
+#
+# A route is what the provider serves and where buyers call it: here the
+# deterministic model stub behind the gateway, which admits only paid
+# requests, so the registered address is the gateway's. The storefront sells it
+# under the offer its configuration states for `stub-instruct`.
+routes:
+  - route_id: stub-instruct-quota
+    pool_id: default
+    # A large cap: an exhausted listing leaves discovery.
+    capacity: {units: 100000000}
+    enabled: true
+    endpoint: {base_url: "http://inference-gateway:8090/v1"}
+    resource:
+      kind: inference.route.v1
+      model_id: arkhai/stub-instruct
+      served_model_name: stub-instruct
+      artifact_ref: "dev://arkhai/stub-instruct"
+      api_style: openai.v1
+      context_length: 8192
+      quantization: none
+      architecture: {modality: "text->text", instruct_type: chat}
+      supported_parameters: [max_tokens, temperature, stream]
+      provenance: self-hosted

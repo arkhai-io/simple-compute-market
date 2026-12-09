@@ -7,8 +7,8 @@ The domain's end-to-end (openspec/specs/api-credits/architecture.md, "Market sha
              → lane time an hour forward → each call charged once, to 402
 
 The topology (the API-credit lane): a registry speaking the ``api_credits``
-schema, the credits service, the credits storefront (self-seeds one
-quota-backed listing pointing at the sample app), the sample app gated by the
+schema, the credits service, the credits storefront (derives one listing
+from the lane's route for the sample app), the sample app gated by the
 Python middleware, and the lane's own compute-schema registry. The buyer runs
 the same `market` binary as the VM tests — its schema filter routes discovery
 to the api-credits registry while leaving the compute registry alone.
@@ -40,6 +40,11 @@ from tests.e2e.roles.helpers.domain_deal import (
     ordered_events,
 )
 from tests.e2e.roles.scenarios.apicredits.conftest import lane_setting
+
+# The address the lane's route for the sample app registers
+# (domains/apicredits/routes.credits.yaml), which the credits service resolves
+# at issuance; the listing states none.
+ROUTE_ADDRESS = "http://sample-app:8085"
 
 log = logging.getLogger(__name__)
 
@@ -112,7 +117,7 @@ def credits_buyer_cli(buyer_cli_binary, tmp_path_factory) -> BuyerCli:
             # false, and with no [Settlement] at all `credits buy` refuses
             # with "no buyer settlement mechanism is enabled" before it
             # writes its first run-log event. The credits seller prices its
-            # seeded listing in an anvil ERC-20, so alkahest is the
+            # derived listing in an anvil ERC-20, so alkahest is the
             # mechanism to select here; the section is capitalised because
             # lowercase is refused as legacy.
             "[Settlement]",
@@ -145,12 +150,16 @@ def _forecast(secret: str, base_url: str) -> httpx.Response:
         )
 
 
-def _seed_published(credits_storefront_admin) -> None:
-    """Step the storefront's chain probe and then its seed, so discovery reads
-    a published listing instead of racing the seed's timer."""
+def _listing_derived(credits_storefront_admin) -> None:
+    """Step the storefront's chain probe and then a derivation pass, so discovery
+    reads the listing derived from the lane's route instead of racing the
+    derivation's timer."""
     advance_storefront(credits_storefront_admin, "alkahest-chain-probe")
-    seeded = advance_storefront(credits_storefront_admin, "listing-seed")
-    assert seeded["state"] == "done", f"the configured seed did not publish: {seeded}"
+    advance_storefront(credits_storefront_admin, "listing-derivation")
+    listings = credits_storefront_admin.list_listings(status="open").listings
+    services = [listing.listing_resource.get("service_name") for listing in listings]
+    assert services == ["weather-api"], f"no listing was derived from the lane's route: {listings}"
+    assert listings[0].listing_resource.get("base_url") is None, listings[0].listing_resource
 
 
 def test_credits_full_deal(
@@ -159,7 +168,7 @@ def test_credits_full_deal(
     credits_storefront_admin,
     lane_time,
 ) -> None:
-    _seed_published(credits_storefront_admin)
+    _listing_derived(credits_storefront_admin)
 
     # --- 1. Buy 3 credits into a fresh key --------------------------------
     buy = credits_buyer_cli.run([
@@ -206,6 +215,7 @@ def test_credits_full_deal(
     base_url = creds["base_url"]
     key_id = creds["key_id"]
     assert secret and base_url and key_id, "credentials event is incomplete"
+    assert base_url.rstrip("/") == ROUTE_ADDRESS
     credits_deal_state.complete(
         DealStage.DELIVERY,
         fulfillment_ref=str(lifecycle[-1]["fulfillment_uid"]),

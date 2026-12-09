@@ -449,3 +449,83 @@ def test_the_double_runs_only_in_the_lanes_and_publishes_no_host_port():
             assert not set(_environment(service) if isinstance(environment, list) else environment) & (
                 _PAYMENTS_VARIABLES
             ), name
+
+
+# Each api-family stack: the authority, its route-definitions variable, its
+# overlays in the order Compose layers them, the storefront, its configuration
+# files, and the field naming a route's service identity in a document and an
+# offer.
+_API_FAMILY_STACKS = {
+    "inference": (
+        "domains/inference/compose.yml", "inference-service", "INFERENCE_ROUTE_DEFINITIONS_PATH",
+        ("compose.inference-local.yml", "compose.inference-lane.yml"), "inference-storefront",
+        "served_model_name",
+    ),
+    "apicredits": (
+        "domains/apicredits/compose.yml", "credits-service", "APICREDITS_ROUTE_DEFINITIONS_PATH",
+        ("compose.apicredits-local.yml", "compose.apicredits-lane.yml"), "credits-storefront",
+        "service",
+    ),
+}
+
+
+def _mounted(overlays: tuple[str, ...], service: str, target: str) -> list[str]:
+    """The host file each overlay mounts at ``target``, in layering order."""
+    return [
+        volume.split(":", 1)[0]
+        for overlay in overlays
+        for volume in _compose(overlay)["services"].get(service, {}).get("volumes", [])
+        if volume.split(":")[1] == target
+    ]
+
+
+def _storefront_configs(overlays: tuple[str, ...], service: str) -> list[str]:
+    return _mounted(overlays, service, "/etc/arkhai/storefront.toml")
+
+
+@pytest.mark.parametrize("stack", sorted(_API_FAMILY_STACKS))
+def test_each_api_family_stack_registers_its_routes_by_a_mounted_document(stack):
+    base, authority, variable, overlays, storefront, identity = _API_FAMILY_STACKS[stack]
+    services = _compose(base)["services"]
+    path = _environment(services[authority])[variable]
+
+    # The base file names the document's container path and binds no file.
+    assert not any(
+        volume.split(":")[1] == path for volume in services[authority].get("volumes", [])
+    )
+    # The storefront starts once the authority reports healthy, which it does
+    # only after applying its document.
+    assert services[storefront]["depends_on"][authority] == {"condition": "service_healthy"}
+    # The development overlay binds the stack's document; the lane's overlay,
+    # layered after it, may bind its own over it.
+    local, lane = overlays
+    for layered in ((local,), (local, lane)):
+        documents = _mounted(layered, authority, path)
+        configs = _storefront_configs(layered, storefront)
+        assert documents and configs, layered
+        routes = yaml.safe_load((_REPO_ROOT / documents[-1]).read_text(encoding="utf-8"))["routes"]
+        offers = {offer[identity] for offer in _toml(configs[-1])["offers"]}
+        # Every route the stack registers is one the storefront offers, so each
+        # is published with no request made on the seller's behalf.
+        assert {route["resource"][identity] for route in routes} <= offers, layered
+        assert all(route["enabled"] for route in routes)
+
+
+@pytest.mark.parametrize("stack", sorted(_API_FAMILY_STACKS))
+def test_no_api_family_storefront_configuration_states_a_seed(stack):
+    _base, _authority, _variable, overlays, storefront, _identity = _API_FAMILY_STACKS[stack]
+    local, lane = overlays
+    for config in {*_storefront_configs((local,), storefront), *_storefront_configs((local, lane), storefront)}:
+        settings = _toml(config)
+        assert "seed" not in settings and "seed_site" not in settings.get("capacity", {}), config
+
+
+def test_the_inference_lane_registers_a_second_model_at_the_gateway():
+    stack = yaml.safe_load((_REPO_ROOT / "domains/inference/routes.inference.yaml").read_text())["routes"]
+    lane = yaml.safe_load((_REPO_ROOT / "domains/inference/routes.inference.lane.yaml").read_text())["routes"]
+
+    assert lane[: len(stack)] == stack
+    served = {route["resource"]["served_model_name"]: route for route in lane}
+    assert set(served) == {"stub-instruct", "other-instruct"}
+    # One address: the gateway, which admits only the model it fronts.
+    assert {route["endpoint"]["base_url"] for route in lane} == {"http://inference-gateway:8090/v1"}
