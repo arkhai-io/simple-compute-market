@@ -48,6 +48,7 @@ _DETAIL = {
     "buyer_reference": "br_0123",
     "replacement": None,
     "note": _NOTE,
+    "responses": [],
     "node_count": 4,
 }
 _SUMMARY = {k: _DETAIL[k] for k in ("rfq_id", "state", "created_at", "respond_by", "node_count")}

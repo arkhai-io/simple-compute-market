@@ -5,9 +5,9 @@ migration chain built, through httpx's in-process transport, with the clock held
 by an injected time source, driven through the typed client, which carries a
 certificate from its certificate source and explains an ``admission_required``
 refusal from it. The RFQ writes are the routes granting to accounts, so the rule's
-cases are RFQ creates, served as a registry with RFQs on serves them
-(``rfqs_offered``); the create's request record, which the registry keeps, carries
-the certificate the write was attributed to. The real listing and publisher write
+cases are RFQ creates and responses, served as a registry with RFQs on serves them
+(``rfqs_offered``); the create's request record and the response's consent record,
+which the registry keeps, carry the account the write was attributed to. The real listing and publisher write
 routes show that they never count an account.
 """
 
@@ -25,6 +25,8 @@ import pytest
 from injected_time import InjectedTime
 from market_identity import Ed25519Signer, TrustedIdentitySet
 from market_identity.fixtures.accounts import (
+    DEVELOPMENT_ISSUER,
+    DEVELOPMENT_SUBJECT,
     build_account_certificate,
     development_account_issuer,
     development_issuer_key,
@@ -40,7 +42,7 @@ from registry_client import (
 )
 
 from core_registry.config import settings
-from core_registry.db.models import Listing, Rfq, RfqWriteRecord
+from core_registry.db.models import Listing, Rfq, RfqConsentRecord, RfqResponse, RfqWriteRecord
 from core_registry.main import app
 from tests.integration.conftest import ED25519_SECRET
 
@@ -49,6 +51,7 @@ CURRENT_KID = "development-2026-12-a"
 NEXT_KID = "development-2026-12-b"
 ADMIN_KEY = "admin-token"  # A development fixture; never a deployment's key.
 CALLER = Ed25519Signer(ED25519_SECRET)
+OWNER = Ed25519Signer(bytes(range(40, 72)))
 
 
 @pytest.fixture(autouse=True)
@@ -100,8 +103,9 @@ def _client(
     role: str = "buyer",
     api_key: str | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    signer: Ed25519Signer = CALLER,
 ) -> RegistryClient:
-    """The typed client signing as ``CALLER`` under ``role``, its certificate
+    """The typed client signing as ``signer`` under ``role``, its certificate
     source giving ``answer`` for every request, or no source for ``None``."""
 
     source = None
@@ -110,7 +114,7 @@ def _client(
         source.certificate.return_value = answer
     return RegistryClient(
         "http://test",
-        signer=CALLER,
+        signer=signer,
         caller_role=role,
         expected_registries=TrustedIdentitySet(identities=(registry_authority.identity,)),
         registry_authority="test-registry",
@@ -123,6 +127,27 @@ def _client(
 async def _create(registry_authority, answer=None, **arguments):
     async with _client(registry_authority, answer, **arguments) as client:
         return await client.create_rfq({})
+
+
+async def _respond(registry_authority, answer):
+    """``CALLER``'s response, as a seller, to an RFQ ``OWNER`` creates under its
+    own account, so the response's grant alone is what the case varies."""
+
+    owner_certificate = build_account_certificate(OWNER.identity, now=T)
+    async with _client(registry_authority, owner_certificate, signer=OWNER) as owner:
+        rfq = await owner.create_rfq({})
+        descriptor = await owner.get_registry_descriptor()
+    assert descriptor.rfqs.retention is not None
+    async with _client(registry_authority, answer, role="seller") as respondent:
+        return await respondent.respond_to_rfq(
+            rfq.rfq_id,
+            counterparty=rfq.buyer_reference,
+            disclosed={
+                "retention": descriptor.rfqs.retention.model_dump(mode="json"),
+                "latest_respond_by": rfq.latest_respond_by,
+            },
+            contact={"email": "capacity@respondent.example.test"},
+        )
 
 
 def _kept_account(db_session, rfq_id: str) -> str | None:
@@ -208,6 +233,28 @@ async def test_a_gated_write_presenting_no_grant_is_refused_naming_both_grants(
     assert refused.value.accepts == ("write_key", "account")
     assert (refused.value.certificate_sent, refused.value.no_certificate) == (False, reason)
     assert db_session.query(Rfq).count() == 0
+
+
+async def test_a_gated_response_admits_an_account_and_its_consent_record_names_it(
+    gated, rfqs_offered, registry_authority, db_session
+):
+    response = await _respond(registry_authority, _certificate())
+
+    db_session.expire_all()
+    record = db_session.query(RfqConsentRecord).filter_by(response_id=response.response_id).one()
+    assert (record.account_issuer, record.account_subject) == (DEVELOPMENT_ISSUER, DEVELOPMENT_SUBJECT)
+
+
+async def test_a_gated_response_presenting_no_grant_is_refused_naming_both_grants(
+    gated, rfqs_offered, registry_authority, db_session
+):
+    reason = NoCertificate("no account profile; run market login")
+
+    with pytest.raises(AdmissionRequiredError) as refused:
+        await _respond(registry_authority, reason)
+
+    assert refused.value.accepts == ("write_key", "account")
+    assert db_session.query(RfqResponse).count() == 0
 
 
 async def test_a_revoked_key_beside_an_account_is_refused_without_falling_back(gated, rfqs_offered, registry_authority):

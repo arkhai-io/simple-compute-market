@@ -317,6 +317,7 @@ dependencies = [
     { name = "arkhai-kit-deal-lifecycle" },
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-introduction-custody" },
+    { name = "arkhai-kit-introduction-custody-contracts" },
     { name = "arkhai-kit-schema-migrations" },
     { name = "arkhai-request-replay" },
     { name = "fastapi" },

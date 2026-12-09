@@ -29,6 +29,7 @@ import httpx
 import injected_time
 import pytest
 import pytest_asyncio
+from market_authenticated_requests import REPLAY_TABLE
 from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
 from market_introduction_custody import RetentionPolicy, retention_disclosure
 from market_core import RegistryDescriptor
@@ -41,7 +42,7 @@ from market_identity import (
     build_public_request,
     sign_market_request,
 )
-from sqlalchemy import Engine, create_engine, make_url
+from sqlalchemy import Engine, create_engine, inspect, make_url, text
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import sessionmaker
 from starlette.routing import Match
@@ -53,7 +54,8 @@ from core_registry.api import admission
 from core_registry.api.admin_routes import make_time_router
 from core_registry.api.descriptor_routes import DESCRIPTOR_OPERATION
 from core_registry.api.rfq_routes import router as rfq_router
-from core_registry.config import settings
+from core_registry.config import INTRODUCTION_CUSTODY_KEYSET_SETTING, settings
+from core_registry.custody import open_registry_custody
 from core_registry.db.database import get_db
 from core_registry.db.migrations import migrate_database
 from core_registry.main import api, app
@@ -247,6 +249,28 @@ def registry_database(dialect: str, tmp_path: Path, request: pytest.FixtureReque
         yield url
 
 
+def database_snapshot(url: str):
+    """A reader of every table's rows but the replay store's, each table's in a
+    fixed order, read through SQLAlchemy so a snapshot is the same on either
+    database: what a re-run route's exact retry must leave unchanged."""
+
+    def snapshot() -> object:
+        engine = create_engine(url)
+        try:
+            with engine.connect() as connection:
+                names = sorted(set(inspect(connection).get_table_names()) - {REPLAY_TABLE})
+                return {
+                    name: sorted(
+                        (tuple(row) for row in connection.execute(text(f'SELECT * FROM "{name}"'))), key=repr
+                    )
+                    for name in names
+                }
+        finally:
+            engine.dispose()
+
+    return snapshot
+
+
 def database_engine(url: str) -> Engine:
     """An engine over ``url`` that sessions on several threads may share, as the
     served application's engine is."""
@@ -317,14 +341,24 @@ def registry_authority(monkeypatch, registry_database: str, account_issuers):
 
 
 @pytest.fixture
-def rfqs_offered(registry_authority):
-    """Serve the RFQ routes on the suite's app and state the offer in its
-    descriptor, as a registry started with ``REGISTRY_RFQS_ENABLED`` on does; the
-    suite's process starts with it off, so the routes are removed again after the
-    test."""
+def rfqs_offered(registry_authority, registry_database, tmp_path):
+    """Serve the RFQ routes on the suite's app, compose introduction custody on
+    its database under a keyset of the test's own, and state the offer in its
+    descriptor, as a registry started with ``REGISTRY_RFQS_ENABLED`` on does. The
+    suite's process starts with it off, so the routes and custody are removed
+    again after the test. Custody's loops are composed but not run on their
+    timers: a test steps one through its lifecycle controls."""
 
     served = list(api.router.routes)
     api.include_router(rfq_router)
+    composed = api.state.registry_custody = open_registry_custody(
+        registry_database,
+        rfqs_enabled=True,
+        keyset_file=str(write_keyset(tmp_path)),
+        keyset_setting=INTRODUCTION_CUSTODY_KEYSET_SETTING,
+        retention_seconds=settings.introduction_retention_seconds,
+        deadline_interval_seconds=settings.rfq_deadline_interval_seconds,
+    )
     api.state.registry_descriptor = RegistryDescriptor.model_validate(
         api.state.registry_descriptor.to_wire()
         | {
@@ -334,7 +368,12 @@ def rfqs_offered(registry_authority):
             }
         }
     )
-    yield
+    yield composed
+    composed.engine.dispose()
+    # A test that starts the registry's own lifespan meanwhile replaces this
+    # custody with the lifespan's, which removes its own when it stops.
+    if getattr(api.state, "registry_custody", None) is composed:
+        del api.state.registry_custody
     api.router.routes[:] = served
 
 

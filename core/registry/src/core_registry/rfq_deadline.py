@@ -21,7 +21,7 @@ event loop, on a connection of its own from the worker's engine.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -39,6 +39,23 @@ DEADLINE_BATCH_LIMIT = 500
 
 _responses = RfqResponse.__table__
 _rfqs = Rfq.__table__
+
+
+def settle_responses(conn: Connection, response_ids: Sequence[str], *, state: str, now: datetime) -> int:
+    """Settle each of ``response_ids`` still pending as ``state``, discarding its
+    held contact, in the caller's transaction, which has locked their RFQs:
+    every write settling pending responses settles them through this one step.
+    Answers how many it settled."""
+
+    for response_id in response_ids:
+        discard(conn, response_id)
+    if not response_ids:
+        return 0
+    return conn.execute(
+        update(_responses)
+        .where(_responses.c.response_id.in_(response_ids), _responses.c.state == "pending")
+        .values(state=state, settled_at=now)
+    ).rowcount
 
 
 def _now() -> datetime:
@@ -159,16 +176,7 @@ class RfqDeadline:
                 )
                 .values(version=_rfqs.c.version)
             )
-            due = self._due(conn, now)
-            for response_id in due:
-                discard(conn, response_id)
-            expired = 0
-            if due:
-                expired = conn.execute(
-                    update(_responses)
-                    .where(_responses.c.response_id.in_(due), _responses.c.state == "pending")
-                    .values(state="expired", settled_at=now)
-                ).rowcount
+            expired = settle_responses(conn, self._due(conn, now), state="expired", now=now)
         return {"expired": expired}
 
     def _preview(self) -> dict[str, Any]:
@@ -201,4 +209,4 @@ class RfqDeadline:
         }
 
 
-__all__ = ["DEADLINE_BATCH_LIMIT", "RFQ_DEADLINE_LOOP", "RfqDeadline"]
+__all__ = ["DEADLINE_BATCH_LIMIT", "RFQ_DEADLINE_LOOP", "RfqDeadline", "settle_responses"]

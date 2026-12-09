@@ -22,6 +22,7 @@ __all__ = [
     "RFQ_DEFAULT_DEADLINE_SECONDS",
     "RFQ_MAX_HORIZON_SETTING",
     "RFQ_MAX_OPEN_SETTING",
+    "RFQ_MAX_PENDING_SETTING",
     "Settings",
     "load_settings",
     "profile_env_files",
@@ -72,6 +73,9 @@ DEFAULT_RFQ_MAX_HORIZON_SECONDS = 7_776_000
 #: The setting giving how many open RFQs one principal may hold.
 RFQ_MAX_OPEN_SETTING = "REGISTRY_RFQ_MAX_OPEN_PER_PRINCIPAL"
 DEFAULT_RFQ_MAX_OPEN_PER_PRINCIPAL = 100
+#: The setting giving how many pending responses one principal may hold.
+RFQ_MAX_PENDING_SETTING = "REGISTRY_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL"
+DEFAULT_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL = 100
 
 
 def _parse_introduction_retention(value: object) -> object:
@@ -281,6 +285,12 @@ class Settings(BaseSettings):
     rfq_max_open_per_principal: PositiveInt = Field(
         default=DEFAULT_RFQ_MAX_OPEN_PER_PRINCIPAL,
         validation_alias=RFQ_MAX_OPEN_SETTING,
+    )
+    # How many pending responses one principal may hold across RFQs, checked as
+    # each is created.
+    rfq_max_pending_responses_per_principal: PositiveInt = Field(
+        default=DEFAULT_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL,
+        validation_alias=RFQ_MAX_PENDING_SETTING,
     )
 
     # The process's time source: unset or "wall" for the wall clock, "injected"

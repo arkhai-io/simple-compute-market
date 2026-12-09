@@ -558,7 +558,40 @@ _RFQ_DETAIL_FIELDS = _RFQ_SUMMARY_FIELDS | {
     "buyer_reference",
     "replacement",
     "note",
+    "responses",
 }
+
+
+@dataclass(frozen=True)
+class RfqResponseView:
+    """A response to an RFQ as its parties see it, which never carries a contact.
+
+    ``respondent_reference`` is opaque and scoped to the response: the owner
+    names it to dismiss or select the response, its respondent to withdraw it.
+    ``state`` is ``pending``, ``withdrawn``, ``dismissed``, ``selected``,
+    ``closed`` or ``expired``; ``introduction_id`` names the introduction a
+    selection made, ``None`` before one.
+    """
+
+    response_id: str
+    rfq_id: str
+    respondent_reference: str
+    state: str
+    node_count: int | None
+    created_at: str
+    introduction_id: str | None
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "RfqResponseView":
+        return cls(
+            response_id=str(d["response_id"]),
+            rfq_id=str(d["rfq_id"]),
+            respondent_reference=str(d["respondent_reference"]),
+            state=str(d["state"]),
+            node_count=None if d["node_count"] is None else int(d["node_count"]),
+            created_at=str(d["created_at"]),
+            introduction_id=None if d["introduction_id"] is None else str(d["introduction_id"]),
+        )
 
 
 @dataclass(frozen=True)
@@ -595,7 +628,8 @@ class RfqDetail:
 
     ``buyer_reference`` is opaque and scoped to this RFQ; ``replacement`` is the
     RFQ its owner named on closing it, for a closed RFQ alone; ``version`` is what
-    a deadline move names.
+    a deadline move names. ``responses`` are those its reader may see: every
+    response to the owner, its own to a respondent, none to anyone else.
     """
 
     rfq_id: str
@@ -608,6 +642,7 @@ class RfqDetail:
     buyer_reference: str
     replacement: str | None
     note: str | None
+    responses: list[RfqResponseView]
     request: dict[str, Any]
 
     @classmethod
@@ -623,6 +658,7 @@ class RfqDetail:
             buyer_reference=str(d["buyer_reference"]),
             replacement=None if d["replacement"] is None else str(d["replacement"]),
             note=None if d["note"] is None else str(d["note"]),
+            responses=[RfqResponseView.from_dict(item) for item in d["responses"]],
             request={key: value for key, value in d.items() if key not in _RFQ_DETAIL_FIELDS},
         )
 
@@ -676,6 +712,75 @@ class RfqOwnList:
     @classmethod
     def from_dict(cls, d: dict) -> "RfqOwnList":
         return cls(items=[RfqOwnEntry.from_dict(item) for item in d["items"]], count=int(d["count"]))
+
+
+@dataclass(frozen=True)
+class RfqResponseOwnEntry:
+    """One of the caller's own responses: ``request_id`` is the
+    ``Market-Request-ID`` of the response that made it, so a respondent whose
+    response went unanswered finds whether it applied."""
+
+    response: RfqResponseView
+    request_id: str
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "RfqResponseOwnEntry":
+        return cls(response=RfqResponseView.from_dict(d), request_id=str(d["request_id"]))
+
+
+@dataclass(frozen=True)
+class RfqResponseOwnList:
+    """Response from GET /rfqs/responses/own: one page of the caller's responses
+    in every state, and ``count``, how many it holds in all."""
+
+    items: list[RfqResponseOwnEntry]
+    count: int
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "RfqResponseOwnList":
+        return cls(items=[RfqResponseOwnEntry.from_dict(item) for item in d["items"]], count=int(d["count"]))
+
+
+@dataclass(frozen=True)
+class RfqIntroduction:
+    """An RFQ introduction as one of its pair reads it: the other party's
+    contact, and the retention disclosure under which the registry keeps both."""
+
+    introduction_id: str
+    rfq_id: str
+    respondent_reference: str
+    counterparty_contact: dict[str, str]
+    revealed_at: str
+    retention: dict[str, Any]
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "RfqIntroduction":
+        return cls(
+            introduction_id=str(d["introduction_id"]),
+            rfq_id=str(d["rfq_id"]),
+            respondent_reference=str(d["respondent_reference"]),
+            counterparty_contact={str(key): str(value) for key, value in d["counterparty_contact"].items()},
+            revealed_at=str(d["revealed_at"]),
+            retention=dict(d["retention"]),
+        )
+
+
+@dataclass(frozen=True)
+class RfqIntroductionEnded:
+    """An ended RFQ introduction: when its contacts were deleted, for both of its
+    pair. A read of it then is refused 410 with the same ``code``."""
+
+    code: str
+    introduction_id: str
+    payloads_deleted_at: str
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "RfqIntroductionEnded":
+        return cls(
+            code=str(d["code"]),
+            introduction_id=str(d["introduction_id"]),
+            payloads_deleted_at=str(d["payloads_deleted_at"]),
+        )
 
 
 @dataclass

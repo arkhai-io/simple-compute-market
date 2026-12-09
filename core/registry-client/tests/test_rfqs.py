@@ -27,7 +27,11 @@ from registry_client import (
     RegistryClientError,
     RfqDeclarationResponse,
     RfqDetail,
+    RfqIntroduction,
+    RfqIntroductionEnded,
     RfqOwnList,
+    RfqResponseOwnList,
+    RfqResponseView,
     RfqSearchResponse,
     SyncRegistryClient,
 )
@@ -48,9 +52,33 @@ _DETAIL = {
     "buyer_reference": "br_0123",
     "replacement": None,
     "note": "Two lines.\nThe second.",
+    "responses": [],
     "node_count": 4,
     "regions": ["DE"],
 }
+#: A response as its parties see it, which carries no contact.
+_RESPONSE = {
+    "response_id": "resp-1",
+    "rfq_id": "r-1",
+    "respondent_reference": "rp_0456",
+    "state": "pending",
+    "node_count": 2,
+    "created_at": "2026-12-09T13:06:00Z",
+    "introduction_id": None,
+}
+_SELECTED = {**_RESPONSE, "state": "selected", "introduction_id": "i-1"}
+_RETENTION = {"window_seconds": 2592000, "basis": "current_policy", "scope": "introduction_record"}
+_DISCLOSED = {"retention": _RETENTION, "latest_respond_by": "2027-03-09T13:05:00Z"}
+_CONTACT = {"email": "capacity@seller.example"}
+_INTRODUCTION = {
+    "introduction_id": "i-1",
+    "rfq_id": "r-1",
+    "respondent_reference": "rp_0456",
+    "counterparty_contact": {"email": "buyer@buyer.example"},
+    "revealed_at": "2026-12-09T13:07:00Z",
+    "retention": _RETENTION,
+}
+_ENDED = {"code": "introduction_payloads_deleted", "introduction_id": "i-1", "payloads_deleted_at": "2026-12-09T13:08:00Z"}
 _SUMMARY = {
     "rfq_id": "r-1",
     "state": "open",
@@ -171,6 +199,71 @@ CALLS = {
         ("POST", "/rfqs/r-1/close", "rfq.close", "r-1", {"replacement": "r-2"}, {}),
         (200, {**_DETAIL, "state": "closed", "replacement": "r-2"}, RfqDetail),
     ),
+    "respond": (
+        lambda client: client.respond_to_rfq(
+            "r-1", counterparty="br_0123", disclosed=_DISCLOSED, contact=_CONTACT, node_count=2
+        ),
+        (
+            "POST",
+            "/rfqs/r-1/responses",
+            "rfq.respond",
+            "r-1",
+            {"counterparty": "br_0123", "consent": True, "disclosed": _DISCLOSED, "contact": _CONTACT, "node_count": 2},
+            {},
+        ),
+        (201, _RESPONSE, RfqResponseView),
+    ),
+    "respond-stating-no-count": (
+        lambda client: client.respond_to_rfq("r-1", counterparty="br_0123", disclosed=_DISCLOSED, contact=_CONTACT),
+        (
+            "POST",
+            "/rfqs/r-1/responses",
+            "rfq.respond",
+            "r-1",
+            {"counterparty": "br_0123", "consent": True, "disclosed": _DISCLOSED, "contact": _CONTACT},
+            {},
+        ),
+        (201, {**_RESPONSE, "node_count": None}, RfqResponseView),
+    ),
+    "withdraw": (
+        lambda client: client.withdraw_rfq_response("r-1", "rp_0456"),
+        ("POST", "/rfqs/r-1/responses/rp_0456/withdraw", "rfq.response.withdraw", "r-1:rp_0456", {}, {}),
+        (200, {**_RESPONSE, "state": "withdrawn"}, RfqResponseView),
+    ),
+    "dismiss": (
+        lambda client: client.dismiss_rfq_response("r-1", "rp_0456"),
+        ("POST", "/rfqs/r-1/responses/rp_0456/dismiss", "rfq.response.dismiss", "r-1:rp_0456", {}, {}),
+        (200, {**_RESPONSE, "state": "dismissed"}, RfqResponseView),
+    ),
+    "select": (
+        lambda client: client.select_rfq_response(
+            "r-1", counterparty="rp_0456", disclosed={"retention": _RETENTION}, contact=_CONTACT
+        ),
+        (
+            "POST",
+            "/rfqs/r-1/select",
+            "rfq.select",
+            "r-1",
+            {"counterparty": "rp_0456", "consent": True, "disclosed": {"retention": _RETENTION}, "contact": _CONTACT},
+            {},
+        ),
+        (200, _SELECTED, RfqResponseView),
+    ),
+    "list_own_responses": (
+        lambda client: client.list_own_rfq_responses(limit=5, offset=10),
+        ("GET", "/rfqs/responses/own", "rfq.responses.list_own", None, None, {"limit": ["5"], "offset": ["10"]}),
+        (200, {"items": [{**_RESPONSE, "request_id": "req-2"}], "count": 11}, RfqResponseOwnList),
+    ),
+    "introduction": (
+        lambda client: client.get_rfq_introduction("i-1"),
+        ("GET", "/rfqs/introductions/i-1", "rfq.introduction.get", "i-1", None, {}),
+        (200, _INTRODUCTION, RfqIntroduction),
+    ),
+    "end": (
+        lambda client: client.end_rfq_introduction("i-1"),
+        ("POST", "/rfqs/introductions/i-1/end", "rfq.introduction.end", "i-1", {}, {}),
+        (200, _ENDED, RfqIntroductionEnded),
+    ),
 }
 
 
@@ -261,3 +354,47 @@ def test_an_rfq_refusal_keeps_its_code_in_the_error_s_body() -> None:
 
     assert refused.value.status_code == 409
     assert json.loads(refused.value.body) == refusal
+
+
+def test_a_detail_carries_the_responses_its_reader_may_see_apart_from_the_published_request() -> None:
+    detail = RfqDetail.from_dict({**_DETAIL, "responses": [_RESPONSE, _SELECTED]})
+
+    assert [response.state for response in detail.responses] == ["pending", "selected"]
+    assert detail.responses[1].introduction_id == "i-1"
+    assert "responses" not in detail.request
+
+
+def test_a_response_carries_no_contact() -> None:
+    response = RfqResponseView.from_dict(_RESPONSE)
+
+    assert (response.respondent_reference, response.node_count, response.introduction_id) == ("rp_0456", 2, None)
+    assert not hasattr(response, "contact")
+
+
+def test_the_respondent_s_list_carries_each_response_s_request_id() -> None:
+    (entry,) = RfqResponseOwnList.from_dict({"items": [{**_RESPONSE, "request_id": "req-2"}], "count": 11}).items
+
+    assert (entry.request_id, entry.response.response_id, entry.response.state) == ("req-2", "resp-1", "pending")
+
+
+def test_an_introduction_carries_the_other_party_s_contact_and_the_disclosure() -> None:
+    introduction = RfqIntroduction.from_dict(_INTRODUCTION)
+
+    assert introduction.counterparty_contact == {"email": "buyer@buyer.example"}
+    assert introduction.retention == _RETENTION
+
+
+def test_an_ended_introduction_names_when_its_contacts_were_deleted() -> None:
+    ended = RfqIntroductionEnded.from_dict(_ENDED)
+
+    assert (ended.code, ended.payloads_deleted_at) == ("introduction_payloads_deleted", "2026-12-09T13:08:00Z")
+
+
+def test_a_read_of_an_ended_introduction_raises_with_the_deleted_outcome() -> None:
+    gone = {"code": "introduction_payloads_deleted", "detail": "Deleted", **_ENDED}
+
+    with pytest.raises(RegistryClientError) as refused:
+        _call("async", _signed_registry([], 410, gone), CALLS["introduction"][0])
+
+    assert refused.value.status_code == 410
+    assert json.loads(refused.value.body)["payloads_deleted_at"] == _ENDED["payloads_deleted_at"]

@@ -22,6 +22,7 @@ dependencies = [
     "arkhai-kit-authenticated-requests[sqlalchemy]>=0.2.0",
     "arkhai-kit-identity==0.7.0",
     "arkhai-kit-introduction-custody>=0.2.0",
+    "arkhai-kit-introduction-custody-contracts>=0.1.0",
     "arkhai-kit-deal-lifecycle>=0.1.0",
     "arkhai-kit-schema-migrations>=0.2.0",
     "arkhai-request-replay>=0.1.0",

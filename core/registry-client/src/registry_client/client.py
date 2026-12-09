@@ -55,7 +55,11 @@ from registry_client.models import (
     PublisherListResponse,
     RfqDeclarationResponse,
     RfqDetail,
+    RfqIntroduction,
+    RfqIntroductionEnded,
     RfqOwnList,
+    RfqResponseOwnList,
+    RfqResponseView,
     RfqSearchResponse,
     SystemStatsResponse,
     TimeSettingResponse,
@@ -644,6 +648,133 @@ class RegistryClient(_RegistryClientBase):
             )
         )
 
+    async def respond_to_rfq(
+        self,
+        rfq_id: str,
+        *,
+        counterparty: str,
+        disclosed: Mapping[str, Any],
+        contact: Mapping[str, str],
+        node_count: int | None = None,
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> RfqResponseView:
+        """Respond to an open RFQ, consenting to share ``contact`` with its owner
+        if it selects the response. ``counterparty`` is the RFQ's buyer reference
+        and ``disclosed`` the retention disclosure and the RFQ's latest deadline
+        the respondent was shown; a changed one is refused 409
+        ``rfq_counterparty_changed`` or ``stale_disclosure``. An exact retry passes
+        the first attempt's ``request_id`` and ``origin``, and is answered with its
+        recorded outcome; a response whose outcome is unknown is found by its
+        request ID in :meth:`list_own_rfq_responses`."""
+        body: dict[str, Any] = {
+            "counterparty": counterparty,
+            "consent": True,
+            "disclosed": dict(disclosed),
+            "contact": dict(contact),
+        }
+        if node_count is not None:
+            body["node_count"] = node_count
+        return RfqResponseView.from_dict(
+            await self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/responses",
+                json=body,
+                request_id=request_id,
+                origin=origin,
+                expected=(201,),
+            )
+        )
+
+    async def withdraw_rfq_response(
+        self, rfq_id: str, reference: str, *, request_id: str | None = None, origin: int | None = None
+    ) -> RfqResponseView:
+        """Withdraw the caller's pending response, named by its respondent's
+        reference; its contact is discarded."""
+        return RfqResponseView.from_dict(
+            await self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/responses/{reference}/withdraw",
+                json={},
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
+
+    async def dismiss_rfq_response(
+        self, rfq_id: str, reference: str, *, request_id: str | None = None, origin: int | None = None
+    ) -> RfqResponseView:
+        """Dismiss a pending response to the caller's RFQ, named by its
+        respondent's reference; its contact is discarded."""
+        return RfqResponseView.from_dict(
+            await self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/responses/{reference}/dismiss",
+                json={},
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
+
+    async def select_rfq_response(
+        self,
+        rfq_id: str,
+        *,
+        counterparty: str,
+        disclosed: Mapping[str, Any],
+        contact: Mapping[str, str],
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> RfqResponseView:
+        """Select the pending response whose respondent's reference is
+        ``counterparty``, consenting to share ``contact``, which completes its
+        introduction. ``disclosed`` is the retention disclosure the owner was
+        shown. A repeated selection is answered as applied."""
+        return RfqResponseView.from_dict(
+            await self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/select",
+                json={
+                    "counterparty": counterparty,
+                    "consent": True,
+                    "disclosed": dict(disclosed),
+                    "contact": dict(contact),
+                },
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
+
+    async def list_own_rfq_responses(self, *, limit: int = 50, offset: int = 0) -> RfqResponseOwnList:
+        """The caller's own responses, in every state, with each one's request ID."""
+        query = _query({"limit": limit, "offset": offset})
+        return RfqResponseOwnList.from_dict(await self._send("GET", "/rfqs/responses/own", query=query))
+
+    async def get_rfq_introduction(self, introduction_id: str) -> RfqIntroduction:
+        """An RFQ introduction, read by one of its pair: the other's contact. An
+        ended one is refused 410 ``introduction_payloads_deleted``, raised as
+        :class:`RegistryClientError`."""
+        return RfqIntroduction.from_dict(await self._send("GET", f"/rfqs/introductions/{introduction_id}"))
+
+    async def end_rfq_introduction(
+        self, introduction_id: str, *, request_id: str | None = None, origin: int | None = None
+    ) -> RfqIntroductionEnded:
+        """End an RFQ introduction for both of its pair, deleting both contacts;
+        a repeat answers when they were deleted."""
+        return RfqIntroductionEnded.from_dict(
+            await self._send(
+                "POST",
+                f"/rfqs/introductions/{introduction_id}/end",
+                json={},
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
+
     async def get_registry_descriptor(self) -> RegistryDescriptor:
         """The registry's descriptor, read as its public operation and verified
         against the configured registries."""
@@ -1080,6 +1211,133 @@ class SyncRegistryClient(_RegistryClientBase):
                 "POST",
                 f"/rfqs/{rfq_id}/close",
                 json=body,
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
+
+    def respond_to_rfq(
+        self,
+        rfq_id: str,
+        *,
+        counterparty: str,
+        disclosed: Mapping[str, Any],
+        contact: Mapping[str, str],
+        node_count: int | None = None,
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> RfqResponseView:
+        """Respond to an open RFQ, consenting to share ``contact`` with its owner
+        if it selects the response. ``counterparty`` is the RFQ's buyer reference
+        and ``disclosed`` the retention disclosure and the RFQ's latest deadline
+        the respondent was shown; a changed one is refused 409
+        ``rfq_counterparty_changed`` or ``stale_disclosure``. An exact retry passes
+        the first attempt's ``request_id`` and ``origin``, and is answered with its
+        recorded outcome; a response whose outcome is unknown is found by its
+        request ID in :meth:`list_own_rfq_responses`."""
+        body: dict[str, Any] = {
+            "counterparty": counterparty,
+            "consent": True,
+            "disclosed": dict(disclosed),
+            "contact": dict(contact),
+        }
+        if node_count is not None:
+            body["node_count"] = node_count
+        return RfqResponseView.from_dict(
+            self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/responses",
+                json=body,
+                request_id=request_id,
+                origin=origin,
+                expected=(201,),
+            )
+        )
+
+    def withdraw_rfq_response(
+        self, rfq_id: str, reference: str, *, request_id: str | None = None, origin: int | None = None
+    ) -> RfqResponseView:
+        """Withdraw the caller's pending response, named by its respondent's
+        reference; its contact is discarded."""
+        return RfqResponseView.from_dict(
+            self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/responses/{reference}/withdraw",
+                json={},
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
+
+    def dismiss_rfq_response(
+        self, rfq_id: str, reference: str, *, request_id: str | None = None, origin: int | None = None
+    ) -> RfqResponseView:
+        """Dismiss a pending response to the caller's RFQ, named by its
+        respondent's reference; its contact is discarded."""
+        return RfqResponseView.from_dict(
+            self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/responses/{reference}/dismiss",
+                json={},
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
+
+    def select_rfq_response(
+        self,
+        rfq_id: str,
+        *,
+        counterparty: str,
+        disclosed: Mapping[str, Any],
+        contact: Mapping[str, str],
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> RfqResponseView:
+        """Select the pending response whose respondent's reference is
+        ``counterparty``, consenting to share ``contact``, which completes its
+        introduction. ``disclosed`` is the retention disclosure the owner was
+        shown. A repeated selection is answered as applied."""
+        return RfqResponseView.from_dict(
+            self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/select",
+                json={
+                    "counterparty": counterparty,
+                    "consent": True,
+                    "disclosed": dict(disclosed),
+                    "contact": dict(contact),
+                },
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
+
+    def list_own_rfq_responses(self, *, limit: int = 50, offset: int = 0) -> RfqResponseOwnList:
+        """The caller's own responses, in every state, with each one's request ID."""
+        query = _query({"limit": limit, "offset": offset})
+        return RfqResponseOwnList.from_dict(self._send("GET", "/rfqs/responses/own", query=query))
+
+    def get_rfq_introduction(self, introduction_id: str) -> RfqIntroduction:
+        """An RFQ introduction, read by one of its pair: the other's contact. An
+        ended one is refused 410 ``introduction_payloads_deleted``, raised as
+        :class:`RegistryClientError`."""
+        return RfqIntroduction.from_dict(self._send("GET", f"/rfqs/introductions/{introduction_id}"))
+
+    def end_rfq_introduction(
+        self, introduction_id: str, *, request_id: str | None = None, origin: int | None = None
+    ) -> RfqIntroductionEnded:
+        """End an RFQ introduction for both of its pair, deleting both contacts;
+        a repeat answers when they were deleted."""
+        return RfqIntroductionEnded.from_dict(
+            self._send(
+                "POST",
+                f"/rfqs/introductions/{introduction_id}/end",
+                json={},
                 request_id=request_id,
                 origin=origin,
                 expected=(200,),

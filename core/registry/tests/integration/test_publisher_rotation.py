@@ -17,14 +17,15 @@ import injected_time
 import pytest
 from fastapi.routing import APIRoute
 from injected_time import InjectedTime
-from market_authenticated_requests import REPLAY_TABLE, RouteAdmission
+from market_authenticated_requests import RouteAdmission
 from market_identity import ExactRetry, Signer, TrustedIdentitySet
 from request_replay.harness import DoubleDispatchCase, assert_complete, run_double_dispatch
-from sqlalchemy import create_engine, inspect, text
 
 from registry_client import RegistryClient, RegistryClientError
 from registry_client.models import ListingRequest, UpdateListingRequest, ValidatePublishRequest
 from core_registry.main import api, app
+from tests.integration.conftest import database_snapshot
+from tests.integration.test_rfq_responses import _end_case, _select_case
 
 pytestmark = pytest.mark.asyncio
 
@@ -169,27 +170,6 @@ def _client(signer: Signer, registry_authority: Signer) -> RegistryClient:
     )
 
 
-def _snapshot(registry_database: str):
-    """Every table's rows but the replay store's, each table's in a fixed order,
-    read through SQLAlchemy so the snapshot is the same on either database."""
-
-    def snapshot() -> object:
-        engine = create_engine(registry_database)
-        try:
-            with engine.connect() as connection:
-                names = sorted(set(inspect(connection).get_table_names()) - {REPLAY_TABLE})
-                return {
-                    name: sorted(
-                        (tuple(row) for row in connection.execute(text(f'SELECT * FROM "{name}"'))), key=repr
-                    )
-                    for name in names
-                }
-        finally:
-            engine.dispose()
-
-    return snapshot
-
-
 def _rotation_case(
     publisher: RegistryClient, replacement: RegistryClient, successor: Signer,
     replacement_signer: Signer, publisher_id: int, source: InjectedTime,
@@ -275,7 +255,7 @@ async def test_a_rotation_retried_after_its_intent_expired_and_a_later_rotation_
         publisher_id = await _published(publisher, "rotated-then-retried")
         case = _rotation_case(publisher, replacement, taker_signer, ed25519_signer, publisher_id, held_time)
 
-        await run_double_dispatch(case, snapshot=_snapshot(registry_database))
+        await run_double_dispatch(case, snapshot=database_snapshot(registry_database))
 
 
 async def test_a_retirement_retried_after_a_later_rotation_changes_nothing(
@@ -291,14 +271,14 @@ async def test_a_retirement_retried_after_a_later_rotation_changes_nothing(
         )
         case = _retirement_case(replacement, taker_signer, publisher_id, held_time)
 
-        await run_double_dispatch(case, snapshot=_snapshot(registry_database))
+        await run_double_dispatch(case, snapshot=database_snapshot(registry_database))
 
 
 async def test_a_validation_retried_after_a_publication_changes_nothing(
     maker_signer, registry_authority, registry_database
 ):
     async with _client(maker_signer, registry_authority) as publisher:
-        await run_double_dispatch(_validation_case(publisher), snapshot=_snapshot(registry_database))
+        await run_double_dispatch(_validation_case(publisher), snapshot=database_snapshot(registry_database))
 
 
 def _rerun_mutations() -> set[str]:
@@ -316,8 +296,12 @@ def _rerun_mutations() -> set[str]:
 
 
 async def test_every_rerun_mutation_has_a_double_dispatch_case(
-    maker_signer, ed25519_signer, taker_signer, registry_authority
+    maker_signer, ed25519_signer, taker_signer, registry_authority, rfqs_offered
 ) -> None:
+    """With the RFQ routes served, as a registry offering RFQs serves them, every
+    re-run mutation of the registry's has its case, the RFQ cases being
+    ``test_rfq_responses``' own."""
+
     async with (
         _client(maker_signer, registry_authority) as publisher,
         _client(ed25519_signer, registry_authority) as replacement,
@@ -327,7 +311,15 @@ async def test_every_rerun_mutation_has_a_double_dispatch_case(
             _rotation_case(publisher, replacement, taker_signer, ed25519_signer, 1, source),
             _retirement_case(replacement, taker_signer, 1, source),
             _validation_case(publisher),
+            _select_case(publisher, replacement, {}),
+            _end_case(publisher, replacement, {}),
         ]
 
-    assert _rerun_mutations() == {"publisher.identity.rotate", "publisher.identity.retire", "listing.validate"}
+    assert _rerun_mutations() == {
+        "publisher.identity.rotate",
+        "publisher.identity.retire",
+        "listing.validate",
+        "rfq.select",
+        "rfq.introduction.end",
+    }
     assert_complete(_rerun_mutations(), cases)

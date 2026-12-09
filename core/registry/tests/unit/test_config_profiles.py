@@ -32,6 +32,7 @@ def _isolated(monkeypatch, tmp_path):
         "REGISTRY_DESCRIPTOR_RECOMMENDED_DISPUTE_AUTHORITIES", "REGISTRY_ACCOUNT_ISSUERS",
         "REGISTRY_RFQS_ENABLED", "REGISTRY_INTRODUCTION_RETENTION_SECONDS",
         "REGISTRY_RFQ_MAX_HORIZON_SECONDS", "REGISTRY_RFQ_MAX_OPEN_PER_PRINCIPAL",
+        "REGISTRY_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL",
         "REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE", "REGISTRY_RFQ_DEADLINE_INTERVAL_SECONDS",
         "CONFIG_DIRECTORY", "ACTIVE_PROFILES",
     ):
@@ -327,6 +328,22 @@ def test_an_open_cap_that_is_not_a_positive_integer_is_refused(profiles, cap):
     _profile(profiles, "rfqs", f"REGISTRY_RFQ_MAX_OPEN_PER_PRINCIPAL={cap}")
 
     with pytest.raises(ValidationError, match="REGISTRY_RFQ_MAX_OPEN_PER_PRINCIPAL"):
+        load_settings(_selecting(profiles, "rfqs"))
+
+
+def test_a_respondent_holds_at_most_a_hundred_pending_responses_unless_configured(profiles):
+    assert load_settings(_selecting(profiles, "")).rfq_max_pending_responses_per_principal == 100
+
+    _profile(profiles, "rfqs", "REGISTRY_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL=7")
+
+    assert load_settings(_selecting(profiles, "rfqs")).rfq_max_pending_responses_per_principal == 7
+
+
+@pytest.mark.parametrize("cap", ["0", "-5", "many"])
+def test_a_pending_cap_that_is_not_a_positive_integer_is_refused(profiles, cap):
+    _profile(profiles, "rfqs", f"REGISTRY_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL={cap}")
+
+    with pytest.raises(ValidationError, match="REGISTRY_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL"):
         load_settings(_selecting(profiles, "rfqs"))
 
 

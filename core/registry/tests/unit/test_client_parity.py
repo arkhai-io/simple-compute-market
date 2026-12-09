@@ -34,7 +34,21 @@ def test_registry_clients_keep_descriptor_method_parity() -> None:
     assert {"signer", "caller_role"}.isdisjoint(async_bootstrap)
 
 
-RFQ_METHODS = ("create_rfq", "get_rfq", "search_rfqs", "list_own_rfqs", "move_rfq_deadline", "close_rfq")
+RFQ_METHODS = (
+    "create_rfq",
+    "get_rfq",
+    "search_rfqs",
+    "list_own_rfqs",
+    "move_rfq_deadline",
+    "close_rfq",
+    "respond_to_rfq",
+    "withdraw_rfq_response",
+    "dismiss_rfq_response",
+    "select_rfq_response",
+    "list_own_rfq_responses",
+    "get_rfq_introduction",
+    "end_rfq_introduction",
+)
 
 
 def test_registry_clients_keep_rfq_method_parity() -> None:
