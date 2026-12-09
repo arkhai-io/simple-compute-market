@@ -42,6 +42,11 @@ from core_registry.config import Settings
 from core_registry.config import settings as process_settings
 from core_registry.db.database import get_db
 
+#: A search's query parameter naming the declaration ETag its filters were
+#: compiled under, on the listing query and the RFQ search alike; the request's
+#: signature covers it, as it covers the whole query.
+FILTER_SPEC_ETAG_PARAM = "filter_spec_etag"
+
 
 # ---------------------------------------------------------------------------
 # Spec models

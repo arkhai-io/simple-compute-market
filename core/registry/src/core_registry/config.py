@@ -17,6 +17,9 @@ __all__ = [
     "ACCOUNT_ISSUERS_SETTING",
     "DEFAULT_ENV_FILES",
     "INTRODUCTION_RETENTION_SETTING",
+    "RFQ_DEFAULT_DEADLINE_SECONDS",
+    "RFQ_MAX_HORIZON_SETTING",
+    "RFQ_MAX_OPEN_SETTING",
     "Settings",
     "load_settings",
     "profile_env_files",
@@ -48,6 +51,16 @@ INTRODUCTION_RETENTION_SETTING = "REGISTRY_INTRODUCTION_RETENTION_SECONDS"
 
 #: Thirty days: the introduction retention a registry states unless configured.
 DEFAULT_INTRODUCTION_RETENTION_SECONDS = 2_592_000
+
+#: The setting giving how far past its creation an RFQ's deadline may ever lie.
+RFQ_MAX_HORIZON_SETTING = "REGISTRY_RFQ_MAX_HORIZON_SECONDS"
+#: Thirty days: the deadline an RFQ stating none is given, after its creation.
+RFQ_DEFAULT_DEADLINE_SECONDS = 2_592_000
+#: Ninety days: the horizon a registry allows unless configured.
+DEFAULT_RFQ_MAX_HORIZON_SECONDS = 7_776_000
+#: The setting giving how many open RFQs one principal may hold.
+RFQ_MAX_OPEN_SETTING = "REGISTRY_RFQ_MAX_OPEN_PER_PRINCIPAL"
+DEFAULT_RFQ_MAX_OPEN_PER_PRINCIPAL = 100
 
 
 def _parse_introduction_retention(value: object) -> object:
@@ -231,6 +244,19 @@ class Settings(BaseSettings):
         validation_alias=INTRODUCTION_RETENTION_SETTING,
     )
 
+    # How far past its creation an RFQ's deadline may lie, in seconds: fixed at
+    # creation as the RFQ's latest deadline. Never shorter than the deadline an
+    # RFQ stating none is given, so every default deadline is one it may keep.
+    rfq_max_horizon_seconds: PositiveInt = Field(
+        default=DEFAULT_RFQ_MAX_HORIZON_SECONDS,
+        validation_alias=RFQ_MAX_HORIZON_SETTING,
+    )
+    # How many open RFQs one principal may hold, checked as each is created.
+    rfq_max_open_per_principal: PositiveInt = Field(
+        default=DEFAULT_RFQ_MAX_OPEN_PER_PRINCIPAL,
+        validation_alias=RFQ_MAX_OPEN_SETTING,
+    )
+
     # The process's time source: unset or "wall" for the wall clock, "injected"
     # for a time the administrator sets through POST /admin/time. The
     # composition root installs it, refusing any other value naming it.
@@ -245,6 +271,16 @@ class Settings(BaseSettings):
     @classmethod
     def validate_introduction_retention(cls, value: object) -> object:
         return _parse_introduction_retention(value)
+
+    @field_validator("rfq_max_horizon_seconds")
+    @classmethod
+    def validate_rfq_max_horizon(cls, value: int) -> int:
+        if value < RFQ_DEFAULT_DEADLINE_SECONDS:
+            raise ValueError(
+                f"{RFQ_MAX_HORIZON_SETTING} must be at least {RFQ_DEFAULT_DEADLINE_SECONDS} seconds, "
+                "the deadline an RFQ stating none is given"
+            )
+        return value
 
     @field_validator("account_issuers", mode="before")
     @classmethod

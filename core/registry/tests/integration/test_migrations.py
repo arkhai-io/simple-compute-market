@@ -56,7 +56,9 @@ from core_registry.db.migrations import (
 FLOOR = Path(__file__).resolve().parents[1] / "fixtures" / "v0_3_0_floor"
 BASELINE = "v0_3_0_baseline"
 RETAINED_PUBLICATIONS = "20261106_001_registry_retained_publications"
-HEAD = "20261127_001_registry_replay_table"
+REPLAY_TABLE = "20261127_001_registry_replay_table"
+RFQS = "20261209_001_registry_rfqs"
+HEAD = RFQS
 
 
 def _url(path: Path) -> str:
@@ -143,6 +145,33 @@ def test_a_migrated_database_refuses_a_second_primary_identity_for_one_publisher
         engine.dispose()
 
 
+def test_the_rfq_revision_keeps_one_pending_response_per_respondent_and_rfq(tmp_path: Path) -> None:
+    """From a database the v0.3.0 release built, the chain reaches the RFQ
+    revision, whose partial unique index refuses a second pending response from
+    one respondent to one RFQ and admits one once the first is settled."""
+    database = _floor_database(tmp_path / "registry.db")
+    assert RFQS in migrate_database(_url(database)).applied
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute(
+            "INSERT INTO rfqs (rfq_id, owner_principal, buyer_reference, body, respond_by, "
+            "latest_respond_by, version, created_at) VALUES ('rfq-1', 'ed25519:owner', 'b-1', '{}', "
+            "'2027-01-01 00:00:00', '2027-02-01 00:00:00', 1, '2026-12-09 00:00:00')"
+        )
+        respond = (
+            "INSERT INTO rfq_responses (response_id, rfq_id, respondent_principal, respondent_reference, "
+            "state, created_at) VALUES (?, 'rfq-1', 'ed25519:respondent', ?, ?, '2026-12-09 00:00:00')"
+        )
+        connection.execute(respond, ("response-1", "r-1", "pending"))
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(respond, ("response-2", "r-2", "pending"))
+        connection.execute("UPDATE rfq_responses SET state = 'withdrawn' WHERE response_id = 'response-1'")
+        connection.execute(respond, ("response-3", "r-3", "pending"))
+        assert connection.execute("SELECT count(*) FROM rfq_responses").fetchone() == (2,)
+    finally:
+        connection.close()
+
+
 def test_the_floor_fixture_is_the_release_revision() -> None:
     assert json.loads((FLOOR / "floor_revision.json").read_text()) == FLOOR_REVISION
 
@@ -164,12 +193,12 @@ def test_a_v0_3_0_database_is_adopted_keeping_its_rows(tmp_path: Path) -> None:
 
     report = migrate_database(_url(database))
 
-    assert report.adopted and report.applied == (RETAINED_PUBLICATIONS, HEAD)
+    assert report.adopted and report.applied == (RETAINED_PUBLICATIONS, REPLAY_TABLE, HEAD)
     assert _revisions(database) == [HEAD]
     assert check_database(_url(database)).compatible
     fresh = tmp_path / "fresh.db"
     fresh_report = migrate_database(_url(fresh))
-    assert fresh_report.applied == (BASELINE, RETAINED_PUBLICATIONS, HEAD)
+    assert fresh_report.applied == (BASELINE, RETAINED_PUBLICATIONS, REPLAY_TABLE, HEAD)
     assert _snapshot(database) == _snapshot(fresh)
     connection = sqlite3.connect(database)
     try:
@@ -458,7 +487,7 @@ def test_the_0_4_0_replay_table_is_dropped_its_evidence_renamed_and_the_file_com
 
     report = migrate_database(_url(database))
 
-    assert report.applied == (HEAD,) and report.compacted
+    assert report.applied == (REPLAY_TABLE, HEAD) and report.compacted
     assert database.stat().st_size < before / 4
     assert "publisher_replay_reservations" not in _tables(database)
     assert "authenticated_request_replay" in _tables(database)
@@ -506,7 +535,7 @@ def test_the_check_previews_the_drop_and_changes_nothing(
         migrate.main(["--check"])
 
     assert exited.value.code == 1
-    assert HEAD in capsys.readouterr().out
+    assert REPLAY_TABLE in capsys.readouterr().out
     assert command_database.read_bytes() == before
     assert "publisher_replay_reservations" in _tables(command_database)
 

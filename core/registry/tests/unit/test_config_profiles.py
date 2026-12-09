@@ -31,6 +31,7 @@ def _isolated(monkeypatch, tmp_path):
         "REGISTRY_DESCRIPTOR_DISPLAY_NAME", "REGISTRY_DESCRIPTOR_OPERATOR_IDENTITY",
         "REGISTRY_DESCRIPTOR_RECOMMENDED_DISPUTE_AUTHORITIES", "REGISTRY_ACCOUNT_ISSUERS",
         "REGISTRY_RFQS_ENABLED", "REGISTRY_INTRODUCTION_RETENTION_SECONDS",
+        "REGISTRY_RFQ_MAX_HORIZON_SECONDS", "REGISTRY_RFQ_MAX_OPEN_PER_PRINCIPAL",
         "CONFIG_DIRECTORY", "ACTIVE_PROFILES",
     ):
         monkeypatch.delenv(name, raising=False)
@@ -294,4 +295,35 @@ def test_an_introduction_retention_that_is_not_a_positive_number_of_seconds_is_r
     _profile(profiles, "rfqs", f"REGISTRY_INTRODUCTION_RETENTION_SECONDS={window}")
 
     with pytest.raises(ValidationError, match="REGISTRY_INTRODUCTION_RETENTION_SECONDS"):
+        load_settings(_selecting(profiles, "rfqs"))
+
+
+def test_rfqs_are_bounded_to_ninety_days_and_a_hundred_open_unless_configured(profiles):
+    settings = load_settings(_selecting(profiles, ""))
+
+    assert settings.rfq_max_horizon_seconds == 7_776_000
+    assert settings.rfq_max_open_per_principal == 100
+
+
+def test_a_profile_sets_the_rfq_horizon_and_open_cap(profiles):
+    _profile(profiles, "rfqs", "REGISTRY_RFQ_MAX_HORIZON_SECONDS=2592000", "REGISTRY_RFQ_MAX_OPEN_PER_PRINCIPAL=5")
+
+    settings = load_settings(_selecting(profiles, "rfqs"))
+
+    assert (settings.rfq_max_horizon_seconds, settings.rfq_max_open_per_principal) == (2_592_000, 5)
+
+
+@pytest.mark.parametrize("horizon", ["2591999", "0", "-1", "90d"])
+def test_a_horizon_shorter_than_the_default_deadline_is_refused(profiles, horizon):
+    _profile(profiles, "rfqs", f"REGISTRY_RFQ_MAX_HORIZON_SECONDS={horizon}")
+
+    with pytest.raises(ValidationError, match="REGISTRY_RFQ_MAX_HORIZON_SECONDS"):
+        load_settings(_selecting(profiles, "rfqs"))
+
+
+@pytest.mark.parametrize("cap", ["0", "-5", "many"])
+def test_an_open_cap_that_is_not_a_positive_integer_is_refused(profiles, cap):
+    _profile(profiles, "rfqs", f"REGISTRY_RFQ_MAX_OPEN_PER_PRINCIPAL={cap}")
+
+    with pytest.raises(ValidationError, match="REGISTRY_RFQ_MAX_OPEN_PER_PRINCIPAL"):
         load_settings(_selecting(profiles, "rfqs"))

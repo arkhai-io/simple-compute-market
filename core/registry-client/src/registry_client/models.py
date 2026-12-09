@@ -525,6 +525,135 @@ class RfqDeclarationResponse:
         )
 
 
+#: The fields the registry lays over an RFQ's published request in what it serves.
+_RFQ_SUMMARY_FIELDS = frozenset({"rfq_id", "state", "created_at"})
+_RFQ_DETAIL_FIELDS = _RFQ_SUMMARY_FIELDS | {
+    "registry",
+    "version",
+    "latest_respond_by",
+    "buyer_reference",
+    "replacement",
+    "note",
+}
+
+
+@dataclass(frozen=True)
+class RfqSummary:
+    """An RFQ as search finds it: the published request, which carries no note
+    and no party reference, beside its id, state and creation time.
+
+    ``request`` is the published request's own fields -- ``requirements``,
+    ``node_count``, ``regions`` and so on, as the RFQ states them -- with
+    ``respond_by``, which the registry sets when the RFQ states none.
+    """
+
+    rfq_id: str
+    state: str
+    created_at: str
+    respond_by: str
+    request: dict[str, Any]
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "RfqSummary":
+        return cls(
+            rfq_id=str(d["rfq_id"]),
+            state=str(d["state"]),
+            created_at=str(d["created_at"]),
+            respond_by=str(d["respond_by"]),
+            request={key: value for key, value in d.items() if key not in _RFQ_SUMMARY_FIELDS},
+        )
+
+
+@dataclass(frozen=True)
+class RfqDetail:
+    """An RFQ as its detail serves it, which always carries ``note``, ``None``
+    when the RFQ has none.
+
+    ``buyer_reference`` is opaque and scoped to this RFQ; ``replacement`` is the
+    RFQ its owner named on closing it, for a closed RFQ alone; ``version`` is what
+    a deadline move names.
+    """
+
+    rfq_id: str
+    registry: str
+    state: str
+    version: int
+    created_at: str
+    respond_by: str
+    latest_respond_by: str
+    buyer_reference: str
+    replacement: str | None
+    note: str | None
+    request: dict[str, Any]
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "RfqDetail":
+        return cls(
+            rfq_id=str(d["rfq_id"]),
+            registry=str(d["registry"]),
+            state=str(d["state"]),
+            version=int(d["version"]),
+            created_at=str(d["created_at"]),
+            respond_by=str(d["respond_by"]),
+            latest_respond_by=str(d["latest_respond_by"]),
+            buyer_reference=str(d["buyer_reference"]),
+            replacement=None if d["replacement"] is None else str(d["replacement"]),
+            note=None if d["note"] is None else str(d["note"]),
+            request={key: value for key, value in d.items() if key not in _RFQ_DETAIL_FIELDS},
+        )
+
+
+@dataclass(frozen=True)
+class RfqSearchResponse:
+    """Response from GET /rfqs: one page of open RFQs, and ``count``, how many
+    pass the search's filters in all."""
+
+    items: list[RfqSummary]
+    count: int
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "RfqSearchResponse":
+        return cls(items=[RfqSummary.from_dict(item) for item in d["items"]], count=int(d["count"]))
+
+
+@dataclass(frozen=True)
+class RfqOwnEntry:
+    """One of the caller's own RFQs: ``request_id`` is the ``Market-Request-ID``
+    of the create that made it, so a caller whose create went unanswered finds
+    whether it applied."""
+
+    rfq_id: str
+    state: str
+    respond_by: str
+    version: int
+    created_at: str
+    request_id: str
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "RfqOwnEntry":
+        return cls(
+            rfq_id=str(d["rfq_id"]),
+            state=str(d["state"]),
+            respond_by=str(d["respond_by"]),
+            version=int(d["version"]),
+            created_at=str(d["created_at"]),
+            request_id=str(d["request_id"]),
+        )
+
+
+@dataclass(frozen=True)
+class RfqOwnList:
+    """Response from GET /rfqs/own: one page of the caller's RFQs in every state,
+    and ``count``, how many it holds in all."""
+
+    items: list[RfqOwnEntry]
+    count: int
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "RfqOwnList":
+        return cls(items=[RfqOwnEntry.from_dict(item) for item in d["items"]], count=int(d["count"]))
+
+
 @dataclass
 class ValidatePublishResponse:
     """Response from POST /api/v1/listings/validate-publish."""

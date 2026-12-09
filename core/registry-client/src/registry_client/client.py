@@ -15,6 +15,7 @@ import json
 import urllib.parse
 import uuid
 from dataclasses import dataclass
+from collections.abc import Mapping
 from typing import Any, Optional, cast
 
 import httpx
@@ -52,6 +53,9 @@ from registry_client.models import (
     Publisher,
     PublisherListResponse,
     RfqDeclarationResponse,
+    RfqDetail,
+    RfqOwnList,
+    RfqSearchResponse,
     SystemStatsResponse,
     TimeSettingResponse,
     UpdateListingRequest,
@@ -237,6 +241,16 @@ class _RegistryClientBase:
         if publisher is not None:
             params["publisher_scheme"] = publisher.scheme.value
             params["publisher_identifier"] = publisher.identifier
+        if etag is not None:
+            params[FILTER_SPEC_ETAG_PARAM] = etag.strip().removeprefix("W/").strip().strip('"')
+        for key, value in filters.items():
+            if value is not None:
+                params[key] = str(value).lower() if isinstance(value, bool) else value
+        return _query(params)
+
+    @staticmethod
+    def _rfq_search_query(*, limit: int, offset: int, etag: str | None, filters: dict[str, Any]) -> Query:
+        params: dict[str, Any] = {"limit": limit, "offset": offset}
         if etag is not None:
             params[FILTER_SPEC_ETAG_PARAM] = etag.strip().removeprefix("W/").strip().strip('"')
         for key, value in filters.items():
@@ -508,6 +522,91 @@ class RegistryClient(_RegistryClientBase):
         """The registry's RFQ declaration; a registry not offering RFQs answers
         404 ``operation_not_served``, raised as :class:`RegistryClientError`."""
         return RfqDeclarationResponse.from_dict(await self._send("GET", "/rfqs/filter-spec"))
+
+    async def create_rfq(
+        self,
+        body: Mapping[str, Any],
+        *,
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> RfqDetail:
+        """Create an RFQ stating ``body``, which the registry keeps as the bytes
+        signed. An exact retry passes the first attempt's ``request_id`` and
+        ``origin``, and is answered with its recorded outcome; a create whose
+        outcome is unknown is found by its request ID in :meth:`list_own_rfqs`."""
+        return RfqDetail.from_dict(
+            await self._send(
+                "POST", "/rfqs", json=dict(body), request_id=request_id, origin=origin, expected=(201,)
+            )
+        )
+
+    async def get_rfq(self, rfq_id: str) -> RfqDetail:
+        """An RFQ's detail; one that is not open is unknown, 404, to all but its owner."""
+        return RfqDetail.from_dict(await self._send("GET", f"/rfqs/{rfq_id}"))
+
+    async def search_rfqs(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        etag: str | None = None,
+        **filters: Any,
+    ) -> RfqSearchResponse:
+        """Search open RFQs by the declaration's filters. ``etag`` is the RFQ
+        declaration's ETag the filters were compiled under, sent as the
+        ``filter_spec_etag`` query parameter; the registry answers a stale one
+        with 412."""
+        query = self._rfq_search_query(limit=limit, offset=offset, etag=etag, filters=filters)
+        return RfqSearchResponse.from_dict(await self._send("GET", "/rfqs", query=query))
+
+    async def list_own_rfqs(self, *, limit: int = 50, offset: int = 0) -> RfqOwnList:
+        """The caller's own RFQs, in every state, with each create's request ID."""
+        query = _query({"limit": limit, "offset": offset})
+        return RfqOwnList.from_dict(await self._send("GET", "/rfqs/own", query=query))
+
+    async def move_rfq_deadline(
+        self,
+        rfq_id: str,
+        *,
+        version: int,
+        respond_by: str,
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> RfqDetail:
+        """Move an open RFQ's deadline to ``respond_by``, naming the ``version``
+        read; a stale version is refused 409 ``rfq_version_stale``."""
+        return RfqDetail.from_dict(
+            await self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/deadline",
+                json={"version": version, "respond_by": respond_by},
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
+
+    async def close_rfq(
+        self,
+        rfq_id: str,
+        *,
+        replacement: str | None = None,
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> RfqDetail:
+        """Close an open RFQ, naming as its ``replacement`` another RFQ the caller
+        holds in this registry, if any."""
+        body = {} if replacement is None else {"replacement": replacement}
+        return RfqDetail.from_dict(
+            await self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/close",
+                json=body,
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
 
     async def get_registry_descriptor(self) -> RegistryDescriptor:
         """The registry's descriptor, read as its public operation and verified
@@ -830,6 +929,91 @@ class SyncRegistryClient(_RegistryClientBase):
         """The registry's RFQ declaration; a registry not offering RFQs answers
         404 ``operation_not_served``, raised as :class:`RegistryClientError`."""
         return RfqDeclarationResponse.from_dict(self._send("GET", "/rfqs/filter-spec"))
+
+    def create_rfq(
+        self,
+        body: Mapping[str, Any],
+        *,
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> RfqDetail:
+        """Create an RFQ stating ``body``, which the registry keeps as the bytes
+        signed. An exact retry passes the first attempt's ``request_id`` and
+        ``origin``, and is answered with its recorded outcome; a create whose
+        outcome is unknown is found by its request ID in :meth:`list_own_rfqs`."""
+        return RfqDetail.from_dict(
+            self._send(
+                "POST", "/rfqs", json=dict(body), request_id=request_id, origin=origin, expected=(201,)
+            )
+        )
+
+    def get_rfq(self, rfq_id: str) -> RfqDetail:
+        """An RFQ's detail; one that is not open is unknown, 404, to all but its owner."""
+        return RfqDetail.from_dict(self._send("GET", f"/rfqs/{rfq_id}"))
+
+    def search_rfqs(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        etag: str | None = None,
+        **filters: Any,
+    ) -> RfqSearchResponse:
+        """Search open RFQs by the declaration's filters. ``etag`` is the RFQ
+        declaration's ETag the filters were compiled under, sent as the
+        ``filter_spec_etag`` query parameter; the registry answers a stale one
+        with 412."""
+        query = self._rfq_search_query(limit=limit, offset=offset, etag=etag, filters=filters)
+        return RfqSearchResponse.from_dict(self._send("GET", "/rfqs", query=query))
+
+    def list_own_rfqs(self, *, limit: int = 50, offset: int = 0) -> RfqOwnList:
+        """The caller's own RFQs, in every state, with each create's request ID."""
+        query = _query({"limit": limit, "offset": offset})
+        return RfqOwnList.from_dict(self._send("GET", "/rfqs/own", query=query))
+
+    def move_rfq_deadline(
+        self,
+        rfq_id: str,
+        *,
+        version: int,
+        respond_by: str,
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> RfqDetail:
+        """Move an open RFQ's deadline to ``respond_by``, naming the ``version``
+        read; a stale version is refused 409 ``rfq_version_stale``."""
+        return RfqDetail.from_dict(
+            self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/deadline",
+                json={"version": version, "respond_by": respond_by},
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
+
+    def close_rfq(
+        self,
+        rfq_id: str,
+        *,
+        replacement: str | None = None,
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> RfqDetail:
+        """Close an open RFQ, naming as its ``replacement`` another RFQ the caller
+        holds in this registry, if any."""
+        body = {} if replacement is None else {"replacement": replacement}
+        return RfqDetail.from_dict(
+            self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/close",
+                json=body,
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
 
     def get_registry_descriptor(self) -> RegistryDescriptor:
         """The registry's descriptor, read as its public operation and verified

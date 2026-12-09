@@ -52,6 +52,17 @@ def request_route(method: str, path: str) -> tuple[str, str | None]:
         return "filter.get", None
     if path == "/rfqs/filter-spec":
         return "rfq.filter.get", None
+    if parts[:1] == ["rfqs"]:
+        if len(parts) == 1:
+            return ("rfq.create" if method == "POST" else "rfq.search"), None
+        if parts[1:] == ["own"]:
+            return "rfq.list_own", None
+        if len(parts) == 2:
+            return "rfq.get", parts[1]
+        if len(parts) == 3 and parts[2] == "deadline":
+            return "rfq.deadline.move", parts[1]
+        if len(parts) == 3 and parts[2] == "close":
+            return "rfq.close", parts[1]
     if parts[:1] == ["listings"]:
         if len(parts) == 1:
             return ("listing.publish" if method == "POST" else "listing.list"), None

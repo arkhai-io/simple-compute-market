@@ -32,3 +32,13 @@ def test_registry_clients_keep_descriptor_method_parity() -> None:
     ]
     assert "allow_insecure_http" in async_bootstrap
     assert {"signer", "caller_role"}.isdisjoint(async_bootstrap)
+
+
+RFQ_METHODS = ("create_rfq", "get_rfq", "search_rfqs", "list_own_rfqs", "move_rfq_deadline", "close_rfq")
+
+
+def test_registry_clients_keep_rfq_method_parity() -> None:
+    for name in RFQ_METHODS:
+        assert inspect.signature(getattr(RegistryClient, name)) == inspect.signature(
+            getattr(SyncRegistryClient, name)
+        ), name

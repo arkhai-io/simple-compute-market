@@ -11,12 +11,14 @@ from market_identity import Identity, create_signer
 from sqlalchemy import create_engine
 from core_registry.api import admission
 from core_registry.api.admin_routes import make_time_router
+from core_registry.api.rfq_routes import rfq_refusal_response
 from core_registry.api.routes import router
 from core_registry.config import settings
 from core_registry.db.migrations import require_compatible_database
 from core_registry.api.filter_spec import get_loaded_spec
 from core_registry.registry_descriptor import build_registry_descriptor
 from core_registry.rfq_declaration import current_rfq_declaration
+from core_registry.rfqs import RfqRefused
 
 # Configure logging
 logging.basicConfig(
@@ -182,6 +184,9 @@ api.include_router(router)
 # ``admission_required``, naming what the route grants on; the admission core
 # signs the answer as it signs every answer a route gives.
 api.add_exception_handler(admission.AdmissionRequired, admission.admission_required_response)
+# An RFQ operation the registry refuses answers its code and detail, signed as
+# every answer is.
+api.add_exception_handler(RfqRefused, rfq_refusal_response)
 
 # The time-setting route, mounted only while the source installed above is
 # injected: a wall-time registry serves no such route, and its time is changed
