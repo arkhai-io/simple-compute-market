@@ -17,6 +17,7 @@ variant.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import uuid
@@ -43,9 +44,13 @@ from market_identity import (
 from sqlalchemy import Engine, create_engine, make_url
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import sessionmaker
+from starlette.routing import Match
+from tink import aead, json_proto_keyset_format, secret_key_access
+from tink.testing import keyset_builder
 
 from registry_client import RegistryClient, request_route
 from core_registry.api import admission
+from core_registry.api.admin_routes import make_time_router
 from core_registry.api.descriptor_routes import DESCRIPTOR_OPERATION
 from core_registry.api.rfq_routes import router as rfq_router
 from core_registry.config import settings
@@ -63,6 +68,63 @@ ED25519_SECRET = bytes(range(32))
 MAKER_ADDRESS = "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc"
 TAKER_ADDRESS = "0x90f79bf6eb2c4f870365e785982e1f101e93b906"
 DESCRIPTOR_PATH = "/.well-known/arkhai/registry-descriptor.json"
+
+
+def mount_time_route() -> None:
+    """Mount the time route on the suite's app once, as an injected registry does.
+
+    The registry mounts it only when its source is injected when it is imported,
+    which the suite's process is not; once mounted it stays, and under wall time
+    it sets nothing and answers 404, as the unmounted route's absence does."""
+
+    scope = {"type": "http", "path": "/admin/time", "method": "POST", "root_path": ""}
+    if not any(route.matches(scope)[0] is Match.FULL for route in api.routes):
+        api.include_router(make_time_router())
+
+
+def new_keyset_text() -> str:
+    """A fresh introduction custody keyset, one AES-256-GCM key, as the
+    cleartext JSON its file holds, built with Tink's own keyset builder as an
+    operator builds one with Tinkey: a test never writes key material by hand."""
+
+    builder = keyset_builder.new_keyset_builder()
+    builder.set_primary_key(builder.add_new_key(aead.aead_key_templates.AES256_GCM))
+    return json_proto_keyset_format.serialize(builder.keyset_handle(), secret_key_access.TOKEN)
+
+
+def write_keyset(directory: Path, text: str | None = None, *, name: str = "introduction-custody-keyset.json") -> Path:
+    """A keyset file in ``directory``, as a deployment mounts it: ``text``, or a fresh keyset."""
+
+    path = directory / name
+    path.write_text(new_keyset_text() if text is None else text, encoding="utf-8")
+    return path
+
+
+def configure_startup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registry_database: str, registry_authority, **overrides) -> None:
+    """The registry's own startup configuration over the suite's migrated
+    database, with its signer's credential in a file as a deployment mounts it."""
+
+    credential = tmp_path / "credential"
+    credential.write_text(base64.urlsafe_b64encode(bytes(range(1, 33))).rstrip(b"=").decode())
+    for name, value in {
+        "database_url": registry_database,
+        "registry_authority_id": "test-registry",
+        "registry_authority_scheme": "ed25519",
+        "registry_authority_identifier": registry_authority.identity.identifier,
+        "registry_authority_credential_file": str(credential),
+        "registry_descriptor_base_url": "http://test",
+        "registry_descriptor_display_name": "Test Registry",
+        "registry_descriptor_operator_identity": "test-operator",
+        "registry_descriptor_access_acquisition_pointer": None,
+        "require_read_api_key": False,
+        "bootstrap_api_key": None,
+        "account_issuers": (),
+        "require_write_api_key": False,
+        "rfqs_enabled": False,
+        "introduction_custody_keyset_file": None,
+        **overrides,
+    }.items():
+        monkeypatch.setattr(settings, name, value)
 
 
 @pytest.fixture

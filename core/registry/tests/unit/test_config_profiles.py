@@ -32,6 +32,7 @@ def _isolated(monkeypatch, tmp_path):
         "REGISTRY_DESCRIPTOR_RECOMMENDED_DISPUTE_AUTHORITIES", "REGISTRY_ACCOUNT_ISSUERS",
         "REGISTRY_RFQS_ENABLED", "REGISTRY_INTRODUCTION_RETENTION_SECONDS",
         "REGISTRY_RFQ_MAX_HORIZON_SECONDS", "REGISTRY_RFQ_MAX_OPEN_PER_PRINCIPAL",
+        "REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE", "REGISTRY_RFQ_DEADLINE_INTERVAL_SECONDS",
         "CONFIG_DIRECTORY", "ACTIVE_PROFILES",
     ):
         monkeypatch.delenv(name, raising=False)
@@ -326,4 +327,33 @@ def test_an_open_cap_that_is_not_a_positive_integer_is_refused(profiles, cap):
     _profile(profiles, "rfqs", f"REGISTRY_RFQ_MAX_OPEN_PER_PRINCIPAL={cap}")
 
     with pytest.raises(ValidationError, match="REGISTRY_RFQ_MAX_OPEN_PER_PRINCIPAL"):
+        load_settings(_selecting(profiles, "rfqs"))
+
+
+def test_no_keyset_is_named_and_the_deadline_worker_runs_every_five_minutes_unless_configured(profiles):
+    settings = load_settings(_selecting(profiles, ""))
+
+    assert settings.introduction_custody_keyset_file is None
+    assert settings.rfq_deadline_interval_seconds == 300
+
+
+def test_a_profile_names_the_keyset_file_and_the_deadline_interval(profiles):
+    _profile(
+        profiles,
+        "rfqs",
+        "REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE=/run/secrets/registry/introduction-custody-keyset.json",
+        "REGISTRY_RFQ_DEADLINE_INTERVAL_SECONDS=60",
+    )
+
+    settings = load_settings(_selecting(profiles, "rfqs"))
+
+    assert settings.introduction_custody_keyset_file == "/run/secrets/registry/introduction-custody-keyset.json"
+    assert settings.rfq_deadline_interval_seconds == 60
+
+
+@pytest.mark.parametrize("interval", ["0", "-300", "5m"])
+def test_a_deadline_interval_that_is_not_a_positive_integer_is_refused(profiles, interval):
+    _profile(profiles, "rfqs", f"REGISTRY_RFQ_DEADLINE_INTERVAL_SECONDS={interval}")
+
+    with pytest.raises(ValidationError, match="REGISTRY_RFQ_DEADLINE_INTERVAL_SECONDS"):
         load_settings(_selecting(profiles, "rfqs"))

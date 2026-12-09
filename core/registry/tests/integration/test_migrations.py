@@ -64,8 +64,9 @@ BASELINE = "v0_3_0_baseline"
 RETAINED_PUBLICATIONS = "20261106_001_registry_retained_publications"
 REPLAY_TABLE = "20261127_001_registry_replay_table"
 RFQS = "20261209_001_registry_rfqs"
-HEAD = RFQS
-CHAIN = (BASELINE, RETAINED_PUBLICATIONS, REPLAY_TABLE, HEAD)
+CUSTODY = "20261209_002_registry_introduction_custody"
+HEAD = CUSTODY
+CHAIN = (BASELINE, RETAINED_PUBLICATIONS, REPLAY_TABLE, RFQS, CUSTODY)
 
 #: Why a test runs on SQLite alone.
 FLOOR_IS_SQLITE = "the v0.3.0 release's floor fixture is a SQLite database"
@@ -387,12 +388,12 @@ def test_a_v0_3_0_database_is_adopted_keeping_its_rows(tmp_path: Path) -> None:
 
     report = migrate_database(_url(database))
 
-    assert report.adopted and report.applied == (RETAINED_PUBLICATIONS, REPLAY_TABLE, HEAD)
+    assert report.adopted and report.applied == CHAIN[1:]
     assert _revisions(database) == [HEAD]
     assert check_database(_url(database)).compatible
     fresh = tmp_path / "fresh.db"
     fresh_report = migrate_database(_url(fresh))
-    assert fresh_report.applied == (BASELINE, RETAINED_PUBLICATIONS, REPLAY_TABLE, HEAD)
+    assert fresh_report.applied == CHAIN
     assert _snapshot(database) == _snapshot(fresh)
     connection = sqlite3.connect(database)
     try:
@@ -701,7 +702,7 @@ def test_the_0_4_0_replay_table_is_dropped_its_evidence_renamed_and_the_file_com
 
     report = migrate_database(_url(database))
 
-    assert report.applied == (REPLAY_TABLE, HEAD) and report.compacted
+    assert report.applied == (REPLAY_TABLE, RFQS, CUSTODY) and report.compacted
     assert database.stat().st_size < before / 4
     assert "publisher_replay_reservations" not in _tables(database)
     assert "authenticated_request_replay" in _tables(database)

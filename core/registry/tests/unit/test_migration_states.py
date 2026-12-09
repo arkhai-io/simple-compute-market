@@ -38,6 +38,7 @@ def test_the_packaged_script_holds_the_environment_and_the_baseline() -> None:
         "20261106_001_registry_retained_publications",
         "20261127_001_registry_replay_table",
         "20261209_001_registry_rfqs",
+        "20261209_002_registry_introduction_custody",
     )
 
 

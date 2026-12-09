@@ -70,13 +70,37 @@ class HealthResponse:
 @dataclass
 class AdminStatusResponse:
     """Response body from GET /admin/status: the registry's time source,
-    ``{"source": "wall"}`` or ``{"source": "injected", "now": <Unix seconds>}``."""
+    ``{"source": "wall"}`` or ``{"source": "injected", "now": <Unix seconds>}``,
+    and each lifecycle loop's status by its name."""
 
     time: dict[str, Any]
+    loops: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, d: dict) -> "AdminStatusResponse":
-        return cls(time=dict(d["time"]))
+        return cls(
+            time=dict(d["time"]),
+            loops={name: dict(status) for name, status in d.get("loops", {}).items()},
+        )
+
+
+@dataclass
+class IntroductionDeletionResponse:
+    """Response body from DELETE /admin/introductions/{introduction_id}: whether
+    the call deleted the contacts, and when they were deleted, by it or an
+    earlier call; ``None`` for an introduction never revealed."""
+
+    introduction_id: str
+    redacted: bool
+    redacted_at: str | None
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "IntroductionDeletionResponse":
+        return cls(
+            introduction_id=d["introduction_id"],
+            redacted=bool(d["redacted"]),
+            redacted_at=d.get("redacted_at"),
+        )
 
 
 @dataclass

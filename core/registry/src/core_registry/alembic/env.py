@@ -14,6 +14,7 @@ revision ids before any revision runs (:func:`_version_table_fits`).
 from logging.config import fileConfig
 
 from alembic import context
+from market_introduction_custody import CUSTODY_TABLES
 from sqlalchemy import Connection, create_engine, inspect, pool
 
 from core_registry.db.migrations import VERSION_TABLE
@@ -66,8 +67,17 @@ def _version_table_fits(connection: Connection) -> None:
         )
 
 
+def _registry_object(obj, name, type_, reflected, compare_to) -> bool:
+    """Introduction custody's tables are custody's, created from its statements,
+    so a revision the registry's models generate neither creates nor drops them."""
+
+    return not (type_ == "table" and name in CUSTODY_TABLES)
+
+
 def _run_online(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata)
+    context.configure(
+        connection=connection, target_metadata=target_metadata, include_object=_registry_object
+    )
     with context.begin_transaction():
         _version_table_fits(connection)
         context.run_migrations()
@@ -77,6 +87,7 @@ def run_migrations_offline() -> None:
     context.configure(
         url=_database_url(),
         target_metadata=target_metadata,
+        include_object=_registry_object,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )

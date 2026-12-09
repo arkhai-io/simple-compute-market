@@ -1,4 +1,5 @@
-"""The registry client's administrator time calls: bearer-keyed and unsigned."""
+"""The registry client's administrator calls -- its status, its time, its lifecycle
+loops and an introduction's deletion: bearer-keyed and unsigned."""
 
 from __future__ import annotations
 
@@ -86,3 +87,75 @@ def test_a_refused_setting_raises_with_the_registry_s_status_and_body():
 
     assert refused.value.status_code == 409
     assert "time_moves_forward" in refused.value.body
+
+
+def test_the_status_carries_each_loop_s_status():
+    loops = {"rfq_deadline": {"paused": True, "last_cycle": {"expired": 1}}}
+    transport = _registry([], 200, {"time": {"source": "wall"}, "loops": loops})
+
+    with SyncRegistryClient("http://registry", **_arguments(transport)) as client:
+        status = client.get_admin_status(admin_key=_KEY)
+
+    assert status.loops == loops
+
+
+@pytest.mark.parametrize(
+    ("call", "action"),
+    [
+        ("pause_loop", "pause"),
+        ("resume_loop", "resume"),
+        ("run_loop_cycle", "run-cycle"),
+        ("preview_loop", "preview"),
+    ],
+)
+def test_each_lifecycle_control_posts_to_the_loop_s_path(call, action):
+    seen: list[httpx.Request] = []
+    async_transport = _registry(seen, 200, {"loop": "rfq_deadline"})
+    sync_transport = _registry(seen, 200, {"loop": "rfq_deadline"})
+
+    async def run():
+        async with RegistryClient("http://registry", **_arguments(async_transport)) as client:
+            return await getattr(client, call)("rfq_deadline", admin_key=_KEY)
+
+    async_answer = asyncio.run(run())
+    with SyncRegistryClient("http://registry", **_arguments(sync_transport)) as client:
+        sync_answer = getattr(client, call)("rfq_deadline", admin_key=_KEY)
+
+    assert async_answer == sync_answer == {"loop": "rfq_deadline"}
+    assert [(request.method, request.url.path) for request in seen] == [
+        ("POST", f"/admin/lifecycle/rfq_deadline/{action}")
+    ] * 2
+    assert all(request.headers["Authorization"] == f"Bearer {_KEY}" for request in seen)
+    assert all("X-Market-Signature" not in request.headers for request in seen)
+
+
+def test_an_unknown_loop_raises_with_the_registry_s_status():
+    transport = _registry([], 404, {"code": "loop_not_found", "detail": "no loop"})
+
+    with SyncRegistryClient("http://registry", **_arguments(transport)) as client:
+        with pytest.raises(RegistryClientError) as refused:
+            client.pause_loop("introduction_rekey", admin_key=_KEY)
+
+    assert refused.value.status_code == 404
+    assert "loop_not_found" in refused.value.body
+
+
+def test_an_introduction_s_deletion_deletes_with_the_administrator_key():
+    seen: list[httpx.Request] = []
+    body = {"introduction_id": "intro-1", "redacted": True, "redacted_at": "2026-12-09T00:00:00.000000Z"}
+    transport = _registry(seen, 200, body)
+
+    async def run():
+        async with RegistryClient("http://registry", **_arguments(transport)) as client:
+            return await client.delete_introduction("intro-1", admin_key=_KEY)
+
+    answer = asyncio.run(run())
+
+    assert (answer.introduction_id, answer.redacted, answer.redacted_at) == (
+        "intro-1",
+        True,
+        "2026-12-09T00:00:00.000000Z",
+    )
+    (request,) = seen
+    assert (request.method, request.url.path) == ("DELETE", "/admin/introductions/intro-1")
+    assert request.headers["Authorization"] == f"Bearer {_KEY}"

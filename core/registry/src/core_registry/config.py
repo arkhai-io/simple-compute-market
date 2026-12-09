@@ -16,7 +16,9 @@ from core_registry.settings_source import (
 __all__ = [
     "ACCOUNT_ISSUERS_SETTING",
     "DEFAULT_ENV_FILES",
+    "INTRODUCTION_CUSTODY_KEYSET_SETTING",
     "INTRODUCTION_RETENTION_SETTING",
+    "RFQ_DEADLINE_INTERVAL_SETTING",
     "RFQ_DEFAULT_DEADLINE_SECONDS",
     "RFQ_MAX_HORIZON_SETTING",
     "RFQ_MAX_OPEN_SETTING",
@@ -51,6 +53,15 @@ INTRODUCTION_RETENTION_SETTING = "REGISTRY_INTRODUCTION_RETENTION_SECONDS"
 
 #: Thirty days: the introduction retention a registry states unless configured.
 DEFAULT_INTRODUCTION_RETENTION_SECONDS = 2_592_000
+
+#: The setting naming the file holding introduction custody's keyset, which the
+#: registry reads only with RFQs on.
+INTRODUCTION_CUSTODY_KEYSET_SETTING = "REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE"
+
+#: The setting giving how often the RFQ deadline worker runs, in seconds.
+RFQ_DEADLINE_INTERVAL_SETTING = "REGISTRY_RFQ_DEADLINE_INTERVAL_SECONDS"
+#: Five minutes: so a held contact is gone well within an hour of its deadline.
+DEFAULT_RFQ_DEADLINE_INTERVAL_SECONDS = 300
 
 #: The setting giving how far past its creation an RFQ's deadline may ever lie.
 RFQ_MAX_HORIZON_SETTING = "REGISTRY_RFQ_MAX_HORIZON_SECONDS"
@@ -242,6 +253,21 @@ class Settings(BaseSettings):
     introduction_retention_seconds: PositiveInt = Field(
         default=DEFAULT_INTRODUCTION_RETENTION_SECONDS,
         validation_alias=INTRODUCTION_RETENTION_SETTING,
+    )
+
+    # The file holding introduction custody's keyset, a cleartext Tink keyset
+    # mounted as the registry's other credentials are. Read only with RFQs on: a
+    # registry winding down with them off runs nothing that needs it.
+    introduction_custody_keyset_file: str | None = Field(
+        default=None,
+        validation_alias=INTRODUCTION_CUSTODY_KEYSET_SETTING,
+    )
+
+    # How often the RFQ deadline worker discards the contacts of responses whose
+    # RFQ's deadline passed, in seconds.
+    rfq_deadline_interval_seconds: PositiveInt = Field(
+        default=DEFAULT_RFQ_DEADLINE_INTERVAL_SECONDS,
+        validation_alias=RFQ_DEADLINE_INTERVAL_SETTING,
     )
 
     # How far past its creation an RFQ's deadline may lie, in seconds: fixed at

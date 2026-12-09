@@ -42,3 +42,21 @@ def test_registry_clients_keep_rfq_method_parity() -> None:
         assert inspect.signature(getattr(RegistryClient, name)) == inspect.signature(
             getattr(SyncRegistryClient, name)
         ), name
+
+
+ADMIN_METHODS = (
+    "get_admin_status",
+    "set_time",
+    "pause_loop",
+    "resume_loop",
+    "run_loop_cycle",
+    "preview_loop",
+    "delete_introduction",
+)
+
+
+def test_registry_clients_keep_admin_method_parity() -> None:
+    for name in ADMIN_METHODS:
+        assert inspect.signature(getattr(RegistryClient, name)) == inspect.signature(
+            getattr(SyncRegistryClient, name)
+        ), name

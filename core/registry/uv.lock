@@ -209,6 +209,7 @@ dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "ruff" },
+    { name = "tink" },
 ]
 
 [package.metadata]
@@ -220,7 +221,7 @@ requires-dist = [
     { name = "arkhai-kit-authenticated-requests", extras = ["sqlalchemy"], specifier = ">=0.2.0" },
     { name = "arkhai-kit-deal-lifecycle", specifier = ">=0.1.0" },
     { name = "arkhai-kit-identity", specifier = "==0.7.0" },
-    { name = "arkhai-kit-introduction-custody", specifier = ">=0.1.0" },
+    { name = "arkhai-kit-introduction-custody", specifier = ">=0.2.0" },
     { name = "arkhai-kit-schema-migrations", specifier = ">=0.2.0" },
     { name = "arkhai-request-replay", specifier = ">=0.1.0" },
     { name = "fastapi", specifier = ">=0.104.0" },
@@ -243,6 +244,7 @@ dev = [
     { name = "pytest", specifier = ">=7.4.0" },
     { name = "pytest-asyncio", specifier = ">=0.21.0" },
     { name = "ruff", specifier = ">=0.1.6" },
+    { name = "tink", specifier = ">=1.16.1" },
 ]
 
 [[package]]

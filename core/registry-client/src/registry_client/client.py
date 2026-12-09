@@ -47,6 +47,7 @@ from registry_client.models import (
     AdminStatusResponse,
     FilterSpecResponse,
     HealthResponse,
+    IntroductionDeletionResponse,
     ListingListResponse,
     ListingRequest,
     ListingSummary,
@@ -464,6 +465,41 @@ class RegistryClient(_RegistryClientBase):
         )
         return TimeSettingResponse.from_dict(_admin_answer(response))
 
+    async def _lifecycle(self, loop: str, action: str, admin_key: str) -> dict[str, Any]:
+        response = await self._client.post(
+            self._url(f"/admin/lifecycle/{loop}/{action}"), headers=_admin_headers(admin_key)
+        )
+        return dict(_admin_answer(response))
+
+    async def pause_loop(self, loop: str, *, admin_key: str) -> dict[str, Any]:
+        """POST /admin/lifecycle/{loop}/pause with the administrator key: hold the
+        loop's timer at its next cycle boundary. A loop the registry does not
+        run is 404, raised as :class:`RegistryClientError`."""
+        return await self._lifecycle(loop, "pause", admin_key)
+
+    async def resume_loop(self, loop: str, *, admin_key: str) -> dict[str, Any]:
+        """POST /admin/lifecycle/{loop}/resume with the administrator key."""
+        return await self._lifecycle(loop, "resume", admin_key)
+
+    async def run_loop_cycle(self, loop: str, *, admin_key: str) -> dict[str, Any]:
+        """POST /admin/lifecycle/{loop}/run-cycle with the administrator key: one
+        cycle of the loop now, paused or not, and what it did."""
+        return await self._lifecycle(loop, "run-cycle", admin_key)
+
+    async def preview_loop(self, loop: str, *, admin_key: str) -> dict[str, Any]:
+        """POST /admin/lifecycle/{loop}/preview with the administrator key: what
+        the loop's next cycle would do now, doing none of it."""
+        return await self._lifecycle(loop, "preview", admin_key)
+
+    async def delete_introduction(self, introduction_id: str, *, admin_key: str) -> IntroductionDeletionResponse:
+        """DELETE /admin/introductions/{introduction_id} with the administrator
+        key: delete one introduction's contacts, leaving its tombstone; a repeat
+        converges."""
+        response = await self._client.delete(
+            self._url(f"/admin/introductions/{introduction_id}"), headers=_admin_headers(admin_key)
+        )
+        return IntroductionDeletionResponse.from_dict(_admin_answer(response))
+
     async def get_system_stats(self) -> SystemStatsResponse:
         return SystemStatsResponse.from_dict(await self._send("GET", "/api/v1/system/stats"))
 
@@ -870,6 +906,41 @@ class SyncRegistryClient(_RegistryClientBase):
             self._url("/admin/time"), json={"now": now}, headers=_admin_headers(admin_key)
         )
         return TimeSettingResponse.from_dict(_admin_answer(response))
+
+    def _lifecycle(self, loop: str, action: str, admin_key: str) -> dict[str, Any]:
+        response = self._client.post(
+            self._url(f"/admin/lifecycle/{loop}/{action}"), headers=_admin_headers(admin_key)
+        )
+        return dict(_admin_answer(response))
+
+    def pause_loop(self, loop: str, *, admin_key: str) -> dict[str, Any]:
+        """POST /admin/lifecycle/{loop}/pause with the administrator key: hold the
+        loop's timer at its next cycle boundary. A loop the registry does not
+        run is 404, raised as :class:`RegistryClientError`."""
+        return self._lifecycle(loop, "pause", admin_key)
+
+    def resume_loop(self, loop: str, *, admin_key: str) -> dict[str, Any]:
+        """POST /admin/lifecycle/{loop}/resume with the administrator key."""
+        return self._lifecycle(loop, "resume", admin_key)
+
+    def run_loop_cycle(self, loop: str, *, admin_key: str) -> dict[str, Any]:
+        """POST /admin/lifecycle/{loop}/run-cycle with the administrator key: one
+        cycle of the loop now, paused or not, and what it did."""
+        return self._lifecycle(loop, "run-cycle", admin_key)
+
+    def preview_loop(self, loop: str, *, admin_key: str) -> dict[str, Any]:
+        """POST /admin/lifecycle/{loop}/preview with the administrator key: what
+        the loop's next cycle would do now, doing none of it."""
+        return self._lifecycle(loop, "preview", admin_key)
+
+    def delete_introduction(self, introduction_id: str, *, admin_key: str) -> IntroductionDeletionResponse:
+        """DELETE /admin/introductions/{introduction_id} with the administrator
+        key: delete one introduction's contacts, leaving its tombstone; a repeat
+        converges."""
+        response = self._client.delete(
+            self._url(f"/admin/introductions/{introduction_id}"), headers=_admin_headers(admin_key)
+        )
+        return IntroductionDeletionResponse.from_dict(_admin_answer(response))
 
     def get_system_stats(self) -> SystemStatsResponse:
         return SystemStatsResponse.from_dict(self._send("GET", "/api/v1/system/stats"))
