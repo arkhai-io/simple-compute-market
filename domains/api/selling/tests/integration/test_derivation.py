@@ -508,3 +508,18 @@ async def test_a_listing_whose_pool_cannot_be_resolved_is_held_exhausted_or_not(
     assert store.registry.sent == []
     check = build_listing_source_check(ROUTED, lambda _repository: store.capacity)
     assert (await check(store.db, listing_id)).outcome == "declared_mismatch"
+
+
+async def test_a_withdrawn_route_closes_its_listing_though_its_pool_cannot_be_resolved(
+    tmp_path, authority
+):
+    store, listing_id = await _published(tmp_path, authority)
+
+    authority.backing = "no-such-backing"
+    authority.route("route-a", "alpha", enabled=False)
+    report = await store.cycle()
+
+    assert await store.statuses() == {listing_id: ("closed", "reconciliation")}
+    assert [(close["listing_id"], close["reason"]) for close in _of(report, "close")] == [
+        (listing_id, ROUTE_WITHDRAWN)
+    ]

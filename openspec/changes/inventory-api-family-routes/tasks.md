@@ -1119,6 +1119,33 @@ rule: a resume writes nothing unless it publishes.
       before the publication hook's check, and four notes overstating their
       tests; each is settled above. It was not run again afterwards.
 
+- [x] R4.7 **A withdrawn route closes whatever its pool (owner, after R4.3).**
+      A listing whose route is registered as not enabled closes as a
+      withdrawn source even while its pool's declarations do not resolve.
+      In `derivation.py`'s close reason and `publication.py`'s
+      `_bound_pools`, take the route's verdict first only where it answers
+      `ROUTE_WITHDRAWN`; an unreadable view and a listing bound before routes
+      keep their order, and the unresolvable hold applies to an enabled
+      route. Library integration tests: a cycle over a derived listing whose
+      route is disabled and whose pool does not resolve closes it as
+      withdrawn; `close_on_source_mismatch` closes the same case. Run the
+      R4.6 suites and checks again and record them (D3, D6).
+      Done: the cycle's close reason and `_bound_pools` each read the
+      route's verdict before the pool and take it there only where it is
+      `route_withdrawn`. An unreadable view and a listing bound before
+      routes are judged after the pool, as before, and an earlier listing's
+      carry-over already read a disabled route before its pool. Library
+      integration: a cycle closes such a listing as `route_withdrawn`
+      (`test_derivation.py`, 37 passed); `close_on_source_mismatch` closes
+      it (`test_publication.py`, 11 passed). Test-before at `bd54217d3`:
+      each new test fails there, the rest of both files passing.
+      Checks: selling 368 passed, the inference storefront 96, the
+      API-credits storefront 302, selling-alkahest 36,
+      selling-arkhai-payments 9, the storefront client 120. The pre-commit
+      run reports only the four accepted `owner` lines; its local `make
+      test` stops at the Linux-only bare-metal suite. No lane was run, and
+      no fresh-context check of this commit.
+
 ## 6. The authority's route rules take effect
 
 Delivers the operator-only capacity declaration, the three issuance refusals,

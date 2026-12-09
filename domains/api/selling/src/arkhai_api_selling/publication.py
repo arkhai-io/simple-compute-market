@@ -33,6 +33,7 @@ from arkhai_api_selling.quota_listing import (
     QuotaPoolUnavailable,
     QuotaPoolUnresolvable,
     ROUTE_UNREADABLE,
+    ROUTE_WITHDRAWN,
     build_listing_source_check,
     listing_binding,
     listing_source,
@@ -392,6 +393,11 @@ class QuotaPublication:
             if site_pools is None:
                 pools[listing_id] = None
                 continue
+            route = route_source_verdict(self._contributions, site_pools, source)
+            if route is not None and route.reason == ROUTE_WITHDRAWN:
+                # A withdrawn route closes its listing whatever its pool declares.
+                pools[listing_id] = QuotaPoolUnavailable(route.detail)
+                continue
             try:
                 pool = quota_pool(
                     self._contributions,
@@ -406,7 +412,6 @@ class QuotaPublication:
             except QuotaPoolUnavailable as exc:
                 pools[listing_id] = exc
                 continue
-            route = route_source_verdict(self._contributions, site_pools, source)
             if route is None:
                 pools[listing_id] = pool
             elif route.reason in (ROUTE_UNREADABLE, BOUND_BEFORE_ROUTES):

@@ -527,6 +527,10 @@ class _Cycle:
             )
             held = isinstance(outcome, NoSuccessor) and outcome.held
             return None if held else BOUND_BEFORE_ROUTES
+        verdict = route_source_verdict(self._contributions, pools, source)
+        if verdict is not None and verdict.reason == ROUTE_WITHDRAWN:
+            # A withdrawn route closes its listing whatever its pool declares.
+            return ROUTE_WITHDRAWN
         try:
             pool = quota_pool(
                 self._contributions, pools, resource_id=resource_id, pool_id=source.pool_id
@@ -537,7 +541,6 @@ class _Cycle:
             return ROUTE_WITHDRAWN
         if backing_changed(source.binding, pool.declaration.backing):
             return BACKING_CHANGED
-        verdict = route_source_verdict(self._contributions, pools, source)
         if verdict is not None:
             return None if verdict.reason == ROUTE_UNREADABLE else verdict.reason
         identity = str(source.service_identity)

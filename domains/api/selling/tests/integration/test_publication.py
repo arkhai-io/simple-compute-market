@@ -21,6 +21,7 @@ from arkhai_api_selling.publication import (
 )
 from arkhai_api_selling.quota_listing import QuotaPool, prepare_listing_binding
 from tests.bundles import CLAIMANT, DOMAIN, EXAMPLE, example_chain
+from tests.routed import Authority, Storefront
 
 COUNT = LISTING_PAGE + 50
 SITE = "quota"
@@ -241,6 +242,22 @@ async def test_a_pool_whose_declarations_do_not_resolve_closes_and_reopens_nothi
 
     assert await unresolvable.reopen_after_capacity_change(client, {(SITE, "quota-a"): 5}) == []
     assert await _statuses(client) == {"closed": COUNT}
+
+
+async def test_a_withdrawn_route_in_a_pool_that_does_not_resolve_is_closed_by_the_source_pass(
+    tmp_path,
+):
+    authority = Authority(backing="unbacked")
+    authority.route("route-a", "alpha")
+    store = Storefront(tmp_path / "derived.db", authority, offers=[{"product": "alpha"}])
+    await store.cycle()
+    (listing_id,) = await store.statuses()
+
+    authority.backing = "no-such-backing"
+    authority.route("route-a", "alpha", enabled=False)
+
+    assert await store.publication.close_on_source_mismatch(store.db) == [listing_id]
+    assert await store.statuses() == {listing_id: ("closed", "reconciliation")}
 
 
 _A = "https://registry-a.example"

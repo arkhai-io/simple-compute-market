@@ -235,7 +235,8 @@ its seller's state is carried, and their reopen knows nothing of an offer, a
 pause, or a listing never published. The cycle judges exhaustion before the
 reasons it holds a listing for, so a held listing whose route has no unit
 left still closes, except one whose route's pool declarations do not resolve:
-its backing cannot be read, so the cycle holds it, and an acceptance against
+its backing cannot be read, so the cycle holds it, unless its route is not
+enabled, which closes it as a withdrawn source (D6); an acceptance against
 it is refused as a declared mismatch until the pool resolves. Such a listing
 is held whether derived or earlier (D10), neither closed nor refreshed,
 because an unknown declaration is not a withdrawn one (`storefront-publication`,
@@ -397,8 +398,9 @@ A route is removed by registering it `enabled: false`. Its records stay, since
 grants name its resource id, and no route is deleted.
 
 A disabled route, or one the projection no longer carries, closes its listing
-as a withdrawn source, backed or not, and refuses an acceptance against it as
-a declared mismatch. The storefront reads the projected route's own `enabled`
+as a withdrawn source, backed or not, and whether or not its pool's
+declarations resolve, since the route's own `enabled` is read apart from
+them; it refuses an acceptance against it as a declared mismatch. The storefront reads the projected route's own `enabled`
 on the declared side of the source check. Exhaustion remains the availability
 close of a backed listing alone. Reusing the exhaustion rule would leave an
 unbacked route's listing open, because the backing check asks availability

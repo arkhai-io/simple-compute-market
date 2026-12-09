@@ -248,7 +248,7 @@ last complete generation, and a site never loaded MUST decide nothing.
 Where a storefront derives its listings, the derivation cycle alone MUST
 close and reopen them, one pass at a time: it MUST close an exhausted backed
 listing whatever else holds it, but MUST hold one whose route's pool
-declarations do not resolve, against which an acceptance is refused as a
+declarations do not resolve while its route is enabled, against which an acceptance is refused as a
 declared mismatch, and a failed delivery's release MUST reopen
 only through an entry that closes and then reopens existing listings on the
 availability it is given.
@@ -258,7 +258,8 @@ listing unless the route is not enabled, and an acceptance against it MUST be
 refused as a declared mismatch naming the site's problem. A route that is not
 enabled, or that the projection carries with neither its view nor a problem
 building it, MUST close its listing as a withdrawn source whether or not the
-listing's backing bounds availability, and an acceptance against such a
+listing's backing bounds availability and whether or not its pool's
+declarations resolve, and an acceptance against such a
 listing MUST be refused as a declared mismatch; the storefront MUST read the
 route's own enabled state from the projection. A listing so closed MUST reopen
 under the same identity when its route is enabled again, unless its seller
@@ -670,6 +671,12 @@ listing, naming the offers and the route-definitions document that replace it.
 - **WHEN** a route's predecessors were all closed by reconciliation, one of
   them paused
 - **THEN** the successor is bound paused
+
+#### Scenario: A withdrawn route's pool cannot be resolved
+
+- **WHEN** a cycle reads an open derived listing whose route is registered as
+  not enabled and whose pool declarations do not resolve
+- **THEN** the listing closes as a withdrawn source
 
 #### Scenario: A derived listing's pool cannot be resolved
 
