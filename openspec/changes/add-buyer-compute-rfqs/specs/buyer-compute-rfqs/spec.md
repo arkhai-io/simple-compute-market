@@ -77,7 +77,7 @@ At startup the registry MUST derive an RFQ declaration from the active filter sp
 
 ### Requirement: The registry serves the RFQ declaration
 
-The registry MUST serve the declaration at `GET /rfqs/filter-spec` as a signed read carrying its own `version` and ETag, `derived_from` naming the listing schema's `id`, `version` and ETag, `rfq_shape` as the JSON Schema of an RFQ body, and its filters. An RFQ search carrying a stale ETag MUST be answered 412.
+The registry MUST serve the declaration at `GET /rfqs/filter-spec` as a signed read carrying its own `version` and ETag, `derived_from` naming the listing schema's `id`, `version` and ETag, `rfq_shape` as the JSON Schema of an RFQ body, and its filters. An RFQ search MUST carry the declaration's ETag as the query parameter `filter_spec_etag`, which the request's signature covers, as listing search does; a search carrying a stale one MUST be answered 412, and a search carrying an `If-Match` header MUST be refused.
 
 #### Scenario: A client reads the declaration
 
@@ -86,8 +86,13 @@ The registry MUST serve the declaration at `GET /rfqs/filter-spec` as a signed r
 
 #### Scenario: The declaration changed
 
-- **WHEN** an RFQ search carries the ETag of an earlier declaration
+- **WHEN** an RFQ search carries the ETag of an earlier declaration as `filter_spec_etag`
 - **THEN** the registry answers 412 without evaluating it
+
+#### Scenario: A search sends its ETag as If-Match
+
+- **WHEN** an RFQ search carries the declaration's ETag in an `If-Match` header
+- **THEN** the registry refuses it, naming `filter_spec_etag`, without evaluating it
 
 ### Requirement: An RFQ document is closed and every field is optional
 
@@ -119,17 +124,22 @@ An RFQ body MUST validate against `rfq_shape`: `requirements`, `node_count`, `re
 
 ### Requirement: An RFQ names regions by code
 
-`regions` MUST hold at most 32 codes. A two-letter code MUST be an ISO 3166-1 alpha-2 country, a three-digit code a UN M49 area, both from the registry's packaged snapshot; any other value MUST match `[A-Za-z0-9._-]{1,64}` and is a cloud-region code. An unknown country or area MUST be refused.
+`regions`, when present, MUST hold 1 to 32 regions; an empty list MUST be refused. A two-letter value MUST be an ISO 3166-1 alpha-2 country and a three-digit value a UN M49 area, both from the registry's packaged snapshot, and an unknown country or area MUST be refused. Any other value MUST be trimmed text of 1 to 64 characters with no control character, and is an opaque region token the registry does not validate further.
 
 #### Scenario: Regions mix kinds
 
-- **WHEN** an RFQ states `regions` `["DE", "150", "eu-central-1"]`
-- **THEN** the registry accepts a country, an area and a cloud-region code
+- **WHEN** an RFQ states `regions` `["DE", "150", "eu-central-1", "Northern Virginia"]`
+- **THEN** the registry accepts a country, an area and two opaque region tokens
 
 #### Scenario: An unknown area
 
 - **WHEN** an RFQ states the region `999`
 - **THEN** the registry refuses it, naming the value
+
+#### Scenario: An empty list of regions
+
+- **WHEN** an RFQ states `regions` `[]`
+- **THEN** the registry refuses it, naming the field
 
 ### Requirement: An RFQ's note appears only in its detail
 
@@ -184,7 +194,7 @@ RFQ search MUST take `limit`, default 50 and at most 200, and `offset`, MUST ord
 
 ### Requirement: What a reader sees follows its part in the RFQ
 
-RFQ reads MUST be signed reads from any self-generated key under the read roles, and with `REGISTRY_REQUIRE_READ_API_KEY` on MUST also need a read key. A search result MUST carry no party reference. The detail MUST carry the RFQ id, state, `respond_by`, `latest_respond_by` and `buyer_reference`, opaque and scoped to that RFQ. Only the owner MUST see responses and respondent references; a respondent MUST see only its own response and introduction.
+RFQ reads MUST be signed reads from any self-generated key under the read roles, and with `REGISTRY_REQUIRE_READ_API_KEY` on MUST also need a read key. A search result MUST carry no party reference. The detail MUST carry the RFQ id, state, `version`, `respond_by`, `latest_respond_by` and `buyer_reference`, opaque and scoped to that RFQ. Only the owner MUST see responses and respondent references; a respondent MUST see only its own response and introduction.
 
 #### Scenario: A non-party reads an RFQ
 
@@ -212,7 +222,7 @@ A closed, expired or taken-down RFQ MUST read as unknown to a non-party and MUST
 
 ### Requirement: Only an RFQ's deadline is editable
 
-The owner MAY move an open RFQ's deadline to any instant after now and no later than `latest_respond_by`, fixed at creation as creation time plus `REGISTRY_RFQ_MAX_HORIZON_SECONDS`; pending responses MUST keep their consent. No other field may change. A passed deadline MUST be terminal. Version, ownership and deadline MUST be checked within the write transaction.
+The owner MAY move an open RFQ's deadline to any instant after now and no later than `latest_respond_by`, fixed at creation as creation time plus `REGISTRY_RFQ_MAX_HORIZON_SECONDS`; pending responses MUST keep their consent. No other field may change. A passed deadline MUST be terminal. A deadline move MUST name the RFQ's `version` it read, and version, ownership and deadline MUST be checked within the write transaction. An RFQ's `version` MUST be 1 at creation and MUST be incremented by each deadline move, closure and takedown, and by no write to a response.
 
 #### Scenario: A deadline is moved past the horizon
 
@@ -223,6 +233,11 @@ The owner MAY move an open RFQ's deadline to any instant after now and no later 
 
 - **WHEN** the owner moves a deadline naming a version older than the RFQ's
 - **THEN** the registry refuses it as stale
+
+#### Scenario: A response arrives before a deadline move
+
+- **WHEN** the owner reads an RFQ, a respondent then responds to it, and the owner moves the deadline naming the version it read
+- **THEN** the registry applies the move
 
 ### Requirement: Closing an RFQ may name its replacement
 
@@ -310,7 +325,7 @@ A response's contact MUST be held through custody's `hold` under the response id
 
 ### Requirement: The deadline worker discards contacts and purges ended RFQs
 
-A pending response MUST read `expired` once its RFQ's deadline passes by the registry's clock. The `rfq_deadline` worker MUST discard the held contact of every response whose RFQ's deadline passed, every five minutes by default and at startup before any RFQ route is served, and MUST purge each RFQ, its responses and its records once `REGISTRY_RFQ_RETENTION_SECONDS` have passed since it ended.
+A pending response MUST read `expired` once its RFQ's deadline passes by the registry's clock. The `rfq_deadline` worker MUST discard the held contact of every response whose RFQ's deadline passed, every five minutes by default and at startup before any RFQ route is served, and MUST purge each RFQ, its responses and its records once `REGISTRY_RFQ_RETENTION_SECONDS` have passed since it ended and every introduction of the RFQ is redacted or deleted, and not before.
 
 #### Scenario: A deadline passes
 
@@ -319,8 +334,13 @@ A pending response MUST read `expired` once its RFQ's deadline passes by the reg
 
 #### Scenario: An ended RFQ's retention passes
 
-- **WHEN** an RFQ ended more than the retention ago and the worker runs a cycle
+- **WHEN** an RFQ ended more than the retention ago, its introductions are redacted, and the worker runs a cycle
 - **THEN** the RFQ, its responses and its records are gone
+
+#### Scenario: The retention sweep is paused
+
+- **WHEN** `introduction_retention` is paused, an RFQ ended more than the retention ago still has an unredacted introduction, and `rfq_deadline` runs a cycle
+- **THEN** the RFQ, its responses and the introduction remain, and the pair still reads the introduction
 
 ### Requirement: The registry composes introduction custody
 
@@ -361,7 +381,7 @@ The registry MUST run `introduction_retention`, `introduction_rekey` and `rfq_de
 
 ### Requirement: An RFQ write's request is kept for the administrator
 
-The registry MUST keep the request record of each create, respond and select, and for respond and select the request's content digest, keyed to the RFQ and response and purged with them. It MUST NOT keep a respond or select body. A create's body MUST be stored verbatim as text and be the RFQ's only copy. No party route may serve a record.
+The registry MUST keep the request record of each create, as the identity capability's evidence record of a signed request, keyed to the RFQ and purged with it. A create's body MUST be stored verbatim as text and be the RFQ's only copy, so the record and the body verify offline. The registry MUST NOT keep a respond or select body or its digest; for each respond and select it MUST keep its own consent record, keyed to the response and purged with it, of the signer's principal and account, the request ID, the signing instant, the counterparty, the disclosure echoed and that consent was given. No party route may serve a record.
 
 #### Scenario: An operator proves authorship
 
@@ -371,7 +391,12 @@ The registry MUST keep the request record of each create, respond and select, an
 #### Scenario: A respondent reads its response
 
 - **WHEN** a respondent reads its own response
-- **THEN** the answer carries no request record
+- **THEN** the answer carries no request record and no consent record
+
+#### Scenario: An operator reads what a respondent consented to
+
+- **WHEN** an administrator reads an RFQ with a selected response
+- **THEN** the answer carries the response's consent record naming the respondent's principal, the buyer reference it named and the disclosure it echoed, and no contact
 
 ### Requirement: An operator can take an RFQ down
 
@@ -395,6 +420,20 @@ The registry MUST keep the request record of each create, respond and select, an
 
 - **WHEN** an administrator reads an RFQ with a pending and a selected response
 - **THEN** the answer carries both states and their records, and no contact
+
+### Requirement: Each party lists its own RFQs and responses
+
+`rfq.list_own` MUST answer the caller's RFQs and `rfq.responses.list_own` the caller's responses, in every state until purge, paged as RFQ search is. Each `rfq.list_own` entry MUST carry the RFQ id, state, `respond_by`, `version`, creation time and `request_id`; each `rfq.responses.list_own` entry the response id, the RFQ id, state, node count, creation time and `request_id`. `request_id` MUST be the `Market-Request-ID` of the write that created the entry, and MUST be served only to the entry's owner.
+
+#### Scenario: An uncertain create is resolved
+
+- **WHEN** a buyer's create is answered `exact_retry_outcome_unknown` after it applied, beside an identical RFQ the buyer created earlier
+- **THEN** `rfq.list_own` holds one entry whose `request_id` is the create's request ID
+
+#### Scenario: Another reader lists RFQs
+
+- **WHEN** a principal other than an RFQ's owner searches or reads that RFQ
+- **THEN** no answer carries its `request_id`
 
 ### Requirement: Each RFQ route declares its exact retry
 

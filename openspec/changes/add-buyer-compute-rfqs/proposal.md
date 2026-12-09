@@ -29,8 +29,9 @@ change is implemented from `dev` and reads that branch only for reference (desig
   key (D2).
 - **RFQs are read as listings are**: signed reads from any self-generated key. Search
   results omit the note and every party reference (D3).
-- **Region has one name.** A region is a country, a UN M49 area or a cloud-region code;
-  RFQs carry a list of them and match by containment (D7).
+- **Region has one name.** A region is a country, a UN M49 area or an opaque region token,
+  such as a provider's own region name; RFQs carry a list of them, countries and areas
+  matching by containment and a token only itself (D7).
 - **Sellers search RFQs in their own direction**, with range filters for every numeric
   requirement, a target-rate floor, a start-date filter and two new filter value types,
   `utc_instant` and `region` (D8).
@@ -46,7 +47,8 @@ change is implemented from `dev` and reads that branch only for reference (desig
 - **RFQs are switched on explicitly**: off by default in the service, on by default in the
   chart. A registry switched off winds down and never refuses to start (D13).
 - **Only the deadline is editable**; any other change is close and repost (D15).
-- **The registry keeps proof of authorship and consent** for its administrator (D16), and
+- **The registry keeps proof of authorship, and its own record of consent,** for its
+  administrator (D16), and
   **an operator can take an RFQ down** (D17).
 - **Each route declares its exact retry** (D18); **records are bounded and capped, and
   ended RFQs are purged** after a retention (D19). This change adds no request-body limit
@@ -86,8 +88,8 @@ change is implemented from `dev` and reads that branch only for reference (desig
   and a changed key cannot carry them.
 - Registry write hardening, an unowned gap, owns a request-body limit (D20) and revisits
   the note's bound.
-- Unsigned public reads of listings and RFQs, and city and cloud-region geography, are
-  recorded as unowned gaps.
+- Unsigned public reads of listings and RFQs, and city and cloud-region geography with
+  matching across several known region formats, are recorded as unowned gaps.
 
 ## Permanent documentation impact
 

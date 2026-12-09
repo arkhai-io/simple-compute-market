@@ -31,7 +31,7 @@ The pieces this design composes have landed on `dev`:
 Three facts of the registry shape the design. The registry is typed per deployment by
 configuration, not by code: its filter specification states a schema identity and version,
 validates every publication against its `listing_shape` JSON Schema, and is versioned by an
-ETag clients send as `If-Match`; buyer domain commands query only registries whose schema
+ETag clients send as the signed query parameter `filter_spec_etag`; buyer domain commands query only registries whose schema
 identity they understand. The listing schema is open — `additionalProperties: true` and
 open strings such as `cpu_type` — and its filters are written in a buyer's search
 direction. And the registry has no Python model of a listing: each domain models the
@@ -48,7 +48,9 @@ never merged. That branch is abandoned: this change is implemented on its own br
 `dev`, and the abandoned branch is read only for the sections D23 names. This design was
 settled with the owner from 2026-12-06 to 2026-12-09. The discussion numbered its
 decisions in the order it took them, so the labels in `interventions.jsonl` (`D0`, `D2`,
-`D3`, `D4`, `D8`, `D9`, `cadence`) are the discussion's, not the headings below.
+`D3`, `D4`, `D8`, `D9`, `cadence`) are the discussion's, not the headings below. The triage of
+design review 20 amended D3, D4, D7, D8, D15, D16, D18 and D19; each amendment names its
+finding (`20 F1` to `20 F8`).
 
 ## Decisions
 
@@ -92,11 +94,12 @@ What a reader sees follows its part in the RFQ, never whether it signed:
 - **Search results** carry the published request without the note (D5) and without any
   party reference.
 - **The detail** carries the published request, the note, the registry's identity, the RFQ
-  id, the state, `respond_by`, `latest_respond_by` (D15) and `buyer_reference`, the
+  id, the state, `version` (D15), `respond_by`, `latest_respond_by` (D15) and `buyer_reference`, the
   buyer's opaque reference scoped to that RFQ, which a respondent binds its consent to
   (D10). It links nothing across RFQs.
 - **The owner** also sees every response with its respondent's reference, and its
-  introductions; **a respondent** sees its own response and introduction.
+  introductions; **a respondent** sees its own response and introduction. Each party's own
+  list reads carry the request ID of the write that created each entry (D18).
 - A closed, expired or taken-down RFQ reads as unknown to a non-party; parties keep their
   terminal history until the RFQ is purged (D19).
 
@@ -129,7 +132,10 @@ declaration from the active filter specification:
   omitted field states no requirement.
 
 The registry serves the declaration at `GET /rfqs/filter-spec` with its own `version` and
-ETag; a stale `If-Match` on a search is answered 412. It names the listing schema it came
+ETag. A search carries that ETag as the query parameter `filter_spec_etag`, which the request's
+signature covers, as listing search does; a stale one is answered 412, and an `If-Match` header
+is refused as listing search refuses it, since the version 3 profile does not sign it
+(20 F1). It names the listing schema it came
 from as `derived_from: {id, version, etag}`, carries `rfq_shape`, the JSON Schema of an RFQ
 body, so a typed client validates before sending, and carries the filters of D8. The CLI's
 RFQ commands check `derived_from.id` against the schema identities the buyer's domain
@@ -197,16 +203,22 @@ seconds on the wire, which the registry uses only on its administrator's time ro
 
 ### D7 — One name for where compute is: region
 
-The concept has one name. A region is an ISO 3166-1 alpha-2 country, a UN M49 area, or a
-cloud-region code, written as a bare code whose form gives its kind: two letters a
-country, three digits an M49 area, and anything else matching `[A-Za-z0-9._-]{1,64}` and
-neither of the first two forms a cloud-region code. An RFQ carries `regions`, at most 32
-alternatives it would accept; a listing keeps its single `region`, free text until
-`search-rfqs-in-the-database` gives it a code's value. Bare codes keep the listing field's
+The concept has one name. A region is an ISO 3166-1 alpha-2 country, a UN M49 area, or an
+opaque region token, written as a bare string whose form gives its kind: two letters a
+country, three digits an M49 area, and any other trimmed text of 1 to 64 characters with no
+control character an opaque token — a cloud or neocloud region's own name, such as
+`eu-central-1` or `Northern Virginia`. A two-letter or three-digit value the packaged
+snapshot does not know is refused, since its form claims a country or an area. An RFQ carries
+`regions`, 1 to 32 alternatives it would accept; an empty list is refused, as an omitted one
+already states no requirement. A listing keeps its single `region`, free text until
+`search-rfqs-in-the-database` gives it a code's value. Bare strings keep the listing field's
 type, so that change alters values, not shape.
 
-Countries and M49 areas match by containment (D8); a cloud-region code matches only
-itself, with no geographic mapping. The code tables are a packaged snapshot with its source
+Countries and M49 areas match by containment (D8); an opaque token matches only itself,
+exactly, with no geographic mapping and no validation of its form beyond the bound
+(20 F2). Most sellers are independent neoclouds with no standard region codes, so the MVP
+does not tell a provider's code from a word; matching several known region formats at once
+is recorded in the change index's geography row, after the Goal 9 MVP. The code tables are a packaged snapshot with its source
 and version, so search never depends on an upstream service; planning confirms the source's
 licence — the UN M49 table or CLDR's territory containment — before choosing it.
 
@@ -214,6 +226,9 @@ Rejected:
 
 - `locations` beside `region`: two names for one concept.
 - Typed `{kind, code}` objects: they change the listing field's type when listings align.
+- Provider-qualified cloud codes (`aws:eu-central-1`), a separator-or-digit rule, or a
+  packaged list of cloud codes, so that a word such as `Germany` is refused (20 F2): each
+  is engineering for the major clouds, whose codes few sellers here use.
 - Aligning listings in this change: it takes `search-rfqs-in-the-database`'s work and adds
   storefront publication's boundary.
 - GeoNames cities and cloud-region geography from provider catalogues: several data sources
@@ -235,11 +250,12 @@ The registry's own filters: `node_count` and `term_seconds` as ranges with bare 
 bounds; `region` over `$.regions[*]`; and `start_from` over `$.start_window.latest`, a lower
 bound — "I can start on X" finds RFQs whose latest start is at or after X.
 
-Two value types join the filter grammar. **`utc_instant`** compares parsed UTC instants and
-refuses a malformed value in a query or a document. **`region`** checks that each value has a
-region code's form and matches by containment: a query value matches an RFQ region it equals,
+Two value types join the filter grammar. **`utc_instant`** compares parsed UTC instants; a
+query bound that does not parse is refused, and a stored value that does not parse is no value,
+so `on_missing` decides it, as a malformed decimal in a listing is today (20 F8). **`region`**
+checks that each value has a region's form (D7) and matches by containment: a query value matches an RFQ region it equals,
 contains, or is contained by, so `region=DE` finds RFQs stating `DE`, `155`, `150` or `001`,
-and `region=150` finds `150`, its members and `001`; a cloud-region code matches only itself.
+and `region=150` finds `150`, its members and `001`; an opaque token matches only itself.
 The query compiler passes a `region` filter's values as `in`; only the registry expands them.
 
 An omitted requirement fails a specific filter (`on_missing: fail`), so a specific search
@@ -420,23 +436,37 @@ registry, so respondents find it. A deadline that has passed is terminal. Versio
 ownership and the deadline are checked inside the write transaction, so a stale move or a
 race with closure cannot change the outcome.
 
+The RFQ's `version` is in its detail for every signed reader and in the owner's `rfq.list_own`
+entries (20 F4). It is 1 at creation and is incremented by each write to the RFQ itself: a
+deadline move, closure and takedown. A write to a response — a response, a withdrawal, a
+dismissal or a selection — does not change it, so a respondent's activity never makes the
+buyer's deadline move stale. A deadline move names the version it read.
+
 Rejected: editing any field with terms revisions and a reconfirmation route, whose
 reconfirmation was a new response, so revisions bought only a stable identifier.
 
 ### D16 — The registry keeps proof of authorship and consent, for its administrator
 
-The registry keeps the request record — every value the signature covered, the certificate
-included when the request carried one — of each create, respond and select, in
-`rfq_write_records` keyed to the RFQ and the response and purged with them. A respond or
-select record also keeps the request's content digest, so its signature verifies without its
-body; their bodies carry contacts and are never kept. The create's body is stored verbatim as
-text and is the RFQ's only copy, parsed when served with the registry's fields laid over it
-from columns; it is text, not a JSON column, because a PostgreSQL `jsonb` column would
-reformat the bytes the signature covers.
+The registry keeps the request record of each create — every value the signature covered,
+the certificate included when the request carried one, as the identity specification's
+evidence record has it — in `rfq_write_records`, keyed to the RFQ and purged with it. The
+create's body is stored verbatim as text and is the RFQ's only copy, parsed when served with
+the registry's fields laid over it from columns; it is text, not a JSON column, because a
+PostgreSQL `jsonb` column would reformat the bytes the signature covers. The record and the
+body verify offline, so authorship of what was published never rests on the registry's word.
+
+A respond or select body carries a contact and is never kept, so its signed message cannot be
+kept as evidence: the identity specification's record needs the exact body, and a digest of
+it proves only that some bytes were signed (20 F3). For each respond and
+select the registry keeps instead its own consent record, keyed to the response and purged
+with it: the signer's principal and account, the request ID, the signing instant, the
+counterparty named, the disclosure echoed and that consent was given — the values the
+registry validated before acting. It is the registry's attestation, not an offline-verifiable
+proof; the registry is the party that shares the contact, so it trusts no one new.
 
 No party route serves a record. The administrator's RFQ read (D17) returns them, so an
-operator can show who signed what was published and that each contact was shared with
-consent.
+operator can show who signed what was published, and what each party consented to as the
+registry recorded it.
 
 Rejected:
 
@@ -450,6 +480,15 @@ Rejected:
   and disclose nothing.
 - Canonical JSON required of clients: the canonicalizer would be pinned for every record
   kept.
+- A respond or select record with the body's digest in place of its body (20 F3): the
+  digest cannot show what was consented to, and the identity specification's evidence record
+  keeps no digest.
+- The signed respond and select bodies kept encrypted in custody beside the contact (20 F3):
+  offline-verifiable consent for as long as the contact is held, at the cost of a change to
+  custody's interface and a reveal policy for bodies holding contacts; operator-independent
+  proof of consent is not needed for the MVP.
+- A separately signed, contact-free consent statement (20 F3): it splits one consenting write
+  into two.
 
 ### D17 — An operator can take an RFQ down
 
@@ -477,6 +516,20 @@ operation, out of scope.
 | introduction read and end | `RERUN` | As on the storefronts (custody D28) |
 | searches and reads | `RERUN` | |
 
+The two reads that show whether a create or a respond applied, after an answer of
+`exact_retry_outcome_unknown`, are each party's own lists, paged as search is and holding the
+caller's items in every state until purge (20 F5):
+
+- **`rfq.list_own`**, the owner's RFQs: each entry the RFQ id, state, `respond_by`, `version`,
+  creation time and `request_id`;
+- **`rfq.responses.list_own`**, the respondent's responses: each entry the response id, the
+  RFQ id, state, node count, creation time and `request_id`.
+
+`request_id` is the `Market-Request-ID` of the write that created the entry, read from the
+create's request record or the respond's consent record (D16), and only the entry's owner
+sees it. A caller finds the request ID it sent, so it knows exactly whether that write applied,
+even beside an identical RFQ it posted earlier.
+
 A `select` retry is answered as applied from custody's record before any check that governs
 only whether a new selection may apply, the deadline included. Each `RERUN` mutation is
 proven by the identity specification's test: the request, a later write to the same
@@ -492,16 +545,21 @@ resource, then the request's exact retry, finding the later write intact.
 | `REGISTRY_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL` | 100 | Checked in the creating transaction |
 | `REGISTRY_RFQ_RETENTION_SECONDS` | 90 days after an RFQ ends | At least the introduction window; startup refuses a shorter value |
 
-Field bounds: the note at most 1,000 characters (D5); `regions` at most 32 (D7);
+Field bounds: the note at most 1,000 characters (D5); `regions` 1 to 32 (D7);
 `node_count` 1 to 1,000,000; `term_seconds` 3,600 to 315,360,000; requirements typed and
 closed (D4); assets by D9's pattern; contacts by custody's validator (16 entries, values of
 at most 512 characters). The caps catch runaway agents; admission (D2) is what makes abuse
 costly.
 
 A closed, expired or taken-down RFQ, its responses and its records are purged by
-`rfq_deadline` once the retention has passed since it ended, so parties keep their terminal
-history that long, state kept for audit being retained by time
+`rfq_deadline` once the retention has passed since it ended and every introduction it
+authorizes is redacted or deleted, so parties keep their terminal history that long, state
+kept for audit being retained by time, and never leaving a reference dangling
 ([`persistence.md`, "State kept for notification or audit is retained by time"](../../../docs/guidance/engineering/persistence.md#state-kept-for-notification-or-audit-is-retained-by-time)).
+The introductions condition holds while `introduction_retention` is paused, so an RFQ is
+never purged while custody holds a live introduction the registry authorizes from its parties
+(20 F6); the purge catches up when the sweep resumes. The startup check on the two retentions
+remains, so with both workers running the condition never delays a purge.
 
 ### D20 — This change adds no request-body limit
 
@@ -596,15 +654,17 @@ write hardening is designed.
 
 - **Unit:** the derivation of the declaration from the listing schema, its startup refusals
   and the projection of each filter kind; the `utc_instant` and `region` value types,
-  containment in both directions, and a cloud code matching only itself; the region code
-  forms; the asset pattern; the storefronts' asking-rate check.
+  containment in both directions, and an opaque token matching only itself; the region
+  forms, an unknown country or area refused, and an empty `regions` refused; the asset pattern; the storefronts' asking-rate check.
 - **Integration, against the real registry application on SQLite and, through the
   PostgreSQL gate, on PostgreSQL:** create with every field omitted and with each present;
   defaults, the horizon and the caps under concurrency; search with each filter, paging and
-  a stale `If-Match`; the reader views; the one-pending rule contended from two sessions;
+  a stale `filter_spec_etag`; the reader views, `version` and the owner's lists with their
+  `request_id`; a deadline move after a response, not stale; the one-pending rule contended from two sessions;
   selection racing withdrawal, dismissal, closure and takedown; stale consent refused; the
   deadline worker, the retention sweep and the purge stepped through their controls under
-  injected time; the switch on and off, and switching off while custody holds contacts;
+  injected time, and the purge waiting on an unredacted introduction while the retention sweep
+  is paused; the switch on and off, and switching off while custody holds contacts;
   restore redaction; exact retries per D18; the records of D16; account-granted writes and
   the `admission_required` refusal through the typed client (D22). Custody's store tests
   run on PostgreSQL.
