@@ -91,6 +91,29 @@ change is implemented from `dev` and reads that branch only for reference (desig
 - Unsigned public reads of listings and RFQs, and city and cloud-region geography with
   matching across several known region formats, are recorded as unowned gaps.
 
+## New paths
+
+The paths this change creates, beside the new capability's `architecture.md`, `configuration.md`
+and `testing.md` in its specification directory and the lane scenario `test_buyer_rfq.py` in the
+VM lane's scenarios:
+
+- `core/registry/src/core_registry/rfq_declaration.py`
+- `core/registry/src/core_registry/rfqs.py`
+- `core/registry/src/core_registry/rfq_records.py`
+- `core/registry/src/core_registry/rfq_responses.py`
+- `core/registry/src/core_registry/rfq_deadline.py`
+- `core/registry/src/core_registry/custody.py`
+- `core/registry/src/core_registry/api/rfq_routes.py`
+- `core/registry/tests/unit/test_rfq_declaration.py`
+- `core/registry/tests/integration/test_rfq_declaration.py`
+- `core/registry/tests/integration/test_rfqs.py`
+- `core/registry/tests/integration/test_rfq_custody.py`
+- `core/registry/tests/integration/test_rfq_responses.py`
+- `core/registry/tests/integration/test_rfq_takedown.py`
+- `core/buyer/src/core_buyer/rfq_cli.py`
+- `core/buyer/tests/unit/test_rfq_cli.py`
+- `helm/charts/registry/values.schema.json`
+
 ## Permanent documentation impact
 
 - [x] The repository's architecture document
@@ -100,47 +123,71 @@ change is implemented from `dev` and reads that branch only for reference (desig
 
 ### Knowledge to promote
 
-- D1: principal ownership to the new `buyer-compute-rfqs` specification and
-  `docs/development/ARCHITECTURE.md`.
-- D2: account-granted RFQ writes and their roles to `buyer-compute-rfqs`.
-- D3: signed reads and what each reader sees to `buyer-compute-rfqs` and
-  `docs/buyer-quickstart.md`.
-- D4: the derived declaration to `buyer-compute-rfqs` and the `registry-discovery`
-  companion, and the term RFQ to `docs/development/ARCHITECTURE.md`.
-- D5: the note to `buyer-compute-rfqs`.
-- D6: the RFQ's terms to `buyer-compute-rfqs`; canonical units on the wire, display units
-  in clients, to `docs/guidance/engineering/messaging.md`.
-- D7: the region concept and its code forms to `buyer-compute-rfqs`, `registry-discovery`
-  and `docs/development/ARCHITECTURE.md`.
-- D8: RFQ filters to `buyer-compute-rfqs`; the `utc_instant` and `region` value types to
-  `registry-discovery`.
-- D9: listing schema v10 to `registry-discovery` and the storefronts' check to
-  `storefront-publication`.
-- D10: consent binding and introductions to `buyer-compute-rfqs` and
-  `docs/buyer-quickstart.md`.
-- D11: contacts held in custody and the deadline worker to `buyer-compute-rfqs`.
-- D12: the registry's custody composition to `buyer-compute-rfqs`, the PostgreSQL dialect
-  to `introduction-custody`, the settings to `registry-discovery`'s configuration and
-  `docs/development/DEPLOYMENT_AND_CONFIG.md`, and its procedures to
-  `docs/operator-handbook.md`.
-- D13: the switch to `buyer-compute-rfqs`, `registry-discovery`'s configuration and
-  `docs/development/DEPLOYMENT_AND_CONFIG.md`; a subsystem switched off winds down rather
-  than refusing to start, to `docs/guidance/engineering/implementation.md`, "Operator
-  lifecycle controls".
-- D14: the descriptor's `rfqs` to `registry-discovery` and `buyer-compute-rfqs`.
-- D15: deadline-only edits to `buyer-compute-rfqs`.
-- D16: request records for the administrator to `buyer-compute-rfqs`.
-- D17: takedown to `buyer-compute-rfqs` and `docs/operator-handbook.md`.
-- D18: each route's exact retry to `buyer-compute-rfqs`.
-- D19: bounds, caps and retention to `buyer-compute-rfqs` and `registry-discovery`'s
-  configuration.
-- D20: the unbounded body read ahead of admission to the `registry-discovery` companion's
-  current limits.
-- D21: the flow ending at the introduction to `buyer-compute-rfqs` and
-  `docs/development/ROADMAP.md`, Goal 9.
-- D22: the RFQ lane to `docs/development/TESTING.md`, and the typed-client proof of
-  account-granted writes to `buyer-compute-rfqs`'s testing guidance.
+The new capability's documents are `openspec/specs/buyer-compute-rfqs/spec.md` (by the
+archive), `architecture.md`, `configuration.md` and `testing.md`; "the companion" below is
+its `architecture.md`.
+
+- D1: principal ownership to `buyer-compute-rfqs`' spec and companion, and to
+  `docs/development/ARCHITECTURE.md`, "Terms".
+- D2: account-granted RFQ writes and their roles to `buyer-compute-rfqs`' spec and
+  companion, and `openspec/specs/registry-discovery/architecture.md`, "Write admission".
+- D3: signed reads and what each reader sees to `buyer-compute-rfqs`' spec and companion,
+  and `docs/buyer-quickstart.md`, a new "8. Request compute".
+- D4: the derived declaration to `buyer-compute-rfqs`' spec and companion and
+  `openspec/specs/registry-discovery/architecture.md`, "Discovery-schema authority"; the
+  term RFQ to `docs/development/ARCHITECTURE.md`, "Terms".
+- D5: the note to `buyer-compute-rfqs`' spec and companion.
+- D6: the RFQ's terms to `buyer-compute-rfqs`' spec and companion; canonical units on the
+  wire, display units in clients, to `docs/guidance/engineering/messaging.md`, a new
+  "Values travel in canonical units".
+- D7: the region concept and its forms to `buyer-compute-rfqs`' spec and companion,
+  `openspec/specs/registry-discovery/architecture.md`, "Query-semantic concurrency", and
+  `docs/development/ARCHITECTURE.md`, "Terms" and "One name per concept".
+- D8: RFQ filters to `buyer-compute-rfqs`' spec and companion; the `utc_instant` and
+  `region` value types to `registry-discovery`'s spec and
+  `openspec/specs/registry-discovery/architecture.md`, "Query-semantic concurrency".
+- D9: listing schema v10 to `registry-discovery`'s spec and
+  `openspec/specs/registry-discovery/architecture.md`, "Discovery-schema authority"; the
+  storefronts' check to `storefront-publication`'s spec and
+  `openspec/specs/storefront-publication/architecture.md`, "Asking rates".
+- D10: consent binding and introductions to `buyer-compute-rfqs`' spec and companion, and
+  `docs/buyer-quickstart.md`, "8. Request compute".
+- D11: contacts held in custody and the deadline worker to `buyer-compute-rfqs`' spec and
+  companion.
+- D12: the registry's custody composition to `buyer-compute-rfqs`' spec, companion and
+  `configuration.md`; the PostgreSQL dialect to `introduction-custody`'s spec and
+  `openspec/specs/introduction-custody/architecture.md`, "The schema and the store"; the
+  registry's settings and Secret mount to `docs/development/DEPLOYMENT_AND_CONFIG.md`,
+  "Kubernetes: ConfigMap and Secret mounting"; the PostgreSQL gate to
+  `docs/development/TESTING.md`, "2. Integration Tests"; its procedures to
+  `docs/operator-handbook.md`, a new "RFQs on a registry".
+- D13: the switch and wind-down to `buyer-compute-rfqs`' spec, companion and
+  `configuration.md`, `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Kubernetes: ConfigMap
+  and Secret mounting", and `docs/operator-handbook.md`, "RFQs on a registry"; the
+  development keyset to `openspec/specs/introduction-custody/configuration.md`, "The
+  development keysets"; a subsystem switched off winds down rather than refusing to start,
+  to `docs/guidance/engineering/implementation.md`, "Operator lifecycle controls".
+- D14: the descriptor's `rfqs` to `registry-discovery`'s spec,
+  `openspec/specs/registry-discovery/architecture.md`, "Self-description boundary", and
+  `openspec/specs/registry-discovery/configuration.md`, "Registry descriptor
+  configuration".
+- D15: deadline-only edits to `buyer-compute-rfqs`' spec and companion.
+- D16: request and consent records for the administrator to `buyer-compute-rfqs`' spec and
+  companion.
+- D17: takedown to `buyer-compute-rfqs`' spec and companion and `docs/operator-handbook.md`,
+  "RFQs on a registry".
+- D18: each route's exact retry to `buyer-compute-rfqs`' spec and companion.
+- D19: bounds, caps, retention and the purge to `buyer-compute-rfqs`' spec, companion and
+  `configuration.md`.
+- D20: the unbounded body read ahead of admission to
+  `openspec/specs/registry-discovery/architecture.md`, "Retained publication documents", its
+  current limit.
+- D21: the flow ending at the introduction to `buyer-compute-rfqs`' spec and companion and
+  `docs/development/ROADMAP.md`, "Goal 9 — Let buyers request compute and be introduced to
+  sellers who can supply it".
+- D22: the RFQ lane to `docs/development/TESTING.md`, "Private Service Dependencies", and
+  the typed-client proof of account-granted writes to `buyer-compute-rfqs`' `testing.md`.
 - D23: no permanent destination — it records where implementation starts.
-- The capability is indexed in `openspec/specs/README.md`, and its terms (RFQ, respondent,
-  buyer reference, region) go to `docs/development/ARCHITECTURE.md`, "Shared vocabulary
-  and identities".
+- The capability is indexed in `openspec/specs/README.md`, "Capabilities", and the RFQ flow
+  is a new "Requests for compute" under `docs/development/ARCHITECTURE.md`, "Major lifecycle
+  flows".

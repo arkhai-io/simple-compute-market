@@ -219,8 +219,11 @@ exactly, with no geographic mapping and no validation of its form beyond the bou
 (20 F2). Most sellers are independent neoclouds with no standard region codes, so the MVP
 does not tell a provider's code from a word; matching several known region formats at once
 is recorded in the change index's geography row, after the Goal 9 MVP. The code tables are a packaged snapshot with its source
-and version, so search never depends on an upstream service; planning confirms the source's
-licence — the UN M49 table or CLDR's territory containment — before choosing it.
+and version, so search never depends on an upstream service. Planning chose CLDR's territory
+containment and territory list, from a pinned CLDR release under the Unicode License v3, which
+admits redistribution with its notice: it states both the ISO 3166-1 alpha-2 countries and the
+M49 areas with their members in one maintained, versioned dataset. CLDR's two-letter groupings that are
+not countries (`EU`, `EZ`, `UN`, `QO`) are not regions.
 
 Rejected:
 
@@ -677,17 +680,22 @@ write hardening is designed.
 
 ## Design promotion record
 
+Planning settled each destination exactly; the proposal's "Knowledge to promote" names the
+file and heading for every decision, and closeout's promotion task writes them.
+
 | Accepted decision | Permanent location |
 |---|---|
-| D1–D8, D10, D11, D13–D19, D21 | The new `buyer-compute-rfqs` specification and companion; `openspec/specs/README.md` |
-| D3, D4, D7–D9, D13, D14, D20 | `openspec/specs/registry-discovery/spec.md` and its companion |
-| D12, D13, D19 | `openspec/specs/registry-discovery/configuration.md`; `docs/development/DEPLOYMENT_AND_CONFIG.md` |
-| D12 | `openspec/specs/introduction-custody/spec.md`, its companion and configuration |
-| D9 | `openspec/specs/storefront-publication/spec.md` |
-| D1, D4, D7 | `docs/development/ARCHITECTURE.md`, "Shared vocabulary and identities" (RFQ, respondent, buyer reference, region) |
-| D12, D17 | `docs/operator-handbook.md` |
-| D10, D3 | `docs/buyer-quickstart.md` |
+| D1–D8, D10, D11, D13, D15–D19, D21 | the capability's `spec.md` (by the archive) and a new `architecture.md` beside it; `openspec/specs/README.md`, "Capabilities" |
+| D12, D13, D19 | A new `configuration.md` beside the capability's specification |
+| D22 | A new `testing.md` beside the capability's specification; `docs/development/TESTING.md`, "Private Service Dependencies" |
+| D2, D4, D7–D9, D14, D20 | `openspec/specs/registry-discovery/spec.md` (by the archive) and `architecture.md`, "Write admission", "Discovery-schema authority", "Query-semantic concurrency", "Self-description boundary", "Retained publication documents" |
+| D14 | `openspec/specs/registry-discovery/configuration.md`, "Registry descriptor configuration" |
+| D12, D13 | `openspec/specs/introduction-custody/spec.md` (by the archive), `architecture.md`, "The schema and the store", and `configuration.md`, "The development keysets" |
+| D9 | `openspec/specs/storefront-publication/spec.md` (by the archive) and `architecture.md`, "Asking rates" |
+| D1, D4, D7 | `docs/development/ARCHITECTURE.md`, "Terms" and "One name per concept" (RFQ, respondent, buyer reference, region); a new "Requests for compute" under "Major lifecycle flows" |
+| D12, D13 | `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Kubernetes: ConfigMap and Secret mounting"; `docs/development/TESTING.md`, "2. Integration Tests" (the PostgreSQL gate) |
+| D12, D13, D17 | `docs/operator-handbook.md`, a new "RFQs on a registry" |
+| D3, D10 | `docs/buyer-quickstart.md`, a new "8. Request compute" |
 | D13 | `docs/guidance/engineering/implementation.md`, "Operator lifecycle controls": a subsystem switched off winds down with reduced function and never refuses to start over state it left behind |
-| D6 | `docs/guidance/engineering/messaging.md`: values are stored and exchanged in canonical units; units people think in are the clients' presentation |
-| D22 | `docs/development/TESTING.md` (the RFQ lane); the new capability's `testing.md` |
-| D5, D21, Goal 9 | `docs/development/ROADMAP.md`, Goal 9 |
+| D6 | `docs/guidance/engineering/messaging.md`, a new "Values travel in canonical units": values are stored and exchanged in canonical units; units people think in are the clients' presentation |
+| D5, D21, Goal 9 | `docs/development/ROADMAP.md`, "Goal 9 — Let buyers request compute and be introduced to sellers who can supply it" |
