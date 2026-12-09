@@ -23,6 +23,7 @@ from . import negotiate_cli as negotiate_module
 from . import service_cli as service_module
 from . import settle_cli as settle_module
 from . import end_cli as end_module
+from .common import COMPUTE_SCHEMA_ID
 from .config_cli import config_app
 from .introduction_cli import request_introduction
 from .listing_cli import listing_app
@@ -127,6 +128,7 @@ def _buyer_market_domain() -> MarketDomainContract:
             build_provision_terms=make_vm_provision_terms,
             select_policy=configured_buyer_policy,
             decode_result=base.codecs.result,
+            listing_schema_ids=frozenset({COMPUTE_SCHEMA_ID}),
         ),
     )
 
