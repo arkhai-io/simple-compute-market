@@ -13,26 +13,29 @@ The abandoned branch `feat/buyer-compute-rfqs` is read only for the sections D23
 (`git show origin/feat/buyer-compute-rfqs:<path>`); nothing is merged from it, and none of
 the defects D23 lists may reappear.
 
-## 1. Listing schema version 10: bounded assets, `sla_min`, and the storefronts' check
+## 1. Listing schema version 10: a bounded asking-rate asset, `sla_min`, and the storefronts' check
 
-Delivers D9: every asset a compute listing carries is bounded to a code's form at the
-registry and before a storefront publishes, and listings gain `sla_min` ("Every listing
-asset is bounded to a code's form", "Listings can be searched by a minimum SLA", the
-MODIFIED "The compute schema carries a listing's asking rate"; storefront publication's
-"A storefront publishes only assets the registry admits" and the MODIFIED "A listing's
-asking rate is declared per shape"). Touches `core/registry/src/core_registry/filter-spec.yaml`,
-the repository's one copy of the compute filter specification (the registry image copies it,
-`core/registry/Dockerfile`), `core/registry/tests/`, `kit/resource-pools-contracts`
-(`market_resource_pools_contracts/asking_rates.py`, `__init__.py`), the storefronts' asking-rate
-reading and publication (`domains/vms/listings/src/arkhai_vms_listings/asking_rates.py` and
-`reconciler.py`; `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/site_reading.py`
-and `publication.py`; and wherever each builds its settlement options' prices and rate
-structures), and their tests.
+Replanned against the design settled after implementation's return (D9 bounds only the
+asking-rate asset); tasks 1.1 and 1.3 were replaced, and the notes below record the return.
 
-- [ ] 1.1 Move the compute filter specification to version 10: give `pricing.asking_rate.asset`, each `pricing.rate_structure` entry's `asset` and `settlement_options[].price.asset` the pattern `^[A-Za-z0-9:._-]{1,66}$` in `listing_shape`, add the additive `sla_min` range filter over `sla` (a lower bound, `alias_kind` per the grammar), bump `version` to 10, and update the test asserting version 9 (`core/registry/tests/unit/test_filter_spec.py`, `test_the_compute_listing_resource_requires_only_its_region`) (D9). A retained listing stored under version 9 is still served unchanged. Verify with application-integration cases in `core/registry/tests/integration/` through the typed client: an asking-rate asset `US dollars, negotiable` and a settlement option priced in `US dollars` each refused naming the field; a `0x`-address asset and `USD` accepted; `sla_min=99.5` returning listings whose `sla` is at least 99.5; a listing retained before the bump still served by search and read.
+Delivers D9: a compute listing's asking-rate asset is bounded to a code's form at the
+registry and before a storefront publishes, mechanism assets in rate structures and option
+prices keep their form, and listings gain `sla_min` ("Listings can be searched by a minimum
+SLA", the MODIFIED "The compute schema carries a listing's asking rate"; storefront
+publication's "A storefront publishes only asking-rate assets the registry admits" and the
+MODIFIED "A listing's asking rate is declared per shape"). Touches
+`core/registry/src/core_registry/filter-spec.yaml`, the repository's one copy of the compute
+filter specification (the registry image copies it, `core/registry/Dockerfile`),
+`core/registry/tests/`, `kit/resource-pools-contracts`
+(`market_resource_pools_contracts/asking_rates.py`, `__init__.py`), the storefronts'
+asking-rate reading (`domains/vms/listings/src/arkhai_vms_listings/asking_rates.py`;
+`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/site_reading.py`), and their
+tests.
+
+- [ ] 1.1 Move the compute filter specification to version 10: give `pricing.asking_rate.asset` the pattern `^[A-Za-z0-9:._-]{1,66}$` in `listing_shape`, leave each `pricing.rate_structure` entry's `asset` and `settlement_options[].price.asset` at version 9's `minLength: 1` (undoing the pattern section 1's work in progress put on them, and narrowing the version 10 comment it added to the asking-rate asset), add the additive `sla_min` range filter over `sla` (a lower bound, `alias_kind` per the grammar), bump `version` to 10, and update the test asserting version 9 (`core/registry/tests/unit/test_filter_spec.py`, `test_the_compute_listing_resource_requires_only_its_region`) (D9; the MODIFIED "The compute schema carries a listing's asking rate"). A retained listing stored under version 9 is still served unchanged. Verify with application-integration cases in `core/registry/tests/integration/test_listing_assets.py` through the typed client: an asking-rate asset `US dollars, negotiable` refused naming the field; a `0x`-address and a `USD` asking-rate asset accepted; a listing whose rate-structure entries and settlement option price are in `USD/6` accepted and served unchanged (replacing the work in progress's two cases refusing free text in those assets); `sla_min=99.5` returning listings whose `sla` is at least 99.5; a listing retained before the bump still served by search and read; and `tests/integration/test_listings.py::TestPublishOrder::test_rate_option_naming_approval_window_round_trips` passing again.
 - [ ] 1.2 Add `ASSET_PATTERN`, the one copy of the pattern storefronts read, to `market_resource_pools_contracts.asking_rates`, exported from the package, and make `_token_problem` for `asset` refuse a value outside it, so an asking-rate declaration or override naming such an asset is unreadable and holds its pool as a malformed declaration does today (D9; "A malformed asking-rate declaration holds its pool"). Verify in `kit/resource-pools-contracts/tests/unit/test_asking_rates.py`: `US dollar` is a problem naming `asset`, `USD`, `usd` and a `0x` address are not; and a unit case asserting `ASSET_PATTERN` equals the pattern the packaged compute filter specification declares for `pricing.asking_rate.asset`, read from the registry's packaged file, so the two copies cannot drift.
-- [ ] 1.3 Check every other asset a storefront publishes — each rate-structure entry's and each settlement option price's — against `ASSET_PATTERN` before publication in both storefronts, holding the pool and reporting it in system status as an unreadable declaration (D9; "A storefront publishes only assets the registry admits"). Verify in each storefront's tests (`domains/vms/storefront/tests/`, beside `test_listing_shape_resolution.py`; `domains/bare_metal/storefront/tests/test_http_publication_rates.py`): a pool whose declared asset is `US dollar` is held and reported unreadable, and one declaring `USD` publishes with that rate.
-- [ ] 1.4 Verification point: `make test-registry` (unit and application integration), `make -C kit/resource-pools-contracts test` (unit), the VM storefront's and the bare-metal suites (`make domains-test-storefront`, `make domains-test-bare-metal`) pass, and `change-workflow run pre-commit add-buyer-compute-rfqs` reports no failure. End-to-end: every lane's publication scenarios publish under version 10 — `e2e_listing_shapes` and `e2e_vm_introduction` in the VM lane, `e2e_bare_metal_publication` in the bare-metal lane; none exercises a refused asset, and none is owed.
+- [ ] 1.3 Prove the storefronts apply the pattern to asking rates alone (D9; "A storefront publishes only asking-rate assets the registry admits"). In each storefront, a pool whose asking-rate declaration names the asset `US dollar` is held and reported unreadable in system status, and one naming `USD` publishes with that rate (`domains/vms/storefront/tests/unit/test_listing_shape_resolution.py`; `domains/bare_metal/storefront/tests/test_http_publication_rates.py`). In the VM storefront, a shape-priced pool settled through the Arkhai payments mechanism, its family rates in `USD/6`, publishes its rate structure and option price in `USD/6` and is not held (beside `test_a_buyer_that_named_no_duration_verifies_the_accepted_pricing` in `domains/vms/storefront/tests/integration/test_buyer_selection_negotiation.py`, over `recurring_world`'s `SHAPE_PRICING`). No storefront checks a family rate's or an option price's asset against `ASSET_PATTERN`.
+- [ ] 1.4 Verification point: `make test-registry` (unit and application integration), `make -C kit/resource-pools-contracts test` (unit), the VM storefront's and the bare-metal suites (`make domains-test-storefront`, `make domains-test-bare-metal`) pass, and `change-workflow run pre-commit add-buyer-compute-rfqs` reports no failure. End-to-end: every lane's publication scenarios publish under version 10 — `e2e_listing_shapes` and `e2e_vm_introduction` in the VM lane, `e2e_bare_metal_publication` in the bare-metal lane — their asking rates in `usd` and their Arkhai payments option prices in `USD/6`; none exercises a refused asset, and none is owed.
 
 Section 1 notes — the implementation stopped at 1.1 and the change returns to design.
 
@@ -77,6 +80,10 @@ Section 1 notes — the implementation stopped at 1.1 and the change returns to 
     (left at `ready for implementation`), pre-commit, and the fresh-context check. No task is
     checked. Whichever pattern design settles replaces the one in `filter-spec.yaml`, and the
     suite gains a `USD/6` case if it is admitted.
+- **Design settled.** The return settled D9 on 2026-12-09: version 10 bounds only the
+  asking-rate asset, and rate-structure and option price assets keep version 9's form, since
+  a shape-priced clause's rate is composed from family rates in its own asset. The owner
+  waived another design review; 1.1 and 1.3 were replanned to match.
 
 ## 2. The filter grammar's `utc_instant` and `region` value types
 
@@ -269,7 +276,7 @@ buyer and the account double.
 - [ ] 12.9 Promotion: write the permanent documents and complete the design-promotion record:
   - `openspec/specs/buyer-compute-rfqs/spec.md`, `openspec/specs/registry-discovery/spec.md`, `openspec/specs/introduction-custody/spec.md` and `openspec/specs/storefront-publication/spec.md` by the archive's merge of the deltas (D1–D19, D21);
   - a new `architecture.md` beside the capability's `spec.md` (D1–D8, D10, D11, D13–D19, D21: the declaration's derivation, readers' views and party references, region and containment, consent binding, custody stages, the switch and wind-down, records, takedown, retries, bounds and purge, with each decision's rejected alternatives as facts about the system), a new `configuration.md` there (D12, D13, D19: `REGISTRY_RFQS_ENABLED`, `REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE`, `REGISTRY_INTRODUCTION_RETENTION_SECONDS`, `REGISTRY_RFQ_MAX_HORIZON_SECONDS`, `REGISTRY_RFQ_MAX_OPEN_PER_PRINCIPAL`, `REGISTRY_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL`, `REGISTRY_RFQ_RETENTION_SECONDS`, the workers' intervals, the chart's `rfqs` values and the development keyset), and a new `testing.md` there (D22: the typed-client proof of account-granted writes, the races proven on both databases, the lane), each guidance file carrying `tags` frontmatter; a row for the capability in `openspec/specs/README.md`, "Capabilities";
-  - `openspec/specs/registry-discovery/architecture.md`: "Discovery-schema authority" (D4: the RFQ declaration derived from the listing schema; D9: version 10's asset pattern and `sla_min`), "Query-semantic concurrency" (D8: `utc_instant` and `region`, containment, the compiler passing `region` as `in`), "Self-description boundary" (D14: `rfqs`), "Write admission" (D2: the RFQ routes as the routes granting to accounts), and "Retained publication documents", its current limit (D20: the body read whole by `tools/request-replay`'s `read_body` ahead of admission, on every authority);
+  - `openspec/specs/registry-discovery/architecture.md`: "Discovery-schema authority" (D4: the RFQ declaration derived from the listing schema; D9: version 10's asking-rate asset pattern, mechanism assets left to their mechanisms, and `sla_min`), "Query-semantic concurrency" (D8: `utc_instant` and `region`, containment, the compiler passing `region` as `in`), "Self-description boundary" (D14: `rfqs`), "Write admission" (D2: the RFQ routes as the routes granting to accounts), and "Retained publication documents", its current limit (D20: the body read whole by `tools/request-replay`'s `read_body` ahead of admission, on every authority);
   - `openspec/specs/registry-discovery/configuration.md`: "Registry descriptor configuration" (D14: `rfqs` from `REGISTRY_RFQS_ENABLED` and the introduction retention), pointing at the new capability's configuration for the RFQ settings;
   - `openspec/specs/introduction-custody/architecture.md`, "The schema and the store" (D12: PostgreSQL as a dialect custody ships, the trigger function, the gate), and `openspec/specs/introduction-custody/configuration.md`, "The development keysets" (D13: the registry's under `dev-env/registry/`);
   - `openspec/specs/storefront-publication/architecture.md`, "Asking rates" (D9: the asset pattern the asking-rate contract declares, checked before publication);
