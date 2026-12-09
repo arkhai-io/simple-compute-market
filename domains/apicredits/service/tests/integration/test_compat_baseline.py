@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import difflib
+import importlib
 import json
 import re
 import sys
@@ -17,9 +18,8 @@ from typing import Any
 import httpx
 import pytest
 from arkhai_api.issuance import KeyDisposition, issuance_request
-from arkhai_api_authority import site_route_contracts
+from arkhai_api_authority import capacity_route_contracts, site_route_contracts
 from market_identity import Identity, canonical_json
-from market_site.auth import CAPACITY_ROUTE_CONTRACTS
 from starlette.routing import Route
 
 from apicredits_service.config import ISSUANCE_LABEL
@@ -28,7 +28,6 @@ from tests.integration.composition import (
     IMPOSTOR_SIGNER,
     ROLES,
     STOREFRONT_SIGNER,
-    capacity_client,
     compose,
     forget_modules,
     gated_client,
@@ -100,7 +99,7 @@ def capture_route_contracts(main) -> dict[str, Any]:
     return {
         "unsigned_paths": sorted(main.UNAUTHENTICATED.paths),
         "credits": [declare(c) for c in site_route_contracts()],
-        "capacity": [declare(c) for c in CAPACITY_ROUTE_CONTRACTS],
+        "capacity": [declare(c) for c in capacity_route_contracts()],
     }
 
 
@@ -127,7 +126,6 @@ def _recorded(response: httpx.Response) -> dict[str, Any]:
 
 _seller_client = seller_client
 _gated_client = gated_client
-_capacity_admin = capacity_client
 
 
 def _issuance(negotiation_id: str, quantity: int, *, owner=BUYER, existing_key=None):
@@ -192,8 +190,10 @@ async def capture_refusals(app, client: httpx.AsyncClient) -> dict[str, Any]:
         await seller("GET", "/api/v1/keys/ak_missing", "credits_key_get", "ak_missing", request_id=reused)
     )
 
-    await _capacity_admin(app).register_resource(
-        "weather-quota",
+    # The baseline trusts no operator, who alone declares capacity, so its quota
+    # is declared through the composed ledger.
+    importlib.import_module("apicredits_service.container").resolved_capacity_ledger_service.register_resource(
+        resource_id="weather-quota",
         total_units=10,
         resource_type="api.credits",
         attributes={"service": "weather-api"},

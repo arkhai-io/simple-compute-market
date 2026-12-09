@@ -142,7 +142,7 @@ def test_a_repeated_issuance_waits_for_the_registration_and_returns_the_routes_a
     def purchase() -> dict:
         return authority.issue("neg-1", service="weather", resource_id="weather", result_versions=[2])
 
-    first = purchase()
+    first = authority.issue("neg-1", service="weather", resource_id="weather", result_versions=None)
     assert first["schema"] == LABEL.issuance_result_schema
 
     outcomes = interleave(authority, purchase, authority.keys, monkeypatch)

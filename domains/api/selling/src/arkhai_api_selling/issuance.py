@@ -14,11 +14,19 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from dataclasses import fields as dataclass_fields
 from typing import Any
 
-from arkhai_api.issuance import IssuanceRequest, IssuanceResult, KeyDisposition, issuance_request
+from arkhai_api.issuance import (
+    ADDRESSED_RESULT_VERSION,
+    IssuanceRequest,
+    IssuanceResult,
+    KeyDisposition,
+    issuance_request,
+)
 from arkhai_api.purchase import provision_terms_model
 from arkhai_api_client import AuthorityClient, AuthorityError
+from arkhai_api_contracts.refusals import ROUTE_NOT_REGISTERED
 from market_core import SettlementEvidence
 from market_core.schemas import Agreement
 from market_identity import Identity
@@ -33,8 +41,18 @@ StageEventFn = Callable[..., Any]
 ApplyFailurePolicyFn = Callable[..., Awaitable[None]]
 
 
-class MissingQuotaResource(ValueError):
+class UnfitIssuanceSubject(ValueError):
+    """A domain's issuance projection answered a subject no issuance may be requested for."""
+
+
+class MissingQuotaResource(UnfitIssuanceSubject):
     """A listing names no quota resource, so the authority could issue against nothing."""
+
+
+# The only result versions an issuance accepts: the one carrying the address
+# the authority resolved from the route.
+ACCEPTED_RESULT_VERSIONS = (ADDRESSED_RESULT_VERSION,)
+_SUBJECT_FIELDS = frozenset(item.name for item in dataclass_fields(IssuanceSubject))
 
 
 class SettlementRefusal(RuntimeError):
@@ -60,9 +78,13 @@ def issuance_subject(
     *,
     listing_id: str | None = None,
 ) -> IssuanceSubject:
-    """The listing's issuance subject, refusing one that names no service or quota resource."""
+    """The listing's issuance subject, refusing one that names no service or quota
+    resource, or that carries anything beyond the subject's fields: an address
+    among them, which is the route's, never the listing's."""
     subject = contributions.issuance_projection(listing_resource)
     named = f"listing {listing_id!r}" if listing_id else "the listing"
+    if type(subject) is not IssuanceSubject or set(vars(subject)) - _SUBJECT_FIELDS:
+        raise UnfitIssuanceSubject(f"the issuance subject of {named} carries fields beyond the subject's")
     if not subject.service.strip():
         raise MissingQuotaResource(f"{named} names no service")
     if subject.resource_id is None or not subject.resource_id.strip():
@@ -109,6 +131,8 @@ def delivery(
         raise ValueError(
             "credit settlement evidence requires a service and a quota resource"
         ) from exc
+    except UnfitIssuanceSubject as exc:
+        raise ValueError(f"credit settlement evidence names an unfit issuance subject: {exc}") from exc
     return accepted
 
 
@@ -199,6 +223,7 @@ def prepare_issuance_request(
         accepted_terms=None if subject.accepted_terms is None else dict(subject.accepted_terms),
         terms_digest=subject.terms_digest,
         request_charge=subject.request_charge,
+        result_versions=list(ACCEPTED_RESULT_VERSIONS),
     )
 
 
@@ -213,15 +238,16 @@ def connection_payload(
     contributions: SellingContributions,
     *,
     subject: IssuanceSubject,
+    base_url: str,
     key_id: str,
     quantity: int,
 ) -> str:
-    """The seller's public fulfillment payload; never the secret."""
+    """The seller's public fulfillment payload, with the address issued; never the secret."""
     return json.dumps(
         {
             "kind": contributions.kind,
             "service_name": subject.service,
-            "base_url": subject.endpoint,
+            "base_url": base_url,
             "key_id": key_id,
             "quantity": int(quantity),
         }
@@ -343,6 +369,10 @@ async def fulfill(
     try:
         issuance = await credits_client.submit_issuance(request)
     except AuthorityError as error:
+        if error.reason == ROUTE_NOT_REGISTERED:
+            # The resource awaits its route: the purchase's hold stands and the
+            # issuance is asked again each time the purchase is re-driven.
+            return _retryable(f"Issuance awaits its route: {error}")
         retryable = (
             error.status_code == 0
             or error.status_code in {408, 425, 429}
@@ -365,6 +395,11 @@ async def fulfill(
         if retry_uncertain:
             return _retryable(message)
         return _grant_unknown(message)
+    if issuance.base_url is None:
+        # Asked only for the version carrying an address, so the grant stands
+        # and its delivery has no address to give.
+        return _grant_unknown("Issuance answered no address")
+    base_url = issuance.base_url
 
     issued_key_id = issuance.key_id
     stage_event(
@@ -398,7 +433,7 @@ async def fulfill(
             return _grant_unknown(f"Public result extension refused: {error}")
 
     payload = connection_payload(
-        contributions, subject=subject, key_id=issued_key_id, quantity=quantity
+        contributions, subject=subject, base_url=base_url, key_id=issued_key_id, quantity=quantity
     )
     fulfillment_uid = issuance.fulfillment_id
     stage_event(
@@ -411,9 +446,11 @@ async def fulfill(
         key_id=issued_key_id,
         quantity=quantity,
     )
+    # The address issued is recorded with the delivery and served from it, so a
+    # later change of the route's address does not change what a buyer reads.
     credentials: dict[str, Any] = {
         "key_id": issued_key_id,
-        "base_url": subject.endpoint,
+        "base_url": base_url,
         "balance": issuance.balance,
     }
     if issuance.secret:

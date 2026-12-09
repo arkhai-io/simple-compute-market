@@ -7,7 +7,7 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from arkhai_api.issuance import KeyDisposition, issuance_request
+from arkhai_api.issuance import KeyDisposition, fulfillment_id, issuance_request
 from arkhai_api_contracts.models import Route
 from market_identity import Identity
 from market_resource_pools import ResourcePool, ResourcePoolFacts
@@ -57,6 +57,7 @@ class Authority:
         quantity: int = 5,
         key_id: str | None = None,
         result_versions: list[int] | None = None,
+        capacity_reservation_id: str | None = None,
     ) -> dict:
         key_mode = "new" if key_id is None else "existing"
         request = issuance_request(
@@ -68,7 +69,19 @@ class Authority:
             owner_scheme=OWNER.scheme.value, owner_id=OWNER.identifier, service=service,
             resource_id=resource_id, quantity=quantity, key_mode=key_mode, key_id=key_id,
             request_digest=request.request_digest, result_versions=result_versions,
+            capacity_reservation_id=capacity_reservation_id,
         )
+
+    def hold(self, negotiation_id: str, *, resource_id: str, units: int = 5) -> dict:
+        """The quota hold a purchase places at acceptance, under its fulfillment identity."""
+        fulfillment = fulfillment_id(LABEL, negotiation_id)
+        held = self.ledger.reserve(
+            placement_key=f"{fulfillment}:acceptance",
+            claim={"offering_mode": PROFILE.offering_mode, "resource_id": resource_id, "units": units},
+            deal_ref={"escrow_uid": fulfillment, "negotiation_id": negotiation_id},
+        )
+        assert held is not None
+        return held
 
     def set_attributes(self, resource_id: str, attributes: dict) -> None:
         """Write a declaration's attributes in the database itself, as nothing the authority serves can for a route."""

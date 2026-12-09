@@ -1159,11 +1159,27 @@ Touches `domains/api/authority` (`admission.py`, `keys_service.py`,
 `evidence_store.py`), `domains/inference/storefront` (`issuance.py`),
 `domains/apicredits/storefront` (`container.py`).
 
-- [ ] 6.1 Admit the operator alone on the site's capacity resource
+- [x] 6.1 Admit the operator alone on the site's capacity resource
       declaration in the family authority's own route table, leaving the
       site kit's contracts as they are (D5). Application integration test
       per service root: a seller's declaration is refused.
-- [ ] 6.2 Judge the route in issuance, for a caller accepting the result
+      Done: `capacity_route_contracts()` (`admission.py`) is the site's
+      capacity contracts with `capacity_resource_put` admitting the operator
+      alone; `route_table()` serves it. `kit/site` is unchanged. Unit:
+      `test_declarations.py` (the table, and that only that contract differs
+      from the site's). Application integration, through
+      `SiteCapacityAdminClient` signed as the seller: 403 and nothing declared,
+      then the operator declares (`test_a_seller_declares_no_capacity` in each
+      service's `test_routes.py`).
+      Fixtures that declared capacity as the seller now sign as the operator:
+      the credits service's `capacity_client`, the inference service's
+      `_capacity_admin`, and the gateway service's authority double, which now
+      trusts an operator. The credits service's baseline composition trusts no
+      operator, so it declares its quota through the composed ledger, and its
+      `route_contracts` capture reads the contracts the root serves;
+      `route_contracts.json` is re-recorded here, its one change the
+      declaration's `allowed_roles` (`["seller"]` to `[]`).
+- [x] 6.2 Judge the route in issuance, for a caller accepting the result
       version that carries an address, after the repeat lookup and before the
       key: `route_not_registered` (503) for a declaration with no endpoint
       record, the hold kept; `route_unavailable` (409) for no declaration, and
@@ -1176,7 +1192,49 @@ Touches `domains/api/authority` (`admission.py`, `keys_service.py`,
       whatever the route's enabled state or service. Library integration
       tests, one per scenario, including a top-up naming another service, a
       repeat after withdrawal, and a repeat before the route is registered.
-- [ ] 6.3 In the selling library, ask for the result version that carries
+      Done in `KeysService.issue`: for a caller answered `v2`, after the
+      repeat lookup and before the key, `_judge_route` refuses
+      `route_unavailable` where the ledger holds no declaration,
+      `route_not_registered` where it holds one and no endpoint record,
+      `route_unavailable` where the declaration is not enabled and the
+      purchase holds no live quota hold (`_live_hold`, the lookup the quota
+      commit already made, now shared), and `route_service_mismatch` where the
+      request's service is not the stored block's identity. The names are in
+      `arkhai_api_contracts.refusals` (`ISSUANCE_ROUTE_REFUSALS`), answered
+      503, 409 and 409. A repeat resolves its address before a secret is
+      rotated and refuses `route_not_registered`, writing nothing, where its
+      grant records none and the resource has no endpoint record.
+      Library integration, `test_issuance_address.py` (31 passed), each
+      refusal asserted on the database file's bytes: a declared resource
+      awaiting its route, its hold kept and granted under it once registered;
+      no declaration; a withdrawn route with no hold; a hold placed while
+      enabled committing after withdrawal; another service; a top-up naming
+      another service, refused as a mismatch and not out of scope; a repeat
+      before the route is registered, nothing written, then answered once
+      registered; a repeat after withdrawal answered its address. A caller
+      naming no version meets none of the refusals over a route awaiting
+      registration or naming another service; over a withdrawn route it is
+      refused `quota_exhausted`, as a disabled declaration offered no quota
+      before routes. Unit: the three statuses (`test_route_services.py`).
+      Application integration through the typed client in the credits
+      service: 503 `route_not_registered` over a plain quota resource, nothing
+      granted, the earlier caller then answered `v1`; 409
+      `route_service_mismatch`.
+      Readings: the refusals are judged in the D8 table's order — no
+      declaration, no endpoint record, withdrawn without a hold, the service —
+      so a withdrawn route with no hold naming another service answers
+      `route_unavailable`. A purchase's hold is found by its fulfillment
+      identity or the reservation it names, live while `reserved` or
+      `leased`; a hold that does not match the purchase is refused by the
+      quota commit as before. The declaration is read through the ledger's
+      public `list_resources`, a scan, as the registry reads it. Tests that
+      issued `v2` over a declaration with no route now issue as the earlier
+      caller (`test_issuance_address.py`, `test_route_interleavings.py`).
+      After the fresh-context check: a withdrawn route admits only a live
+      hold backed by its own resource, and a stored block its domain cannot
+      read serves no service, refused `route_service_mismatch`, each with a
+      library integration test (`test_issuance_address.py`, 33 passed).
+- [x] 6.3 In the selling library, ask for the result version that carries
       an address, raising the library's and both storefronts' bound on the
       family vocabulary to the release that defines it; retry an issuance
       refused as a route not registered with no failure action, for as long as the purchase is
@@ -1188,13 +1246,97 @@ Touches `domains/api/authority` (`admission.py`, `keys_service.py`,
       projections. Library integration tests for each scenario of the two
       requirements; an application integration test per storefront of a
       purchase settled to a delivery carrying the route's address.
-- [ ] 6.4 Verification. `make -C domains/api/authority test`, `make -C
+      Done: `prepare_issuance_request` names `ACCEPTED_RESULT_VERSIONS`, the
+      addressed version alone, on the request itself, outside its digest, so
+      neither storefront's client composition changes. An issuance refused
+      `route_not_registered` answers pending, with no failure action,
+      whatever `retry_uncertain` says; both mechanisms re-drive a pending
+      deal. The delivery's credentials and connection payload carry the
+      result's `base_url`, and `persist_delivery` records it in the public
+      result, from which `project_progress` serves it. A result with no
+      address, though only the addressed version was asked for, is a grant
+      whose delivery cannot be made: answered as a grant unknown, as a result
+      answering another request is. `IssuanceSubject` has no `endpoint`;
+      `issuance_subject` refuses, as `UnfitIssuanceSubject`, a subject that is
+      not exactly the subject type or carries an attribute beyond its fields,
+      before any issuance is requested. Both domains' projections no longer
+      name an address. Bounds: the selling library `arkhai-api>=0.3.0`,
+      `arkhai-api-client>=0.2.0`, and a new dependency on
+      `arkhai-api-contracts>=0.6.0` for the refusal's name; both storefronts
+      `arkhai-api-client>=0.2.0` and `arkhai-api-selling>=0.8.0`, the
+      inference storefront `arkhai-api>=0.3.0` and the credits storefront's
+      test-only `arkhai-api>=0.3.0`.
+      Library integration, the Alkahest stage over the real storefront store,
+      settlement runtime and evidence service, the authority doubled at the
+      family client (`selling-alkahest` `test_delivery.py`, 40 passed): an
+      issuance awaiting its route defers twice, its hold row kept and no
+      failure policy run, then is granted under one fulfillment identity,
+      each request naming `[2]`, and delivers the route's address where the
+      accepted listing states another; a delivery read after the route's
+      address changed serves the address issued; the attested evidence body
+      states no address and the answer the stage continues with is the one
+      the authority returned; a projection carrying an address fails the
+      deal before any request. Unit: the request's versions and the payload
+      (`test_issuance.py`). Application integration through each storefront's
+      `StorefrontClient`: the inference storefront's escrow deal delivered
+      with the route's address, read again after it moved
+      (`test_delivered_address.py`); the credits storefront's paid deal over
+      the payment-settlement harness with the storefront's own fulfillment,
+      pending while the route awaits registration, then delivered with its
+      address and read again after it moved (`test_delivered_address.py`).
+      Authority doubles in the storefront and mechanism tests now answer the
+      addressed version.
+      Readings, for the review:
+      - "Retain the authority's signed answer as received": the family client
+        verifies the authority's signature and returns the parsed result; it
+        exposes no signed bytes, the design's unverified note. The library
+        keeps that result unaltered as the delivery's `issuance` and records
+        its address; it stores no copy of the signed response. Keeping the
+        bytes needs the client to expose them and a table to hold them.
+      - The refusal of an addressed subject is by type and attributes, since a
+        projection returns a frozen dataclass that has no address field.
+      Versions: the inference storefront 0.1.0 to 0.2.0 and the credits
+      storefront 0.24.3 to 0.25.0, one minor step from `origin/dev`'s 0.24.2
+      for the interfaces this change removes; the selling library stays at
+      0.8.0 (section 4) and the two mechanism libraries change in tests only.
+      After the fresh-context check: a result answering no address is shown
+      at unit level to deliver nothing, the grant left standing and no failure
+      action run (`test_issuance.py`). The credits storefront's third call is
+      a second settle, answered the address issued, not a status read. The
+      inference test settles by a raw signed request, as that suite's other
+      settles do: the typed `settle_evm` sends no chain, which its Alkahest
+      settle requires. Test comments now state what the listing states rather
+      than when it was accepted.
+- [x] 6.4 Verification. `make -C domains/api/authority test`, `make -C
       domains/api/selling test`, `make -C domains/api/selling-alkahest test`,
       `make -C domains/api/selling-arkhai-payments test`, the two service and
       two storefront suites, the pre-commit run.
       End-to-end: `e2e_credits_deal`, `e2e_credits_payment_deal` and
       `e2e_inference_deal`, once section 8 registers their routes; they are
       expected to fail between this section and that one.
+      Done: authority 224 passed, contracts 116, client 60, selling 368,
+      selling-alkahest 40, selling-arkhai-payments 9, the API-credits service
+      153, the inference service 60, the inference storefront 97, the
+      API-credits storefront 303, the gateway service 45. The wheels and locks
+      were rebuilt (`make dist-clean && make dist && make lock`). The pre-commit
+      run reports only the four accepted `owner` lines; its local `make test`
+      stops at the Linux-only bare-metal suite.
+      End-to-end: confirmed that `e2e_credits_deal`, `e2e_credits_payment_deal`
+      and `e2e_inference_deal` exercise this section once section 8 registers
+      their routes: from this section their storefronts ask for the addressed
+      result, and their seeded quota resources have no route, so issuance is
+      refused `route_not_registered` and the deals stay pending; the seeds'
+      capacity declarations, signed as the seller, are refused too. The lanes
+      are not run between this section and section 8.
+      After the fixes: authority 226 passed, selling 369; the rest as above.
+      The fresh-context check of the section's diff found history-phrased
+      test comments, the two untested branches, a hold on another resource
+      admitted for a withdrawn route, and a note calling a settle a read; each
+      is fixed above. Declined: the raw settle (the typed client cannot send
+      the chain), and the credits test's composition swap and its fixture
+      imported from a sibling module, as that harness already does. For the
+      owner: the signed answer is kept parsed, not as received (6.3's
+      reading). The check was not run again after the fixes.
 
 ## 7. Storefronts derive their listings
 

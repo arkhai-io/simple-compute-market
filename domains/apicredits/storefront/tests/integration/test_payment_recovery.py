@@ -36,6 +36,8 @@ PAYER = "11111111-1111-4111-8111-111111111111"
 PAYEE = "22222222-2222-4222-8222-222222222222"
 DISPUTE = "33333333-3333-4333-8333-333333333333"
 IssuanceResult = issuance_result_model(API_CREDITS_LABEL)
+# The route's address, which the authority resolves at issuance.
+ROUTE_ADDRESS = "http://sample-app.test:8085"
 
 
 class IssuanceBoundary:
@@ -50,6 +52,7 @@ class IssuanceBoundary:
             self.lose_ack = False
             raise TimeoutError("lost acknowledgement after grant commit")
         return IssuanceResult(
+            schema=API_CREDITS_LABEL.addressed_issuance_result_schema, base_url=ROUTE_ADDRESS,
             fulfillment_id=request.fulfillment_id, grant_id=request.fulfillment_id,
             negotiation_id=request.negotiation_id, owner=request.owner,
             service=request.service, resource_id=request.resource_id, quantity=request.quantity,

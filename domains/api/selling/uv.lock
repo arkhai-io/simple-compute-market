@@ -184,6 +184,7 @@ source = { editable = "." }
 dependencies = [
     { name = "arkhai-api" },
     { name = "arkhai-api-client" },
+    { name = "arkhai-api-contracts" },
     { name = "arkhai-core" },
     { name = "arkhai-core-registry-client" },
     { name = "arkhai-core-storefront" },
@@ -212,8 +213,9 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "arkhai-api", specifier = ">=0.2.0" },
-    { name = "arkhai-api-client", specifier = ">=0.1.0" },
+    { name = "arkhai-api", specifier = ">=0.3.0" },
+    { name = "arkhai-api-client", specifier = ">=0.2.0" },
+    { name = "arkhai-api-contracts", specifier = ">=0.6.0" },
     { name = "arkhai-core", specifier = ">=0.4.0" },
     { name = "arkhai-core-registry-client", specifier = ">=0.15.0" },
     { name = "arkhai-core-storefront", specifier = ">=0.20.0" },

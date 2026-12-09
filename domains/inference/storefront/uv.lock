@@ -160,6 +160,7 @@ source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-api" },
     { name = "arkhai-api-client" },
+    { name = "arkhai-api-contracts" },
     { name = "arkhai-core" },
     { name = "arkhai-core-registry-client" },
     { name = "arkhai-core-storefront" },
@@ -277,7 +278,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-inference-storefront"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-api" },
@@ -318,9 +319,9 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "arkhai-api", specifier = ">=0.2.0" },
-    { name = "arkhai-api-client", specifier = ">=0.1.0" },
-    { name = "arkhai-api-selling", specifier = ">=0.7.0" },
+    { name = "arkhai-api", specifier = ">=0.3.0" },
+    { name = "arkhai-api-client", specifier = ">=0.2.0" },
+    { name = "arkhai-api-selling", specifier = ">=0.8.0" },
     { name = "arkhai-api-selling-alkahest", specifier = ">=0.2.0" },
     { name = "arkhai-core", specifier = ">=0.4.0" },
     { name = "arkhai-core-storefront", specifier = ">=0.20.0" },

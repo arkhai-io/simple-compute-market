@@ -27,7 +27,14 @@ from market_site_client.client import SiteCapacityAdminClient
 from inference_gateway_service.config import AUTHORITY_LABEL
 from inference_gateway_service.main import GatewayService, create_app
 from tests.cards import QUOTA, REGISTRY_URL, SERVED_MODEL, STOREFRONT_URL, Storefront, card, listing, settings
-from tests.integration.authority import AUTHORITY, GATEWAY_SIGNER, STOREFRONT_SIGNER, load_authority, unload_authority
+from tests.integration.authority import (
+    AUTHORITY,
+    GATEWAY_SIGNER,
+    OPERATOR_SIGNER,
+    STOREFRONT_SIGNER,
+    load_authority,
+    unload_authority,
+)
 
 AUTHORITY_URL = "http://inference-service"
 OTHER_MODEL = "other-instruct"
@@ -41,8 +48,8 @@ async def authority(tmp_path: Path, monkeypatch):
     app = load_authority(tmp_path, monkeypatch)
     try:
         admin = SiteCapacityAdminClient(
-            AUTHORITY_URL, signer=STOREFRONT_SIGNER, expected_authorities=_trusted(),
-            transport=httpx.ASGITransport(app=app),
+            AUTHORITY_URL, signer=OPERATOR_SIGNER, expected_authorities=_trusted(),
+            transport=httpx.ASGITransport(app=app), caller_role="admin",
         )
         for quota, model in ((QUOTA, SERVED_MODEL), (OTHER_QUOTA, OTHER_MODEL)):
             await admin.register_resource(

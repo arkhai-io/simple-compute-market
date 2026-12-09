@@ -1,9 +1,7 @@
 {
   "capacity": [
     {
-      "allowed_roles": [
-        "seller"
-      ],
+      "allowed_roles": [],
       "body_resource": null,
       "exact_retry": "recorded",
       "method": "PUT",

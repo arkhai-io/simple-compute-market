@@ -21,6 +21,8 @@ ESCROW_UID = "0x" + "ab" * 32
 
 IssuanceRequest = issuance_request_model(INFERENCE_LABEL)
 IssuanceResult = issuance_result_model(INFERENCE_LABEL)
+# The route's address, as the authority resolves it at issuance.
+ROUTE_ADDRESS = "http://inference-gateway.test:8090/v1"
 
 
 class ScriptedAuthority:
@@ -28,6 +30,7 @@ class ScriptedAuthority:
 
     def __init__(self) -> None:
         self.requests: list[dict[str, Any]] = []
+        self.route_address = ROUTE_ADDRESS
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         assert (request.method, request.url.path) == ("POST", "/api/v1/issuance")
@@ -35,6 +38,8 @@ class ScriptedAuthority:
         self.requests.append(body)
         issued = IssuanceRequest.model_validate(body)
         result = IssuanceResult(
+            schema=INFERENCE_LABEL.addressed_issuance_result_schema,
+            base_url=self.route_address,
             fulfillment_id=issued.fulfillment_id,
             grant_id=issued.fulfillment_id,
             negotiation_id=issued.negotiation_id,

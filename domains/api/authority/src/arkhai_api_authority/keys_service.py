@@ -23,11 +23,18 @@ from arkhai_api.issuance import (
     accepted_terms_digest,
 )
 from market_identity import Identity, IdentityScheme, canonical_json
+from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from arkhai_api_contracts.models import KeyDisposition, issuance_request_model
-from arkhai_api_contracts.refusals import CHARGE_MISMATCH, RESULT_VERSION_UNSUPPORTED
+from arkhai_api_contracts.refusals import (
+    CHARGE_MISMATCH,
+    RESULT_VERSION_UNSUPPORTED,
+    ROUTE_NOT_REGISTERED,
+    ROUTE_SERVICE_MISMATCH,
+    ROUTE_UNAVAILABLE,
+)
 from market_site.ledger import CapacityConflictError, CapacityLedgerService
 
 from arkhai_api_authority.models import (
@@ -39,6 +46,9 @@ from arkhai_api_authority.models import (
     RouteEndpointRecord,
 )
 from arkhai_api_authority.profile import AuthorityConfig
+
+# The declaration attribute holding a route's resource block.
+_API_RESOURCE = "api_resource"
 
 KEY_NOT_FOUND = "key_not_found"
 KEY_NOT_OWNED = "key_not_owned"
@@ -217,11 +227,15 @@ class KeysService:
         ``result_versions`` are the result versions the caller accepts, which
         no digest or replay comparison covers; `select_result_version` chooses
         the one answered, and refuses before anything is written. Where that is
-        the version carrying an address, a grant over a route answers it with
-        the route's address, recorded beside the grant; a repeat returns the
-        recorded one, and a repeat of a grant with none recorded records and
-        returns the route's then. Otherwise the first version is answered, with
-        no address and none recorded.
+        the version carrying an address, a repeat is answered from its grant
+        before the route is judged, and the route is judged before the key, so
+        a storefront's mistake is not named as a fault of the buyer's key: a
+        grant is made only over an enabled route, or a disabled one whose hold
+        the purchase placed, under the route's service identity, and answers
+        the route's address, recorded beside the grant. A repeat returns the
+        recorded address, and a repeat of a grant with none recorded records
+        and returns the route's then. Otherwise the first version is answered,
+        with no address and none recorded, and no route is judged.
         """
         addressed = select_result_version(result_versions) == ADDRESSED_RESULT_VERSION
 
@@ -271,6 +285,15 @@ class KeysService:
                     prior_terms=db.get(GrantTerms, prior.id),
                 )
                 return self._reissue(db, prior, addressed=addressed)
+
+            if addressed:
+                self._judge_route(
+                    db,
+                    service=service,
+                    resource_id=resource_id,
+                    fulfillment_id=fulfillment_id,
+                    capacity_reservation_id=capacity_reservation_id,
+                )
 
             secret: str | None = None
             if key_target.mode == "existing":
@@ -469,6 +492,20 @@ class KeysService:
         admitted, why = _owner_admits(key, owner)
         if not admitted:
             raise IssuanceError(KEY_NOT_OWNED, why)
+        # The address is resolved before a secret is rotated, so a repeat
+        # refused for want of its route changes nothing.
+        base_url: str | None = None
+        record_address = False
+        if addressed:
+            base_url = self._recorded_address(db, prior)
+            if base_url is None:
+                base_url = self._route_address(db, str(prior.resource_id))
+                if base_url is None:
+                    raise IssuanceError(
+                        ROUTE_NOT_REGISTERED,
+                        f"resource {prior.resource_id!r} has no registered route to address its grant",
+                    )
+                record_address = True
         secret: str | None = None
         if prior.key_mode == "new" and key.status == "active":
             consumed = (
@@ -479,15 +516,9 @@ class KeysService:
             if consumed is None:
                 secret = _new_secret(key.key_id)
                 key.secret_hash = _hash_secret(secret)
-                db.commit()
-        base_url: str | None = None
-        if addressed:
-            base_url = self._recorded_address(db, prior)
-            if base_url is None:
-                base_url = self._route_address(db, str(prior.resource_id))
-                if base_url is not None:
-                    db.add(GrantAddress(grant_id=prior.id, base_url=base_url))
-                    db.commit()
+        if record_address:
+            db.add(GrantAddress(grant_id=prior.id, base_url=base_url))
+        db.commit()
         return self._grant_result(
             prior,
             key,
@@ -495,6 +526,71 @@ class KeysService:
             already_issued=True,
             base_url=base_url,
         )
+
+    def _judge_route(
+        self,
+        db: Session,
+        *,
+        service: str,
+        resource_id: str,
+        fulfillment_id: str,
+        capacity_reservation_id: str | None,
+    ) -> None:
+        """Refuse an issuance its route does not admit.
+
+        A declared resource with no endpoint record awaits its route and is
+        retried. A resource with no declaration, or a route not enabled, is
+        unavailable, unless the purchase holds quota placed while it was
+        enabled: the buyer has paid. The route's service identity is the
+        authority's record; the request's statement of it is the storefront's.
+        """
+        declaration = next(
+            (row for row in self._ledger.list_resources() if row["resource_id"] == resource_id), None
+        )
+        if declaration is None:
+            raise IssuanceError(ROUTE_UNAVAILABLE, f"resource {resource_id!r} is not declared")
+        if db.get(RouteEndpointRecord, resource_id) is None:
+            raise IssuanceError(
+                ROUTE_NOT_REGISTERED, f"resource {resource_id!r} is declared and its route is not registered"
+            )
+        if not declaration["enabled"] and not self._holds(
+            self._live_hold(fulfillment_id, capacity_reservation_id), resource_id
+        ):
+            raise IssuanceError(
+                ROUTE_UNAVAILABLE, f"route {resource_id!r} is not enabled and the purchase holds no quota on it"
+            )
+        identity = self._route_service_identity(declaration)
+        if identity != service:
+            raise IssuanceError(
+                ROUTE_SERVICE_MISMATCH,
+                f"route {resource_id!r} serves {identity!r}, not {service!r}",
+            )
+
+    def _route_service_identity(self, declaration: Mapping[str, Any]) -> str | None:
+        """The service identity a route's stored block states; one its domain cannot read states none."""
+        block = declaration["attributes"].get(_API_RESOURCE)
+        if not isinstance(block, Mapping):
+            return None
+        try:
+            return self._profile.route_resource.model_validate(block).service_identity
+        except ValidationError:
+            return None
+
+    def _holds(self, reservation: Mapping[str, Any] | None, resource_id: str) -> bool:
+        """Whether ``reservation`` is a hold on ``resource_id``."""
+        return reservation is not None and self._ledger.get_reservation_backing_resource_id(
+            reservation["capacity_reservation_id"]
+        ) == resource_id
+
+    def _live_hold(self, fulfillment_id: str, capacity_reservation_id: str | None) -> dict[str, Any] | None:
+        """The quota hold the purchase placed, while it is held."""
+        self._ledger.expire_due_holds()
+        reservation = self._ledger.get_reservation_by_escrow(fulfillment_id)
+        if reservation is None and capacity_reservation_id:
+            reservation = self._ledger.get_reservation(capacity_reservation_id)
+        if reservation is not None and reservation["state"] in {"reserved", "leased"}:
+            return reservation
+        return None
 
     @staticmethod
     def _recorded_address(db: Session, grant: CreditGrant) -> str | None:
@@ -557,11 +653,8 @@ class KeysService:
         capacity_reservation_id: str | None,
         resource_id: str,
     ) -> str:
-        self._ledger.expire_due_holds()
-        reservation = self._ledger.get_reservation_by_escrow(fulfillment_id)
-        if reservation is None and capacity_reservation_id:
-            reservation = self._ledger.get_reservation(capacity_reservation_id)
-        if reservation is not None and reservation["state"] in {"reserved", "leased"}:
+        reservation = self._live_hold(fulfillment_id, capacity_reservation_id)
+        if reservation is not None:
             backing_resource = self._ledger.get_reservation_backing_resource_id(
                 reservation["capacity_reservation_id"]
             )

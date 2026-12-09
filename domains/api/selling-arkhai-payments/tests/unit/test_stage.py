@@ -38,7 +38,7 @@ EXAMPLE = SellingContributions(
     table_prefix="example",
     listing_schema=_Listing,
     publication_mapping=lambda request, source: {},
-    issuance_projection=lambda resource: IssuanceSubject(service="", resource_id=None, endpoint=None),
+    issuance_projection=lambda resource: IssuanceSubject(service="", resource_id=None),
     consumption_rule=ConsumptionRule.FIXED_PER_REQUEST,
     refusal_noun="Example",
 )

@@ -1,4 +1,4 @@
-"""The machine-readable reasons the authority refuses a consumption, an issuance's result version, or a route's registration with."""
+"""The machine-readable reasons the authority refuses a consumption, an issuance's result version or route, or a route's registration with."""
 
 KEY_NOT_FOUND = "key_not_found"
 KEY_REVOKED = "key_revoked"
@@ -16,6 +16,18 @@ CONSUME_REFUSALS = (KEY_NOT_FOUND, KEY_REVOKED, INSUFFICIENT_CREDITS, KEY_OUT_OF
 # An issuance, or a read of one, naming no result version the authority
 # supports; the refusal's body names those it does.
 RESULT_VERSION_UNSUPPORTED = "result_version_unsupported"
+
+# The route an issuance names, judged only for a caller accepting the result
+# version that carries an address. The resource is declared and awaits the
+# operator's registration of its route: retried, the purchase's hold kept.
+ROUTE_NOT_REGISTERED = "route_not_registered"
+# The resource is not declared, or its route is not enabled and the purchase
+# holds no quota: final.
+ROUTE_UNAVAILABLE = "route_unavailable"
+# The request's service is not the route's registered service identity: final.
+ROUTE_SERVICE_MISMATCH = "route_service_mismatch"
+
+ISSUANCE_ROUTE_REFUSALS = (ROUTE_NOT_REGISTERED, ROUTE_UNAVAILABLE, ROUTE_SERVICE_MISMATCH)
 
 # A route's registration. The block is refused by its domain, another domain's
 # kind included.

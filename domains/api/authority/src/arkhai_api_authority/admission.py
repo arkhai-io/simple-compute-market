@@ -9,13 +9,14 @@ request.
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Callable
 
 from arkhai_api_contracts import operations
 from market_authenticated_requests import AdmissionCore, AuthenticatedRequestsSettings, Trust
 from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
 from market_identity import Signer
-from market_site.auth import CAPACITY_ROUTE_CONTRACTS, SiteRouteTable
+from market_site.auth import CAPACITY_ROUTE_CONTRACTS, SiteRouteContract, SiteRouteTable
 from request_replay import Entry, Outcome, ReplayStore, Row
 from sqlalchemy import Engine
 
@@ -30,10 +31,28 @@ def replay_store(engine: Engine) -> ReplayStore:
     return sqlalchemy_replay_store(engine)
 
 
+# A capacity declaration states what the provider holds, which is the
+# operator's to declare: a seller's storefront reads the site and declares
+# nothing at it.
+_OPERATOR_ONLY = frozenset({"capacity_resource_put"})
+
+
+def capacity_route_contracts() -> tuple[SiteRouteContract, ...]:
+    """The site's capacity contracts as the authority serves them, the capacity
+    resource declaration admitting the operator alone."""
+
+    return tuple(
+        dataclasses.replace(contract, allowed_roles=frozenset())
+        if contract.operation in _OPERATOR_ONLY
+        else contract
+        for contract in CAPACITY_ROUTE_CONTRACTS
+    )
+
+
 def route_table() -> SiteRouteTable:
     """The authority's contracts, then the site's capacity contracts."""
 
-    return SiteRouteTable(site_route_contracts() + CAPACITY_ROUTE_CONTRACTS)
+    return SiteRouteTable(site_route_contracts() + capacity_route_contracts())
 
 
 class ResolvedReplayStore:

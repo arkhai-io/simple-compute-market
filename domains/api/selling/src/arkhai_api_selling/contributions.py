@@ -31,14 +31,14 @@ def family_table(table_prefix: str, name: str) -> str:
 class IssuanceSubject:
     """What a listing sells, as the authority's issuance command names it.
 
-    ``endpoint`` is delivery metadata returned beside the key and never digested.
-    ``accepted_terms``, ``terms_digest``, and ``request_charge`` are the accepted
-    listing's terms for the authority to pin on the key; unset, nothing is pinned.
+    It names no address: the address a buyer calls is the route's, which the
+    authority resolves at issuance. ``accepted_terms``, ``terms_digest``, and
+    ``request_charge`` are the accepted listing's terms for the authority to pin
+    on the key; unset, nothing is pinned.
     """
 
     service: str
     resource_id: str | None
-    endpoint: str | None = None
     accepted_terms: Mapping[str, Any] | None = None
     terms_digest: str | None = None
     request_charge: int | None = None

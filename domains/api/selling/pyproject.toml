@@ -5,8 +5,10 @@ license = "MIT"
 description = "The api family's selling library: negotiation, publication, the quota-backed listing and its lifecycle, issuance from verified settlement, the storefront's persistence, authentication, and route services, and the mechanism-neutral settlement composition, over each domain's contribution bundle."
 requires-python = ">=3.12,<3.14"
 dependencies = [
-    "arkhai-api>=0.2.0",
-    "arkhai-api-client>=0.1.0",
+    "arkhai-api>=0.3.0",
+    "arkhai-api-client>=0.2.0",
+    # The refusal an issuance awaiting its route is answered with.
+    "arkhai-api-contracts>=0.6.0",
     "arkhai-core>=0.4.0",
     "arkhai-core-registry-client>=0.15.0",
     "arkhai-core-storefront-client>=0.29.0",

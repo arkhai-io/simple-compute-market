@@ -180,8 +180,17 @@ def test_the_time_route_sets_the_injected_source_and_refuses_without_changing_it
     assert source.now() == T + 900
 
 
-@pytest.mark.parametrize(("reason", "status"), [("key_out_of_scope", 409), ("terms_digest_mismatch", 422)])
-def test_a_scope_or_terms_refusal_of_issuance_names_its_reason(reason, status):
+@pytest.mark.parametrize(
+    ("reason", "status"),
+    [
+        ("key_out_of_scope", 409),
+        ("terms_digest_mismatch", 422),
+        (refusals.ROUTE_NOT_REGISTERED, 503),
+        (refusals.ROUTE_UNAVAILABLE, 409),
+        (refusals.ROUTE_SERVICE_MISMATCH, 409),
+    ],
+)
+def test_a_scope_terms_or_route_refusal_of_issuance_names_its_reason(reason, status):
     routes = AuthorityRouteService(_Keys(issue=IssuanceError(reason, "refused")))
     assert _refusal(lambda: routes.issue(_request())) == (status, {"error": reason, "detail": "refused"})
 
@@ -250,7 +259,7 @@ def test_a_refused_registration_names_its_reason(reason, status):
     service = ProviderRouteService(_Registry(register=RouteRegistrationError(reason, "why")))
 
     assert _refusal(lambda: service.register("weather", _DOCUMENT)) == (status, {"error": reason, "detail": "why"})
-    assert sorted(refusals.ROUTE_REGISTRATION_REFUSALS) == sorted(
+    assert sorted(refusals.ROUTE_REGISTRATION_REFUSALS + refusals.ISSUANCE_ROUTE_REFUSALS) == sorted(
         value for name, value in vars(refusals).items() if name.startswith("ROUTE_") and isinstance(value, str)
     )
 

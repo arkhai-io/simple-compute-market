@@ -237,11 +237,27 @@ async def test_a_caller_naming_no_result_version_is_answered_the_first_over_a_ro
         assert "base_url" not in answer.model_fields_set
 
 
+def capacity_admin(app, signer=OPERATOR_SIGNER, role: str = "admin") -> SiteCapacityAdminClient:
+    return SiteCapacityAdminClient(
+        BASE_URL, signer=signer, expected_authorities=AUTHORITIES, transport=httpx.ASGITransport(app=app),
+        caller_role=role,
+    )
+
+
+async def test_a_seller_declares_no_capacity(app) -> None:
+    with pytest.raises(SiteCapacityAdminClientError) as refused:
+        await capacity_admin(app, STOREFRONT_SIGNER, "seller").register_resource(
+            "llama", total_units=1, resource_type="inference", pool_id="default"
+        )
+
+    assert getattr(refused.value, "status_code", None) == 403
+    assert await capacity_admin(app).list_resources() == []
+    await capacity_admin(app).register_resource("llama", total_units=1, resource_type="inference", pool_id="default")
+
+
 async def test_the_sites_capacity_declaration_is_refused_for_a_route(app) -> None:
     await client(app, OPERATOR_SIGNER, "admin").register_route("llama", document())
-    capacity = SiteCapacityAdminClient(
-        BASE_URL, signer=STOREFRONT_SIGNER, expected_authorities=AUTHORITIES, transport=httpx.ASGITransport(app=app)
-    )
+    capacity = capacity_admin(app)
 
     with pytest.raises(SiteCapacityAdminClientError) as refused:
         await capacity.register_resource("llama", total_units=1, resource_type="inference", pool_id="default")

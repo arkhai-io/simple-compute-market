@@ -23,6 +23,7 @@ from market_site_client.client import SiteCapacityAdminClient
 from tests.integration.signed_service import (
     AUTHORITY,
     GATEWAY_SIGNER,
+    OPERATOR_SIGNER,
     STOREFRONT_SIGNER,
     load_signed_app,
     signed_request,
@@ -71,7 +72,8 @@ def _expected() -> TrustedIdentitySet:
 
 def _capacity_admin(app) -> SiteCapacityAdminClient:
     return SiteCapacityAdminClient(
-        BASE_URL, signer=STOREFRONT_SIGNER, expected_authorities=_expected(), transport=_transport(app)
+        BASE_URL, signer=OPERATOR_SIGNER, expected_authorities=_expected(), transport=_transport(app),
+        caller_role="admin",
     )
 
 

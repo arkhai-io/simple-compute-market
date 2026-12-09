@@ -18,8 +18,11 @@ from arkhai_api_contracts.models import (
 )
 from arkhai_api_contracts.refusals import (
     RESULT_VERSION_UNSUPPORTED,
+    ROUTE_NOT_REGISTERED,
     ROUTE_POOL_UNKNOWN,
     ROUTE_RESOURCE_INVALID,
+    ROUTE_SERVICE_MISMATCH,
+    ROUTE_UNAVAILABLE,
 )
 from injected_time import TimeRouteError, TimeRouteService
 from pydantic import ValidationError
@@ -52,6 +55,11 @@ _ISSUANCE_STATUS = {
     KEY_OUT_OF_SCOPE: 409,
     TERMS_DIGEST_MISMATCH: 422,
     RESULT_VERSION_UNSUPPORTED: 422,
+    # A route awaiting its registration is retried; the selling library retries
+    # a 5xx answer and fails any other.
+    ROUTE_NOT_REGISTERED: 503,
+    ROUTE_UNAVAILABLE: 409,
+    ROUTE_SERVICE_MISMATCH: 409,
 }
 _CONSUME_STATUS = {
     KEY_NOT_FOUND: 404,

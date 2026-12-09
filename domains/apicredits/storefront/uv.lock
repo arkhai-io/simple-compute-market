@@ -218,6 +218,7 @@ source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-api" },
     { name = "arkhai-api-client" },
+    { name = "arkhai-api-contracts" },
     { name = "arkhai-core" },
     { name = "arkhai-core-registry-client" },
     { name = "arkhai-core-storefront" },
@@ -311,7 +312,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-apicredits-storefront"
-version = "0.24.3"
+version = "0.25.0"
 source = { editable = "." }
 dependencies = [
     { name = "alkahest-py" },
@@ -366,8 +367,8 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "alkahest-py", specifier = "==1.1.2" },
-    { name = "arkhai-api-client", specifier = ">=0.1.0" },
-    { name = "arkhai-api-selling", specifier = ">=0.7.0" },
+    { name = "arkhai-api-client", specifier = ">=0.2.0" },
+    { name = "arkhai-api-selling", specifier = ">=0.8.0" },
     { name = "arkhai-api-selling-alkahest", specifier = ">=0.2.0" },
     { name = "arkhai-api-selling-arkhai-payments", specifier = ">=0.1.0" },
     { name = "arkhai-apicredits-domain", specifier = ">=0.11.0" },
@@ -396,7 +397,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "arkhai-api", specifier = ">=0.1.0" },
+    { name = "arkhai-api", specifier = ">=0.3.0" },
     { name = "arkhai-api-buying", specifier = ">=0.1.0" },
     { name = "arkhai-api-buying-arkhai-payments", specifier = ">=0.1.0" },
     { name = "arkhai-apicredits-buyer", specifier = ">=0.9.0" },

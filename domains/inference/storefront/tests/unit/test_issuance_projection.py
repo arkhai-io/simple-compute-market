@@ -10,12 +10,12 @@ from tests.cards import bound_card
 ATTESTATION = {"kind": "example.v1", "schema_version": 1, "payload": {"claim": "x"}}
 
 
-def test_the_subject_names_the_served_model_and_the_card_endpoint() -> None:
+def test_the_subject_names_the_served_model_and_its_quota_and_no_address() -> None:
     subject = issuance_projection(bound_card())
 
     assert subject.service == "stub-instruct"
     assert subject.resource_id == "svc-quota"
-    assert subject.endpoint == "http://gateway.test/v1"
+    assert not hasattr(subject, "endpoint")
 
 
 def test_the_accepted_terms_are_the_cards_rate_card_and_attestation() -> None:

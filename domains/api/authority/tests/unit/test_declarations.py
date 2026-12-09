@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 
-from arkhai_api_authority import route_table, site_route_contracts
+from arkhai_api_authority import capacity_route_contracts, route_table, site_route_contracts
 from arkhai_api_contracts import operations
 from arkhai_api_contracts.routes import AUTHORITY_ROUTES
 from market_identity import ExactRetry
@@ -101,4 +101,15 @@ def test_issuance_targets_the_fulfillment_its_body_names():
 def test_the_route_table_holds_the_authoritys_contracts_then_the_sites():
     table = route_table()
 
-    assert table.contracts == site_route_contracts() + CAPACITY_ROUTE_CONTRACTS
+    assert table.contracts == site_route_contracts() + capacity_route_contracts()
+    assert [contract.operation for contract in capacity_route_contracts()] == [
+        contract.operation for contract in CAPACITY_ROUTE_CONTRACTS
+    ]
+
+
+def test_only_the_operator_declares_capacity():
+    served = {contract.operation: contract for contract in capacity_route_contracts()}
+    site = {contract.operation: contract for contract in CAPACITY_ROUTE_CONTRACTS}
+
+    assert served["capacity_resource_put"].roles == frozenset({"admin"})
+    assert {operation for operation in served if served[operation] != site[operation]} == {"capacity_resource_put"}

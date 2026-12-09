@@ -17,6 +17,7 @@ AUTHORITY_SEED = b"inference-authority-seed-32byte!"
 AUTHORITY = Ed25519Signer(AUTHORITY_SEED)
 STOREFRONT_SIGNER = Ed25519Signer(b"inference-storefront-seed-32-by!")
 GATEWAY_SIGNER = Ed25519Signer(b"inference-gateway-seed-32-bytes!")
+OPERATOR_SIGNER = Ed25519Signer(b"inference-operator-seed-32-byte!")
 
 _MODULES = (
     "inference_service.main",
@@ -28,7 +29,8 @@ _MODULES = (
 
 
 def load_authority(directory: Path, monkeypatch) -> Any:
-    """The service trusting the storefront as ``seller`` and the gateway as ``service``."""
+    """The service trusting the storefront as ``seller``, the gateway as
+    ``service`` and the operator, who declares its quota, as ``admin``."""
     seed_file = directory / "site.ed25519"
     seed_file.write_bytes(urlsafe_b64encode(AUTHORITY_SEED).rstrip(b"=") + b"\n")
     (directory / "config.yml").write_text("")
@@ -42,6 +44,7 @@ def load_authority(directory: Path, monkeypatch) -> Any:
             {
                 "seller": [STOREFRONT_SIGNER.identity.model_dump(mode="json")],
                 "service": [GATEWAY_SIGNER.identity.model_dump(mode="json")],
+                "admin": [OPERATOR_SIGNER.identity.model_dump(mode="json")],
             }
         ),
     )

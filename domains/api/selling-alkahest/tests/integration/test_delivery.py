@@ -11,13 +11,14 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from types import SimpleNamespace
 
 import httpx
 import pytest
 from arkhai_api.issuance import IssuanceRequest, accepted_terms_digest, issuance_result_model
 from arkhai_api_client import AuthorityError
+from arkhai_api_selling.contributions import IssuanceSubject
 from arkhai_api_selling.evidence_store import IssuanceEvidenceRepository, IssuanceEvidenceService
 from arkhai_api_selling.issuance import fulfill_from_hold, project_progress
 from arkhai_api_selling.migrations import migrate_storefront_database
@@ -40,6 +41,10 @@ from arkhai_api_selling_alkahest.stage import (
 from tests.bundles import BUYER, CHAIN, ESCROW_UID, EXAMPLE, LISTING, NEGOTIATION, SELLER, accepted_deal, obligation
 
 IssuanceResult = issuance_result_model(EXAMPLE.label)
+# The route's address, which the authority resolves at issuance; the accepted
+# listing states another.
+ROUTE_ADDRESS = "https://route.example/v1"
+MOVED_ADDRESS = "https://moved.example/v1"
 
 
 class Authority:
@@ -53,6 +58,8 @@ class Authority:
         self.requests: list[IssuanceRequest] = []
         self.committed: set[str] = set()
         self.rollbacks: list[dict] = []
+        self.route_address = ROUTE_ADDRESS
+        self.answered: list[IssuanceResult] = []
 
     async def submit_issuance(self, request: IssuanceRequest) -> IssuanceResult:
         self.requests.append(request)
@@ -64,7 +71,8 @@ class Authority:
             raise answer
         already = request.fulfillment_id in self.committed
         self.committed.add(request.fulfillment_id)
-        return IssuanceResult(
+        answer = IssuanceResult(
+            schema=EXAMPLE.label.addressed_issuance_result_schema, base_url=self.route_address,
             fulfillment_id=request.fulfillment_id, grant_id=request.fulfillment_id,
             negotiation_id=request.negotiation_id, owner=request.owner, service=request.service,
             resource_id=request.resource_id, quantity=request.quantity, key_mode=request.key.mode,
@@ -72,6 +80,8 @@ class Authority:
             committed_at_unix=1_790_000_000, capacity_reservation_id=request.capacity_reservation_id,
             already_issued=already, secret=f"ak_new.s3cret-{len(self.requests)}",
         )
+        self.answered.append(answer)
+        return answer
 
     async def rollback_issuance(self, **kwargs):
         self.rollbacks.append(kwargs)
@@ -431,3 +441,81 @@ async def test_a_journal_that_cannot_be_read_defers_the_deal_and_fails_nothing(t
 
     assert outcome.status == "deferred" and h.authority.requests == []
     assert (await h.db.load_issuance_progress(reference=ESCROW_UID))["status"] == "provisioning"
+
+
+async def test_an_issuance_awaiting_its_route_defers_the_deal_and_is_granted_once_the_route_is_registered(tmp_path):
+    awaiting = AuthorityError("route_not_registered", "awaits its route", status_code=503)
+    h = Harness(tmp_path, Authority(awaiting, awaiting))
+    await h.accept()
+    await h.db.save_capacity_hold(
+        negotiation_id=NEGOTIATION, listing_id="L-1", capacity_reservation_id="hold-1",
+        payload={"capacity_reservation_id": "hold-1"},
+    )
+    chain = Chain()
+
+    for _ in range(2):
+        assert (await h.deliver(chain)).status == "deferred"
+        assert await h.db.load_capacity_hold(negotiation_id=NEGOTIATION) is not None
+    assert h.failures == [] and chain.submissions == []
+
+    delivered = await h.deliver(chain)
+
+    assert delivered.status == "fulfilled"
+    assert {request.fulfillment_id for request in h.authority.requests} == {h.authority.requests[0].fulfillment_id}
+    assert [request.result_versions for request in h.authority.requests] == [[2]] * 3
+    assert json.loads(delivered.public_result["connection_details"])["base_url"] == ROUTE_ADDRESS
+
+
+async def test_the_delivery_serves_the_address_issued_after_the_routes_address_changes(tmp_path):
+    h = Harness(tmp_path, Authority())
+    await h.accept()
+    await h.deliver(Chain())
+
+    h.authority.route_address = MOVED_ADDRESS
+    progress = await h.db.load_issuance_progress(reference=ESCROW_UID)
+    projected = await project_progress(EXAMPLE, h.db, progress, owner=BUYER)
+
+    assert LISTING["url"] != ROUTE_ADDRESS
+    assert projected["tenant_credentials"]["base_url"] == ROUTE_ADDRESS
+    assert json.loads(projected["connection_details"])["base_url"] == ROUTE_ADDRESS
+
+
+async def test_the_signed_evidence_states_no_address_and_the_authoritys_answer_is_kept_as_received(tmp_path):
+    kept = []
+    h = Harness(tmp_path, Authority())
+    stage = h.stage()
+    continue_delivery = stage.continue_delivery
+
+    async def keeping(result, **kwargs):
+        kept.append(result["issuance"])
+        return await continue_delivery(result, **kwargs)
+
+    stage.continue_delivery = keeping
+    await h.accept()
+    chain = Chain()
+
+    await h.deliver(chain, stage)
+
+    body = json.loads(chain.submissions[0][0])["body"]
+    assert "base_url" not in body and ROUTE_ADDRESS not in chain.submissions[0][0]
+    assert kept == h.authority.answered
+    assert (kept[0].schema, kept[0].base_url) == (EXAMPLE.label.addressed_issuance_result_schema, ROUTE_ADDRESS)
+
+
+@dataclass(frozen=True)
+class AddressedSubject(IssuanceSubject):
+    endpoint: str | None = None
+
+
+async def test_a_projection_naming_an_address_is_refused_before_any_issuance_is_requested(tmp_path):
+    def addressed(listing_resource):
+        subject = EXAMPLE.issuance_projection(listing_resource)
+        return AddressedSubject(service=subject.service, resource_id=subject.resource_id, endpoint=LISTING["url"])
+
+    h = Harness(tmp_path, Authority(), replace(EXAMPLE, issuance_projection=addressed))
+    await h.accept()
+
+    outcome = await h.deliver(Chain())
+
+    assert outcome.status == "failed" and "beyond the subject's" in outcome.reason
+    assert h.authority.requests == []

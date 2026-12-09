@@ -245,9 +245,18 @@ def gated_client(app: Any, *, transport: httpx.AsyncBaseTransport | None = None)
 
 
 def capacity_client(app: Any, *, admin: bool = True) -> SiteCapacityAdminClient | SiteCapacityClient:
-    """The seller's capacity client: the administration client, or the reader."""
+    """The operator's capacity administration client, or the seller's reader:
+    only the operator declares capacity."""
 
-    return (SiteCapacityAdminClient if admin else SiteCapacityClient)(
+    if admin:
+        return SiteCapacityAdminClient(
+            BASE_URL,
+            signer=OPERATOR_SIGNER,
+            expected_authorities=AUTHORITY,
+            transport=httpx.ASGITransport(app=app),
+            caller_role="admin",
+        )
+    return SiteCapacityClient(
         BASE_URL,
         signer=STOREFRONT_SIGNER,
         expected_authorities=AUTHORITY,
@@ -275,6 +284,7 @@ def credit_request(
     owner: str = BUYER,
     existing_key: str | None = None,
     resource_id: str = "svc-quota",
+    service: str = "weather-api",
 ) -> IssuanceRequest:
     """An issuance for an eip191 buyer, of a new key or a top-up of an existing one."""
 
@@ -283,7 +293,7 @@ def credit_request(
         importlib.import_module("apicredits_service.config").ISSUANCE_LABEL,
         negotiation_id=negotiation_id,
         owner=Identity(scheme="eip191", identifier=owner),
-        service="weather-api",
+        service=service,
         resource_id=resource_id,
         quantity=quantity,
         key=key,

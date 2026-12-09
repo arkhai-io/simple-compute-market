@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib
 from pathlib import Path
 
+import httpx
 import pytest
 from arkhai_api_authority import RouteDefinitionsRejected, create_db_engine, migrate_database
 from arkhai_api_client import AuthorityError
@@ -20,16 +21,19 @@ from arkhai_api_client.client import ROUTE_DEFINITIONS_REFUSED
 from arkhai_api_contracts import refusals
 from arkhai_api_contracts.models import Route, RouteDocument
 from market_identity import canonical_json
-from market_site_client.client import SiteCapacityAdminClientError
+from market_site_client.client import SiteCapacityAdminClient, SiteCapacityAdminClientError
 from market_site_client.fixtures.resource_pools import validate_resource_pool_projection
 
 from apicredits_service.migrate import CHAIN
 
 from .composition import (
+    AUTHORITY,
+    BASE_URL,
     GATED_SIGNER,
     OPERATOR_SIGNER,
     Service,
     ServiceTransport,
+    STOREFRONT_SIGNER,
     capacity_client,
     configure,
     credit_request,
@@ -318,6 +322,20 @@ async def test_a_grant_answered_the_first_version_is_repeated_with_the_routes_ad
     assert service.rows("SELECT base_url FROM grant_addresses") == [(ADDRESS,)]
 
 
+async def test_a_seller_declares_no_capacity(service: Service) -> None:
+    seller = SiteCapacityAdminClient(
+        BASE_URL, signer=STOREFRONT_SIGNER, expected_authorities=AUTHORITY,
+        transport=httpx.ASGITransport(app=service.app),
+    )
+
+    with pytest.raises(SiteCapacityAdminClientError) as refused:
+        await seller.register_resource("svc-quota", total_units=10, resource_type="api.credits", pool_id="default")
+
+    assert getattr(refused.value, "status_code", None) == 403
+    assert await capacity_client(service.app).list_resources() == []
+    await seed_quota(service.app)
+
+
 async def test_the_sites_capacity_declaration_is_refused_for_a_route(service: Service) -> None:
     await operator(service).register_route("svc-quota", document("weather-api", units=1000))
 
@@ -329,13 +347,31 @@ async def test_the_sites_capacity_declaration_is_refused_for_a_route(service: Se
     await seed_quota(service.app, resource_id="plain-quota")
 
 
-async def test_an_issuance_over_a_plain_quota_resource_is_answered_the_first_version(service: Service) -> None:
+async def test_an_issuance_over_a_resource_awaiting_its_route_is_refused_to_a_caller_accepting_the_address(
+    service: Service,
+) -> None:
     await seed_quota(service.app)
     request = credit_request("neg-plain", 5)
-    seller = seller_client(service.app, result_versions=(1, 2))
 
-    for answer in (await seller.submit_issuance(request), await seller.get_issuance(request.fulfillment_id)):
+    with pytest.raises(AuthorityError) as refused:
+        await seller_client(service.app, result_versions=(1, 2)).submit_issuance(request)
+
+    assert (refused.value.reason, refused.value.status_code) == (refusals.ROUTE_NOT_REGISTERED, 503)
+    assert service.rows("SELECT COUNT(*) FROM credit_grants") == [(0,)]
+    earlier = seller_client(service.app)
+    for answer in (await earlier.submit_issuance(request), await earlier.get_issuance(request.fulfillment_id)):
         assert answer.schema == V1 and "base_url" not in answer.model_fields_set
+
+
+async def test_an_issuance_naming_another_service_than_its_routes_is_refused(service: Service) -> None:
+    await operator(service).register_route("svc-quota", document("weather-api", units=1000))
+
+    with pytest.raises(AuthorityError) as refused:
+        await seller_client(service.app, result_versions=(1, 2)).submit_issuance(
+            credit_request("neg-other", 5, service="forecast-api")
+        )
+
+    assert (refused.value.reason, refused.value.status_code) == (refusals.ROUTE_SERVICE_MISMATCH, 409)
 
 
 async def test_a_route_whose_identity_needs_escaping_is_registered_read_changed_and_withdrawn(

@@ -68,7 +68,6 @@ def _subject(listing_resource: Mapping[str, Any]) -> IssuanceSubject:
     return IssuanceSubject(
         service=str(listing_resource.get("product") or ""),
         resource_id=listing_resource.get("quota"),
-        endpoint=listing_resource.get("url"),
     )
 
 

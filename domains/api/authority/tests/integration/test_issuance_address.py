@@ -10,9 +10,15 @@ from pathlib import Path
 
 import pytest
 from arkhai_api.issuance import fulfillment_id
-from arkhai_api_contracts.refusals import RESULT_VERSION_UNSUPPORTED
+from arkhai_api_contracts.refusals import (
+    RESULT_VERSION_UNSUPPORTED,
+    ROUTE_NOT_REGISTERED,
+    ROUTE_SERVICE_MISMATCH,
+    ROUTE_UNAVAILABLE,
+)
 
 from arkhai_api_authority import IssuanceError
+from arkhai_api_authority.keys_service import QUOTA_EXHAUSTED
 
 from tests.integration.profiles import LABEL, PROFILE
 from tests.integration.route_authority import Authority, compose, route
@@ -114,7 +120,7 @@ def test_a_grant_made_before_its_resource_was_a_route_is_repeated_with_the_route
     authority.ledger.register_resource(
         resource_id="weather", pool_id="default", total_units=100, resource_type=PROFILE.offering_mode,
     )
-    first = issue(authority)
+    first = issue(authority, result_versions=None)
     assert first["schema"] == V1 and "base_url" not in first
 
     authority.routes.register(route(base_url=FIRST))
@@ -136,17 +142,139 @@ def test_a_top_up_carries_the_address_the_route_has_when_it_is_granted(authority
     assert issue(authority)["base_url"] == FIRST
 
 
-def test_a_resource_with_no_endpoint_record_is_answered_the_first_version(authority: Authority):
+def plain(authority: Authority, resource_id: str = "plain-quota") -> None:
     authority.ledger.register_resource(
-        resource_id="plain-quota", pool_id="default", total_units=10, resource_type=PROFILE.offering_mode,
+        resource_id=resource_id, pool_id="default", total_units=100, resource_type=PROFILE.offering_mode,
     )
 
-    def plain() -> dict:
-        return authority.issue("neg-plain", service="weather-api", resource_id="plain-quota", result_versions=BOTH)
 
-    for answer in (plain(), plain(), read(authority, "neg-plain")):
-        assert answer["schema"] == V1 and "base_url" not in answer
+def refused(call) -> str:
+    with pytest.raises(IssuanceError) as refusal:
+        call()
+    return refusal.value.reason
+
+
+def test_a_declared_resource_awaiting_its_route_is_refused_keeping_its_hold_and_granted_once_registered(
+    tmp_path: Path,
+):
+    authority = compose(tmp_path)
+    plain(authority, "weather")
+    held = authority.hold("neg-1", resource_id="weather")
+    before = authority.path.read_bytes()
+
+    assert refused(lambda: issue(authority)) == ROUTE_NOT_REGISTERED
+    assert authority.path.read_bytes() == before
+    assert authority.ledger.get_reservation(held["capacity_reservation_id"])["state"] == "reserved"
+
+    authority.routes.register(route(base_url=FIRST))
+    issued = issue(authority)
+
+    assert (issued["schema"], issued["base_url"], issued["already_issued"]) == (V2, FIRST, False)
+    assert issued["capacity_reservation_id"] == held["capacity_reservation_id"]
+
+
+def test_a_resource_with_no_declaration_is_refused_as_unavailable_and_nothing_is_granted(authority: Authority):
+    before = authority.path.read_bytes()
+
+    reason = refused(lambda: authority.issue("neg-1", service="weather", resource_id="nowhere", result_versions=BOTH))
+
+    assert reason == ROUTE_UNAVAILABLE
+    assert authority.path.read_bytes() == before
+
+
+def test_a_withdrawn_route_with_no_hold_is_refused_as_unavailable(authority: Authority):
+    authority.routes.register(route(base_url=FIRST, enabled=False))
+    before = authority.path.read_bytes()
+
+    assert refused(lambda: issue(authority)) == ROUTE_UNAVAILABLE
+    assert authority.path.read_bytes() == before
+
+
+def test_a_hold_placed_while_the_route_was_enabled_commits_after_it_is_withdrawn(authority: Authority):
+    held = authority.hold("neg-1", resource_id="weather")
+    authority.routes.register(route(base_url=FIRST, enabled=False))
+
+    issued = issue(authority)
+
+    assert (issued["schema"], issued["base_url"], issued["balance"]) == (V2, FIRST, 5)
+    assert issued["capacity_reservation_id"] == held["capacity_reservation_id"]
+    assert authority.ledger.get_reservation(held["capacity_reservation_id"])["state"] == "leased"
+
+
+def test_a_request_naming_another_service_than_the_routes_is_refused_and_no_key_is_changed(authority: Authority):
+    before = authority.path.read_bytes()
+
+    reason = refused(
+        lambda: authority.issue("neg-1", service="forecast", resource_id="weather", result_versions=BOTH)
+    )
+
+    assert reason == ROUTE_SERVICE_MISMATCH
+    assert authority.path.read_bytes() == before
+
+
+def test_a_top_up_naming_another_service_is_refused_as_a_service_mismatch_not_out_of_scope(authority: Authority):
+    issued = issue(authority)
+    before = authority.path.read_bytes()
+
+    reason = refused(lambda: authority.issue(
+        "neg-2", service="forecast", resource_id="weather", key_id=issued["key_id"], result_versions=BOTH,
+    ))
+
+    assert reason == ROUTE_SERVICE_MISMATCH
+    assert authority.path.read_bytes() == before
+
+
+@pytest.mark.parametrize("result_versions", [None, [1]])
+@pytest.mark.parametrize("state", ["awaiting", "withdrawn", "another service"])
+def test_a_caller_naming_no_second_version_meets_none_of_the_route_refusals(
+    tmp_path: Path, result_versions, state
+):
+    authority = compose(tmp_path)
+    if state == "awaiting":
+        plain(authority, "weather")
+    else:
+        authority.routes.register(route(base_url=FIRST, enabled=state != "withdrawn"))
+    service = "forecast" if state == "another service" else "weather"
+
+    def purchase() -> dict:
+        return authority.issue("neg-1", service=service, resource_id="weather", result_versions=result_versions)
+
+    if state == "withdrawn":
+        # Such a caller is not judged as a route, and a declaration not
+        # enabled offers no quota.
+        assert refused(purchase) == QUOTA_EXHAUSTED
+        return
+    issued = purchase()
+    assert issued["schema"] == V1 and "base_url" not in issued
     assert authority.rows("SELECT COUNT(*) FROM grant_addresses") == [(0,)]
+
+
+def test_a_repeat_of_a_grant_with_no_recorded_address_before_its_route_is_registered_changes_nothing(
+    tmp_path: Path,
+):
+    authority = compose(tmp_path)
+    plain(authority, "weather")
+    first = issue(authority, result_versions=None)
+    before = authority.path.read_bytes()
+
+    assert refused(lambda: issue(authority)) == ROUTE_NOT_REGISTERED
+    assert authority.path.read_bytes() == before
+
+    authority.routes.register(route(base_url=FIRST))
+    repeated = issue(authority)
+    assert (repeated["schema"], repeated["base_url"], repeated["key_id"]) == (V2, FIRST, first["key_id"])
+
+
+def test_a_repeat_of_a_grant_with_no_recorded_address_after_its_route_was_withdrawn_is_answered_its_address(
+    authority: Authority,
+):
+    first = issue(authority, result_versions=None)
+    authority.routes.register(route(base_url=MOVED, enabled=False))
+
+    repeated = issue(authority)
+
+    assert (repeated["already_issued"], repeated["base_url"], repeated["key_id"]) == (True, MOVED, first["key_id"])
+    assert authority.rows("SELECT base_url FROM grant_addresses") == [(MOVED,)]
 
 
 @pytest.mark.parametrize("named", [[3], [0, 7]])
@@ -185,3 +313,19 @@ def test_a_caller_naming_both_versions_is_judged_as_one_naming_the_later_alone(a
 
     assert (both["schema"], both["base_url"]) == (later["schema"], later["base_url"]) == (V2, FIRST)
     assert authority.rows("SELECT COUNT(*) FROM grant_addresses") == [(2,)]
+
+
+def test_a_withdrawn_route_whose_purchase_holds_quota_on_another_resource_is_unavailable(authority: Authority):
+    plain(authority, "other")
+    authority.hold("neg-1", resource_id="other")
+    authority.routes.register(route(base_url=FIRST, enabled=False))
+
+    assert refused(lambda: issue(authority)) == ROUTE_UNAVAILABLE
+
+
+def test_a_route_whose_stored_block_its_domain_cannot_read_serves_no_service(authority: Authority):
+    authority.set_attributes("weather", {"api_resource": {"kind": "example.v1"}})
+    before = authority.path.read_bytes()
+
+    assert refused(lambda: issue(authority)) == ROUTE_SERVICE_MISMATCH
+    assert authority.path.read_bytes() == before

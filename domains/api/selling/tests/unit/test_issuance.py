@@ -31,7 +31,10 @@ from arkhai_api_selling.issuance import (
 from tests.bundles import BUYER, CLAIMANT, EXAMPLE, accepted_agreement, with_extension, with_terms
 
 IssuanceResult = issuance_result_model(EXAMPLE.label)
+# The accepted listing states an address of its own; the address
+# delivered is the route's, which the authority's answer carries.
 LISTING = {"product": "alpha", "quota": "quota-a", "url": "https://alpha.example"}
+ROUTE_ADDRESS = "https://route.example/v1"
 
 
 def _evidence(
@@ -55,6 +58,8 @@ def _evidence(
 
 def _result(request: IssuanceRequest, *, secret: str | None = "ak_new.s3cret") -> IssuanceResult:
     return IssuanceResult(
+        schema=EXAMPLE.label.addressed_issuance_result_schema,
+        base_url=ROUTE_ADDRESS,
         fulfillment_id=request.fulfillment_id,
         grant_id=request.fulfillment_id,
         negotiation_id=request.negotiation_id,
@@ -99,9 +104,7 @@ def _events():
 
 def test_the_subject_is_the_bundles_projection_of_the_listing():
     subject = issuance_subject(EXAMPLE, LISTING)
-    assert (subject.service, subject.resource_id, subject.endpoint) == (
-        "alpha", "quota-a", "https://alpha.example",
-    )
+    assert (subject.service, subject.resource_id) == ("alpha", "quota-a")
 
 
 @pytest.mark.parametrize(
@@ -181,17 +184,18 @@ async def test_issuance_reads_the_listing_recorded_in_the_evidence():
     assert request.fulfillment_id == fulfillment_id(EXAMPLE.label, "neg-accepted")
 
 
-def test_the_request_is_built_under_the_bundles_label():
+def test_the_request_is_built_under_the_bundles_label_accepting_only_the_addressed_result():
     request = prepare_issuance_request(EXAMPLE, evidence=_evidence(), capacity_reservation_id="hold-1")
     assert request.schema == EXAMPLE.label.issuance_request_schema
     assert request.capacity_reservation_id == "hold-1"
+    assert request.result_versions == [2]
 
 
-def test_the_connection_payload_carries_the_kind_and_never_the_secret():
+def test_the_connection_payload_carries_the_kind_and_the_address_issued_and_never_the_secret():
     subject = issuance_subject(EXAMPLE, LISTING)
-    assert connection_payload(EXAMPLE, subject=subject, key_id="ak_1", quantity=2) == (
+    assert connection_payload(EXAMPLE, subject=subject, base_url=ROUTE_ADDRESS, key_id="ak_1", quantity=2) == (
         '{"kind": "example.v1", "service_name": "alpha", '
-        '"base_url": "https://alpha.example", "key_id": "ak_1", "quantity": 2}'
+        '"base_url": "https://route.example/v1", "key_id": "ak_1", "quantity": 2}'
     )
 
 
@@ -212,7 +216,7 @@ async def test_issuance_returns_credentials_once_under_the_held_reservation():
 
     assert result["status"] == "fulfilled"
     assert result["tenant_credentials"] == {
-        "key_id": "ak_new", "base_url": "https://alpha.example", "balance": 3,
+        "key_id": "ak_new", "base_url": ROUTE_ADDRESS, "balance": 3,
         "secret": "ak_new.s3cret",
     }
     payload = json.loads(result["connection_details"])
@@ -574,3 +578,23 @@ async def test_a_transport_failure_stays_retryable():
     )
 
     assert result["status"] == "pending"
+
+
+async def test_a_result_answering_no_address_delivers_nothing_and_leaves_the_grant_standing():
+    async def unaddressed(request):
+        return _result(request).model_copy(
+            update={"schema": EXAMPLE.label.issuance_result_schema, "base_url": None}
+        )
+
+    policy_calls = []
+
+    async def policy(**kwargs):
+        policy_calls.append(kwargs)
+
+    result = await fulfill(
+        EXAMPLE, evidence=_evidence(), credits_client=_Authority(unaddressed),
+        stage_event=_events()[1], apply_failure_policy=policy,
+    )
+
+    assert (result["status"], result["grant_unknown"]) == ("error", True)
+    assert "no address" in result["message"] and policy_calls == []

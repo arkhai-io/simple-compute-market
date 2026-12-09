@@ -56,6 +56,9 @@ from tests.integration.credit_negotiation import FakeCapacity
 from tests.listing_bindings import upsert_bound_listing
 
 IssuanceResult = issuance_result_model(API_CREDITS_LABEL)
+# The route's address, which the authority resolves at issuance; the accepted
+# listing states another.
+ROUTE_ADDRESS = "https://route.acme.example"
 _BUYER_PRINCIPAL = Ed25519Signer(bytes.fromhex("11" * 32)).identity
 _SELLER_PRINCIPAL = Ed25519Signer(bytes.fromhex("22" * 32)).identity
 _OFFER = {
@@ -100,6 +103,8 @@ def _issuance_result(
     already_issued: bool = False,
 ) -> IssuanceResult:
     return IssuanceResult(
+        schema=API_CREDITS_LABEL.addressed_issuance_result_schema,
+        base_url=ROUTE_ADDRESS,
         fulfillment_id=request.fulfillment_id,
         grant_id=request.fulfillment_id,
         negotiation_id=request.negotiation_id,
@@ -171,11 +176,9 @@ async def test_the_fulfillment_hook_issues_under_this_storefronts_bundle(monkeyp
     assert accepted.listing_resource["resource_id"] == _OFFER["resource_id"]
 
 
-def test_the_api_credit_projection_names_its_service_quota_and_endpoint():
+def test_the_api_credit_projection_names_its_service_and_quota_and_no_address():
     subject = issuance_subject(SELLING_CONTRIBUTIONS, _OFFER)
-    assert (subject.service, subject.resource_id, subject.endpoint) == (
-        "Acme Inference", "svc-quota", "https://api.acme.example",
-    )
+    assert (subject.service, subject.resource_id) == ("Acme Inference", "svc-quota")
     without_quota = {key: value for key, value in _OFFER.items() if key != "resource_id"}
     with pytest.raises(MissingQuotaResource, match="names no quota resource"):
         issuance_subject(SELLING_CONTRIBUTIONS, without_quota, listing_id="L-tok")
