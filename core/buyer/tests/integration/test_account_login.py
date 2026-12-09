@@ -17,6 +17,7 @@ import base64
 import fcntl
 import json
 import stat
+import uuid
 from collections.abc import Iterator
 from importlib.resources import files
 from pathlib import Path
@@ -52,10 +53,13 @@ from core_buyer.account_login import (
 )
 from core_buyer.certificate_cache import CertificateCache
 from market_identity import (
+    AccountBinding,
     BuyerProfile,
+    CredentialProviderError,
     CredentialProviderKind,
     CredentialReference,
     Ed25519Signer,
+    Identity,
     IdentityScheme,
     account_thumbprint,
     create_signer,
@@ -440,9 +444,13 @@ def test_a_repeated_login_receiving_another_key_stores_nothing(
     message = str(refused.value)
     assert other.identity.identifier in message
     assert first.profile.primary_principal.identifier in message
+    assert message.endswith("; nothing was stored. The session this login obtained was revoked.")
     assert memory_keyring.entries == entries
     assert _store(tmp_path) == store
     assert cache.read_bytes() == certificate
+    # Only the first login's session is still live at the issuer.
+    with double.controls() as controls:
+        assert controls.revoke_refresh_tokens(SUBJECT).ended == 1
 
 
 def test_login_naming_a_profile_holding_another_key_refuses(
@@ -468,6 +476,286 @@ def test_login_naming_a_profile_holding_another_key_refuses(
     assert AccountDouble().account.key.x in message
     assert _store(tmp_path) == store
     assert list(memory_keyring.entries) == [("arkhai-market", "local")]
+
+
+_EARLIER_ISSUER = "https://accounts.earlier.example.net"
+
+
+_HELD_SEED = b"h" * 32
+
+
+def _holder(
+    double: AccountDouble, tmp_path: Path, *, name: str, issuer: str | None, subject: str = SUBJECT
+) -> Identity:
+    """Program the double's account with a known key, and write a profile holding
+    it: bound to ``subject`` at ``issuer``, or, with no issuer, bound to no account.
+    Returns the key's principal."""
+
+    held = Ed25519Signer(_HELD_SEED).identity
+    with double.controls() as controls:
+        controls.program_account(
+            SUBJECT,
+            key=AccountPrivateKey(kty="OKP", crv="Ed25519", x=held.identifier, d=_seed_text(_HELD_SEED)),
+        )
+    double.sent.clear()
+    profiles = profile_service(tmp_path)
+    key = CredentialReference(provider=CredentialProviderKind.KEYRING, locator=f"arkhai-market/{name}/key")
+    if issuer is None:
+        profiles.providers.store(key, _seed_text(_HELD_SEED).encode("ascii"))
+        profiles.create(name=name, credential_reference=key, generate=False)
+        return held
+    profiles.create_account_profile(
+        profile_id=uuid.uuid4(),
+        name=name,
+        principal=held,
+        key_reference=key,
+        key_secret=_seed_text(_HELD_SEED).encode("ascii"),
+        account=AccountBinding(
+            issuer=issuer,
+            subject=subject,
+            session=CredentialReference(
+                provider=CredentialProviderKind.KEYRING, locator=f"arkhai-market/{name}/session"
+            ),
+        ),
+        refresh_token=b"refresh-token-of-the-holder",
+    )
+    return held
+
+
+def _revoked_tokens(double: AccountDouble) -> list[str]:
+    return [
+        parse_qs(request.content.decode())["token"][0]
+        for request in double.sent
+        if request.url.path == "/revoke"
+    ]
+
+
+def test_a_key_held_under_an_earlier_issuer_with_the_default_name_is_refused(
+    tmp_path: Path, memory_keyring: MemoryKeyring
+) -> None:
+    double = AccountDouble()
+    grants = _grant_answers(double)
+    held = _holder(double, tmp_path, name="account", issuer=_EARLIER_ISSUER)
+    entries, store = dict(memory_keyring.entries), _store(tmp_path)
+
+    with pytest.raises(AccountLoginError) as refused:
+        _login(double, tmp_path)
+
+    message = str(refused.value)
+    assert (
+        f"login refused: the account's key ed25519:{held.identifier} is held by "
+        f"profile 'account', bound to this account at {_EARLIER_ISSUER}; nothing was "
+        "stored, and the session this login obtained was revoked."
+    ) in message
+    assert (
+        f"To keep the key in a profile bound at {FIXTURE.issuer}, retire 'account' "
+        "(`market profile retire account`), then run `market login --profile <another "
+        "name>`, or delete the retired profile (`market profile delete account "
+        "--confirm-history-release`) to reuse its name."
+    ) in message
+    # Refused before the name check, whose message would name the key twice.
+    assert "choose another profile name" not in message
+    assert memory_keyring.entries == entries
+    assert _store(tmp_path) == store
+    assert not (tmp_path / "state" / "arkhai" / "buyer" / "certificates").exists()
+    # The newest token the login held, the writeback refresh's, is revoked, and the
+    # issuer holds no session for the account.
+    assert _revoked_tokens(double) == [grants["refresh_token"]["refresh_token"]]
+    with double.controls() as controls:
+        assert controls.revoke_refresh_tokens(SUBJECT).ended == 0
+
+
+def test_a_key_held_by_a_profile_bound_to_another_account_is_refused(
+    tmp_path: Path, memory_keyring: MemoryKeyring
+) -> None:
+    double = AccountDouble()
+    _holder(double, tmp_path, name="other", issuer=FIXTURE.issuer, subject="another-account")
+    entries, store = dict(memory_keyring.entries), _store(tmp_path)
+
+    with pytest.raises(AccountLoginError) as refused:
+        _login(double, tmp_path)
+
+    message = str(refused.value)
+    assert (
+        f"is held by profile 'other', bound to account another-account at {FIXTURE.issuer}; "
+        "nothing was stored"
+    ) in message
+    assert (
+        "retire 'other' (`market profile retire other`), then run `market login` again."
+    ) in message
+    assert memory_keyring.entries == entries
+    assert _store(tmp_path) == store
+
+
+def test_a_key_held_by_a_profile_bound_to_no_account_is_refused(
+    tmp_path: Path, memory_keyring: MemoryKeyring
+) -> None:
+    double = AccountDouble()
+    held = _holder(double, tmp_path, name="imported", issuer=None)
+    entries, store = dict(memory_keyring.entries), _store(tmp_path)
+
+    with pytest.raises(AccountLoginError) as refused:
+        _login(double, tmp_path)
+
+    message = str(refused.value)
+    assert (
+        f"login refused: the account's key ed25519:{held.identifier} is held by "
+        "profile 'imported', bound to no account; nothing was stored"
+    ) in message
+    assert (
+        "retire 'imported' (`market profile retire imported`), then run `market login` again."
+    ) in message
+    assert memory_keyring.entries == entries
+    assert _store(tmp_path) == store
+
+
+def test_login_taking_a_retired_profiles_name_is_refused(
+    tmp_path: Path, memory_keyring: MemoryKeyring
+) -> None:
+    double = AccountDouble()
+    _holder(double, tmp_path, name="account", issuer=None)
+    profile_service(tmp_path).retire("account")
+    entries, store = dict(memory_keyring.entries), _store(tmp_path)
+
+    with pytest.raises(AccountLoginError) as refused:
+        _login(double, tmp_path)
+
+    assert str(refused.value) == (
+        "login refused: profile 'account' is retired; nothing was stored, and the session "
+        "this login obtained was revoked.\n"
+        "Choose another name with --profile, or delete it (`market profile delete account "
+        "--confirm-history-release`) to reuse its name."
+    )
+    assert memory_keyring.entries == entries
+    assert _store(tmp_path) == store
+
+
+def test_a_retired_profile_bound_to_the_account_is_refused_not_renewed(
+    tmp_path: Path, memory_keyring: MemoryKeyring
+) -> None:
+    double, profile, cache = _logged_in(tmp_path)
+    profile_service(tmp_path).retire("account")
+    entries, store, certificate = dict(memory_keyring.entries), _store(tmp_path), cache.read_bytes()
+    double.sent.clear()
+
+    with pytest.raises(AccountLoginError) as refused:
+        _login(double, tmp_path)
+
+    assert str(refused.value) == (
+        f"login refused: profile 'account', bound to this account at {FIXTURE.issuer}, is "
+        "retired; nothing was stored, and the session this login obtained was revoked.\n"
+        "To log in again, delete it (`market profile delete account "
+        "--confirm-history-release`), then run `market login`."
+    )
+    # Refused at the binding lookup before the writeback.
+    assert "/writeback" not in double.paths() and "/revoke" in double.paths()
+    assert memory_keyring.entries == entries
+    assert _store(tmp_path) == store
+    assert cache.read_bytes() == certificate
+
+
+def test_a_binding_retired_during_first_writeback_is_refused(
+    tmp_path: Path, memory_keyring: MemoryKeyring
+) -> None:
+    double = AccountDouble()
+
+    def another_login_then_retire(response: httpx.Response) -> None:
+        if response.request.url.path == "/writeback":
+            double.http.event_hooks["response"].remove(another_login_then_retire)
+            _login(double, tmp_path)
+            profile_service(tmp_path).retire("account")
+
+    double.http.event_hooks["response"].append(another_login_then_retire)
+    with pytest.raises(AccountLoginError, match="bound to this account at .*, is retired"):
+        _login(double, tmp_path)
+    assert _store(tmp_path)["profiles"][0]["state"] == "retired"
+    assert len(_store(tmp_path)["profiles"]) == 1
+    # Only the other login's key and session are stored, and the refused login's
+    # one session is revoked.
+    assert len(memory_keyring.entries) == 2
+    assert len(_revoked_tokens(double)) == 1
+
+
+def test_a_failed_key_request_revokes_the_rotated_token(
+    tmp_path: Path, memory_keyring: MemoryKeyring
+) -> None:
+    double = AccountDouble()
+    grants = _grant_answers(double)
+    with double.controls() as controls:
+        controls.install_rule(
+            Rule.model_validate(
+                {"rule_id": "writeback-refused", "match": {"route": "writeback"},
+                 "refusal": {"status": 401, "code": "invalid_token"}}
+            )
+        )
+
+    with pytest.raises(AccountLoginError, match="HTTP 401.*was revoked"):
+        _login(double, tmp_path)
+
+    rotated = grants["refresh_token"]["refresh_token"]
+    assert rotated != grants["authorization_code"]["refresh_token"]
+    assert _revoked_tokens(double) == [rotated]
+    assert memory_keyring.entries == {}
+
+
+def test_a_refused_logins_session_that_cannot_be_revoked_is_reported(
+    tmp_path: Path, memory_keyring: MemoryKeyring
+) -> None:
+    double = AccountDouble()
+    _holder(double, tmp_path, name="account", issuer=_EARLIER_ISSUER)
+    entries, store = dict(memory_keyring.entries), _store(tmp_path)
+    with double.controls() as controls:
+        controls.install_rule(
+            Rule.model_validate(
+                {"rule_id": "revocation-down", "match": {"route": "revocation"},
+                 "refusal": {"status": 503, "code": "temporarily_unavailable"}}
+            )
+        )
+
+    with pytest.raises(AccountLoginError) as refused:
+        _login(double, tmp_path)
+
+    message = str(refused.value)
+    assert "is held by profile 'account'" in message
+    assert (
+        "nothing was stored, and the session this login obtained was not revoked: "
+        f"{FIXTURE.issuer} answered the revocation with HTTP 503; it is not kept on this "
+        "machine, and lapses at the account service."
+    ) in message
+    assert "market profile retire account" in message
+    assert memory_keyring.entries == entries
+    assert _store(tmp_path) == store
+
+
+def test_a_refusal_raised_below_login_keeps_its_type_when_revocation_fails(
+    tmp_path: Path, memory_keyring: MemoryKeyring
+) -> None:
+    # A directory others may write to, in which the secret-file provider refuses to
+    # store the key.
+    secrets = tmp_path / "secrets"
+    secrets.mkdir()
+    secrets.chmod(0o777)
+    double = AccountDouble()
+    with double.controls() as controls:
+        controls.install_rule(
+            Rule.model_validate(
+                {"rule_id": "revocation-down", "match": {"route": "revocation"},
+                 "refusal": {"status": 503, "code": "temporarily_unavailable"}}
+            )
+        )
+
+    with pytest.raises(CredentialProviderError) as refused:
+        _login(double, tmp_path, credential_file=(secrets / "account.key").absolute())
+
+    assert type(refused.value) is CredentialProviderError
+    assert refused.value.operation == "store"
+    assert str(refused.value).endswith(
+        ". The session this login obtained was not revoked: "
+        f"{FIXTURE.issuer} answered the revocation with HTTP 503; it is not kept on this "
+        "machine, and lapses at the account service."
+    )
+    assert list(secrets.iterdir()) == []
+    assert not (tmp_path / "data" / "profiles.json").exists()
 
 
 def test_login_into_a_new_profile_leaves_another_selection_and_says_so(
@@ -735,6 +1023,24 @@ def test_market_login_beside_a_selected_profile_says_how_to_select_the_new_one(
     result = runner.invoke(cli.build_app(domains=[]), ["--config", str(config), "login"])
     assert result.exit_code == 0, _output(result)
     assert "market profile select account" in _output(result)
+
+
+def test_market_login_onto_a_key_held_under_an_earlier_issuer_refuses_without_a_traceback(
+    tmp_path: Path, memory_keyring: MemoryKeyring, command: AccountDouble
+) -> None:
+    _holder(command, tmp_path, name="account", issuer=_EARLIER_ISSUER)
+    store = _store(tmp_path)
+    config = _config(tmp_path, _ACCOUNT)
+    result = runner.invoke(cli.build_app(domains=[]), ["--config", str(config), "login"])
+    assert result.exit_code == 2
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert (
+        f"is held by profile 'account', bound to this account at {_EARLIER_ISSUER}"
+        in result.stderr
+    )
+    assert "`market profile retire account`" in result.stderr
+    assert "Traceback" not in _output(result)
+    assert _store(tmp_path) == store
 
 
 @pytest.mark.parametrize(

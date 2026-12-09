@@ -30,6 +30,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import shlex
 import ssl
 import threading
 import time
@@ -57,12 +58,14 @@ from market_identity import (
     CredentialReference,
     Ed25519Signer,
     Identity,
+    ProfileState,
+    ProfileStoreError,
     account_thumbprint,
     require_https_issuer,
 )
 
 from core_buyer.certificate_cache import CertificateCache, certificate_cache_path
-from core_buyer.profile_service import BuyerProfileService
+from core_buyer.profile_service import BuyerProfileService, ProfileServiceError
 
 #: The resource indicator of the market's access token, the account certificate.
 MARKET_RESOURCE = "urn:arkhai:market"
@@ -89,6 +92,38 @@ class AccountLoginError(RuntimeError):
 
 class RevocationFailed(AccountLoginError):
     """The issuer did not confirm revoking the refresh token; nothing changed."""
+
+
+#: The failures the account commands report as refusals rather than tracebacks.
+ACCOUNT_FAILURES = (
+    AccountLoginError,
+    ProfileServiceError,
+    ProfileStoreError,
+    CredentialProviderError,
+)
+
+
+class _LoginRefusal(AccountLoginError):
+    """A refusal login composes, stated around what became of its session.
+
+    ``session`` is filled in once the session has been revoked or failed to be,
+    so the message says so between what was refused and the remedy.
+    """
+
+    def __init__(self, refused: str, *, remedy: str | None = None) -> None:
+        self.refused = refused
+        self.remedy = remedy
+        self.session: str | None = None
+        super().__init__(refused)
+
+    def __str__(self) -> str:
+        stored = (
+            "nothing was stored"
+            if self.session is None
+            else f"nothing was stored, and {self.session}"
+        )
+        message = f"{self.refused}; {stored}."
+        return message if self.remedy is None else f"{message}\n{self.remedy}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -321,6 +356,58 @@ def reconcile(
 
 def _principal(identity: Identity) -> str:
     return f"{identity.scheme.value}:{identity.identifier}"
+
+
+def _delete_command(name: str) -> str:
+    return f"market profile delete {shlex.quote(name)} --confirm-history-release"
+
+
+def _refuse_retired(bound: BuyerProfile, issuer: str) -> None:
+    """Refuse renewing a retired profile bound to the account: no command can use
+    a retired profile, and retirement is final, so deleting it is the way back."""
+
+    if bound.state is ProfileState.RETIRED:
+        raise _LoginRefusal(
+            f"login refused: profile {bound.name!r}, bound to this account at {issuer}, "
+            "is retired",
+            remedy=(
+                f"To log in again, delete it (`{_delete_command(bound.name)}`), then run "
+                "`market login`."
+            ),
+        )
+
+
+def _held_key_refusal(
+    key: WrittenBackKey, holder: BuyerProfile, name: str, *, issuer: str
+) -> _LoginRefusal:
+    """The refusal of a key another profile holds, naming that profile's binding,
+    and the remedy of retiring it, which frees the key; a profile's account binding
+    is fixed once bound, so it is never rebound to this issuer."""
+
+    account = holder.account
+    if account is None:
+        binding = "bound to no account"
+    elif account.subject == key.subject:
+        binding = f"bound to this account at {account.issuer}"
+    else:
+        binding = f"bound to account {account.subject} at {account.issuer}"
+    quoted = shlex.quote(holder.name)
+    retire = (
+        f"To keep the key in a profile bound at {issuer}, retire {holder.name!r} "
+        f"(`market profile retire {quoted}`), then run"
+    )
+    if name.casefold() == holder.name.casefold():
+        remedy = (
+            f"{retire} `market login --profile <another name>`, or delete the retired "
+            f"profile (`{_delete_command(holder.name)}`) to reuse its name."
+        )
+    else:
+        remedy = f"{retire} `market login` again."
+    return _LoginRefusal(
+        f"login refused: the account's key {_principal(key.principal)} is held by "
+        f"profile {holder.name!r}, {binding}",
+        remedy=remedy,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -784,6 +871,17 @@ def account_references(
     )
 
 
+@dataclass(slots=True)
+class _HeldSession:
+    """The newest refresh token a login holds: the sign-in's, until the writeback
+    refresh rotates it."""
+
+    refresh_token: str
+
+    def __repr__(self) -> str:
+        return "_HeldSession(<redacted>)"
+
+
 @dataclass(frozen=True, slots=True)
 class LoginResult:
     profile: BuyerProfile
@@ -833,36 +931,77 @@ class AccountLogin:
             ) from None
         metadata = client.metadata()
         signed_in = client.sign_in(metadata, device=device, show=show)
+        held = _HeldSession(signed_in.refresh_token)
+        # From here the account service holds a session for this login. Each of the
+        # refusals is raised before the write it refuses takes effect, so a refused
+        # login has kept no session, and leaving it live would leave a token that
+        # fetches the account's key by writeback. A failure after a write took
+        # effect is not one of them and revokes nothing, nor does an interrupt.
+        try:
+            return self._keep(
+                metadata, signed_in, held, profile_name,
+                credential=credential, credential_file=credential_file,
+            )
+        except ACCOUNT_FAILURES as refusal:
+            self._revoke_refused(metadata, held, refusal)
+            raise
+
+    def _keep(
+        self,
+        metadata: IssuerMetadata,
+        signed_in: SignedIn,
+        held: _HeldSession,
+        profile_name: str | None,
+        *,
+        credential: CredentialChoice,
+        credential_file: Path | None,
+    ) -> LoginResult:
         claims = certificate_claims(signed_in.certificate)
         bound = self.profiles.account_profile(metadata.issuer, claims.subject)
         if bound is not None:
             with self.profiles.session_lock(bound.profile_id):
                 bound, _ = self.profiles.bound_profile(bound.profile_id)
-                key, refresh_token = self._writeback(metadata, signed_in)
+                _refuse_retired(bound, metadata.issuer)
+                key = self._writeback(metadata, held)
                 return self._renew(
-                    bound, key, claims, refresh_token, profile_name,
+                    bound, key, claims, held, profile_name,
                     issuer=metadata.issuer, certificate=signed_in.certificate,
                 )
-        key, refresh_token = self._writeback(metadata, signed_in)
+        key = self._writeback(metadata, held)
         reconcile(key, claims)
         # Another first login may establish the binding while writeback runs.
         bound = self.profiles.account_profile(metadata.issuer, key.subject)
         if bound is not None:
             with self.profiles.session_lock(bound.profile_id):
                 bound, _ = self.profiles.bound_profile(bound.profile_id)
+                _refuse_retired(bound, metadata.issuer)
                 return self._renew(
-                    bound, key, claims, refresh_token, profile_name,
+                    bound, key, claims, held, profile_name,
                     issuer=metadata.issuer, certificate=signed_in.certificate,
                 )
-        account = AccountBinding(issuer=metadata.issuer, subject=key.subject, session=None)
         name = profile_name or DEFAULT_PROFILE_NAME
+        # Before the name check: a profile holding the key under the name the new
+        # profile would take holds no other key, and the store refuses giving one
+        # active principal to two profiles whatever the names.
+        holder = self.profiles.profile_holding(key.principal)
+        if holder is not None:
+            raise _held_key_refusal(key, holder, name, issuer=metadata.issuer)
         existing = self.profiles.profile_named(name)
         if existing is not None:
+            if existing.state is ProfileState.RETIRED:
+                raise _LoginRefusal(
+                    f"login refused: profile {existing.name!r} is retired",
+                    remedy=(
+                        "Choose another name with --profile, or delete it "
+                        f"(`{_delete_command(existing.name)}`) to reuse its name."
+                    ),
+                )
             raise AccountLoginError(
                 f"login refused: profile {name!r} holds {_principal(existing.primary_principal)}"
                 f", not the account's key {_principal(key.principal)}; choose another "
                 "profile name with --profile"
             )
+        account = AccountBinding(issuer=metadata.issuer, subject=key.subject, session=None)
         profile_id = uuid.uuid4()
         key_reference, session_reference = account_references(
             profile_id, credential=credential, credential_file=credential_file
@@ -877,17 +1016,38 @@ class AccountLogin:
                 key_reference=key_reference,
                 key_secret=key.secret,
                 account=account.model_copy(update={"session": session_reference}),
-                refresh_token=refresh_token,
+                refresh_token=held.refresh_token.encode("utf-8"),
             )
             self._cache_certificate(profile_id, signed_in.certificate)
         return LoginResult(profile=result.profile, created=True, selected=result.selected)
+
+    def _revoke_refused(
+        self, metadata: IssuerMetadata, held: _HeldSession, refusal: Exception
+    ) -> None:
+        """Revoke the session a refused login obtained, best effort, and say in the
+        refusal what became of it; the refusal stays the one raised."""
+
+        try:
+            self._client().revoke(metadata, held.refresh_token)
+        except RevocationFailed as failure:
+            session = (
+                f"the session this login obtained was not revoked: {failure}; it is not "
+                "kept on this machine, and lapses at the account service"
+            )
+        else:
+            session = "the session this login obtained was revoked"
+        if isinstance(refusal, _LoginRefusal):
+            refusal.session = session
+        else:
+            # The refusal keeps its type and attributes; only its message grows.
+            refusal.args = (f"{refusal}. {session[0].upper()}{session[1:]}.",)
 
     def _renew(
         self,
         bound: BuyerProfile,
         key: WrittenBackKey,
         claims: CertificateClaims,
-        refresh_token: bytes,
+        held: _HeldSession,
         name: str | None,
         *,
         issuer: str,
@@ -899,7 +1059,9 @@ class AccountLogin:
                 f"login refused: account {key.subject} at {issuer} is bound "
                 f"to profile {bound.name!r}, not {name!r}"
             )
-        result = self.profiles.renew_account_session(bound.profile_id, refresh_token=refresh_token)
+        result = self.profiles.renew_account_session(
+            bound.profile_id, refresh_token=held.refresh_token.encode("utf-8")
+        )
         self._cache_certificate(bound.profile_id, certificate)
         return LoginResult(profile=result.profile, created=False, selected=result.selected)
 
@@ -910,15 +1072,16 @@ class AccountLogin:
             # A later command can obtain a certificate from the stored session.
             pass
 
-    def _writeback(
-        self, metadata: IssuerMetadata, signed_in: SignedIn
-    ) -> tuple[WrittenBackKey, bytes]:
+    def _writeback(self, metadata: IssuerMetadata, held: _HeldSession) -> WrittenBackKey:
+        """Fetch the account's key, holding the refresh's rotated token as soon as
+        the refresh answers: a service that rotates refresh tokens may answer the
+        revocation of the superseded one ``200`` without ending the session."""
+
         client = self._client()
-        writeback = client.access_token(
-            metadata, signed_in.refresh_token, metadata.writeback_endpoint
-        )
-        refresh_token = writeback.refresh_token or signed_in.refresh_token
-        return client.write_back(metadata, writeback.value), refresh_token.encode("utf-8")
+        writeback = client.access_token(metadata, held.refresh_token, metadata.writeback_endpoint)
+        if writeback.refresh_token is not None:
+            held.refresh_token = writeback.refresh_token
+        return client.write_back(metadata, writeback.value)
 
     def logout(self, *, profile: str | None, local: bool) -> LogoutResult:
         bound, _ = self.profiles.bound_profile(profile)
@@ -955,6 +1118,7 @@ class AccountLogin:
 
 
 __all__ = [
+    "ACCOUNT_FAILURES",
     "AccessToken",
     "AccountLogin",
     "AccountLoginError",

@@ -153,19 +153,35 @@ held as soon as the refresh answers (D3), and login's use of `profile_holding` (
 "Login writes the account key into an account-bound profile". Touches `core/buyer`:
 `src/core_buyer/account_login.py`, and `tests/integration/test_account_login.py`.
 
-- [ ] 3.1 Split `_writeback` into its two steps in `login`: request the writeback
+- [x] 3.1 Split `_writeback` into its two steps in `login`: request the writeback
       token, holding the rotated refresh token as soon as the refresh answers, then fetch
       the key, `AccountServiceClient`'s interface unchanged (D3). Verify: the existing
       `test_login_stores_the_refresh_token_returned_by_the_writeback_grant` passes; 3.4's
       test shows the rotated token is the one revoked after a failed key request.
-- [ ] 3.2 Refuse a retired profile bound to the issuer and subject at both binding
+      Done: `_writeback` takes a mutable `_HeldSession` and replaces its token as soon
+      as `access_token` answers with a rotated one, before `write_back`. Application
+      integration against the account double (`test_account_login.py`): the named
+      existing test passes, and `test_a_failed_key_request_revokes_the_rotated_token`
+      shows the revocation request carries the writeback refresh's rotated token, not
+      the sign-in's — passed.
+- [x] 3.2 Refuse a retired profile bound to the issuer and subject at both binding
       lookups, before the writeback and after `reconcile`, naming it, its binding, its
       retirement and the remedy of deleting it and logging in again, as D1's example
       gives the message (D1; scenario "The profile bound to the account is retired").
       Verify: an integration test in `test_account_login.py` logs in, retires the bound
       profile, logs in again, and shows the refusal, the session secret and store
       unchanged, and no certificate cached.
-- [ ] 3.3 On the first-login path, after `reconcile` and the second binding lookup and
+      Done: `_refuse_retired`, called inside the session lock after `bound_profile`
+      reloads the binding, on both paths, so the first refuses before the writeback.
+      Application integration: `test_a_retired_profile_bound_to_the_account_is_refused_not_renewed`
+      (the exact message, no `/writeback` request, a `/revoke` sent, keyring, store and
+      the first login's cached certificate unchanged) and
+      `test_a_binding_retired_during_first_writeback_is_refused`, which retires the
+      binding another login made during the first writeback, for the second lookup
+      (the refusal, only the other login's two secrets stored, one revocation sent) —
+      passed. The remedy's commands quote the profile name with `shlex.quote`, since a
+      name may hold spaces.
+- [x] 3.3 On the first-login path, after `reconcile` and the second binding lookup and
       before the name check, refuse when `profile_holding` finds a holder, with D1's one
       message: the key, the holder and its binding ("bound to this account at
       <issuer>", "bound to account <subject> at <issuer>", or "bound to no account"),
@@ -182,7 +198,17 @@ held as soon as the refresh answers (D3), and login's use of `profile_holding` (
       and nothing stored at any new reference; the retired name's refusal (scenario
       "Login would take a retired profile's name"); and the existing
       `test_login_naming_a_profile_holding_another_key_refuses` still passing.
-- [ ] 3.4 Run everything `login` does after `sign_in` returns inside one handler that,
+      Done: `_held_key_refusal` composes the message; the holder check precedes the
+      name check, and the name check refuses a retired profile in its own words.
+      Application integration: under an earlier issuer with the default name taken
+      (the full message and remedy, the name check's wording absent), bound to another
+      account, bound to no account under another name, and the retired name (exact
+      message), each with keyring and store unchanged; the named existing test passes
+      — passed. Differs from D1's example: the retired name's refusal takes the
+      composed layout every refusal of this check shares — "…is retired; nothing was
+      stored, and <the session sentence>." with the remedy on its own line — since D3
+      requires the session sentence in it.
+- [x] 3.4 Run everything `login` does after `sign_in` returns inside one handler that,
       on an `AccountLoginError`, `ProfileServiceError`, `ProfileStoreError` or
       `CredentialProviderError`, revokes the newest refresh token login holds through
       `AccountServiceClient.revoke` and raises the refusal, saying the session was
@@ -196,12 +222,35 @@ held as soon as the refresh answers (D3), and login's use of `profile_holding` (
       (scenario "A refused login's session cannot be revoked"); and the repeat login
       receiving another key revoking its session (scenario "A repeated login receives
       another key").
-- [ ] 3.5 Prove the refusal at the CLI. Verify: a `CliRunner` test in
+      Done: `login` runs everything after `sign_in` in `_keep`, inside one
+      `except ACCOUNT_FAILURES`; `_revoke_refused` revokes the held token and adds the
+      outcome to the refusal, which is re-raised as the same object — a composed
+      refusal (`_LoginRefusal`) places the sentence between what was refused and the
+      remedy, any other refusal gets it appended to its message (`args` replaced, type
+      and attributes kept). `ACCOUNT_FAILURES` moved from `cli.py` into
+      `account_login`, so the CLI and login catch one tuple (outside the plan's file
+      list; `cli.py` drops four imports only that tuple used). Application
+      integration: the holder refusal's revocation (the rotated token revoked, the
+      double holding no live session for the account), the rotated token after a
+      failed key request, a revocation answered `503` stated in the composed holder
+      refusal between what was refused and the remedy, the same failure appended to a
+      `CredentialProviderError` the secret-file provider raised below login, which
+      stays that exact type with its attributes, and the repeat login receiving
+      another key revoking its session (only the first login's session left live) —
+      passed. The composed refusals' wording is tested at integration level only, as
+      the design's verification placed it. Not tested: that an
+      interrupt or an untyped `OSError` revokes nothing, which follows from the
+      `except` clause naming the four types only.
+- [x] 3.5 Prove the refusal at the CLI. Verify: a `CliRunner` test in
       `test_account_login.py`, beside `test_market_login_and_logout`, runs `market login`
       with the default name held by a profile holding the account's key under another
       issuer and shows exit status 2, the refusal and its remedy on standard error, and
       no traceback.
-- [ ] 3.6 Verification point. `make dist`, then `make -C core/buyer test` (unit and
+      Done: `test_market_login_onto_a_key_held_under_an_earlier_issuer_refuses_without_a_traceback`,
+      through the command module's factories as its neighbours are: exit 2, the
+      refusal and `market profile retire account` on standard error, no traceback, the
+      store unchanged — passed.
+- [x] 3.6 Verification point. `make dist`, then `make -C core/buyer test` (unit and
       integration, the login cases against the account double, the CLI case through
       `CliRunner`) passes; `change-workflow run pre-commit
       refuse-login-when-another-profile-holds-the-key` reports no failure.
@@ -210,6 +259,15 @@ held as soon as the refresh answers (D3), and login's use of `profile_holding` (
       the success paths are unchanged; no scenario drives a refusal, and none is owed:
       the integration level against the account double proves each refusal and the
       revocation, as `marketplace-identity`'s login tests are placed.
+      Done: `make dist` and `make -C core/buyer test` (320 passed); `change-workflow
+      run pre-commit` passed — `make validate-local` (packaging, every suite: `make
+      test` passed in 623s) and `make check-repository`. End-to-end confirmed as
+      planned: `e2e_account_login`'s pass covers the success paths only.
+      Handoff for closeout's promotion: the architecture's sentence "A failure after
+      either secret is stored deletes what was stored" and its `--profile` sentence
+      are now stale (4.9 names both); the refusal's wording lives in
+      `_held_key_refusal`, `_refuse_retired` and `_LoginRefusal` in
+      `account_login.py`.
 
 ## 4. Closeout
 
