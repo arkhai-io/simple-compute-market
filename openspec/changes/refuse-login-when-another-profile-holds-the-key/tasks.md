@@ -80,18 +80,26 @@ replacement fails after it became visible"). Touches `core/buyer`:
 `src/core_buyer/profile_service.py`, `tests/unit/test_profile_service.py`, its
 `pyproject.toml` and the locks installing it.
 
-- [ ] 2.1 Add `BuyerProfileService.profile_holding(principal)`, `principal_holder` over
+- [x] 2.1 Add `BuyerProfileService.profile_holding(principal)`, `principal_holder` over
       a fresh load, beside `account_profile` and `profile_named` (D4). Verify: a unit test
       in `core/buyer/tests/unit/test_profile_service.py` shows it returns the active
       holder with its name, state and account binding, and `None` once that profile is
       retired.
-- [ ] 2.2 In `create_account_profile`, before storing any secret, check
+      Done. Unit (`test_profile_service.py`, real store file, secret-file provider):
+      the account profile's name, state and binding, `None` for an unknown key and once
+      retired — passed.
+- [x] 2.2 In `create_account_profile`, before storing any secret, check
       `principal_holder` against the very store it replaces, beside its name and binding
       checks, and refuse with a `ProfileServiceError` naming the holding profile (D4).
       Verify: a unit test calls `create_account_profile` with a principal another active
       profile holds and shows the `ProfileServiceError`, no secret stored at either
       reference, and the store unchanged.
-- [ ] 2.3 Add one private service helper applying D6's rule after `replace` raises:
+      Done: refuses "key <principal> is already held by profile '<name>'". Unit: the
+      refusal, the provider's `store` never called (the registry wrapped in a
+      `MagicMock`), neither secret file present, the store equal to before — passed;
+      `test-before` at section 1's commit fails it (the store's refusal arrives only
+      after both secrets are stored).
+- [x] 2.3 Add one private service helper applying D6's rule after `replace` raises:
       reload the store and delete only the references it stored that the reloaded store
       does not name (as `profile_credential_references` lists them), deleting nothing
       when the reload fails, and re-raise the original exception unchanged. Use it at
@@ -103,11 +111,25 @@ replacement fails after it became visible"). Touches `core/buyer`:
       before writing deleting the secrets it stored; and a failing reload deleting
       nothing. The existing `test_generated_file_secret_is_cleaned_when_metadata_commit_fails`
       and `test_cleanup_failure_returns_only_bounded_reference` still pass.
-- [ ] 2.4 Bump `arkhai-core-buyer` from 0.10.1 to 0.11.0, a minor bump for the new
+      Done: `_discard_stored(references, replacing=...)`; each site sets `replacing`
+      immediately before `replace`, so a failure before it deletes what was stored
+      without reading the store. Unit, a `ProfileRepository` subclass injected through
+      the constructor whose next `replace` fails before or after writing the real file
+      and whose loads can be capped: at each of the four sites, a failure after the
+      write keeps every stored secret and the visible store names them; one before it
+      deletes them; one before it with the reload refused keeps them; each re-raises
+      its own `OSError` unchanged (12 cases); and a failure before `replace` with the
+      store unreadable still deletes the generated secret — passed. `test-before` at
+      section 1's commit fails the 8 keep cases, as it should, and passes the delete
+      cases. The two named existing tests pass. Not proven: a store naming only some of
+      the stored references, which no site produces.
+- [x] 2.4 Bump `arkhai-core-buyer` from 0.10.1 to 0.11.0, a minor bump for the new
       public query (`versioning.md`, "Semantic versioning"), once for the change, so
       section 3 adds none; relock the projects installing it with `make lock`. Verify:
       `make check-version-bumps` passes.
-- [ ] 2.5 Verification point. `make dist`, then `make -C core/buyer test` (unit and
+      Done: 0.11.0; no exact pins exist on it, so `make lock` changed 10 locks, each
+      only its version. `make check-version-bumps` passed.
+- [x] 2.5 Verification point. `make dist`, then `make -C core/buyer test` (unit and
       integration) passes; `change-workflow run pre-commit
       refuse-login-when-another-profile-holds-the-key` reports no failure.
       End-to-end: `e2e_account_login` (VM lane) creates its account profile through
@@ -115,6 +137,13 @@ replacement fails after it became visible"). Touches `core/buyer`:
       is evidence that the success paths through the guard and the helper are unchanged;
       no scenario injects a failing replacement, and none is owed: the unit level proves
       the rule at each site.
+      Done: `make dist` and `make -C core/buyer test` (310 passed); `change-workflow
+      run pre-commit` passed — `make validate-local` (packaging, every suite: `make
+      test` passed in 615s) and `make check-repository`. End-to-end confirmed as
+      planned: `e2e_account_login`'s pass covers the success paths only.
+      Handoff: `profile_holding` is what login's holder check calls; the guard in
+      `create_account_profile` names the holder only by name, as a race backstop, so
+      login composes the buyer-facing message itself.
 
 ## 3. Login refuses a held key or a retired binding and revokes its session
 

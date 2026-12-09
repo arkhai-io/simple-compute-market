@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import base64
 import json
+import uuid
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -14,6 +16,7 @@ from core_buyer.profile_service import (
 )
 from core_buyer.run_log import RunLog
 from market_identity import (
+    AccountBinding,
     AuthorityBindingState,
     AuthorityPayerBinding,
     CredentialProviderKind,
@@ -22,8 +25,12 @@ from market_identity import (
     EnvironmentCredentialProvider,
     IdentityScheme,
     ProfileRepository,
+    ProfileState,
+    ProfileStore,
+    ProfileStoreError,
     SecretFileCredentialProvider,
     default_credential_registry,
+    profile_credential_references,
 )
 
 
@@ -381,3 +388,199 @@ def test_historical_signer_uses_active_binding_transiently_until_retired(
             environment="production",
             principal=old.identity,
         )
+
+
+class _FailingReplacement(ProfileRepository):
+    """A real store file whose next replacement fails as armed: before it writes,
+    or after its write became visible, as a failed ``chmod`` or directory fsync
+    does; with ``loads_left`` set, loads beyond that many refuse."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(path)
+        self.fail: str | None = None
+        self.loads_left: int | None = None
+
+    def replace(self, candidate: ProfileStore, *, expected_revision: int) -> ProfileStore:
+        fail, self.fail = self.fail, None
+        if fail == "before":
+            raise OSError("staged store write failed")
+        written = super().replace(candidate, expected_revision=expected_revision)
+        if fail == "after":
+            raise OSError("store directory fsync failed")
+        return written
+
+    def load(self) -> ProfileStore:
+        if self.loads_left is not None:
+            if self.loads_left == 0:
+                raise ProfileStoreError("profile store cannot be opened safely")
+            self.loads_left -= 1
+        return super().load()
+
+
+_ISSUER = "https://accounts.example.net"
+_ACCOUNT_KEY = b"k" * 32
+
+
+def _secret_file(tmp_path: Path, name: str) -> CredentialReference:
+    directory = tmp_path / "secrets"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    return CredentialReference(
+        provider=CredentialProviderKind.SECRET_FILE,
+        locator=str((directory / name).absolute()),
+    )
+
+
+def _failing_service(
+    tmp_path: Path, environ: dict[str, str] | None = None
+) -> tuple[BuyerProfileService, _FailingReplacement]:
+    repository = _FailingReplacement((tmp_path / "profiles.json").absolute())
+    service = BuyerProfileService(
+        repository,
+        default_credential_registry(environ=environ or {}),
+        run_logs_directory=(tmp_path / "runs").absolute(),
+    )
+    return service, repository
+
+
+def _create_account_profile(service: BuyerProfileService, tmp_path: Path, name: str = "account"):
+    key = _secret_file(tmp_path, "key")
+    session = _secret_file(tmp_path, "key.session")
+    service.create_account_profile(
+        profile_id=uuid.uuid4(),
+        name=name,
+        principal=Ed25519Signer(_ACCOUNT_KEY).identity,
+        key_reference=key,
+        key_secret=_seed(_ACCOUNT_KEY).encode("ascii"),
+        account=AccountBinding(issuer=_ISSUER, subject="account-subject", session=session),
+        refresh_token=b"refresh-token-1",
+    )
+    return key, session
+
+
+def test_the_holder_of_a_principal_is_the_active_profile_until_it_retires(
+    tmp_path: Path,
+) -> None:
+    service, _ = _failing_service(tmp_path)
+    _create_account_profile(service, tmp_path)
+    holder = service.profile_holding(Ed25519Signer(_ACCOUNT_KEY).identity)
+    assert holder is not None
+    assert (holder.name, holder.state) == ("account", ProfileState.ACTIVE)
+    assert (holder.account.issuer, holder.account.subject) == (_ISSUER, "account-subject")
+    assert service.profile_holding(Ed25519Signer(b"z" * 32).identity) is None
+    service.retire("account")
+    assert service.profile_holding(Ed25519Signer(_ACCOUNT_KEY).identity) is None
+
+
+def test_an_account_profile_for_a_key_another_profile_holds_is_refused(
+    tmp_path: Path,
+) -> None:
+    service, _ = _failing_service(tmp_path, {"BUYER_SEED": _seed(_ACCOUNT_KEY)})
+    service.create(name="imported", credential_reference=_reference("BUYER_SEED"), generate=False)
+    before = service.repository.load()
+    service.providers = MagicMock(wraps=service.providers)
+    key = _secret_file(tmp_path, "key")
+    session = _secret_file(tmp_path, "key.session")
+    with pytest.raises(ProfileServiceError, match="already held by profile 'imported'"):
+        service.create_account_profile(
+            profile_id=uuid.uuid4(),
+            name="account",
+            principal=Ed25519Signer(_ACCOUNT_KEY).identity,
+            key_reference=key,
+            key_secret=_seed(_ACCOUNT_KEY).encode("ascii"),
+            account=AccountBinding(issuer=_ISSUER, subject="account-subject", session=session),
+            refresh_token=b"refresh-token-1",
+        )
+    service.providers.store.assert_not_called()
+    assert not Path(key.locator).exists()
+    assert not Path(session.locator).exists()
+    assert service.repository.load() == before
+
+
+def _create_generated(service, tmp_path):
+    reference = _secret_file(tmp_path, "generated")
+    return lambda: service.create(name="buyer", credential_reference=reference, generate=True), [
+        reference
+    ]
+
+
+def _rotate_generated(service, tmp_path):
+    service.create(name="buyer", credential_reference=_reference("BUYER_SEED"), generate=False)
+    reference = _secret_file(tmp_path, "replacement")
+    return lambda: service.rotate("buyer", replacement_reference=reference, generate=True), [
+        reference
+    ]
+
+
+def _create_account(service, tmp_path):
+    key = _secret_file(tmp_path, "key")
+    session = _secret_file(tmp_path, "key.session")
+    return lambda: _create_account_profile(service, tmp_path), [key, session]
+
+
+def _renew_ended_session(service, tmp_path):
+    _, session = _create_account_profile(service, tmp_path)
+    profile = service.profile_named("account")
+    service.end_account_session(profile.profile_id, certificate_cache=tmp_path / "certificate")
+    assert not Path(session.locator).exists()
+    return lambda: service.renew_account_session(
+        profile.profile_id, refresh_token=b"refresh-token-2"
+    ), [session]
+
+
+_SITES = {
+    "create": _create_generated,
+    "rotate": _rotate_generated,
+    "create_account_profile": _create_account,
+    "renew_account_session": _renew_ended_session,
+}
+
+
+_FAILURES = {"before": "staged store write failed", "after": "store directory fsync failed"}
+
+
+@pytest.mark.parametrize("site", tuple(_SITES))
+@pytest.mark.parametrize(
+    ("failure", "unreadable", "kept"),
+    (
+        # The store the failed replacement made visible names the secrets.
+        ("after", False, True),
+        # The store is the one before the mutation and names none of them.
+        ("before", False, False),
+        # The store cannot be read again, so whether it names them is unknown.
+        ("before", True, True),
+    ),
+)
+def test_a_failed_mutation_deletes_only_the_secrets_the_store_does_not_name(
+    tmp_path: Path, site: str, failure: str, unreadable: bool, kept: bool
+) -> None:
+    service, repository = _failing_service(tmp_path, {"BUYER_SEED": _seed(b"a" * 32)})
+    mutate, references = _SITES[site](service, tmp_path)
+    repository.fail = failure
+    if unreadable:
+        # Each site loads the store once before it replaces it.
+        repository.loads_left = 1
+    with pytest.raises(OSError) as error:
+        mutate()
+    assert str(error.value) == _FAILURES[failure]
+    assert [Path(reference.locator).exists() for reference in references] == [
+        kept
+    ] * len(references)
+    if failure == "after":
+        named = set(profile_credential_references(repository.load()))
+        assert set(references) <= named
+
+
+def test_a_mutation_failing_before_it_replaces_the_store_deletes_without_reading_it(
+    tmp_path: Path,
+) -> None:
+    service, repository = _failing_service(tmp_path)
+    reference = _secret_file(tmp_path, "generated")
+    repository.loads_left = 1
+    with pytest.raises(ProfileServiceError, match="does not match declared"):
+        service.create(
+            name="buyer",
+            credential_reference=reference,
+            generate=True,
+            declared_principal=Ed25519Signer(b"z" * 32).identity,
+        )
+    assert not Path(reference.locator).exists()
