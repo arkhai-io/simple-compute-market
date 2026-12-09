@@ -12,9 +12,12 @@ Physical Resource may back VM and bare-metal offers only when both listings
 use the same stable physical-host identity and their Resource Pools explicitly
 declare the relevant `deliverable_modes`.
 
-Whole-host listings may publish Alkahest settlement options. See the
-[`buyer quickstart`](./buyer-quickstart.md#supported-settlement-methods) for
-buyer-side escrow requirements.
+Whole-host listings can publish Arkhai Payments, Alkahest, and contact exchange
+options. The first-offer walkthrough uses a dedicated TEST deployment and buyer
+profile for contact exchange and one reserved Arkhai Payments rental. Alkahest
+uses a separate test-chain configuration. See the
+[buyer quickstart](./buyer-quickstart.md#supported-settlement-methods) for the
+inputs each mechanism needs.
 
 ## Prerequisites
 
@@ -603,13 +606,14 @@ AES-256-GCM keyset; the committed development keysets are public and must not
 protect real seller or buyer contacts.
 
 For the single configured site, add the following public settings to
-`storefront.toml`, merging them into the existing `[Settlement]` table and
-keeping all enabled mechanisms in its priority list:
+the dedicated TEST storefront's `storefront.toml`, merging them into its
+`[Settlement]` table. Enable contact exchange and Arkhai Payments for this
+example. Keep other deployments and their accepted deals on their original
+settlement configuration. Include every enabled mechanism in the priority list:
 
 ```toml
 [Settlement]
-# Include every currently enabled mechanism; add payments when configured.
-priority = ["contact-exchange.v1", "arkhai.payments.v1", "alkahest.v1"]
+priority = ["contact-exchange.v1", "arkhai.payments.v1"]
 
 [Settlement.arkhai_payments]
 enabled = true

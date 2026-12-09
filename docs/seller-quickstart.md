@@ -15,9 +15,12 @@ To sell request quota for an OpenAI-compatible vLLM server instead, see the
 
 ## Supported settlement methods
 
-A VM storefront publishes Alkahest settlement options. See the
-[`buyer quickstart`](./buyer-quickstart.md#supported-settlement-methods) for
-buyer-side escrow requirements.
+A VM storefront can publish Arkhai Payments, Alkahest, and contact exchange
+options. The first-offer walkthrough uses a dedicated TEST deployment and buyer
+profile for contact exchange and one reserved Arkhai Payments rental. Alkahest
+uses a separate test-chain configuration. See the
+[buyer quickstart](./buyer-quickstart.md#supported-settlement-methods) for the
+inputs each mechanism needs.
 
 ## Prerequisites
 
@@ -163,7 +166,7 @@ enabled = true
 service_url = "https://<PAYMENTS_SERVICE>"
 service_identity = { scheme = "ed25519", identifier = "<SERVICE_RECEIPT_IDENTITY>" }
 fee_bps = 250
-livemode = true                          # false against the public test-mode service
+livemode = false                         # use true only for a live Payments deployment
 # api_key goes in the Secret overlay, storefront.secrets.toml, never here.
 # ca_bundle_path = "/path/to/ca-bundle.pem"   # only for a service under a private CA
 
@@ -720,10 +723,44 @@ Apply the override with `market-storefront pool-override set --file <file>`
 while lifecycle loops are held, before the first resume. Then continue the
 staged preview and signed-readback sequence above. This first offer exchanges
 contacts without payment, reservation, or provisioning. After the introduction
-path completes, start the reserved TEST follow-on by holding loops again,
-staging and refreshing its intended capacity, replacing the override's
-settlement clause with the enabled Base Sepolia Alkahest TEST clause from the
-configuration example above, and reapplying the updated override with
+path completes, start the reserved TEST follow-on by holding loops again and
+staging and refreshing its intended capacity. Use the same dedicated TEST
+storefront and buyer profile throughout. Enable Arkhai Payments with the same
+TEST service and receipt-signing identity, set `livemode = false`, and add
+`arkhai.payments.v1` to `[Settlement].priority` in both configurations. Retain
+each already-enabled mechanism in that configuration's priority list. Confirm
+that the buyer's TEST payer balance covers the rental. The
+[buyer quickstart](./buyer-quickstart.md#2-configure) shows where to bind the
+payer account and its credential. Keep existing live and Alkahest deployments
+and their accepted deals on their original settlement configuration.
+
+Replace the pool override's contact clause with this one-time Payments clause.
+Substitute the approved TEST asset, payee, rate, delivery deadline and minimum
+dispute window, and the site and pool IDs you used above:
+
+```json
+{
+  "site_id": "default",
+  "pool_id": "vm-default",
+  "offering_mode": "vm",
+  "settlements": [
+    {
+      "mechanism": "arkhai.payments.v1",
+      "asset": "USD/2",
+      "rate": "200",
+      "per": "hour",
+      "mechanism_input": {
+        "asset": "USD/2",
+        "payee_account": "<TEST_PAYEE_ACCOUNT>",
+        "delivery_deadline_seconds": 1800,
+        "dispute_window_seconds": 1296000
+      }
+    }
+  ]
+}
+```
+
+Apply the updated override with
 `market-storefront pool-override set --file <file>`. Check its effective terms
 and preview before the next deliberate resume. If a service restart is needed
 to change configuration, use the provisioning site's supported capacity
@@ -741,21 +778,33 @@ market listing show <listing_id>
 For the introduction offer, the buyer selects the advertised option ID with
 `market vm request-introduction <listing_id> --option-id <option_id>`; this
 negotiates the rateless option and provisions nothing. For the reserved TEST
-offer, the buyer selects the advertised TEST mechanism and duration with
-`market buy`; with the guide's Base Sepolia clause, the buyer's invocation is:
+offer, negotiate against the exact signed listing on the approved registry:
 
 ```bash
-market buy \
-  --resource 'gpu_model=H200 gpu_count>=1' \
-  --settlement 'mechanism=alkahest.v1 alkahest.chain=base_sepolia' \
-  --duration-hours 1 \
-  --settlement-timeout 1800 \
-  --yes
+market negotiate \
+  --listing-id '<TEST_LISTING_ID>' \
+  --registry-urls '<APPROVED_TEST_REGISTRY_URL>' \
+  --settlement 'mechanism=arkhai.payments.v1 arkhai_payments.billing_kind=total arkhai_payments.payee_account=<TEST_PAYEE_ACCOUNT>' \
+  --duration-hours 1
 ```
 
-This uses test-chain funds and, on success, returns the VM connection details.
-See the [buyer quickstart](buyer-quickstart.md) for identity setup, settlement
-selection, and the exact purchase options. Keep the original seller, pool, and
+Record the buyer run ID and inspect it before starting payment:
+
+```bash
+market logs show '<ACCEPTED_TEST_RUN_ID>'
+```
+
+Verify the accepted run pins the expected listing ID, seller, Arkhai Payments
+option, TEST asset, agreed total, and duration. Then settle that exact run:
+
+```bash
+market settle --from '<ACCEPTED_TEST_RUN_ID>' --settlement-timeout 1800
+```
+
+The rental draws from the buyer's Arkhai Payments TEST balance. Use the VM
+connection details returned by the authenticated settlement command. See the
+[buyer quickstart](buyer-quickstart.md) for identity setup and purchase options,
+including the separate Base Sepolia example for Alkahest. Keep the original seller, pool, and
 offer identities for retries; after a timeout, read the buyer run log or the
 authoritative registry before repeating an operation.
 
