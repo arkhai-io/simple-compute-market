@@ -50,7 +50,9 @@ settled with the owner from 2026-12-06 to 2026-12-09. The discussion numbered it
 decisions in the order it took them, so the labels in `interventions.jsonl` (`D0`, `D2`,
 `D3`, `D4`, `D8`, `D9`, `cadence`) are the discussion's, not the headings below. The triage of
 design review 20 amended D3, D4, D7, D8, D15, D16, D18 and D19; each amendment names its
-finding (`20 F1` to `20 F8`).
+finding (`20 F1` to `20 F8`). Implementation returned the change to design on 2026-12-09,
+when D9's pattern refused the Arkhai payments assets the lanes publish; D9 now bounds only
+the asking-rate asset.
 
 ## Decisions
 
@@ -273,23 +275,40 @@ Rejected: keeping each listing filter's op, which leaves numeric fields such as 
 omitted requirements passing specific filters, which floods every specific search with
 blank RFQs; no date filter.
 
-### D9 — The listing schema v10 bounds assets and adds `sla_min`
+### D9 — The listing schema v10 bounds the asking-rate asset and adds `sla_min`
 
-The compute filter specification moves to version 10. Every `asset` in the listing schema —
-`pricing.asking_rate.asset`, each `pricing.rate_structure` entry's `asset`, and
-`settlement_options[].price.asset` — must match `^[A-Za-z0-9:._-]{1,66}$`, which admits a
-currency code, a ticker or a `0x` address, so an asset carries no free text in a list. A
-retained listing is still served; its next republication must fit. Listings gain an additive
-`sla_min` range filter, a buyer's lower bound beside the exact `sla`.
+The compute filter specification moves to version 10. `pricing.asking_rate.asset` must match
+`^[A-Za-z0-9:._-]{1,66}$`, which admits a currency code, a ticker or a `0x` address, so the
+one asset a buyer compares across listings, and the one an RFQ's `target_rate` inherits (D4),
+carries no free text. A retained listing is still served; its next republication must fit.
+Listings gain an additive `sla_min` range filter, a buyer's lower bound beside the exact
+`sla`.
 
-Each storefront checks its declared asking rates and settlement option prices against the
-same pattern before publishing, holding a pool whose declaration fails as a malformed
-asking-rate declaration holds it today, so a seller learns at configuration rather than at
-publication. The pattern is one constant in the asking-rate contract the storefronts read
+The mechanism-defined assets keep version 9's `minLength: 1`: each settlement option's
+price asset, and each `pricing.rate_structure` entry's asset, which is a mechanism asset
+too, since a shape-priced listing's clause rate is composed from the family rates in that
+clause's own asset (`compose_clause_rates`). The Arkhai payments mechanism's assets are
+scaled codes, `<code>/<scale>` (`USD/6`), so a shape-priced listing settled through it
+publishes `rate_structure` entries in `USD/6`. What such an asset may be is its mechanism
+registration's to say, not the listing schema's.
+
+Each storefront checks its declared asking rates and overrides against the same pattern
+before publishing, holding a pool whose declaration fails as a malformed asking-rate
+declaration holds it today, so a seller learns at configuration rather than at publication.
+The pattern is one constant in the asking-rate contract the storefronts read
 (`kit/resource-pools-contracts`) beside the filter specification's copy.
 
-Rejected: bounding the asset only in the RFQ declaration, which lets listings and RFQs
-diverge.
+Rejected:
+
+- Bounding the asset only in the RFQ declaration, which lets listings and RFQs diverge.
+- The same pattern on every listing asset, as this decision first stood: it refuses the
+  Arkhai payments `USD/6` option prices every lane publishes (found in implementation).
+- Bounding the asking-rate and rate-structure assets but not option prices: it refuses every
+  shape-priced listing settled through Arkhai payments, whose family rates are in `USD/6`,
+  and the storefront's check would hold its pool.
+- One optional scale suffix on every asset, `^[A-Za-z0-9:._-]{1,63}(/[0-9]{1,2})?$`, or `/`
+  in the character class: it would bind each mechanism's asset form into the listing schema,
+  and the Goal 9 MVP needs only the asset a buyer compares and an RFQ reuses bounded.
 
 ### D10 — Two consents bound to what each party was shown
 
@@ -550,7 +569,7 @@ resource, then the request's exact retry, finding the later write intact.
 
 Field bounds: the note at most 1,000 characters (D5); `regions` 1 to 32 (D7);
 `node_count` 1 to 1,000,000; `term_seconds` 3,600 to 315,360,000; requirements typed and
-closed (D4); assets by D9's pattern; contacts by custody's validator (16 entries, values of
+closed (D4); `target_rate`'s asset by D9's pattern; contacts by custody's validator (16 entries, values of
 at most 512 characters). The caps catch runaway agents; admission (D2) is what makes abuse
 costly.
 
@@ -627,7 +646,7 @@ guards nothing can trigger; thick controllers.
 
 Four implementation sessions in one review round, in this order:
 
-1. **The contracts.** Listing schema v10 (D9) with the storefronts' check; the filter
+1. **The contracts.** Listing schema v10 (D9) with the storefronts' asking-rate check; the filter
    grammar's `utc_instant` and `region` value types, the region tables and the compiler's
    handling of both (D7, D8); the derived declaration (D4); the switch and the descriptor's
    `rfqs` (D13, D14).

@@ -1,19 +1,5 @@
 ## ADDED Requirements
 
-### Requirement: Every listing asset is bounded to a code's form
-
-The compute filter specification at version 10 MUST require each `pricing.rate_structure` entry's `asset` and each `settlement_options[].price.asset` to match the asking-rate asset's pattern, `^[A-Za-z0-9:._-]{1,66}$` ("The compute schema carries a listing's asking rate"), so every asset a listing carries has a code's form. A listing retained under an earlier version MUST still be served; its next publication MUST fit.
-
-#### Scenario: A settlement option's asset carries free text
-
-- **WHEN** a seller publishes a settlement option priced in the asset `US dollars`
-- **THEN** the registry refuses it, naming the field
-
-#### Scenario: An asset is a token address
-
-- **WHEN** a seller publishes a settlement option priced in an asset `0x` followed by 40 hexadecimal digits
-- **THEN** the registry accepts it
-
 ### Requirement: Listings can be searched by a minimum SLA
 
 The compute filter specification at version 10 MUST declare `sla_min`, a range filter whose bound is the lowest `sla` a buyer accepts, beside the exact `sla` filter.
@@ -90,12 +76,15 @@ stays with the option it prices, and the capacity description carries no price.
 
 `asking_rate` carries `amount`, `asset`, and `period`, all required when the object is
 present. `amount` is exact decimal text; `asset` is an opaque identifier matching
-`^[A-Za-z0-9:._-]{1,66}$` — a currency code, a ticker or a `0x` address — of the same kind
-a settlement option's published asset carries, requiring no contract address, token
-decimals, or chain identity; `period` is the time unit the amount is quoted per,
-`hour` in this version. `rate_structure` maps a family name to a list of entries, each
-carrying exactly `asset`, a decimal-text `rate`, and `per`; the specification names no
-family.
+`^[A-Za-z0-9:._-]{1,66}$` — a currency code, a ticker or a `0x` address — requiring no
+contract address, token decimals, or chain identity, from version 10 of the compute
+specification; `period` is the time unit the amount is quoted per, `hour` in this version.
+`rate_structure` maps a family name to a list of entries, each carrying exactly `asset`, a
+decimal-text `rate`, and `per`; the specification names no family. A rate-structure
+entry's asset and a settlement option's price asset are a settlement mechanism's assets,
+such as the scaled code `USD/6`, and MUST admit any non-empty string, so the pattern
+binds no mechanism's asset form. A listing retained under an earlier version MUST still
+be served; its next publication MUST fit.
 
 The object is declared in the compute specification, which is data the generic registry
 serves, and not in registry engine code. The registry validates it wherever it validates
@@ -135,6 +124,18 @@ would match no rate bound and its seller would get no signal.
 
 - **WHEN** a seller publishes a listing whose asking-rate asset is `US dollars, negotiable`
 - **THEN** the registry refuses it, naming the field
+
+#### Scenario: An asking-rate asset is a token address
+
+- **WHEN** a seller publishes a listing whose asking-rate asset is `0x` followed by 40
+  hexadecimal digits
+- **THEN** the registry accepts it
+
+#### Scenario: Mechanism assets keep their own form
+
+- **WHEN** a seller publishes a listing whose `pricing.rate_structure` entries and
+  settlement option price are in the asset `USD/6`
+- **THEN** the registry accepts it and serves both assets unchanged
 
 #### Scenario: A rate is published inside the capacity description
 

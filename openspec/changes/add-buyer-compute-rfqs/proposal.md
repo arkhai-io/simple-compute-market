@@ -35,8 +35,10 @@ change is implemented from `dev` and reads that branch only for reference (desig
 - **Sellers search RFQs in their own direction**, with range filters for every numeric
   requirement, a target-rate floor, a start-date filter and two new filter value types,
   `utc_instant` and `region` (D8).
-- **The listing schema moves to version 10**: every asset is bounded to a code's form,
-  storefronts check that before publishing, and listings gain an `sla_min` filter (D9).
+- **The listing schema moves to version 10**: the asking-rate asset is bounded to a code's
+  form, storefronts check that before publishing, and listings gain an `sla_min` filter
+  (D9). Settlement mechanisms' assets, in option prices and rate structures, keep their own
+  form, such as `USD/6`.
 - **Any principal other than the buyer may respond**, with a partial or no node count.
   Each party consents to share a chosen contact, bound to the counterparty and the
   retention disclosure it was shown; the buyer may select several respondents, and only a
@@ -68,12 +70,12 @@ change is implemented from `dev` and reads that branch only for reference (desig
 
 ### Modified Capabilities
 
-- `registry-discovery`: listing schema version 10 (bounded assets, `sla_min`), the filter
+- `registry-discovery`: listing schema version 10 (a bounded asking-rate asset, `sla_min`), the filter
   grammar's `utc_instant` and `region` value types and their compilation, and the
   descriptor's statement of RFQ support.
 - `introduction-custody`: its PostgreSQL dialect.
-- `storefront-publication`: storefronts refuse to publish an asset the registry would
-  refuse.
+- `storefront-publication`: storefronts refuse to publish an asking-rate asset the
+  registry would refuse.
 
 `contact-exchange-settlement` and `marketplace-identity` are unchanged.
 
@@ -148,7 +150,7 @@ its `architecture.md`.
   `openspec/specs/registry-discovery/architecture.md`, "Query-semantic concurrency".
 - D9: listing schema v10 to `registry-discovery`'s spec and
   `openspec/specs/registry-discovery/architecture.md`, "Discovery-schema authority"; the
-  storefronts' check to `storefront-publication`'s spec and
+  storefronts' asking-rate check to `storefront-publication`'s spec and
   `openspec/specs/storefront-publication/architecture.md`, "Asking rates".
 - D10: consent binding and introductions to `buyer-compute-rfqs`' spec and companion, and
   `docs/buyer-quickstart.md`, "8. Request compute".
