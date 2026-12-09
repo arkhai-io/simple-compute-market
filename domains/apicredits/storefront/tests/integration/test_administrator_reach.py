@@ -20,10 +20,6 @@ import httpx
 import pytest
 from apicredits_storefront.domain_runtime import get_market_domain_contract
 from apicredits_storefront.server import build_api_credit_negotiation_runtime
-from arkhai_api_selling.publish_route import (
-    PUBLISH_FROM_QUOTA_OPERATION,
-    PUBLISH_FROM_QUOTA_PATH,
-)
 from core_storefront.services.negotiation_service import NegotiationService
 from core_storefront.stage_log import set_stage_event_db_path, stage_event
 from fastapi import FastAPI
@@ -295,10 +291,6 @@ _THREAD = "{thread}"
 _ADMIN_AS_BUYER = ADMIN.model_dump(mode="json")
 
 PARTY_ROUTES = (
-    PartyRoute(
-        "POST", PUBLISH_FROM_QUOTA_PATH, "seller", PUBLISH_FROM_QUOTA_OPERATION,
-        None, {"resource_id": "svc-quota"},
-    ),
     PartyRoute(
         "POST", "/api/v1/listings/{listing_id}/close", "seller", "close_listing",
         LISTING_ID,

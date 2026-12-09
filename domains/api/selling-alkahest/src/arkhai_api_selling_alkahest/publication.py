@@ -8,8 +8,8 @@ from typing import Any
 from market_alkahest import ALKAHEST_CONFIG_KEY, escrow_release_conditions
 from market_alkahest.alkahest import get_erc20_escrow_obligation_default
 
-SEED_ESCROW_SETTINGS = frozenset({"chain", "escrow_address", "token", "price_per_token"})
-"""The ``[seed]`` keys that state the seeded listing's escrow rather than its listing."""
+OFFER_ESCROW_SETTINGS = frozenset({"chain", "escrow_address", "token", "price_per_token"})
+"""The offer keys that state the listing's escrow rather than its listing."""
 
 
 def accepted_escrow(
@@ -38,24 +38,26 @@ def accepted_escrow(
     }
 
 
-def seed_accepted_escrows(
-    seed: Mapping[str, Any],
+def offer_accepted_escrows(
+    offer: Mapping[str, Any],
     chains: Mapping[str, Any],
     address_books: Mapping[str, str | None],
     *,
     rate_unit: str = "token",
 ) -> list[dict[str, Any]]:
-    """The one escrow a ``[seed]`` table's listing accepts, on its configured chain."""
-    chain = str(seed.get("chain", "anvil"))
+    """The one escrow an offer naming a ``token`` accepts, on its configured chain; none without one."""
+    if "token" not in offer:
+        return []
+    chain = str(offer.get("chain", "anvil"))
     if chain not in chains:
-        raise RuntimeError(f"seed chain {chain!r} is not configured")
+        raise ValueError(f"offer chain {chain!r} is not configured")
     return [
         accepted_escrow(
             chain_name=chain,
             address_config_path=address_books.get(chain),
-            token=str(seed["token"]),
-            price_per_token=str(seed.get("price_per_token", "1")),
-            escrow_address=seed.get("escrow_address"),
+            token=str(offer["token"]),
+            price_per_token=str(offer.get("price_per_token", "1")),
+            escrow_address=offer.get("escrow_address"),
             rate_unit=rate_unit,
         )
     ]
@@ -86,8 +88,8 @@ def release_conditions(
 
 
 __all__ = [
-    "SEED_ESCROW_SETTINGS",
+    "OFFER_ESCROW_SETTINGS",
     "accepted_escrow",
     "release_conditions",
-    "seed_accepted_escrows",
+    "offer_accepted_escrows",
 ]

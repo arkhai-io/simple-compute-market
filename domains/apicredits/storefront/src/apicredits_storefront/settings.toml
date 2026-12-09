@@ -100,7 +100,6 @@ admin_key_file    = ""
 # response-based fallback is permitted.
 poll_interval    = 5
 placement        = "fill_first"
-seed_site        = ""
 hold_ttl_seconds = 0
 
 [capacity.sites]

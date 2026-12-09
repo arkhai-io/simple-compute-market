@@ -8,6 +8,7 @@ a release without routes bound it.
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -40,6 +41,13 @@ def authority() -> Authority:
 
 def _storefront(tmp_path, authority: Authority, *offers: dict) -> Storefront:
     return Storefront(tmp_path / "storefront.db", authority, offers=list(offers or (ALPHA,)))
+
+
+async def _capacity_event(store: Storefront) -> None:
+    """The cycle a capacity event runs, on the availability it carries."""
+    await store.derivation.reconciler(lambda: store.db)(
+        SimpleNamespace(availability={(SITE, "route-a"): 5})
+    )
 
 
 async def _successor(store: Storefront) -> dict:
@@ -79,10 +87,25 @@ async def test_an_earlier_listing_reconciliation_closed_is_never_reopened(tmp_pa
     )
 
     await store.cycle()
-    reopened = await store.publication.reopen_after_capacity_change(store.db, {(SITE, "route-a"): 5})
+    reopened = await store.derivation.reopen(store.db, {(SITE, "route-a"): 5})
 
     assert reopened == []
     assert (await store.statuses())["old"] == ("closed", "reconciliation")
+
+
+async def test_the_reopen_entry_closes_no_open_earlier_listing_before_its_state_is_carried(
+    tmp_path, authority
+):
+    store = _storefront(tmp_path, authority)
+    await store.earlier_listing("old", route_id="route-a", product="alpha", paused=True)
+    await store.projections.poll_once()
+
+    reopened = await store.derivation.reopen(store.db, {(SITE, "route-a"): 5})
+
+    assert reopened == []
+    assert await store.statuses() == {"old": ("open", None)}
+    await store.cycle()
+    assert (await _successor(store))["paused"]
 
 
 async def test_earlier_listings_are_held_while_the_authority_cannot_be_reached(tmp_path, authority):
@@ -91,10 +114,9 @@ async def test_earlier_listings_are_held_while_the_authority_cannot_be_reached(t
     authority.error = ConnectionError("authority down")
 
     await store.cycle()
-    closed = await store.publication.close_on_source_mismatch(store.db)
+    await _capacity_event(store)
 
     assert await store.statuses() == {"old": ("open", None)}
-    assert closed == []
 
     authority.error = None
     await store.cycle()
@@ -304,10 +326,10 @@ async def test_an_earlier_listing_is_held_while_its_successor_cannot_be_told(
     await store.earlier_listing("old", route_id="route-a", product="alpha", paused=True)
 
     await store.cycle()
-    closed = await store.publication.close_on_source_mismatch(store.db)
+    await _capacity_event(store)
 
     assert await store.statuses() == {"old": ("open", None)}
-    assert closed == [] and list(store.derivation.carry_over_report()["held"]) == ["old"]
+    assert list(store.derivation.carry_over_report()["held"]) == ["old"]
 
 
 async def test_a_successor_its_seller_resumed_stays_open_across_a_restart(tmp_path, authority):
@@ -317,9 +339,7 @@ async def test_a_successor_its_seller_resumed_stays_open_across_a_restart(tmp_pa
     )
     await store.cycle()
     successor_id = (await _successor(store))["listing_id"]
-    routes = ListingRoutes(
-        repository=lambda: store.db, listing_service=lambda: None, publication=store.publication
-    )
+    routes = ListingRoutes(repository=lambda: store.db, publication=store.publication)
     await routes.resume(successor_id)
 
     restarted = Storefront(tmp_path / "storefront.db", authority, offers=[ALPHA])
@@ -358,9 +378,7 @@ async def test_a_seller_cannot_resume_an_earlier_listing_they_closed(tmp_path, a
     await store.earlier_listing(
         "old", route_id="route-a", product="alpha", status="closed", closed_by="seller"
     )
-    routes = ListingRoutes(
-        repository=lambda: store.db, listing_service=lambda: None, publication=store.publication
-    )
+    routes = ListingRoutes(repository=lambda: store.db, publication=store.publication)
 
     with pytest.raises(RouteRefusal) as refused:
         await routes.resume("old")

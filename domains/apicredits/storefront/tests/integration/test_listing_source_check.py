@@ -1,7 +1,8 @@
 """An API-credit listing is rechecked against its own source.
 
 External boundary: a real SQLite repository holding the listing and its
-binding; the credits site is a fake answering its pool projection and quota
+binding derived from the route ``svc-quota``; the credits site is a fake
+answering its pool projection, which carries that route, and its quota
 snapshot.
 """
 
@@ -14,7 +15,8 @@ import pytest
 from arkhai_api_selling.quota_listing import build_listing_source_check
 
 from apicredits_storefront.container import SELLING_CONTRIBUTIONS
-from tests.integration.credit_negotiation import FakeCapacity
+from tests.credit_routes import pool_projection, route_member
+from tests.integration.credit_negotiation import SERVICE, FakeCapacity
 
 
 class _Site(FakeCapacity):
@@ -25,23 +27,33 @@ class _Site(FakeCapacity):
         backing="backed",
         advertised=("api_credits",),
         pool_id="default",
+        route_enabled=True,
+        service=SERVICE,
     ):
         super().__init__(available)
         self.backing = backing
         self.pool_id = pool_id
-        self.advertised = list(advertised)
+        self.advertised = tuple(advertised)
+        self.route_enabled = route_enabled
+        self.service = service
         self.reachable = True
 
     async def resource_pool_projection(self):
         if not self.reachable:
             raise ConnectionError("site unreachable")
-        projection = await super().resource_pool_projection()
-        projection["resource_pools"][0]["pool_id"] = self.pool_id
-        tags = projection["resource_pools"][0]["pool_metadata"]["policy_tags"]
-        tags["capacity_backing"] = self.backing
-        tags["advertisable_modes"] = self.advertised
-        tags["deliverable_modes"] = self.advertised if self.backing == "backed" else []
-        return projection
+        return pool_projection(
+            [
+                route_member(
+                    "svc-quota",
+                    self.service,
+                    units=self.available,
+                    enabled=self.route_enabled,
+                )
+            ],
+            pool_id=self.pool_id,
+            backing=self.backing,
+            advertised=self.advertised,
+        )
 
 
 async def _check(db, site):
@@ -58,6 +70,21 @@ async def test_a_pool_that_stops_advertising_api_credits_is_a_declared_mismatch(
     verdict = await _check(db, _Site(advertised=("vm",)))
 
     assert verdict.outcome == "declared_mismatch"
+
+
+async def test_a_route_registered_as_not_enabled_is_a_declared_mismatch(db):
+    """The route is withdrawn: its listing is refused whatever quota remains."""
+    verdict = await _check(db, _Site(route_enabled=False))
+
+    assert verdict.outcome == "declared_mismatch"
+    assert "is not enabled" in verdict.reason
+
+
+async def test_a_route_serving_another_service_is_a_declared_mismatch(db):
+    verdict = await _check(db, _Site(service="Another Service"))
+
+    assert verdict.outcome == "declared_mismatch"
+    assert "serves another service" in verdict.reason
 
 
 async def test_exhausted_quota_is_unavailable(db):

@@ -80,7 +80,6 @@ ROLES: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/listings/{listing_id}"): "public",
     ("POST", "/api/v1/listings/{listing_id}/pause"): "admin",
     ("POST", "/api/v1/listings/{listing_id}/resume"): "admin",
-    ("POST", "/api/v1/listings/publish-from-quota"): "seller",
     ("POST", "/api/v1/listings/{listing_id}/close"): "seller",
     ("GET", "/api/v1/listings/{listing_id}/negotiations"): "admin",
     ("GET", "/api/v1/listings/{listing_id}/negotiations/{neg_id}"): "admin",

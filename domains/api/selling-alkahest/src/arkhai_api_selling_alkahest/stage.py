@@ -64,10 +64,10 @@ from arkhai_api_selling_alkahest.negotiation import (
     accepted_escrow_proposal,
 )
 from arkhai_api_selling_alkahest.publication import (
-    SEED_ESCROW_SETTINGS,
+    OFFER_ESCROW_SETTINGS,
     accepted_escrow,
     release_conditions,
-    seed_accepted_escrows,
+    offer_accepted_escrows,
 )
 
 logger = logging.getLogger(__name__)
@@ -138,7 +138,7 @@ class AlkahestSellerStage:
     # is refused.
     settles_from_agreement = False
     escrow_proposal_step = staticmethod(accepted_escrow_proposal)
-    seed_escrow_settings = SEED_ESCROW_SETTINGS
+    offer_escrow_settings = OFFER_ESCROW_SETTINGS
 
     def __init__(
         self,
@@ -233,9 +233,9 @@ class AlkahestSellerStage:
     def accepted_escrow(self, **fields: Any) -> dict[str, Any]:
         return accepted_escrow(**fields, rate_unit=self.rate_unit)
 
-    def seed_accepted_escrows(self, seed: Mapping[str, Any]) -> list[dict[str, Any]]:
-        return seed_accepted_escrows(
-            seed, self._chains(), self._address_books(), rate_unit=self.rate_unit
+    def offer_accepted_escrows(self, offer: Mapping[str, Any]) -> list[dict[str, Any]]:
+        return offer_accepted_escrows(
+            offer, self._chains(), self._address_books(), rate_unit=self.rate_unit
         )
 
     def contributed_loops(self) -> tuple[ContributedLoop, ...]:

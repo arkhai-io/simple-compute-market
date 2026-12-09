@@ -1,14 +1,38 @@
-"""Model cards the storefront tests publish. Every address is a deterministic development value."""
+"""Model cards, route views and offers the storefront tests use. Every address is a deterministic development value."""
 
 from __future__ import annotations
 
 from typing import Any
 
+from arkhai_inference.routes import INFERENCE_ROUTE_KIND
+
 ASSET = "0x" + "01" * 20
+
+#: The fields a route's view serves, as the inference authority projects them.
+_SERVED = (
+    "model_id",
+    "artifact_ref",
+    "provenance",
+    "served_model_name",
+    "context_length",
+    "quantization",
+    "architecture",
+    "supported_parameters",
+    "api_style",
+)
+
+
+def rate_card(request_credits: int = 3) -> dict[str, Any]:
+    return {
+        "asset": ASSET,
+        "prompt_credits_per_million": 0,
+        "completion_credits_per_million": 0,
+        "request_credits": request_credits,
+    }
 
 
 def model_card(**fields: Any) -> dict[str, Any]:
-    """An operator's card as a publish request carries it, before its quota binds it."""
+    """A card's served facts and terms, before its route's resource binds it."""
     card: dict[str, Any] = {
         "model_id": "arkhai/stub-instruct",
         "artifact_ref": "dev://arkhai/stub-instruct",
@@ -18,20 +42,21 @@ def model_card(**fields: Any) -> dict[str, Any]:
         "quantization": "none",
         "architecture": {"modality": "text->text"},
         "supported_parameters": ["max_tokens", "stream"],
-        "endpoint": {"base_url": "http://gateway.test/v1"},
-        "rate_card": {
-            "asset": ASSET,
-            "prompt_credits_per_million": 0,
-            "completion_credits_per_million": 0,
-            "request_credits": 3,
-        },
+        "api_style": "openai.v1",
+        "rate_card": rate_card(),
     }
     card.update(fields)
     return card
 
 
+def route_view(served_model_name: str = "stub-instruct", **fields: Any) -> dict[str, Any]:
+    """The publication view a registered route carries under ``inference.route.v1``."""
+    card = model_card(served_model_name=served_model_name, **fields)
+    return {"kind": INFERENCE_ROUTE_KIND, **{key: card[key] for key in _SERVED}}
+
+
 def bound_card(*, resource_id: str = "svc-quota", site_id: str = "tokens", **fields: Any) -> dict[str, Any]:
-    """A card bound to its quota, as a published listing carries it."""
+    """A card bound to its route's resource, as a published listing carries it."""
     return {
         **model_card(**fields),
         "kind": "inference.v1",

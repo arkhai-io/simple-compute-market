@@ -82,7 +82,6 @@ identities = []
 # identities array of 1-2 ordered principals. No fallback trust is permitted.
 poll_interval    = 5
 placement        = "fill_first"
-seed_site        = ""
 hold_ttl_seconds = 0
 
 [capacity.sites]

@@ -40,11 +40,6 @@
     "path": "/api/v1/listings"
   },
   {
-    "method": "POST",
-    "name": "ListingsController.publish_from_quota",
-    "path": "/api/v1/listings/publish-from-quota"
-  },
-  {
     "method": "GET",
     "name": "ListingsController.get_listing",
     "path": "/api/v1/listings/{listing_id}"

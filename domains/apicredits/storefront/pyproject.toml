@@ -9,9 +9,11 @@ dependencies = [
     "arkhai-core>=0.4.0",
     "arkhai-api-client>=0.2.0",
     "arkhai-api-selling>=0.8.0",
-    "arkhai-api-selling-alkahest>=0.2.0",
+    "arkhai-api-selling-alkahest>=0.3.0",
+    # The projection state and derivation log the storefront composes its listing derivation over.
+    "arkhai-kit-capacity-publication>=0.11.0",
     "arkhai-api-selling-arkhai-payments>=0.1.0",
-    "arkhai-apicredits-domain>=0.11.0",
+    "arkhai-apicredits-domain>=0.12.0",
     "arkhai-core-storefront>=0.20.0",
     "arkhai-kit-authenticated-requests>=0.2.0",
     "arkhai-injected-time>=0.1.0",
@@ -64,9 +66,6 @@ dev = [
     # publication tests stand up. Test-only.
     "arkhai-kit-policy>=0.5.0",
     "arkhai-kit-site-client>=0.14.0",
-    # The site event cycle and reconcile context the lifecycle and publication
-    # tests drive. Test-only.
-    "arkhai-kit-capacity-publication>=0.10.4",
     # The issuance result and evidence models the settlement tests build. Test-only.
     "arkhai-api>=0.3.0",
     # The payment configuration, fake payments client, and receipts the payment

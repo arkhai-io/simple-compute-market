@@ -11,6 +11,8 @@ from market_storefront_kit import LifecycleRouteError, NegotiationWatchdogPolicy
 
 from arkhai_api_selling.lifecycle import (
     CAPACITY_EVENTS_POLLER,
+    LISTING_DERIVATION,
+    LISTING_DERIVATION_ROUTE,
     NEGOTIATION_WATCHDOG,
     SETTLEMENT_SERVICING,
     ContributedLoop,
@@ -26,7 +28,7 @@ SETTINGS = LoopSettings(
     settlement_servicing_interval=lambda: 3600,
     capacity_poll_interval=lambda: 3600,
 )
-BASE_LOOPS = {NEGOTIATION_WATCHDOG, SETTLEMENT_SERVICING, CAPACITY_EVENTS_POLLER}
+BASE_LOOPS = {NEGOTIATION_WATCHDOG, SETTLEMENT_SERVICING, CAPACITY_EVENTS_POLLER, LISTING_DERIVATION}
 
 
 async def _reconcile() -> dict:
@@ -38,7 +40,7 @@ RECONCILIATION = ContributedLoop(
 )
 
 
-def _loops(*, db=None, worker=None, contributed=()) -> StorefrontLoops:
+def _loops(*, db=None, worker=None, contributed=(), derivation=None) -> StorefrontLoops:
     return StorefrontLoops(
         sqlite_client=lambda: db,
         settlement_worker=lambda: worker,
@@ -46,7 +48,17 @@ def _loops(*, db=None, worker=None, contributed=()) -> StorefrontLoops:
         settings=SETTINGS,
         stage_event=MagicMock(),
         contributed_loops=lambda: contributed,
+        derivation=lambda: derivation,
     )
+
+
+class _Derivation:
+    def __init__(self) -> None:
+        self.stepped: list[object] = []
+
+    async def step(self, db) -> dict:
+        self.stepped.append(db)
+        return {"actions": [{"action": "publish"}]}
 
 
 async def test_a_step_taken_before_the_services_start_is_refused():
@@ -56,6 +68,20 @@ async def test_a_step_taken_before_the_services_start_is_refused():
         await loops.negotiation_watchdog_step()
     with pytest.raises(LifecycleRouteError, match="servicing worker"):
         await loops.settlement_servicing_step()
+    with pytest.raises(LifecycleRouteError, match="persistence"):
+        await _loops(derivation=_Derivation()).listing_derivation_step()
+
+
+async def test_the_derivation_step_runs_one_pass_over_the_store_and_reports_it():
+    db, derivation = object(), _Derivation()
+
+    report = await _loops(db=db, derivation=derivation).listing_derivation_step()
+
+    assert report == {"loop": LISTING_DERIVATION, "actions": [{"action": "publish"}]}
+    assert derivation.stepped == [db]
+    with pytest.raises(LifecycleRouteError, match="not composed") as refused:
+        await _loops(db=db).listing_derivation_step()
+    assert refused.value.status_code == 503
 
 
 async def test_settlement_servicing_runs_the_workers_one_cycle():
@@ -77,7 +103,9 @@ def test_a_storefront_composing_no_mechanism_loop_registers_only_its_own():
     intervals = loops.register_loops(timers)
 
     assert set(steps.step_routes().values()) == BASE_LOOPS
+    assert steps.step_routes()[LISTING_DERIVATION_ROUTE] == LISTING_DERIVATION
     assert set(intervals) == BASE_LOOPS
+    assert intervals[LISTING_DERIVATION] == SETTINGS.capacity_poll_interval()
     assert f"{CAPACITY_EVENTS_POLLER}:quota" in timers.states()
 
 

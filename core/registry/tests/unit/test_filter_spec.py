@@ -316,7 +316,7 @@ def test_repo_inference_spec_loads() -> None:
 
     assert spec.schema_identity is not None
     assert spec.schema_identity.id == "inference"
-    assert spec.schema_identity.version == 1
+    assert (spec.version, spec.schema_identity.version) == (2, 1)
     assert {declaration.name for declaration in spec.filters} >= {
         "model_id",
         "quantization",
@@ -343,7 +343,7 @@ def test_repo_inference_spec_loads() -> None:
             "quantization": "fp8",
             "architecture": {"modality": "text->text"},
             "supported_parameters": ["tools"],
-            "endpoint": {"base_url": "https://inference.example/v1", "api_style": "openai.v1"},
+            "api_style": "openai.v1",
             "rate_card": {"asset": "0x" + "22" * 20, "prompt_credits_per_million": "500", "completion_credits_per_million": "1500"},
             "attestation": {"kind": "tee.example", "schema_version": 1, "payload": {}},
             "capacity_site_id": "site-a",

@@ -1,4 +1,4 @@
-"""The CLI's listing commands are clients of the running storefront.
+"""The CLI's listing command is a client of the running storefront.
 
 The storefront client is replaced at ``_open_storefront``, the one place the
 commands reach the storefront through; constructing the storefront's services
@@ -8,15 +8,10 @@ never for a public network.
 
 from __future__ import annotations
 
-import json
 from types import SimpleNamespace
 
 import httpx
 from arkhai_api_selling.persistence import StorefrontSQLiteClient
-from arkhai_api_selling.publish_route import (
-    PUBLISH_FROM_QUOTA_OPERATION,
-    PUBLISH_FROM_QUOTA_PATH,
-)
 from market_identity import Ed25519Signer
 from storefront_client import StorefrontClientError
 from storefront_client.models import ListingListResponse
@@ -24,7 +19,6 @@ from typer.testing import CliRunner
 
 from inference_storefront import cli, server
 from inference_storefront.utils import config as storefront_config
-from tests.cards import model_card
 
 SELLER = Ed25519Signer(b"\x22" * 32)
 
@@ -46,12 +40,6 @@ class _Storefront:
 
     def __exit__(self, *_):
         return None
-
-    def authenticated_request(self, *args, **kwargs):
-        if self.refuse is not None:
-            raise self.refuse
-        self.requests.append((args, kwargs))
-        return {"status": "created", "listing_id": "L-1"}
 
     def list_listings(self, *, status=None, limit=50, offset=0):
         if self.refuse is not None:
@@ -81,40 +69,6 @@ def _cli(monkeypatch, storefront: _Storefront) -> CliRunner:
     return CliRunner()
 
 
-def _publish(card_path) -> list[str]:
-    return [
-        "publish",
-        "--resource-id",
-        "svc-quota",
-        "--model-card",
-        str(card_path),
-        "-a",
-        "http://seller.test",
-    ]
-
-
-def _card_file(tmp_path):
-    path = tmp_path / "card.json"
-    path.write_text(json.dumps(model_card()), encoding="utf-8")
-    return path
-
-
-def test_the_publish_command_creates_through_the_running_storefront(monkeypatch, tmp_path):
-    storefront = _Storefront()
-
-    result = _cli(monkeypatch, storefront).invoke(cli.app, _publish(_card_file(tmp_path)))
-
-    assert result.exit_code == 0, result.output
-    assert storefront.opened == [("http://seller.test", SELLER)]
-    ((args, kwargs),) = storefront.requests
-    assert args == ("POST", PUBLISH_FROM_QUOTA_PATH)
-    assert kwargs["role"] == "seller"
-    assert kwargs["operation"] == PUBLISH_FROM_QUOTA_OPERATION
-    assert kwargs["body"]["resource_id"] == "svc-quota"
-    assert kwargs["body"]["model_card"] == model_card()
-    assert '"listing_id": "L-1"' in result.output
-
-
 def test_the_listings_command_reads_the_running_storefront_without_a_credential(monkeypatch):
     storefront = _Storefront()
 
@@ -127,23 +81,28 @@ def test_the_listings_command_reads_the_running_storefront_without_a_credential(
     assert storefront.requests == [((), {"status": "open", "limit": 50, "offset": 0})]
 
 
-def test_a_command_no_storefront_answers_fails_naming_where_it_was_sent(monkeypatch, tmp_path):
+def test_a_command_no_storefront_answers_fails_naming_where_it_was_sent(monkeypatch):
     storefront = _Storefront(refuse=httpx.ConnectError("connection refused"))
 
-    result = _cli(monkeypatch, storefront).invoke(cli.app, _publish(_card_file(tmp_path)))
+    result = _cli(monkeypatch, storefront).invoke(cli.app, ["listings", "-a", "http://seller.test"])
 
     assert result.exit_code == 1
     assert "no storefront answered at http://seller.test (ConnectError)" in result.output
 
 
-def test_a_refused_create_fails_with_the_storefronts_reason(monkeypatch, tmp_path):
+def test_a_refused_read_fails_with_the_storefronts_reason(monkeypatch):
     storefront = _Storefront(
-        refuse=StorefrontClientError(
-            "settlement mechanism alkahest.v1 cannot be reached yet", status_code=503
-        )
+        refuse=StorefrontClientError("storefront persistence is not initialized", status_code=503)
     )
 
-    result = _cli(monkeypatch, storefront).invoke(cli.app, _publish(_card_file(tmp_path)))
+    result = _cli(monkeypatch, storefront).invoke(cli.app, ["listings", "-a", "http://seller.test"])
 
     assert result.exit_code == 1
-    assert "refused: settlement mechanism alkahest.v1 cannot be reached yet" in result.output
+    assert "refused: storefront persistence is not initialized" in result.output
+
+
+def test_no_command_creates_a_listing() -> None:
+    result = CliRunner().invoke(cli.app, ["publish", "--help"])
+
+    assert result.exit_code != 0
+    assert "No such command 'publish'" in result.output

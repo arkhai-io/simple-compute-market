@@ -18,7 +18,7 @@ from tests.integration.deal_parties import (
     BUYER_WALLET,
     ScriptedChain,
     open_negotiation,
-    publish_request,
+    offered_listing,
     running,
 )
 from tests.integration.issuance_authority import ESCROW_UID, ROUTE_ADDRESS, ScriptedAuthority
@@ -30,9 +30,7 @@ async def test_a_settled_purchase_is_delivered_with_the_routes_address_and_keeps
     chain = ScriptedChain()
     authority = ScriptedAuthority()
     async with running(monkeypatch, chain, authority) as parties:
-        listing = await parties.public.get_listing(
-            (await parties.listings.publish_from_quota(publish_request(3))).listing_id
-        )
+        listing = await offered_listing(parties)
         opened = await open_negotiation(parties, listing)
         # Raw, as this suite's other settles: the typed settle sends no
         # chain, which this storefront's Alkahest settle requires.

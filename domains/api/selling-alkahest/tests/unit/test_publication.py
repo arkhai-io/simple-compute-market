@@ -11,8 +11,8 @@ from market_settlement_runtime import MechanismReadiness
 
 from arkhai_api_selling_alkahest.publication import (
     accepted_escrow,
+    offer_accepted_escrows,
     release_conditions,
-    seed_accepted_escrows,
 )
 
 # Placeholder development addresses, never used on a public network.
@@ -43,11 +43,15 @@ def test_a_stated_escrow_address_is_kept_lowercased():
     assert escrow["escrow_address"] == "0x" + "ab" * 20
 
 
-def test_a_seed_on_an_unconfigured_chain_is_refused():
-    with pytest.raises(RuntimeError, match="seed chain 'base' is not configured"):
-        seed_accepted_escrows({"chain": "base", "token": TOKEN}, CHAINS, BOOKS)
+def test_an_offer_on_an_unconfigured_chain_is_refused():
+    with pytest.raises(ValueError, match="offer chain 'base' is not configured"):
+        offer_accepted_escrows({"chain": "base", "token": TOKEN}, CHAINS, BOOKS)
 
-    assert seed_accepted_escrows({"token": TOKEN}, CHAINS, BOOKS)[0]["rates"][0]["value"] == "1"
+    assert offer_accepted_escrows({"token": TOKEN}, CHAINS, BOOKS)[0]["rates"][0]["value"] == "1"
+
+
+def test_an_offer_naming_no_token_accepts_no_escrow():
+    assert offer_accepted_escrows({"chain": "base", "price_per_token": "2"}, CHAINS, BOOKS) == []
 
 
 def test_release_conditions_refuse_an_escrow_on_an_unconfigured_chain():
@@ -68,6 +72,6 @@ def test_an_escrow_states_its_rate_per_the_unit_the_domain_names():
     escrow = accepted_escrow(
         chain_name="anvil", address_config_path=BOOK, token=TOKEN, price_per_token="1", rate_unit="credit",
     )
-    (seeded,) = seed_accepted_escrows({"chain": "anvil", "token": TOKEN}, CHAINS, BOOKS, rate_unit="credit")
+    (offered,) = offer_accepted_escrows({"chain": "anvil", "token": TOKEN}, CHAINS, BOOKS, rate_unit="credit")
 
-    assert escrow["rates"] == seeded["rates"] == [{"field": "amount", "per": "credit", "value": "1"}]
+    assert escrow["rates"] == offered["rates"] == [{"field": "amount", "per": "credit", "value": "1"}]

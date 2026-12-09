@@ -17,24 +17,25 @@ from typing import Any
 
 import httpx
 from arkhai_api_selling.migrations import migrate_storefront_database
-from arkhai_api_selling.publish_route import ListingClient
 from arkhai_inference.negotiation.terms import INFERENCE_PROVISION_KIND, INFERENCE_PROVISION_VERSION
 from market_identity import Ed25519Signer, TrustedIdentitySet
 from storefront_client import StorefrontClient
 
 from inference_storefront import container, server
 from inference_storefront.migrate import CHAIN
-from inference_storefront.model_card import PublishFromQuotaRequest
 from inference_storefront.services import credits_service_client
 from inference_storefront.utils import config as storefront_config
-from tests.cards import model_card
 from tests.integration.conftest import (
     ADMIN_SIGNER,
     ESCROW,
     SELLER_SIGNER,
     QuotaSite,
     app,
+    derive,
     deployed_chain,
+    offer,
+    open_listing,
+    set_offers,
 )
 from tests.integration.issuance_authority import ScriptedAuthority
 
@@ -47,13 +48,8 @@ QUANTITY = 40
 class NegotiableQuotaSite(QuotaSite):
     """The quota site, also read through the client a negotiation's capacity guard holds."""
 
-    def client(self) -> "NegotiableQuotaSite":
-        return self
-
-    def site(self, site_id: str) -> "NegotiableQuotaSite":
-        return self.site_client(site_id)
-
     async def snapshot(self) -> list[dict[str, Any]]:
+        self._raise()
         return [
             {
                 "resource_id": rid,
@@ -86,7 +82,6 @@ class ScriptedChain:
 @dataclass
 class Parties:
     seller: StorefrontClient
-    listings: ListingClient
     buyer: StorefrontClient
     admin: StorefrontClient
     public: StorefrontClient
@@ -133,9 +128,6 @@ async def running(monkeypatch, chain: ScriptedChain, authority: ScriptedAuthorit
         ) as public:
             yield Parties(
                 seller=seller,
-                listings=ListingClient(
-                    seller, request_model=PublishFromQuotaRequest
-                ),
                 buyer=buyer,
                 admin=admin,
                 public=public,
@@ -143,10 +135,11 @@ async def running(monkeypatch, chain: ScriptedChain, authority: ScriptedAuthorit
             )
 
 
-def publish_request(request_credits: int) -> dict[str, Any]:
-    card = model_card()
-    card["rate_card"] = {**card["rate_card"], "request_credits": request_credits}
-    return {"resource_id": "svc-quota", "accepted_escrows": [dict(ESCROW)], "model_card": card}
+async def offered_listing(parties: Parties, request_credits: int = 3) -> Any:
+    """The listing a derivation pass publishes, or refreshes, for the offer at ``request_credits``."""
+    set_offers(offer(request_credits=request_credits))
+    await derive(parties.admin)
+    return await open_listing(parties.public)
 
 
 def provision_terms(quantity: int = QUANTITY) -> dict[str, Any]:

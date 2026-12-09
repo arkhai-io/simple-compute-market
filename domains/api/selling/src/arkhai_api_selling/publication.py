@@ -10,47 +10,26 @@ from typing import Any
 from market_capacity_publication import (
     BoundListing,
     CapacityBindingError,
-    CapacityReconcileContext,
     PublicationBinding,
     PublicationCandidate,
     PublicationRuntime,
-    ReconciliationPlan,
     RegistrySweep,
-    backing_changed,
 )
 from market_identity import Identity
 from registry_client import ListingRequest, UpdateListingRequest
 
-from arkhai_api_selling.capacity import QuotaCapacity, Reconcile, SQLiteClientFactory
+from arkhai_api_selling.capacity import QuotaCapacity
 from arkhai_api_selling.contributions import SellingContributions
 from arkhai_api_selling.issuance import decode_stored
 from arkhai_api_selling.pricing import domain_listing_resource
 from arkhai_api_selling.quota_listing import (
-    BoundQuotaSource,
-    QuotaListingSource,
-    QuotaPool,
-    BOUND_BEFORE_ROUTES,
-    QuotaPoolUnavailable,
-    QuotaPoolUnresolvable,
-    ROUTE_UNREADABLE,
-    ROUTE_WITHDRAWN,
     build_listing_source_check,
     listing_binding,
     listing_source,
-    quota_pool,
-    reopenable_listing_ids,
-    route_source_verdict,
-    stale_open_listing_ids,
 )
 
 logger = logging.getLogger(__name__)
 
-#: The listing's bound pool, its declarations, or its route's served facts
-#: could not be read; nothing about its source is known.
-SOURCE_UNCONFIRMED = "source_unconfirmed"
-#: The bound pool does not hold, enable, or advertise the listing's resource, or
-#: the listing's route is withdrawn, or the listing was bound before routes.
-SOURCE_MISMATCH = "source_mismatch"
 #: The bound pool declares a backing other than the listing's.
 BACKING_CHANGED = "backing_changed"
 
@@ -59,8 +38,6 @@ WITHHELD = "withheld"
 
 LISTING_PAGE = 200
 
-_CONSUMING = frozenset({"reserved", "committed", "lease_truncated"})
-_MIXED = frozenset({"capacity_changed"})
 
 
 class ResumeRefused(Exception):
@@ -316,183 +293,3 @@ class QuotaPublication:
                     close.registry_url,
                 )
         return sweep
-
-    async def _sources(
-        self, db: Any, rows: list[dict[str, Any]]
-    ) -> tuple[list[QuotaListingSource], dict[str, BoundQuotaSource]]:
-        """Each listing's status and durable binding, read for reconciliation."""
-        sources: list[QuotaListingSource] = []
-        bound: dict[str, BoundQuotaSource] = {}
-        for row in rows:
-            listing_id = str(row.get("listing_id") or "")
-            source = await listing_source(db, listing_id)
-            if source is None:
-                raise CapacityBindingError(
-                    f"{self._contributions.refusal_noun} listing has no durable capacity binding"
-                )
-            bound[listing_id] = source
-            sources.append(
-                QuotaListingSource(
-                    listing_id=listing_id,
-                    status=str(row.get("status") or ""),
-                    closed_by=row.get("closed_by"),
-                    site_id=source.binding.site_id,
-                    resource_id=source.binding.source_id,
-                )
-            )
-        return sources, bound
-
-    async def close_after_capacity_change(self, db: Any, availability: dict) -> list[str]:
-        sources, bound = await self._sources(db, await all_listings(db, status="open"))
-        ids = stale_open_listing_ids(
-            sources,
-            availability=availability,
-            judge=lambda source, available: bound[source.listing_id].binding.backing.judge(
-                lambda: None, available
-            ),
-        )
-        if ids:
-            # A listing whose pool's declarations do not resolve is held, exhausted or not.
-            pools = await self._bound_pools({listing_id: bound[listing_id] for listing_id in ids}, db)
-            ids = [
-                listing_id
-                for listing_id in ids
-                if not isinstance(pools[listing_id], QuotaPoolUnresolvable)
-            ]
-        plan = ReconciliationPlan(
-            close=tuple(BoundListing(listing_id, bound[listing_id].binding) for listing_id in ids)
-        )
-        result = await self.runtime(db).reconcile(plan)
-        return list(result["closed"])
-
-    async def _bound_pools(
-        self, bound: dict[str, BoundQuotaSource], db: Any
-    ) -> dict[str, QuotaPool | QuotaPoolUnavailable | None]:
-        """Each listing's bound pool as its site declares it now.
-
-        ``None`` where the site, or the route's served facts, cannot be read,
-        and for a listing bound before routes; a ``QuotaPoolUnresolvable``
-        where the pool's declarations do not resolve, which confirms nothing
-        either; any other ``QuotaPoolUnavailable`` where the pool, or the
-        listing's route, does not support the listing.
-        """
-        capacity = self._capacity.runtime(lambda: db)
-        pools_by_site: dict[str, list[dict[str, Any]] | None] = {}
-        pools: dict[str, QuotaPool | QuotaPoolUnavailable | None] = {}
-        for listing_id, source in bound.items():
-            binding = source.binding
-            if binding.site_id not in pools_by_site:
-                try:
-                    projection = await capacity.site_client(
-                        binding.site_id
-                    ).resource_pool_projection()
-                    pools_by_site[binding.site_id] = list(projection["resource_pools"])
-                except Exception:  # noqa: BLE001 - an unreadable site confirms nothing
-                    pools_by_site[binding.site_id] = None
-            site_pools = pools_by_site[binding.site_id]
-            if site_pools is None:
-                pools[listing_id] = None
-                continue
-            route = route_source_verdict(self._contributions, site_pools, source)
-            if route is not None and route.reason == ROUTE_WITHDRAWN:
-                # A withdrawn route closes its listing whatever its pool declares.
-                pools[listing_id] = QuotaPoolUnavailable(route.detail)
-                continue
-            try:
-                pool = quota_pool(
-                    self._contributions,
-                    site_pools,
-                    resource_id=binding.source_id,
-                    pool_id=source.pool_id,
-                )
-            except QuotaPoolUnresolvable as exc:
-                # Declarations that cannot be read confirm nothing.
-                pools[listing_id] = exc
-                continue
-            except QuotaPoolUnavailable as exc:
-                pools[listing_id] = exc
-                continue
-            if route is None:
-                pools[listing_id] = pool
-            elif route.reason in (ROUTE_UNREADABLE, BOUND_BEFORE_ROUTES):
-                # A listing bound before routes is closed by the derivation
-                # cycle alone, once its seller's state is carried.
-                pools[listing_id] = None
-            else:
-                pools[listing_id] = QuotaPoolUnavailable(route.detail)
-        return pools
-
-    async def close_on_source_mismatch(self, db: Any) -> list[str]:
-        """Close every open listing its bound pool definitely does not support; an unreadable site closes nothing."""
-        _sources, bound = await self._sources(db, await all_listings(db, status="open"))
-        if not bound:
-            return []
-        pools = await self._bound_pools(bound, db)
-        plan = ReconciliationPlan(
-            close=tuple(
-                BoundListing(listing_id, source.binding)
-                for listing_id, source in bound.items()
-                if _source_problem(source, pools[listing_id])
-                in (SOURCE_MISMATCH, BACKING_CHANGED)
-            )
-        )
-        if not plan.close:
-            return []
-        result = await self.runtime(db).reconcile(plan)
-        return list(result["closed"])
-
-    async def reopen_after_capacity_change(self, db: Any, availability: dict) -> list[str]:
-        sources, bound = await self._sources(db, await all_listings(db, status="closed"))
-        if availability is None or not sources:
-            return []
-        pools = await self._bound_pools(bound, db)
-
-        def declared(listing_id: str) -> str | None:
-            # A listing reopens only while its bound pool is known to support it.
-            return _source_problem(bound[listing_id], pools[listing_id])
-
-        ids = reopenable_listing_ids(
-            sources,
-            availability=availability,
-            judge=lambda source, available: bound[source.listing_id].binding.backing.judge(
-                lambda: declared(source.listing_id), available
-            ),
-        )
-        candidates = []
-        for listing_id in ids:
-            row = await db.load_listing(listing_id=listing_id)
-            if row is not None and self.refusal(row) is None and records_settlement_terms(row):
-                candidates.append(await publication_candidate(self._contributions, db, row))
-        result = await self.runtime(db).reconcile(ReconciliationPlan(reopen=tuple(candidates)))
-        return list(result["reopened"])
-
-    def reconciler(self, sqlite_client_factory: SQLiteClientFactory) -> Reconcile:
-        """The pass each capacity event, or a resync, runs."""
-
-        async def reconcile(context: CapacityReconcileContext) -> None:
-            delta = context.delta
-            db = sqlite_client_factory()
-            # Every pass: a pool move changes no capacity and arrives as a release.
-            await self.close_on_source_mismatch(db)
-            if delta is None or delta.kind in _CONSUMING or delta.kind in _MIXED:
-                await self.close_after_capacity_change(db, dict(context.availability))
-            if delta is None or delta.kind == "released" or delta.kind in _MIXED:
-                await self.reopen_after_capacity_change(db, dict(context.availability))
-            await self.converge(db)
-            # After convergence, so a listing it repairs is not also swept.
-            await self.retire_unheld(db)
-
-        return reconcile
-
-
-def _source_problem(
-    source: BoundQuotaSource, pool: QuotaPool | QuotaPoolUnavailable | None
-) -> str | None:
-    """Why ``source`` does not match its bound pool, or ``None``; a changed backing always mismatches."""
-    if pool is None or isinstance(pool, QuotaPoolUnresolvable):
-        return SOURCE_UNCONFIRMED
-    if isinstance(pool, QuotaPoolUnavailable):
-        return SOURCE_MISMATCH
-    if backing_changed(source.binding, pool.declaration.backing):
-        return BACKING_CHANGED
-    return None

@@ -1359,7 +1359,7 @@ Touches `domains/api/selling` (`listings.py`, `lifecycle.py`,
 `domains/apicredits/src` (`listings/models.py`),
 `domains/apicredits/storefront`.
 
-- [ ] 7.1 Compose derivation in both storefronts as a lifecycle loop step
+- [x] 7.1 Compose derivation in both storefronts as a lifecycle loop step
       that waits while the authority cannot be reached or a mechanism an
       offer uses is unknown, logs once and derives nothing for an offer whose
       configuration fails, and reads again an unread registry at each pass
@@ -1389,7 +1389,112 @@ Touches `domains/api/selling` (`listings.py`, `lifecycle.py`,
       is withdrawn"). Application integration tests per storefront: two routes and two
       offers publish two listings; the storefront starts before its
       authority and publishes once it answers.
-- [ ] 7.2 Remove `POST /api/v1/listings/publish-from-quota`, the storefront
+      Done: both storefronts compose `ListingDerivation` (`container.py`):
+      the authority's projections in a kit `SiteProjectionState` the lifespan
+      builds over `QUOTA_CAPACITY`'s aggregate client, the offers read from
+      `[[offers]]` (`offers_settings`), the candidate's settlement terms from
+      `OfferSettlementTerms` (`listings.py`) over the settlement composition,
+      and a `SiteDerivationLog` that logs each refusal or hold once as it
+      appears and that the status read serves as `publication_derivation`.
+      A `listing_derivation` loop and step (`lifecycle.py`, route
+      `listing-derivation`) polls and derives, its first pass as its timer
+      starts and then at the capacity poll's interval. The capacity
+      reconciler is the derivation's `reconciler`, and the failure policy's
+      `reopen_listings` its `reopen`. `QuotaPublication`'s three passes, its
+      reconciler and their helpers are removed, with `quota_listing`'s
+      `QuotaListingSource`, `stale_open_listing_ids` and
+      `reopenable_listing_ids`. The cycle judges exhaustion before the reasons
+      it holds a listing for, except an unresolvable pool. `reopen` derives,
+      closes what does not stand and reopens only closed listings bound under
+      a candidate's derivation key, returning them, with no carry-over, no new
+      listing, no refresh and no convergence. A pass reads availability, and
+      `step` polls the projections, before taking a per-event-loop
+      `asyncio.Lock` (`_pass_lock`); `run` and `reopen` take it and call the
+      unlocked bodies `_run` and `_reopen`; a resume takes none. The cycle
+      reports, per site, each earlier listing with no successor
+      (`no_successor`, with the carry-over's reason) and each refused offer
+      entry no route there serves. The builder refuses a candidate with
+      `NoSettlementOption` naming as unknown each mechanism the offer uses and
+      the pool admits that is not yet reached, or the composition while it is
+      not built, which holds the listing and publishes none; one the
+      configuration rules out, which closes it; and raises for an offer whose
+      configuration fails (an unconfigured chain), which derives nothing and
+      is logged once. Composing options reads again an unread registry first
+      (`publication_artifacts`).
+      Library integration, the selling library (365 passed): in
+      `test_derivation.py`, a listing held for an unreadable offer, an
+      unbuildable view or an unbuildable listing closes at zero units, while
+      an unresolvable pool stays held; the reopen entry reopens an exhausted
+      listing and returns it, carries no seller state, publishes no new
+      listing and leaves closed one whose offer was removed; two passes and
+      two carry-overs interleaved under control (pass A paused by a test
+      store after its first derivation-binding read, pass B shown waiting at
+      the lock, the lock held, then one listing and one successor), and the
+      same on two event loops in turn; a cycle reporting `no_successor`; every
+      cycle converging then sweeping the registries, and the reopen entry
+      doing neither. Each interleaving test fails with a fresh lock per pass
+      or one shared lock (checked by a probe, since removed). Unit: the
+      builder (`test_listings.py`, 8 cases), the loop step
+      (`test_storefront_loops.py`), the status field (`test_system.py`).
+      Application integration through each storefront's `StorefrontClient`
+      over the composed application: two routes and two offers publish two
+      listings (the inference storefront's
+      `test_publish_reconcile.py::test_two_routes_and_two_offers_publish_two_listings_each_serving_its_route`,
+      the credits storefront's `test_derived_listings.py`); a storefront
+      started before its authority holds, reports the hold in its status, and
+      publishes once the authority answers, with no restart (both).
+      Verdict-level, each storefront's `test_listing_source_check.py`: a
+      route registered as not enabled is a declared mismatch; the inference
+      one calls `build_listing_source_check` over the storefront's real store,
+      not a negotiation. The storefronts' tests that published through the
+      route or the seed, or called the removed passes, take their listings
+      from a route and an offer, the authority doubled at the capacity seams
+      the suites already use (inference 106 passed, credits 295).
+      Readings and departures, for the review:
+      - The reopen entry takes the lock and calls the unlocked body; the
+        task's "calling the unlocked body" is read as not re-entering `run`.
+      - `route_publication` stays optional in `SellingContributions`: unset,
+        a storefront derives no listing and judges none against a route; the
+        library's own test bundles leave it unset.
+      - `SellingContributions.publication_mapping`, `QuotaSource`,
+        `ListingService` and `SettlementMechanismUnreachable` are removed with
+        the routes they served; `ListingRoutes.close` closes through the
+        publication directly.
+      - Holds name an error's type, never its text, so the status read never
+        carries the authority's address.
+      - The derivation step's interval is the capacity poll's; no setting of
+        its own is added.
+      - The Alkahest library's seed escrow helpers are the offer's
+        (`OFFER_ESCROW_SETTINGS`, `offer_accepted_escrows`), returning none
+        for an offer naming no `token`; `arkhai-api-selling-alkahest` steps to
+        0.3.0 and both storefronts require it.
+      - Observed by the credits test rewrite: a pass reads the seller's
+        identity before it can hold, so a storefront with no `[identity]`
+        fails a pass that would hold; a clause offer cannot be shown publishing
+        against the fake chain, so escrow offers prove publication.
+      Corrections after the fresh-context check: the claim above that one
+      shared lock fails each interleaving test overstates them; a single
+      lock per derivation passes the two single-loop tests, which show one
+      pass at a time, and only the two-loop test shows a lock made for each
+      event loop. Neither probe was run again here. The credits
+      storefront's start-before-the-authority test reads the derivation
+      step's holds, not the status read; the inference one reads both.
+      The check also found the reopen entry able to close an open listing
+      bound before routes before its seller's state was carried (D10): the
+      entry now leaves every such listing to a cycle, shown by
+      `test_earlier_listings.py`'s reopen case, which fails without the fix
+      (28 passed). Fixed too: the storefronts' lower bounds on their domain
+      packages (`arkhai-inference-domain>=0.3.0`,
+      `arkhai-apicredits-domain>=0.12.0`) and on
+      `arkhai-kit-capacity-publication` (`>=0.11.0`, where `SiteDerivationLog`
+      first appears), import order, a comment, the raw requests to the removed
+      route commented as such, and `deterministic-tests.md`'s loop table,
+      which named `listing-seed`. Declined: the interleaving tests patch the
+      derivation module's convergence calls and its private lock and cycle
+      methods, the narrow seam that shows the lock's effect, as the authority's
+      interleaving tests do; and the credits storefront's derivation tests
+      drive the container's composed derivation, as the file they replace did.
+- [x] 7.2 Remove `POST /api/v1/listings/publish-from-quota`, the storefront
       CLIs' publish command, and the startup seed with its quota
       registration; refuse to start on a configuration stating `[seed]`,
       naming the offers and the route-definitions document, through each
@@ -1397,7 +1502,23 @@ Touches `domains/api/selling` (`listings.py`, `lifecycle.py`,
       that publish through the route or the seed, taking their listings from
       a registered route and an offer. Application integration tests: the
       route answers as absent; a configuration with `[seed]` refuses startup.
-- [ ] 7.3 Remove `endpoint` from the inference model card and add
+      Done: `POST /api/v1/listings/publish-from-quota` is removed from the
+      selling library (`publish_route.py` deleted, its admission declaration
+      and route service with it) and both storefronts' controllers; the CLIs'
+      `publish` command is removed and `listings` reads through the running
+      storefront's client. The seed (`ListingSeed`, `ListingSeedProgress`,
+      `seed_site`, `seed_settings`) is removed. `[seed]` and
+      `capacity.seed_site` are each storefront's retired settings, refusing
+      startup naming `[[offers]]` and the route-definitions document.
+      Application integration through the typed client: the route answers as
+      absent (404 or 405), and a configuration stating `[seed]` refuses
+      startup naming both, in each storefront (the inference storefront's
+      `test_publish_reconcile.py` and `test_startup_refusal.py`, the credits
+      storefront's `test_derived_listings.py`). Unit: no `publish` command in
+      either CLI; `capacity.seed_site` refused (credits
+      `test_server_composition.py`). The tests that published through the
+      route or the seed are removed or rewritten (7.1).
+- [x] 7.3 Remove `endpoint` from the inference model card and add
       `api_style` beside its other served facts, every served fact taken from
       the route's view and refused in an offer; a candidate carrying an
       address is refused (D2, D9). Remove `base_url` from the API-credits
@@ -1405,15 +1526,51 @@ Touches `domains/api/selling` (`listings.py`, `lifecycle.py`,
       gateway service's card fixtures; its selection by resource and served
       name is unchanged. Unit tests in both domain packages and the gateway
       service.
-- [ ] 7.4 Drop the required `endpoint` from the inference filter
+      Done: `InferenceModelCard` has no `endpoint` (`InferenceEndpoint` is
+      gone) and requires `api_style` (`openai.v1`); a card stating an
+      `endpoint` or a `base_url` is refused by the model, which forbids
+      unknown fields. The inference storefront's `model_card.route_model_card`
+      builds the card from the route's view, every served fact the view's
+      (`SERVED_FACTS`, the route block's fields but its kind and identity),
+      the offer's other keys but its escrow settings beside them; an offer
+      stating a served fact is refused by `read_offers` before it. The
+      API-credits storefront's `_route_listing_resource` takes the service and
+      `openapi_url` from the view and an optional `description` from the
+      offer, refusing any other offer key; a publication guard refuses a
+      listing stating `base_url`. Unit: the domain's `test_listing_models.py`
+      (the address refused, `api_style` pinned and required; 209 passed), the
+      gateway service's card fixtures (45 passed, `offering.py` unchanged,
+      since its selection by resource and served name reads no address).
+      Reading: the API-credits listing resource keeps `base_url` as an
+      optional field, as D10 has it, so a stored earlier listing still reads;
+      the guard and the mapping are what keep a derived listing from stating
+      one. The buyer CLIs still print a listing's address where one is
+      stated; their commands are section 9's.
+- [x] 7.4 Drop the required `endpoint` from the inference filter
       specification, require `api_style`, and set its specification version
       to `2`, the schema identity and its version unchanged (D10;
       `registry-discovery`'s rule on a removed required field). Proven by the
       registry's inference specification load tests.
-- [ ] 7.5 Re-record the api contracts' and the API-credits storefront's and
+      Done: `domains/inference/registry/filter-spec.yaml` at specification
+      version 2, requiring `api_style` (`const: openai.v1`) in place of
+      `endpoint`; the schema identity and its version are unchanged.
+      Library integration: `core/registry`'s `test_inference_spec.py` (18
+      passed), the identity and version asserted, a card with no `api_style`
+      and one with another refused in the dry run. `core/registry` changes in
+      tests only, so its version does not move.
+- [x] 7.5 Re-record the api contracts' and the API-credits storefront's and
       service's baselines (D10). Proven by the `test_compat_baseline.py`
       suites.
-- [ ] 7.6 Verification. `make -C domains/api/selling test`, `make -C
+      Done: the API-credits storefront's `routes`, `openapi`, `authentication`
+      and `configuration` records re-recorded with `--write`; each change is a
+      removal of the publish route and its request model, and the
+      configuration's `seed`, `capacity.seed_site` and their variables
+      replaced by `offers` (2 lines added, 173 removed); `refusals` and
+      `health` are byte-identical. The api contracts' and the credits
+      service's records change nothing in this section: section 6
+      re-recorded `route_contracts.json`, and sections 1 and 3 the rest.
+      Proven by both `test_compat_baseline.py` suites.
+- [x] 7.6 Verification. `make -C domains/api/selling test`, `make -C
       domains/inference test`, `make -C domains/apicredits test`, `make -C
       domains/inference/storefront test`, `make -C
       domains/apicredits/storefront test`, `make -C
@@ -1422,6 +1579,33 @@ Touches `domains/api/selling` (`listings.py`, `lifecycle.py`,
       End-to-end: `e2e_inference_deal`, `e2e_credits_deal` and
       `e2e_credits_payment_deal`, once section 8 has mounted their route
       documents and offers.
+      Done: selling 365 passed, selling-alkahest 41, selling-arkhai-payments
+      9; `make -C domains/inference test` 209 + 60 + 106 + 22 + 45; `make -C
+      domains/apicredits test` 27 + 156 + 295 + 73 + 13; `make -C
+      core/registry test` 202 + 245 (its filter-specification unit test
+      updated for version 2). The wheels and locks were rebuilt. Versions:
+      `arkhai-api-selling-alkahest` 0.2.0 to 0.3.0; the selling library,
+      both storefronts and the inference domain were stepped by earlier
+      sections of this change.
+      The storefronts' and the selling library's tests were rewritten by
+      three subagents, each confined to one package's tests, from a brief
+      naming the source changes; their reports are summarized above, and
+      every suite was run again here.
+      End-to-end: `e2e_inference_deal`, `e2e_credits_deal` and
+      `e2e_credits_payment_deal` exercise this section once section 8 mounts
+      their routes and offers; not run between the sections.
+      The first pre-commit run found both storefronts importing
+      `arkhai-kit-capacity-publication` undeclared, now a runtime dependency of
+      each (the credits storefront's test-only declaration moved), the selling
+      library declaring `arkhai-kit-site-client` it no longer imports, now
+      test-only, and the permanent `storefront-publication` specification
+      citing the deleted `test_publish_reconcile.py` three times, now citing
+      `test_listing_derivation.py`, which holds each behaviour cited (the
+      sweep, a seller's close kept, the registry's document). Wheels and
+      locks rebuilt; the three suites pass as above.
+      After the fresh-context fixes, wheels and locks rebuilt again: selling
+      366 passed; the inference and API-credits suites as above (the credits
+      service 153). The check was not run again after these fixes.
 
 ## 8. Stacks, lanes, and the upgrade
 

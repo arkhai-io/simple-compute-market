@@ -17,7 +17,7 @@ def _card(**fields) -> InferenceModelCard:
             "quantization": "none",
             "architecture": {"modality": "text->text"},
             "supported_parameters": [],
-            "endpoint": {"base_url": "http://gateway.test/v1"},
+            "api_style": "openai.v1",
             "rate_card": {
                 "asset": "0x" + "01" * 20,
                 "prompt_credits_per_million": 0,

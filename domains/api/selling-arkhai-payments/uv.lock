@@ -198,7 +198,6 @@ dependencies = [
     { name = "arkhai-kit-resource-pools-contracts" },
     { name = "arkhai-kit-schema-migrations" },
     { name = "arkhai-kit-settlement-runtime" },
-    { name = "arkhai-kit-site-client" },
     { name = "arkhai-kit-storefront" },
     { name = "fastapi" },
     { name = "httpx" },

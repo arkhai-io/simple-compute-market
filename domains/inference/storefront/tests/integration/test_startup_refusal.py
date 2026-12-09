@@ -13,7 +13,9 @@ from inference_storefront.startup_refusal import (
     StorefrontStartupError,
 )
 from tests.integration.conftest import (
+    ADMIN_SIGNER,
     AUTHORITY_SIGNER,
+    SITE,
     AUTHORITY_URL,
     app,
     replaced,
@@ -103,3 +105,37 @@ async def test_a_removed_preflight_setting_fails_startup_naming_it(storefront, k
 
     assert refusal.startswith(f"{RETIRED_SETTINGS_HEADING}: credits.{key} was removed: ")
     assert "starts without waiting for its inference authority" in refusal
+
+
+@pytest.mark.parametrize(
+    "roots,key",
+    [
+        ({"seed": {"resource_id": "svc-quota", "token": "0x" + "01" * 20}}, "seed"),
+        (
+            {
+                "capacity": {
+                    "placement": "fill_first",
+                    "seed_site": SITE,
+                    "sites": {
+                        SITE: {
+                            "url": "http://quota-site.invalid:8086",
+                            "expected_authorities": {
+                                "identities": [ADMIN_SIGNER.identity.model_dump(mode="json")]
+                            },
+                        }
+                    },
+                }
+            },
+            "capacity.seed_site",
+        ),
+    ],
+)
+async def test_a_listing_seed_fails_startup_naming_the_offers_and_the_route_definitions(
+    storefront, roots, key
+):
+    with replaced(**roots):
+        refusal = await _refused(storefront)
+
+    assert refusal.startswith(f"{RETIRED_SETTINGS_HEADING}: {key} was removed: ")
+    assert "[[offers]]" in refusal
+    assert "route-definitions document" in refusal

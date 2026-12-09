@@ -11,7 +11,8 @@ from apicredits_storefront.migrate import CHAIN
 from market_policy.identity import Identity
 from market_policy.negotiation_thread import get_thread_store
 
-from tests.integration.credit_negotiation import FakeCapacity, anvil_chain, seed_listing
+from tests.credit_routes import CreditsAuthority
+from tests.integration.credit_negotiation import SERVICE, FakeCapacity, anvil_chain, seed_listing
 
 
 @pytest.fixture
@@ -20,6 +21,17 @@ def fake_capacity(monkeypatch):
 
     monkeypatch.setattr(container.QUOTA_CAPACITY, "client", lambda factory: capacity)
     return capacity
+
+
+@pytest.fixture
+def credits_authority(monkeypatch):
+    """The credits service as the configured site ``quota-site``, registering
+    the route ``svc-quota`` that serves ``SERVICE``; the storefront's capacity
+    runtime is this double."""
+    authority = CreditsAuthority("quota-site")
+    authority.route("svc-quota", SERVICE)
+    monkeypatch.setattr(container.QUOTA_CAPACITY, "runtime", authority.runtime)
+    return authority
 
 
 @pytest.fixture

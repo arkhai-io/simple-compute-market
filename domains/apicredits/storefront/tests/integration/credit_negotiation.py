@@ -26,6 +26,7 @@ from market_identity import Ed25519Signer
 from market_arkhai_payments.fixtures import dispute_lifecycle as _dispute_lifecycle
 from market_arkhai_mediation.contract import INTERFACE
 from tests._settings_overrides import replaced_setting
+from tests.credit_routes import OPENAPI_URL, pool_projection, route_member
 from tests.listing_bindings import upsert_bound_listing
 
 BUYER_SIGNER = Ed25519Signer(bytes.fromhex("11" * 32))
@@ -35,6 +36,8 @@ SELLER_PRINCIPAL = SELLER_SIGNER.identity
 TOKEN = "0x" + "01" * 20
 ESCROW = "0x" + "11" * 20
 LISTING_ID = "L-tok"
+#: The service the negotiated listing's route serves.
+SERVICE = "Acme Inference"
 SELLER_WALLET = "0x" + "33" * 20
 #: The release condition the seeded listing authorizes: the development chain's
 #: recipient arbiter paying the seller wallet. The buyer's proposal selects it.
@@ -134,7 +137,8 @@ def terms(quantity=3, key_mode="new", key_id=None) -> ProvisionTerms:
 
 
 class FakeCapacity:
-    """The credits service's site: its quota snapshot and its pool projection."""
+    """The credits service's site: its quota snapshot, and its pool projection
+    carrying the one route ``svc-quota`` serving ``SERVICE``."""
 
     site_names = ["tokens"]
 
@@ -148,22 +152,9 @@ class FakeCapacity:
         return self
 
     async def resource_pool_projection(self):
-        return {
-            "resource_pools": [
-                {
-                    "pool_id": "default",
-                    "resources": [{"physical_resource_id": "svc-quota"}],
-                    "pool_metadata": {
-                        "enabled": True,
-                        "policy_tags": {
-                            "deliverable_modes": ["api_credits"],
-                            "advertisable_modes": ["api_credits"],
-                            "capacity_backing": "backed",
-                        },
-                    },
-                }
-            ]
-        }
+        return pool_projection(
+            [route_member("svc-quota", SERVICE, units=self.available, openapi_url=OPENAPI_URL)]
+        )
 
     async def snapshot(self):
         return [
@@ -194,7 +185,7 @@ class FakeCapacity:
 
 
 async def seed_listing(client) -> None:
-    """Open the one quota-backed listing these tests negotiate."""
+    """Open the one listing these tests negotiate, derived from the route ``svc-quota``."""
     await upsert_bound_listing(
         client,
         listing_id="L-tok",
@@ -203,9 +194,8 @@ async def seed_listing(client) -> None:
         updated_at=datetime.now().isoformat(),
         listing_resource={
             "kind": "api_credits.v1",
-            "service_name": "Acme Inference",
-            "openapi_url": "https://api.acme.example/openapi.json",
-            "base_url": "https://api.acme.example",
+            "service_name": SERVICE,
+            "openapi_url": OPENAPI_URL,
             "resource_id": "svc-quota",
             "capacity_site_id": "tokens",
             "offering_mode": "api_credits",

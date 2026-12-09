@@ -17,11 +17,19 @@ RETIRED_SETTINGS_HEADING = "the storefront states retired settings"
 
 _NO_AUTHORITY_WAIT = (
     "the storefront starts without waiting for its inference authority; its "
-    "listing seed waits for the authority, and each call to it is retried"
+    "listing derivation waits for the authority, and each call to it is retried"
+)
+
+_NO_SEED = (
+    "the storefront derives its listings: state what it sells each route for as "
+    "[[offers]] in this file, and register the routes at the authority in its "
+    "mounted route-definitions document"
 )
 
 #: Settings the storefront has removed, each with why nothing replaces it.
 REMOVED_SETTINGS: Mapping[str, str] = {
+    "seed": _NO_SEED,
+    "capacity.seed_site": _NO_SEED,
     "credits.fail_on_unreachable": _NO_AUTHORITY_WAIT,
     "credits.preflight_timeout": _NO_AUTHORITY_WAIT,
 }

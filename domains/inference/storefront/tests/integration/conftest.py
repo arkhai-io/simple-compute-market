@@ -1,6 +1,8 @@
 """The real storefront app and lifespan, composed from a seller's configuration.
 
-Only the quota site's capacity runtime and the startup tasks are stubbed. Every
+Only the inference authority's site clients and the startup tasks are stubbed;
+the storefront's listings are derived from the site's routes and the
+configuration's offers. Every
 address and key here is a deterministic development value, never used on a
 public network.
 """
@@ -8,6 +10,8 @@ public network.
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from copy import deepcopy
@@ -20,19 +24,25 @@ import httpx
 import pytest
 from arkhai_api_selling.migrations import migrate_storefront_database
 from arkhai_api_selling.publication import RegistryPublication
-from arkhai_api_selling.publish_route import ListingClient
+from arkhai_inference.routes import INFERENCE_ROUTE_KIND
+from core_storefront.aggregation import AggregateCapacityClient
 from core_storefront.multi_registry_client import RegistryListings
 from market_alkahest.dev_chain import anvil_address_book_path
 from market_config.config_loader import ChainConfig
 from market_identity import Ed25519Signer, TrustedIdentitySet
+from market_site_client.fixtures.resource_pools import (
+    build_projected_resource,
+    build_resource_pool_projection,
+    build_resource_pool_row,
+)
 from registry_client.models import ListingSummary
 from storefront_client import StorefrontClient
 
 from inference_storefront import container, server
 from inference_storefront.domain_runtime import get_market_domain_contract
 from inference_storefront.migrate import CHAIN
-from inference_storefront.model_card import PublishFromQuotaRequest
 from inference_storefront.utils import config as storefront_config
+from tests.cards import rate_card, route_view
 
 SEED = b"\x22" * 32
 SELLER_SIGNER = Ed25519Signer(SEED)
@@ -81,42 +91,85 @@ def settlement(*priority: str) -> dict[str, Any]:
 
 
 class QuotaSite:
-    """The quota site: its availability and its pool projection, set by the test."""
+    """The inference authority as the storefront's site clients reach it: its
+    routes, their availability, and its one pool's projection, set by the test.
+
+    A change reaches the storefront's listings only when a derivation pass
+    polls, as in production.
+    """
 
     def __init__(self, units: dict[str, int]) -> None:
         self.units = units
+        #: Each registered route's view and enablement, by its resource.
+        self.routes: dict[str, tuple[dict[str, Any], bool]] = {
+            rid: (route_view(), True) for rid in units
+        }
         #: Raised by every read of the site, once set.
         self.error: Exception | None = None
+
+    def route(
+        self, resource_id: str, view: dict[str, Any], *, units: int = 42, enabled: bool = True
+    ) -> None:
+        """Register, or replace, the route ``resource_id`` serving ``view``."""
+        self.units[resource_id] = units
+        self.routes[resource_id] = (view, enabled)
+
+    def _raise(self) -> None:
+        if self.error is not None:
+            raise self.error
 
     def site_client(self, site_id: str) -> "QuotaSite":
         assert site_id == SITE
         return self
 
-    async def resource_pool_projection(self) -> dict[str, Any]:
-        if self.error is not None:
-            raise self.error
-        return {
-            "resource_pools": [
-                {
-                    "pool_id": "default",
-                    "resources": [{"physical_resource_id": rid} for rid in self.units],
-                    "pool_metadata": {
-                        "enabled": True,
-                        "policy_tags": {
-                            "deliverable_modes": ["inference"],
-                            "advertisable_modes": ["inference"],
-                            "capacity_backing": "backed",
-                        },
-                    },
-                }
+    def _projection(self) -> dict[str, Any]:
+        self._raise()
+        members = [
+            build_projected_resource(
+                rid,
+                capacity={"units": 100},
+                available={"units": self.units.get(rid, 0)},
+                enabled=enabled,
+                resource_type="inference",
+                publication_views={INFERENCE_ROUTE_KIND: view},
+            )
+            for rid, (view, enabled) in sorted(self.routes.items())
+        ]
+        projection = build_resource_pool_projection(
+            [
+                build_resource_pool_row(
+                    "default", advertisable_modes=("inference",), resources=members
+                )
             ]
-        }
+        )
+        # A site's digest covers what it projects, so a changed route is a new generation.
+        digest = hashlib.sha256(json.dumps(projection, sort_keys=True).encode()).hexdigest()
+        return {"revision": 1, "digest": digest[:16], **projection}
+
+    async def resource_pool_projection_version(self) -> dict[str, Any]:
+        answer = self._projection()
+        return {"revision": answer["revision"], "digest": answer["digest"]}
+
+    async def resource_pool_projection(self) -> dict[str, Any]:
+        return self._projection()
+
+    async def capacity_bucket_projection_version(self) -> dict[str, Any]:
+        self._raise()
+        return {"revision": 1, "digest": "buckets"}
+
+    async def capacity_bucket_projection(self) -> dict[str, Any]:
+        self._raise()
+        return {"revision": 1, "digest": "buckets", "capacity_buckets": []}
+
+    def set_topology_error_handler(self, _handler: Any) -> None:
+        return None
 
     async def availability(self) -> dict[tuple[str, str], int]:
+        self._raise()
         return {(SITE, rid): units for rid, units in self.units.items()}
 
-    def client(self) -> "QuotaSite":
-        return self
+    def client(self) -> AggregateCapacityClient:
+        return AggregateCapacityClient({SITE: self})
 
     def site(self, site_id: str) -> "QuotaSite":
         if site_id != SITE:
@@ -124,11 +177,43 @@ class QuotaSite:
         return self
 
     async def snapshot(self) -> list[dict[str, Any]]:
-        if self.error is not None:
-            raise self.error
+        self._raise()
         return [
             {"resource_id": rid, "available_units": units} for rid, units in self.units.items()
         ]
+
+
+def offer(served_model_name: str = "stub-instruct", *, request_credits: int = 3, **terms: Any) -> dict[str, Any]:
+    """One ``[[offers]]`` table: what the storefront sells ``served_model_name`` for."""
+    return {
+        "served_model_name": served_model_name,
+        "display_name": f"{served_model_name} (development)",
+        "rate_card": rate_card(request_credits),
+        "accepted_escrows": [dict(ESCROW)],
+        **terms,
+    }
+
+
+def set_offers(*offers: dict[str, Any]) -> None:
+    """State the configuration's ``[[offers]]``; the storefront fixture restores them."""
+    storefront_config.settings.unset("offers", force=True)
+    storefront_config.settings.set("offers", list(offers))
+
+
+async def derive(admin: StorefrontClient) -> dict[str, Any]:
+    """One derivation pass, run through the administrator's lifecycle route."""
+    return await admin.admin_run_lifecycle_cycle("listing-derivation")
+
+
+async def open_listing(public: StorefrontClient, served_model_name: str = "stub-instruct") -> Any:
+    """The open listing whose card serves ``served_model_name``."""
+    page = await public.list_listings(status="open")
+    (listing,) = [
+        item
+        for item in page.listings
+        if item.listing_resource["served_model_name"] == served_model_name
+    ]
+    return listing
 
 
 class Registries:
@@ -216,6 +301,7 @@ def storefront(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path
             },
         },
         settlement=settlement(),
+        offers=[offer()],
     ), patch.dict(storefront_config.CHAINS, {"anvil": ANVIL}, clear=True):
         yield db_path
 
@@ -260,17 +346,15 @@ def app(seams: server.InferenceCompositionSeams | None = None) -> Any:
 
 @dataclass
 class Clients:
-    seller: ListingClient
+    seller: StorefrontClient
     public: StorefrontClient
-    storefront: StorefrontClient
     admin: StorefrontClient
 
 
 @asynccontextmanager
 async def running(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Clients]:
     """The app through its lifespan on the database its migration command built,
-    with the seller's typed listing client, the seller's and the administrator's
-    storefront clients, and a public one."""
+    with the seller's and the administrator's storefront clients and a public one."""
 
     async def no_startup_tasks(*, domain: Any) -> None:
         return None
@@ -296,11 +380,4 @@ async def running(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Clients]:
             expected_publishers=publishers,
             transport=transport,
         ) as admin, StorefrontClient("http://seller", transport=transport) as public:
-            yield Clients(
-                seller=ListingClient(
-                    seller, request_model=PublishFromQuotaRequest
-                ),
-                public=public,
-                storefront=seller,
-                admin=admin,
-            )
+            yield Clients(seller=seller, public=public, admin=admin)

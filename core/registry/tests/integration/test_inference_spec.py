@@ -80,7 +80,7 @@ def _card(**overrides):
         "quantization": "fp8",
         "architecture": {"modality": "text->text"},
         "supported_parameters": ["tools", "response_format"],
-        "endpoint": {"base_url": "https://inference.example/v1", "api_style": "openai.v1"},
+        "api_style": "openai.v1",
         "rate_card": _rate_card(500, 1500),
         "capacity_site_id": "site-a",
         "offering_mode": "inference",
@@ -144,7 +144,8 @@ async def _ids(registry_client, **query):
 
 
 async def test_spec_identity(served_inference_spec):
-    assert served_inference_spec.schema_identity.id == "inference"
+    assert (served_inference_spec.version, served_inference_spec.schema_identity.id) == (2, "inference")
+    assert served_inference_spec.schema_identity.version == 1
     assert "listing_resource" in served_inference_spec.listing_shape["required"]
 
 
@@ -239,9 +240,10 @@ async def test_a_complete_card_passes_the_dry_run(served_inference_spec, registr
         (_card(offering_mode="api_credits"), "offering_mode"),
         (_card(rate_card={"asset": _ASSET, "prompt_credits_per_million": 500, "completion_credits_per_million": "1500"}), "prompt_credits_per_million"),
         (_card(rate_card={"prompt_credits_per_million": "500", "completion_credits_per_million": "1500"}), "asset"),
-        (_card(endpoint={"base_url": "https://inference.example/v1"}), "api_style"),
+        ({k: v for k, v in _card().items() if k != "api_style"}, "api_style"),
+        (_card(api_style="grpc"), "api_style"),
     ],
-    ids=["no-rate-card", "no-provenance", "bad-quantization", "wrong-offering-mode", "numeric-rate", "no-rate-card-asset", "no-api-style"],
+    ids=["no-rate-card", "no-provenance", "bad-quantization", "wrong-offering-mode", "numeric-rate", "no-rate-card-asset", "no-api-style", "another-api-style"],
 )
 async def test_malformed_cards_fail_the_dry_run(served_inference_spec, registry_client, card, field):
     response = await _dry_run(registry_client, card)

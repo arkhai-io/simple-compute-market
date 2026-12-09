@@ -174,7 +174,6 @@ dependencies = [
     { name = "arkhai-kit-resource-pools-contracts" },
     { name = "arkhai-kit-schema-migrations" },
     { name = "arkhai-kit-settlement-runtime" },
-    { name = "arkhai-kit-site-client" },
     { name = "arkhai-kit-storefront" },
     { name = "fastapi" },
     { name = "httpx" },
@@ -186,7 +185,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-api-selling-alkahest"
-version = "0.2.0"
+version = "0.3.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-api-selling" },
@@ -198,7 +197,7 @@ dependencies = [
     { name = "arkhai-kit-storefront" },
 ]
 wheels = [
-    { path = "arkhai_api_selling_alkahest-0.2.0-py3-none-any.whl" },
+    { path = "arkhai_api_selling_alkahest-0.3.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -292,6 +291,7 @@ dependencies = [
     { name = "arkhai-injected-time" },
     { name = "arkhai-kit-alkahest" },
     { name = "arkhai-kit-authenticated-requests" },
+    { name = "arkhai-kit-capacity-publication" },
     { name = "arkhai-kit-config" },
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-negotiation-runtime" },
@@ -322,14 +322,15 @@ requires-dist = [
     { name = "arkhai-api", specifier = ">=0.3.0" },
     { name = "arkhai-api-client", specifier = ">=0.2.0" },
     { name = "arkhai-api-selling", specifier = ">=0.8.0" },
-    { name = "arkhai-api-selling-alkahest", specifier = ">=0.2.0" },
+    { name = "arkhai-api-selling-alkahest", specifier = ">=0.3.0" },
     { name = "arkhai-core", specifier = ">=0.4.0" },
     { name = "arkhai-core-storefront", specifier = ">=0.20.0" },
     { name = "arkhai-core-storefront-client", specifier = ">=0.27.0" },
-    { name = "arkhai-inference-domain", specifier = ">=0.2.0" },
+    { name = "arkhai-inference-domain", specifier = ">=0.3.0" },
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "arkhai-kit-alkahest", specifier = ">=0.8.0" },
     { name = "arkhai-kit-authenticated-requests", specifier = ">=0.2.0" },
+    { name = "arkhai-kit-capacity-publication", specifier = ">=0.11.0" },
     { name = "arkhai-kit-config", specifier = ">=0.4.0" },
     { name = "arkhai-kit-identity", specifier = "==0.7.0" },
     { name = "arkhai-kit-negotiation-runtime", specifier = "==0.7.0" },

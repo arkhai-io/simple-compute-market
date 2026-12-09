@@ -22,7 +22,6 @@ from market_storefront_kit import TradingPause
 from pydantic import ValidationError
 
 from arkhai_api_selling.issuance import SettlementRefusal, SettleResult
-from arkhai_api_selling.publish_route import PublishFromQuotaRequest
 from arkhai_api_selling.route_services import (
     ListingRoutes,
     NegotiateRoutes,
@@ -70,6 +69,8 @@ class _Publication:
         self.resumed: list[dict] = []
         self.outcome = "published"
         self.refused: ResumeRefused | None = None
+        self.closed: list[str] = []
+        self.close_error: Exception | None = None
 
     def refusal(self, listing):
         return self._refusal
@@ -87,22 +88,11 @@ class _Publication:
         self.resumed.append(listing)
         return {"status": self.outcome}
 
-
-class _ListingService:
-    def __init__(self, error: Exception | None = None) -> None:
-        self.calls: list[dict] = []
-        self.error = error
-
-    async def publish_from_quota(self, **request):
-        if self.error is not None:
-            raise self.error
-        self.calls.append(request)
-        return {"status": "created", "listing_id": "L-1", "registry_status": "published"}
-
-    async def close_listing(self, listing_id):
-        if self.error is not None:
-            raise self.error
-        return {"status": "closed", "listing_id": listing_id}
+    async def close(self, db, listing_id):
+        if self.close_error is not None:
+            raise self.close_error
+        self.closed.append(listing_id)
+        return {"status": "closed"}
 
 
 def _listing_row(listing_id="L-1") -> dict:
@@ -115,12 +105,8 @@ def _listing_row(listing_id="L-1") -> dict:
     }
 
 
-def _listing_routes(db, publication=None, service=None) -> ListingRoutes:
-    return ListingRoutes(
-        repository=lambda: db,
-        listing_service=lambda: service,
-        publication=publication or _Publication(),
-    )
+def _listing_routes(db, publication=None) -> ListingRoutes:
+    return ListingRoutes(repository=lambda: db, publication=publication or _Publication())
 
 
 async def test_listing_reads_and_a_missing_listing():
@@ -214,34 +200,16 @@ async def test_a_resume_of_a_listing_reconciliation_closed_is_refused_and_change
     assert publication.resumed == []
 
 
-async def test_publish_passes_the_request_to_the_listing_service_and_maps_its_refusals():
-    service = _ListingService()
-    routes = _listing_routes(_Listings(), service=service)
-    clauses = [{"mechanism": "opaque.future.v1", "asset": "usd"}]
+async def test_close_closes_through_publication_as_its_seller_and_maps_its_refusals():
+    publication = _Publication()
+    closed = await _listing_routes(_Listings(), publication).close("L-1")
+    assert (closed.status, closed.listing_id, publication.closed) == ("closed", "L-1", ["L-1"])
 
-    class Request(PublishFromQuotaRequest):
-        product: str
-
-    created = await routes.publish_from_quota(
-        Request(resource_id="quota-a", product="alpha", settlement_clauses=clauses, paused=True)
-    )
-    assert (created.status, created.listing_id) == ("created", "L-1")
-    assert service.calls == [
-        {
-            "resource_id": "quota-a",
-            "accepted_escrows": [],
-            "settlement_clauses": clauses,
-            "paused": True,
-            "product": "alpha",
-        }
-    ]
-
-    invalid = _listing_routes(_Listings(), service=_ListingService(ValueError("no quota")))
-    refused = await _refused(invalid.publish_from_quota(Request(resource_id="quota-a", product="alpha")))
-    assert (refused.status_code, refused.detail) == (400, "no quota")
-    broken = _listing_routes(_Listings(), service=_ListingService(RuntimeError("boom")))
-    assert (await _refused(broken.close("L-1"))).status_code == 500
-    assert (await _refused(_listing_routes(_Listings()).close("L-1"))).status_code == 503
+    for error, status in ((ValueError("no binding"), 400), (RuntimeError("boom"), 500)):
+        publication.close_error = error
+        assert (await _refused(_listing_routes(_Listings(), publication).close("L-1"))).status_code == status
+    unready = ListingRoutes(repository=lambda: None, publication=_Publication())
+    assert (await _refused(unready.close("L-1"))).status_code == 503
 
 
 # --- negotiate --------------------------------------------------------------

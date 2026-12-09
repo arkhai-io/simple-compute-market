@@ -449,9 +449,7 @@ def system_settings() -> SystemSettings:
     )
 
 
-def seed_settings() -> Any:
-    """The ``[seed]`` table, naming its listing's service ``service`` unless it names one."""
-    seed = settings.get("seed")
-    if not isinstance(seed, Mapping):
-        return seed
-    return {**seed, "service_name": str(seed.get("service_name", "service"))}
+def offers_settings() -> Any:
+    """The ``[[offers]]`` tables as plain data: what the storefront sells each route's service for."""
+    offers = settings.get("offers")
+    return None if offers is None else _plain_config_value(offers)

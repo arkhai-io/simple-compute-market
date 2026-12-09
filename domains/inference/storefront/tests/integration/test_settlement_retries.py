@@ -17,7 +17,7 @@ from tests.integration.deal_parties import (
     BUYER_WALLET,
     ScriptedChain,
     open_negotiation,
-    publish_request,
+    offered_listing,
     running,
 )
 from tests.integration.issuance_authority import ESCROW_UID, ScriptedAuthority
@@ -42,9 +42,7 @@ async def test_a_settle_retried_after_its_escrow_expired_is_answered_with_its_pr
     chain = ExpiringChain()
     authority = ScriptedAuthority()
     async with running(monkeypatch, chain, authority) as parties:
-        listing = await parties.public.get_listing(
-            (await parties.listings.publish_from_quota(publish_request(3))).listing_id
-        )
+        listing = await offered_listing(parties)
         opened = await open_negotiation(parties, listing)
 
         async def settle() -> dict[str, Any]:

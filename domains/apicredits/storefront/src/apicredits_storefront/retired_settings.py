@@ -25,11 +25,19 @@ RENAMED_SETTINGS: Mapping[str, str] = {
 
 _NO_CREDITS_WAIT = (
     "the storefront starts without waiting for its credits service; its listing "
-    "seed waits for the service, and each call to it is retried"
+    "derivation waits for the service, and each call to it is retried"
+)
+
+_NO_SEED = (
+    "the storefront derives its listings: state what it sells each route for as "
+    "[[offers]] in this file, and register the routes at the authority in its "
+    "mounted route-definitions document"
 )
 
 #: Settings the storefront has removed, each with why nothing replaces it.
 REMOVED_SETTINGS: Mapping[str, str] = {
+    "seed": _NO_SEED,
+    "capacity.seed_site": _NO_SEED,
     "credits.fail_on_unreachable": _NO_CREDITS_WAIT,
     "credits.preflight_timeout": _NO_CREDITS_WAIT,
 }

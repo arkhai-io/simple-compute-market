@@ -1,4 +1,4 @@
-"""The quota listing's binding and reconciliation, under a neutral domain's bundle."""
+"""The quota listing's binding and source check, under a neutral domain's bundle."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import json
 
 import pytest
 from market_resource_pools_contracts import ResolvedPool
-from market_resource_pools_contracts.backing import BACKED, UNBACKED
+from market_resource_pools_contracts.backing import BACKED
 
 from arkhai_api_selling.issuance import MissingQuotaResource
 from arkhai_api_selling.quota_listing import (
@@ -14,7 +14,6 @@ from arkhai_api_selling.quota_listing import (
     ROUTE_UNREADABLE,
     ROUTE_WITHDRAWN,
     BoundQuotaSource,
-    QuotaListingSource,
     build_listing_source_check,
     QuotaPool,
     QuotaPoolUnavailable,
@@ -23,10 +22,8 @@ from arkhai_api_selling.quota_listing import (
     projected_routes,
     quota_pool,
     registration,
-    reopenable_listing_ids,
     route_derivation_key,
     route_source_verdict,
-    stale_open_listing_ids,
 )
 from market_capacity_publication import publication_binding
 from tests.bundles import DOMAIN, EXAMPLE
@@ -95,56 +92,6 @@ def test_a_listing_naming_no_quota_resource_is_refused_before_publication():
             pool=POOL,
             domain=DOMAIN,
         )
-
-
-# Reconciliation
-
-
-def _source(listing_id, resource_id, status, closed_by=None):
-    return QuotaListingSource(listing_id, status, closed_by, "quota", resource_id)
-
-
-def _judge(backing):
-    return lambda _source, available: backing.judge(lambda: None, available)
-
-
-def test_exhaustion_closes_and_replenishment_reopens():
-    sources = [
-        _source("L-a", "quota-a", "open"),
-        _source("L-b", "quota-b", "open"),
-        _source("L-c", "quota-a", "closed", "reconciliation"),
-    ]
-    judge = _judge(BACKED)
-    availability = {("quota", "quota-a"): 0, ("quota", "quota-b"): 12}
-    assert stale_open_listing_ids(sources, availability=availability, judge=judge) == ["L-a"]
-    assert reopenable_listing_ids(sources, availability=availability, judge=judge) == []
-
-    availability = {("quota", "quota-a"): 3, ("quota", "quota-b"): 12}
-    assert stale_open_listing_ids(sources, availability=availability, judge=judge) == []
-    assert reopenable_listing_ids(sources, availability=availability, judge=judge) == ["L-c"]
-
-
-def test_only_what_reconciliation_closed_reopens():
-    sources = [
-        _source("L-seller", "quota-a", "closed", "seller"),
-        _source("L-quota", "quota-a", "closed", "reconciliation"),
-    ]
-    assert reopenable_listing_ids(
-        sources, availability={("quota", "quota-a"): 5}, judge=_judge(BACKED)
-    ) == ["L-quota"]
-
-
-def test_unknown_availability_closes_and_reopens_nothing_and_a_missing_resource_closes():
-    sources = [_source("L-a", "quota-a", "open")]
-    judge = _judge(BACKED)
-    assert stale_open_listing_ids(sources, availability=None, judge=judge) == []
-    assert reopenable_listing_ids(sources, availability=None, judge=judge) == []
-    assert stale_open_listing_ids(sources, availability={}, judge=judge) == ["L-a"]
-
-
-def test_availability_closes_no_listing_its_backing_does_not_bound():
-    sources = [_source("L-a", "quota-a", "open")]
-    assert stale_open_listing_ids(sources, availability={}, judge=_judge(UNBACKED)) == []
 
 
 # The source check

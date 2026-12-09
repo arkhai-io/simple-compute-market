@@ -17,15 +17,20 @@ from arkhai_api_selling.capacity import QuotaCapacity
 from arkhai_api_selling.contributions import (
     ConsumptionRule,
     IssuanceSubject,
-    QuotaSource,
+    RoutePublication,
+    RouteSource,
     SellingContributions,
 )
-from arkhai_api_selling.evidence_store import IssuanceEvidenceService, PrivateResultRepository
+from arkhai_api_selling.derivation import ListingDerivation
+from arkhai_api_selling.evidence_store import (
+    IssuanceEvidenceService,
+    PrivateResultRepository,
+)
 from arkhai_api_selling.lifecycle import ContributedLoop, StorefrontLoops
-from arkhai_api_selling.listings import ListingService
+from arkhai_api_selling.listings import OfferSettlementTerms
+from arkhai_api_selling.offers import Offers, read_offers
 from arkhai_api_selling.persistence import StorefrontSQLiteClient
 from arkhai_api_selling.publication import QuotaPublication, RegistryPublication
-from arkhai_api_selling.publish_route import PublishFromQuotaRequest as QuotaPublishRequest
 from arkhai_api_selling.route_services import (
     ListingRoutes,
     NegotiateRoutes,
@@ -34,14 +39,17 @@ from arkhai_api_selling.route_services import (
     SystemRoutes,
 )
 from arkhai_api_selling.system import SystemService
+from arkhai_api_selling_alkahest.publication import OFFER_ESCROW_SETTINGS
 from arkhai_api_selling_alkahest.stage import AlkahestSellerStage
 from arkhai_api_selling_arkhai_payments.stage import ArkhaiPaymentsSellerStage
 from arkhai_apicredits.label import API_CREDITS_LABEL
+from arkhai_apicredits.routes import API_CREDITS_ROUTE_KIND, ApiCreditsRouteResource
 from arkhai_apicredits.schema import API_CREDITS_SCHEMA_KIND, ApiCreditsListing
 from core_storefront.escrow_identity import backfill_escrow_obligation_records
 from core_storefront.multi_registry_client import MultiRegistryClient
 from core_storefront.stage_log import stage_event
 from market_alkahest import RECIPIENT_RELEASE
+from market_capacity_publication import SiteDerivationLog, SiteProjectionState
 from market_core import SettlementStageTable
 from market_identity import Identity
 from market_storefront_kit import TradingPause
@@ -50,9 +58,11 @@ from apicredits_storefront.migrate import TABLE_PREFIX
 from apicredits_storefront.utils import config
 
 if TYPE_CHECKING:
+    from arkhai_api_selling.settlement_composition import SellingSettlementComposition
+    from core_storefront.services.negotiation_service import NegotiationService
     from market_alkahest import AlkahestChainProbe
     from market_core import MarketDomainContract
-    from core_storefront.services.negotiation_service import NegotiationService
+    from market_identity import Signer
     from market_negotiation_runtime import NegotiationRuntime
     from market_settlement_runtime import (
         FailurePolicy,
@@ -61,9 +71,6 @@ if TYPE_CHECKING:
         SettlementServicingWorker,
         SettlementSQLiteRepository,
     )
-    from arkhai_api_selling.lifecycle import ListingSeedProgress
-    from arkhai_api_selling.settlement_composition import SellingSettlementComposition
-    from market_identity import Signer
     from market_storefront_kit import StorefrontLoopController
 
 
@@ -76,26 +83,39 @@ def _issuance_subject(listing_resource: Mapping[str, Any]) -> IssuanceSubject:
     )
 
 
-class PublishFromQuotaRequest(QuotaPublishRequest):
-    """Seller's quota-backed publish request."""
-
-    service_name: str
-    description: str | None = None
-    openapi_url: str | None = None
-    base_url: str | None = None
+#: What an offer may state for its listing beside its service; the settings
+#: its escrow is built from are the escrow mechanism's.
+_OFFER_TERMS = frozenset({"description"})
 
 
-def _listing_resource(request: Mapping[str, Any], source: QuotaSource) -> dict[str, Any]:
-    """An operator's named-service listing over its quota resource."""
+def _route_listing_resource(
+    view: Mapping[str, Any], terms: Mapping[str, Any], source: RouteSource
+) -> dict[str, Any]:
+    """The listing a route's view and its offer's terms yield, over the route's resource.
+
+    The service and its interface description are the route's; the offer
+    states a description. No address is stated: the credential carries the
+    address the authority resolves at issuance.
+    """
+    route = ApiCreditsRouteResource.model_validate(dict(view))
+    stated = set(terms) - _OFFER_TERMS - OFFER_ESCROW_SETTINGS
+    if stated:
+        raise ValueError(f"an offer states what its listing does not carry: {', '.join(sorted(stated))}")
     return {
-        "service_name": request["service_name"],
-        "description": request.get("description"),
-        "openapi_url": request.get("openapi_url"),
-        "base_url": request.get("base_url"),
+        "service_name": route.service,
+        "description": terms.get("description"),
+        "openapi_url": route.openapi_url,
         "resource_id": source.resource_id,
         "capacity_site_id": source.site_id,
         "offering_mode": source.offering_mode,
     }
+
+
+def _states_no_address(listing_resource: Mapping[str, Any]) -> str | None:
+    """A listing stating an address is refused: the address is the route's."""
+    if listing_resource.get("base_url") is not None:
+        return "an API-credit listing states no base_url; its route's address is delivered at issuance"
+    return None
 
 
 SELLING_CONTRIBUTIONS = SellingContributions(
@@ -105,10 +125,16 @@ SELLING_CONTRIBUTIONS = SellingContributions(
     contribution_id="apicredits",
     table_prefix=TABLE_PREFIX,
     listing_schema=ApiCreditsListing,
-    publication_mapping=_listing_resource,
     issuance_projection=_issuance_subject,
     consumption_rule=ConsumptionRule.FIXED_PER_REQUEST,
+    publication_guards=(_states_no_address,),
     refusal_noun="API-credit",
+    route_publication=RoutePublication(
+        view_kind=API_CREDITS_ROUTE_KIND,
+        identity_field="service",
+        served_facts=frozenset({"openapi_url"}),
+        listing_resource=_route_listing_resource,
+    ),
 )
 
 
@@ -163,7 +189,7 @@ def _registry_publication() -> RegistryPublication:
 QUOTA_CAPACITY = QuotaCapacity(
     sites=config.capacity_sites,
     signer=lambda: resolved_marketplace_signer,
-    reconciler=lambda factory: QUOTA_PUBLICATION.reconciler(factory),
+    reconciler=lambda factory: LISTING_DERIVATION.reconciler(factory),
 )
 QUOTA_PUBLICATION = QuotaPublication(
     SELLING_CONTRIBUTIONS, capacity=QUOTA_CAPACITY, registry=_registry_publication
@@ -213,6 +239,55 @@ SELLER_STAGES = SettlementStageTable({
 })
 
 
+def _site_projections() -> SiteProjectionState:
+    if resolved_site_projections is None:
+        raise RuntimeError("the credits service's projections are not built")
+    return resolved_site_projections
+
+
+def _domain() -> "MarketDomainContract":
+    if resolved_market_domain is None:
+        raise RuntimeError("the market-domain contract is not bound")
+    return resolved_market_domain
+
+
+def _offers() -> Offers:
+    assert SELLING_CONTRIBUTIONS.route_publication is not None
+    return read_offers(config.offers_settings(), SELLING_CONTRIBUTIONS.route_publication)
+
+
+#: Each site's latest derivation, logged once as each entry appears and served
+#: by the status read.
+SITE_DERIVATION_LOG = SiteDerivationLog()
+
+#: The storefront's listings, derived from its authority's routes and the
+#: offers its configuration states; the one path that publishes, closes, and
+#: reopens them.
+LISTING_DERIVATION = ListingDerivation(
+    SELLING_CONTRIBUTIONS,
+    domain=_domain,
+    publication=QUOTA_PUBLICATION,
+    projections=_site_projections,
+    site_ids=QUOTA_CAPACITY.configured_site_ids,
+    offers=_offers,
+    settlement_terms=OfferSettlementTerms(
+        composition=lambda: resolved_settlement_composition,
+        seller_principal=lambda: config.resolve_identity_config().principal,
+        settlement_defaults=config.settlement_publication_defaults,
+        escrow_mechanism=ALKAHEST_STAGE.mechanism,
+        offer_escrows=ALKAHEST_STAGE.offer_accepted_escrows,
+        release_conditions=lambda escrows, *, readiness: ALKAHEST_STAGE.release_conditions(
+            resolved_settlement_composition, escrows, readiness=readiness
+        ),
+    ),
+    availability=lambda: QUOTA_CAPACITY.runtime(lambda: resolved_sqlite_client).availability(),
+    seller_principal=lambda: config.resolve_identity_config().principal,
+    storefront_url=lambda: config.BASE_URL_OVERRIDE,
+    stage_event=stage_event,
+    derivation_log=SITE_DERIVATION_LOG,
+)
+
+
 def mechanism_loops(stages: SettlementStageTable) -> tuple[ContributedLoop, ...]:
     """The loops the composed mechanisms contribute."""
     return tuple(loop for stage in stages.values() for loop in stage.contributed_loops())
@@ -240,7 +315,7 @@ STOREFRONT_LOOPS = StorefrontLoops(
     settings=config.LOOP_SETTINGS,
     stage_event=stage_event,
     contributed_loops=lambda: mechanism_loops(SELLER_STAGES),
-    listing_seed=lambda: resolved_listing_seed,
+    derivation=lambda: LISTING_DERIVATION,
 )
 
 def _database_path() -> str | None:
@@ -258,7 +333,6 @@ ADMISSION = StorefrontAdmission(
 
 LISTING_ROUTES = ListingRoutes(
     repository=lambda: resolved_sqlite_client,
-    listing_service=lambda: resolved_listing_service,
     publication=QUOTA_PUBLICATION,
 )
 NEGOTIATE_ROUTES = NegotiateRoutes(
@@ -293,9 +367,8 @@ resolved_private_result_repository: "PrivateResultRepository | None" = None
 #: The probe over each configured chain, owning the live chain-client map;
 #: None while no Alkahest section is configured.
 resolved_alkahest_chain_probe: "AlkahestChainProbe | None" = None
-resolved_listing_service: "ListingService | None" = None
-#: The configured seed listing's progress; None without a ``[seed]`` table.
-resolved_listing_seed: "ListingSeedProgress | None" = None
+#: The credits service's projections the derivation reads; built by the lifespan.
+resolved_site_projections: "SiteProjectionState | None" = None
 resolved_negotiation_service: "NegotiationService | None" = None
 resolved_negotiation_runtime: "NegotiationRuntime | None" = None
 resolved_system_service: "SystemService | None" = None
@@ -328,8 +401,7 @@ def clear_lifespan_state(*, domain: "MarketDomainContract") -> None:
     global resolved_issuance_evidence_service
     global resolved_private_result_repository
     global resolved_alkahest_chain_probe
-    global resolved_listing_service
-    global resolved_listing_seed
+    global resolved_site_projections
     global resolved_negotiation_service
     global resolved_system_service
     global resolved_marketplace_signer
@@ -351,8 +423,7 @@ def clear_lifespan_state(*, domain: "MarketDomainContract") -> None:
     resolved_issuance_evidence_service = None
     resolved_private_result_repository = None
     resolved_alkahest_chain_probe = None
-    resolved_listing_service = None
-    resolved_listing_seed = None
+    resolved_site_projections = None
     resolved_negotiation_service = None
     resolved_system_service = None
     resolved_marketplace_signer = None

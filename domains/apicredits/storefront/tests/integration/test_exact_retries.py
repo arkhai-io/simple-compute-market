@@ -5,8 +5,8 @@ dispatched again; a re-run route's runs again, and each re-run mutation is
 proven by the double-dispatch harness: the request, a later write to the same
 resource, then the request's exact retry, which changes nothing and answers as
 the route answers now. Settlement runs through the payment-settlement harness's
-real routes and SQLite persistence; publishing and closing through the composed
-application and its lifespan; the time-set through the composed application
+real routes and SQLite persistence; closing a listing a derivation pass
+published through the composed application and its lifespan; the time-set through the composed application
 under injected time.
 """
 
@@ -21,7 +21,6 @@ import injected_time
 import pytest
 from arkhai_api_selling.admission import ROUTES
 from arkhai_api_selling.migrations import migrate_storefront_database
-from arkhai_api_selling.publish_route import ListingClient
 from injected_time import InjectedTime
 from market_identity import ExactRetry, TrustedIdentitySet
 from request_replay.harness import DoubleDispatchCase, assert_complete, run_double_dispatch, sqlite_snapshot
@@ -36,7 +35,7 @@ from tests.integration.test_alkahest_release_conditions import (
     _app,
     _replaced,
     _settlement,
-    _supplied_escrows,
+    derive,
     storefront,  # noqa: F401 - a fixture this module's tests take
 )
 from tests.integration.test_payment_settlement import NEGOTIATION, harness  # noqa: F401
@@ -80,7 +79,11 @@ async def _status(call: Callable[[], Awaitable[object]]) -> object:
 
 @asynccontextmanager
 async def _composed(*, source=None):
-    """The composed storefront, started, and its seller and administrator clients."""
+    """The composed storefront, started, and its seller and administrator clients.
+
+    Its listings are derived from the credits service's routes and its offers,
+    each by a pass the administrator steps.
+    """
     if source is not None:
         injected_time.install(source)
     migrate_storefront_database(CHAIN, storefront_config.settings.get("db_path"))
@@ -101,8 +104,11 @@ async def _composed(*, source=None):
                 yield seller, admin
 
 
-def _listings(seller: StorefrontClient) -> ListingClient:
-    return ListingClient(seller, request_model=container.PublishFromQuotaRequest)
+async def derived_listing_id(seller: StorefrontClient, admin: StorefrontClient) -> str:
+    """The one open listing a derivation pass leaves."""
+    await derive(admin)
+    (listing,) = (await seller.list_listings(status="open")).listings
+    return listing.listing_id
 
 
 @pytest.fixture
@@ -111,20 +117,6 @@ def installed_source():
     before = injected_time.installed()
     yield
     injected_time.install(before)
-
-
-# -- recorded routes -----------------------------------------------------------
-
-
-async def test_a_publish_from_quota_retry_is_answered_recorded_and_publishes_once(storefront):
-    async with _composed() as (seller, _admin):
-        listings = _listings(seller)
-        first = await listings.publish_from_quota(_supplied_escrows(), request_id="publish-1")
-        retried = await listings.publish_from_quota(_supplied_escrows(), request_id="publish-1")
-        page = await listings.list_listings()
-
-    assert retried == first
-    assert [listing.listing_id for listing in page.listings] == [first.listing_id]
 
 
 # -- the settlement answer carrying the buyer's API key ------------------------
@@ -201,9 +193,9 @@ async def test_a_settlement_routes_exact_retry_after_a_later_write_changes_nothi
 
 async def test_a_close_retried_after_a_later_write_changes_nothing(storefront):
     async with _composed() as (seller, admin):
-        created = await _listings(seller).publish_from_quota(_supplied_escrows())
+        listing_id = await derived_listing_id(seller, admin)
         await run_double_dispatch(
-            _close_case(seller, created.listing_id, admin),
+            _close_case(seller, listing_id, admin),
             snapshot=_snapshot(storefront_config.settings.get("db_path")),
         )
 

@@ -85,14 +85,6 @@ class InferenceArchitecture(BaseModel):
     instruct_type: str | None = None
 
 
-class InferenceEndpoint(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    base_url: str = Field(min_length=1)
-    openapi_url: str | None = None
-    api_style: Literal["openai.v1"] = OPENAI_V1_API_STYLE
-
-
 class AttestationEnvelope(BaseModel):
     """Opaque, unverified in this version; a proof format is a later ``kind``."""
 
@@ -115,7 +107,11 @@ class AttestationEnvelope(BaseModel):
 
 
 class InferenceModelCard(BaseModel):
-    """``listing_resource`` payload for an inference listing."""
+    """``listing_resource`` payload for an inference listing.
+
+    It states no address: a buyer's credential carries the address the
+    inference authority resolves from the listing's route at issuance.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -133,7 +129,7 @@ class InferenceModelCard(BaseModel):
     quantization: Quantization
     architecture: InferenceArchitecture
     supported_parameters: list[str]
-    endpoint: InferenceEndpoint
+    api_style: Literal["openai.v1"]
     rate_card: InferenceRateCard
     attestation: AttestationEnvelope | None = None
     capacity_site_id: str = Field(min_length=1)

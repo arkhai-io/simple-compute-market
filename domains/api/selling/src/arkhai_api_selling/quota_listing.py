@@ -7,7 +7,7 @@ binding, never the published listing.
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -602,92 +602,3 @@ def _listing_resource(
         {"listing_resource": decode_stored(record.get("listing_resource"))}
     )
     return listing.listing_resource.model_dump(mode="json")
-
-
-# Reconciliation: pure functions over listing bindings and an availability view.
-
-AvailabilityView = Mapping[tuple[str, str], int]
-"""Available units keyed by exact trusted ``(site_id, resource_id)``."""
-
-Verdict = str | None
-"""A reason a listing does not stand, or ``None`` when it does."""
-
-
-@dataclass(frozen=True)
-class QuotaListingSource:
-    """One listing as reconciliation reads it: its status and binding.
-
-    ``site_id`` and ``resource_id`` come from the listing's durable binding,
-    never from its published payload.
-    """
-
-    listing_id: str
-    status: str
-    closed_by: str | None
-    site_id: str
-    resource_id: str
-
-
-Judge = Callable[[QuotaListingSource, Callable[[], Verdict]], Verdict]
-"""Judges one listing given its availability half.
-
-The caller asks the listing's backing whether availability bounds it, so a rule
-here supplies only what availability says and never decides that itself.
-"""
-
-
-def _available_units(availability: AvailabilityView, source: QuotaListingSource) -> int | None:
-    return availability.get((source.site_id, source.resource_id))
-
-
-def stale_open_listing_ids(
-    sources: Iterable[QuotaListingSource],
-    *,
-    availability: AvailabilityView | None,
-    judge: Judge,
-) -> list[str]:
-    """Open listings whose quota resource is exhausted or gone.
-
-    ``availability=None`` (authority unreachable) closes nothing.
-    """
-    if availability is None:
-        return []
-    stale: list[str] = []
-    for source in sources:
-        if source.status.strip() != "open":
-            continue
-
-        def exhausted(source: QuotaListingSource = source) -> Verdict:
-            available = _available_units(availability, source)
-            return "exhausted" if available is None or available < 1 else None
-
-        if judge(source, exhausted) is not None:
-            stale.append(source.listing_id)
-    return stale
-
-
-def reopenable_listing_ids(
-    sources: Iterable[QuotaListingSource],
-    *,
-    availability: AvailabilityView | None,
-    judge: Judge,
-) -> list[str]:
-    """Closed listings whose quota resource has units again.
-
-    ``availability=None`` reopens nothing, and a listing its seller closed stays
-    closed.
-    """
-    if availability is None:
-        return []
-    reopenable: list[str] = []
-    for source in sources:
-        if source.status.strip() != "closed" or source.closed_by != "reconciliation":
-            continue
-
-        def replenished(source: QuotaListingSource = source) -> Verdict:
-            available = _available_units(availability, source)
-            return None if available is not None and available >= 1 else "exhausted"
-
-        if judge(source, replenished) is None:
-            reopenable.append(source.listing_id)
-    return reopenable

@@ -51,7 +51,7 @@ draws a scenario following this:
 | Capacity-reservation watchdog (expires uncommitted holds) | `POST /api/v1/system/capacity-reservation-watchdog/pause`, answering `paused` and `at_gate` (`WorkerPauseResponse`) | `POST /api/v1/system/capacity-reservation-watchdog/run-cycle` |
 | VM storefront loops (`publication`, `capacity-events`, `site-projections`, `deal-servicing`, `delivery-recovery`, `payment-reconciliation`, `settlement-servicing`, `negotiation-watchdog`, `introduction-retention` while contact exchange is enabled, and `alkahest-chain-probe` while an Alkahest section is configured) | `POST /api/v1/admin/lifecycle/pause`, which holds them all | `POST /api/v1/admin/lifecycle/<loop>/run-cycle`, previewed by `.../<loop>/dry-run` for `publication`, `capacity-events`, and `introduction-retention` |
 | Bare-metal storefront loops (`publication`, `site-projections`, `deal-servicing`, `delivery-recovery`, `payment-reconciliation`, `settlement-servicing`, `negotiation-watchdog`, `introduction-retention` while contact exchange is enabled, and `alkahest-chain-probe` while Alkahest is composed) | `POST /api/v1/admin/lifecycle/pause`, which holds them all | `POST /api/v1/admin/lifecycle/<loop>/run-cycle`, previewed by `.../<loop>/dry-run` for `publication` and `introduction-retention`; the `bare-metal-storefront publish` command is a client of the `publication` step and its preview |
-| API-credit storefront loops (`capacity-events`, `settlement-servicing`, `negotiation-watchdog`, `payment-reconciliation` while Arkhai payments is composed, `alkahest-chain-probe` while Alkahest is composed, and `listing-seed` while a seed listing is configured) | `POST /api/v1/admin/lifecycle/pause`, which holds them all | `POST /api/v1/admin/lifecycle/<loop>/run-cycle`, previewed by `.../capacity-events/dry-run` |
+| API-credit storefront loops (`capacity-events`, `settlement-servicing`, `negotiation-watchdog`, `payment-reconciliation` while Arkhai payments is composed, `alkahest-chain-probe` while Alkahest is composed, and `listing-derivation`); the inference storefront's are the same set without `payment-reconciliation` | `POST /api/v1/admin/lifecycle/pause`, which holds them all | `POST /api/v1/admin/lifecycle/<loop>/run-cycle`, previewed by `.../capacity-events/dry-run` |
 
 A local end-to-end test holds a party's time-based signals — a term end, a teardown,
 a filing — by pausing its loops, never by stopping the party: a paused storefront
@@ -66,8 +66,9 @@ repeats the pause until `at_gate` is true. A storefront's pause answers each
 loop's gate state the same way. `alkahest-chain-probe` probes every configured
 chain at each step, and settlement readiness reads only its last results, so a
 held storefront judges Alkahest by the probe a stage last stepped.
-`listing-seed` finishes once the configured seed listing exists and waits while
-a dependency it needs cannot be reached.
+`listing-derivation` derives the storefront's listings from its authority's
+routes and its offers, and holds, deciding nothing, while the authority cannot be
+read or a mechanism an offer uses is not yet reached.
 
 Every storefront composes its loops onto the one kit loop controller in
 `kit/storefront`, so the routes, response shapes, and the canonical

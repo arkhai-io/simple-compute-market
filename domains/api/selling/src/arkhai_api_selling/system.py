@@ -60,12 +60,14 @@ class SystemService:
         mechanism_checks: Callable[[], Mapping[str, str]],
         signer: Callable[[], Any | None],
         settlement_composition: Callable[[], Any | None] = lambda: None,
+        publication_derivation: Callable[[], Mapping[str, Any] | None] = lambda: None,
     ) -> None:
         self._db = sqlite_client
         self._settings = settings
         self._mechanism_checks = mechanism_checks
         self._signer = signer
         self._settlement_composition = settlement_composition
+        self._publication_derivation = publication_derivation
 
     async def get_health(self, *, include_registry: bool = False) -> dict[str, Any]:
         """Each check's state; a mechanism's check is healthy unless it reports an error."""
@@ -115,9 +117,10 @@ class SystemService:
     ) -> dict[str, Any]:
         """The administrator's status read: health with the registries and the
         authority, the storefront's principal, the trading pause, every loop,
-        and the process's time source."""
+        each site's latest listing derivation, and the process's time source."""
         body = await self.get_health(include_registry=True)
         body["paused"] = paused
+        body["publication_derivation"] = self._publication_derivation()
         body["lifecycle"] = lifecycle_status(loops)
         body["time"] = StorefrontTimeRouteService().status()
         return body

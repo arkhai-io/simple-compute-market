@@ -389,9 +389,7 @@ def system_settings() -> SystemSettings:
     )
 
 
-def seed_settings() -> Any:
-    """The ``[seed]`` table as plain data, its ``[seed.model_card]`` the listing's card."""
-    seed = settings.get("seed")
-    if not isinstance(seed, Mapping):
-        return seed
-    return _plain_config_value(seed)
+def offers_settings() -> Any:
+    """The ``[[offers]]`` tables as plain data: what the storefront sells each route's model for."""
+    offers = settings.get("offers")
+    return None if offers is None else _plain_config_value(offers)

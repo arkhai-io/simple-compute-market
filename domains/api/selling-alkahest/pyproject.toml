@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-api-selling-alkahest"
-version = "0.2.0"
+version = "0.3.0"
 license = "MIT"
 description = "The api family's selling-side Alkahest library: the seller's escrow stage, the accepted escrow artifacts and negotiation step, publication's release conditions, and the escrow lifecycle contributions."
 requires-python = ">=3.12,<3.14"

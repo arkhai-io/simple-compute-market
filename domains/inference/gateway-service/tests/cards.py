@@ -36,7 +36,7 @@ def card(**fields: Any) -> dict[str, Any]:
         "quantization": "none",
         "architecture": {"modality": "text->text"},
         "supported_parameters": ["max_tokens", "stream"],
-        "endpoint": {"base_url": "http://gateway.test/v1"},
+        "api_style": "openai.v1",
         "rate_card": rate_card,
         "resource_id": QUOTA,
         "capacity_site_id": "inference",

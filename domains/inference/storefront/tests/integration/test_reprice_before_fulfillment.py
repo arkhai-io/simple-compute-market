@@ -16,15 +16,13 @@ from arkhai_inference.listings import InferenceModelCard, accepted_terms
 from arkhai_inference.schema import InferenceMaterialization
 from storefront_client.settlement_routes import SETTLE
 
-from inference_storefront import container
 from tests.integration.deal_parties import (
-    ATTESTATION_UID,
     BUYER_SIGNER,
     BUYER_WALLET,
     QUANTITY,
     ScriptedChain,
     open_negotiation,
-    publish_request,
+    offered_listing,
     running,
 )
 from tests.integration.issuance_authority import ESCROW_UID, ScriptedAuthority
@@ -36,28 +34,14 @@ async def test_the_key_is_issued_on_the_accepted_terms_after_the_seller_reprices
     chain = ScriptedChain()
     authority = ScriptedAuthority()
     async with running(monkeypatch, chain, authority) as parties:
-        accepted_listing = await parties.public.get_listing(
-            (await parties.listings.publish_from_quota(publish_request(3))).listing_id
-        )
+        accepted_listing = await offered_listing(parties)
         opened = await open_negotiation(parties, accepted_listing)
         assert opened["action"] == "accept"
 
-        # The seller reprices through its routes: it withdraws the accepted
-        # listing and publishes its quota again at another rate. The stored
-        # row of the accepted listing is then rewritten at the new rate too,
-        # which no route does, so only the acceptance record still holds 3.
-        await parties.seller.close_listing(accepted_listing.listing_id)
-        repriced = await parties.public.get_listing(
-            (await parties.listings.publish_from_quota(publish_request(9))).listing_id
-        )
-        await container.resolved_sqlite_client.update_listing(
-            listing_id=accepted_listing.listing_id,
-            listing_resource={
-                **accepted_listing.listing_resource,
-                "rate_card": repriced.listing_resource["rate_card"],
-            },
-        )
-        rewritten = await parties.public.get_listing(accepted_listing.listing_id)
+        # The seller reprices through its offer: the next derivation pass
+        # rewrites the accepted listing's card at the new rate, so only the
+        # acceptance record still holds 3.
+        repriced = await offered_listing(parties, 9)
 
         await parties.buyer.authenticated_request(
             "POST",
@@ -77,7 +61,7 @@ async def test_the_key_is_issued_on_the_accepted_terms_after_the_seller_reprices
 
     assert (settled.ready, settled.status) == (True, "ready")
     assert repriced.listing_resource["rate_card"]["request_credits"] == "9"
-    assert rewritten.listing_resource["rate_card"]["request_credits"] == "9"
+    assert repriced.listing_id == accepted_listing.listing_id
     # Verified against the plan committed at acceptance, which the reprice
     # does not touch.
     (verified,) = chain.verified_against

@@ -17,7 +17,7 @@ import apicredits_storefront.container as container
 import apicredits_storefront.server as server
 from apicredits_storefront.utils import config as storefront_config
 from apicredits_storefront.domain_runtime import get_market_domain_contract
-from arkhai_api_selling.lifecycle import ListingSeedProgress, loop_controller
+from arkhai_api_selling.lifecycle import loop_controller
 from apicredits_storefront.retired_settings import retired_setting_problems
 from apicredits_storefront.utils.config import capacity_poll_interval, negotiation_watchdog_policy
 from apicredits_storefront.startup_refusal import StorefrontStartupError
@@ -126,8 +126,8 @@ async def test_startup_registers_and_starts_every_loop(monkeypatch, payments):
     Startup registers each sweep's timer over the step its route runs and the
     capacity-event pollers' fan-out, and `start_loops` starts them all. Payment
     reconciliation runs only while Arkhai payments is composed; the Alkahest
-    chain probe, composed here, runs while Alkahest is; and the listing seed,
-    configured here, runs while a seed is configured.
+    chain probe, composed here, runs while Alkahest is; and listing derivation
+    always runs.
     """
     domain = get_market_domain_contract()
     composition = (
@@ -139,18 +139,6 @@ async def test_startup_registers_and_starts_every_loop(monkeypatch, payments):
         container,
         "resolved_alkahest_chain_probe",
         AlkahestChainProbe((), interval_seconds=3600),
-    )
-    # A configured seed, held with every loop, so its step never attempts and
-    # none of its boundaries is reached.
-    monkeypatch.setattr(
-        container,
-        "resolved_listing_seed",
-        ListingSeedProgress(
-            seed={"resource_id": "demo-quota"},
-            register_quota=None,
-            find_listing=None,
-            publish=None,
-        ),
     )
     loops = loop_controller()
     container.STOREFRONT_LOOPS.register_steps(loops)
@@ -176,7 +164,7 @@ async def test_startup_registers_and_starts_every_loop(monkeypatch, payments):
         "negotiation_watchdog",
         "settlement_servicing",
         "alkahest_chain_probe",
-        "listing_seed",
+        "listing_derivation",
     }
     if payments:
         timed.add("payment_reconciliation")
@@ -312,7 +300,22 @@ def test_the_removed_credits_preflight_settings_refuse_startup_by_key(
     assert str(refusal) == (
         f"the storefront states retired settings: {named} was removed: the "
         "storefront starts without waiting for its credits service; its listing "
-        "seed waits for the service, and each call to it is retried"
+        "derivation waits for the service, and each call to it is retried"
+    )
+    assert not created
+
+
+@pytest.mark.parametrize("key", ["capacity.seed_site", "Capacity.Seed_Site"])
+def test_a_stated_seed_site_refuses_startup_naming_the_offers_and_the_route_document(
+    monkeypatch, tmp_path, key
+):
+    refusal, created = _refused(monkeypatch, tmp_path, **{key: "quota-site"})
+
+    assert str(refusal) == (
+        "the storefront states retired settings: capacity.seed_site was removed: the "
+        "storefront derives its listings: state what it sells each route for as "
+        "[[offers]] in this file, and register the routes at the authority in its "
+        "mounted route-definitions document"
     )
     assert not created
 

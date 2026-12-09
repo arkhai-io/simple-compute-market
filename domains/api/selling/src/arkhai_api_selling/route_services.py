@@ -61,9 +61,7 @@ from market_storefront_kit import (
 from pydantic import ValidationError
 
 from arkhai_api_selling.issuance import SettlementRefusal, accepted_agreement
-from arkhai_api_selling.listings import ListingService, SettlementMechanismUnreachable
 from arkhai_api_selling.publication import ResumeRefused
-from arkhai_api_selling.publish_route import PublishFromQuotaRequest, PublishFromQuotaResponse
 from arkhai_api_selling.system import SystemService
 
 logger = logging.getLogger(__name__)
@@ -126,17 +124,19 @@ _RESUMED = {
 
 
 class ListingRoutes:
-    """The listing routes: reads, the administrator's pause and resume, the seller's publish and close."""
+    """The listing routes: reads, the administrator's pause and resume, and the seller's close.
+
+    No route creates a listing: a storefront derives its listings from its
+    authority's routes and its own offers.
+    """
 
     def __init__(
         self,
         *,
         repository: Callable[[], Any | None],
-        listing_service: Callable[[], ListingService | None],
         publication: Any,
     ) -> None:
         self._repository = repository
-        self._listing_service = listing_service
         self._publication = publication
 
     async def _listing(self, listing_id: str) -> tuple[Any, dict[str, Any]]:
@@ -236,37 +236,16 @@ class ListingRoutes:
             ),
         )
 
-    async def publish_from_quota(self, body: PublishFromQuotaRequest) -> PublishFromQuotaResponse:
-        service = _required(self._listing_service())
-        try:
-            result = await service.publish_from_quota(
-                resource_id=body.resource_id,
-                accepted_escrows=body.accepted_escrows,
-                settlement_clauses=body.settlement_clauses,
-                paused=body.paused,
-                **body.listing_request(),
-            )
-        except SettlementMechanismUnreachable as exc:
-            # Retryable: the resource, its pool, and the configuration were found
-            # sound, and a mechanism the request uses has not been reached yet.
-            raise RouteRefusal(503, str(exc)) from exc
-        except ValueError as exc:
-            raise RouteRefusal(400, str(exc)) from exc
-        except Exception as exc:
-            logger.error("[LISTINGS] publish unexpected: %s", exc, exc_info=True)
-            raise RouteRefusal(500, str(exc)) from exc
-        return PublishFromQuotaResponse(**result)
-
     async def close(self, listing_id: str) -> CloseListingResponse:
-        service = _required(self._listing_service())
+        db = _required(self._repository())
         try:
-            result = await service.close_listing(listing_id)
+            result = await self._publication.close(db, listing_id)
         except ValueError as exc:
             raise RouteRefusal(400, str(exc)) from exc
         except Exception as exc:
             logger.error("[LISTINGS] close unexpected: %s", exc, exc_info=True)
             raise RouteRefusal(500, str(exc)) from exc
-        return CloseListingResponse(**result)
+        return CloseListingResponse(status=result.get("status", "closed"), listing_id=listing_id)
 
 
 def _require_buyer(principal: Identity, buyer: Identity) -> None:

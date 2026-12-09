@@ -11,7 +11,7 @@ from arkhai_api_selling.system import SystemService, SystemSettings, lifecycle_s
 NOTHING = SystemSettings(registry_urls=(), registry_auth={}, authority_url="")
 
 
-def _service(tmp_path, checks) -> SystemService:
+def _service(tmp_path, checks, **options) -> SystemService:
     path = tmp_path / "health.db"
     sqlite3.connect(path).close()
     return SystemService(
@@ -19,6 +19,7 @@ def _service(tmp_path, checks) -> SystemService:
         settings=lambda: NOTHING,
         mechanism_checks=lambda: checks,
         signer=lambda: None,
+        **options,
     )
 
 
@@ -44,6 +45,17 @@ async def test_the_status_read_carries_the_pause_and_every_loop(tmp_path):
         "unconfigured",
     )
     assert lifecycle_status(None) is None
+    assert body["publication_derivation"] is None
+
+
+async def test_the_status_read_carries_the_latest_listing_derivation(tmp_path):
+    derivation = {"example": {"actions": [{"action": "report", "reason": "no_successor"}]}}
+
+    body = await _service(tmp_path, {}, publication_derivation=lambda: derivation).status(
+        paused=False, loops=None
+    )
+
+    assert body["publication_derivation"] == derivation
 
 
 async def test_the_status_read_carries_the_process_time_source(tmp_path):

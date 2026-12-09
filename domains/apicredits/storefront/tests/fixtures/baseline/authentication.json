@@ -93,18 +93,6 @@
     "role": "public"
   },
   {
-    "admitted_roles": [
-      "seller"
-    ],
-    "method": "POST",
-    "name": "ListingsController.publish_from_quota",
-    "operation": "create_listing",
-    "path": "/api/v1/listings/publish-from-quota",
-    "probe": "unsigned request answered 400",
-    "resource": null,
-    "role": "seller"
-  },
-  {
     "method": "GET",
     "name": "ListingsController.get_listing",
     "operation": null,

@@ -16,13 +16,10 @@ from typing import Any
 
 from arkhai_api_selling.admission import UNAUTHENTICATED_PATHS
 from arkhai_api_selling.lifecycle import (
-    ListingSeed,
     loop_controller,
-    seed_site,
     start_background_tasks,
     stop_background_tasks,
 )
-from arkhai_api_selling.listings import ListingService
 from arkhai_api_selling.migrations import require_compatible_storefront_database
 from arkhai_api_selling.negotiation import build_negotiation_runtime
 from arkhai_api_selling.persistence import refuse_unbound_listings
@@ -52,6 +49,7 @@ from market_core import MarketDomainContract
 from market_settlement_runtime import SettlementJobCoordinator
 import injected_time
 from market_arkhai_payments import payments_livemode
+from market_capacity_publication import SiteProjectionState
 from market_storefront_kit import (
     AlkahestChain,
     AlkahestClientPolicy,
@@ -86,17 +84,14 @@ from apicredits_storefront.settlement_composition import (
 from apicredits_storefront.utils.config import (
     BASE_URL_OVERRIDE,
     CHAINS,
-    capacity_sites,
     chain_address_books,
     configured_time_source,
     resolve_admin_identities,
     resolve_identity_signer,
     resolve_registry_authorities,
     round_settings,
-    seed_settings,
     settings,
     settlement_config_mapping,
-    settlement_publication_defaults,
     system_settings,
 )
 
@@ -154,7 +149,6 @@ class ApiCreditsStorefrontServices:
     issuance_evidence_service: Any
     private_result_repository: Any
     failure_policy: Any
-    listing_service: Any
     negotiation_runtime: Any
     negotiation_service: Any
     system_service: Any
@@ -189,32 +183,6 @@ def build_api_credit_negotiation_runtime(
     )
 
 
-def build_listing_service(
-    domain: MarketDomainContract,
-    *,
-    sqlite_client: Any,
-    seller_principal: Any,
-    settlement_composition: Any,
-) -> ListingService:
-    return ListingService(
-        _container.SELLING_CONTRIBUTIONS,
-        sqlite_client=sqlite_client,
-        seller_principal=seller_principal,
-        settlement_composition=settlement_composition,
-        domain=domain,
-        capacity=_container.QUOTA_CAPACITY,
-        publish=lambda listing: _container.QUOTA_PUBLICATION.publish(sqlite_client, listing),
-        close=lambda listing_id: _container.QUOTA_PUBLICATION.close(sqlite_client, listing_id),
-        settlement_defaults=settlement_publication_defaults,
-        storefront_url=BASE_URL_OVERRIDE,
-        stage_event=stage_event,
-        escrow_mechanism=_container.ALKAHEST_STAGE.mechanism,
-        release_conditions=partial(
-            _container.ALKAHEST_STAGE.release_conditions, settlement_composition
-        ),
-    )
-
-
 def build_system_service(sqlite_client: Any) -> SystemService:
     return SystemService(
         sqlite_client=sqlite_client,
@@ -222,22 +190,7 @@ def build_system_service(sqlite_client: Any) -> SystemService:
         mechanism_checks=lambda: mechanism_health(_container.SELLER_STAGES),
         signer=lambda: _container.resolved_marketplace_signer,
         settlement_composition=lambda: _container.resolved_settlement_composition,
-    )
-
-
-def listing_seed() -> ListingSeed:
-    return ListingSeed(
-        _container.SELLING_CONTRIBUTIONS,
-        sqlite_client=lambda: _container.resolved_sqlite_client,
-        listing_service=lambda: _container.resolved_listing_service,
-        signer=lambda: _container.resolved_marketplace_signer,
-        site=lambda: seed_site(
-            capacity_sites()[0], str(settings.get("capacity.seed_site", "") or "")
-        ),
-        accepted_escrows=_container.ALKAHEST_STAGE.seed_accepted_escrows,
-        settlement_settings=_container.ALKAHEST_STAGE.seed_escrow_settings,
-        # The credits authority seeds its quota pool as `default`.
-        pool_id="default",
+        publication_derivation=_container.SITE_DERIVATION_LOG.latest,
     )
 
 
@@ -409,12 +362,6 @@ def _build_api_credit_services(
         issuance_evidence_service=settlement_composition.evidence_service,
         private_result_repository=settlement_composition.private_results,
         failure_policy=failure_policy,
-        listing_service=build_listing_service(
-            domain,
-            sqlite_client=sqlite_client,
-            seller_principal=marketplace_signer.identity,
-            settlement_composition=settlement_composition,
-        ),
         negotiation_runtime=negotiation_runtime,
         negotiation_service=NegotiationService(
             sqlite_client=sqlite_client,
@@ -441,10 +388,12 @@ async def _start_api_credit_services(
     _container.resolved_private_result_repository = services.private_result_repository
     _container.resolved_marketplace_signer = services.marketplace_signer
     _container.resolved_failure_policy = services.failure_policy
-    _container.resolved_listing_service = services.listing_service
-    # The seed is created by its loop step, never here: a mechanism it uses
-    # may not have been reached yet.
-    _container.resolved_listing_seed = listing_seed().progress(seed_settings())
+    # Listings are derived by their loop step, never here: the credits service,
+    # or a mechanism an offer uses, may not have been reached yet.
+    _container.resolved_site_projections = SiteProjectionState(
+        _container.QUOTA_CAPACITY.client(lambda: services.sqlite_client),
+        on_resource_pool_change=lambda: None,
+    )
     _container.resolved_negotiation_runtime = services.negotiation_runtime
     _container.resolved_negotiation_service = services.negotiation_service
     _container.resolved_system_service = services.system_service

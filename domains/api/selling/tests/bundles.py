@@ -38,7 +38,6 @@ from arkhai_api_selling.persistence import StorefrontSQLiteClient
 from arkhai_api_selling.contributions import (
     ConsumptionRule,
     IssuanceSubject,
-    QuotaSource,
     SellingContributions,
 )
 
@@ -71,10 +70,6 @@ def _subject(listing_resource: Mapping[str, Any]) -> IssuanceSubject:
     )
 
 
-def _listing_resource(request: Mapping[str, Any], source: QuotaSource) -> dict[str, Any]:
-    return {"product": request["product"], "quota": source.resource_id}
-
-
 EXAMPLE = SellingContributions(
     label=IssuanceLabel("example"),
     kind="example.v1",
@@ -82,7 +77,6 @@ EXAMPLE = SellingContributions(
     contribution_id="example",
     table_prefix="example",
     listing_schema=ExampleListing,
-    publication_mapping=_listing_resource,
     issuance_projection=_subject,
     consumption_rule=ConsumptionRule.FIXED_PER_REQUEST,
 )

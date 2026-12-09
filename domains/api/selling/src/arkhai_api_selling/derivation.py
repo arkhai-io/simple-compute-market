@@ -16,13 +16,21 @@ cycle ends by converging the registries on each listing's local status.
 A cycle publishes no listing its seller closed, and none paused before any
 registry held it; an open, paused listing is not republished. Their stored
 terms are kept current, so a resume publishes what a cycle would.
+
+A storefront runs one pass at a time: each takes a lock before it reads the
+held projections, and releases it only once its registries converge, so no
+pass judges a listing another pass is changing. The authority's projections and
+availability are read before the lock is taken, so a pass waiting its turn
+holds no other back while the authority is slow to answer.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
+import weakref
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, TypeVar
 
@@ -76,6 +84,7 @@ from arkhai_api_selling.quota_listing import (
     ROUTE_WITHDRAWN,
     BoundQuotaSource,
     ProjectedRoute,
+    QuotaPool,
     QuotaPoolUnavailable,
     QuotaPoolUnresolvable,
     listing_source,
@@ -115,6 +124,9 @@ OFFER_WITHDRAWN = "offer_withdrawn"
 UNAVAILABLE = "unavailable"
 #: The site could not build the route's publication view.
 VIEW_UNBUILDABLE = "publication_view_unbuildable"
+
+#: An earlier listing carries nothing to a successor; its detail says why.
+NO_SUCCESSOR = "no_successor"
 
 NO_ROUTE = "no route is registered for its resource"
 OTHER_SERVICE = "its route serves another service"
@@ -174,6 +186,19 @@ class ListingDerivation:
         self._stage_event = stage_event
         self._derivation_log = derivation_log
         self._carry_over = CarryOverReport()
+        # An asyncio lock serves the one event loop it first waits on, and a
+        # process may run its storefront's lifespans on several in turn.
+        self._locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+            weakref.WeakKeyDictionary()
+        )
+
+    def _pass_lock(self) -> asyncio.Lock:
+        """The lock passes on the running event loop take."""
+        loop = asyncio.get_running_loop()
+        lock = self._locks.get(loop)
+        if lock is None:
+            lock = self._locks[loop] = asyncio.Lock()
+        return lock
 
     def _cycle(self, db: Any) -> _Cycle:
         return _Cycle(
@@ -209,16 +234,30 @@ class ListingDerivation:
         self, db: Any, *, availability: Mapping[tuple[str, str], int] | None = None
     ) -> dict[str, Any]:
         """One derivation cycle over the held projections; ``availability`` is read where not given."""
-        cycle = self._cycle(db)
+        unread: Exception | None = None
         if availability is None:
             try:
                 availability = await self._availability()
             except Exception as exc:  # noqa: BLE001 - an unread authority decides nothing
-                for site_id in cycle.site_ids:
-                    cycle.report.record(
-                        "hold", site_id=site_id, reason=AVAILABILITY_UNKNOWN, error=str(exc)
-                    )
-        if availability is not None:
+                unread = exc
+        async with self._pass_lock():
+            return await self._run(db, availability, unread)
+
+    async def _run(
+        self,
+        db: Any,
+        availability: Mapping[tuple[str, str], int] | None,
+        unread: Exception | None,
+    ) -> dict[str, Any]:
+        cycle = self._cycle(db)
+        if availability is None:
+            # A hold names the error's type alone: the status read serves the
+            # report, and an error's text may carry the authority's address.
+            for site_id in cycle.site_ids:
+                cycle.report.record(
+                    "hold", site_id=site_id, reason=AVAILABILITY_UNKNOWN, error=type(unread).__name__
+                )
+        else:
             cycle.derive(availability)
             self._record_carry_over(await cycle.carry_over())
             await cycle.publish()
@@ -230,6 +269,22 @@ class ListingDerivation:
         await converge_registries(runtime, cycle.report)
         await retire_unheld_listings(runtime, cycle.report)
         return cycle.report.as_dict()
+
+    async def reopen(self, db: Any, availability: Mapping[tuple[str, str], int]) -> list[str]:
+        """Close, then reopen, the existing listings ``availability`` decides; the listings reopened.
+
+        A pass of its own, for capacity a failed delivery released: it carries
+        no seller state, publishes no listing that does not exist, and tells
+        the registries only of what it closes and reopens.
+        """
+        async with self._pass_lock():
+            return await self._reopen(db, availability)
+
+    async def _reopen(self, db: Any, availability: Mapping[tuple[str, str], int]) -> list[str]:
+        cycle = self._cycle(db)
+        cycle.derive(availability)
+        await cycle.publish(create=False)
+        return list(cycle.reopened)
 
     async def step(self, db: Any) -> dict[str, Any]:
         """Poll every site's projections, then run one cycle."""
@@ -290,13 +345,18 @@ class _Cycle:
                     "hold",
                     site_id=site_id,
                     reason=SITE_PROJECTION_UNKNOWN,
-                    **({"error": view.last_error} if view.last_error else {}),
+                    **({"error": "projection_unread"} if view.last_error else {}),
                 )
         self._routes: dict[tuple[str, str], ProjectedRoute] = {}
         self._candidates: dict[str, dict[str, Any]] = {}
         self._unbuildable: set[str] = set()
         self._unresolvable: set[tuple[str, str]] = set()
+        self._availability: Mapping[tuple[str, str], int] = {}
         self._pending: dict[int, dict[str, Any]] = {}
+        self.reopened: list[str] = []
+        # Set for the reopen entry, which carries no seller state, so it closes
+        # no listing bound before routes.
+        self.carrying = True
         self._refusals = RefusedCandidates(
             self.report,
             call=self._await,
@@ -323,6 +383,7 @@ class _Cycle:
 
     def derive(self, availability: Mapping[tuple[str, str], int]) -> None:
         """Read each loaded site's routes and join them with the offers into candidates."""
+        self._availability = availability
         for site_id in sorted(self._pools):
             for route in projected_routes(self._route_publication, self._pools[site_id]):
                 self._routes[(site_id, route.resource_id)] = route
@@ -337,6 +398,22 @@ class _Cycle:
                     )
                 if route.publishable:
                     self._derive_route(site_id, route, availability)
+            served = {
+                str(route.service_identity)
+                for (site, _), route in self._routes.items()
+                if site == site_id and route.publishable
+            }
+            # An offer entry refused for a service no route here serves is
+            # reported at the site, as one for a served route is under it.
+            for problem in self._offers.problems:
+                if problem.service_identity not in served:
+                    self.report.record(
+                        "report",
+                        site_id=site_id,
+                        reason=problem.reason,
+                        error=problem.detail,
+                        **({"service_identity": problem.service_identity} if problem.service_identity else {}),
+                    )
 
     def _derive_route(
         self, site_id: str, route: ProjectedRoute, availability: Mapping[tuple[str, str], int]
@@ -375,10 +452,6 @@ class _Cycle:
             self.report.record("refuse", **source, reason=LISTING_UNBUILDABLE, error=str(exc))
             return
 
-        def exhausted() -> str | None:
-            units = availability.get((site_id, route.resource_id))
-            return UNAVAILABLE if units is None or units < 1 else None
-
         self._candidates[key] = {
             **source,
             "service_identity": identity,
@@ -386,8 +459,17 @@ class _Cycle:
             "pool": pool,
             "listing_resource": listing_resource,
             "derivation_key": key,
-            "available": pool.declaration.backing.judge(lambda: None, exhausted) is None,
+            "available": not self._exhausted(site_id, route.resource_id, pool),
         }
+
+    def _exhausted(self, site_id: str, resource_id: str, pool: QuotaPool) -> bool:
+        """Whether the pool's backing bounds the route by availability, and none is left."""
+
+        def exhausted() -> str | None:
+            units = self._availability.get((site_id, resource_id))
+            return UNAVAILABLE if units is None or units < 1 else None
+
+        return pool.declaration.backing.judge(lambda: None, exhausted) is not None
 
     def _listing_resource(
         self, site_id: str, route: ProjectedRoute, terms: Mapping[str, Any]
@@ -443,7 +525,7 @@ class _Cycle:
         return NoSuccessor(NO_OFFER if self._offers.offer(identity) is None else POOL_UNAVAILABLE)
 
     async def carry_over(self) -> CarryOverReport:
-        return await carry_over_seller_state(
+        report = await carry_over_seller_state(
             self._contributions,
             self._db,
             domain=self._domain,
@@ -452,18 +534,47 @@ class _Cycle:
             seller_principal=self._seller_principal,
             storefront_url=self._storefront_url,
         )
+        for listing_id, reason in sorted(report.not_carried.items()):
+            source = await listing_source(self._db, listing_id)
+            if source is not None:
+                self.report.record(
+                    "report",
+                    site_id=source.binding.site_id,
+                    listing_id=listing_id,
+                    reason=NO_SUCCESSOR,
+                    detail=reason,
+                )
+        return report
 
     # -- publication -----------------------------------------------------
 
-    async def publish(self) -> None:
-        """Close what does not stand, then publish, refresh, or reopen each available candidate."""
+    async def publish(self, *, create: bool = True) -> None:
+        """Close what does not stand, then publish, refresh, or reopen each available candidate.
+
+        Without ``create``, only a closed listing bound under a candidate's
+        derivation identity is reopened: nothing is published or refreshed.
+        """
+        candidates = [candidate for candidate in self._candidates.values() if candidate["available"]]
+        self.carrying = create
+        if not create:
+            closed = []
+            for candidate in candidates:
+                existing = await self._db.load_listing_binding_by_derivation(
+                    derivation_key=str(candidate["derivation_key"])
+                )
+                stored = (
+                    None
+                    if existing is None
+                    else await self._db.load_listing(listing_id=existing.listing_id)
+                )
+                if stored is not None and stored.get("status") == "closed":
+                    closed.append(candidate)
+            candidates = closed
         source = PublicationSource(
             name=self._contributions.contribution_id,
             open_keys=lambda _db_path: set(),
             close_stale=self._close_stale,
-            available_candidates=lambda _db_path: [
-                candidate for candidate in self._candidates.values() if candidate["available"]
-            ],
+            available_candidates=lambda _db_path: candidates,
             skip_keys=lambda _candidate: set(),
             listing_resource=lambda candidate: dict(candidate["listing_resource"]),
             record_published=lambda _db_path, _candidate, _listing_id: None,
@@ -513,6 +624,8 @@ class _Cycle:
         pools = self._pools[site_id]
         resource_id = source.binding.source_id
         if not source.derived_from_route:
+            if not self.carrying:
+                return None
             # Held only while whether it has a successor cannot be told.
             outcome = self._successor(
                 EarlierListing(
@@ -541,14 +654,17 @@ class _Cycle:
             return ROUTE_WITHDRAWN
         if backing_changed(source.binding, pool.declaration.backing):
             return BACKING_CHANGED
+        if verdict is not None and verdict.reason != ROUTE_UNREADABLE:
+            return verdict.reason
+        # Exhaustion is judged before the reasons a listing is held for, so a
+        # held listing whose route has no unit left still closes.
+        if self._exhausted(site_id, resource_id, pool):
+            return UNAVAILABLE
         if verdict is not None:
-            return None if verdict.reason == ROUTE_UNREADABLE else verdict.reason
+            return None
         identity = str(source.service_identity)
         if self._offers.offer(identity) is None:
             return None if self._offers.unreadable(identity) else OFFER_WITHDRAWN
-        candidate = self._candidates.get(str(source.derivation_key))
-        if candidate is not None and not candidate["available"]:
-            return UNAVAILABLE
         return None
 
     async def _reconciliation_close(self, listing_ids: list[str]) -> dict[str, tuple[str, ...]]:
@@ -759,6 +875,8 @@ class _Cycle:
             except SellerClosedListingError:
                 self.report.record("skip", listing_id=listing_id, reason="closed_by_seller")
                 return {"status": REOPEN_UNCHANGED}
+        if not is_open:
+            self.reopened.append(listing_id)
         self.report.record(
             "refresh" if is_open else "reopen",
             listing_id=listing_id,
@@ -770,6 +888,7 @@ class _Cycle:
 
 __all__ = [
     "AVAILABILITY_UNKNOWN",
+    "NO_SUCCESSOR",
     "LISTING_UNBUILDABLE",
     "OFFER_WITHDRAWN",
     "POOL_UNAVAILABLE",

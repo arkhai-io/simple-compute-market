@@ -22,7 +22,6 @@ dependencies = [
     "arkhai-kit-resource-pools-contracts>=0.5.0",
     "arkhai-kit-schema-migrations>=0.2.0",
     "arkhai-kit-settlement-runtime>=0.8.0",
-    "arkhai-kit-site-client>=0.14.0",
     "arkhai-kit-storefront>=0.13.1",
     # The admission module declares each route's admission as a FastAPI dependency.
     "fastapi~=0.115.8",
@@ -54,4 +53,6 @@ filterwarnings = [
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23.8,<1.0.0",
+    # The resource-pool projection fixtures the derivation tests' authority double builds from. Test-only.
+    "arkhai-kit-site-client>=0.14.0",
 ]

@@ -252,7 +252,7 @@ async def test_payment_refusal_releases_the_negotiations_hold_by_its_reservation
     reopen = AsyncMock(return_value=["L-tok"])
     events, stage_event = _events()
     monkeypatch.setattr(container.QUOTA_CAPACITY, "runtime", lambda _factory: capacity)
-    monkeypatch.setattr(container.QUOTA_PUBLICATION, "reopen_after_capacity_change", reopen)
+    monkeypatch.setattr(container.LISTING_DERIVATION, "reopen", reopen)
     monkeypatch.setattr(fulfillment_service, "get_sqlite_client", lambda: db)
     monkeypatch.setattr(fulfillment_service, "stage_event", stage_event)
     monkeypatch.setattr(fulfillment_service, "_configured_failure_actions", lambda: ("release_capacity", "emit_event"))

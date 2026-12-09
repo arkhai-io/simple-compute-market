@@ -8,7 +8,7 @@
 # Bump `version` on backwards-incompatible changes; add filters freely
 # (etag changes, clients re-fetch).
 
-version: 1
+version: 2
 
 schema:
   id: inference
@@ -37,7 +37,7 @@ listing_shape:
         - quantization
         - architecture
         - supported_parameters
-        - endpoint
+        - api_style
         - rate_card
         - offering_mode
       additionalProperties: true
@@ -65,14 +65,9 @@ listing_shape:
         supported_parameters:
           type: array
           items: {type: string, minLength: 1}
-        endpoint:
-          type: object
-          required: [base_url, api_style]
-          additionalProperties: true
-          properties:
-            base_url: {type: string, minLength: 1}
-            openapi_url: {type: [string, "null"]}
-            api_style: {type: string, const: openai.v1}
+        # No address: a buyer's credential carries the address the inference
+        # authority resolves from the listing's route at issuance.
+        api_style: {type: string, const: openai.v1}
         # Prices in base units of rate_card.asset, the one asset every
         # settlement option and escrow token on the listing identifies.
         # Amounts are uint256-domain decimal-digit strings: a price on an

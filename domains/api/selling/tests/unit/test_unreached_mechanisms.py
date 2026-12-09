@@ -1,9 +1,9 @@
 """Which mechanisms a create may be refused as retryable for.
 
 A mechanism is unknown when it is enabled, unready, and every blocker it
-reports is a reachability blocker. A create that publishes nothing is refused
-as retryable only when every unready mechanism it uses is unknown; a caller
-that waits for every mechanism, as the seed does, waits on any unknown one.
+reports is a reachability blocker. Asked for every unready mechanism, there are
+unknown ones only when every unready mechanism is unknown; otherwise any
+unknown one is named.
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ def test_a_mechanism_with_a_configuration_blocker_is_not_unknown(every):
 
 
 def test_an_unknown_mechanism_beside_a_misconfigured_one():
-    """Refused as configuration when nothing publishes; waited on by a seed."""
+    """None when every one is asked for; the unknown one otherwise."""
     used = (
         _status("alkahest.v1", UNREACHED),
         _status("arkhai.payments.v1", MISCONFIGURED),

@@ -48,8 +48,6 @@ from market_authenticated_requests.routes import ResourceOf
 from market_identity import ExactRetry, Identity, Signer, TrustedIdentitySet
 from storefront_client.settlement_routes import REFUND, SETTLE, SETTLE_STATUS
 
-from arkhai_api_selling.publish_route import PUBLISH_FROM_QUOTA_OPERATION
-
 RECORDED = ExactRetry.RECORDED
 RERUN = ExactRetry.RERUN
 
@@ -77,7 +75,6 @@ ROUTES: Mapping[str, Declaration] = {
     "admin_system_events": Declaration(_ADMIN, RERUN),
     "admin_pause_listing": Declaration(_ADMIN, RECORDED, "listing_id"),
     "admin_resume_listing": Declaration(_ADMIN, RECORDED, "listing_id"),
-    PUBLISH_FROM_QUOTA_OPERATION: Declaration(_SELLER, RECORDED),
     # A seller close is terminal here, so a re-run after any later write
     # changes nothing.
     "close_listing": Declaration(_SELLER, RERUN, "listing_id"),

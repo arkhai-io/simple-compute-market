@@ -10,25 +10,24 @@ the storefront's own registrations, as startup does, over a settlement
 servicing worker whose repository the test controls and a capacity runtime
 standing in for the quota authority's feeds. The startup case runs the
 storefront's own startup tasks instead, with its credits service refusing
-connections.
+connections at the configured capacity site, which the listing derivation
+reads through the storefront's own site clients.
 """
 
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
-from unittest.mock import patch
+from types import SimpleNamespace
 
 import httpx
 import pytest
 from market_alkahest import ALKAHEST_CHAIN_PROBE_LOOP, AlkahestChainProbe, ProbedChain
 from market_capacity_publication import SiteEventCycle
-from market_config.config_loader import ChainConfig
+from market_capacity_publication import SiteProjectionState
 from market_identity import Ed25519Signer, TrustedIdentitySet
-from market_site_client import SiteCapacityAdminClient
 from market_settlement_runtime import SettlementServicingWorker
 from storefront_client import StorefrontClient
 from storefront_client.client import StorefrontClientError
@@ -36,11 +35,9 @@ from storefront_client.client import StorefrontClientError
 import apicredits_storefront.container as container
 import apicredits_storefront.server as server
 from apicredits_storefront.domain_runtime import get_market_domain_contract
+from arkhai_api_selling.derivation import AVAILABILITY_UNKNOWN, SITE_PROJECTION_UNKNOWN
 from arkhai_api_selling.lifecycle import (
-    AUTHORITY_UNANSWERED,
-    DONE,
-    LISTING_SEED,
-    WAITING,
+    LISTING_DERIVATION,
     CAPACITY_EVENTS_POLLER,
     NEGOTIATION_WATCHDOG,
     SETTLEMENT_SERVICING,
@@ -53,8 +50,7 @@ from apicredits_storefront.settlement_composition import (
 from apicredits_storefront.utils import config as storefront_config
 from tests.admission import trust_administrators
 from tests._settings_overrides import settings_overrides
-from tests.site_authority import signed_site_answer, verified_site_request
-from tests.integration.test_publish_reconcile import _QuotaRuntime, _quota_service
+from tests.integration.credit_negotiation import SERVICE
 
 # Deterministic development keys for this test only; never used on any network.
 ADMIN_SIGNER = Ed25519Signer(bytes.fromhex("44" * 32))
@@ -372,142 +368,60 @@ async def test_startup_does_not_wait_for_an_unreachable_credits_service(
     """The start of spec scenario "A storefront starts before its site or
     service": startup runs to its loops while the credits service, which hosts
     the quota ledger at the configured capacity site, refuses connections; the
-    storefront answers its health check, and the ``listing-seed`` step waits for
-    the service rather than giving up. The seed is the one the configuration
-    states, built as the composition builds it, registering its quota through
-    the real capacity-administration client at the configured site. That a call
-    succeeds once the service answers is not shown here."""
+    storefront answers its health check, and each ``listing-derivation`` step
+    holds the site as unknown, publishing and closing nothing, rather than
+    giving up. The derivation reads the site through the storefront's own
+    capacity runtime and site clients, as the lifespan composes them."""
     app, loops, _obligations, _start = storefront
     domain = get_market_domain_contract()
     monkeypatch.setattr(container, "resolved_market_domain", domain)
     monkeypatch.setattr(container, "resolved_settlement_runtime", None)
-    # Held from the start, so the seed's cycles are the steps this test runs.
+    monkeypatch.setattr(
+        storefront_config,
+        "resolve_identity_config",
+        lambda: SimpleNamespace(principal=STOREFRONT_SIGNER.identity),
+    )
+    # Held from the start, so the derivation's cycles are the steps this test runs.
     loops.request_pause(True)
     with _capacity_sites(_REFUSED_QUOTA_SITE), settings_overrides(
-        **{"credits.service_url": _REFUSED, "seed": {"resource_id": "demo-quota"}}
+        **{"credits.service_url": _REFUSED, "offers": [{"service": SERVICE}]}
     ):
-        seed = server.listing_seed().progress(storefront_config.seed_settings())
-        monkeypatch.setattr(container, "resolved_listing_seed", seed)
+        monkeypatch.setattr(
+            container,
+            "resolved_site_projections",
+            SiteProjectionState(
+                container.QUOTA_CAPACITY.client(lambda: db), on_resource_pool_change=lambda: None
+            ),
+        )
         container.STOREFRONT_LOOPS.register_steps(loops)
         await server._startup_tasks(domain=domain, capacity_runtime=_QuotaSite())
         await asyncio.wait_for(loops.await_quiescence(), timeout=1.0)
 
         async with _admin(app) as admin:
             health = await admin.get_health()
-            first = await admin.admin_run_lifecycle_cycle("listing-seed")
-            second = await admin.admin_run_lifecycle_cycle("listing-seed")
+            first = await admin.admin_run_lifecycle_cycle("listing-derivation")
+            second = await admin.admin_run_lifecycle_cycle("listing-derivation")
             status = await admin.get_system_status()
 
     assert health.checks["database"] == "ok"
-    assert first["state"] == WAITING
-    assert first["reason"] == AUTHORITY_UNANSWERED
-    # Still waiting, and still trying: waiting does not give the seed up.
-    assert (second["state"], second["attempts"]) == (WAITING, 2)
-    outcome = status.lifecycle[LISTING_SEED]["last_outcome"]
+    for report in (first, second):
+        assert [(item["action"], item["reason"]) for item in report["actions"]] == [
+            ("hold", SITE_PROJECTION_UNKNOWN),
+            ("hold", AVAILABILITY_UNKNOWN),
+        ]
+    outcome = status.lifecycle[LISTING_DERIVATION]["last_outcome"]
     assert (outcome["trigger"], outcome["completed"]) == ("step", True)
+    # The listing the module's database holds is neither closed nor republished.
+    assert [row["status"] for row in await db.list_listings(limit=10)] == ["open"]
     # Status reports the credits service degraded, and never its URL.
     assert status.checks["credits_service"] == "unreachable"
     assert status.status == "degraded"
     assert _REFUSED not in str(status)
-
-
-#: The credits service's ledger signer: a deterministic development key, never
-#: used on any network.
-_LEDGER_SIGNER = Ed25519Signer(bytes.fromhex("33" * 32))
-#: The quota site the seed registers at and publishes from.
-_TOKENS_SITE = {
-    "tokens": {
-        "url": "http://tokens:8082",
-        "expected_authorities": {
-            "identities": [_LEDGER_SIGNER.identity.model_dump(mode="json")]
-        },
+    # The site's holds are reported in its derivation.
+    assert {hold["reason"] for hold in status.publication_derivation[_SITE]["holds"]} == {
+        SITE_PROJECTION_UNKNOWN,
+        AVAILABILITY_UNKNOWN,
     }
-}
-
-
-class _CreditsLedger:
-    """The credits service's capacity-administration endpoint, at the HTTP
-    boundary the storefront's typed client sends through: it refuses the
-    connection until ``answering`` is set, then accepts the registration with a
-    response its ledger signer signs."""
-
-    def __init__(self) -> None:
-        self.answering = False
-        self.registrations = 0
-
-    def handle(self, request: httpx.Request) -> httpx.Response:
-        if not self.answering:
-            raise httpx.ConnectError("connection refused", request=request)
-        self.registrations += 1
-        resource_id = request.url.path.rsplit("/", 1)[-1]
-        verified = verified_site_request(
-            request,
-            authority=_LEDGER_SIGNER,
-            operation="capacity_resource_put",
-            resource=resource_id,
-        )
-        return signed_site_answer(
-            verified, authority=_LEDGER_SIGNER, status=200, body={"resource_id": resource_id}
-        )
-
-
-async def test_the_seed_completes_once_the_credits_service_answers(
-    storefront, db, monkeypatch
-):
-    """The rest of spec scenario "A storefront starts before its site or
-    service": a storefront started while its credits service refuses
-    connections waits in ``listing-seed``, and once the service answers the next
-    stepped cycle registers the quota and creates the seeded listing, in the
-    same process. The seed is the configuration's, composed as the storefront
-    composes it; only its registration's transport is the test's."""
-    app, loops, _obligations, _start = storefront
-    domain = get_market_domain_contract()
-    monkeypatch.setattr(container, "resolved_market_domain", domain)
-    monkeypatch.setattr(container, "resolved_settlement_runtime", None)
-    loops.request_pause(True)
-    ledger = _CreditsLedger()
-    # A resource no listing in the module's database derives from yet.
-    seed_table = {
-        "resource_id": "demo-quota",
-        "service_name": "Acme",
-        "chain": "anvil",
-        "token": "0x" + "01" * 20,
-        "escrow_address": "0x" + "11" * 20,
-        "total_units": 100,
-    }
-    chains = {"anvil": ChainConfig(name="anvil", rpc_url="http://anvil.test", chain_id=31337)}
-    with _capacity_sites(_TOKENS_SITE), settings_overrides(seed=seed_table), patch.dict(
-        storefront_config.CHAINS, chains, clear=True
-    ):
-        listings = _quota_service(db, monkeypatch, _QuotaRuntime({"demo-quota": 42}))
-        def admin_client(base_url, **kwargs):
-            return SiteCapacityAdminClient(
-                base_url, **{**kwargs, "transport": httpx.MockTransport(ledger.handle)}
-            )
-
-        seed = dataclasses.replace(
-            server.listing_seed(), listing_service=lambda: listings, admin_client=admin_client
-        ).progress(storefront_config.seed_settings())
-        monkeypatch.setattr(container, "resolved_listing_seed", seed)
-        container.STOREFRONT_LOOPS.register_steps(loops)
-        await server._startup_tasks(domain=domain, capacity_runtime=_QuotaSite())
-        await asyncio.wait_for(loops.await_quiescence(), timeout=1.0)
-
-        async with _admin(app) as admin:
-            waiting = await admin.admin_run_lifecycle_cycle("listing-seed")
-            ledger.answering = True
-            done = await admin.admin_run_lifecycle_cycle("listing-seed")
-            status = await admin.get_system_status()
-
-    assert (waiting["state"], waiting["reason"]) == (WAITING, AUTHORITY_UNANSWERED)
-    assert (done["state"], done["attempts"]) == (DONE, 2)
-    assert ledger.registrations == 1
-    listing = await db.load_listing(listing_id=done["listing_id"])
-    assert listing["status"] == "open"
-    binding = await db.load_listing_binding(listing_id=done["listing_id"])
-    assert (binding.site_id, binding.physical_resource_id) == ("tokens", "demo-quota")
-    outcome = status.lifecycle[LISTING_SEED]["last_outcome"]
-    assert (outcome["trigger"], outcome["completed"]) == ("step", True)
 
 
 async def test_an_unsigned_status_read_is_refused(storefront):

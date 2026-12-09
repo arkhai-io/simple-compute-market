@@ -39,7 +39,7 @@ def build_inference_failure_policy() -> FailurePolicy:
     return build_failure_policy(
         actions_provider=_configured_failure_actions,
         capacity_runtime=lambda db: _container.QUOTA_CAPACITY.runtime(lambda: db),
-        reopen_listings=_container.QUOTA_PUBLICATION.reopen_after_capacity_change,
+        reopen_listings=_container.LISTING_DERIVATION.reopen,
         webhook_target=_failure_webhook_target,
         stages=SELLER_STAGES,
         composition=lambda: _container.resolved_settlement_composition,

@@ -7,15 +7,19 @@ the authority and the registry doubled.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 
 import pytest
 from core_storefront.publication_runner import NoSettlementOption, PublicationPayload
 
+from arkhai_api_selling import derivation as derivation_module
 from arkhai_api_selling.derivation import (
     AVAILABILITY_UNKNOWN,
     LISTING_UNBUILDABLE,
+    NO_OFFER,
+    NO_SUCCESSOR,
     OFFER_WITHDRAWN,
     POOL_UNAVAILABLE,
     SITE_PROJECTION_UNKNOWN,
@@ -28,6 +32,7 @@ from arkhai_api_selling.quota_listing import (
     ROUTE_WITHDRAWN,
     build_listing_source_check,
 )
+from arkhai_api_selling.persistence import StorefrontSQLiteClient
 from tests.routed import ROUTED, SITE, Authority, Storefront, option
 
 ALPHA = {"product": "alpha", "label": "Alpha"}
@@ -432,22 +437,28 @@ async def test_a_capacity_event_reconciles_on_the_availability_it_carries(tmp_pa
     assert await store.statuses() == {listing_id: ("closed", "reconciliation")}
 
 
-async def test_source_reconciliation_closes_a_withdrawn_route_and_reopens_none_while_it_is_withdrawn(
+async def test_a_capacity_event_closes_a_withdrawn_route_and_the_reopen_entry_reopens_it_once_enabled(
     tmp_path,
 ):
-    """The reconciliation a capacity event runs reads the route's own ``enabled`` as the cycle does."""
+    """A capacity event's cycle and the reopen entry read the route's own ``enabled`` as the cycle does."""
     authority = Authority(backing="unbacked")
     authority.route("route-a", "alpha")
     store, listing_id = await _published(tmp_path, authority)
+    reconcile = store.derivation.reconciler(lambda: store.db)
+    availability = {(SITE, "route-a"): 5}
 
     authority.route("route-a", "alpha", enabled=False)
-    closed = await store.publication.close_on_source_mismatch(store.db)
-    reopened = await store.publication.reopen_after_capacity_change(store.db, {(SITE, "route-a"): 5})
+    await store.projections.poll_once()
+    await reconcile(SimpleNamespace(delta=None, availability=availability))
 
-    assert (closed, reopened) == ([listing_id], [])
+    assert await store.statuses() == {listing_id: ("closed", "reconciliation")}
+    assert await store.derivation.reopen(store.db, availability) == []
 
     authority.route("route-a", "alpha")
-    assert await store.publication.reopen_after_capacity_change(store.db, {}) == [listing_id]
+    await store.projections.poll_once()
+
+    assert await store.derivation.reopen(store.db, availability) == [listing_id]
+    assert await store.statuses() == {listing_id: ("open", None)}
 
 
 # -- withheld listings --------------------------------------------------------
@@ -523,3 +534,246 @@ async def test_a_withdrawn_route_closes_its_listing_though_its_pool_cannot_be_re
     assert [(close["listing_id"], close["reason"]) for close in _of(report, "close")] == [
         (listing_id, ROUTE_WITHDRAWN)
     ]
+
+
+# -- what a cycle judges first ------------------------------------------------
+
+
+def _offer_unreadable(store: Storefront) -> None:
+    store.offers = "offers"
+
+
+def _view_unbuildable(store: Storefront) -> None:
+    store.authority.route("route-a", "alpha", units=0, problems=("product: Field required",))
+
+
+def _listing_unbuildable(store: Storefront) -> None:
+    store.offers = [{"product": "alpha", "label": 7}]
+
+
+@pytest.mark.parametrize("held", [_offer_unreadable, _view_unbuildable, _listing_unbuildable])
+async def test_a_held_listing_whose_route_reaches_zero_units_closes(tmp_path, authority, held):
+    store, listing_id = await _published(tmp_path, authority)
+
+    authority.route("route-a", "alpha", units=0)
+    held(store)
+    report = await store.cycle()
+
+    assert await store.statuses() == {listing_id: ("closed", "reconciliation")}
+    assert [(close["listing_id"], close["reason"]) for close in _of(report, "close")] == [
+        (listing_id, UNAVAILABLE)
+    ]
+    assert store.registry.sent == [("closed", listing_id)]
+
+
+async def test_every_cycle_converges_the_registries_then_retires_what_it_does_not_hold(
+    tmp_path, authority, monkeypatch
+):
+    store, _ = await _published(tmp_path, authority)
+    calls: list[str] = []
+
+    def record(name: str, real):
+        async def step(runtime, report):
+            calls.append(name)
+            return await real(runtime, report)
+
+        return step
+
+    monkeypatch.setattr(
+        derivation_module, "converge_registries", record("converge", derivation_module.converge_registries)
+    )
+    monkeypatch.setattr(
+        derivation_module,
+        "retire_unheld_listings",
+        record("retire", derivation_module.retire_unheld_listings),
+    )
+
+    await store.derivation.reconciler(lambda: store.db)(
+        SimpleNamespace(delta=None, availability={(SITE, "route-a"): 5})
+    )
+    assert calls == ["converge", "retire"]
+
+    calls.clear()
+    await store.derivation.reopen(store.db, {(SITE, "route-a"): 5})
+    assert calls == []
+
+
+async def test_an_earlier_listing_with_no_successor_is_reported_by_the_cycle(tmp_path, authority):
+    store = Storefront(tmp_path / "storefront.db", authority, offers=[])
+    await store.earlier_listing("old", route_id="route-a", product="alpha")
+
+    report = await store.cycle()
+
+    assert [
+        (item["listing_id"], item["site_id"], item["detail"])
+        for item in _of(report, "report")
+        if item["reason"] == NO_SUCCESSOR
+    ] == [("old", SITE, NO_OFFER)]
+
+
+# -- the reopen entry ---------------------------------------------------------
+
+
+async def _exhausted(store: Storefront, listing_id: str) -> None:
+    store.authority.route("route-a", "alpha", units=0)
+    await store.cycle()
+    assert (await store.statuses())[listing_id] == ("closed", "reconciliation")
+    store.registry.sent.clear()
+
+
+async def test_the_reopen_entry_reopens_an_exhausted_listing_and_returns_it(tmp_path, authority):
+    store, listing_id = await _published(tmp_path, authority)
+    await _exhausted(store, listing_id)
+
+    reopened = await store.derivation.reopen(store.db, {(SITE, "route-a"): 3})
+
+    assert reopened == [listing_id]
+    assert await store.statuses() == {listing_id: ("open", None)}
+    assert store.registry.sent == [("publish", listing_id), ("open", listing_id)]
+
+
+async def test_the_reopen_entry_carries_no_seller_state_and_publishes_no_new_listing(
+    tmp_path, authority
+):
+    authority.route("route-b", "beta")
+    store = Storefront(tmp_path / "storefront.db", authority, offers=[ALPHA, BETA])
+    await store.earlier_listing(
+        "old", route_id="route-a", product="alpha", status="closed", closed_by="seller"
+    )
+    await store.projections.poll_once()
+
+    reopened = await store.derivation.reopen(
+        store.db, {(SITE, "route-a"): 5, (SITE, "route-b"): 5}
+    )
+
+    assert reopened == []
+    assert await store.statuses() == {"old": ("closed", "seller")}
+    assert store.registry.sent == []
+
+
+async def test_the_reopen_entry_leaves_closed_a_listing_whose_offer_was_removed(tmp_path, authority):
+    store, listing_id = await _published(tmp_path, authority)
+    await _exhausted(store, listing_id)
+
+    store.offers = []
+    reopened = await store.derivation.reopen(store.db, {(SITE, "route-a"): 3})
+
+    assert reopened == []
+    assert await store.statuses() == {listing_id: ("closed", "reconciliation")}
+    assert store.registry.sent == []
+
+
+# -- one pass at a time -------------------------------------------------------
+
+WAIT = 5
+
+
+class _PausingStore(StorefrontSQLiteClient):
+    """A second connection to the storefront's store, pausing a pass after its first read of a derivation binding."""
+
+    def __init__(self, db_path: str) -> None:
+        super().__init__(db_path, ROUTED)
+        self.paused = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def load_listing_binding_by_derivation(self, *, derivation_key: str):
+        binding = await super().load_listing_binding_by_derivation(derivation_key=derivation_key)
+        if not self.paused.is_set():
+            self.paused.set()
+            await self.release.wait()
+        return binding
+
+
+class _ArrivingLock:
+    """The pass lock, telling the test each time a pass arrives to take it."""
+
+    def __init__(self, lock: asyncio.Lock, arrivals: asyncio.Queue) -> None:
+        self._lock = lock
+        self._arrivals = arrivals
+
+    def locked(self) -> bool:
+        return self._lock.locked()
+
+    async def __aenter__(self) -> None:
+        self._arrivals.put_nowait(None)
+        await self._lock.acquire()
+
+    async def __aexit__(self, *_exc) -> None:
+        self._lock.release()
+
+
+async def _two_passes(store: Storefront, monkeypatch) -> None:
+    """Pass A paused inside its pass, pass B shown waiting before it reads anything, then both run out."""
+    arrivals: asyncio.Queue = asyncio.Queue()
+    lock = store.derivation._pass_lock
+    monkeypatch.setattr(store.derivation, "_pass_lock", lambda: _ArrivingLock(lock(), arrivals))
+    cycles: list[object] = []
+    cycle = store.derivation._cycle
+    monkeypatch.setattr(store.derivation, "_cycle", lambda db: cycles.append(db) or cycle(db))
+    paused = _PausingStore(store.db.db_path)
+    passes: list[asyncio.Task] = []
+    try:
+        passes.append(asyncio.create_task(store.derivation.run(paused)))
+        await asyncio.wait_for(arrivals.get(), WAIT)
+        await asyncio.wait_for(paused.paused.wait(), WAIT)
+
+        passes.append(asyncio.create_task(store.derivation.run(store.db)))
+        await asyncio.wait_for(arrivals.get(), WAIT)
+
+        assert lock().locked()
+        assert cycles == [paused]
+    finally:
+        paused.release.set()
+        await asyncio.wait_for(asyncio.gather(*passes, return_exceptions=True), WAIT)
+    for done in passes:
+        done.result()
+    assert cycles == [paused, store.db]
+    assert not lock().locked()
+
+
+async def test_a_pass_waits_for_the_running_pass_and_one_listing_is_published(
+    tmp_path, authority, monkeypatch
+):
+    store = Storefront(tmp_path / "storefront.db", authority, offers=[ALPHA])
+    await store.projections.poll_once()
+
+    await _two_passes(store, monkeypatch)
+
+    (listing_id,) = await store.statuses()
+    assert await store.statuses() == {listing_id: ("open", None)}
+    assert store.registry.sent == [("publish", listing_id)]
+
+
+async def test_two_passes_carrying_over_one_earlier_listing_bind_one_successor(
+    tmp_path, authority, monkeypatch
+):
+    store = Storefront(tmp_path / "storefront.db", authority, offers=[ALPHA])
+    await store.earlier_listing(
+        "old", route_id="route-a", product="alpha", status="closed", closed_by="seller"
+    )
+    await store.projections.poll_once()
+
+    await _two_passes(store, monkeypatch)
+
+    statuses = await store.statuses()
+    successors = [listing_id for listing_id in statuses if listing_id != "old"]
+    assert len(successors) == 1
+    assert statuses[successors[0]] == ("closed", "seller")
+    assert store.derivation.carry_over_report()["successors"] == {"old": successors[0]}
+
+
+def test_the_pass_lock_serves_each_event_loop_it_is_met_on(tmp_path, authority):
+    store = Storefront(tmp_path / "storefront.db", authority, offers=[ALPHA])
+
+    async def contended() -> None:
+        await store.projections.poll_once()
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            await _two_passes(store, monkeypatch)
+
+    asyncio.run(contended())
+    store.offers = [{"product": "alpha", "label": "Alpha, renamed"}]
+    asyncio.run(contended())
+
+    (listing_id,) = asyncio.run(store.statuses())
+    assert store.registry.sent == [("publish", listing_id), ("publish", listing_id)]
+    assert store.registry.published[listing_id]["listing_resource"]["label"] == "Alpha, renamed"

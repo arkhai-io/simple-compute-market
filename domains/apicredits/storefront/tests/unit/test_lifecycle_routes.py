@@ -35,6 +35,7 @@ import apicredits_storefront.container as container
 from apicredits_storefront.controllers.lifecycle_controller import router
 from arkhai_api_selling.lifecycle import (
     CAPACITY_EVENTS_POLLER,
+    LISTING_DERIVATION,
     NEGOTIATION_WATCHDOG,
     SETTLEMENT_SERVICING,
     loop_controller,
@@ -185,6 +186,7 @@ async def test_the_pause_holds_every_loop_and_each_step_runs_while_held(storefro
             "loops": {
                 NEGOTIATION_WATCHDOG: "paused",
                 SETTLEMENT_SERVICING: "paused",
+                LISTING_DERIVATION: "paused",
                 CAPACITY_EVENTS_POLLER: "paused",
                 capacity_site_loop_name("quota-east"): "paused",
                 capacity_site_loop_name("quota-west"): "paused",

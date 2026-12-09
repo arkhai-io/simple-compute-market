@@ -52,20 +52,8 @@ class DeliveryContext:
     settlement_ref: str | None
 
 
-@dataclass(frozen=True)
-class QuotaSource:
-    """The trusted quota resource a listing is created over."""
-
-    site_id: str
-    resource_id: str
-    offering_mode: str
-
-
 IssuanceProjection = Callable[[Mapping[str, Any]], IssuanceSubject]
 """Maps a listing's ``listing_resource`` to its issuance subject."""
-
-PublicationMapping = Callable[[Mapping[str, Any], QuotaSource], Mapping[str, Any]]
-"""Maps an operator's publication request and its quota source to a ``listing_resource``."""
 
 
 @dataclass(frozen=True)
@@ -138,15 +126,14 @@ class SellingContributions:
     contribution_id: str
     table_prefix: str
     listing_schema: type[BaseModel]
-    publication_mapping: PublicationMapping
     issuance_projection: IssuanceProjection
     consumption_rule: ConsumptionRule
     publication_guards: tuple[PublicationGuard, ...] = ()
     acceptance_hook: AcceptanceHook | None = None
     public_result_extension: PublicResultExtension | None = None
     refusal_noun: str = "credit"
-    # Unset, the storefront derives no listing from a route, and every bound
-    # listing is reconciled as its quota resource alone supports it.
+    # Unset, the storefront derives no listing, and no listing is judged
+    # against a route.
     route_publication: RoutePublication | None = None
 
     def __post_init__(self) -> None:

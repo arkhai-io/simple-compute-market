@@ -8,6 +8,8 @@ from quota.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from arkhai_api_selling.publication import PublicationRefused
@@ -16,9 +18,7 @@ from tests.routed import PUBLISHED_FROM_QUOTA, SITE, Authority, Storefront
 
 
 def _routes(store: Storefront) -> ListingRoutes:
-    return ListingRoutes(
-        repository=lambda: store.db, listing_service=lambda: None, publication=store.publication
-    )
+    return ListingRoutes(repository=lambda: store.db, publication=store.publication)
 
 
 async def _derived(tmp_path, *, backing: str = "backed") -> tuple[Storefront, ListingRoutes, str]:
@@ -55,6 +55,12 @@ async def _refused(store: Storefront, routes: ListingRoutes, listing_id: str) ->
     assert await store.db.load_listing(listing_id=listing_id) == before
     assert store.registry.sent == []
     return refused.value
+
+
+async def _reconcile(store: Storefront, availability: dict) -> None:
+    """A capacity event's reconciliation, then the failure policy's reopen, on ``availability``."""
+    await store.derivation.reconciler(lambda: store.db)(SimpleNamespace(availability=availability))
+    await store.derivation.reopen(store.db, availability)
 
 
 async def _left_by_seller(store: Storefront, routes: ListingRoutes, listing_id: str, how: str) -> None:
@@ -145,8 +151,7 @@ async def test_a_refused_resume_leaves_the_sellers_close_and_a_later_one_publish
     _withdrawn(store.authority)
     await _refused(store, routes, listing_id)
 
-    await store.publication.close_on_source_mismatch(store.db)
-    await store.publication.reopen_after_capacity_change(store.db, {(SITE, "route-a"): 5})
+    await _reconcile(store, {(SITE, "route-a"): 5})
     await store.cycle()
     store.authority.route("route-a", "alpha")
     await store.cycle()
@@ -167,8 +172,7 @@ async def test_a_refused_resume_leaves_the_pause_through_the_passes_and_a_cycle(
     await _refused(store, routes, listing_id)
     store.authority.error = None
 
-    await store.publication.close_on_source_mismatch(store.db)
-    await store.publication.reopen_after_capacity_change(store.db, {(SITE, "route-a"): 5})
+    await _reconcile(store, {(SITE, "route-a"): 5})
     await store.cycle()
 
     row = await store.db.load_listing(listing_id=listing_id)
@@ -279,9 +283,7 @@ async def test_an_exhausted_listing_published_from_quota_is_resumed_once_its_uni
     store, routes = await _from_quota(tmp_path, status="closed", closed_by="seller")
     store.authority.units["quota-a"] = 0
     await _refused(store, routes, "L-1")
-
-    reopened = await store.publication.reopen_after_capacity_change(store.db, {(SITE, "quota-a"): 4})
-    assert reopened == [] and await store.statuses() == {"L-1": ("closed", "seller")}
+    assert await store.statuses() == {"L-1": ("closed", "seller")}
 
     store.authority.units["quota-a"] = 4
     resumed = await routes.resume("L-1")

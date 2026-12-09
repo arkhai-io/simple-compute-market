@@ -37,7 +37,7 @@ from tests.integration.deal_parties import (
     Parties,
     ScriptedChain,
     open_negotiation,
-    publish_request,
+    offered_listing,
     running,
 )
 from tests.integration.issuance_authority import ESCROW_UID, ScriptedAuthority
@@ -86,10 +86,8 @@ async def _status(call: Callable[[], Awaitable[object]]) -> object:
 
 
 async def _accepted(parties: Parties) -> str:
-    """Publish the quota, open a negotiation the storefront accepts, and answer its ID."""
-    listing = await parties.public.get_listing(
-        (await parties.listings.publish_from_quota(publish_request(3))).listing_id
-    )
+    """Derive the offer's listing, open a negotiation the storefront accepts, and answer its ID."""
+    listing = await offered_listing(parties)
     opened = await open_negotiation(parties, listing)
     assert opened["action"] == "accept"
     return opened["negotiation_id"]
@@ -131,20 +129,6 @@ def deal(storefront, registries, monkeypatch):
     chain = ScriptedChain()
     authority = ScriptedAuthority()
     return chain, authority, lambda: running(monkeypatch, chain, authority)
-
-
-# -- recorded routes -----------------------------------------------------------
-
-
-async def test_a_publish_from_quota_retry_is_answered_recorded_and_publishes_once(deal):
-    _chain, _authority, started = deal
-    async with started() as parties:
-        first = await parties.listings.publish_from_quota(publish_request(3), request_id="publish-1")
-        retried = await parties.listings.publish_from_quota(publish_request(3), request_id="publish-1")
-        page = await parties.listings.list_listings()
-
-    assert retried == first
-    assert [listing.listing_id for listing in page.listings] == [first.listing_id]
 
 
 # -- the settlement answer carrying the buyer's API key ------------------------
@@ -255,7 +239,7 @@ async def test_a_settlement_routes_exact_retry_after_a_later_write_changes_nothi
 async def test_a_close_retried_after_a_later_write_changes_nothing(deal):
     _chain, _authority, started = deal
     async with started() as parties:
-        created = await parties.listings.publish_from_quota(publish_request(3))
+        created = await offered_listing(parties)
         await run_double_dispatch(
             _close_case(parties.seller, created.listing_id, parties.admin), snapshot=_snapshot()
         )

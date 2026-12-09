@@ -53,7 +53,7 @@ _REQUIRED = [
     "quantization",
     "architecture",
     "supported_parameters",
-    "endpoint",
+    "api_style",
     "rate_card",
     "capacity_site_id",
 ]
@@ -69,7 +69,7 @@ def _card(**overrides):
         "quantization": "fp8",
         "architecture": {"modality": "text->text"},
         "supported_parameters": ["tools", "response_format"],
-        "endpoint": {"base_url": "https://inference.acme.example/v1"},
+        "api_style": "openai.v1",
         "rate_card": {
             "asset": _ASSET,
             "prompt_credits_per_million": 500,
@@ -85,7 +85,7 @@ def test_complete_card_validates_with_defaults():
     card = InferenceModelCard.model_validate(_card())
     assert card.kind == INFERENCE_KIND
     assert card.offering_mode == INFERENCE_OFFERING_MODE
-    assert card.endpoint.api_style == "openai.v1"
+    assert card.api_style == "openai.v1"
     assert card.rate_card.request_credits == 0
     assert card.attestation is None
     assert card.model_owner is None
@@ -107,9 +107,15 @@ def test_offering_mode_is_pinned():
 
 def test_api_style_is_pinned():
     with pytest.raises(ValidationError):
-        InferenceModelCard.model_validate(
-            _card(endpoint={"base_url": "https://x.example", "api_style": "grpc"})
-        )
+        InferenceModelCard.model_validate(_card(api_style="grpc"))
+
+
+@pytest.mark.parametrize(
+    "address", [{"endpoint": {"base_url": "https://x.example"}}, {"base_url": "https://x.example"}]
+)
+def test_a_card_stating_an_address_is_refused(address):
+    with pytest.raises(ValidationError):
+        InferenceModelCard.model_validate(_card(**address))
 
 
 def test_listing_round_trips_through_json_text():

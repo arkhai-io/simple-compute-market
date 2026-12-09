@@ -1,4 +1,4 @@
-"""A seller's resume through the composed storefront, over a listing published from quota.
+"""A seller's resume through the composed storefront, over a listing derived from a route and its offer.
 
 Application integration: the storefront through its lifespan and its typed
 clients, with the inference site and the registry doubled where the storefront
@@ -11,14 +11,12 @@ import pytest
 from storefront_client.client import StorefrontClientError
 
 from inference_storefront import container
-from tests.cards import model_card
-from tests.integration.conftest import ESCROW, SITE, running
+from tests.integration.conftest import derive, open_listing, running
 
-REQUEST = {
-    "resource_id": "svc-quota",
-    "accepted_escrows": [dict(ESCROW)],
-    "model_card": model_card(),
-}
+
+async def _derived(clients):
+    await derive(clients.admin)
+    return await open_listing(clients.public)
 
 
 async def _row(listing_id: str) -> dict:
@@ -29,8 +27,8 @@ async def test_a_listing_its_seller_closed_is_resumed_and_published_again(
     storefront, quota_site, registries, monkeypatch
 ):
     async with running(monkeypatch) as clients:
-        created = await clients.seller.publish_from_quota(REQUEST)
-        await clients.storefront.close_listing(created.listing_id)
+        created = await _derived(clients)
+        await clients.seller.close_listing(created.listing_id)
         sent = len(registries.published)
 
         resumed = await clients.admin.resume_listing(created.listing_id)
@@ -46,10 +44,9 @@ async def test_a_listing_reconciliation_closed_answers_a_conflict_and_stays_clos
     storefront, quota_site, registries, monkeypatch
 ):
     async with running(monkeypatch) as clients:
-        created = await clients.seller.publish_from_quota(REQUEST)
-        await container.QUOTA_PUBLICATION.close_after_capacity_change(
-            container.resolved_sqlite_client, {(SITE, "svc-quota"): 0}
-        )
+        created = await _derived(clients)
+        quota_site.units["svc-quota"] = 0
+        await derive(clients.admin)
         sent = len(registries.published)
 
         with pytest.raises(StorefrontClientError) as refused:
@@ -63,9 +60,9 @@ async def test_a_listing_reconciliation_closed_answers_a_conflict_and_stays_clos
 
 
 async def _refused(clients, quota_site, registries, change) -> tuple[StorefrontClientError, dict, dict]:
-    """Publish and close a listing, apply ``change`` to its site, and resume it."""
-    created = await clients.seller.publish_from_quota(REQUEST)
-    await clients.storefront.close_listing(created.listing_id)
+    """Derive and close a listing, apply ``change`` to its site, and resume it."""
+    created = await _derived(clients)
+    await clients.seller.close_listing(created.listing_id)
     before = await _row(created.listing_id)
     sent = len(registries.published)
     change(quota_site)

@@ -31,7 +31,7 @@ _CARD = {
     "quantization": "fp8",
     "architecture": {"modality": "text->text"},
     "supported_parameters": ["tools"],
-    "endpoint": {"base_url": "https://inference.acme.example/v1"},
+    "api_style": "openai.v1",
     "rate_card": {"asset": "0x" + "01" * 20, "prompt_credits_per_million": 500, "completion_credits_per_million": 1500},
     "capacity_site_id": "site-a",
 }

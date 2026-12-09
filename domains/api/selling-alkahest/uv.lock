@@ -198,7 +198,6 @@ dependencies = [
     { name = "arkhai-kit-resource-pools-contracts" },
     { name = "arkhai-kit-schema-migrations" },
     { name = "arkhai-kit-settlement-runtime" },
-    { name = "arkhai-kit-site-client" },
     { name = "arkhai-kit-storefront" },
     { name = "fastapi" },
     { name = "httpx" },
@@ -210,7 +209,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-api-selling-alkahest"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-api-selling" },

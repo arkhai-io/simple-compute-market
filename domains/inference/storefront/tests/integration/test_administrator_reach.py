@@ -18,10 +18,6 @@ from typing import Any
 
 import httpx
 import pytest
-from arkhai_api_selling.publish_route import (
-    PUBLISH_FROM_QUOTA_OPERATION,
-    PUBLISH_FROM_QUOTA_PATH,
-)
 from market_identity import EMPTY_BODY, TrustedIdentitySet
 from storefront_client.auth import build_authenticated_request, verify_authenticated_response
 from storefront_client.client import StorefrontClientError
@@ -36,7 +32,7 @@ from tests.integration.deal_parties import (
     ScriptedChain,
     open_negotiation,
     provision_terms,
-    publish_request,
+    offered_listing,
     running,
 )
 from tests.integration.issuance_authority import ScriptedAuthority
@@ -59,9 +55,7 @@ async def countered(monkeypatch) -> AsyncIterator[Countered]:
     counters, opened by the buyer a sixth below the listing's price."""
     with settings_overrides(**{"negotiation.policies": ["bisection"]}):
         async with running(monkeypatch, ScriptedChain(), ScriptedAuthority()) as parties:
-            listing = await parties.public.get_listing(
-                (await parties.listings.publish_from_quota(publish_request(3))).listing_id
-            )
+            listing = await offered_listing(parties)
             opened = await open_negotiation(parties, listing, amount=QUANTITY * 5 // 6)
             assert opened["action"] == "counter"
             yield Countered(parties, listing.listing_id, opened["negotiation_id"])
@@ -231,10 +225,6 @@ _THREAD = "{thread}"
 _ADMIN_AS_BUYER = ADMIN.model_dump(mode="json")
 
 PARTY_ROUTES = (
-    PartyRoute(
-        "POST", PUBLISH_FROM_QUOTA_PATH, "seller", PUBLISH_FROM_QUOTA_OPERATION,
-        None, {"resource_id": "svc-quota"},
-    ),
     PartyRoute(
         "POST", "/api/v1/listings/{listing_id}/close", "seller", "close_listing", _LISTING,
     ),
