@@ -137,10 +137,52 @@ async def _read_with_a_certificate(signer: Ed25519Signer) -> int:
 async def test_startup_binds_the_configured_issuers_and_states_them_and_the_gate(
     tmp_path, monkeypatch, registry_database, registry_authority, issuers, gated
 ) -> None:
-    # The registry's own startup, over the suite's migrated database, with its
-    # signer's credential in a file as a deployment mounts it.
     before = api.state.registry_descriptor.to_wire()
     assert before["accountIssuers"] != [entry.issuer for entry in issuers] or before["writeAdmission"]["gated"] != gated
+    _configure_startup(
+        tmp_path, monkeypatch, registry_database, registry_authority, account_issuers=issuers, require_write_api_key=gated
+    )
+
+    async with lifespan(api):
+        descriptor = await _bootstrapped()
+        read = await _read_with_a_certificate(registry_authority)
+
+    assert descriptor.to_wire()["accountIssuers"] == [entry.issuer for entry in issuers]
+    assert descriptor.to_wire()["writeAdmission"] == {"gated": gated}
+    assert read == (200 if issuers else 401)
+
+
+@pytest.mark.parametrize(
+    ("offered", "rfqs"),
+    [
+        (False, {"offered": False}),
+        (
+            True,
+            {
+                "offered": True,
+                "retention": {"window_seconds": 2_592_000, "basis": "current_policy", "scope": "introduction_record"},
+            },
+        ),
+    ],
+    ids=["rfqs-off", "rfqs-on"],
+)
+async def test_startup_states_whether_the_registry_offers_rfqs(
+    tmp_path, monkeypatch, registry_database, registry_authority, offered, rfqs
+) -> None:
+    # The introduction retention is left as configured by default: thirty days.
+    _configure_startup(tmp_path, monkeypatch, registry_database, registry_authority, rfqs_enabled=offered)
+
+    async with lifespan(api):
+        descriptor = await _bootstrapped()
+
+    assert descriptor.to_wire()["rfqs"] == rfqs
+    assert descriptor.rfqs.offered is offered
+
+
+def _configure_startup(tmp_path, monkeypatch, registry_database, registry_authority, **overrides) -> None:
+    """The registry's own startup configuration over the suite's migrated
+    database, with its signer's credential in a file as a deployment mounts it."""
+
     credential = tmp_path / "credential"
     credential.write_text(base64.urlsafe_b64encode(bytes(range(1, 33))).rstrip(b"=").decode())
     for name, value in {
@@ -155,18 +197,12 @@ async def test_startup_binds_the_configured_issuers_and_states_them_and_the_gate
         "registry_descriptor_access_acquisition_pointer": None,
         "require_read_api_key": False,
         "bootstrap_api_key": None,
-        "account_issuers": issuers,
-        "require_write_api_key": gated,
+        "account_issuers": (),
+        "require_write_api_key": False,
+        "rfqs_enabled": False,
+        **overrides,
     }.items():
         monkeypatch.setattr(settings, name, value)
-
-    async with lifespan(api):
-        descriptor = await _bootstrapped()
-        read = await _read_with_a_certificate(registry_authority)
-
-    assert descriptor.to_wire()["accountIssuers"] == [entry.issuer for entry in issuers]
-    assert descriptor.to_wire()["writeAdmission"] == {"gated": gated}
-    assert read == (200 if issuers else 401)
 
 
 def _descriptor(signer, *, base_url: str = "http://test", **fields) -> RegistryDescriptor:
@@ -180,6 +216,7 @@ def _descriptor(signer, *, base_url: str = "http://test", **fields) -> RegistryD
             "schema": {"id": "compute.market", "version": "1"},
             "accountIssuers": [],
             "writeAdmission": {"gated": False},
+            "rfqs": {"offered": False},
             **fields,
         }
     )

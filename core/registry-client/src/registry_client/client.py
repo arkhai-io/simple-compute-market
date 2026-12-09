@@ -51,6 +51,7 @@ from registry_client.models import (
     ListingSummary,
     Publisher,
     PublisherListResponse,
+    RfqDeclarationResponse,
     SystemStatsResponse,
     TimeSettingResponse,
     UpdateListingRequest,
@@ -503,6 +504,11 @@ class RegistryClient(_RegistryClientBase):
     async def get_filter_spec(self) -> FilterSpecResponse:
         return FilterSpecResponse.from_dict(await self._send("GET", "/filter-spec"))
 
+    async def get_rfq_filter_spec(self) -> RfqDeclarationResponse:
+        """The registry's RFQ declaration; a registry not offering RFQs answers
+        404 ``operation_not_served``, raised as :class:`RegistryClientError`."""
+        return RfqDeclarationResponse.from_dict(await self._send("GET", "/rfqs/filter-spec"))
+
     async def get_registry_descriptor(self) -> RegistryDescriptor:
         """The registry's descriptor, read as its public operation and verified
         against the configured registries."""
@@ -819,6 +825,11 @@ class SyncRegistryClient(_RegistryClientBase):
 
     def get_filter_spec(self) -> FilterSpecResponse:
         return FilterSpecResponse.from_dict(self._send("GET", "/filter-spec"))
+
+    def get_rfq_filter_spec(self) -> RfqDeclarationResponse:
+        """The registry's RFQ declaration; a registry not offering RFQs answers
+        404 ``operation_not_served``, raised as :class:`RegistryClientError`."""
+        return RfqDeclarationResponse.from_dict(self._send("GET", "/rfqs/filter-spec"))
 
     def get_registry_descriptor(self) -> RegistryDescriptor:
         """The registry's descriptor, read as its public operation and verified

@@ -16,6 +16,7 @@ from core_registry.settings_source import (
 __all__ = [
     "ACCOUNT_ISSUERS_SETTING",
     "DEFAULT_ENV_FILES",
+    "INTRODUCTION_RETENTION_SETTING",
     "Settings",
     "load_settings",
     "profile_env_files",
@@ -40,6 +41,26 @@ class AuthenticatedRequests(BaseModel):
 
 #: The setting naming the account issuers the registry authenticates accounts from.
 ACCOUNT_ISSUERS_SETTING = "REGISTRY_ACCOUNT_ISSUERS"
+
+
+#: The setting giving how long an introduction's contacts are kept once revealed.
+INTRODUCTION_RETENTION_SETTING = "REGISTRY_INTRODUCTION_RETENTION_SECONDS"
+
+#: Thirty days: the introduction retention a registry states unless configured.
+DEFAULT_INTRODUCTION_RETENTION_SECONDS = 2_592_000
+
+
+def _parse_introduction_retention(value: object) -> object:
+    """A retention window is a positive number of seconds; the registry offers no
+    indefinite window, so contacts it holds always have a time they are redacted.
+    The positive integer itself is the field's own check."""
+
+    if isinstance(value, str) and not value.strip().isdigit():
+        raise ValueError(
+            f"{INTRODUCTION_RETENTION_SETTING} must be a positive number of seconds; "
+            "the registry keeps no introduction indefinitely"
+        )
+    return value
 
 
 def _entry_label(index: int, entry: object) -> str:
@@ -199,6 +220,17 @@ class Settings(BaseSettings):
         validation_alias=ACCOUNT_ISSUERS_SETTING,
     )
 
+    # Whether the registry offers RFQs: off unless a deployment turns it on. Off,
+    # the RFQ routes are not served and the descriptor says RFQs are not offered.
+    rfqs_enabled: bool = Field(default=False, validation_alias="REGISTRY_RFQS_ENABLED")
+
+    # How long an introduction's contacts are kept once revealed, in seconds,
+    # which the descriptor discloses before any party commits a contact.
+    introduction_retention_seconds: PositiveInt = Field(
+        default=DEFAULT_INTRODUCTION_RETENTION_SECONDS,
+        validation_alias=INTRODUCTION_RETENTION_SETTING,
+    )
+
     # The process's time source: unset or "wall" for the wall clock, "injected"
     # for a time the administrator sets through POST /admin/time. The
     # composition root installs it, refusing any other value naming it.
@@ -208,6 +240,11 @@ class Settings(BaseSettings):
 
     # Logging
     log_level: str = "info"
+
+    @field_validator("introduction_retention_seconds", mode="before")
+    @classmethod
+    def validate_introduction_retention(cls, value: object) -> object:
+        return _parse_introduction_retention(value)
 
     @field_validator("account_issuers", mode="before")
     @classmethod

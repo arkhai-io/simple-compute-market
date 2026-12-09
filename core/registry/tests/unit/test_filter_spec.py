@@ -382,7 +382,7 @@ def test_etag_unchanged_for_specs_without_schema_identity(tmp_path: Path) -> Non
     # written before the field existed. A raw `model_dump` therefore now
     # carries a `requires` key this test's "legacy payload" must not —
     # dropping it here mirrors what `compute_etag` itself does (see
-    # `_dump_filter`) so this test keeps proving the pre-`requires` etag
+    # `dump_filter`) so this test keeps proving the pre-`requires` etag
     # contract rather than silently re-deriving whatever the dump produces.
     dumped = spec.filters[0].model_dump(exclude_none=False)
     assert dumped.pop("requires") == []
@@ -397,7 +397,7 @@ def test_etag_unchanged_for_specs_without_schema_identity(tmp_path: Path) -> Non
     ).encode("utf-8")
     assert compute_etag(spec) == hashlib.sha256(legacy_payload).hexdigest()
     # Literal pin, independent of both sides' construction, so a future
-    # change to `_dump_filter` and this test's own expected-payload logic
+    # change to `dump_filter` and this test's own expected-payload logic
     # drifting together in the same wrong direction still gets caught.
     assert (
         compute_etag(spec)

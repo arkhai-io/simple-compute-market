@@ -16,6 +16,7 @@ from core_registry.config import settings
 from core_registry.db.migrations import require_compatible_database
 from core_registry.api.filter_spec import get_loaded_spec
 from core_registry.registry_descriptor import build_registry_descriptor
+from core_registry.rfq_declaration import current_rfq_declaration
 
 # Configure logging
 logging.basicConfig(
@@ -101,11 +102,23 @@ async def lifespan(app: FastAPI):
         acquisition_pointer=(settings.registry_descriptor_access_acquisition_pointer),
         account_issuers=settings.account_issuers,
         require_write_api_key=settings.require_write_api_key,
+        rfqs_enabled=settings.rfqs_enabled,
+        introduction_retention_seconds=settings.introduction_retention_seconds,
         recommended_dispute_authorities=(
             settings.registry_descriptor_recommended_dispute_authorities
         ),
     )
     logger.info("Database compatible with the registry's migrations")
+    if settings.rfqs_enabled:
+        # Derived before any route is served: a listing schema the derivation
+        # cannot read refuses startup, naming the property.
+        declaration = current_rfq_declaration()
+        logger.info(
+            "[STARTUP] RFQs offered; declaration %s derived from %s version %s",
+            declaration.etag,
+            declaration.derived_from["id"],
+            declaration.derived_from["version"],
+        )
 
     # Bootstrap a single API key from env if configured AND the table
     # is empty. Lets a private registry start with a known operator

@@ -67,6 +67,8 @@ from .registry_descriptor import (
     RegistryAuthorityDescriptor,
     RegistryDescriptor,
     RegistryPrincipal,
+    RegistryRfqRetention,
+    RegistryRfqs,
     RegistrySchemaDescriptor,
     RegistryWriteAdmission,
 )
@@ -138,6 +140,8 @@ __all__ = [
     "MAX_ACCOUNT_ISSUERS",
     "RegistryDescriptor",
     "RegistryPrincipal",
+    "RegistryRfqRetention",
+    "RegistryRfqs",
     "RegistrySchemaDescriptor",
     "RegistryWriteAdmission",
 ]

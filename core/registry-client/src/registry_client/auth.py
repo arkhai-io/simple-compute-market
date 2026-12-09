@@ -50,6 +50,8 @@ def request_route(method: str, path: str) -> tuple[str, str | None]:
         return "listing.validate", None
     if path == "/filter-spec":
         return "filter.get", None
+    if path == "/rfqs/filter-spec":
+        return "rfq.filter.get", None
     if parts[:1] == ["listings"]:
         if len(parts) == 1:
             return ("listing.publish" if method == "POST" else "listing.list"), None

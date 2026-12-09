@@ -484,6 +484,47 @@ class FilterSpecResponse:
         )
 
 
+@dataclass(frozen=True)
+class ListingSchemaReference:
+    """The listing schema an RFQ declaration was derived from: its ``id``, the
+    filter specification's ``version``, and that specification's ``etag``."""
+
+    id: str
+    version: int
+    etag: str
+
+
+@dataclass
+class RfqDeclarationResponse:
+    """Response from GET /rfqs/filter-spec: the registry's RFQ declaration.
+
+    ``rfq_shape`` is the JSON Schema of an RFQ body, so a client validates one
+    before sending it; ``filters`` is the vocabulary of RFQ search; and ``etag``
+    is a stable hash of the declaration.
+    """
+
+    version: int
+    etag: str
+    derived_from: ListingSchemaReference
+    rfq_shape: dict
+    filters: list[dict]
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "RfqDeclarationResponse":
+        derived_from = d["derived_from"]
+        return cls(
+            version=int(d["version"]),
+            etag=str(d["etag"]),
+            derived_from=ListingSchemaReference(
+                id=str(derived_from["id"]),
+                version=int(derived_from["version"]),
+                etag=str(derived_from["etag"]),
+            ),
+            rfq_shape=dict(d["rfq_shape"]),
+            filters=list(d["filters"]),
+        )
+
+
 @dataclass
 class ValidatePublishResponse:
     """Response from POST /api/v1/listings/validate-publish."""

@@ -92,6 +92,7 @@ def test_a_read_sends_the_query_its_signature_covers() -> None:
         ("PUT", "/listings/l-1", ("listing.update", "l-1")),
         ("DELETE", "/listings/l-1", ("listing.delete", "l-1")),
         ("GET", "/filter-spec", ("filter.get", None)),
+        ("GET", "/rfqs/filter-spec", ("rfq.filter.get", None)),
         ("GET", "/api/v1/system/health", ("health.read", None)),
         ("GET", "/api/v1/system/stats", ("system.stats.read", None)),
         ("POST", "/api/v1/listings/validate-publish", ("listing.validate", None)),

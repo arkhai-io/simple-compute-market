@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 from market_identity.fixtures.accounts import development_account_issuer
 
 from core_registry.config import load_settings, profile_env_files
@@ -29,6 +30,7 @@ def _isolated(monkeypatch, tmp_path):
         "REGISTRY_AUTHORITY_ID", "REGISTRY_AUTHORITY_IDENTIFIER",
         "REGISTRY_DESCRIPTOR_DISPLAY_NAME", "REGISTRY_DESCRIPTOR_OPERATOR_IDENTITY",
         "REGISTRY_DESCRIPTOR_RECOMMENDED_DISPUTE_AUTHORITIES", "REGISTRY_ACCOUNT_ISSUERS",
+        "REGISTRY_RFQS_ENABLED", "REGISTRY_INTRODUCTION_RETENTION_SECONDS",
         "CONFIG_DIRECTORY", "ACTIVE_PROFILES",
     ):
         monkeypatch.delenv(name, raising=False)
@@ -269,3 +271,27 @@ def test_more_issuers_than_a_descriptor_states_refuse_startup(profiles):
     assert len(_issuers(profiles, entries[:64]).account_issuers) == 64
     with pytest.raises(ValueError, match="REGISTRY_ACCOUNT_ISSUERS names more than the 64 issuers"):
         _issuers(profiles, entries)
+
+
+def test_rfqs_are_off_and_introductions_kept_thirty_days_unless_configured(profiles):
+    settings = load_settings(_selecting(profiles, ""))
+
+    assert settings.rfqs_enabled is False
+    assert settings.introduction_retention_seconds == 2_592_000
+
+
+def test_a_profile_turns_rfqs_on_and_sets_the_introduction_retention(profiles):
+    _profile(profiles, "rfqs", "REGISTRY_RFQS_ENABLED=true", "REGISTRY_INTRODUCTION_RETENTION_SECONDS=604800")
+
+    settings = load_settings(_selecting(profiles, "rfqs"))
+
+    assert settings.rfqs_enabled is True
+    assert settings.introduction_retention_seconds == 604_800
+
+
+@pytest.mark.parametrize("window", ["indefinite", "0", "-60", "30d"])
+def test_an_introduction_retention_that_is_not_a_positive_number_of_seconds_is_refused(profiles, window):
+    _profile(profiles, "rfqs", f"REGISTRY_INTRODUCTION_RETENTION_SECONDS={window}")
+
+    with pytest.raises(ValidationError, match="REGISTRY_INTRODUCTION_RETENTION_SECONDS"):
+        load_settings(_selecting(profiles, "rfqs"))

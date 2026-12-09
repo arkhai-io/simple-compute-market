@@ -16,6 +16,7 @@ import injected_time
 import pytest
 import pytest_asyncio
 from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
+from market_introduction_custody import RetentionPolicy, retention_disclosure
 from market_core import RegistryDescriptor
 from market_identity import (
     AccountIssuer,
@@ -32,6 +33,8 @@ from sqlalchemy.orm import sessionmaker
 from registry_client import RegistryClient, request_route
 from core_registry.api import admission
 from core_registry.api.descriptor_routes import DESCRIPTOR_OPERATION
+from core_registry.api.rfq_routes import router as rfq_router
+from core_registry.config import settings
 from core_registry.db.database import get_db
 from core_registry.db.migrations import migrate_database
 from core_registry.main import api, app
@@ -120,6 +123,7 @@ def registry_authority(monkeypatch, registry_database: str, account_issuers):
             "schema": {"id": "compute.market", "version": "1"},
             "accountIssuers": [entry.issuer for entry in account_issuers],
             "writeAdmission": {"gated": False},
+            "rfqs": {"offered": False},
         }
     )
     monkeypatch.setattr(
@@ -129,6 +133,28 @@ def registry_authority(monkeypatch, registry_database: str, account_issuers):
     yield signer
     del api.state.registry_descriptor
     replay_engine.dispose()
+
+
+@pytest.fixture
+def rfqs_offered(registry_authority):
+    """Serve the RFQ routes on the suite's app and state the offer in its
+    descriptor, as a registry started with ``REGISTRY_RFQS_ENABLED`` on does; the
+    suite's process starts with it off, so the routes are removed again after the
+    test."""
+
+    served = list(api.router.routes)
+    api.include_router(rfq_router)
+    api.state.registry_descriptor = RegistryDescriptor.model_validate(
+        api.state.registry_descriptor.to_wire()
+        | {
+            "rfqs": {
+                "offered": True,
+                "retention": retention_disclosure(RetentionPolicy(window_seconds=settings.introduction_retention_seconds)),
+            }
+        }
+    )
+    yield
+    api.router.routes[:] = served
 
 
 @pytest.fixture(autouse=True)

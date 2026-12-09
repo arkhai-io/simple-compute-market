@@ -14,6 +14,9 @@ def test_registry_clients_keep_descriptor_method_parity() -> None:
     assert inspect.signature(
         RegistryClient.get_registry_descriptor
     ) == inspect.signature(SyncRegistryClient.get_registry_descriptor)
+    assert inspect.signature(
+        RegistryClient.get_rfq_filter_spec
+    ) == inspect.signature(SyncRegistryClient.get_rfq_filter_spec)
     async_bootstrap = inspect.signature(
         RegistryClient.bootstrap_registry_descriptor
     ).parameters
