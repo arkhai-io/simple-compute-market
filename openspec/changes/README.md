@@ -403,6 +403,12 @@ limitations, as the roadmap states.
 `refuse-login-when-another-profile-holds-the-key` corrects a defect in the login and
 waits on nothing.
 
+### Unowned work found by `refuse-login-when-another-profile-holds-the-key`
+
+| Item | Origin |
+|---|---|
+| The certificate refresh drops the refresh token a refused refresh answer rotated: `AccountCertificateSource` catches `RefreshAnswerRefused` as an `AccountLoginError` and does not store its `rotated_refresh_token`, so after an answer that rotated the token but held no access token the profile keeps a superseded token, and the session is lost at the next refresh. Only an issuer breaking RFC 6749 §5.1 reaches it; storing the token through `store_session_token` before reporting no certificate closes it | Implementation round 1, triage of review 16, F1 |
+
 ### Unowned work found by the review of pull request #401
 
 | Item | Status |

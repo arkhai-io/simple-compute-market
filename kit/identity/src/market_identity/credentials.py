@@ -247,8 +247,7 @@ class SecretFileCredentialProvider:
             )
         path = Path(reference.locator)
         _validate_parent(path, reference, "generate")
-        _write_exclusive(path, _new_ed25519_seed().encode("ascii"), reference, "generate")
-        _fsync_directory(path.parent)
+        _create_exclusive(path, _new_ed25519_seed().encode("ascii"), reference, "generate")
 
     def store(self, reference: CredentialReference, secret: bytes, *, replace: bool = False) -> None:
         payload = _storable(reference, secret)
@@ -257,8 +256,7 @@ class SecretFileCredentialProvider:
         path = Path(reference.locator)
         _validate_parent(path, reference, "store")
         if not replace:
-            _write_exclusive(path, payload, reference, "store")
-            _fsync_directory(path.parent)
+            _create_exclusive(path, payload, reference, "store")
             return
         # A replacement is written beside the secret and renamed over it, so a reader
         # sees the old secret or the new one, never a partial file. Renaming replaces
@@ -441,6 +439,25 @@ def _storable(reference: CredentialReference, secret: bytes) -> bytes:
     except UnicodeDecodeError as exc:
         raise CredentialProviderError(reference, "store", "secret is not text") from exc
     return secret
+
+
+def _create_exclusive(path: Path, payload: bytes, reference: CredentialReference, operation: str) -> None:
+    """Create ``path`` as :func:`_write_exclusive` does and fsync its directory.
+
+    When the directory fsync fails, the file just created is removed before the
+    failure propagates unchanged, so a caller told the write failed is never left
+    with a secret it does not know was stored.
+    """
+
+    _write_exclusive(path, payload, reference, operation)
+    try:
+        _fsync_directory(path.parent)
+    except BaseException:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def _write_exclusive(path: Path, payload: bytes, reference: CredentialReference, operation: str) -> None:

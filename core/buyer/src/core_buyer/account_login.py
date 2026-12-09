@@ -94,6 +94,19 @@ class RevocationFailed(AccountLoginError):
     """The issuer did not confirm revoking the refresh token; nothing changed."""
 
 
+class RefreshAnswerRefused(AccountLoginError):
+    """The issuer answered a refresh but its answer holds no usable access token.
+
+    ``rotated_refresh_token`` is the refresh token the answer carried, if any: an
+    issuer that rotates refresh tokens has superseded the one sent, so a caller
+    holding the session keeps this one. It never enters the message.
+    """
+
+    def __init__(self, message: str, *, rotated_refresh_token: str | None) -> None:
+        super().__init__(message)
+        self.rotated_refresh_token = rotated_refresh_token
+
+
 #: The failures the account commands report as refusals rather than tracebacks.
 ACCOUNT_FAILURES = (
     AccountLoginError,
@@ -712,7 +725,11 @@ class AccountServiceClient:
         self, metadata: IssuerMetadata, refresh_token: str, resource: str
     ) -> AccessToken:
         """An access token for ``resource``, obtained with the session's refresh
-        token, and the refresh token that replaces it where the issuer rotates it."""
+        token, and the refresh token that replaces it where the issuer rotates it.
+
+        An answer with no usable access token raises :class:`RefreshAnswerRefused`,
+        carrying any refresh token the answer rotated.
+        """
 
         try:
             with self._oauth() as client:
@@ -728,16 +745,16 @@ class AccountServiceClient:
             raise AccountLoginError(
                 f"the account service {metadata.issuer} could not be reached: {exc}"
             ) from exc
+        rotated = token.get("refresh_token")
+        rotated = rotated if isinstance(rotated, str) and rotated else None
         value = token.get("access_token")
         if not isinstance(value, str) or not value:
-            raise AccountLoginError(
+            raise RefreshAnswerRefused(
                 f"the account service {metadata.issuer} answered the refresh with no "
-                "access token"
+                "access token",
+                rotated_refresh_token=rotated,
             )
-        rotated = token.get("refresh_token")
-        return AccessToken(
-            value=value, refresh_token=rotated if isinstance(rotated, str) and rotated else None
-        )
+        return AccessToken(value=value, refresh_token=rotated)
 
     def write_back(self, metadata: IssuerMetadata, token: str) -> WrittenBackKey:
         """Fetch the account's key by the writeback exchange."""
@@ -1078,7 +1095,14 @@ class AccountLogin:
         revocation of the superseded one ``200`` without ending the session."""
 
         client = self._client()
-        writeback = client.access_token(metadata, held.refresh_token, metadata.writeback_endpoint)
+        try:
+            writeback = client.access_token(
+                metadata, held.refresh_token, metadata.writeback_endpoint
+            )
+        except RefreshAnswerRefused as refused:
+            if refused.rotated_refresh_token is not None:
+                held.refresh_token = refused.rotated_refresh_token
+            raise
         if writeback.refresh_token is not None:
             held.refresh_token = writeback.refresh_token
         return client.write_back(metadata, writeback.value)
@@ -1133,6 +1157,7 @@ __all__ = [
     "LogoutResult",
     "LoopbackRedirect",
     "MARKET_RESOURCE",
+    "RefreshAnswerRefused",
     "RevocationFailed",
     "SignedIn",
     "WRITEBACK_FORMAT",

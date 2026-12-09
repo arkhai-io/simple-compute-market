@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import stat
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -253,6 +254,33 @@ def test_generation_failure_cleans_partial_secret(
             scheme=IdentityScheme.ED25519,
         )
     assert "secret-canary backend detail" in str(error.value)
+    assert not Path(reference.locator).exists()
+
+
+@pytest.mark.parametrize("operation", ["generate", "store"])
+def test_a_failed_directory_fsync_after_a_create_removes_the_created_secret(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+) -> None:
+    directory = tmp_path / "secrets"
+    directory.mkdir(mode=0o700)
+    reference = _file_reference(directory / "seed")
+    real_fsync = os.fsync
+
+    def fail_directory_fsync(fd: int) -> None:
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError("directory fsync failed")
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", fail_directory_fsync)
+    provider = SecretFileCredentialProvider()
+    with pytest.raises(OSError, match="directory fsync failed") as error:
+        if operation == "generate":
+            provider.generate(reference, scheme=IdentityScheme.ED25519)
+        else:
+            provider.store(reference, _encoded_seed().encode("ascii"))
+    assert not isinstance(error.value, CredentialProviderError)
     assert not Path(reference.locator).exists()
 
 

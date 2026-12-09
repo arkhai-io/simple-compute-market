@@ -155,8 +155,11 @@ the exit status stays the refusal's. An interrupt sends nothing.
 Login holds the writeback grant's rotated token as soon as the refresh answers: the
 refresh and the key request are separate steps in `login`, not one call returning both
 as `_writeback` does today, so a key request that fails after the refresh rotated the
-token still leaves login holding the rotated one to revoke. The account client's
-interface is unchanged. A service may answer a superseded token's revocation `200`
+token still leaves login holding the rotated one to revoke. A refresh answer that rotated
+the token but holds no usable access token is refused by the account client as
+`RefreshAnswerRefused`, a subclass of `AccountLoginError` carrying the rotated token,
+which login holds before the refusal propagates; the client's success result is
+unchanged. A service may answer a superseded token's revocation `200`
 without ending the session (RFC 7009), so revoking the sign-in's token in its place
 would end nothing.
 
@@ -232,7 +235,10 @@ One private service helper, used at the four sites, applies one rule: after `rep
 raises, it reloads the store and deletes only the references the reloaded store does
 not name, as `profile_credential_references` lists them; when the reload fails too, it
 deletes nothing, since a leftover secret is harmless and a profile naming a deleted one
-is not. The original exception propagates unchanged, so a failure after a rename stays
+is not. A secret the provider creates but then fails to report stored is the
+provider's to remove: the secret-file provider's exclusive create, whose directory
+fsync fails after the file exists, removes the file and raises the fsync's `OSError`
+unchanged, so the service is never left with a secret it was not told was stored. The original exception propagates unchanged, so a failure after a rename stays
 an untyped `OSError` and D3's handler never revokes on it.
 
 Rejected: a change of its own, whose design and review would outweigh a fix in the file

@@ -268,6 +268,37 @@ held as soon as the refresh answers (D3), and login's use of `profile_holding` (
       are now stale (4.9 names both); the refusal's wording lives in
       `_held_key_refusal`, `_refuse_retired` and `_LoginRefusal` in
       `account_login.py`.
+      Fix, implementation round 1 (review 16, F1 and F2): F1, `access_token` now
+      raises `RefreshAnswerRefused`, a new `AccountLoginError` subclass in
+      `account_login`'s `__all__` carrying the rotated token, when a refresh answer
+      holds no usable access token. `_writeback` holds that token before the refusal
+      propagates, so the refused login revokes the newest token (D3 edited to say so).
+      The new integration test
+      `test_a_refresh_answer_without_an_access_token_revokes_the_token_it_rotated`
+      substitutes the double's own refresh answer with the access token removed and
+      asserts that the revocation carries the rotated token and that the token is in
+      neither the message nor the repr. F2 (outside this section's plan, in
+      `kit/identity`): the secret-file provider's exclusive create (`store` without
+      `replace`, and `generate`) removes the file it created when the directory fsync
+      after it fails, and re-raises the `OSError` unchanged (D6 edited). The new unit
+      test `test_a_failed_directory_fsync_after_a_create_removes_the_created_secret`
+      covers both operations. No further version bump: 0.8.0 and 0.11.0 are this
+      change's unreleased bumps. The certificate refresh drops a refused answer's
+      rotated token the same way. That predates this change, and the owner accepted
+      leaving it, so it is recorded as an unowned row in `openspec/changes/README.md`.
+      Evidence: unit (kit) `tests/unit/test_credentials.py`, 31 passed; integration
+      (core/buyer) `test_account_login.py` with the unit suite, 292 passed.
+      `change-workflow run test-before --at 525aa2a94` failed both new kit cases (the
+      file remains) and the new login test (the revocation carried the sign-in token),
+      as expected. `change-workflow run pre-commit` passed: after-functional-change
+      (`make lock`, no lock changed), `make validate-local
+      TREE=84d6c067262089ae3f35c7ad391ad4d24abdef6b` (dist-clean, check-packaging,
+      `make test` passed in 645s), and `make check-repository`. An earlier run failed
+      comment hygiene and task-references on a test comment that cited the RFC's
+      section number; the comment was reworded. Fresh-context check: no breach. Taken:
+      the redaction assertion, D6's sentence and 4.9's item for the provider rollback,
+      and the test module's docstring naming every substituted answer. Declined: fixing
+      the certificate refresh here (recorded as unowned, above).
 
 ## 4. Closeout
 
@@ -315,14 +346,16 @@ held as soon as the refresh answers (D3), and login's use of `profile_holding` (
         profile is refused, never renewed, and deleting it is the way back (D1); a
         profile bound under another issuer is retired rather than rebound, and an account
         binding is fixed once bound (D2); a refused login revokes the session it obtained,
-        best effort, holding the rotated token from the refresh's answer (D3); the
+        best effort, holding the rotated token from the refresh's answer, a refused
+        answer's included through `RefreshAnswerRefused` (D3); the
         sentence "A failure after either secret is stored deletes what was stored" and the
         `--profile` sentence revised to the new rules (D1, D6).
       - `openspec/specs/marketplace-identity/architecture.md`, "Local buyer profile
         boundary": `principal_holder` as the one rule for a principal's holder, used by
         login, the profile service's guard and the store, and the store's invariant
         failing as `ProfileStoreError` (D4); a failed mutation deleting only the secrets
-        the store as it stands does not name (D6).
+        the store as it stands does not name, and the secret-file provider removing a
+        file it created exclusively when the directory fsync after it fails (D6).
       - `openspec/specs/marketplace-identity/spec.md`, "Durable local buyer profiles
         separate metadata from credentials" (D4, D6) and "Login writes the account key
         into an account-bound profile" (D1, D3), written by the archive's merge.

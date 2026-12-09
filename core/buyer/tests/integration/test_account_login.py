@@ -6,9 +6,10 @@ loopback listener over real loopback HTTP, as a browser would. Profiles are writ
 to a real store under a temporary directory, with the key and refresh token in a
 secret file or in the in-memory keyring backend.
 
-The writeback answers the double never serves — a refused answer of the contract's
-vectors, and a key the certificate does not bind — are substituted for the double's
-answer at the transport.
+The answers the double never serves — metadata it would not publish, a refused
+writeback answer of the contract's vectors, a key the certificate does not bind, and a
+refresh answer with no access token — are substituted for the double's answer at the
+transport.
 """
 
 from __future__ import annotations
@@ -695,6 +696,36 @@ def test_a_failed_key_request_revokes_the_rotated_token(
     rotated = grants["refresh_token"]["refresh_token"]
     assert rotated != grants["authorization_code"]["refresh_token"]
     assert _revoked_tokens(double) == [rotated]
+    assert memory_keyring.entries == {}
+
+
+def test_a_refresh_answer_without_an_access_token_revokes_the_token_it_rotated(
+    tmp_path: Path, memory_keyring: MemoryKeyring
+) -> None:
+    double = AccountDouble()
+    grants = _grant_answers(double)
+
+    def refresh_without_access_token(request: httpx.Request) -> httpx.Response:
+        # The double's own answer, so its session really rotates, with the access
+        # token taken out, which RFC 6749 requires in a successful token answer.
+        answer = double.http.post(
+            str(request.url), headers=request.headers, content=request.content
+        )
+        body = answer.json()
+        if parse_qs(request.content.decode())["grant_type"] == ["refresh_token"]:
+            body.pop("access_token")
+            grants["refresh_token"] = body
+        return httpx.Response(answer.status_code, json=body)
+
+    double.substitutes["/token"] = refresh_without_access_token
+
+    with pytest.raises(AccountLoginError, match="no access token.*was revoked") as refused:
+        _login(double, tmp_path)
+
+    rotated = grants["refresh_token"]["refresh_token"]
+    assert rotated != grants["authorization_code"]["refresh_token"]
+    assert _revoked_tokens(double) == [rotated]
+    assert rotated not in str(refused.value) and rotated not in repr(refused.value)
     assert memory_keyring.entries == {}
 
 
