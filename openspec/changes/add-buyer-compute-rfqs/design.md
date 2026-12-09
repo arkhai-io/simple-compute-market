@@ -3,236 +3,631 @@
 ## Context
 
 The registry serves supply: sellers publish listings under their marketplace principal,
-and buyers discover them with the listing filters of the installed filter specification.
-Nothing lets a buyer publish demand.
+and buyers discover them with the filters of the filter specification the registry loads.
+Nothing lets a buyer publish demand, and no seller can find it, respond, or be introduced
+to the buyer.
 
-Buyers already hold a marketplace principal. `add-persistent-buyer-profiles` gives the
-buyer CLI a selected profile whose Ed25519 key is resolved through a credential
-provider, and every buyer role signs version 2 requests with it
-([marketplace identity](../../../docs/development/ARCHITECTURE.md#marketplace-identity)).
-The registry already verifies such requests for listing discovery, and already admits
-writes either openly or by an operator-issued key (`REGISTRY_REQUIRE_WRITE_API_KEY`).
+The pieces this design composes have landed on `dev`:
 
-The contact-exchange mechanism already introduces a buyer and a seller after an accepted
-deal: `kit/contact-exchange` persists both contacts, redacts them one-way, sweeps them on
-a retention window disclosed before commitment, and delivers them to each side's own
-sinks ([contact-exchange settlement](../../specs/contact-exchange-settlement/spec.md)).
+- **Signed requests.** Every authority admits through one admission core
+  (`kit/authenticated-requests`) under the version 3 request profile, and every route
+  declares an exact retry `RERUN` or `RECORDED` (`redesign-authenticated-requests`).
+  Listing discovery is a signed read from any self-generated key; the registry's
+  descriptor read is its only public operation.
+- **Account login.** `market login` writes an account-bound profile, the CLI attaches its
+  account certificate wherever a registry's descriptor lists its issuer, and the registry
+  decides every write by one rule, `admit_write(admitted, request, db, accounts=…)`, which
+  grants a gated write to an authenticated account only where the route says so. No route
+  grants to an account yet (`add-buyer-account-login`, D4 and D14). The login is
+  qualified against the hosted account service
+  (`qualify-account-login-against-the-hosted-service`).
+- **Introduction custody.** `kit/introduction-custody` holds introductions' contacts
+  encrypted under a Tink keyset, redacts them one-way after a disclosed window, and holds a
+  single contact before an introduction exists (`hold`, `discard`, `promote`). The
+  storefronts compose it; the registry's composition — the PostgreSQL dialect and its gate,
+  the keyset, the workers and admin routes, restore redaction and the disclosure — was
+  moved to this change by `unify-introduction-custody`'s D26.
+
+Three facts of the registry shape the design. The registry is typed per deployment by
+configuration, not by code: its filter specification states a schema identity and version,
+validates every publication against its `listing_shape` JSON Schema, and is versioned by an
+ETag clients send as `If-Match`; buyer domain commands query only registries whose schema
+identity they understand. The listing schema is open — `additionalProperties: true` and
+open strings such as `cpu_type` — and its filters are written in a buyer's search
+direction. And the registry has no Python model of a listing: each domain models the
+payload its storefront publishes (`VmListing`, `BareMetalListing`).
+
+The release read for compatibility is `marketplace-v0.4.0`. No RFQ form was ever in a
+tagged release, so nothing is owed to an earlier RFQ form.
 
 ### Where this design came from
 
-An earlier design of this change was implemented, closed out and archived on
-`feat/buyer-compute-rfqs` (pull request #401). Its review on 2026-11-27 kept its purpose
-and much of its lifecycle — independent introductions, two explicit consents,
-withdrawal, closure ending pending responses, transactional deletion of contacts, partial
-node counts, and anonymous browsing that follows supply visibility — and replaced the
-rest:
-
-- It admitted callers through a delegated account authority: an external service signed
-  every RFQ operation, its namespace and account subject owned the records, and a
-  `can_share_contact` flag it asserted authorized contact sharing. A buyer's key pair
-  already identifies the buyer, so the delegation bought nothing a registry needs, and
-  the flag was a role system without a goal behind it.
-- It stored contacts with a custody stack of its own beside contact exchange's.
-- It accepted free text (a 4,000-character description, free metadata, free region
-  names) that anyone could read on a public registry.
-- It reset every pending consent on any edit, including a deadline change, through
-  terms revisions and a reconfirmation route.
-
-The branch's code predates this design. Whoever implements it may iterate on that code
-or start again; the review's findings against that code are recorded on the pull
-request.
+An earlier design was implemented on `feat/buyer-compute-rfqs` (pull request #401). Its
+review on 2026-11-27 replaced that design, and a revision on that branch on 2026-11-29 was
+never merged. That branch is abandoned: this change is implemented on its own branch from
+`dev`, and the abandoned branch is read only for the sections D23 names. This design was
+settled with the owner from 2026-12-06 to 2026-12-09. The discussion numbered its
+decisions in the order it took them, so the labels in `interventions.jsonl` (`D0`, `D2`,
+`D3`, `D4`, `D8`, `D9`, `cadence`) are the discussion's, not the headings below.
 
 ## Decisions
 
-Settled with the owner in the review of 2026-11-27.
-
 ### D1 — Callers sign with their own marketplace principal
 
-Every RFQ operation is a version 2 request signed by the caller's own principal and
-verified as the registry verifies its other signed routes. The principal owns the RFQs
-and responses it creates. There is no delegated signer, account namespace or permission
-flag.
+Every RFQ operation is a version 3 request signed by the caller's own principal and
+admitted by the registry's admission core, as its other signed routes are. The principal
+owns the RFQs and responses it creates. There is no delegated signer, account namespace or
+permission flag. A person who knows only an email login signs with the key the account
+service writes back at `market login`.
 
-A changed key cannot carry its RFQs until `rotate-registry-account-principals` lands;
-until then a buyer whose key is compromised closes and reposts. With keys held by the
-buyer account service, a key changes rarely.
+A changed key cannot carry its RFQs until `rotate-registry-account-principals` lands; until
+then a buyer whose key is compromised closes and reposts.
 
-Rejected: a delegated account authority signing for users (see Context). A browser user
-without a key pair is served by the buyer account service holding that user's key, which
-the registry never sees.
+Rejected: a delegated account authority signing for users, which the 2026-11-27 review
+removed — a buyer's key pair already identifies the buyer.
 
-### D2 — RFQ writes are admitted like the registry's other writes
+### D2 — RFQ writes go through the registry's write rule, granting to accounts
 
-Creating an RFQ and responding to one are writes. The registry admits them by its
-configured admission mode — open, an operator-issued key, or an admission certificate
-from a pinned buyer account service issuer — as `add-buyer-account-login` defines. An
-open registry has chosen openness, as it has for listings. Reads by a signed caller need
-only the read gate.
+Every RFQ write calls `admit_write(…, accounts=True)`, so on a registry whose write gate is
+on, an authenticated account grants it as a write key does, and on an open registry every
+signed write is admitted. A respondent is admitted as its account like a buyer. The roles
+are fixed by the operation: create, the deadline move, close, dismiss and select are signed
+as `buyer`; respond and withdraw as `seller`; introduction read and end admit either; reads
+admit the read roles. Any principal other than the RFQ's owner may respond, with no
+publisher record or listing.
 
-Rejected: admitting RFQ writes independently of the registry's write gate, which left an
-operator who had closed publishing with open RFQ posting.
+Rejected: an RFQ-only admission mode or a certificate scoped to RFQ operations, which
+account login's fixed rule replaced.
 
-### D3 — Open RFQs are browsable where supply is
+### D3 — RFQs are read as listings are: signed, from any key
 
-Where `REGISTRY_REQUIRE_READ_API_KEY` is false, anyone may search open RFQs and read one
-by its identifier without signing. Anonymous results carry the published request and the
-registry's identity and omit party references, responses and contacts. A closed or
-expired RFQ is refused as an unknown one. A supplied proof that fails is refused, never
-read anonymously.
+RFQ search, the RFQ read and the RFQ declaration (D4) are signed reads from any
+self-generated key under the read roles, exactly as listing discovery is; with
+`REGISTRY_REQUIRE_READ_API_KEY` on, a read key is also required. A web visitor who is not
+signed in browses through an ephemeral key, or through the web application's server
+signing for it.
 
-### D4 — An RFQ requests what a listing offers
+What a reader sees follows its part in the RFQ, never whether it signed:
 
-Anything a seller can list, a buyer can request. The registry validates an RFQ's shape
-and commercial terms with the same listing schema and filter specification it loads for
-listings, and adds only the demand's own fields: node count, regions, start window, term
-and response deadline. No shape field has a special place; `gpu_model` is one categorical
-attribute among those the listing schema declares. Sellers browse RFQs with the filters
-buyers use on listings.
+- **Search results** carry the published request without the note (D5) and without any
+  party reference.
+- **The detail** carries the published request, the note, the registry's identity, the RFQ
+  id, the state, `respond_by`, `latest_respond_by` (D15) and `buyer_reference`, the
+  buyer's opaque reference scoped to that RFQ, which a respondent binds its consent to
+  (D10). It links nothing across RFQs.
+- **The owner** also sees every response with its respondent's reference, and its
+  introductions; **a respondent** sees its own response and introduction.
+- A closed, expired or taken-down RFQ reads as unknown to a non-party; parties keep their
+  terminal history until the RFQ is purged (D19).
 
-Rejected: a separate RFQ schema generated in the compute family, which the earlier design
-used. It drifted from the listing vocabulary at once — a hand-picked subset of the shape,
-and a `gpu_model` the registry accepted as any non-blank string.
+Rejected:
 
-### D5 — No free text is published
+- Unsigned public operations for RFQs alone. RFQs would be more open than listings, the
+  identity specification and the admission core would gain public operations with a target,
+  and unsigned reads are unattributable.
+- Unsigned public reads for listings and RFQs alike. Consistent, but it changes listing
+  discovery and the identity specification, and the MVP needs only that a visitor can
+  browse. It is recorded as an unowned gap in the change index.
 
-An RFQ carries no description and no free metadata. Commercial terms are typed, mirroring
-the listing's terms. Regions are codes from an imported standard: ISO 3166-1 alpha-2
-countries and UN M49 macro regions, matched hierarchically, so a request for Europe
-matches supply in `DE`. A respondent's contact is free text, but only the buyer it
-consented to reads it, after the buyer selects it.
+### D4 — An RFQ reuses the listing vocabulary through a derived declaration
 
-Free text is not searchable in a way that helps a buyer and seller connect, and on a
-public registry where buyers stake nothing it invites abuse. Private notes revealed with
-the introduction, after both consents, are recorded as unowned work in Goal 9.
+An RFQ states its need with the listing's own vocabulary, so supply and demand evolve
+together; no key in its body names it a listing. At startup the registry derives an RFQ
+declaration from the active filter specification:
 
-### D6 — Two consents, independent introductions
+- **`requirements`** is built from `listing_shape.properties.listing_resource`: a property
+  is eligible when its schema is `integer`, `number`, `boolean`, or a `string` with an
+  `enum`. `region` is replaced by `regions` (D7); open strings and unnamed properties are
+  not requirements, and their substance goes in the note. The shape is closed. A listing
+  schema construct the derivation cannot read, such as `$ref` or `anyOf` in an eligible
+  property, refuses startup naming it.
+- **`target_rate`** is the listing's `pricing.asking_rate` object unchanged (D6).
+- **Every field is optional**, and `{}` is a valid RFQ. An object reused from the listing
+  is whole when present: a `target_rate` without `period` is refused, as on a listing.
+  Unknown fields and explicit nulls are refused.
+- **Meaning.** A quantity is a per-node minimum, a categorical value one exact value, and an
+  omitted field states no requirement.
 
-A respondent submits a chosen contact and consents to share it with this buyer if
-selected. The buyer submits a chosen contact and consents when selecting that response;
-selection completes the introduction with no further step by the respondent. The buyer
-may select several respondents to one RFQ; each introduction is private to its pair, and
-the RFQ stays open until closed or expired. Each contact-sharing request states the
-opaque, RFQ-scoped reference of the party it shares with, and the registry refuses it
-when that is not the current eligible party.
+The registry serves the declaration at `GET /rfqs/filter-spec` with its own `version` and
+ETag; a stale `If-Match` on a search is answered 412. It names the listing schema it came
+from as `derived_from: {id, version, etag}`, carries `rfq_shape`, the JSON Schema of an RFQ
+body, so a typed client validates before sending, and carries the filters of D8. The CLI's
+RFQ commands check `derived_from.id` against the schema identities the buyer's domain
+understands, as listing search does.
 
-A respondent may withdraw a pending response; the buyer may dismiss one; selection and
-withdrawal of one response are mutually exclusive. One response per respondent is
-pending per RFQ. A response may state a node count up to the requested count, which
-reserves nothing.
+```json
+{
+  "requirements": {"gpu_model": "B300", "gpu_count": 8, "sla": 99.9},
+  "node_count": 100,
+  "regions": ["DE", "150"],
+  "start_window": {"earliest": "2027-01-15T00:00:00Z", "latest": "2027-02-01T00:00:00Z"},
+  "term_seconds": 15552000,
+  "target_rate": {"amount": "20.00", "asset": "USD", "period": "hour"},
+  "respond_by": "2026-12-20T00:00:00Z",
+  "note": "30% deposit, balance monthly. Prefer settlement in USDC."
+}
+```
 
-### D7 — Contacts live in the shared introduction custody layer
+Rejected:
 
-`unify-introduction-custody` generalizes `kit/contact-exchange` into one custody layer
-for introductions: encrypted storage, one-way redaction, a retention window applied as
-current policy and disclosed before commitment, early end by either participant,
-operator sweep controls, and restore redaction. This change adds the stage before
-selection: a respondent's contact held until selection, and deleted by withdrawal,
-dismissal or closure in the same transaction. Selection turns it into an introduction.
+- A separate RFQ schema, which drifted from the listing vocabulary at once in the earlier
+  implementation.
+- The listing's own paths and filters (`listing_resource` in an RFQ): the filters read
+  backwards for a seller and the name says the RFQ is a listing.
+- An operator-declared `rfq_shape` section beside `listing_shape`: a second schema to keep
+  in step.
+- A family-grouped capability shape: the registry would have to load a domain's code.
+- A shape that, when present, requires fields the listing schema does not (a GPU model with
+  its count): a second rule set, compute-only, that does not evolve with the listing
+  schema. The listing schema requires nothing of a shape but the `region` D7 replaces.
 
-The registry refuses an `indefinite` retention window by its own policy, since it holds
-contacts as a party to neither side.
+### D5 — An optional note, shown only in the detail
 
-Rejected: a registry custody stack of its own, which duplicated contact exchange's
-mechanism with different protection.
+An RFQ may carry `note`, plain text of at most 1,000 characters with no control characters
+but newlines, beside its structured fields, so a request is not limited to what listings
+can state. The note is in the RFQ detail and in no search result, and no filter reads it;
+the web application and the CLI render it only in an RFQ's detail, never in a list. A
+search result's kind carries no note, and the detail's kind always does, `null` when there
+is none, so the wire matches the clients and reaching the text takes a read per RFQ.
 
-### D8 — Only the deadline is editable
+Rejected: no free text at all, which limits a request to the listing vocabulary; a note in
+search results, which puts whatever anyone writes into every list.
 
-A buyer may move the response deadline of an open RFQ; pending responses keep their
-consent. Any other change is made by closing the RFQ and posting a new one, and closing
-may name the replacement so respondents to the old one find it. A deadline that has
-passed cannot be moved to reopen an RFQ.
+### D6 — The terms an RFQ states
 
-Rejected: editing any field with terms revisions and a reconfirmation route. A
-reconfirmation was a full new response, so revisions bought only a stable identifier, which
-the replacement reference gives for far less.
+The demand's fields are `node_count`, `regions` (D7), `start_window`, `term_seconds`,
+`target_rate` and `respond_by`.
 
-### D9 — Records are bounded
+- **`target_rate`** is the buyer's ceiling for one node's whole shape per hour, the listing
+  `asking_rate` object `{amount, asset, period}` on the same basis a listing's rate has for
+  its one shape.
+- **`term_seconds`** is in the listing's unit, so a seller compares it with its own
+  `max_duration_seconds`. Presenting months or weeks is the clients' concern.
+- **`start_window`** `{earliest, latest}` and **`respond_by`** are UTC instants as strings,
+  the form the listing's `available_until_utc` and the registry's `created_at` take; either
+  window bound may be omitted, and `earliest` is never after `latest`. An omitted
+  `respond_by` is set by the registry (D19), which always reports it.
+- **`sla`** is a typed listing field, so D4 makes it a requirement, read as a minimum.
+- Settlement mechanism, dispute authority, early-termination rights, deposits and payment
+  schedules are not structured: no marketplace deal follows (D21), and a buyer states a
+  preference in the note.
 
-The response deadline is at most a configurable horizon from the time it is set. Every
-array and string an RFQ carries is bounded, the registry bounds request bodies, and
-configurable caps limit the open RFQs and the pending responses a principal holds. The
-caps catch runaway agents; admission (D2) is what makes abuse costly. Per-address rate
-limiting is the hosting edge's, not the registry's.
+Rejected: a term as `{count, unit}`, which nothing on the listing side compares with; epoch
+seconds on the wire, which the registry uses only on its administrator's time route.
 
-### D10 — An operator can take an RFQ down
+### D7 — One name for where compute is: region
 
-The registry's operator can take an RFQ down. Its shape is this design's open question.
+The concept has one name. A region is an ISO 3166-1 alpha-2 country, a UN M49 area, or a
+cloud-region code, written as a bare code whose form gives its kind: two letters a
+country, three digits an M49 area, and anything else matching `[A-Za-z0-9._-]{1,64}` and
+neither of the first two forms a cloud-region code. An RFQ carries `regions`, at most 32
+alternatives it would accept; a listing keeps its single `region`, free text until
+`search-rfqs-in-the-database` gives it a code's value. Bare codes keep the listing field's
+type, so that change alters values, not shape.
 
-### D11 — The flow ends at the introduction
+Countries and M49 areas match by containment (D8); a cloud-region code matches only
+itself, with no geographic mapping. The code tables are a packaged snapshot with its source
+and version, so search never depends on an upstream service; planning confirms the source's
+licence — the UN M49 table or CLDR's territory containment — before choosing it.
 
-No price, payment, reservation or provisioning follows from an RFQ or an introduction.
+Rejected:
+
+- `locations` beside `region`: two names for one concept.
+- Typed `{kind, code}` objects: they change the listing field's type when listings align.
+- Aligning listings in this change: it takes `search-rfqs-in-the-database`'s work and adds
+  storefront publication's boundary.
+- GeoNames cities and cloud-region geography from provider catalogues: several data sources
+  to keep. They are recorded as an unowned gap in the change index.
+
+### D8 — Sellers search in their own direction
+
+The declaration's filters are projected from the listing filter specification and joined by
+filters the registry owns for the demand fields.
+
+| Listing filter | RFQ filter |
+|---|---|
+| `in` over an eligible `listing_resource` field (categorical or boolean) | The same name and op over `requirements` |
+| Any filter over an eligible numeric field, whatever its op | A range over `requirements`, its bare name the upper bound — requests a seller's capacity covers — with `_min` and `_max` aliases, so `sla_min=90.0` finds RFQs requiring at least 90.0 |
+| The asking-rate range | `target_rate` over `$.target_rate.amount`, its bare name the lower bound — buyers paying at least a seller's floor — with `target_rate_max`; both co-require `target_rate_asset` and `target_rate_period` |
+| Settlement, escrow and oracle filters | Not projected |
+
+The registry's own filters: `node_count` and `term_seconds` as ranges with bare upper
+bounds; `region` over `$.regions[*]`; and `start_from` over `$.start_window.latest`, a lower
+bound — "I can start on X" finds RFQs whose latest start is at or after X.
+
+Two value types join the filter grammar. **`utc_instant`** compares parsed UTC instants and
+refuses a malformed value in a query or a document. **`region`** checks that each value has a
+region code's form and matches by containment: a query value matches an RFQ region it equals,
+contains, or is contained by, so `region=DE` finds RFQs stating `DE`, `155`, `150` or `001`,
+and `region=150` finds `150`, its members and `001`; a cloud-region code matches only itself.
+The query compiler passes a `region` filter's values as `in`; only the registry expands them.
+
+An omitted requirement fails a specific filter (`on_missing: fail`), so a specific search
+returns RFQs that state what it asks for, and a seller finds open-ended RFQs by browsing
+without that filter. `start_from` passes an RFQ with no `latest`, which states no limit. The
+note is in no filter.
+
+Paging follows listing search: `limit` (default 50, at most 200) and `offset`, newest first
+with the RFQ id breaking ties, answered `{items, count}`.
+
+Rejected: keeping each listing filter's op, which leaves numeric fields such as `sla` exact;
+omitted requirements passing specific filters, which floods every specific search with
+blank RFQs; no date filter.
+
+### D9 — The listing schema v10 bounds assets and adds `sla_min`
+
+The compute filter specification moves to version 10. Every `asset` in the listing schema —
+`pricing.asking_rate.asset`, each `pricing.rate_structure` entry's `asset`, and
+`settlement_options[].price.asset` — must match `^[A-Za-z0-9:._-]{1,66}$`, which admits a
+currency code, a ticker or a `0x` address, so an asset carries no free text in a list. A
+retained listing is still served; its next republication must fit. Listings gain an additive
+`sla_min` range filter, a buyer's lower bound beside the exact `sla`.
+
+Each storefront checks its declared asking rates and settlement option prices against the
+same pattern before publishing, holding a pool whose declaration fails as a malformed
+asking-rate declaration holds it today, so a seller learns at configuration rather than at
+publication. The pattern is one constant in the asking-rate contract the storefronts read
+(`kit/resource-pools-contracts`) beside the filter specification's copy.
+
+Rejected: bounding the asset only in the RFQ declaration, which lets listings and RFQs
+diverge.
+
+### D10 — Two consents bound to what each party was shown
+
+A respondent submits a chosen contact and consents to share it with the buyer if selected;
+the buyer submits its contact and consents when it selects that response, which completes
+the introduction with no further step. Each consenting write names what its sender was
+shown, and the registry refuses it when that is no longer current:
+
+```json
+{"counterparty": "rp_9c41e0a7",
+ "consent": true,
+ "disclosed": {"retention": {"window_seconds": 2592000, "basis": "current_policy",
+                             "scope": "introduction_record"},
+               "latest_respond_by": "2027-02-25T00:00:00Z"},
+ "contact": {"email": "capacity@provider.example"},
+ "node_count": 40}
+```
+
+A changed counterparty is refused `rfq_counterparty_changed`; a changed retention
+disclosure, or for a response a changed `latest_respond_by`, `stale_disclosure`. `consent`
+is the literal `true`. A selection names the respondent's reference and the retention
+disclosure.
+
+The buyer may select several respondents to one RFQ; each introduction is private to its
+pair, and the RFQ stays open until closed, expired or taken down. One response per
+respondent is pending per RFQ, held by a partial unique index, not by a check before an
+insert. A response may state a node count up to the RFQ's; to an RFQ stating none it may
+state a count or none, an expression of interest. A count reserves nothing. A respondent may
+withdraw a pending response and the buyer may dismiss one; selection, withdrawal, dismissal,
+closure and takedown of one response settle exactly once.
+
+An agent acts through the CLI on its user's profile, which the registry cannot tell from the
+user; what authorizes it is the workspace's permission. The CLI previews the counterparty,
+the disclosure and the contact and asks to confirm; non-interactively it takes them as
+explicit inputs (`--counterparty`, `--contact-file`, `--consent`), echoes the disclosure it
+read, and answers in JSON with `--json`.
+
+Rejected: a bare consent flag, which lets a consent outlive what it consented to; refusing
+contact sharing without a terminal, which protects nothing; an agent credential the registry
+checks, which needs keys each device holds and the role goal.
+
+### D11 — Contacts live in introduction custody
+
+A respondent's contact is held through custody's `hold`, under the response id as its held
+id. Withdrawal, dismissal, closure and takedown discard it through `discard` in the same
+transaction as their own state change. Selection promotes it through `promote` into a new
+introduction beside the buyer's contact, whose id is the RFQ introduction's id. Introduction
+read and end call custody's read and `end`.
+
+A third registry worker, `rfq_deadline`, discards the held contact of every pending
+response whose RFQ has reached its deadline, every five minutes by default and at startup
+before any RFQ route is served, so a contact is gone within an hour of the deadline while the
+registry is healthy; a pending response reads as `expired` the moment the deadline passes,
+by the registry's clock. The same worker purges ended RFQs (D19).
+
+Rejected: discarding held contacts only when the RFQ is next read, which keeps them for an
+RFQ nobody reads again.
+
+### D12 — The registry composes introduction custody
+
+The registry implements custody's host contract (custody D11, D17–D19, D22, D26):
+
+- **Schema.** An Alembic revision creates custody's tables from custody's own statements.
+  Custody gains its PostgreSQL DDL, the one-way trigger as a PL/pgSQL trigger function, and a
+  PostgreSQL gate runs the registry's integration suite and custody's store tests on
+  PostgreSQL — the registry's first.
+- **Keyset.** `REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE`, a file the registry's profile
+  names, as the registry reads its other credentials. With RFQs on, a missing or unusable
+  keyset, or one lacking a key a stored contact names, refuses startup naming the setting or
+  the key ids.
+- **Retention.** `REGISTRY_INTRODUCTION_RETENTION_SECONDS`, default 2,592,000 (30 days),
+  positive; `indefinite` is refused, since the registry holds contacts as a party to neither
+  side.
+- **Workers.** `introduction_retention`, `introduction_rekey` and `rfq_deadline`, each on its
+  own timer reading the process time source, each with
+  `/admin/lifecycle/<loop>/pause|resume|run-cycle|preview` behind the administrator key and
+  its status in `/admin/status`. The registry's injected time (`TIME_SOURCE`,
+  `POST /admin/time`) lets tests move the clock and step them.
+- **Startup sweep.** Whenever RFQs are on, the retention sweep runs until nothing is eligible
+  before any RFQ route is served.
+- **Restore redaction.** `registry-migrate --redact-restored-introductions [--preview]`
+  redacts every introduction and discards every held contact, closing pending responses as a
+  takedown does, in one transaction. It reads no keyset.
+- **Operator deletion.** `DELETE /admin/introductions/{id}` deletes one introduction, as on
+  the storefronts.
+- **Deployment.** See D13.
+
+Rejected: a registry custody stack of its own, which the 2026-11-27 review removed.
+
+### D13 — An explicit switch: off in the service, on in the deployment
+
+`REGISTRY_RFQS_ENABLED` is false by default in the service. The registry chart's default
+values enable it and mount the keyset from a Secret; its values schema refuses a values file
+that enables RFQs and names no keyset Secret, so the fault shows at render. The chart's
+`local-values.yaml`, the compose stacks and the lanes carry a committed public development
+keyset under `dev-env/registry/`.
+
+With RFQs on, the registry serves the RFQ routes and runs all three workers. With them off it
+needs no keyset and no RFQ setting: the RFQ routes answer the signed `operation_not_served`,
+`/rfqs/filter-spec` is not served, and the descriptor states that RFQs are not offered. A
+registry switched off winds down rather than refusing anything: it starts whatever custody
+still holds, and keeps running the retention sweep and the deadline worker, which need no
+keyset, with their controls; re-encryption, which needs the keyset, does not run. Turning
+RFQs back on sweeps before any RFQ route is served.
+
+Rejected:
+
+- Every registry hosting RFQs: every operator would provision a keyset and hold contacts,
+  and every upgraded 0.4.0 registry would refuse to start until given one.
+- Enabling RFQs from the filter specification, which joins a vocabulary to a decision about
+  holding contacts.
+- Refusing to start with RFQs off while custody holds contacts: a wind-down would need more
+  guidance and administrator functions.
+- Running nothing while RFQs are off: contacts would outlive the window their parties were
+  shown.
+
+### D14 — The window is disclosed in the descriptor and at reveal
+
+The descriptor always carries `rfqs`, its `offered` value fixing which fields follow:
+
+```json
+"rfqs": {"offered": false}
+```
+
+```json
+"rfqs": {"offered": true,
+         "retention": {"window_seconds": 2592000, "basis": "current_policy",
+                       "scope": "introduction_record"}}
+```
+
+`retention` is custody's disclosure value, and every reveal carries the same value. The
+CLI's response and selection previews read it from the descriptor, and the request echoes it
+(D10). Every client learns whether a registry offers RFQs before it signs a write. The strict
+descriptor model gains the field, so a 0.4.0 client refuses the new descriptor, as
+`accountIssuers` already made it do; before 1.0.0 nothing is owed.
+
+Rejected: the disclosure in each RFQ's detail, redundant with one registry-wide policy.
+
+### D15 — Only the deadline is editable
+
+A buyer may move the deadline of an open RFQ within `latest_respond_by`, fixed at creation
+as the creation time plus the configured horizon (D19); pending responses keep their
+consent, and a respondent's preview shows the current and the latest deadline, so its
+consent covers the whole interval. Any other change is made by closing the RFQ and posting a
+new one; closing may name the replacement, which must be the same buyer's RFQ in the same
+registry, so respondents find it. A deadline that has passed is terminal. Version,
+ownership and the deadline are checked inside the write transaction, so a stale move or a
+race with closure cannot change the outcome.
+
+Rejected: editing any field with terms revisions and a reconfirmation route, whose
+reconfirmation was a new response, so revisions bought only a stable identifier.
+
+### D16 — The registry keeps proof of authorship and consent, for its administrator
+
+The registry keeps the request record — every value the signature covered, the certificate
+included when the request carried one — of each create, respond and select, in
+`rfq_write_records` keyed to the RFQ and the response and purged with them. A respond or
+select record also keeps the request's content digest, so its signature verifies without its
+body; their bodies carry contacts and are never kept. The create's body is stored verbatim as
+text and is the RFQ's only copy, parsed when served with the registry's fields laid over it
+from columns; it is text, not a JSON column, because a PostgreSQL `jsonb` column would
+reformat the bytes the signature covers.
+
+No party route serves a record. The administrator's RFQ read (D17) returns them, so an
+operator can show who signed what was published and that each contact was shared with
+consent.
+
+Rejected:
+
+- Records served to every reader, as listings serve theirs: no deal is held to an RFQ, and
+  every reader would learn the buyer's principal and account, breaking D3's opaque
+  references.
+- Records served to the party that signed: no reader needs them.
+- The owner's principal and account as columns, with no record: authorship of the note
+  would rest on the registry's word.
+- Records of every write: close, the deadline move, withdrawal and dismissal publish nothing
+  and disclose nothing.
+- Canonical JSON required of clients: the canonicalizer would be pinned for every record
+  kept.
+
+### D17 — An operator can take an RFQ down
+
+`POST /admin/rfqs/{rfq_id}/takedown`, behind the administrator key, closes the RFQ's pending
+responses and discards their held contacts in one transaction, and leaves completed
+introductions as they are; custody's operator deletion (D12) removes one introduction where
+that is wanted. Parties see the state `taken_down`, distinct from `closed`; non-parties see an
+unknown RFQ. No reason is recorded or shown (Open Questions). A takedown is final, a repeat
+converges, and it frees the owner's open-RFQ slot. `GET /admin/rfqs/{rfq_id}` returns the
+RFQ, its responses' states and D16's records, never a contact. The registry client gains both
+calls, and the operator handbook the procedure.
+
+Rejected: leaving pending responses pending until the deadline; ending every introduction of
+the RFQ, which ends honest pairs' access when an RFQ is taken down for its note; a restore
+operation, out of scope.
+
+### D18 — Each route declares how an exact retry is resolved
+
+| Route | Exact retry | Why |
+|---|---|---|
+| create | `RECORDED` | A create keyed by nothing has a read showing it applied: `rfq.list_own`, the owner's RFQs |
+| deadline move, close, withdraw, dismiss, takedown | `RECORDED` | Absolute setters are never `RERUN` |
+| respond | `RECORDED` | Its answer carries no contact; `rfq.responses.list_own` is its read |
+| select | `RERUN` | A repeat is recognised by custody's introduction record, which `promote` answers; no contact is recorded |
+| introduction read and end | `RERUN` | As on the storefronts (custody D28) |
+| searches and reads | `RERUN` | |
+
+A `select` retry is answered as applied from custody's record before any check that governs
+only whether a new selection may apply, the deadline included. Each `RERUN` mutation is
+proven by the identity specification's test: the request, a later write to the same
+resource, then the request's exact retry, finding the later write intact.
+
+### D19 — Bounds, caps and retention
+
+| Setting | Default | Bound |
+|---|---|---|
+| Default deadline | 30 days after creation | Within the horizon |
+| `REGISTRY_RFQ_MAX_HORIZON_SECONDS` | 90 days | At least the default deadline; fixes `latest_respond_by` at creation |
+| `REGISTRY_RFQ_MAX_OPEN_PER_PRINCIPAL` | 100 | Checked in the creating transaction |
+| `REGISTRY_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL` | 100 | Checked in the creating transaction |
+| `REGISTRY_RFQ_RETENTION_SECONDS` | 90 days after an RFQ ends | At least the introduction window; startup refuses a shorter value |
+
+Field bounds: the note at most 1,000 characters (D5); `regions` at most 32 (D7);
+`node_count` 1 to 1,000,000; `term_seconds` 3,600 to 315,360,000; requirements typed and
+closed (D4); assets by D9's pattern; contacts by custody's validator (16 entries, values of
+at most 512 characters). The caps catch runaway agents; admission (D2) is what makes abuse
+costly.
+
+A closed, expired or taken-down RFQ, its responses and its records are purged by
+`rfq_deadline` once the retention has passed since it ended, so parties keep their terminal
+history that long, state kept for audit being retained by time
+([`persistence.md`, "State kept for notification or audit is retained by time"](../../../docs/guidance/engineering/persistence.md#state-kept-for-notification-or-audit-is-retained-by-time)).
+
+### D20 — This change adds no request-body limit
+
+An RFQ's stored size is bounded by its schema (D19). What the registry reads is not: the
+admission core's wrapper buffers every request body whole, through `tools/request-replay`'s
+`read_body`, before routing, signature checks or schema validation, on every authority. RFQs
+add no exposure beyond what every route already has, and the limit belongs to registry write
+hardening, which needs more granularity than one limit. The registry-discovery companion's
+"current limit" names the unbounded read ahead of admission, and the change index's
+write-hardening row names the shared reader.
+
+Rejected: one registry-wide limit before admission; a ceiling in the shared reader now; an
+edge limit the deployment guidance requires, which no repository stack could check.
+
+### D21 — The flow ends at the introduction
+
+No price, payment, reservation or provisioning follows from an RFQ or an introduction. The
+parties arrange any contract themselves.
+
+### D22 — Verified against the account double, with no live hosted step
+
+Lanes against `tools/account-lane-double` prove the flow end to end; the double mirrors the
+published contract, and the hosted service was shown to match it on the certificate path. A
+live RFQ module is the web application's work when it adds RFQs.
+
+This change's RFQ writes are the first routes granting to accounts, so its integration tests
+close `add-buyer-account-login`'s raw-call debt (its D14, and triage of its review
+`40-implementation`, F1) under
+[`integration-tests.md`, "No raw calls: the typed client is the contract"](../../../docs/guidance/engineering/integration-tests.md#no-raw-calls-the-typed-client-is-the-contract):
+through the registry's typed client and its certificate source, an RFQ write sent with a
+certificate and no key is admitted and attributed to its account, and one sent with no grant
+raises `AdmissionRequiredError` naming `write_key` and `account`; the CLI's explanation of
+that refusal is proven against the composed registry. The mounted route's happy-path and
+policy cases in `core/registry/tests/integration/test_write_admission.py` move onto the RFQ
+routes through the client; raw calls remain only as rejection-path tests asserting status
+codes alone, commented as such.
+
+Rejected: a live hosted run gating the change, or built but not required. The login it would
+exercise is qualified, and what is new on the RFQ path is registry code the lane runs.
+
+### D23 — Implementation starts from `dev`; the abandoned branch is reference
+
+Nothing merges from `feat/buyer-compute-rfqs`: its modules import what `dev` removed and its
+migrations fork the chain. Implementation reads these sections of it:
+
+- the registry's `rfq_requests` and `rfq_responses` modules: the RFQ row as the write lock,
+  per-record `version` checks, derived open, closed and expired states, opaque per-RFQ party
+  references;
+- the table shapes of its `20261122_002` and `20261122_003` revisions, without terms
+  revisions, contact payloads, introduction cutoffs and receipts;
+- the race structure of the registry's `test_rfq_contact_transactions` integration tests;
+- the command set of the buyer's `rfq_cli` module, without full edit and reconfirm;
+- its two lane scenarios' shape: a buyer and two respondents, one partial.
+
+The pull request's review found, and the reimplementation avoids: the one-pending rule never
+contended in a test and checked before insert; PostgreSQL variants that never ran; lane
+scenarios placed to escape the loop-hold rule; a worker seam patching a class attribute;
+partial configuration silently disabling RFQs; a non-secret setting in the Secret profile;
+guards nothing can trigger; thick controllers.
+
+### Implementation cadence
+
+Four implementation sessions in one review round, in this order:
+
+1. **The contracts.** Listing schema v10 (D9) with the storefronts' check; the filter
+   grammar's `utc_instant` and `region` value types, the region tables and the compiler's
+   handling of both (D7, D8); the derived declaration (D4); the switch and the descriptor's
+   `rfqs` (D13, D14).
+2. **The buyer's side.** RFQ storage; create, read, search, `list_own`, the deadline move
+   and close with their bounds and caps (D15, D19); D16's records; the typed client and the
+   buyer's CLI commands; the typed-client proof of account-granted writes (D22).
+3. **Custody.** Custody's PostgreSQL DDL and the registry's PostgreSQL gate; the registry's
+   composition — keyset, the three workers and their controls, the startup sweep, restore
+   redaction, introduction deletion, the chart and the development keysets (D11–D13).
+4. **Introductions.** Responses, consent binding, withdrawal, dismissal and selection (D10);
+   introduction read and end; takedown and the administrator's read (D17); the purge of
+   ended RFQs; the respondent's and introduction CLI commands; the lane scenario.
 
 ## Open Questions
 
-### Q1 — Which listing terms an RFQ carries
+### Q1 — Takedown reasons
 
-D4 mirrors the listing's terms. Which of them a demand states — a target price in the
-listing's rate form, a settlement mechanism, a maximum duration, an SLA, a deposit — and
-how each is typed is open.
+Whether a takedown records a reason, in what form, and who sees it. The owner revisits it
+after studying how existing systems show takedown reasons, before any reason is implemented.
 
-### Q2 — How the listing schema validates demand
+### Q2 — The note's bound
 
-Whether the RFQ body embeds a listing-shaped resource validated by the listing schema, or
-the registry derives an RFQ schema from the listing schema at startup, and where the
-demand's own fields are declared, is open. Test cases shared between packages ship in the
-producer's package.
-
-### Q3 — Region codes before listings carry them
-
-Listings name their region as free text today. Whether this change moves listings to the
-same codes, or RFQs carry codes first and `search-rfqs-in-the-database` aligns listings,
-is open. The source of the code lists (a packaged library or vendored data) needs a
-licence check.
-
-### Q4 — The takedown
-
-What a takedown does to pending responses and completed introductions, whether the RFQ
-reads as closed or as removed, what reason is recorded, and who may see it.
-
-### Q5 — Retries
-
-Mutations keep principal-scoped replay. Reads of a contact must reauthorize on every
-retry and store no body, as a route declared credential-capable does today. How this sits
-with the envelope and retention `redesign-authenticated-requests` settles is open.
-
-### Q6 — Bounds and caps
-
-The horizon, the field bounds, the body limit, and the default caps.
-
-### Q7 — What the branch's code keeps
-
-Which of the branch's registry modules, migrations, clients, CLI and tests carry forward.
-Its review findings against that code are recorded on pull request #401.
+The note is bounded at 1,000 characters (D5). Whether to widen it is revisited when registry
+write hardening is designed.
 
 ## Verification
 
-Integration tests prove the lifecycle, consents, races, bounds and admission against the
-real registry application, on SQLite and on PostgreSQL in a gate that runs both. A lane
-scenario runs a buyer and two respondents from posting to introduction through the
-buyer CLI.
-
-Carried from `add-buyer-account-login` (its D14; the triage of its implementation review
-`40-implementation`, F1): no registry route granted a write to an account there, so its
-proof of an account grant runs on a route its tests mount, signed by hand and sent as raw
-HTTP, outside the registry's typed client — debt under
-[`integration-tests.md`, "No raw calls: the typed client is the contract"](../../../docs/guidance/engineering/integration-tests.md#no-raw-calls-the-typed-client-is-the-contract).
-This change's RFQ writes are the first routes granting to accounts, so its integration
-tests close that debt: through the registry's typed client and its certificate source,
-an RFQ write sent with a certificate and no key is admitted and attributed to that
-account, and one sent with no grant raises `AdmissionRequiredError` with `accepts` naming
-`write_key` and `account`; the buyer CLI's explanation of that refusal is proven against
-the composed registry. The mounted route's happy-path and policy cases in
-`core/registry/tests/integration/test_write_admission.py` then move onto the RFQ routes
-through the client; raw calls remain only as rejection-path tests asserting status codes
-alone, commented as such.
+- **Unit:** the derivation of the declaration from the listing schema, its startup refusals
+  and the projection of each filter kind; the `utc_instant` and `region` value types,
+  containment in both directions, and a cloud code matching only itself; the region code
+  forms; the asset pattern; the storefronts' asking-rate check.
+- **Integration, against the real registry application on SQLite and, through the
+  PostgreSQL gate, on PostgreSQL:** create with every field omitted and with each present;
+  defaults, the horizon and the caps under concurrency; search with each filter, paging and
+  a stale `If-Match`; the reader views; the one-pending rule contended from two sessions;
+  selection racing withdrawal, dismissal, closure and takedown; stale consent refused; the
+  deadline worker, the retention sweep and the purge stepped through their controls under
+  injected time; the switch on and off, and switching off while custody holds contacts;
+  restore redaction; exact retries per D18; the records of D16; account-granted writes and
+  the `admission_required` refusal through the typed client (D22). Custody's store tests
+  run on PostgreSQL.
+- **Chart:** render tests for RFQs enabled by default, the keyset mount, and the refusal of
+  enabled RFQs without a keyset Secret.
+- **Lane:** on every pipeline run, a buyer logged in through the account double posts an RFQ
+  from the CLI to a gated registry pinning the double's issuer; two respondents logged in the
+  same way respond, one with a partial count; the buyer selects both; and each pair reads the
+  other's contact.
 
 ## Design promotion record
 
 | Accepted decision | Permanent location |
 |---|---|
-| D1–D11 | The new `buyer-compute-rfqs` capability's specification and companion; `openspec/specs/README.md` |
-| D2–D3 | `openspec/specs/registry-discovery/spec.md` |
-| D1, D4 | `docs/development/ARCHITECTURE.md`, a section on buyer RFQs and "Shared vocabulary and identities" |
-| D9 | `docs/development/DEPLOYMENT_AND_CONFIG.md`; `openspec/specs/registry-discovery/configuration.md` |
-| D10 | `docs/operator-handbook.md` |
-| Goal 9 | `docs/development/ROADMAP.md`, Goal 9 |
+| D1–D8, D10, D11, D13–D19, D21 | The new `buyer-compute-rfqs` specification and companion; `openspec/specs/README.md` |
+| D3, D4, D7–D9, D13, D14, D20 | `openspec/specs/registry-discovery/spec.md` and its companion |
+| D12, D13, D19 | `openspec/specs/registry-discovery/configuration.md`; `docs/development/DEPLOYMENT_AND_CONFIG.md` |
+| D12 | `openspec/specs/introduction-custody/spec.md`, its companion and configuration |
+| D9 | `openspec/specs/storefront-publication/spec.md` |
+| D1, D4, D7 | `docs/development/ARCHITECTURE.md`, "Shared vocabulary and identities" (RFQ, respondent, buyer reference, region) |
+| D12, D17 | `docs/operator-handbook.md` |
+| D10, D3 | `docs/buyer-quickstart.md` |
+| D13 | `docs/guidance/engineering/implementation.md`, "Operator lifecycle controls": a subsystem switched off winds down with reduced function and never refuses to start over state it left behind |
+| D6 | `docs/guidance/engineering/messaging.md`: values are stored and exchanged in canonical units; units people think in are the clients' presentation |
+| D22 | `docs/development/TESTING.md` (the RFQ lane); the new capability's `testing.md` |
+| D5, D21, Goal 9 | `docs/development/ROADMAP.md`, Goal 9 |
