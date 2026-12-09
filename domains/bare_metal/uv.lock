@@ -239,7 +239,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-resource-pools-contracts"
-version = "0.6.0"
+version = "0.7.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-kit-capability-admissibility" },
@@ -247,7 +247,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_resource_pools_contracts-0.6.0-py3-none-any.whl" },
+    { path = "arkhai_kit_resource_pools_contracts-0.7.0-py3-none-any.whl" },
 ]
 
 [[package]]

@@ -221,7 +221,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-bare-metal-storefront"
-version = "0.32.0"
+version = "0.33.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-bare-metal" },
@@ -265,7 +265,7 @@ dependencies = [
     { name = "uvicorn" },
 ]
 wheels = [
-    { path = "arkhai_bare_metal_storefront-0.32.0-py3-none-any.whl" },
+    { path = "arkhai_bare_metal_storefront-0.33.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -929,7 +929,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-resource-pools"
-version = "0.12.0"
+version = "0.13.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -940,7 +940,7 @@ dependencies = [
     { name = "sqlalchemy" },
 ]
 wheels = [
-    { path = "arkhai_kit_resource_pools-0.12.0-py3-none-any.whl" },
+    { path = "arkhai_kit_resource_pools-0.13.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -956,7 +956,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-resource-pools-contracts"
-version = "0.6.0"
+version = "0.7.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-kit-capability-admissibility" },
@@ -964,7 +964,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_resource_pools_contracts-0.6.0-py3-none-any.whl" },
+    { path = "arkhai_kit_resource_pools_contracts-0.7.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -1107,7 +1107,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-vms-listings"
-version = "0.10.1"
+version = "0.11.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-kit-alkahest" },
@@ -1118,7 +1118,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_vms_listings-0.10.1-py3-none-any.whl" },
+    { path = "arkhai_vms_listings-0.11.0-py3-none-any.whl" },
 ]
 
 [package.optional-dependencies]
@@ -1169,7 +1169,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-vms-storefront"
-version = "0.32.0"
+version = "0.32.1"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "alkahest-py" },
@@ -1229,7 +1229,7 @@ dependencies = [
     { name = "websockets" },
 ]
 wheels = [
-    { path = "arkhai_vms_storefront-0.32.0-py3-none-any.whl" },
+    { path = "arkhai_vms_storefront-0.32.1-py3-none-any.whl" },
 ]
 
 [[package]]

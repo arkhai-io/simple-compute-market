@@ -1,11 +1,13 @@
 """Listing assets and the SLA lower bound, through the canonical `RegistryClient`.
 
 The real registry app and its database, with `RegistryClient` over
-`ASGITransport` signing as the maker. Every asset a compute listing names is a
-code -- a currency code, a ticker or a `0x` address -- so a publication naming
-free text as an asset is refused by the registry's own schema, naming the
-field, while a listing stored before the bound is served as stored. The typed
-client does not check assets itself, so each refusal is the registry's.
+`ASGITransport` signing as the maker. A listing's asking-rate asset is a code --
+a currency code, a ticker or a `0x` address -- so a publication naming free text
+there is refused by the registry's own schema, naming the field, while a listing
+stored before the bound is served as stored. Rate-structure and settlement
+option price assets are their settlement mechanism's, such as the scaled code
+`USD/6`, and keep any non-empty string. The typed client does not check assets
+itself, so each refusal is the registry's.
 """
 
 from __future__ import annotations
@@ -63,32 +65,31 @@ async def test_free_text_in_an_asking_rate_asset_is_refused_naming_the_field(reg
     assert "prose-rate" not in {str(row.id) for row in page.listings}
 
 
-async def test_free_text_in_a_rate_structure_asset_is_refused_naming_the_field(registry_client):
-    pricing = {**_rate("USD"), "rate_structure": {"gpu": [{"asset": "US dollars", "rate": "2", "per": "hour"}]}}
-
-    body = await _refusal(registry_client, _listing("prose-structure", pricing=pricing))
-
-    assert "pricing.rate_structure.gpu[0].asset" in body
-
-
-async def test_free_text_in_a_settlement_option_price_is_refused_naming_the_field(registry_client):
-    body = await _refusal(registry_client, _listing("prose-option", options=[_priced_option("US dollars")]))
-
-    assert "settlement_options[0].price.asset" in body
-
-
 @pytest.mark.parametrize("asset", ["USD", _TOKEN])
-async def test_a_code_or_an_address_is_accepted_as_an_asset(registry_client, asset):
+async def test_a_code_or_an_address_is_accepted_as_an_asking_rate_asset(registry_client, asset):
+    await registry_client.publish_listing(_listing("coded", pricing=_rate(asset)))
+
+    fetched = await registry_client.get_listing("coded")
+    assert fetched.extra["pricing"]["asking_rate"]["asset"] == asset
+
+
+async def test_mechanism_assets_in_a_scaled_code_are_accepted_and_served_unchanged(registry_client):
+    """A shape-priced listing settled through a mechanism whose assets are
+    scaled codes publishes its family rates and option price in that form."""
+    structure = {"gpu": [{"asset": "USD/6", "rate": "2000000", "per": "hour"}]}
     request = _listing(
-        "coded", pricing={**_rate(asset), "rate_structure": {"gpu": [{"asset": asset, "rate": "2", "per": "hour"}]}},
-        options=[_priced_option(asset)],
+        "scaled", pricing={**_rate("USD"), "rate_structure": structure}, options=[_priced_option("USD/6")]
     )
 
     await registry_client.publish_listing(request)
 
-    fetched = await registry_client.get_listing("coded")
-    assert fetched.extra["pricing"]["asking_rate"]["asset"] == asset
-    assert fetched.settlement_options[0]["price"]["asset"] == asset
+    fetched = await registry_client.get_listing("scaled")
+    assert fetched.extra["pricing"]["rate_structure"] == structure
+    assert fetched.settlement_options[0]["price"]["asset"] == "USD/6"
+    page = await registry_client.list_listings(limit=100)
+    (searched,) = [row for row in page.listings if str(row.id) == "scaled"]
+    assert searched.extra["pricing"]["rate_structure"] == structure
+    assert searched.settlement_options[0]["price"]["asset"] == "USD/6"
 
 
 async def test_sla_min_returns_listings_at_or_above_the_bound(registry_client):

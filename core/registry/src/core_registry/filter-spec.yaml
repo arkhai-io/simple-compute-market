@@ -54,13 +54,17 @@ listing_shape:
   # prohibition's `description` names its replacement, which the publication
   # refusal quotes.
   #
-  # v10: every asset a listing names -- `pricing.asking_rate.asset`, each
-  # `pricing.rate_structure` entry's, and each settlement option price's --
-  # matches `^[A-Za-z0-9:._-]{1,66}$`, which admits a currency code, a ticker
-  # or a `0x` address and no free text, so an asset reads as a code wherever a
-  # listing is shown. A listing stored before is served as stored; its next
-  # publication must fit. The storefronts check the same pattern before they
-  # publish (`market_resource_pools_contracts.ASSET_PATTERN`).
+  # v10: the asking-rate asset, the one asset a buyer compares across
+  # listings, matches `^[A-Za-z0-9:._-]{1,66}$`, which admits a currency code,
+  # a ticker or a `0x` address and no free text. A rate-structure entry's asset
+  # and a settlement option's price asset are a settlement mechanism's -- a
+  # shape-priced clause composes its rate from family rates in its own asset,
+  # such as the scaled code `USD/6` -- so they keep any non-empty string, and
+  # what such an asset may be is its mechanism's to say. A listing stored
+  # under an earlier version is served as stored; its next publication must
+  # fit. The storefronts
+  # check the asking-rate asset against the same pattern before they publish
+  # (`market_resource_pools_contracts.ASSET_PATTERN`).
   required: [listing_id, listing_resource, storefront_url]
   not:
     anyOf:
@@ -203,7 +207,13 @@ listing_shape:
           required: [amount, asset, period]
           properties:
             amount: {type: string, pattern: '^(0|[1-9][0-9]*)(\.[0-9]+)?$'}
-            asset: {type: string, pattern: '^[A-Za-z0-9:._-]{1,66}$'}
+            asset:
+              type: string
+              pattern: '^[A-Za-z0-9:._-]{1,66}$'
+              # The registry's validator searches a pattern with Python's `re`,
+              # whose `$` also matches before a final newline, so a newline is
+              # refused on its own.
+              not: {pattern: "\n"}
             period: {type: string, enum: [hour]}
         # The resolved per-family rates the seller prices shapes from, keyed
         # by family. The schema names no family: which families a listing's
@@ -217,7 +227,7 @@ listing_shape:
               additionalProperties: false
               required: [asset, rate, per]
               properties:
-                asset: {type: string, pattern: '^[A-Za-z0-9:._-]{1,66}$'}
+                asset: {type: string, minLength: 1}
                 rate: {type: string, pattern: '^[0-9]+([.][0-9]+)?$'}
                 per: {type: string, minLength: 1}
     accepted_escrows:
@@ -258,7 +268,7 @@ listing_shape:
             additionalProperties: false
             required: [asset, rates]
             properties:
-              asset: {type: string, pattern: '^[A-Za-z0-9:._-]{1,66}$'}
+              asset: {type: string, minLength: 1}
               rates:
                 type: array
                 items:
