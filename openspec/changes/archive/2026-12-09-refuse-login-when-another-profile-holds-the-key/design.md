@@ -107,6 +107,12 @@ The specification's name refusal follows the code: it applies to the name the ne
 profile would take, `--profile`'s or `account`, naming both principals for an active
 profile and the retirement for a retired one.
 
+As implemented, the retired name's refusal takes the layout every composed refusal of
+login shares rather than the example's single line — "…is retired; nothing was stored,
+and <D3's sentence>." with the remedy on its own line — since D3 puts the session
+sentence in it. The remedies' commands quote the profile name with `shlex.quote`, since
+a name may hold spaces.
+
 Rejected: checking after the name check, which keeps the false message; checking only
 primaries, which leaves the store's refusal reachable through a retained key; a message
 per kind of holder, where only the binding's description differs; reactivating a
@@ -184,8 +190,22 @@ days in the account double — and a refresh token fetches the account's private
 writeback. A buyer working through D1's remedy logs in more than once, and each refused
 attempt would otherwise leave a session behind.
 
+As implemented, the four failures are one tuple, `ACCOUNT_FAILURES`, in
+`core_buyer.account_login`, which login's handler and the CLI's account handler both
+catch, so the two cannot drift apart. A composed refusal places the session sentence
+between what was refused and the remedy; any other refusal has it appended to its
+message, keeping its type and attributes.
+
 Rejected: leaving the session to lapse, as today; revoking on D1's refusal alone, which
 leaves the other refusals after sign-in leaving theirs with no reason to differ.
+
+Left as it was: an interrupt raised inside a keyring backend's write is wrapped as
+`CredentialProviderError`, as the provider wrapped it before this design, so login
+revokes on it; changing that lies outside this decision (pre-closeout review 24, F1's
+fresh-context check). The certificate refresh drops a refused refresh answer's rotated
+token, a defect predating this change that only an issuer breaking RFC 6749 §5.1
+reaches; the owner accepted leaving it, and it is an unowned row in
+`openspec/changes/README.md` (implementation review 16, F1's triage).
 
 ### D4 — The holder is found by one kit function, checked by login and guarded below it
 
@@ -195,7 +215,10 @@ leaves the other refusals after sign-in leaving theirs with no reason to differ.
   `Identity`, whose models refuse an unknown scheme or a malformed identifier when they
   are built, and like the module's other store functions it does not check its
   arguments' types at runtime. `rotate_profile`'s check that a replacement principal
-  belongs to no other profile is the same rule and may call it.
+  belongs to no other profile is the same rule and calls it. Doing so changes one
+  behaviour, for a state only a hand-written store holds — a retired profile keeping a
+  retained principal: rotation follows the store's rule that a retired profile holds
+  nothing, where its own loop refused.
 - `BuyerProfileService.profile_holding(principal)` answers it over a fresh load, beside
   `account_profile` and `profile_named`, the queries login already decides through.
   `AccountLogin.login` makes D1's check with it and composes the refusal, since only
@@ -293,9 +316,12 @@ keyring raises after writing keeping the new session, unrevoked.
 
 | Accepted decision | Permanent location |
 |---|---|
-| D1 | `openspec/specs/marketplace-identity/spec.md`, "Login writes the account key into an account-bound profile"; `openspec/specs/marketplace-identity/architecture.md`, "Account login and the account service" |
-| D2 | `openspec/specs/marketplace-identity/architecture.md`, "Account login and the account service" (the remedy, and that a binding is fixed once bound) |
-| D3 | `openspec/specs/marketplace-identity/spec.md`, "Login writes the account key into an account-bound profile"; `openspec/specs/marketplace-identity/architecture.md`, "Account login and the account service" |
-| D4 | `openspec/specs/marketplace-identity/architecture.md`, "Local buyer profile boundary"; the typed failure in `openspec/specs/marketplace-identity/spec.md`, "Durable local buyer profiles separate metadata from credentials" |
-| D5 | No permanent destination |
-| D6 | `openspec/specs/marketplace-identity/spec.md`, "Durable local buyer profiles separate metadata from credentials"; `openspec/specs/marketplace-identity/architecture.md`, "Local buyer profile boundary" |
+| D1 — login refuses a held key before its name check; the retired name's and the retired bound profile's refusals | `openspec/specs/marketplace-identity/spec.md#requirement-login-writes-the-account-key-into-an-account-bound-profile` (by the archive); `openspec/specs/marketplace-identity/architecture.md#account-login-and-the-account-service` |
+| D2 — a profile bound under another issuer is retired, not rebound; a binding is fixed once bound | `openspec/specs/marketplace-identity/architecture.md#account-login-and-the-account-service` (the remedy is in the refusal, so `docs/buyer-quickstart.md` gains nothing) |
+| D3 — a refused login revokes its newest refresh token; `RefreshAnswerRefused`; the keyring provider's read-back | `openspec/specs/marketplace-identity/spec.md#requirement-login-writes-the-account-key-into-an-account-bound-profile` (by the archive); `openspec/specs/marketplace-identity/architecture.md#account-login-and-the-account-service`; the read-back in `openspec/specs/marketplace-identity/architecture.md#local-buyer-profile-boundary` |
+| D4 — `principal_holder`, the service's query and guard, the store's invariant failing as `ProfileStoreError` | `openspec/specs/marketplace-identity/architecture.md#local-buyer-profile-boundary`; the typed failure in `openspec/specs/marketplace-identity/spec.md#requirement-durable-local-buyer-profiles-separate-metadata-from-credentials` (by the archive) |
+| D5 — implementation cadence | No permanent destination: it ordered this change's work alone |
+| D6 — a failed mutation deletes only the secrets the store does not name; the secret-file provider's attempted removal | `openspec/specs/marketplace-identity/spec.md#requirement-durable-local-buyer-profiles-separate-metadata-from-credentials` (by the archive); `openspec/specs/marketplace-identity/architecture.md#local-buyer-profile-boundary` |
+| Roadmap currency | No edit: `docs/development/ROADMAP.md`'s Goal 9 account-login paragraph states no refusal this change adds or removes, and the change closes no gap row |
+| Campaign index currency | `openspec/changes/README.md`: this change's row set to `in closeout`, its notes compressed, and its link pointed at the archived directory; the campaign graph line and paragraph naming it unchanged |
+| Capability index | No edit: `openspec/specs/README.md` already lists `marketplace-identity`, which has no `index.md` |
