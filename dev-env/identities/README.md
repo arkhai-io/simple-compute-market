@@ -13,7 +13,9 @@ Committing the development values is what lets anyone — a contributor, a fork,
 or a CI job with no repository secrets — run `make -C e2e-tests test-e2e`.
 Beside it, `dev-env/registry/` holds the registries' profiles and
 `dev-env/provisioning/` the provisioning services' site profiles, public
-development values of the same kind, each labelled inline.
+development values of the same kind, each labelled inline but the registries'
+custody keyset, which its JSON format cannot label and "The introduction custody
+keysets" below documents.
 
 ## Why the credential files carry no comment
 
@@ -148,6 +150,18 @@ holding a real contact never runs with one.
 | `bob.storefront.secrets.toml` | `1524756969` | Bob's storefront in the VM lane and the full local stack, and, copied by `make -C helm topology-secrets` into `arkhai-bob-runtime`, release 1's storefront in the local cluster |
 | `bare-metal.storefront.secrets.toml` | `351657348` | the bare-metal storefront in the bare-metal lane, and, copied by the same target into `arkhai-bare-metal-storefront-runtime`, release 2's storefront in the local cluster |
 | `alice.storefront.secrets.toml` | `1368773507` | Alice's storefront in the VM lane and the full local stack, once her configuration composes contact exchange; it does not today |
+
+The registries hold the contacts of their RFQ introductions in custody too, under one
+shared keyset of the same kind, `dev-env/registry/introduction-custody-keyset.json`
+(primary key id `951380458`), generated and committed the same way. A registry with
+RFQs on refuses to start without a usable keyset, so every registry profile here
+turns RFQs on (`REGISTRY_RFQS_ENABLED=true`) and names the file
+`REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE` reads,
+`/run/secrets/arkhai/introduction-custody/keyset`, where each stack's development
+overlay mounts the keyset read-only; `make -C helm topology-secrets` copies it into
+the Secret `arkhai-registry-introduction-custody`, which `helm/local-values.yaml`
+names for release 1's registry and, when enabled, its API-credit alias. It is as
+public as the storefronts'.
 
 The credits storefront composes no contact exchange, so
 `api-credits.storefront.secrets.toml` holds no keyset. Rotating a keyset —

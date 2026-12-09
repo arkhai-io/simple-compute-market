@@ -162,6 +162,13 @@ api-credits-registry:
       name: arkhai-api-credits-registry-identity
       key: credential
 
+  # Its own introduction custody keyset, beside its own signer.
+  rfqs:
+    enabled: true
+    keysetSecret:
+      name: arkhai-api-credits-registry-introduction-custody
+      key: keyset
+
   descriptor:
     baseUrl: "http://localhost:8082"
     displayName: "Local API Credits Registry"

@@ -19,12 +19,16 @@ LOCAL_VALUES := local-values.yaml
 # Secrets the release's workloads read with the default values, which the chart
 # never creates: they are provisioned out of band (for local development,
 # `make topology-secrets` creates them). Enabling api-credits-registry adds
-# arkhai-api-credits-registry-identity. Under $(LOCAL_VALUES), which configures
+# arkhai-api-credits-registry-identity and, with the default values,
+# arkhai-api-credits-registry-introduction-custody; $(LOCAL_VALUES) points both
+# registries at arkhai-registry-introduction-custody, their RFQ introductions'
+# custody keyset. Under $(LOCAL_VALUES), which configures
 # Bob for payments, arkhai-bob-runtime's overlay also holds his payments key,
 # his introduction custody keyset and his credential toward the mediation double
 # the release's registry recommends, and the registry reads its administrator
 # key from arkhai-registry-runtime.
-LOCAL_SECRETS := arkhai-registry-identity arkhai-registry-runtime arkhai-bob-identity \
+LOCAL_SECRETS := arkhai-registry-identity arkhai-registry-runtime \
+	arkhai-registry-introduction-custody arkhai-bob-identity \
 	arkhai-bob-runtime arkhai-provisioning-identity arkhai-provisioning-runtime
 # ConfigMaps the release's workloads read under $(LOCAL_VALUES) and no chart
 # creates, provisioned out of band the same way: the storefronts' CA bundle,
@@ -45,6 +49,10 @@ BOB_COMPOSE_SECRETS_FILE := ../dev-env/identities/bob.storefront.secrets.toml
 # introduction custody keyset topology-secrets copies into release 2's runtime
 # Secret's overlay. A public development value, never for a public network.
 BARE_METAL_COMPOSE_SECRETS_FILE := ../dev-env/identities/bare-metal.storefront.secrets.toml
+# The registries' introduction custody keyset in the Compose stacks, which
+# topology-secrets copies into release 1's registries' keyset Secret. A public
+# development value, never for a public network.
+REGISTRY_CUSTODY_KEYSET_FILE := ../dev-env/registry/introduction-custody-keyset.json
 # The file the storefront chart mounts an agent's caBundle as (its
 # storefront.caBundleFile), which topology-secrets writes as the copied dispute
 # credential's ca_bundle_path in place of the Compose lane's mount. A release
@@ -292,6 +300,7 @@ topology-secrets:
 	PAYMENTS_LANE_CA_FILE="$(PAYMENTS_LANE_CA_FILE)" PAYMENTS_LANE_ENV="$(PAYMENTS_LANE_ENV)" \
 	BOB_COMPOSE_SECRETS_FILE="$(BOB_COMPOSE_SECRETS_FILE)" \
 	BARE_METAL_COMPOSE_SECRETS_FILE="$(BARE_METAL_COMPOSE_SECRETS_FILE)" \
+	REGISTRY_CUSTODY_KEYSET_FILE="$(REGISTRY_CUSTODY_KEYSET_FILE)" \
 	STOREFRONT_CA_BUNDLE_FILE="$(STOREFRONT_CA_BUNDLE_FILE)" \
 	DEV_ACCOUNT_PROVISIONING="$(DEV_ACCOUNT_PROVISIONING)" DEV_ACCOUNT_BUYER="$(DEV_ACCOUNT_BUYER)" \
 	DEV_ACCOUNT_BOB="$(DEV_ACCOUNT_BOB)" DEV_ACCOUNT_REGISTRY="$(DEV_ACCOUNT_REGISTRY)" \

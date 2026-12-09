@@ -623,6 +623,38 @@ def test_topology_secrets_refuses_an_overlay_stating_no_custody_keyset(
     assert not list(stored.glob("*/*"))
 
 
+def test_topology_secrets_gives_the_registries_their_compose_custody_keyset(
+        tmp_path: Path) -> None:
+    """Release 1's registries' keyset Secret holds the keyset the Compose stacks'
+    registries mount, under the key local-values.yaml names."""
+    stored = tmp_path / "secrets"
+    _fake_kubectl(tmp_path, tmp_path / "kubectl.log", namespaces=NAMESPACE, secrets=stored)
+    _cast_answering_account_zero(tmp_path)
+
+    created = _make("topology-secrets", "CHANGE=pilot", path=tmp_path)
+
+    assert created.returncode == 0, created.stderr
+    committed = (REPO_ROOT / "dev-env/registry/introduction-custody-keyset.json").read_text()
+    assert (stored / "arkhai-registry-introduction-custody" / "keyset").read_text() == committed
+
+
+def test_topology_secrets_refuses_a_registry_keyset_that_is_not_one(tmp_path: Path) -> None:
+    """A registry offering RFQs refuses to start without a usable keyset, so a
+    file that is not a Tink JSON keyset is refused before any Secret is written."""
+    stored = tmp_path / "secrets"
+    _fake_kubectl(tmp_path, tmp_path / "kubectl.log", namespaces=NAMESPACE, secrets=stored)
+    _cast_answering_account_zero(tmp_path)
+    keyset = tmp_path / "keyset.json"
+    keyset.write_text("not a keyset")
+
+    refused = _make("topology-secrets", "CHANGE=pilot",
+                    f"REGISTRY_CUSTODY_KEYSET_FILE={keyset}", path=tmp_path)
+
+    assert refused.returncode != 0
+    assert "is not a Tink JSON keyset" in refused.stderr
+    assert not list(stored.glob("*/*"))
+
+
 def test_topology_secrets_gives_bob_his_compose_dispute_credential(tmp_path: Path) -> None:
     """Bob's runtime overlay states the Compose overlay's dispute credential,
     bound to the mediation double release 1's registry recommends, its

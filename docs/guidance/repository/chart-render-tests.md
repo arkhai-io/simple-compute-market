@@ -88,6 +88,13 @@ gives obtaining one).
   registry's ConfigMap, whose profile line decodes to the entry as given, the issuer
   URL that keys it becoming its `issuer`; and an overlay adding a key to one of two
   issuers and setting the other to `null` renders the one issuer with both keys.
+  It asserts RFQs: on by default, rendering `REGISTRY_RFQS_ENABLED` and
+  `REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE` into the profile, with the keyset
+  mounted read-only into the application container alone, not the migration, from
+  the Secret key `rfqs.keysetSecret` names; off rendering no keyset setting and no
+  mount; and on with no Secret name refused at render by the chart's own
+  `values.schema.json`, and in the umbrella by `registryInstance`, naming the
+  value.
   `helm/charts/provisioning/tests/test_render.py` asserts the same of
   `compute-provisioning-migrate`, and that the application container mounts the
   SSH key from the Secret `sshKey.secretName` names only without `mockMode`,
@@ -125,7 +132,10 @@ gives obtaining one).
   `CONFIG_DIRECTORY` and `ACTIVE_PROFILES` in the pod environment, layers a
   `secretProfile` after it, and refuses the retired `auth.*KeySecret` values
   naming `secretProfile`; its exact set of a registry's rendered settings includes
-  `REGISTRY_ACCOUNT_ISSUERS`, `[]` for each registry of release one. Through the
+  `REGISTRY_ACCOUNT_ISSUERS`, `[]` for each registry of release one, and
+  `REGISTRY_RFQS_ENABLED`, `true`, with `REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE`
+  naming the file the pod mounts from `arkhai-registry-introduction-custody`, the
+  Secret `local-values.yaml` names. Through the
   interpreter `REGISTRY_PYTHON` names, which `test-render.sh` sets when
   `core/registry/.venv` exists, it loads the rendered profile with the registry's
   own loader, release one rendered with an account issuer at the minimum lifetime

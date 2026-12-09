@@ -29,6 +29,7 @@ services:
     volumes:
       - ./dev-env/registry:/etc/arkhai/registry:ro
       - ./dev-env/identities/api-credits-registry.ed25519:/run/secrets/arkhai/registry-identity/credential:ro
+      - ./dev-env/registry/introduction-custody-keyset.json:/run/secrets/arkhai/introduction-custody/keyset:ro
   credits-service:
     volumes:
       - ./dev-env/identities/api-credits-admin-key:/run/secrets/arkhai/api-credits-admin-key:ro

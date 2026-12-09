@@ -37,6 +37,10 @@ RECOMMENDED_KEYS = ("interface", "origin", "account", "record_key", "params", "a
 IDENTITY_KEYS = ("interface", "origin", "account", "record_key")
 IDENTITIES = REPO_ROOT / "dev-env/identities"
 REGISTRY_PROFILES = REPO_ROOT / "dev-env/registry"
+# Introduction custody's public development keyset, and where each stack's
+# registry reads it.
+CUSTODY_KEYSET = REGISTRY_PROFILES / "introduction-custody-keyset.json"
+CUSTODY_KEYSET_PATH = "/run/secrets/arkhai/introduction-custody/keyset"
 RUNNER_PINS = REPO_ROOT / "e2e-tests/config/config-docker.yml"
 LANE_CA = REPO_ROOT / "tools/lane-double-controls/tls/lane-ca.pem"
 
@@ -146,6 +150,26 @@ def test_each_registry_profile_pins_the_credential_its_registry_mounts(stack: st
         }
         derived = _identity(stated["scheme"], credential)
         assert _same_identity(stated, derived), (name, files[0].name, stated, derived)
+
+
+@pytest.mark.parametrize("stack", sorted(STACKS))
+def test_each_registry_offers_rfqs_over_the_development_keyset_it_mounts(stack: str) -> None:
+    """Every registry of every stack loads profiles turning RFQs on and naming
+    the keyset file, which the stack mounts read-only from the committed keyset."""
+    registries = {
+        name: service for name, service in _render(stack).items()
+        if service["image"] == "arkhai:registry"
+    }
+    assert registries
+    for name, service in registries.items():
+        assert _mounts(service)[CUSTODY_KEYSET_PATH] == str(CUSTODY_KEYSET), name
+        (keyset,) = [volume for volume in service["volumes"] if volume["target"] == CUSTODY_KEYSET_PATH]
+        assert keyset.get("read_only") is True, name
+        settings: dict[str, str] = {}
+        for profile in service["environment"]["ACTIVE_PROFILES"].split(","):
+            settings |= _dotenv(REGISTRY_PROFILES / f"config-{profile}.env")
+        assert settings["REGISTRY_RFQS_ENABLED"] == "true", name
+        assert settings["REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE"] == CUSTODY_KEYSET_PATH, name
 
 
 def test_the_private_registry_bootstrap_key_is_the_one_its_clients_hold() -> None:

@@ -288,6 +288,9 @@
               "pattern": "^([A-Za-z0-9][A-Za-z0-9_.-]*)?$"
             }
           }
+        },
+        "rfqs": {
+          "$ref": "#/definitions/registryRfqs"
         }
       }
     },
@@ -2149,6 +2152,67 @@
           "uniqueItems": true,
           "items": {
             "$ref": "#/definitions/publicIdentity"
+          }
+        }
+      }
+    },
+    "registryRfqs": {
+      "description": "Whether the registry offers RFQs, and the existing Secret key its introduction custody keyset is mounted from; RFQs on with no keysetSecret.name is refused.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "keysetSecret": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "key": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "keysetSecret"
+        ],
+        "properties": {
+          "keysetSecret": {
+            "type": "object",
+            "required": [
+              "name",
+              "key"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
           }
         }
       }

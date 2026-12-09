@@ -86,6 +86,7 @@ services:
     volumes:
       - ./dev-env/registry:/etc/arkhai/registry:ro
       - ./dev-env/identities/registry-a.eip191:/run/secrets/arkhai/registry-identity/credential:ro
+      - ./dev-env/registry/introduction-custody-keyset.json:/run/secrets/arkhai/introduction-custody/keyset:ro
     restart: unless-stopped
     deploy:
       resources:

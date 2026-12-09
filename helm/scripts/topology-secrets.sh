@@ -15,7 +15,8 @@
 # trusts and authenticates with; Bob's credential toward the mediation lane
 # double, the dispute authority release 1's registry recommends, from his
 # Compose secret overlay; and each storefront's introduction custody keyset, a
-# Tink keyset generated once and committed in its Compose secret overlay.
+# Tink keyset generated once and committed in its Compose secret overlay, and
+# the registries' one, committed beside their Compose profiles.
 #
 # Inputs:
 #   NAMESPACE                          the namespace both releases run in, created
@@ -41,6 +42,9 @@
 #                                      in the Compose stacks, whose
 #                                      [introduction_custody] keyset release 2's
 #                                      runtime overlay takes
+#   REGISTRY_CUSTODY_KEYSET_FILE       the registries' introduction custody
+#                                      keyset in the Compose stacks, which
+#                                      release 1's registries' keyset Secret takes
 #   STOREFRONT_CA_BUNDLE_FILE          the file the storefront chart mounts an
 #                                      agent's caBundle as, which each copied
 #                                      credential's ca_bundle_path is rewritten to
@@ -67,7 +71,7 @@ require NAMESPACE DEV_MNEMONIC DEV_ACCOUNT_PROVISIONING DEV_ACCOUNT_BUYER DEV_AC
     DEV_ACCOUNT_BARE_METAL_STOREFRONT \
     DEV_ACCOUNT_BARE_METAL_PROVISIONING PAYMENTS_LANE_CA_FILE \
     PAYMENTS_LANE_ENV BOB_COMPOSE_SECRETS_FILE BARE_METAL_COMPOSE_SECRETS_FILE \
-    STOREFRONT_CA_BUNDLE_FILE TEST_VOLUMES TEST_VOLUME_SIZE
+    REGISTRY_CUSTODY_KEYSET_FILE STOREFRONT_CA_BUNDLE_FILE TEST_VOLUMES TEST_VOLUME_SIZE
 
 for tool in cast kubectl python3; do
     if ! command -v "$tool" >/dev/null 2>&1; then
@@ -76,7 +80,7 @@ for tool in cast kubectl python3; do
     fi
 done
 for file in PAYMENTS_LANE_CA_FILE PAYMENTS_LANE_ENV BOB_COMPOSE_SECRETS_FILE \
-    BARE_METAL_COMPOSE_SECRETS_FILE; do
+    BARE_METAL_COMPOSE_SECRETS_FILE REGISTRY_CUSTODY_KEYSET_FILE; do
     if [ ! -r "${!file}" ]; then
         echo "ERROR: $file (${!file}) is not a readable file" >&2
         exit 1
@@ -205,8 +209,29 @@ PY
 bob_custody_keyset="$(custody_keyset "$BOB_COMPOSE_SECRETS_FILE")"
 bare_metal_custody_keyset="$(custody_keyset "$BARE_METAL_COMPOSE_SECRETS_FILE")"
 
+# The registries' introduction custody keyset: a registry offering RFQs refuses
+# to start without a usable keyset, so a file that is not a Tink JSON keyset is
+# refused here, before any Secret is written.
+python3 -I - "$REGISTRY_CUSTODY_KEYSET_FILE" <<'PY'
+import json
+import sys
+
+path = sys.argv[1]
+try:
+    with open(path, encoding="utf-8") as handle:
+        keyset = json.load(handle)
+except ValueError:
+    keyset = None
+if not isinstance(keyset, dict) or not isinstance(keyset.get("primaryKeyId"), int) or not keyset.get("key"):
+    sys.exit(f"ERROR: {path} is not a Tink JSON keyset")
+PY
+
 # Release 1: the registry, Bob, and the provisioning service.
 credential arkhai-registry-identity "$DEV_ACCOUNT_REGISTRY"
+
+# Release 1's registries' introduction custody keyset, the Compose stacks' copy.
+apply arkhai-registry-introduction-custody "keyset=$REGISTRY_CUSTODY_KEYSET_FILE"
+echo "  arkhai-registry-introduction-custody: keyset from $REGISTRY_CUSTODY_KEYSET_FILE"
 
 # The registry's secret profile under local-values.yaml: the administrator key
 # every /admin route takes, through which the end-to-end session reads its time

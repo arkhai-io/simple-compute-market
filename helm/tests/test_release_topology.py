@@ -984,6 +984,8 @@ _REGISTRY_SETTINGS = {
     "ROOT_PATH",
     "REGISTRY_REQUIRE_READ_API_KEY",
     "REGISTRY_REQUIRE_WRITE_API_KEY",
+    "REGISTRY_RFQS_ENABLED",
+    "REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE",
 }
 
 
@@ -1027,6 +1029,17 @@ def test_each_registry_renders_its_settings_as_a_profile_and_sets_only_the_resol
         item = re.search(r"- name: registry-identity\n\s+secret:\n.*?\n\s+path: \"?([^\"\n]+)\"?", deployment, re.DOTALL)
         assert mount and item, f"{chart} mounts no signer credential"
         assert profile["REGISTRY_AUTHORITY_CREDENTIAL_FILE"] == f"{mount.group(1)}/{item.group(1)}"
+        # RFQs on, over the development keyset local-values.yaml names for both
+        # registries, the Secret key the pod mounts being the file the profile names.
+        assert profile["REGISTRY_RFQS_ENABLED"] == "true"
+        keyset_mount = re.search(r'- name: introduction-custody-keyset\n\s+mountPath: "?([^"\n]+)"?\n\s+readOnly: true', deployment)
+        keyset_item = re.search(
+            r'- name: introduction-custody-keyset\n\s+secret:\n\s+secretName: "arkhai-registry-introduction-custody"\n'
+            r'\s+items:\n\s+- key: "keyset"\n\s+path: "?([^"\n]+)"?',
+            deployment,
+        )
+        assert keyset_mount and keyset_item, f"{chart} mounts no introduction custody keyset"
+        assert profile["REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE"] == f"{keyset_mount.group(1)}/{keyset_item.group(1)}"
 
         assert _resolver_environment(deployment) == {"CONFIG_DIRECTORY": "/app/config", "ACTIVE_PROFILES": "production"}
         lines = {line.strip() for line in deployment.splitlines()}

@@ -669,7 +669,12 @@ Agreement does not fix is a blocked skip there.
   `dev-env/identities/bare-metal.storefront.secrets.toml`'s into
   `arkhai-bare-metal-storefront-runtime`, so the Compose stacks and the local
   cluster hold one development keyset per storefront, refusing an overlay that
-  states none. It gives the registry the Compose lanes' development
+  states none. It copies the registries' development keyset,
+  `dev-env/registry/introduction-custody-keyset.json`, the one the Compose stacks'
+  registries mount, into `arkhai-registry-introduction-custody`, which
+  `helm/local-values.yaml` names as the `rfqs.keysetSecret` of release 1's
+  registry and, when enabled, its API-credit alias, refusing a file that is not a
+  Tink JSON keyset. It gives the registry the Compose lanes' development
   administrator key, in `arkhai-registry-runtime`, and repeats it in
   `arkhai-e2e-credentials` for the end-to-end session's read of the registry's
   time source.

@@ -167,9 +167,22 @@ registry:
   secretProfile:
     secretName: arkhai-registry-runtime
     profile: admin
+  # Introduction custody's public development keyset, the one the Compose
+  # stacks' registries mount (dev-env/registry/introduction-custody-keyset.json),
+  # which `make -C helm topology-secrets` copies into this Secret; never for a
+  # public network.
+  rfqs:
+    keysetSecret:
+      name: arkhai-registry-introduction-custody
+      key: keyset
 api-credits-registry:
   persistence:
     retainOnUninstall: false
+  # The same development keyset as the registry above.
+  rfqs:
+    keysetSecret:
+      name: arkhai-registry-introduction-custody
+      key: keyset
 bare-metal-storefront:
   persistence:
     retainOnUninstall: false
