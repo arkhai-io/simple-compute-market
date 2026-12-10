@@ -843,7 +843,7 @@ market listing show <listing_id>
 ```
 
 For the introduction offer, the buyer selects the advertised option ID with
-`market vm request-introduction <listing_id> --option-id <option_id>`; this
+`market request-introduction <listing_id> --option-id <option_id>`; this
 negotiates the rateless option and provisions nothing. For the reserved TEST
 offer, negotiate against the exact signed listing on the approved registry:
 
