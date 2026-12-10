@@ -371,8 +371,9 @@ document declaring them before it starts.
    declares its whole host: an omitted `pool_id` unplaces the host, and an
    omitted `enabled` enables it. A host the document does not name is left as it
    is, and the service logs it as not named. `key_path` is the key's path inside
-   the container — compose mounts `./keys/id_ed25519` there — and the document
-   never carries a key. A document the service cannot apply, such as one naming
+   the container. Compose mounts the external absolute path from
+   `SELLER_SSH_PRIVKEY` there. The document never carries a key.
+   A document the service cannot apply, such as one naming
    a pool that does not exist, stops the service from starting, naming the
    problem; check a changed document first with `POST
    /api/v1/hosts/definitions/import` and `"validate_only": true`. The operator
