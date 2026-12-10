@@ -691,6 +691,78 @@ Four implementation sessions in one review round, in this order:
    introduction read and end; takedown and the administrator's read (D17); the purge of
    ended RFQs; the respondent's and introduction CLI commands; the lane scenario.
 
+## Settled in implementation
+
+Implementation settled these where the decisions above were silent; closeout's narrative
+compression moved them here from `tasks.md`'s notes.
+
+- **Buyer domains declare the schemas they read.** `BuyerCapability.listing_schema_ids`
+  (`core/src/market_core/domain_contract.py`), a frozenset of non-empty names, empty by
+  default on `ImmutableBuyerCapability` and required of every buyer capability by
+  `validate_domain_contract`: the VM and bare-metal buyers declare `compute.market`, the
+  API-credit buyer `api_credits`, and the CLI's RFQ commands refuse a registry whose
+  `derived_from.id` no installed domain declares (D4). It changes the capability Protocol in
+  place at plugin contract 1.0, since supported contract versions match exactly and a 1.1
+  would refuse every 1.0 domain; a third-party capability class adds the field.
+- **Shared readings.** `market_core.utc_instants` is the one reading of a UTC instant (ISO
+  8601 with a zero offset, `Z` read as `+00:00` since `arkhai-core` declares Python 3.10),
+  shared by the registry's grammar, the compiler and `Agreement`; `market_core.region_forms`
+  states a region's form without the table, and `core_registry.regions` adds the table's
+  knowledge. The compiler reads both types from a literal's text as written
+  (`QueryLiteral.text`), so `001` stays an area; it sends one region as the `in` filter's
+  single value, so a token holding a comma is admitted, and refuses a comma inside a list
+  item.
+- **The region table.** `core/registry/src/core_registry/regions.json`, rendered by
+  `core/registry/regions/generate.py` from CLDR 49's region validity and cldr-json 49.0.0's
+  territory containment, committed verbatim with the Unicode License v3 under
+  `core/registry/regions/cldr-49/`; the notice is packaged as `regions-LICENSE`, and the
+  script reproduces the table byte for byte offline, rewriting it only with `--write` (D7).
+- **The declaration only with RFQs on.** The registry derives the declaration at startup only
+  with RFQs on, so a listing schema the derivation cannot read never stops a registry serving
+  no RFQ (D13); `api/routes.py` includes the RFQ router only then, and with it off the
+  admission core answers the paths with its own signed 404. A requirement name containing
+  `listing` or not a JSONPath member name refuses startup; a list of types is refused only
+  where it admits a requirement's type, so a nullable free-text string is an open value;
+  `target_rate` and its filters exist only where the listing schema declares
+  `pricing.asking_rate`.
+- **The asking-rate asset's newline clause.** The filter specification's asking-rate asset
+  carries `not: {pattern: "\n"}` beside its pattern, since `jsonschema` applies `pattern` with
+  `re.search`, whose `$` matches before a final newline; the storefronts match
+  `ASSET_PATTERN` with `fullmatch`, so both refuse a trailing newline (D9). The pool
+  authority refuses such an asset at every pool write, through the shared
+  `asking_rate_entry_problems`.
+- **The registry on PostgreSQL.** `alembic/env.py` creates `alembic_version.version_num` at
+  255 characters, or widens a narrower one, since the dated revision ids exceed Alembic's 32;
+  `UtcDateTime` writes instants as UTC and reads them naive UTC on both databases. Custody's
+  PostgreSQL triggers raise SQLSTATE `integrity_constraint_violation`, so the driver reports
+  `IntegrityError` as for SQLite's `RAISE(ABORT)`, and no custody statement holds a colon
+  (D12).
+- **What the wire carries.** `granted_by` is not on the wire: the create's request record
+  keeps the certificate, and no grant is recorded (D16, D22). Every RFQ refusal is
+  `RfqRefused`, answered `{code, detail, ...}` by one handler, so RFQ search's 412 is
+  `{code, detail, current_etag}`, unlike the listing query's. Withdraw and dismiss are
+  addressed by the respondent reference, the one handle both parties hold.
+- **Administration and the purge.** The administrator's RFQ routes are served whether or not
+  RFQs are offered, as custody's operator deletion is (D17). A takedown past the deadline
+  settles pending responses `expired` and keeps the deadline as the RFQ's end.
+  `rfqs.replacement_rfq_id` carries no foreign key; the purge clears a retained RFQ's
+  replacement naming an RFQ it deletes, purges only once no response is pending, and reads
+  custody's liveness through custody's keyless predicate `is_unredacted`, naming no custody
+  table (D19). Close and the deadline worker settle pending responses through one step,
+  `rfq_deadline.settle_responses`. `RfqDeadline` repeats custody's lifecycle gate, lock,
+  preview and status, since custody's `LifecycleWorker` is private.
+- **The CLI.** `market rfq` is registered unless a domain claims the name; `introduction
+  show|end` takes `--role buyer|seller`, since each party reads an introduction under its own
+  role; `select` names the response by `--counterparty`, its respondent reference; `create`
+  reports its request ID so `list` resolves an uncertain outcome, and the CLI offers no exact
+  retry of its own (D10, D18).
+- **The lane's grants.** The RFQ lane's writes are granted by the stack's write-scoped
+  bootstrap key, each party's account certificate carried beside it: `registry-b` gates
+  reads, so every request sends a key, and `admit_write` refuses a read-scoped key rather than
+  falling back to the account. Account-granted writes are proven in the registry's
+  integration suite (D22). The operator-facing compose files keep the service's default, RFQs
+  off; the lane and local stacks layer `dev-env/registry/config-introduction-custody.env`.
+
 ## Open Questions
 
 ### Q1 — Takedown reasons
@@ -732,23 +804,32 @@ write hardening is designed.
 
 ## Design promotion record
 
-Planning settled each destination exactly; the proposal's "Knowledge to promote" names the
-file and heading for every decision, and closeout's promotion task writes them.
+Promoted at closeout on 2026-12-10. Each `spec.md` below is written by the archive's merge of
+the change's deltas; the other documents were written by hand.
 
 | Accepted decision | Permanent location |
 |---|---|
-| D1–D8, D10, D11, D13, D15–D19, D21 | the capability's `spec.md` (by the archive) and a new `architecture.md` beside it; `openspec/specs/README.md`, "Capabilities" |
-| D12, D13, D19 | A new `configuration.md` beside the capability's specification |
-| D22 | A new `testing.md` beside the capability's specification; `docs/development/TESTING.md`, "Private Service Dependencies" |
-| D22's lane holds (40 F3) | `openspec/specs/test-compatibility/spec.md` (by the archive), "Scenarios hold shared services for the whole module"; `openspec/specs/test-compatibility/architecture.md`, "Lane time and the doubles' controls"; `docs/guidance/repository/deterministic-tests.md` (written with the fix) |
-| D2, D4, D7–D9, D14, D20 | `openspec/specs/registry-discovery/spec.md` (by the archive) and `architecture.md`, "Write admission", "Discovery-schema authority", "Query-semantic concurrency", "Self-description boundary", "Retained publication documents" |
-| D14 | `openspec/specs/registry-discovery/configuration.md`, "Registry descriptor configuration" |
-| D12, D13 | `openspec/specs/introduction-custody/spec.md` (by the archive), `architecture.md`, "The schema and the store", and `configuration.md`, "The development keysets" |
-| D9 | `openspec/specs/storefront-publication/spec.md` (by the archive) and `architecture.md`, "Asking rates" |
-| D1, D4, D7 | `docs/development/ARCHITECTURE.md`, "Terms" and "One name per concept" (RFQ, respondent, buyer reference, region); a new "Requests for compute" under "Major lifecycle flows" |
-| D12, D13 | `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Kubernetes: ConfigMap and Secret mounting"; `docs/development/TESTING.md`, "2. Integration Tests" (the PostgreSQL gate) |
-| D12, D13, D17 | `docs/operator-handbook.md`, a new "RFQs on a registry" |
-| D3, D10 | `docs/buyer-quickstart.md`, a new "8. Request compute" |
-| D13 | `docs/guidance/engineering/implementation.md`, "Operator lifecycle controls": a subsystem switched off winds down with reduced function and never refuses to start over state it left behind |
-| D6 | `docs/guidance/engineering/messaging.md`, a new "Values travel in canonical units": values are stored and exchanged in canonical units; units people think in are the clients' presentation |
-| D5, D21, Goal 9 | `docs/development/ROADMAP.md`, "Goal 9 — Let buyers request compute and be introduced to sellers who can supply it" |
+| D1, D2 | [`buyer-compute-rfqs/spec.md`](../../specs/buyer-compute-rfqs/spec.md) (by the archive); [`architecture.md`, "Owners and grants"](../../specs/buyer-compute-rfqs/architecture.md#owners-and-grants); [`registry-discovery/architecture.md`, "Write admission"](../../specs/registry-discovery/architecture.md#write-admission); [`ARCHITECTURE.md`, "Terms"](../../../docs/development/ARCHITECTURE.md#terms) |
+| D3, D5 | [`buyer-compute-rfqs/architecture.md`, "What each reader sees"](../../specs/buyer-compute-rfqs/architecture.md#what-each-reader-sees); [`buyer-quickstart.md`, "8. Request compute"](../../../docs/buyer-quickstart.md#8-request-compute) |
+| D4, D6 | [`buyer-compute-rfqs/architecture.md`, "The declaration derived from the listing schema"](../../specs/buyer-compute-rfqs/architecture.md#the-declaration-derived-from-the-listing-schema); [`registry-discovery/architecture.md`, "Discovery-schema authority"](../../specs/registry-discovery/architecture.md#discovery-schema-authority); D6's rule, [`messaging.md`, "Values travel in canonical units"](../../../docs/guidance/engineering/messaging.md#values-travel-in-canonical-units) |
+| D7 | [`buyer-compute-rfqs/architecture.md`, "Regions"](../../specs/buyer-compute-rfqs/architecture.md#regions); [`registry-discovery/architecture.md`, "Query-semantic concurrency"](../../specs/registry-discovery/architecture.md#query-semantic-concurrency); [`ARCHITECTURE.md`, "Terms"](../../../docs/development/ARCHITECTURE.md#terms) and ["One name per concept"](../../../docs/development/ARCHITECTURE.md#one-name-per-concept) |
+| D8 | [`buyer-compute-rfqs/architecture.md`, "Searching in the seller's direction"](../../specs/buyer-compute-rfqs/architecture.md#searching-in-the-sellers-direction); `registry-discovery/spec.md` (by the archive); [`registry-discovery/architecture.md`, "Query-semantic concurrency"](../../specs/registry-discovery/architecture.md#query-semantic-concurrency) |
+| D9 | `registry-discovery/spec.md` and `storefront-publication/spec.md` (by the archive); [`registry-discovery/architecture.md`, "Discovery-schema authority"](../../specs/registry-discovery/architecture.md#discovery-schema-authority); [`storefront-publication/architecture.md`, "Asking rates"](../../specs/storefront-publication/architecture.md#asking-rates) |
+| D10, D11 | [`buyer-compute-rfqs/architecture.md`, "Consent bound to what was shown"](../../specs/buyer-compute-rfqs/architecture.md#consent-bound-to-what-was-shown) and ["Contacts in custody"](../../specs/buyer-compute-rfqs/architecture.md#contacts-in-custody); [`buyer-quickstart.md`, "8. Request compute"](../../../docs/buyer-quickstart.md#8-request-compute) |
+| D12 | [`buyer-compute-rfqs/architecture.md`, "The registry as custody's host"](../../specs/buyer-compute-rfqs/architecture.md#the-registry-as-custodys-host); [`configuration.md`](../../specs/buyer-compute-rfqs/configuration.md); `introduction-custody/spec.md` (by the archive); [`introduction-custody/architecture.md`, "The schema and the store"](../../specs/introduction-custody/architecture.md#the-schema-and-the-store); [`DEPLOYMENT_AND_CONFIG.md`, "Kubernetes: ConfigMap and Secret mounting"](../../../docs/development/DEPLOYMENT_AND_CONFIG.md#kubernetes-configmap-and-secret-mounting); [`TESTING.md`, "2. Integration Tests"](../../../docs/development/TESTING.md#2-integration-tests); [`operator-handbook.md`, "RFQs on a registry"](../../../docs/operator-handbook.md#rfqs-on-a-registry) |
+| D13 | [`buyer-compute-rfqs/architecture.md`, "The switch and wind-down"](../../specs/buyer-compute-rfqs/architecture.md#the-switch-and-wind-down); [`configuration.md`, "The switch"](../../specs/buyer-compute-rfqs/configuration.md#the-switch) and ["The development keyset"](../../specs/buyer-compute-rfqs/configuration.md#the-development-keyset); [`introduction-custody/configuration.md`, "The development keysets"](../../specs/introduction-custody/configuration.md#the-development-keysets); [`DEPLOYMENT_AND_CONFIG.md`, "Kubernetes: ConfigMap and Secret mounting"](../../../docs/development/DEPLOYMENT_AND_CONFIG.md#kubernetes-configmap-and-secret-mounting); [`operator-handbook.md`, "Switching RFQs on and off"](../../../docs/operator-handbook.md#switching-rfqs-on-and-off) and the upgrade bullet in ["What the upgrade from v0.3.0 changes"](../../../docs/operator-handbook.md#what-the-upgrade-from-v030-changes); the rule, [`implementation.md`, "Operator lifecycle controls"](../../../docs/guidance/engineering/implementation.md#operator-lifecycle-controls) |
+| D14 | `registry-discovery/spec.md` (by the archive); [`registry-discovery/architecture.md`, "Self-description boundary"](../../specs/registry-discovery/architecture.md#self-description-boundary); [`registry-discovery/configuration.md`, "Registry descriptor configuration"](../../specs/registry-discovery/configuration.md#registry-descriptor-configuration) |
+| D15 | [`buyer-compute-rfqs/architecture.md`, "Only the deadline moves"](../../specs/buyer-compute-rfqs/architecture.md#only-the-deadline-moves) |
+| D16 | [`buyer-compute-rfqs/architecture.md`, "Records for the administrator"](../../specs/buyer-compute-rfqs/architecture.md#records-for-the-administrator) |
+| D17 | [`buyer-compute-rfqs/architecture.md`, "Takedown"](../../specs/buyer-compute-rfqs/architecture.md#takedown); [`operator-handbook.md`, "Taking an RFQ down"](../../../docs/operator-handbook.md#taking-an-rfq-down) |
+| D18 | [`buyer-compute-rfqs/architecture.md`, "Exact retries"](../../specs/buyer-compute-rfqs/architecture.md#exact-retries) |
+| D19 | [`buyer-compute-rfqs/architecture.md`, "Bounds, caps and the purge"](../../specs/buyer-compute-rfqs/architecture.md#bounds-caps-and-the-purge); [`configuration.md`, "RFQ bounds and caps"](../../specs/buyer-compute-rfqs/configuration.md#rfq-bounds-and-caps) and ["The workers"](../../specs/buyer-compute-rfqs/configuration.md#the-workers) |
+| D20 | [`registry-discovery/architecture.md`, "Retained publication documents"](../../specs/registry-discovery/architecture.md#retained-publication-documents), its current limit |
+| D21 | [`buyer-compute-rfqs/architecture.md`, "The flow ends at the introduction"](../../specs/buyer-compute-rfqs/architecture.md#the-flow-ends-at-the-introduction); [`ARCHITECTURE.md`, "Requests for compute"](../../../docs/development/ARCHITECTURE.md#requests-for-compute) |
+| D22 | [`buyer-compute-rfqs/testing.md`](../../specs/buyer-compute-rfqs/testing.md); [`TESTING.md`, "Private Service Dependencies"](../../../docs/development/TESTING.md#private-service-dependencies) |
+| D22's lane holds (40 F3) | `test-compatibility/spec.md` (by the archive), "Scenarios hold shared services for the whole module"; [`test-compatibility/architecture.md`, "Lane time and the doubles' controls"](../../specs/test-compatibility/architecture.md#lane-time-and-the-doubles-controls); `docs/guidance/repository/deterministic-tests.md` (written with the fix) |
+| D23 | No permanent destination: it records where implementation started |
+| Settled in implementation | The facts above that outlast the change are in the new capability's companion and testing document, and in the companions named for D7, D9 and D12; the gaps they leave are rows under "Unowned work found by `add-buyer-compute-rfqs`" in the change index |
+| The capability | [`openspec/specs/README.md`, "Capabilities"](../../specs/README.md#capabilities) |
+| Goal 9, D5, D21 | [`ROADMAP.md`, "Goal 9 — Let buyers request compute and be introduced to sellers who can supply it"](../../../docs/development/ROADMAP.md#goal-9--let-buyers-request-compute-and-be-introduced-to-sellers-who-can-supply-it): its current state, the change's gap row removed, `search-rfqs-in-the-database`'s row reworded to the region forms, and the private-notes item reworded since an RFQ's note is public |
+| Campaign index | The change's row in `openspec/changes/README.md` (status and Notes) and four rows added under "Unowned work found by `add-buyer-compute-rfqs`"; the campaign's dependency graph unchanged, its dependents' `Depends on` left for archive cleanup |

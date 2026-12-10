@@ -114,6 +114,16 @@ Where the charts differ:
   configuration rendered there from `config.accountIssuers`, keyed by issuer URL,
   `[]` by default, never a Secret
   ([registry discovery configuration, "Account issuers"](../../openspec/specs/registry-discovery/configuration.md#account-issuers)).
+  Whether the registry offers RFQs, `REGISTRY_RFQS_ENABLED`, is rendered there from
+  `config.rfqsEnabled`, `true` by default, though the service's own default is off.
+  A registry offering RFQs holds introduction custody's keyset,
+  `REGISTRY_INTRODUCTION_CUSTODY_KEYSET`, in its secret profile beside the
+  administrator key, so the chart mounts nothing for RFQs and types no RFQ setting:
+  with RFQs on and no keyset in that profile, the registry refuses to start naming
+  the setting. The other RFQ settings — the introduction retention, the RFQ bounds,
+  caps and retention, and the deadline worker's interval — are the registry's
+  defaults unless a profile sets them
+  ([buyer compute RFQs' configuration](../../openspec/specs/buyer-compute-rfqs/configuration.md)).
 - The provisioning chart and the umbrella's generated `helm` profile
   write JSON syntax into that YAML profile so 0x-prefixed EIP-191
   identifiers remain strings when Dynaconf reads it
