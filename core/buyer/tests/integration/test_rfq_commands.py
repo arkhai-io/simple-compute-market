@@ -55,7 +55,7 @@ from core_buyer.account_certificates import registry_certificates
 from core_buyer.account_login import AccountLogin, CredentialChoice
 from core_registry.api import admission
 from core_registry.api.rfq_routes import router as rfq_router
-from core_registry.config import INTRODUCTION_CUSTODY_KEYSET_SETTING
+from core_registry.config import load_settings
 from core_registry.config import settings as registry_settings
 from core_registry.custody import open_registry_custody
 from core_registry.db.database import get_db
@@ -64,8 +64,9 @@ from core_registry.db.models import Rfq
 from core_registry.main import api, app
 
 _URL = "http://registry.test"
-#: The registry's public development keyset, never for a public network.
-_KEYSET = Path(__file__).resolve().parents[4] / "dev-env" / "registry" / "introduction-custody-keyset.json"
+#: The secret profile carrying the registry's public development keyset, never
+#: for a public network.
+_KEYSET_PROFILE = Path(__file__).resolve().parents[4] / "dev-env" / "registry" / "config-introduction-custody.env"
 _OWNER = Ed25519Signer(bytes(range(40, 72)))
 _RESPONDENT = Ed25519Signer(bytes(range(120, 152)))
 _RETENTION = {"window_seconds": 2_592_000, "basis": "reveal", "scope": "contacts"}
@@ -146,6 +147,15 @@ def gated_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[
     engine.dispose()
 
 
+def _development_keyset(monkeypatch: pytest.MonkeyPatch):
+    """The registry's development keyset, as a registry offering RFQs loads it
+    from the committed secret profile its stacks layer."""
+    monkeypatch.setenv("REGISTRY_RFQS_ENABLED", "true")
+    return load_settings(
+        {"CONFIG_DIRECTORY": str(_KEYSET_PROFILE.parent), "ACTIVE_PROFILES": "introduction-custody"}
+    ).custody_keyset()
+
+
 @pytest.fixture
 def open_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """The registry composed with RFQs on and introduction custody over the
@@ -171,9 +181,7 @@ def open_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[N
     api.include_router(rfq_router)
     custody = api.state.registry_custody = open_registry_custody(
         url,
-        rfqs_enabled=True,
-        keyset_file=str(_KEYSET),
-        keyset_setting=INTRODUCTION_CUSTODY_KEYSET_SETTING,
+        keyset=_development_keyset(monkeypatch),
         retention_seconds=_RETENTION["window_seconds"],
         deadline_interval_seconds=300,
         rfq_retention_seconds=7_776_000,

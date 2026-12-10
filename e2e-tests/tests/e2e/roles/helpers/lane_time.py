@@ -470,12 +470,27 @@ def _provisioning(entry: Mapping[str, Any]) -> TimeParty:
                        lambda: client.get_system_status().time)
 
 
-def _registry(entry: Mapping[str, Any]) -> TimeParty:
-    key = str(_required(entry, "admin_key"))
+@dataclass(frozen=True)
+class RegistryAdmin:
+    """A registry the lane runs, with the administrator key its time and its
+    lifecycle loops answer to."""
+
+    name: str
+    client: SyncRegistryClient
+    admin_key: str
+
+
+def _registry_admin(entry: Mapping[str, Any]) -> RegistryAdmin:
     client = SyncRegistryClient(_required(entry, "url"), signer=_signer(entry, "caller"),
                                 caller_role="buyer",
                                 expected_registries=_pinned(entry, "authority"),
                                 registry_authority=_required(entry, "authority_id"))
+    return RegistryAdmin(entry["name"], client, str(_required(entry, "admin_key")))
+
+
+def _registry(entry: Mapping[str, Any]) -> TimeParty:
+    registry = _registry_admin(entry)
+    client, key = registry.client, registry.admin_key
     return ClientParty(entry["name"], "registry",
                        lambda now: client.set_time(now, admin_key=key),
                        lambda: client.get_admin_status(admin_key=key).time)
@@ -576,6 +591,22 @@ def parties_from(section: Mapping[str, Any], *,
     return parties
 
 
+def registry_admins_from(section: Mapping[str, Any] | None, *,
+                         setting: Callable[[str], Any] = _setting) -> list[RegistryAdmin]:
+    """Every registry the ``lane_time`` section names, with its administrator
+    key; none for a run whose profile has no section, whose registries are not
+    the lane's to administer."""
+    if not section:
+        return []
+    registries = []
+    for entry in _entries(section):
+        entry = _resolved({str(key).lower(): value for key, value in entry.items()}, setting)
+        if entry.get("kind") == "registry":
+            _required(entry, "name")
+            registries.append(_registry_admin(entry))
+    return registries
+
+
 def buyer_time_file(section: Mapping[str, Any] | None) -> str | None:
     """The buyer's lane-time file in an injected run, which its configuration names."""
     if not section or section.get("mode") != "injected":
@@ -639,6 +670,7 @@ __all__ = [
     "MAX_CLOCK_WAIT",
     "MODES",
     "PollBoundPassed",
+    "RegistryAdmin",
     "SET_ORDER",
     "TimeParty",
     "TimeReading",
@@ -648,6 +680,7 @@ __all__ = [
     "lane_time_settings",
     "parties_from",
     "poll_until",
+    "registry_admins_from",
     "wait_until",
     "wall_instant",
 ]

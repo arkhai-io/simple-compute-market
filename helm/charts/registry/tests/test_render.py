@@ -11,11 +11,11 @@ admission core's retention and sweep interval render into the registry's profile
 only where a release states them, and the values schema refuses anything but a
 positive integer. The account issuers, keyed by issuer so an overlay changes one,
 always render into the profile, the ConfigMap, as public configuration: an empty
-list by default, and in no other document. RFQs render on by default, with
-introduction custody's keyset mounted read-only into the application container
-alone from the Secret key ``rfqs.keysetSecret`` names; on with no Secret name is
-refused at render, by the chart's schema alone and by the umbrella's, and off
-renders no mount. Standard library only: values are written as JSON, which is YAML.
+list by default, and in no other document. RFQs render on by default as a
+setting of the profile, off where ``config.rfqsEnabled`` says so; the chart
+mounts nothing for them, introduction custody's keyset reaching the registry in
+its secret profile, which the registry refuses to start without. Standard
+library only: values are written as JSON, which is YAML.
 """
 
 from __future__ import annotations
@@ -113,17 +113,15 @@ def _assert_migration_first(deployment: str, mount_path: str) -> None:
     assert _field(migration, "imagePullPolicy") == _field(application, "imagePullPolicy")
     assert _block(migration, "env") == _block(application, "env")
     # The data volume at the application's path, and every profile file the
-    # application reads; the signer credential and custody's keyset the
-    # migration does not read.
+    # application reads; the signer credential the migration does not read.
     data = _data_mount(mount_path)
     assert data in migration and data in application
     migration_mounts = _mounts(migration)
     application_mounts = _mounts(application)
     assert set(migration_mounts) < set(application_mounts)
-    assert {
-        m for m in application_mounts
-        if "registry-identity" not in m and "introduction-custody-keyset" not in m
-    } == set(migration_mounts)
+    assert {m for m in application_mounts if "registry-identity" not in m} == set(
+        migration_mounts
+    )
     assert any("config-production.env" in m for m in migration_mounts)
     # The application container runs the application alone.
     command = _block(application, "command")
@@ -205,9 +203,8 @@ def test_the_retention_and_sweep_interval_render_only_where_stated() -> None:
 
 
 def test_a_stated_zero_renders_for_the_registry_to_refuse() -> None:
-    """The chart's own schema types only what the chart mounts, so a stated zero
-    reaches the profile, where the registry's settings refuse it, rather than
-    vanishing into the default."""
+    """The chart alone has no schema, so a stated zero reaches the profile, where
+    the registry's settings refuse it, rather than vanishing into the default."""
     stated = _profile(
         _helm_template("registry-test", CHART, {"config": {"authenticatedRequests": {"replayPruneIntervalSeconds": 0}}})
     )
@@ -291,83 +288,29 @@ def test_an_overlay_changes_one_issuer_and_null_removes_one() -> None:
     ]
 
 
-_KEYSET_FILE = "/var/run/secrets/arkhai/introduction-custody/keyset"
-_KEYSET_MOUNT = (
-    '- name: introduction-custody-keyset\n'
-    '              mountPath: /var/run/secrets/arkhai/introduction-custody\n'
-    '              readOnly: true'
-)
-
-
-def _volume(deployment: str, name: str) -> str | None:
-    """The rendered text of the pod's volume ``name``, or ``None``."""
+def _volume_names(deployment: str) -> list[str]:
+    """The names of the pod's volumes, in order."""
     volumes = deployment.split("\n      volumes:\n", 1)[1]
-    for entry in volumes.split("\n        - name: ")[1:]:
-        if entry.split("\n", 1)[0] == name:
-            return entry
-    return None
+    return [entry.split("\n", 1)[0] for entry in volumes.split("\n        - name: ")[1:]]
 
 
-def test_rfqs_render_on_by_default_with_the_keyset_mounted_into_the_application_alone() -> None:
+def test_rfqs_render_on_by_default_and_the_chart_mounts_nothing_for_them() -> None:
     manifest = _helm_template("registry-test", CHART, {})
-    profile = _profile(manifest)
     deployment = _deployment(manifest, "registry")
-    (migration,) = _containers(deployment, "initContainers")
-    (application,) = _containers(deployment, "containers")
 
-    assert "REGISTRY_RFQS_ENABLED='true'" in profile
-    assert f"REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE='{_KEYSET_FILE}'" in profile
-    assert _KEYSET_MOUNT in _mounts(application)
-    assert not any("introduction-custody" in m for m in _mounts(migration))
-    volume = _volume(deployment, "introduction-custody-keyset")
-    assert volume is not None
-    assert 'secretName: "arkhai-registry-introduction-custody"' in volume
-    assert '- key: "keyset"\n                path: keyset' in volume
+    assert "REGISTRY_RFQS_ENABLED='true'" in _profile(manifest)
+    # The keyset is the secret profile's to carry: no document names it, and the
+    # pod mounts nothing beyond what it mounted before RFQs.
+    assert "INTRODUCTION_CUSTODY_KEYSET" not in manifest
+    assert "custody" not in deployment
+    assert not any("custody" in name for name in _volume_names(deployment))
 
 
-def test_a_named_keyset_secret_is_the_one_mounted() -> None:
-    deployment = _deployment(
-        _helm_template("registry-test", CHART, {"rfqs": {"keysetSecret": {"name": "operator-keyset", "key": "tink.json"}}}),
-        "registry",
-    )
-    volume = _volume(deployment, "introduction-custody-keyset")
-    assert 'secretName: "operator-keyset"' in volume
-    assert '- key: "tink.json"\n                path: keyset' in volume
+def test_rfqs_off_render_through_the_config_value() -> None:
+    manifest = _helm_template("registry-test", CHART, {"config": {"rfqsEnabled": False}})
 
-
-def test_rfqs_off_render_no_keyset_setting_and_no_mount() -> None:
-    for values in ({"rfqs": {"enabled": False}}, {"rfqs": {"enabled": False, "keysetSecret": None}}):
-        manifest = _helm_template("registry-test", CHART, values)
-        profile = _profile(manifest)
-        deployment = _deployment(manifest, "registry")
-
-        assert "REGISTRY_RFQS_ENABLED='false'" in profile
-        assert "REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE" not in profile
-        assert "introduction-custody" not in deployment
-
-
-def _refusal(chart: Path, values: dict, *files: Path) -> str:
-    with tempfile.NamedTemporaryFile("w", suffix=".json") as handle:
-        json.dump(values, handle)
-        handle.flush()
-        command = ["helm", "template", "refused", str(chart)]
-        for path in (*files, Path(handle.name)):
-            command += ["--values", str(path)]
-        refused = subprocess.run(command, check=False, capture_output=True, text=True)
-    assert refused.returncode != 0, "rendered RFQs on with no keyset Secret"
-    return refused.stderr
-
-
-def test_rfqs_on_without_a_keyset_secret_are_refused_naming_the_value() -> None:
-    for rfqs in ({"keysetSecret": {"name": ""}}, {"keysetSecret": {"name": None}}, {"keysetSecret": None}):
-        assert "keysetSecret" in _refusal(CHART, {"rfqs": rfqs})
-        for instance in ("registry", "api-credits-registry"):
-            refusal = _refusal(
-                UMBRELLA, {instance: {"enabled": True, "rfqs": rfqs}}, UMBRELLA / "values.yaml"
-            )
-            # The umbrella's own schema names the instance's path; the
-            # subchart's, refusing too, names only ``/rfqs``.
-            assert f"/{instance}/rfqs" in refusal and "keysetSecret" in refusal, refusal
+    assert "REGISTRY_RFQS_ENABLED='false'" in _profile(manifest)
+    assert "custody" not in _deployment(manifest, "registry")
 
 
 if __name__ == "__main__":
@@ -380,8 +323,6 @@ if __name__ == "__main__":
     test_no_account_issuer_renders_an_empty_list_by_default()
     test_account_issuers_render_as_given_in_the_registry_configmap_alone()
     test_an_overlay_changes_one_issuer_and_null_removes_one()
-    test_rfqs_render_on_by_default_with_the_keyset_mounted_into_the_application_alone()
-    test_a_named_keyset_secret_is_the_one_mounted()
-    test_rfqs_off_render_no_keyset_setting_and_no_mount()
-    test_rfqs_on_without_a_keyset_secret_are_refused_naming_the_value()
+    test_rfqs_render_on_by_default_and_the_chart_mounts_nothing_for_them()
+    test_rfqs_off_render_through_the_config_value()
     print("registry chart render checks passed")

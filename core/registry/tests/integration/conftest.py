@@ -31,7 +31,7 @@ import pytest
 import pytest_asyncio
 from market_authenticated_requests import REPLAY_TABLE
 from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
-from market_introduction_custody import RetentionPolicy, retention_disclosure
+from market_introduction_custody import RetentionPolicy, load_keyset, retention_disclosure
 from market_core import RegistryDescriptor
 from market_identity import (
     AccountIssuer,
@@ -86,20 +86,12 @@ def mount_time_route() -> None:
 
 def new_keyset_text() -> str:
     """A fresh introduction custody keyset, one AES-256-GCM key, as the
-    cleartext JSON its file holds, built with Tink's own keyset builder as an
+    cleartext JSON its setting holds, built with Tink's own keyset builder as an
     operator builds one with Tinkey: a test never writes key material by hand."""
 
     builder = keyset_builder.new_keyset_builder()
     builder.set_primary_key(builder.add_new_key(aead.aead_key_templates.AES256_GCM))
     return json_proto_keyset_format.serialize(builder.keyset_handle(), secret_key_access.TOKEN)
-
-
-def write_keyset(directory: Path, text: str | None = None, *, name: str = "introduction-custody-keyset.json") -> Path:
-    """A keyset file in ``directory``, as a deployment mounts it: ``text``, or a fresh keyset."""
-
-    path = directory / name
-    path.write_text(new_keyset_text() if text is None else text, encoding="utf-8")
-    return path
 
 
 def configure_startup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registry_database: str, registry_authority, **overrides) -> None:
@@ -123,7 +115,7 @@ def configure_startup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registry_
         "account_issuers": (),
         "require_write_api_key": False,
         "rfqs_enabled": False,
-        "introduction_custody_keyset_file": None,
+        "introduction_custody_keyset": None,
         **overrides,
     }.items():
         monkeypatch.setattr(settings, name, value)
@@ -353,9 +345,7 @@ def rfqs_offered(registry_authority, registry_database, tmp_path):
     api.include_router(rfq_router)
     composed = api.state.registry_custody = open_registry_custody(
         registry_database,
-        rfqs_enabled=True,
-        keyset_file=str(write_keyset(tmp_path)),
-        keyset_setting=INTRODUCTION_CUSTODY_KEYSET_SETTING,
+        keyset=load_keyset(new_keyset_text(), setting=INTRODUCTION_CUSTODY_KEYSET_SETTING),
         retention_seconds=settings.introduction_retention_seconds,
         deadline_interval_seconds=settings.rfq_deadline_interval_seconds,
         rfq_retention_seconds=settings.rfq_retention_seconds,

@@ -3,10 +3,11 @@
 ``rfqs`` holds each RFQ: its owner's principal, the create's body verbatim as
 text -- the RFQ's only copy, kept as text because a JSON column may reformat the
 bytes the owner's signature covers -- its deadline and the latest it may move to,
-its version, and when it was closed or taken down. ``rfq_principal_locks`` holds
-one row per principal that has written an RFQ or a response, which a write
-locks before counting that principal's open RFQs or pending responses, so a cap
-holds when two writes of one principal race. ``rfq_responses`` holds each
+its version, and when it was closed or taken down. ``rfq_principal_locks`` is a
+fixed set of lock stripes, seeded here and never grown: a write locks the stripe
+its principal hashes to before counting that principal's open RFQs or pending
+responses, so a cap holds when two writes of one principal race, and the table
+holds no principal. ``rfq_responses`` holds each
 response to an RFQ; a partial unique index keeps one pending response per
 respondent and RFQ. ``rfq_write_records`` keeps each create's request record, and
 ``rfq_consent_records`` the registry's record of each consenting response and
@@ -25,6 +26,10 @@ revision = "20261209_001_registry_rfqs"
 down_revision = "20261127_001_registry_replay_table"
 branch_labels = None
 depends_on = None
+
+#: How many lock stripes ``rfq_principal_locks`` holds; ``core_registry.rfqs``
+#: maps a principal onto one of exactly this many.
+LOCK_STRIPES = 1024
 
 
 def upgrade() -> None:
@@ -45,10 +50,11 @@ def upgrade() -> None:
     )
     op.create_index("idx_rfqs_owner_principal", "rfqs", ["owner_principal", "created_at"])
     op.create_index("idx_rfqs_created_at", "rfqs", ["created_at", "rfq_id"])
-    op.create_table(
+    stripes = op.create_table(
         "rfq_principal_locks",
-        sa.Column("principal", sa.String(256), primary_key=True),
+        sa.Column("stripe", sa.Integer(), primary_key=True, autoincrement=False),
     )
+    op.bulk_insert(stripes, [{"stripe": stripe} for stripe in range(LOCK_STRIPES)])
     op.create_table(
         "rfq_responses",
         sa.Column("response_id", sa.String(64), primary_key=True),

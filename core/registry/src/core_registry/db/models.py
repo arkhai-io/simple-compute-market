@@ -259,13 +259,14 @@ class Rfq(Base):
 
 
 class RfqPrincipalLock(Base):
-    """One row per principal that has written an RFQ or a response: a write locks
-    it before counting what the principal holds, so a per-principal cap holds
-    when two of its writes race."""
+    """One of a fixed set of lock stripes, seeded by the RFQ revision: a write
+    locks the stripe its principal hashes to before counting what the principal
+    holds, so a per-principal cap holds when two of its writes race. No row names
+    a principal."""
 
     __tablename__ = "rfq_principal_locks"
 
-    principal = Column(String(256), primary_key=True)
+    stripe = Column(Integer, primary_key=True, autoincrement=False)
 
 
 class RfqResponse(Base):

@@ -44,7 +44,7 @@ Every RFQ write MUST be admitted by the registry's write rule with accounts gran
 
 #### Scenario: RFQs are on without a keyset
 
-- **WHEN** a registry starts with RFQs on and no `REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE`
+- **WHEN** a registry starts with RFQs on and no `REGISTRY_INTRODUCTION_CUSTODY_KEYSET`
 - **THEN** it refuses to start, naming the setting
 
 ### Requirement: A registry with RFQs off winds down
@@ -77,7 +77,7 @@ At startup the registry MUST derive an RFQ declaration from the active filter sp
 
 ### Requirement: The registry serves the RFQ declaration
 
-The registry MUST serve the declaration at `GET /rfqs/filter-spec` as a signed read carrying its own `version` and ETag, `derived_from` naming the listing schema's `id`, `version` and ETag, `rfq_shape` as the JSON Schema of an RFQ body, and its filters. An RFQ search MUST carry the declaration's ETag as the query parameter `filter_spec_etag`, which the request's signature covers, as listing search does; a search carrying a stale one MUST be answered 412, and a search carrying an `If-Match` header MUST be refused.
+The registry MUST serve the declaration at `GET /rfqs/filter-spec` as a signed read carrying its own `version` and ETag, `derived_from` naming the listing schema's `id`, `version` and ETag, `rfq_shape` as the JSON Schema of an RFQ body, and its filters. The registry MUST read a search's declaration ETag from the query parameter `filter_spec_etag`, which the request's signature covers, as listing search does: a search carrying a stale one MUST be answered 412, a search carrying none is evaluated under the current declaration, and a search carrying an `If-Match` header MUST be refused. A client compiling an RFQ search's filters MUST send the ETag of the declaration it compiled them under, and the registry's typed client MUST require it.
 
 #### Scenario: A client reads the declaration
 
@@ -344,7 +344,7 @@ A pending response MUST read `expired` once its RFQ's deadline passes by the reg
 
 ### Requirement: The registry composes introduction custody
 
-The registry MUST create custody's tables by an Alembic revision from custody's statements, MUST read its keyset from `REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE`, and MUST refuse to start with RFQs on when a stored contact names a key the keyset lacks, naming the key ids. `REGISTRY_INTRODUCTION_RETENTION_SECONDS` MUST default to 2,592,000, MUST be positive, and MUST refuse `indefinite`.
+The registry MUST create custody's tables by an Alembic revision from custody's statements, MUST read its keyset as the setting `REGISTRY_INTRODUCTION_CUSTODY_KEYSET` from its secret profile, and MUST refuse to start with RFQs on when a stored contact names a key the keyset lacks, naming the key ids. `REGISTRY_INTRODUCTION_RETENTION_SECONDS` MUST default to 2,592,000, MUST be positive, and MUST refuse `indefinite`.
 
 #### Scenario: A key is missing
 
@@ -437,7 +437,7 @@ The registry MUST keep the request record of each create, as the identity capabi
 
 ### Requirement: Each RFQ route declares its exact retry
 
-Create, the deadline move, close, withdraw, dismiss, respond and takedown MUST be `RECORDED`, create's read being `rfq.list_own` and respond's `rfq.responses.list_own`; a respond's recorded answer MUST carry no contact. Select, introduction read and end, searches and reads MUST be `RERUN`. A select retry MUST be answered as applied from custody's introduction record before any check governing a new selection, the deadline included.
+Create, the deadline move, close, withdraw, dismiss and respond MUST be `RECORDED`, create's read being `rfq.list_own` and respond's `rfq.responses.list_own`; a respond's recorded answer MUST carry no contact. Select, introduction read and end, searches and reads MUST be `RERUN`. A select retry MUST be answered as applied from custody's introduction record before any check governing a new selection, the deadline included. The takedown, an unsigned administrator route, declares no exact retry; a repeat converges on the RFQ's state, as "An operator can take an RFQ down" requires.
 
 #### Scenario: A selection is retried after the deadline
 
@@ -479,12 +479,17 @@ The CLI's respond and select commands MUST show the counterparty, the retention 
 
 ### Requirement: The registry chart enables RFQs
 
-The registry chart's default values MUST enable RFQs and mount the custody keyset from a Secret, and its values schema MUST refuse values that enable RFQs and name no keyset Secret. The local values, compose stacks and lanes MUST carry a committed public development keyset under `dev-env/registry/`.
+The registry chart's default values MUST enable RFQs as a configuration value it passes through, and the custody keyset MUST reach the registry in its secret profile; the chart MUST NOT mount the keyset separately or type it in a values schema. A release enabling RFQs whose secret profile carries no keyset MUST fail to start, naming the setting. The local values, compose stacks and lanes MUST carry a committed public development keyset under `dev-env/registry/`.
+
+#### Scenario: The chart renders RFQs on by default
+
+- **WHEN** the registry chart is rendered with its default values
+- **THEN** the registry's profile enables RFQs and the Deployment mounts no keyset of its own
 
 #### Scenario: Enabled without a keyset
 
-- **WHEN** a values file enables RFQs and names no keyset Secret
-- **THEN** the chart refuses to render, naming the value
+- **WHEN** a release enables RFQs and its secret profile carries no keyset
+- **THEN** the registry refuses to start, naming `REGISTRY_INTRODUCTION_CUSTODY_KEYSET`
 
 ### Requirement: The RFQ flow ends at the introduction
 

@@ -37,10 +37,9 @@ RECOMMENDED_KEYS = ("interface", "origin", "account", "record_key", "params", "a
 IDENTITY_KEYS = ("interface", "origin", "account", "record_key")
 IDENTITIES = REPO_ROOT / "dev-env/identities"
 REGISTRY_PROFILES = REPO_ROOT / "dev-env/registry"
-# Introduction custody's public development keyset, and where each stack's
-# registry reads it.
-CUSTODY_KEYSET = REGISTRY_PROFILES / "introduction-custody-keyset.json"
-CUSTODY_KEYSET_PATH = "/run/secrets/arkhai/introduction-custody/keyset"
+# The secret profile carrying introduction custody's public development keyset,
+# which each stack's registries layer.
+CUSTODY_PROFILE = "introduction-custody"
 RUNNER_PINS = REPO_ROOT / "e2e-tests/config/config-docker.yml"
 LANE_CA = REPO_ROOT / "tools/lane-double-controls/tls/lane-ca.pem"
 
@@ -153,23 +152,25 @@ def test_each_registry_profile_pins_the_credential_its_registry_mounts(stack: st
 
 
 @pytest.mark.parametrize("stack", sorted(STACKS))
-def test_each_registry_offers_rfqs_over_the_development_keyset_it_mounts(stack: str) -> None:
-    """Every registry of every stack loads profiles turning RFQs on and naming
-    the keyset file, which the stack mounts read-only from the committed keyset."""
+def test_each_registry_offers_rfqs_over_the_development_keyset_its_profiles_carry(stack: str) -> None:
+    """Every registry of every stack loads profiles turning RFQs on, among them
+    the committed secret profile carrying introduction custody's keyset, a Tink
+    JSON keyset; the stack mounts nothing for it."""
     registries = {
         name: service for name, service in _render(stack).items()
         if service["image"] == "arkhai:registry"
     }
     assert registries
     for name, service in registries.items():
-        assert _mounts(service)[CUSTODY_KEYSET_PATH] == str(CUSTODY_KEYSET), name
-        (keyset,) = [volume for volume in service["volumes"] if volume["target"] == CUSTODY_KEYSET_PATH]
-        assert keyset.get("read_only") is True, name
+        profiles = service["environment"]["ACTIVE_PROFILES"].split(",")
+        assert CUSTODY_PROFILE in profiles, name
+        assert not any("custody" in target for target in _mounts(service)), name
         settings: dict[str, str] = {}
-        for profile in service["environment"]["ACTIVE_PROFILES"].split(","):
+        for profile in profiles:
             settings |= _dotenv(REGISTRY_PROFILES / f"config-{profile}.env")
         assert settings["REGISTRY_RFQS_ENABLED"] == "true", name
-        assert settings["REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE"] == CUSTODY_KEYSET_PATH, name
+        keyset = json.loads(settings["REGISTRY_INTRODUCTION_CUSTODY_KEYSET"])
+        assert isinstance(keyset["primaryKeyId"], int) and keyset["key"], name
 
 
 def test_the_private_registry_bootstrap_key_is_the_one_its_clients_hold() -> None:

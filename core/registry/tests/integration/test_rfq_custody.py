@@ -43,7 +43,7 @@ from core_registry.db.models import RfqResponse
 from core_registry.main import api, app, lifespan
 from core_registry.rfq_declaration import current_rfq_declaration
 from core_registry.rfqs import RfqLimits, Rfqs
-from tests.integration.conftest import configure_startup, mount_time_route, new_keyset_text, write_keyset
+from tests.integration.conftest import configure_startup, mount_time_route, new_keyset_text
 
 T = 1_794_822_300
 DAY = 86_400
@@ -86,8 +86,7 @@ def start(tmp_path, monkeypatch, registry_database, registry_authority, keyset_t
     the case says otherwise, and a one-hour introduction retention."""
 
     def configure(*, rfqs_enabled: bool = True, keyset: str | None = keyset_text, **overrides) -> None:
-        if keyset is not None and "introduction_custody_keyset_file" not in overrides:
-            overrides["introduction_custody_keyset_file"] = str(write_keyset(tmp_path, keyset))
+        overrides.setdefault("introduction_custody_keyset", keyset)
         configure_startup(
             tmp_path,
             monkeypatch,
@@ -183,17 +182,10 @@ def _response_states(db_engine: Engine) -> list[str]:
 # -- The keyset ----------------------------------------------------------------
 
 
-@pytest.mark.parametrize("keyset_file", ["unset", "missing", "unusable"])
-async def test_rfqs_on_refuse_startup_without_a_usable_keyset_naming_the_setting(
-    start, tmp_path, keyset_file
-) -> None:
+@pytest.mark.parametrize("keyset", ["unset", "unusable"])
+async def test_rfqs_on_refuse_startup_without_a_usable_keyset_naming_the_setting(start, keyset) -> None:
     secret = "not-a-keyset-but-a-secret-value"
-    files = {
-        "unset": None,
-        "missing": str(tmp_path / "absent.json"),
-        "unusable": str(write_keyset(tmp_path, secret, name="unusable.json")),
-    }
-    start(introduction_custody_keyset_file=files[keyset_file])
+    start(keyset={"unset": None, "unusable": secret}[keyset])
 
     with pytest.raises(KeysetConfigurationError) as refused:
         async with lifespan(api):

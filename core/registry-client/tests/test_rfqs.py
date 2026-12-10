@@ -7,6 +7,7 @@ registry does, every answer signed over the request identity it states.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import urllib.parse
 from collections.abc import Callable
@@ -282,6 +283,16 @@ def test_each_rfq_method_signs_its_route_and_reads_its_answer(kind: str, name: s
     assert (json.loads(request.content) if request.content else None) == body
     assert urllib.parse.parse_qs(request.url.query.decode()) == query
     assert result == model.from_dict(answer)
+
+
+@pytest.mark.parametrize("client_type", [RegistryClient, SyncRegistryClient])
+def test_a_search_names_the_declaration_etag_it_compiled_under(client_type: type) -> None:
+    # The ETag has no default: a typed client never searches without having read
+    # the declaration, so a filter compiled under an older one is refused 412.
+    etag = inspect.signature(client_type.search_rfqs).parameters["etag"]
+
+    assert etag.kind is inspect.Parameter.KEYWORD_ONLY
+    assert etag.default is inspect.Parameter.empty
 
 
 def test_a_detail_carries_the_published_request_apart_from_the_registry_s_fields() -> None:

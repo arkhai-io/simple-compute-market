@@ -27,19 +27,17 @@ services:
   registry:
     environment:
       - CONFIG_DIRECTORY=/etc/arkhai/registry
-      - ACTIVE_PROFILES=registry-a
+      - ACTIVE_PROFILES=registry-a,introduction-custody
     volumes:
       - ./dev-env/registry:/etc/arkhai/registry:ro
       - ./dev-env/identities/registry-a.eip191:/run/secrets/arkhai/registry-identity/credential:ro
-      - ./dev-env/registry/introduction-custody-keyset.json:/run/secrets/arkhai/introduction-custody/keyset:ro
   registry-b:
     environment:
       - CONFIG_DIRECTORY=/etc/arkhai/registry
-      - ACTIVE_PROFILES=registry-b
+      - ACTIVE_PROFILES=registry-b,introduction-custody
     volumes:
       - ./dev-env/registry:/etc/arkhai/registry:ro
       - ./dev-env/identities/registry-b.eip191:/run/secrets/arkhai/registry-identity/credential:ro
-      - ./dev-env/registry/introduction-custody-keyset.json:/run/secrets/arkhai/introduction-custody/keyset:ro
   bob-storefront:
     env_file:
       - ./dev-env/identities/bob.identity.env

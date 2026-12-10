@@ -13,7 +13,7 @@ from core_registry.api import admission
 from core_registry.api.admin_routes import make_time_router
 from core_registry.api.rfq_routes import rfq_refusal_response
 from core_registry.api.routes import router
-from core_registry.config import INTRODUCTION_CUSTODY_KEYSET_SETTING, settings
+from core_registry.config import settings
 from core_registry.custody import open_registry_custody
 from core_registry.db.migrations import require_compatible_database
 from core_registry.api.filter_spec import get_loaded_spec
@@ -151,15 +151,14 @@ async def lifespan(app: FastAPI):
                     "[BOOTSTRAP] api_keys table not empty; bootstrap key ignored"
                 )
 
-    # Custody before any route: with RFQs on, a missing or unusable keyset, or
-    # one lacking a key a stored contact names, refuses startup naming the
-    # setting or the key ids; with them off no keyset is read, and the sweep and
-    # the deadline worker keep running so held contacts still leave on time.
+    # Custody before any route: with RFQs on, the settings refuse a missing or
+    # unusable keyset naming the setting, and a keyset lacking a key a stored
+    # contact names refuses startup naming the key ids; with them off no keyset
+    # is read, and the sweep and the deadline worker keep running so held
+    # contacts still leave on time.
     registry_custody = open_registry_custody(
         settings.database_url,
-        rfqs_enabled=settings.rfqs_enabled,
-        keyset_file=settings.introduction_custody_keyset_file,
-        keyset_setting=INTRODUCTION_CUSTODY_KEYSET_SETTING,
+        keyset=settings.custody_keyset(),
         retention_seconds=settings.introduction_retention_seconds,
         deadline_interval_seconds=settings.rfq_deadline_interval_seconds,
         rfq_retention_seconds=settings.rfq_retention_seconds,

@@ -462,7 +462,9 @@ contact exchange refuses to start without one; and, for the payment storefronts,
 its payments `api_key` and Bob's `[[DisputeCredential]]`, which only a lane
 configuration enabling payments uses);
 `dev-env/registry/` for the registry profiles, one `config-<registry>.env` per
-registry, `config-payments-lane.env`, which each lane layers last, and
+registry, `config-introduction-custody.env`, the secret profile every stack layers
+next on each registry, carrying introduction custody's public development keyset,
+`config-payments-lane.env`, which each lane layers last, and
 `config-account-lane.env`, which the VM lane layers on both its registries before it,
 pinning the account double's issuer key; and
 `dev-env/provisioning/` for each site's profile (`config-<site>.yml`), holding its
@@ -669,15 +671,14 @@ Agreement does not fix is a blocked skip there.
   `dev-env/identities/bare-metal.storefront.secrets.toml`'s into
   `arkhai-bare-metal-storefront-runtime`, so the Compose stacks and the local
   cluster hold one development keyset per storefront, refusing an overlay that
-  states none. It copies the registries' development keyset,
-  `dev-env/registry/introduction-custody-keyset.json`, the one the Compose stacks'
-  registries mount, into `arkhai-registry-introduction-custody`, which
-  `helm/local-values.yaml` names as the `rfqs.keysetSecret` of release 1's
-  registry and, when enabled, its API-credit alias, refusing a file that is not a
-  Tink JSON keyset. It gives the registry the Compose lanes' development
-  administrator key, in `arkhai-registry-runtime`, and repeats it in
-  `arkhai-e2e-credentials` for the end-to-end session's read of the registry's
-  time source.
+  states none. It gives the registry the Compose lanes' development
+  administrator key, in `arkhai-registry-runtime`'s secret profile, and repeats it
+  in `arkhai-e2e-credentials` for the end-to-end session's read of the registry's
+  time source; beside the key, that secret profile carries the registries'
+  development introduction custody keyset, the `REGISTRY_INTRODUCTION_CUSTODY_KEYSET`
+  line of `dev-env/registry/config-introduction-custody.env`, the secret profile
+  the Compose stacks' registries layer, refusing a profile stating no Tink JSON
+  keyset on one single-quoted line.
   `helm/scripts/topology-secrets.sh` says what each Secret holds. It also
   creates, if absent, the deal test's buyer-profile volume, `arkhai-buyer-profiles`,
   which no chart creates, and leaves an existing claim as it is.

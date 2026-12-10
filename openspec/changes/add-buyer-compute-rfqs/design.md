@@ -52,7 +52,9 @@ decisions in the order it took them, so the labels in `interventions.jsonl` (`D0
 design review 20 amended D3, D4, D7, D8, D15, D16, D18 and D19; each amendment names its
 finding (`20 F1` to `20 F8`). Implementation returned the change to design on 2026-12-09,
 when D9's pattern refused the Arkhai payments assets the lanes publish; D9 now bounds only
-the asking-rate asset.
+the asking-rate asset. The triage of implementation review 40 and the owner's notes 42, on
+2026-12-10, amended D4, D12, D13, D18 and D19 and the lane holds; each amendment names its
+finding (`40 F1` to `40 F3`, `40 takedown-retry`, `42 O1`, `42 O3`).
 
 ## Decisions
 
@@ -137,7 +139,11 @@ The registry serves the declaration at `GET /rfqs/filter-spec` with its own `ver
 ETag. A search carries that ETag as the query parameter `filter_spec_etag`, which the request's
 signature covers, as listing search does; a stale one is answered 412, and an `If-Match` header
 is refused as listing search refuses it, since the version 3 profile does not sign it
-(20 F1). It names the listing schema it came
+(20 F1). The obligations split as listing search's do (40 F1): the registry refuses a stale
+ETag and evaluates a search carrying none under the current declaration, and a client compiling
+filters sends it — the typed client's `search_rfqs` takes it as a required argument, so every
+caller of the typed client has read the declaration. Requiring it at the registry would make
+RFQ search stricter than listing search; a change to that rule is both searches' together. It names the listing schema it came
 from as `derived_from: {id, version, etag}`, carries `rfq_shape`, the JSON Schema of an RFQ
 body, so a typed client validates before sending, and carries the filters of D8. The CLI's
 RFQ commands check `derived_from.id` against the schema identities the buyer's domain
@@ -375,10 +381,15 @@ The registry implements custody's host contract (custody D11, D17–D19, D22, D2
   Custody gains its PostgreSQL DDL, the one-way trigger as a PL/pgSQL trigger function, and a
   PostgreSQL gate runs the registry's integration suite and custody's store tests on
   PostgreSQL — the registry's first.
-- **Keyset.** `REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE`, a file the registry's profile
-  names, as the registry reads its other credentials. With RFQs on, a missing or unusable
-  keyset, or one lacking a key a stored contact names, refuses startup naming the setting or
-  the key ids.
+- **Keyset.** `REGISTRY_INTRODUCTION_CUSTODY_KEYSET`, the keyset's Tink JSON text, a setting
+  in the registry's secret profile beside its administrator key, as the storefronts take
+  `[introduction_custody] keyset` in their Secret overlay (42 O3). The registry's settings
+  validate it: with RFQs on, a missing or unusable keyset refuses the settings, naming the
+  setting and never the keyset, and the settings hand the composition the loaded keyset
+  (42 O1); a keyset lacking a key a stored contact names refuses startup naming the key ids.
+  Rejected: a file the profile names, mounted from a Secret of its own as the registry's
+  identity credential is (42 O3) — the identity credential is mounted because the identity
+  specification keeps it from the configuration loader, which nothing asks of the keyset.
 - **Retention.** `REGISTRY_INTRODUCTION_RETENTION_SECONDS`, default 2,592,000 (30 days),
   positive; `indefinite` is refused, since the registry holds contacts as a party to neither
   side.
@@ -401,10 +412,11 @@ Rejected: a registry custody stack of its own, which the 2026-11-27 review remov
 ### D13 — An explicit switch: off in the service, on in the deployment
 
 `REGISTRY_RFQS_ENABLED` is false by default in the service. The registry chart's default
-values enable it and mount the keyset from a Secret; its values schema refuses a values file
-that enables RFQs and names no keyset Secret, so the fault shows at render. The chart's
-`local-values.yaml`, the compose stacks and the lanes carry a committed public development
-keyset under `dev-env/registry/`.
+values enable it, as an ordinary configuration value the chart passes through; the keyset
+travels in the registry's secret profile, which the chart already mounts, and the chart neither
+mounts it separately nor types it (42 O3). A release enabling RFQs whose secret profile carries
+no keyset fails to start, naming the setting. The local release and the compose stacks layer a
+committed public development keyset, one secret profile under `dev-env/registry/`.
 
 With RFQs on, the registry serves the RFQ routes and runs all three workers. With them off it
 needs no keyset and no RFQ setting: the RFQ routes answer the signed `operation_not_served`,
@@ -424,6 +436,10 @@ Rejected:
   guidance and administrator functions.
 - Running nothing while RFQs are off: contacts would outlive the window their parties were
   shown.
+- A chart values schema refusing RFQs enabled with no keyset Secret, so the fault shows at
+  render (42 O3): it validates the service's configuration in the chart, which
+  [`helm.md`, "A chart's values schema types the chart's own values"](../../../docs/guidance/engineering/helm.md#a-charts-values-schema-types-the-charts-own-values)
+  leaves to the service, which already refuses it at startup.
 
 ### D14 — The window is disclosed in the descriptor and at reveal
 
@@ -532,11 +548,18 @@ operation, out of scope.
 | Route | Exact retry | Why |
 |---|---|---|
 | create | `RECORDED` | A create keyed by nothing has a read showing it applied: `rfq.list_own`, the owner's RFQs |
-| deadline move, close, withdraw, dismiss, takedown | `RECORDED` | Absolute setters are never `RERUN` |
+| deadline move, close, withdraw, dismiss | `RECORDED` | Absolute setters are never `RERUN` |
 | respond | `RECORDED` | Its answer carries no contact; `rfq.responses.list_own` is its read |
 | select | `RERUN` | A repeat is recognised by custody's introduction record, which `promote` answers; no contact is recorded |
 | introduction read and end | `RERUN` | As on the storefronts (custody D28) |
 | searches and reads | `RERUN` | |
+
+The takedown (D17) is an administrator route behind the registry's bearer administrator key, as
+every administrator route is: it is not signed, carries no request ID and is not admitted by the
+admission core, so it declares no exact retry. It converges on the RFQ's state instead, as
+custody's operator deletion does: a repeat locks the RFQ, finds it taken down, answers the
+administrator's read and writes nothing (40 takedown-retry). Rejected: a signed operator route
+that could be `RECORDED`, which needs an operator identity no administrator route has.
 
 The two reads that show whether a create or a respond applied, after an answer of
 `exact_retry_outcome_unknown`, are each party's own lists, paged as search is and holding the
@@ -578,6 +601,14 @@ A closed, expired or taken-down RFQ, its responses and its records are purged by
 authorizes is redacted or deleted, so parties keep their terminal history that long, state
 kept for audit being retained by time, and never leaving a reference dangling
 ([`persistence.md`, "State kept for notification or audit is retained by time"](../../../docs/guidance/engineering/persistence.md#state-kept-for-notification-or-audit-is-retained-by-time)).
+The open-RFQ and pending-response caps are each counted after the write locks the
+principal's stripe of `rfq_principal_locks`, a fixed set of 1,024 rows the migration seeds,
+the principal mapped to one by its SHA-256 digest (40 F2): one principal's writes serialize,
+the table never grows, and it holds no principal, so nothing of a principal outlives the purge.
+Rejected: a row per principal, which outlived every purge; pruning that row in the purge, which
+keeps the identifier until then and needs a deletion proven safe against a concurrent write;
+PostgreSQL advisory locks, a dialect branch.
+
 The introductions condition holds while `introduction_retention` is paused, so an RFQ is
 never purged while custody holds a live introduction the registry authorizes from its parties
 (20 F6); the purge catches up when the sweep resumes. The startup check on the two retentions
@@ -690,12 +721,14 @@ write hardening is designed.
   restore redaction; exact retries per D18; the records of D16; account-granted writes and
   the `admission_required` refusal through the typed client (D22). Custody's store tests
   run on PostgreSQL.
-- **Chart:** render tests for RFQs enabled by default, the keyset mount, and the refusal of
-  enabled RFQs without a keyset Secret.
+- **Chart:** render tests for RFQs enabled by default and no keyset volume or mount, the keyset
+  reaching the registry through its secret profile (42 O3).
 - **Lane:** on every pipeline run, a buyer logged in through the account double posts an RFQ
   from the CLI to a gated registry pinning the double's issuer; two respondents logged in the
   same way respond, one with a partial count; the buyer selects both; and each pair reads the
-  other's contact.
+  other's contact. Every module of both compute pipeline lanes holds the lane registries'
+  three loops for the whole module, as it holds the storefronts' and provisioning's timers
+  (40 F3): every lane registry runs them and lane time moves its clock.
 
 ## Design promotion record
 
@@ -707,6 +740,7 @@ file and heading for every decision, and closeout's promotion task writes them.
 | D1–D8, D10, D11, D13, D15–D19, D21 | the capability's `spec.md` (by the archive) and a new `architecture.md` beside it; `openspec/specs/README.md`, "Capabilities" |
 | D12, D13, D19 | A new `configuration.md` beside the capability's specification |
 | D22 | A new `testing.md` beside the capability's specification; `docs/development/TESTING.md`, "Private Service Dependencies" |
+| D22's lane holds (40 F3) | `openspec/specs/test-compatibility/spec.md` (by the archive), "Scenarios hold shared services for the whole module"; `openspec/specs/test-compatibility/architecture.md`, "Lane time and the doubles' controls"; `docs/guidance/repository/deterministic-tests.md` (written with the fix) |
 | D2, D4, D7–D9, D14, D20 | `openspec/specs/registry-discovery/spec.md` (by the archive) and `architecture.md`, "Write admission", "Discovery-schema authority", "Query-semantic concurrency", "Self-description boundary", "Retained publication documents" |
 | D14 | `openspec/specs/registry-discovery/configuration.md`, "Registry descriptor configuration" |
 | D12, D13 | `openspec/specs/introduction-custody/spec.md` (by the archive), `architecture.md`, "The schema and the store", and `configuration.md`, "The development keysets" |

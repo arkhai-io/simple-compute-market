@@ -32,14 +32,7 @@
 {{- $lines = append $lines (include "registry.envLine" (list "ROOT_PATH" ($config.rootPath | default ""))) -}}
 {{- $lines = append $lines (include "registry.envLine" (list "REGISTRY_REQUIRE_READ_API_KEY" ($config.requireReadApiKey | default false))) -}}
 {{- $lines = append $lines (include "registry.envLine" (list "REGISTRY_REQUIRE_WRITE_API_KEY" ($config.requireWriteApiKey | default false))) -}}
-{{- /* Whether the registry offers RFQs, and, while it does, the file it reads
-  introduction custody's keyset from, which the Deployment mounts from
-  rfqs.keysetSecret. */}}
-{{- $rfqs := .Values.rfqs | default dict -}}
-{{- $lines = append $lines (include "registry.envLine" (list "REGISTRY_RFQS_ENABLED" ($rfqs.enabled | default false))) -}}
-{{- if $rfqs.enabled -}}
-{{- $lines = append $lines (include "registry.envLine" (list "REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE" (include "registry.custodyKeysetFile" .))) -}}
-{{- end -}}
+{{- $lines = append $lines (include "registry.envLine" (list "REGISTRY_RFQS_ENABLED" ($config.rfqsEnabled | default false))) -}}
 {{- /* The account issuers the registry authenticates accounts from, keyed by
   issuer so an overlay states only the entry it changes, rendered as the one
   JSON list the registry parses, each entry gaining its key as "issuer"; an

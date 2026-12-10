@@ -25,7 +25,7 @@ contacts in its own transaction.
 
 Each write is one transaction, and every check that decides it is made inside
 that transaction, after the transaction has locked what the write depends on:
-a create locks its owner's row in ``rfq_principal_locks`` before counting the
+a create locks its owner's stripe in ``rfq_principal_locks`` before counting the
 owner's open RFQs, so two creates racing at the cap create one; a deadline move
 or a close locks the RFQ's row before reading its version, owner and deadline,
 so a stale move, or one racing a close, cannot change the outcome. The lock is
@@ -37,6 +37,7 @@ are decided one at a time.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import secrets
 import uuid
@@ -68,7 +69,9 @@ __all__ = [
     "RfqRefused",
     "RfqState",
     "Rfqs",
+    "LOCK_STRIPES",
     "lock_principal",
+    "lock_stripe",
     "lock_rfq",
     "response_state",
     "rfq_not_found",
@@ -77,6 +80,10 @@ __all__ = [
     "state_of",
     "wire_instant",
 ]
+
+#: How many lock stripes ``rfq_principal_locks`` holds, as the RFQ revision seeds
+#: them; a principal's writes lock the one :func:`lock_stripe` maps it to.
+LOCK_STRIPES = 1024
 
 
 class RfqState(str, Enum):
@@ -175,16 +182,22 @@ def response_view(response: RfqResponse, rfq: Rfq, now: datetime) -> dict[str, A
     }
 
 
+def lock_stripe(principal: str) -> int:
+    """The lock stripe ``principal`` maps to, the same in every process: the
+    first eight bytes of its SHA-256 digest, modulo :data:`LOCK_STRIPES`."""
+
+    return int.from_bytes(hashlib.sha256(principal.encode("utf-8")).digest()[:8], "big") % LOCK_STRIPES
+
+
 def lock_principal(db: Session, principal: str) -> None:
-    """Lock ``principal``'s row, creating it on its first write, for the rest of
-    the transaction."""
+    """Lock ``principal``'s stripe in ``rfq_principal_locks`` for the rest of the
+    transaction. The stripes are fixed, so the table holds no principal and never
+    grows; two principals sharing a stripe wait for each other only while one
+    write's transaction lasts."""
 
     db.execute(
-        text(
-            "INSERT INTO rfq_principal_locks (principal) VALUES (:principal) "
-            "ON CONFLICT (principal) DO UPDATE SET principal = excluded.principal"
-        ),
-        {"principal": principal},
+        text("UPDATE rfq_principal_locks SET stripe = stripe WHERE stripe = :stripe"),
+        {"stripe": lock_stripe(principal)},
     )
 
 

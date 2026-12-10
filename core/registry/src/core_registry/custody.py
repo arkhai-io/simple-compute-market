@@ -2,17 +2,18 @@
 
 The registry holds the contacts of its RFQ introductions, and each respondent's
 contact before it is selected, in introduction custody, on the registry's own
-database. This module composes custody for the registry: it loads and checks the
-keyset, builds the three workers, runs each on its own timer, exposes their
-controls, deletes one introduction for an operator, and redacts a restored
-database. It reads no application setting itself -- the composition root passes
+database. This module composes custody for the registry: it checks the keyset
+against the contacts stored, builds the three workers, runs each on its own
+timer, exposes their controls, deletes one introduction for an operator, and
+redacts a restored database. It reads no application setting itself -- the composition root passes
 each value -- so the migration command runs restore redaction without the
 application's settings.
 
-With RFQs on, the keyset is required: a missing or unusable one refuses startup
-naming its setting, and one lacking a key some stored contact names refuses it
-naming the key ids, so the registry never serves RFQs over contacts it cannot
-read. The three workers run then: ``introduction_retention`` (custody's sweep),
+With RFQs on, the keyset is required: the registry's settings refuse a missing
+or unusable one, naming its setting, and hand this module the loaded keyset; one
+lacking a key some stored contact names refuses startup here, naming the key
+ids, so the registry never serves RFQs over contacts it cannot read. The three
+workers run then: ``introduction_retention`` (custody's sweep),
 ``introduction_rekey`` (custody's re-encryption) and ``rfq_deadline``.
 
 With RFQs off the registry winds down rather than refusing anything: it reads no
@@ -35,7 +36,6 @@ import contextlib
 import logging
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Protocol
 
 import injected_time
@@ -44,12 +44,10 @@ from market_introduction_custody import (
     IntroductionNotRevealedError,
     IntroductionRekey,
     IntroductionRetentionSweep,
-    KeysetConfigurationError,
     RetentionPolicy,
     check_stored_keys,
     end,
     format_timestamp,
-    load_keyset,
     preview_restored,
     redact,
     redact_restored,
@@ -117,23 +115,6 @@ class Loop:
     name: str
     worker: Worker
     interval_seconds: float
-
-
-def _read_keyset_file(path: str | None, *, setting: str) -> str | None:
-    """The text of the keyset file ``setting`` names, or ``None`` when it names none.
-
-    A file that cannot be read refuses as custody refuses an unusable keyset,
-    naming the setting and never the file's contents.
-    """
-
-    if not path:
-        return None
-    try:
-        return Path(path).read_text(encoding="utf-8")
-    except OSError as exc:
-        raise KeysetConfigurationError(
-            f"the introduction custody keyset {setting} names a file that cannot be read: {exc.strerror}"
-        ) from None
 
 
 class RegistryCustody:
@@ -261,19 +242,17 @@ class RegistryCustody:
 def open_registry_custody(
     database_url: str,
     *,
-    rfqs_enabled: bool,
-    keyset_file: str | None,
-    keyset_setting: str,
+    keyset: Any,
     retention_seconds: int,
     deadline_interval_seconds: int,
     rfq_retention_seconds: int,
 ) -> RegistryCustody:
     """Custody on the registry's database, refusing what the registry must not start over.
 
-    With RFQs on, the keyset file is read, the keyset loaded and every stored
-    contact's key checked against it, each refusal a custody error naming
-    ``keyset_setting`` or the missing key ids and never the keyset. With RFQs
-    off no keyset is read and re-encryption is not composed. The engine is
+    ``keyset`` is custody's loaded keyset with RFQs on, and ``None`` with them
+    off. Given one, every stored contact's key is checked against it, a missing
+    key refused by custody's error naming the key ids and never the keyset, and
+    re-encryption is composed; with none, re-encryption is not composed. The engine is
     custody's own, on the registry's database, so the workers' transactions
     never share a connection with a request's.
     """
@@ -288,8 +267,7 @@ def open_registry_custody(
                 INTRODUCTION_RETENTION_INTERVAL_SECONDS,
             )
         ]
-        if rfqs_enabled:
-            keyset = load_keyset(_read_keyset_file(keyset_file, setting=keyset_setting), setting=keyset_setting)
+        if keyset is not None:
             with engine.connect() as conn:
                 check_stored_keys(conn, keyset)
             custody = IntroductionCustody(keyset)

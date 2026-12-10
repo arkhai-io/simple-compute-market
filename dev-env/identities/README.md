@@ -13,9 +13,7 @@ Committing the development values is what lets anyone — a contributor, a fork,
 or a CI job with no repository secrets — run `make -C e2e-tests test-e2e`.
 Beside it, `dev-env/registry/` holds the registries' profiles and
 `dev-env/provisioning/` the provisioning services' site profiles, public
-development values of the same kind, each labelled inline but the registries'
-custody keyset, which its JSON format cannot label and "The introduction custody
-keysets" below documents.
+development values of the same kind, each labelled inline.
 
 ## Why the credential files carry no comment
 
@@ -152,16 +150,16 @@ holding a real contact never runs with one.
 | `alice.storefront.secrets.toml` | `1368773507` | Alice's storefront in the VM lane and the full local stack, once her configuration composes contact exchange; it does not today |
 
 The registries hold the contacts of their RFQ introductions in custody too, under one
-shared keyset of the same kind, `dev-env/registry/introduction-custody-keyset.json`
-(primary key id `951380458`), generated and committed the same way. A registry with
-RFQs on refuses to start without a usable keyset, so every registry profile here
-turns RFQs on (`REGISTRY_RFQS_ENABLED=true`) and names the file
-`REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE` reads,
-`/run/secrets/arkhai/introduction-custody/keyset`, where each stack's development
-overlay mounts the keyset read-only; `make -C helm topology-secrets` copies it into
-the Secret `arkhai-registry-introduction-custody`, which `helm/local-values.yaml`
-names for release 1's registry and, when enabled, its API-credit alias. It is as
-public as the storefronts'.
+shared keyset of the same kind (primary key id `951380458`), generated the same way and
+committed as the registries' secret profile
+`dev-env/registry/config-introduction-custody.env`, the setting
+`REGISTRY_INTRODUCTION_CUSTODY_KEYSET` holding its JSON on one single-quoted line. A
+registry with RFQs on refuses to start without a usable keyset, so every registry
+profile here turns RFQs on (`REGISTRY_RFQS_ENABLED=true`) and every stack's registry
+layers that secret profile after its own (`ACTIVE_PROFILES=<registry>,introduction-custody`);
+`make -C helm topology-secrets` copies its line into the registry's secret profile
+in the local cluster, `arkhai-registry-runtime`'s `config-admin.env`, beside the
+administrator key. It is as public as the storefronts'.
 
 The credits storefront composes no contact exchange, so
 `api-credits.storefront.secrets.toml` holds no keyset. Rotating a keyset —

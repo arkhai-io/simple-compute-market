@@ -39,7 +39,7 @@ from core_registry.main import api, app
 from core_registry.rfq_declaration import current_rfq_declaration
 from core_registry.rfq_records import ConsentSigner
 from core_registry.rfq_responses import RfqResponses
-from core_registry.rfqs import RfqLimits, RfqRefused, Rfqs
+from core_registry.rfqs import LOCK_STRIPES, RfqLimits, RfqRefused, Rfqs
 from tests.integration.conftest import database_snapshot
 from tests.integration.test_rfqs import _create_record, _LosesItsRecord, _Pause, _PausingRfqs, _race
 
@@ -904,6 +904,32 @@ def test_two_responses_racing_at_the_pending_cap_create_exactly_one(world, regis
     assert isinstance(outcomes["second"], RfqRefused) and outcomes["second"].code == "rfq_pending_limit_reached"
     (stored,) = world.responses()
     assert stored.response_id == outcomes["first"]["response_id"]
+
+
+def test_the_principal_locks_are_fixed_stripes_naming_no_principal(world, registry_authority) -> None:
+    """Library integration: after creates and responses by distinct principals,
+    the lock table still holds exactly its seeded stripes, and no value in it
+    names any of the principals that wrote."""
+
+    owners = [Ed25519Signer(bytes(range(200 + index, 232 + index))) for index in range(3)]
+    respondents = [FIRST, SECOND]
+    rfqs = []
+    with world.sessions() as writing:
+        for owner in owners:
+            rfqs.append(
+                _rfqs(writing).create(
+                    owner=principal_text(owner.identity), body=b"{}", record=_create_record(registry_authority)
+                )
+            )
+    for index, respondent in enumerate(respondents):
+        with world.sessions() as writing:
+            world.respond(writing, respondent, f"respond-stripes-{index}", rfq=rfqs[index])
+
+    principals = {principal_text(signer.identity) for signer in (OWNER, *owners, *respondents)}
+    with world.sessions() as reading:
+        rows = reading.execute(text("SELECT * FROM rfq_principal_locks")).all()
+    assert sorted(row.stripe for row in rows) == list(range(LOCK_STRIPES))
+    assert not {str(value) for row in rows for value in row} & principals
 
 
 def test_a_selection_racing_a_withdrawal_settles_the_response_once(world) -> None:

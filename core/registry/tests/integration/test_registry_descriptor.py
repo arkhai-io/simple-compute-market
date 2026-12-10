@@ -33,9 +33,8 @@ from sqlalchemy import text
 
 from registry_client import CertificateSource, RegistryClient, RegistryClientError, SyncRegistryClient
 from core_registry.api.descriptor_routes import DESCRIPTOR_OPERATION
-from core_registry.config import settings
 from core_registry.main import api, app, lifespan
-from tests.integration.conftest import configure_startup, write_keyset
+from tests.integration.conftest import configure_startup, new_keyset_text
 
 DESCRIPTOR_PATH = "/.well-known/arkhai/registry-descriptor.json"
 
@@ -176,7 +175,7 @@ async def test_startup_states_whether_the_registry_offers_rfqs(
         registry_database,
         registry_authority,
         rfqs_enabled=offered,
-        introduction_custody_keyset_file=str(write_keyset(tmp_path)),
+        introduction_custody_keyset=new_keyset_text(),
     )
 
     async with lifespan(api):

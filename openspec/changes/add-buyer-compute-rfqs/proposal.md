@@ -76,6 +76,8 @@ change is implemented from `dev` and reads that branch only for reference (desig
 - `introduction-custody`: its PostgreSQL dialect.
 - `storefront-publication`: storefronts refuse to publish an asking-rate asset the
   registry would refuse.
+- `test-compatibility`: every module of a compute pipeline lane holds the lifecycle loops
+  of the lane's registries, as it holds the storefronts' and provisioning's timers.
 
 `contact-exchange-settlement` and `marketplace-identity` are unchanged.
 
@@ -114,7 +116,8 @@ VM lane's scenarios:
 - `core/registry/tests/integration/test_rfq_takedown.py`
 - `core/buyer/src/core_buyer/rfq_cli.py`
 - `core/buyer/tests/unit/test_rfq_cli.py`
-- `helm/charts/registry/values.schema.json`
+- `core/registry/tests/unit/test_rfq_lock_stripes.py`
+- `dev-env/registry/config-introduction-custody.env`
 
 ## Permanent documentation impact
 
@@ -159,7 +162,7 @@ its `architecture.md`.
 - D12: the registry's custody composition to `buyer-compute-rfqs`' spec, companion and
   `configuration.md`; the PostgreSQL dialect to `introduction-custody`'s spec and
   `openspec/specs/introduction-custody/architecture.md`, "The schema and the store"; the
-  registry's settings and Secret mount to `docs/development/DEPLOYMENT_AND_CONFIG.md`,
+  registry's settings and its keyset in the secret profile to `docs/development/DEPLOYMENT_AND_CONFIG.md`,
   "Kubernetes: ConfigMap and Secret mounting"; the PostgreSQL gate to
   `docs/development/TESTING.md`, "2. Integration Tests"; its procedures to
   `docs/operator-handbook.md`, a new "RFQs on a registry".
@@ -188,7 +191,10 @@ its `architecture.md`.
   `docs/development/ROADMAP.md`, "Goal 9 — Let buyers request compute and be introduced to
   sellers who can supply it".
 - D22: the RFQ lane to `docs/development/TESTING.md`, "Private Service Dependencies", and
-  the typed-client proof of account-granted writes to `buyer-compute-rfqs`' `testing.md`.
+  the typed-client proof of account-granted writes to `buyer-compute-rfqs`' `testing.md`;
+  the lanes holding their registries' loops (40 F3) to `test-compatibility`'s spec, "Scenarios
+  hold shared services for the whole module", by the archive, its companion's "Lane time
+  and the doubles' controls", and `docs/guidance/repository/deterministic-tests.md`, written with the fix.
 - D23: no permanent destination — it records where implementation starts.
 - The capability is indexed in `openspec/specs/README.md`, "Capabilities", and the RFQ flow
   is a new "Requests for compute" under `docs/development/ARCHITECTURE.md`, "Major lifecycle

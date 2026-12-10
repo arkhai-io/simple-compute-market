@@ -255,10 +255,12 @@ class _RegistryClientBase:
         return _query(params)
 
     @staticmethod
-    def _rfq_search_query(*, limit: int, offset: int, etag: str | None, filters: dict[str, Any]) -> Query:
-        params: dict[str, Any] = {"limit": limit, "offset": offset}
-        if etag is not None:
-            params[FILTER_SPEC_ETAG_PARAM] = etag.strip().removeprefix("W/").strip().strip('"')
+    def _rfq_search_query(*, limit: int, offset: int, etag: str, filters: dict[str, Any]) -> Query:
+        params: dict[str, Any] = {
+            "limit": limit,
+            "offset": offset,
+            FILTER_SPEC_ETAG_PARAM: etag.strip().removeprefix("W/").strip().strip('"'),
+        }
         for key, value in filters.items():
             if value is not None:
                 params[key] = str(value).lower() if isinstance(value, bool) else value
@@ -603,15 +605,15 @@ class RegistryClient(_RegistryClientBase):
     async def search_rfqs(
         self,
         *,
+        etag: str,
         limit: int = 50,
         offset: int = 0,
-        etag: str | None = None,
         **filters: Any,
     ) -> RfqSearchResponse:
-        """Search open RFQs by the declaration's filters. ``etag`` is the RFQ
-        declaration's ETag the filters were compiled under, sent as the
-        ``filter_spec_etag`` query parameter; the registry answers a stale one
-        with 412."""
+        """Search open RFQs by the declaration's filters. ``etag`` is the ETag of
+        the RFQ declaration the caller read (:meth:`get_rfq_filter_spec`) and
+        compiled the filters under, always sent as the ``filter_spec_etag``
+        query parameter; the registry answers a stale one with 412."""
         query = self._rfq_search_query(limit=limit, offset=offset, etag=etag, filters=filters)
         return RfqSearchResponse.from_dict(await self._send("GET", "/rfqs", query=query))
 
@@ -1185,15 +1187,15 @@ class SyncRegistryClient(_RegistryClientBase):
     def search_rfqs(
         self,
         *,
+        etag: str,
         limit: int = 50,
         offset: int = 0,
-        etag: str | None = None,
         **filters: Any,
     ) -> RfqSearchResponse:
-        """Search open RFQs by the declaration's filters. ``etag`` is the RFQ
-        declaration's ETag the filters were compiled under, sent as the
-        ``filter_spec_etag`` query parameter; the registry answers a stale one
-        with 412."""
+        """Search open RFQs by the declaration's filters. ``etag`` is the ETag of
+        the RFQ declaration the caller read (:meth:`get_rfq_filter_spec`) and
+        compiled the filters under, always sent as the ``filter_spec_etag``
+        query parameter; the registry answers a stale one with 412."""
         query = self._rfq_search_query(limit=limit, offset=offset, etag=etag, filters=filters)
         return RfqSearchResponse.from_dict(self._send("GET", "/rfqs", query=query))
 

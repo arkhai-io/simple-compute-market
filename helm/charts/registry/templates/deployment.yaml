@@ -10,7 +10,6 @@
 {{- end -}}
 {{- end -}}
 {{- $secretProfile := .Values.secretProfile | default dict -}}
-{{- $rfqs := .Values.rfqs | default dict -}}
 {{- if and .Values.config.requireReadApiKey (not .Values.descriptor.accessAcquisitionPointer) -}}
 {{- fail "key-gated registry descriptor requires an access acquisition pointer" -}}
 {{- end -}}
@@ -83,11 +82,6 @@ spec:
             - name: registry-identity
               mountPath: {{ include "registry.credentialFile" . | dir }}
               readOnly: true
-            {{- if $rfqs.enabled }}
-            - name: introduction-custody-keyset
-              mountPath: {{ include "registry.custodyKeysetFile" . | dir }}
-              readOnly: true
-            {{- end }}
             {{- include "registry.profileMounts" . | nindent 12 }}
           livenessProbe:
             httpGet:
@@ -126,14 +120,6 @@ spec:
             items:
               - key: {{ required "registry identity credential Secret key is required" .Values.identity.credentialSecret.key | quote }}
                 path: {{ include "registry.credentialFile" . | base }}
-        {{- if $rfqs.enabled }}
-        - name: introduction-custody-keyset
-          secret:
-            secretName: {{ $rfqs.keysetSecret.name | quote }}
-            items:
-              - key: {{ $rfqs.keysetSecret.key | quote }}
-                path: {{ include "registry.custodyKeysetFile" . | base }}
-        {{- end }}
         - name: config
           configMap:
             name: {{ include "registry.configMapName" . | quote }}

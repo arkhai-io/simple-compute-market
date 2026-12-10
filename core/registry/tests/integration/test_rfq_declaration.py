@@ -19,6 +19,7 @@ from registry_client import RegistryClientError
 
 from core_registry.api.filter_spec import compute_etag, get_loaded_spec
 from core_registry.rfq_declaration import current_rfq_declaration
+from tests.integration.conftest import new_keyset_text
 
 
 async def test_a_registry_offering_rfqs_serves_the_declaration_it_derived(registry_client, rfqs_offered) -> None:
@@ -45,7 +46,8 @@ async def test_a_registry_not_offering_rfqs_does_not_serve_the_declaration(regis
 @pytest.mark.parametrize(("enabled", "mounted"), (("true", "True"), ("false", "False")))
 def test_the_composition_mounts_the_rfq_routes_only_with_rfqs_on(enabled, mounted) -> None:
     """The composition root itself, started in a process of its own with
-    ``REGISTRY_RFQS_ENABLED`` set: its app serves ``/rfqs/filter-spec`` only when on."""
+    ``REGISTRY_RFQS_ENABLED`` set, and the keyset its settings then require: its
+    app serves ``/rfqs/filter-spec`` only when on."""
 
     started = subprocess.run(
         [
@@ -54,7 +56,7 @@ def test_the_composition_mounts_the_rfq_routes_only_with_rfqs_on(enabled, mounte
             "import core_registry.main as m; "
             "print(any(getattr(r, 'path', None) == '/rfqs/filter-spec' for r in m.api.routes))",
         ],
-        env={**os.environ, "REGISTRY_RFQS_ENABLED": enabled},
+        env={**os.environ, "REGISTRY_RFQS_ENABLED": enabled, "REGISTRY_INTRODUCTION_CUSTODY_KEYSET": new_keyset_text()},
         capture_output=True,
         text=True,
         timeout=120,

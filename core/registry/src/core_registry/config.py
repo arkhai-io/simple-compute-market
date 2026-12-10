@@ -3,6 +3,7 @@ from collections.abc import Mapping
 
 from market_core import MAX_ACCOUNT_ISSUERS
 from market_identity import AccountIssuer
+from market_introduction_custody import load_keyset
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -56,9 +57,9 @@ INTRODUCTION_RETENTION_SETTING = "REGISTRY_INTRODUCTION_RETENTION_SECONDS"
 #: Thirty days: the introduction retention a registry states unless configured.
 DEFAULT_INTRODUCTION_RETENTION_SECONDS = 2_592_000
 
-#: The setting naming the file holding introduction custody's keyset, which the
-#: registry reads only with RFQs on.
-INTRODUCTION_CUSTODY_KEYSET_SETTING = "REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE"
+#: The setting holding introduction custody's keyset, a secret the registry's
+#: secret profile carries, read only with RFQs on.
+INTRODUCTION_CUSTODY_KEYSET_SETTING = "REGISTRY_INTRODUCTION_CUSTODY_KEYSET"
 
 #: The setting giving how often the RFQ deadline worker runs, in seconds.
 RFQ_DEADLINE_INTERVAL_SETTING = "REGISTRY_RFQ_DEADLINE_INTERVAL_SECONDS"
@@ -265,12 +266,14 @@ class Settings(BaseSettings):
         validation_alias=INTRODUCTION_RETENTION_SETTING,
     )
 
-    # The file holding introduction custody's keyset, a cleartext Tink keyset
-    # mounted as the registry's other credentials are. Read only with RFQs on: a
-    # registry winding down with them off runs nothing that needs it.
-    introduction_custody_keyset_file: str | None = Field(
+    # Introduction custody's keyset, a cleartext Tink keyset in Tink's JSON
+    # format, a secret carried in the registry's secret profile as its
+    # administrator key is. Read only with RFQs on: a registry winding down with
+    # them off runs nothing that needs it. Never shown in the settings' repr.
+    introduction_custody_keyset: str | None = Field(
         default=None,
         validation_alias=INTRODUCTION_CUSTODY_KEYSET_SETTING,
+        repr=False,
     )
 
     # How often the RFQ deadline worker discards the contacts of responses whose
@@ -339,6 +342,23 @@ class Settings(BaseSettings):
                 f"{INTRODUCTION_RETENTION_SETTING} ({self.introduction_retention_seconds})"
             )
         return self
+
+    @model_validator(mode="after")
+    def validate_introduction_custody_keyset(self) -> "Settings":
+        # With RFQs on, a missing keyset or one custody does not admit refuses
+        # the settings, naming the setting and never its value.
+        self.custody_keyset()
+        return self
+
+    def custody_keyset(self):
+        """Introduction custody's keyset, loaded as custody's ``load_keyset``
+        loads it, with RFQs on; ``None`` with them off, when no keyset is read.
+        A missing or unusable keyset is refused by custody's
+        ``KeysetConfigurationError``, naming the setting and never its value."""
+
+        if not self.rfqs_enabled:
+            return None
+        return load_keyset(self.introduction_custody_keyset, setting=INTRODUCTION_CUSTODY_KEYSET_SETTING)
 
     @field_validator("account_issuers", mode="before")
     @classmethod

@@ -95,14 +95,6 @@ it as REGISTRY_AUTHORITY_CREDENTIAL_FILE, so the two cannot disagree.
 {{- end }}
 
 {{/*
-Where the application container reads introduction custody's keyset, mounted
-from rfqs.keysetSecret while RFQs are on.
-*/}}
-{{- define "registry.custodyKeysetFile" -}}
-/var/run/secrets/arkhai/introduction-custody/keyset
-{{- end }}
-
-{{/*
 One line of a dotenv profile, `NAME='value'`, from (list NAME value); nothing
 for an unset value. The registry's dotenv reader decodes only `\\` and `\'` in a
 single-quoted value, so backslashes are doubled before quotes are escaped, and

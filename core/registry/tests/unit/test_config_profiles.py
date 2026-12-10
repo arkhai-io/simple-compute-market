@@ -11,6 +11,9 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 from market_identity.fixtures.accounts import development_account_issuer
+from market_introduction_custody import KeysetConfigurationError
+from tink import aead, json_proto_keyset_format, secret_key_access
+from tink.testing import keyset_builder
 
 from core_registry.config import load_settings, profile_env_files
 
@@ -18,6 +21,16 @@ from core_registry.config import load_settings, profile_env_files
 IDENTIFIER = "0x90f79bf6eb2c4f870365e785982e1f101e93b906"
 # The lanes' mediation double's account and origin, public development values.
 AUTHORITIES = [{"account": "00000000-0000-4000-8000-0000000000d1", "origin": "https://mediation-double:8443"}]
+
+
+def _keyset_line() -> str:
+    """A fresh introduction custody keyset as a secret profile states it: one
+    AES-256-GCM key built with Tink's own keyset builder, its JSON on one line,
+    single-quoted so the dotenv reader takes it literally."""
+    builder = keyset_builder.new_keyset_builder()
+    builder.set_primary_key(builder.add_new_key(aead.aead_key_templates.AES256_GCM))
+    text = json_proto_keyset_format.serialize(builder.keyset_handle(), secret_key_access.TOKEN)
+    return "REGISTRY_INTRODUCTION_CUSTODY_KEYSET='" + json.dumps(json.loads(text), separators=(",", ":")) + "'"
 
 
 @pytest.fixture(autouse=True)
@@ -33,7 +46,7 @@ def _isolated(monkeypatch, tmp_path):
         "REGISTRY_RFQS_ENABLED", "REGISTRY_INTRODUCTION_RETENTION_SECONDS",
         "REGISTRY_RFQ_MAX_HORIZON_SECONDS", "REGISTRY_RFQ_MAX_OPEN_PER_PRINCIPAL",
         "REGISTRY_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL", "REGISTRY_RFQ_RETENTION_SECONDS",
-        "REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE", "REGISTRY_RFQ_DEADLINE_INTERVAL_SECONDS",
+        "REGISTRY_INTRODUCTION_CUSTODY_KEYSET", "REGISTRY_RFQ_DEADLINE_INTERVAL_SECONDS",
         "CONFIG_DIRECTORY", "ACTIVE_PROFILES",
     ):
         monkeypatch.delenv(name, raising=False)
@@ -285,8 +298,9 @@ def test_rfqs_are_off_and_introductions_kept_thirty_days_unless_configured(profi
 
 def test_a_profile_turns_rfqs_on_and_sets_the_introduction_retention(profiles):
     _profile(profiles, "rfqs", "REGISTRY_RFQS_ENABLED=true", "REGISTRY_INTRODUCTION_RETENTION_SECONDS=604800")
+    _profile(profiles, "secrets", _keyset_line())
 
-    settings = load_settings(_selecting(profiles, "rfqs"))
+    settings = load_settings(_selecting(profiles, "rfqs,secrets"))
 
     assert settings.rfqs_enabled is True
     assert settings.introduction_retention_seconds == 604_800
@@ -377,25 +391,45 @@ def test_the_default_rfq_retention_refuses_a_longer_introduction_retention(profi
         load_settings(_selecting(profiles, "rfqs"))
 
 
-def test_no_keyset_is_named_and_the_deadline_worker_runs_every_five_minutes_unless_configured(profiles):
+def test_no_keyset_is_read_and_the_deadline_worker_runs_every_five_minutes_unless_configured(profiles):
     settings = load_settings(_selecting(profiles, ""))
 
-    assert settings.introduction_custody_keyset_file is None
+    assert settings.introduction_custody_keyset is None
+    assert settings.custody_keyset() is None
     assert settings.rfq_deadline_interval_seconds == 300
 
 
-def test_a_profile_names_the_keyset_file_and_the_deadline_interval(profiles):
-    _profile(
-        profiles,
-        "rfqs",
-        "REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE=/run/secrets/registry/introduction-custody-keyset.json",
-        "REGISTRY_RFQ_DEADLINE_INTERVAL_SECONDS=60",
-    )
+def test_a_secret_profile_carries_the_keyset_and_a_profile_the_deadline_interval(profiles):
+    _profile(profiles, "rfqs", "REGISTRY_RFQS_ENABLED=true", "REGISTRY_RFQ_DEADLINE_INTERVAL_SECONDS=60")
+    line = _keyset_line()
+    _profile(profiles, "secrets", line)
 
-    settings = load_settings(_selecting(profiles, "rfqs"))
+    settings = load_settings(_selecting(profiles, "rfqs,secrets"))
 
-    assert settings.introduction_custody_keyset_file == "/run/secrets/registry/introduction-custody-keyset.json"
+    keyset = settings.custody_keyset()
+    assert keyset is not None
+    assert keyset.primary_key_id == json.loads(line.split("=", 1)[1][1:-1])["primaryKeyId"]
     assert settings.rfq_deadline_interval_seconds == 60
+    # The keyset is a secret: the settings never show it.
+    assert line.split("=", 1)[1][1:-1] not in repr(settings)
+
+
+@pytest.mark.parametrize("keyset", [None, "'not-a-keyset-but-a-secret-value'"])
+def test_rfqs_on_refuse_settings_without_a_usable_keyset_naming_the_setting(profiles, keyset):
+    _profile(profiles, "rfqs", "REGISTRY_RFQS_ENABLED=true",
+             *([] if keyset is None else [f"REGISTRY_INTRODUCTION_CUSTODY_KEYSET={keyset}"]))
+
+    with pytest.raises(KeysetConfigurationError) as refused:
+        load_settings(_selecting(profiles, "rfqs"))
+
+    assert "REGISTRY_INTRODUCTION_CUSTODY_KEYSET" in str(refused.value)
+    assert "not-a-keyset-but-a-secret-value" not in str(refused.value)
+
+
+def test_rfqs_off_read_no_keyset_even_an_unusable_one(profiles):
+    _profile(profiles, "rfqs", "REGISTRY_INTRODUCTION_CUSTODY_KEYSET='not-a-keyset'")
+
+    assert load_settings(_selecting(profiles, "rfqs")).custody_keyset() is None
 
 
 @pytest.mark.parametrize("interval", ["0", "-300", "5m"])

@@ -11,7 +11,7 @@ table, and the registry keeps its own consent record in the same transaction.
 One response per respondent is pending per RFQ. The rule is the partial unique
 index over pending responses: a second pending response's insert conflicts and
 is refused, with no check before the insert to race past. A respondent's
-pending responses across RFQs are capped, counted once its row in
+pending responses across RFQs are capped, counted once its stripe in
 ``rfq_principal_locks`` is locked, as an owner's open RFQs are.
 
 The owner selects a pending response by its respondent's reference, naming its

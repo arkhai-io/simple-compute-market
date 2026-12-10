@@ -126,7 +126,7 @@ def test_the_api_credit_lane_composes_its_own_compute_registry() -> None:
     registry = services["compute-registry"]
     environment = registry["environment"]
     assert environment["CONFIG_DIRECTORY"] == "/etc/arkhai/registry"
-    assert environment["ACTIVE_PROFILES"] == "compute-registry,payments-lane"
+    assert environment["ACTIVE_PROFILES"] == "compute-registry,introduction-custody,payments-lane"
     # Reached on the lane's network only.
     assert not registry.get("ports")
     mounts = _mounts(registry)

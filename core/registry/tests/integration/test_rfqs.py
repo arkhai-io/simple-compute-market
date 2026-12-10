@@ -345,14 +345,21 @@ def test_two_creates_racing_at_the_cap_create_exactly_one(registry_authority, db
 # -- Read and search ----------------------------------------------------------------
 
 
+async def _search(client: RegistryClient, **filters):
+    """A search as a typed client makes one: under the ETag of the declaration it
+    has just read."""
+    declaration = await client.get_rfq_filter_spec()
+    return await client.search_rfqs(etag=declaration.etag, **filters)
+
+
 async def _search_ids(client: RegistryClient, **filters) -> list[str]:
-    return [item.rfq_id for item in (await client.search_rfqs(**filters)).items]
+    return [item.rfq_id for item in (await _search(client, **filters)).items]
 
 
 async def test_search_carries_no_note_and_the_detail_does(owner, other) -> None:
     created = await owner.create_rfq(WHOLE_RFQ)
 
-    (found,) = (await other.search_rfqs()).items
+    (found,) = (await _search(other)).items
     detail = await other.get_rfq(created.rfq_id)
 
     assert found.rfq_id == created.rfq_id
@@ -383,7 +390,7 @@ async def test_each_projected_filter_searches_in_a_seller_s_direction(owner, oth
     assert no_latest.rfq_id in start_from and starts_early.rfq_id not in start_from
     assert await _search_ids(other, gpu_model="B300") == [b300.rfq_id]
     assert open_ended.rfq_id in await _search_ids(other)
-    assert (await other.search_rfqs()).count == 8
+    assert (await _search(other)).count == 8
 
 
 async def test_search_pages_newest_first(owner, other, held_time) -> None:
@@ -392,7 +399,7 @@ async def test_search_pages_newest_first(owner, other, held_time) -> None:
         held_time.set(T + index)
         created.append((await owner.create_rfq({})).rfq_id)
 
-    page = await other.search_rfqs(limit=2, offset=2)
+    page = await _search(other, limit=2, offset=2)
 
     assert [item.rfq_id for item in page.items] == [created[2], created[1]]
     assert page.count == 5
@@ -407,6 +414,20 @@ async def test_a_stale_filter_spec_etag_is_answered_412(owner, other) -> None:
         await other.search_rfqs(etag="0" * 64)
     assert refused.value.status_code == 412
     assert _refusal(refused)["current_etag"] == declaration.etag
+
+
+async def test_a_search_carrying_no_etag_is_evaluated_under_the_current_declaration(owner, db_sessions) -> None:
+    """Library integration: the RFQ service answering a search that carries no
+    declaration ETag, which the typed client never sends, under the current
+    declaration, as listing search does; a stale one is refused."""
+    created = await owner.create_rfq({"regions": ["DE"]})
+
+    with db_sessions() as session:
+        found = _service(session).search({"region": "DE"}, etag=None, limit=50, offset=0)
+        assert [item["rfq_id"] for item in found["items"]] == [created.rfq_id]
+        with pytest.raises(RfqRefused) as refused:
+            _service(session).search({"region": "DE"}, etag="0" * 64, limit=50, offset=0)
+        assert refused.value.status == 412
 
 
 async def test_a_search_sending_if_match_is_refused(rfqs_offered) -> None:
@@ -449,13 +470,14 @@ async def test_an_expired_rfq_is_unknown_to_a_non_party(owner, other, held_time)
 
 async def test_with_the_read_gate_on_a_read_needs_a_read_key(owner, monkeypatch) -> None:
     created = await owner.create_rfq({})
+    declaration = await owner.get_rfq_filter_spec()
     monkeypatch.setattr(settings, "require_read_api_key", True)
 
     with pytest.raises(RegistryClientError) as refused:
         await owner.get_rfq(created.rfq_id)
     assert refused.value.status_code == 401
     with pytest.raises(RegistryClientError) as refused_search:
-        await owner.search_rfqs()
+        await owner.search_rfqs(etag=declaration.etag)
     assert refused_search.value.status_code == 401
 
 
@@ -502,7 +524,7 @@ async def test_an_uncertain_create_is_resolved_by_its_request_id(
     assert entry.rfq_id == answered.rfq_id != earlier.rfq_id
     assert (entry.state, entry.version, entry.respond_by) == ("open", 1, answered.respond_by)
     # No other reader is served a request ID.
-    (found,) = [item for item in (await other.search_rfqs()).items if item.rfq_id == answered.rfq_id]
+    (found,) = [item for item in (await _search(other)).items if item.rfq_id == answered.rfq_id]
     assert "request_id" not in found.request
     assert "request_id" not in (await other.get_rfq(answered.rfq_id)).request
     assert (await other.list_own_rfqs()).count == 0
