@@ -1867,12 +1867,16 @@ with no successor, while its site's projection cannot be read or its site is
 no longer configured, or while its route is enabled but its view cannot
 be read, its pool cannot be resolved, the domain refuses the listing its route
 and offer yield, or its offer cannot be read; the storefront's status reports
-it as `successor_unknown`, with that reason in `detail`. Each cycle reports
+it as `successor_unknown`, with that reason in `detail`, under its own site:
+`authority_unread` names a site whose projection the storefront holds none of,
+whether it cannot be read or the site is no longer in the storefront's
+configuration. Each cycle reports
 every earlier listing whose successor it does not find, so one already
 carried is reported again while its route and offer yield no candidate. While the authority's availability cannot be read,
 no listing is closed or succeeded, and the status adds a hold to each site
-(`availability_unknown`), beside the entries of the site's last cycle that
-read it, which stand until the availability is read again. Correct what it
+the storefront configures (`availability_unknown`), beside the entries of the
+site's last cycle that read it, which stand until the availability is read
+again; a site it no longer configures keeps its entries, with no hold. Correct what it
 names and the next cycle succeeds the listing, closing it first if it is
 open. A purchase accepted before the upgrade is delivered
 with its route's address; until its resource's route is registered it waits,
