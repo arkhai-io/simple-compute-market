@@ -201,13 +201,14 @@ The API key is a secret setting: state it as `[Settlement.arkhai_payments]`
 `api_key` in the Secret overlay `storefront.secrets.toml`, never in the public
 file and never as a variable the configuration names. A `ca_bundle_path` makes the
 payments client, and nothing else in the process, trust a private CA for the
-service. Once the storefront runs, `market-storefront check-payments --account
+service. Once the storefront runs, use [the storefront CLI helper](#5-bring-it-up).
+`seller_storefront check-payments --account
 <YOUR_PAYEE_ACCOUNT>` reads that account's balance with exactly the client the
 storefront builds, and reports the first step that failed (see
 [settlement consumer configuration](../openspec/specs/settlement-configuration/configuration.md#settlement-consumer-configuration-and-cutover)).
 A seller holding a `[[DisputeCredential]]` in the same overlay — with its own
 `ca_bundle_path` when the authority's certificate chains to a private CA — runs
-`market-storefront check-mediation --origin <the authority's origin>` the same
+`seller_storefront check-mediation --origin <the authority's origin>` the same
 way: one authenticated read at that authority with exactly the credential the
 storefront would use.
 
@@ -518,7 +519,8 @@ protect it according to the
 [introduction-custody configuration](../openspec/specs/introduction-custody/configuration.md).
 
 Define one helper so every later Compose command uses the same inputs and
-overlay. Run it from the repository root:
+overlay. Define the storefront CLI helper in the same shell from the repository
+root. It uses the running container's mounted configuration and signer.
 
 ```bash
 seller_compose() {
@@ -527,7 +529,15 @@ seller_compose() {
     -f compose/seller.yml \
     -f deploy-base-sepolia/compose.local.yml "$@"
 }
+
+seller_storefront() {
+  seller_compose exec -T seller-storefront market-storefront "$@"
+}
 ```
+
+The CLI examples below send API requests to the storefront's container-local
+HTTP listener. For commands that read an override file, the host shell opens
+`override.json` and passes its contents to the container on standard input.
 
 Before starting services, render the complete configuration in a clean shell.
 This only parses Compose configuration; it does not connect to Docker or start
@@ -605,15 +615,10 @@ stable publisher subject on its first valid publication.
 
 ## 6. Preview and publish
 
-Legacy settlement configuration and publication pricing require separate,
-explicit migrations:
-
-```bash
-market-storefront config migrate --scope settlement --check
-market-storefront config migrate --scope settlement --write --backup
-market-storefront config migrate --scope publication --check
-market-storefront config migrate --scope publication --write --backup
-```
+For an existing deployment, follow the operator handbook's
+[migration procedure](operator-handbook.md#migrating-settlement-and-publication-configuration)
+for separate settlement and publication migrations. Use an installed storefront
+CLI and a writable configuration copy for that offline procedure.
 
 The storefront publishes automatically from its trusted site projections. A dry
 run does not pause publication or pull newly staged inventory. Use the same
@@ -647,19 +652,24 @@ staging sequence for a clean start and after every restart:
 5. Choose the first offer while the loops are still held. For the
    introduction-first walkthrough, install the introduction-only override
    shown in [First offers and buyer discovery](#first-offers-and-buyer-discovery)
-   with `market-storefront pool-override set --file <file>` before the first
+   with the `seller_storefront pool-override set` command there before the first
    resume. Do not resume with the pool's general settlement clauses while this
    introduction-only offer is still the intended first listing.
 6. Check the effective pool terms before preview. Read the site declaration,
-   storefront pricing settings, and the per-pool override with
-   `market-storefront pool-override get --site <site_id> --pool <pool_id> --mode vm`.
+   storefront pricing settings, and the per-pool override. Substitute the
+   configured site and pool IDs.
+
+   ```bash
+   seller_storefront pool-override get --site default --pool vm-default \
+     --mode vm --storefront-url http://127.0.0.1:8001
+   ```
+
    The dry-run report identifies the publication action and source; it does not
    report every settlement term.
 7. Preview the next cycle while paused:
 
    ```bash
-   seller_compose exec seller-storefront \
-     market-storefront publish --dry-run
+   seller_storefront publish --dry-run --storefront-url http://127.0.0.1:8001
    ```
 
    Confirm the report names the intended candidate and source. Read the
@@ -677,7 +687,7 @@ closes every open seller listing. Publication does not reopen a listing the
 seller closed. Inspect readiness without publishing:
 
 ```bash
-market-storefront settlement status --json
+seller_storefront settlement status --json
 ```
 
 The storefront does not wait for its registry, chain, or site at startup: a
@@ -723,8 +733,8 @@ the profile's channel and terms are public. See
 [contact-exchange configuration](../openspec/specs/contact-exchange-settlement/configuration.md#contact-exchange-contacts)
 and [introduction-custody configuration](../openspec/specs/introduction-custody/configuration.md).
 Offer the pool by introduction alone while qualifying that path. For example,
-a VM pool override uses this shape (replace the site and pool IDs with the
-configured values):
+save this VM pool override to `override.json` with the configured site and
+pool IDs:
 
 ```json
 {
@@ -741,9 +751,14 @@ configured values):
 }
 ```
 
-Apply the override with `market-storefront pool-override set --file <file>`
-while lifecycle loops are held, before the first resume. Then continue the
-staged preview and signed-readback sequence above. This first offer exchanges
+Apply the override while lifecycle loops are held, before the first resume.
+
+```bash
+seller_storefront pool-override set --file /dev/stdin \
+  --storefront-url http://127.0.0.1:8001 < override.json
+```
+
+Then continue the staged preview and signed-readback sequence above. This first offer exchanges
 contacts without payment, reservation, or provisioning. After the introduction
 path completes, start the reserved TEST follow-on by holding loops again and
 staging and refreshing its intended capacity. Use the same dedicated TEST
@@ -782,8 +797,8 @@ dispute window, and the site and pool IDs you used above:
 }
 ```
 
-Apply the updated override with
-`market-storefront pool-override set --file <file>`. Check its effective terms
+Save the updated override to `override.json` and run the same
+`seller_storefront pool-override set` command. Check its effective terms
 and preview before the next deliberate resume. If a service restart is needed
 to change configuration, use the provisioning site's supported capacity
 declaration operation to suppress the intended new capacity first, restart,
@@ -960,8 +975,8 @@ dispute_window_seconds = 1296000
   that release: 7 days in live mode, by the payments service's own documentation.
   A deal stopped today is paid out, at the earliest, the dispute window plus those
   7 days from now; a case filed in the window holds the money it protects longer.
-- **A spot seller's stop.** `market-storefront deals preempt <negotiation-id>
-  --operation-key <key>` submits the seller's notice at the payment authority, which
+- **A spot seller's stop.** `seller_storefront deals preempt <negotiation-id> --operation-key <key>
+  --storefront-url http://127.0.0.1:8001` submits the seller's notice at the payment authority, which
   stops the deal once the notice has run.
 - **A buyer's stop.** The buyer runs `market end --from <run_id>`; billing stops
   at the payment authority under the agreed notice, and service continues until
@@ -971,7 +986,7 @@ dispute_window_seconds = 1296000
   when it starts. It then publishes no recurring option, refusing each recurring
   clause `rate_servicing_undeclared`, and a buyer's earlier selection of one is
   refused before acceptance; a deal already under way keeps being serviced to its
-  end. `market-storefront publish --dry-run` shows what the next cycle would do to
+  end. `seller_storefront publish --dry-run --storefront-url http://127.0.0.1:8001` shows what the next cycle would do to
   your open listings.
 
 ## Upgrading from CSV inventory
@@ -999,7 +1014,7 @@ Declare at provisioning what such a CSV described:
    a pool without it is held until it states one. A pool's `sla` hint is read
    only by a storefront with `[pricing].accept_pool_declared_sla` on; otherwise
    state the SLA as an override term.
-3. **Storefront terms.** State, with `market-storefront pool-override set`, any
+3. **Storefront terms.** State, with `seller_storefront pool-override set`, any
    pool term the storefront itself supplies. A per-row `accepted_escrows` value
    has no equivalent; state the clauses it priced as a `settlements` clause list
    in the override or in `[pricing].settlements`.

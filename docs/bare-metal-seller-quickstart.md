@@ -442,34 +442,119 @@ The storefront does not infer a site from inventory, payload fields, reachabilit
 or list order. With `most_available`, it compares authoritative capacity
 projections only among the listed trusted sites.
 
+### Configure the first TEST offers
+
+Prepare contact exchange and its custody key before the
+storefront's first startup: a configured `[Settlement.contact]` section requires
+a usable `[introduction_custody] keyset` in the Secret overlay even when the
+contact mechanism is temporarily disabled. Use an operator-generated Tink
+AES-256-GCM keyset; the committed development keysets are public and must not
+protect real seller or buyer contacts.
+
+For the single configured site, add the following public settings to
+the dedicated TEST storefront's `storefront.toml`. Replace the Alkahest example's
+`[Settlement]` tables with these tables and remove any Alkahest clauses from
+`[pricing].settlements` for this deployment. Keep other deployments and their
+accepted deals on their original settlement configuration. Include every enabled
+mechanism in the priority list.
+
+```toml
+[Settlement]
+schema_version = 1
+priority = ["contact-exchange.v1", "arkhai.payments.v1"]
+
+[Settlement.arkhai_payments]
+enabled = true
+service_url = "https://<APPROVED_TEST_PAYMENTS_SERVICE>"
+service_identity = { scheme = "ed25519", identifier = "<TEST_RECEIPT_SIGNER>" }
+fee_bps = 250 # example policy; use the seller-approved fee
+livemode = false
+# api_key belongs only in storefront.secrets.toml.
+
+[Settlement.contact]
+enabled = true
+contact_payload = { email = "<SELLER_CONTACT>" }
+
+[Settlement.contact.profiles.default]
+channel = "email"
+terms = "<PUBLIC_RESPONSE_TERMS>"
+```
+
+For one site, `contact_payload` is the seller's contact. With multiple sites,
+use `[Settlement.contact.origins.<site_id>] contact_payload` for each site
+instead. `terms` and `channel` are public; the contact is not published. Put the
+TEST API key and valid keyset in `storefront.secrets.toml`.
+
+```toml
+# storefront.secrets.toml
+[Settlement.arkhai_payments]
+api_key = "<TEST_PAYMENTS_API_KEY>"
+
+[introduction_custody]
+keyset = '''<operator-generated valid Tink AES-256-GCM JSON keyset>'''
+```
+
+Replace the placeholders from your credential store before startup. Use the
+payment service's TEST receipt identity and set `livemode = false` for both
+buyer and seller. For the buyer, configure `[bare_metal]` with the registry
+URL, registry authority and signing principal, and TEST payer account; configure
+its nested `[bare_metal.arkhai_payments]` with the same TEST service URL and
+receipt identity, `enabled = true`, `livemode = false`, and an `api_key_env`
+whose environment variable contains the buyer's TEST API key. Never put that
+key in the buyer TOML. See
+[`contact-exchange configuration`](../openspec/specs/contact-exchange-settlement/configuration.md#contact-exchange-contacts),
+[`introduction custody configuration`](../openspec/specs/introduction-custody/configuration.md#the-keyset),
+and the operator handbook's
+[storefront custody procedure](operator-handbook.md#introduction-custody-on-a-storefront).
+
 ## Start and inspect
 
-```bash
-# Local registry: the original required healthy dependencies remain active.
-docker compose -p bare-metal-local -f compose.bare-metal.yml -f compose.bare-metal-site.yml up -d
-docker compose -p bare-metal-local -f compose.bare-metal.yml -f compose.bare-metal-site.yml ps
-curl -fsS http://localhost:8000/health
-curl -fsS http://localhost:8081/health
-curl -fsS http://localhost:8080/health
-```
-
-For an external registry, render and start with the same three files and order
-for every command. `config --quiet` validates the Compose files without
-printing resolved settings or starting containers:
+From the directory containing the Compose files, define `bare_metal_compose`
+for your registry choice. For a local registry, use this definition.
 
 ```bash
-docker compose -p bare-metal-external -f compose.bare-metal.yml -f compose.bare-metal-site.yml -f compose.bare-metal-external-registry.yml config --quiet
-docker compose -p bare-metal-external -f compose.bare-metal.yml -f compose.bare-metal-site.yml -f compose.bare-metal-external-registry.yml up -d
-docker compose -p bare-metal-external -f compose.bare-metal.yml -f compose.bare-metal-site.yml -f compose.bare-metal-external-registry.yml ps
+bare_metal_compose() {
+  docker compose -p bare-metal-local \
+    -f compose.bare-metal.yml -f compose.bare-metal-site.yml "$@"
+}
+```
+
+For an external registry, use this definition.
+
+```bash
+bare_metal_compose() {
+  docker compose -p bare-metal-external \
+    -f compose.bare-metal.yml -f compose.bare-metal-site.yml \
+    -f compose.bare-metal-external-registry.yml "$@"
+}
+```
+
+In the same shell, define the storefront CLI helper. It uses the running
+container's mounted configuration and signer. The CLI examples below use that
+container's HTTP listener. When a command reads `override.json`, the host shell
+opens the file and passes its contents to the container on standard input.
+
+```bash
+bare_metal_storefront() {
+  bare_metal_compose exec -T bare-metal-storefront bare-metal-storefront "$@"
+}
+```
+
+Check the Compose configuration, start the services, and check their health.
+
+```bash
+bare_metal_compose config --quiet
+bare_metal_compose up -d
+bare_metal_compose ps
 curl -fsS http://localhost:8000/health
 curl -fsS http://localhost:8081/health
 ```
 
-The external variant starts only the storefront, provisioning service, and
-Redis. It does not start the local registry, mount registry signing material,
-or check `localhost:8080`; verify signed registry reads through the configured
-external origin and buyer client instead. Preserve the same project and file
-order on restart, then repeat the lifecycle staging steps below.
+For a local registry, also check `http://localhost:8080/health`. The external
+variant starts the storefront, provisioning service, and Redis. Verify signed
+registry reads through the configured external origin and buyer client.
+Use the same Compose helper on restart, then repeat the lifecycle staging
+steps below.
 
 Register the same host as one exclusive Physical Resource through
 `SiteCapacityAdminClient.register_resource` using the configured provisioning
@@ -578,11 +663,7 @@ means contact exchange: enable `[Settlement.contact]` with a contact for the sit
 and a profile, here `[Settlement.contact.profiles.default]` (see
 `openspec/specs/contact-exchange-settlement/configuration.md`'s "Contact-exchange contacts"), and offer it to
 the pool through a `contact-exchange.v1` clause, in `[pricing].settlements` or, to
-keep it to this pool, a pool override:
-
-```bash
-bare-metal-storefront pool-override set --file override.json
-```
+keep it to this pool, save this pool override to `override.json`:
 
 ```json
 {
@@ -593,6 +674,13 @@ bare-metal-storefront pool-override set --file override.json
     {"mechanism": "contact-exchange.v1", "asset": "introduction", "mechanism_input": {"profile": "default"}}
   ]
 }
+```
+
+While the lifecycle loops are held, apply the override.
+
+```bash
+bare_metal_storefront pool-override set --file /dev/stdin \
+  --storefront-url http://127.0.0.1:8000 < override.json
 ```
 
 A deal on it settles by introduction: once the buyer reveals it, each party
@@ -606,69 +694,12 @@ cycle below describes.
 The unbacked example above is an introduction-only advertisement arranged
 outside marketplace fulfillment. It is not a route to a reserved rental. For a
 real buyer journey, use the backed whole-host pool and the enabled pinned SSH
-host described above. Prepare contact exchange and its custody key before the
-storefront's first startup: a configured `[Settlement.contact]` section requires
-a usable `[introduction_custody] keyset` in the Secret overlay even when the
-contact mechanism is temporarily disabled. Use an operator-generated Tink
-AES-256-GCM keyset; the committed development keysets are public and must not
-protect real seller or buyer contacts.
+host described above.
 
-For the single configured site, add the following public settings to
-the dedicated TEST storefront's `storefront.toml`, merging them into its
-`[Settlement]` table. Enable contact exchange and Arkhai Payments for this
-example. Keep other deployments and their accepted deals on their original
-settlement configuration. Include every enabled mechanism in the priority list:
-
-```toml
-[Settlement]
-priority = ["contact-exchange.v1", "arkhai.payments.v1"]
-
-[Settlement.arkhai_payments]
-enabled = true
-service_url = "https://<APPROVED_TEST_PAYMENTS_SERVICE>"
-service_identity = { scheme = "ed25519", identifier = "<TEST_RECEIPT_SIGNER>" }
-fee_bps = 250 # example policy; use the seller-approved fee
-livemode = false
-# api_key belongs only in storefront.secrets.toml.
-
-[Settlement.contact]
-enabled = true
-contact_payload = { email = "<SELLER_CONTACT>" }
-
-[Settlement.contact.profiles.default]
-channel = "email"
-terms = "<PUBLIC_RESPONSE_TERMS>"
-```
-
-For one site, `contact_payload` is the seller's contact. With multiple sites,
-use `[Settlement.contact.origins.<site_id>] contact_payload` for each site
-instead. `terms` and `channel` are public; the contact is not published. Put the
-valid keyset in `storefront.secrets.toml`:
-
-```toml
-# storefront.secrets.toml
-[introduction_custody]
-# keyset = '''<operator-generated valid Tink AES-256-GCM JSON keyset>'''
-```
-
-The placeholders are deployment inputs, not literal configuration values.
-The TEST payments section belongs in `storefront.toml`; its API key belongs in
-`storefront.secrets.toml` as `[Settlement.arkhai_payments] api_key`. Use the
-payment service's TEST receipt identity and set `livemode = false` for the
-buyer and seller. For the buyer, configure `[bare_metal]` with the registry
-URL, registry authority and signing principal, and TEST payer account; configure
-its nested `[bare_metal.arkhai_payments]` with the same TEST service URL and
-receipt identity, `enabled = true`, `livemode = false`, and an `api_key_env`
-whose environment variable contains the buyer's TEST API key. Never put that
-key in the buyer TOML. See
-[`contact-exchange configuration`](../openspec/specs/contact-exchange-settlement/configuration.md#contact-exchange-contacts),
-[`introduction custody configuration`](../openspec/specs/introduction-custody/configuration.md#the-keyset),
-and the operator handbook's
-[storefront custody procedure](operator-handbook.md#introduction-custody-on-a-storefront).
-Keep the contact exchange configuration enabled before startup; use a pool
-override to select only the introduction for the first offer. For example,
-write this JSON to an owner-only `override.json`, substituting the actual site
-and backed pool IDs:
+With the [first TEST offer settings](#configure-the-first-test-offers) in place,
+use a pool override to select only the introduction for the first offer. Write
+this JSON to an owner-only `override.json` with the actual site and backed pool
+IDs.
 
 ```json
 {
@@ -684,9 +715,10 @@ and backed pool IDs:
 With lifecycle loops held, apply and read the exact scoped override:
 
 ```bash
-bare-metal-storefront pool-override set --file override.json
-bare-metal-storefront pool-override get --site california-1 \
-  --pool whole-host-california --mode bare_metal
+bare_metal_storefront pool-override set --file /dev/stdin \
+  --storefront-url http://127.0.0.1:8000 < override.json
+bare_metal_storefront pool-override get --site california-1 \
+  --pool whole-host-california --mode bare_metal --storefront-url http://127.0.0.1:8000
 ```
 
 The buyer discovers the signed listing and chooses its advertised introduction
@@ -750,9 +782,10 @@ actual asset, rate, seller account, deadline, and minimum dispute window:
 Apply and verify the replacement while lifecycle loops are held:
 
 ```bash
-bare-metal-storefront pool-override set --file override.json
-bare-metal-storefront pool-override get --site california-1 \
-  --pool whole-host-california --mode bare_metal
+bare_metal_storefront pool-override set --file /dev/stdin \
+  --storefront-url http://127.0.0.1:8000 < override.json
+bare_metal_storefront pool-override get --site california-1 \
+  --pool whole-host-california --mode bare_metal --storefront-url http://127.0.0.1:8000
 ```
 
 After the buyer completes the introduction, switch the backed pool's override
@@ -800,7 +833,8 @@ operator handbook's [Pool definitions](operator-handbook.md#pool-definitions) an
 handling. The buyer's `market --config <buyer.toml> bare-metal end --run-id
 <run-id> --config <buyer.toml>` requests its stop under the accepted terms. For
 Spot only, the seller's notice command is
-`bare-metal-storefront deals preempt <negotiation-id> --operation-key <stable-key>`;
+`bare_metal_storefront deals preempt <negotiation-id> --operation-key <stable-key>
+--storefront-url http://127.0.0.1:8000`;
 retry with the same key and do not use it to end an On-demand deal. The buyer
 quickstart's [On-demand and spot](buyer-quickstart.md#7-on-demand-and-spot)
 section explains reserves, period treatment, and notices. Do not describe a
@@ -846,8 +880,9 @@ seconds, and its publication loop runs a cycle every
 `[capacity].publication_interval_seconds` and whenever a poll sees a site's
 resource-pool generation change, so a machine a site declares is published
 without any command. To run or preview one cycle by hand, use
-`bare-metal-storefront publish` (`--dry-run` to preview), which signs as the
-storefront's administrator and calls the running storefront's
+`bare_metal_storefront publish --storefront-url http://127.0.0.1:8000`. Add
+`--dry-run` to preview. The CLI signs as the storefront's administrator and
+calls the running storefront's
 `POST /api/v1/admin/lifecycle/publication/run-cycle` (or `.../dry-run`), the
 routes the canonical storefront client calls as
 `admin_run_lifecycle_cycle("publication")`; it opens no database and prints the
@@ -938,14 +973,14 @@ required family for this bare-metal path. If a relevant family is absent,
 paused and resolve the source problem. Do not interpret an unloaded projection
 as an empty pool.
 
-Before preview, verify the effective site declaration and
-`bare-metal-storefront pool-override get --site <site_id> --pool <pool_id>
---mode bare_metal`. The preview does not show every settlement term. Record
+Before preview, verify the effective site declaration and read the pool override
+with the `bare_metal_storefront pool-override get` command above. The preview
+does not show every settlement term. Record
 current signed listing IDs and deal IDs from the intended registry before
 making the change. Then preview while held:
 
 ```bash
-bare-metal-storefront publish --dry-run
+bare_metal_storefront publish --dry-run --storefront-url http://127.0.0.1:8000
 ```
 
 Require the report to identify the intended candidate and source. Check the

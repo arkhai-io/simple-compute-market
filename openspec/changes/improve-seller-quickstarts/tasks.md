@@ -97,6 +97,17 @@ Reconcile shared terminology and navigation after both guide slices (D1, D5); ed
 
 - [x] 3.1 Align the two guides' seller/registry/site/payment credential boundaries, safe rerun identity guidance, lifecycle pause and restart semantics, preview limits, signed registry read-back, timeout handling, troubleshooting cases, and targeted-close preservation checks while retaining each guide's distinct host and evidence scope; verify the complete changed-document set with `make check-doc-citations CHANGE=improve-seller-quickstarts` and `change-workflow check index`.
 
+The implementation review of `7a02af06` identified the storefront CLI context
+and bare-metal first-start order. The guides now run the CLI inside its
+Compose service and pass host override JSON on standard input. The bare-metal
+guide places contact, Arkhai Payments TEST settings, and the Secret overlay
+before the first service start. An offline shell check with a stubbed Docker
+command passed for the VM and both bare-metal Compose variants. Both
+bare-metal TOML examples parsed and the startup order check passed. Native
+strict OpenSpec and SCM repository pre-commit checks passed for the guide
+edits. These checks used no running storefront. Tasks 1.3 and 2.3 still
+require the real rehearsals.
+
 End-to-end: `e2e_vm_real_provisioning`, `e2e_bare_metal_deal`, and `e2e_bare_metal_introduction` are related scenarios described above; they do not exercise the two public walkthroughs as a whole. No existing pipeline scenario is evidence of the guide rehearsals, and no CI workflow is owed for this documentation-only slice.
 
 ### Section 3 handoff notes
