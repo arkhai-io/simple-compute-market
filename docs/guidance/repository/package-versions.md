@@ -51,16 +51,16 @@ it. Backwards client compatibility stays available, through the staged pattern o
 [`versioning.md`, "A field may be renamed or retired in stages"](../engineering/versioning.md#a-field-may-be-renamed-or-retired-in-stages),
 where a change chooses it, but is not owed.
 
-Migration and backwards compatibility are engineered only for what has been deployed,
+Migration and backwards compatibility are engineered only for what has been released,
 as
-[`versioning.md`, "Compatibility is owed to what has been deployed"](../engineering/versioning.md#compatibility-is-owed-to-what-has-been-deployed)
-states, and this repository's record of what has been deployed is its release tags. A
+[`versioning.md`, "Compatibility is owed to what has been released"](../engineering/versioning.md#compatibility-is-owed-to-what-has-been-released)
+states, and this repository's release record is its release tags. A
 marketplace release is tagged `marketplace-v<semver>` only once production runs it, on
 `releases/<semver>` with its bill of materials
 ([the release handbook, "The release"](../../release-handbook.md#the-release);
 [`published-packages.md`, "The release record"](published-packages.md#the-release-record));
-the tags through `marketplace-v0.3.0` predate that record and sit on `main`. What the
-newest tag's release carried is deployed. A step fetches the release tags and reads
+the tags through `marketplace-v0.3.0` predate that record and sit on `main`. What
+a tagged release carried is owed its path. A step fetches the release tags and reads
 them with `git log --tags --no-walk --decorate`, and a design that leaves out a
 migration or compatibility path names the tag it read. A form no tagged release
 carried — a kind of deal, a record, a key's use — owes no migration path, compatibility
