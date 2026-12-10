@@ -29,11 +29,13 @@ inputs each mechanism needs.
   write token if that registry requires one. The seller owns the canonical
   signing key and keeps its private credential in the deployment secret store;
   the registry pin is public verification data, not a seller credential.
-- The seller operator owns the storefront administrator key and the site
-  operator owns the provisioning administrator credential. The storefront's
-  configured service-peer pin identifies the provisioning site's signing
-  authority. Keep each credential in its component's secret boundary; do not
-  reuse the registry write token as an administrator key.
+- The seller operator owns the storefront administrator credential. The
+  built-in storefront CLI signs administrator operations with the storefront
+  signer, whose public principal must be pinned under
+  `[Identity.administrators]` for this walkthrough. The site operator owns a
+  separate provisioning administrator credential. The storefront verifies the
+  provisioning service through its service-peer pin, and the registry write
+  token authorizes writes only at the configured registry.
 - For paid offers, the seller owns the payment-service account and its API key;
   place that key in the payments Secret overlay. A TEST rental uses test-mode
   settlement and test funds, never a live payment account.
@@ -77,9 +79,13 @@ base_url = "http://<YOUR_PUBLIC_IP>:8001/"
 db_path = "./src/market_storefront/data/storefront/agent.db"
 log_file_path = "./logs/seller.log"
 
-[identity.principal]
+[Identity.principal]
 scheme = "ed25519"
 identifier = "<unpadded-base64url-public-key>"
+
+# The built-in CLI uses the same public principal in the admin role.
+[Identity.administrators.storefront_cli]
+principals = [{ scheme = "ed25519", identifier = "<unpadded-base64url-public-key>" }]
 
 [provisioning]
 service_url = "http://seller-provisioning:8081"
@@ -547,18 +553,33 @@ seller_compose up -d
 seller_compose logs -f seller-storefront
 ```
 
-Smoke-test that the provisioning container reaches each host with the mounted
-key, naming the host's `ssh_host` and `ssh_user` from its entry:
+Smoke-test the provisioner's SSH route with the host's pinned key. From the
+trusted keys in the host definition, prepare an OpenSSH `known_hosts` file for
+the exact `ssh_host` and `ssh_port`. Use `host key-type public-key` at port 22
+or `[host]:port key-type public-key` at a nondefault port. Set `host`, `port`,
+`login`, and `known_hosts` from that host definition and your prepared file.
+The command reads that file into a temporary container file and checks it on
+a fresh SSH connection.
 
 ```bash
-seller_compose exec seller-provisioning ansible all \
-  -i '<ssh_host>,' -u <ssh_user> \
-  --private-key /home/appuser/.ssh/id_ed25519 -m ping
+seller_compose exec -T seller-provisioning sh -ec '
+  pin=$(mktemp /tmp/scm-guide-known-hosts.XXXXXXXX)
+  trap "rm -f -- $pin" EXIT
+  cat > "$pin"
+  test -s "$pin"
+  export ANSIBLE_HOST_KEY_CHECKING=True
+  export ANSIBLE_SSH_ARGS="-o ControlMaster=no -o ControlPath=none"
+  ansible all -c ssh -i "$1," -u "$2" -e "ansible_port=$3" \
+    --private-key /home/appuser/.ssh/id_ed25519 \
+    --ssh-common-args="-o StrictHostKeyChecking=yes -o UserKnownHostsFile=$pin -o GlobalKnownHostsFile=/dev/null" \
+    -m ansible.builtin.ping
+' sh "${host:?set the provisioning SSH host}" "${login:?set the provisioning SSH user}" \
+  "${port:?set the provisioning SSH port}" < "${known_hosts:?set the pinned known_hosts file}"
 ```
 
-`SUCCESS / ping: pong` confirms the provisioning container can reach the host
-through SSH and Ansible. It does not test VM creation; that also depends on the
-host's KVM/libvirt prerequisites and a settled deal.
+`SUCCESS / ping: pong` confirms the provisioning container can reach the pinned
+host through SSH and Ansible. VM creation still depends on the host's
+KVM/libvirt prerequisites and a settled deal.
 
 The real seller stack above uses SSH and Ansible to provision KVM hosts. The
 separate development mock stack can be started with:
@@ -572,10 +593,11 @@ This path proves mock delivery only. It does not exercise the KVM/Ansible
 seller stack, a real VM rental, or buyer SSH access. It uses committed
 development identities and must never be used on a public network.
 
-Keep `admin_api_key`, `ARKHAI_IDENTITY_CREDENTIAL`, and any Alkahest wallet
-private key in the deployment's secret boundary rather than a committed
-configuration. The storefront has no provisioning mode: whether a deal's
-delivery is mocked or live is the provisioning service's to decide.
+Keep `ARKHAI_IDENTITY_CREDENTIAL`, the provisioning administrator's signing
+credential, and any Alkahest wallet private key in their deployment secret
+stores. Only public principals go into the configuration's identity pins.
+The provisioning service's execution settings determine whether a deal's
+delivery is mocked or live.
 
 There is no publisher preregistration step. Every publication is signed by the
 configured canonical marketplace principal, and the registry creates the
@@ -992,13 +1014,16 @@ lived in: the migration after its v0.3.0 baseline drops them
   start that finds an empty pin re-registers (gas cost).
 - **`[registry.auth]` keys must match `[registry] urls` exactly** —
   scheme, host, port, no trailing slash.
-- **`admin_api_key` empty or missing** — authenticated reservation,
-  scheduling, result, and teardown calls to the configured site fail closed.
-  Lease expiry is provisioning-owned and does not depend on a storefront callback.
+- **The storefront CLI receives an administrator refusal.** Check that the
+  CLI's storefront principal matches an active pin in
+  `[Identity.administrators]`. Check the site's configured storefront
+  principal and the storefront's site service-peer pin when reservation,
+  scheduling, result, or teardown requests fail authentication. The site
+  enforces lease expiry.
 - **A globally paused storefront rejects every new negotiation with
   `503 {"reason":"global"}`.** Global pause is durably persisted and separate
   from per-listing pause. Resume it through the authenticated
-  `POST /admin/resume` endpoint before accepting buyers.
+  `POST /api/v1/admin/resume` endpoint before accepting buyers.
 - **A site whose projection never loads publishes nothing.** The storefront
   derives listings only from its sites' projections; check `site_projections`
   in `GET /api/v1/system/status` before looking for missing inventory.

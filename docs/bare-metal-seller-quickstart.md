@@ -352,8 +352,9 @@ base_url = "https://seller.example"
 scheme     = "<scheme>"
 identifier = "<canonical-identifier>"   # the storefront principal the site profile names
 
-[Identity.administrators.operator]
-principals = [{ scheme = "<scheme>", identifier = "<canonical-admin-identifier>" }]
+# The built-in CLI uses the same storefront principal in the admin role.
+[Identity.administrators.storefront_cli]
+principals = [{ scheme = "<scheme>", identifier = "<canonical-identifier>" }]
 
 # The site's service peer: the provisioning authority's principal.
 [Identity.service_peers.california_1_site]
@@ -420,6 +421,13 @@ storefront's principal; that site identity and the registry response-signing
 principal serve distinct trust checks. If writes need a bearer, configure it
 only in `storefront.secrets.toml` for the exact origin. The external path does
 not use the local registry's signing file or credential mount.
+
+For this walkthrough, pin the storefront principal under
+`[Identity.administrators.storefront_cli]` as shown above. The built-in
+`bare-metal-storefront pool-override` and `publish --dry-run` commands use the
+storefront signer in the admin role. A separate operator using the signed
+storefront client needs its own configured administrator subject. The
+provisioning site's `admin_identity` authorizes the site's operations.
 
 Each `[capacity.sites]` entry is an exact trust binding: the site's URL, an
 HTTP(S) origin with no path, credentials, query, or fragment, and exactly one
