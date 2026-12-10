@@ -334,16 +334,19 @@ def _standing(previous: SiteDerivation, derivation: SiteDerivation) -> SiteDeriv
     A hold naming no pool holds the whole site: the cycle could not read it,
     so every other entry of the last derivation that did still describes it
     and stands beside the site's hold, rather than clearing until the site is
-    read again. The earlier site hold itself is replaced by the current one.
+    read again. The earlier site hold itself is replaced by the current one,
+    and a previous entry the cycle derived again is not repeated.
     """
     current = {name: list(derivation.get(name, ())) for name in _DERIVATION_ACTIONS.values()}
     if not any(_holds_the_site(entry) for entry in current["holds"]):
         return current
     for name in _DERIVATION_ACTIONS.values():
+        derived = {_entry_key(entry) for entry in current[name]}
         current[name].extend(
             entry
             for entry in previous.get(name, ())
             if not (name == "holds" and _holds_the_site(entry))
+            and _entry_key(entry) not in derived
         )
     return current
 

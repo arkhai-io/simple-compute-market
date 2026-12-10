@@ -45,13 +45,19 @@ from market_schema_migrations.sqlalchemy_adapter import SqlAlchemyMigrationConne
 from market_site.db import Base as SiteBase
 from market_site.migrations import RESERVATION_ACTIVATION_DEADLINE
 
-from arkhai_api_authority import IncompatibleDatabase, create_db_engine
+from arkhai_api_authority import (
+    IncompatibleDatabase,
+    KeysService,
+    create_db_engine,
+    create_session_factory,
+)
 from arkhai_api_authority import check_database as check_against
 from arkhai_api_authority import migrate_database as migrate_against
 from arkhai_api_authority.models import Base
 
 from apicredits_service import migrate as migrate_command
-from apicredits_service.container import initialise_database
+from apicredits_service.config import authority_config
+from apicredits_service.container import build_capacity_ledger, initialise_database
 from apicredits_service.migrate import CHAIN, FLOOR_IDS
 
 COMMAND = "apicredits-service-migrate"
@@ -378,8 +384,9 @@ class TestTheReleaseDatabase:
             "INSERT INTO api_keys (key_id, secret_hash, status, balance, created_at, "
             "updated_at) VALUES ('k1', 'hash', 'active', 42, CURRENT_TIMESTAMP, "
             "CURRENT_TIMESTAMP)",
-            "INSERT INTO credit_grants (id, key_id, request_digest, quantity, reason, "
-            "granted_at) VALUES (1, 'k1', 'digest', 42, 'purchase', CURRENT_TIMESTAMP)",
+            "INSERT INTO credit_grants (id, key_id, fulfillment_id, request_digest, quantity, "
+            "reason, granted_at) VALUES (1, 'k1', 'f1', 'digest', 42, 'purchase', "
+            "'2026-01-02 03:04:05')",
         )
         later = tuple(migration.id for migration in CHAIN.migrations)
 
@@ -388,6 +395,15 @@ class TestTheReleaseDatabase:
             assert check_database(engine).adopting == CHAIN.baseline_ids
             report = migrate_database(engine)
             assert check_database(engine).compatible
+            # Built as the service's container builds its key service.
+            session_factory = create_session_factory(engine)
+            keys = KeysService(
+                session_factory=session_factory,
+                capacity_ledger=build_capacity_ledger(session_factory),
+                config=authority_config,
+            )
+            # A v0.3.0 grant has no recorded address.
+            assert keys.last_unaddressed_issuance_at() == "2026-01-02T03:04:05+00:00"
         finally:
             engine.dispose()
 

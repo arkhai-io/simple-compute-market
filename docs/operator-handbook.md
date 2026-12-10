@@ -1876,7 +1876,10 @@ carried is reported again while its route and offer yield no candidate. While th
 no listing is closed or succeeded, and the status adds a hold to each site
 the storefront configures (`availability_unknown`), beside the entries of the
 site's last cycle that read it, which stand until the availability is read
-again; a site it no longer configures keeps its entries, with no hold. Correct what it
+again; a site it no longer configures keeps its entries, with no hold. An
+entry the cycle reports again is not repeated, but one it reported before the
+hold, such as a listing's `no_successor` or its earlier `closed_by` and
+`paused`, stands beside the current one until the site is read again. Correct what it
 names and the next cycle succeeds the listing, closing it first if it is
 open. A purchase accepted before the upgrade is delivered
 with its route's address; until its resource's route is registered it waits,

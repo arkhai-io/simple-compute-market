@@ -201,6 +201,37 @@ class TestSiteDerivationLog:
             "reports": [{"reason": "legacy_producer_backing"}],
         }
 
+    def test_an_entry_a_held_site_derives_again_stands_once_and_is_logged_once(self, caplog):
+        caplog.set_level(logging.INFO, logger=self.LOGGER)
+        log = SiteDerivationLog()
+        unknown = ("hold", {"site_id": "site-a", "reason": "site_projection_unknown"})
+        owed = ("report", {"site_id": "site-a", "listing_id": "old", "reason": "successor_unknown"})
+
+        for _ in range(4):
+            log.record("api", _cycle_report(unknown, owed), ["site-a"])
+
+        assert log.latest()["site-a"] == {
+            "holds": [{"reason": "site_projection_unknown"}],
+            "refusals": [],
+            "reports": [{"listing_id": "old", "reason": "successor_unknown"}],
+        }
+        assert [message for _, message in self._records(caplog) if "successor_unknown" in message] == [
+            "[PUBLICATION] api site site-a reports: successor_unknown (listing_id=old)"
+        ]
+
+    def test_an_entry_derived_again_beside_a_site_hold_stands_as_now_derived(self):
+        log = SiteDerivationLog()
+        unknown = ("hold", {"site_id": "site-a", "reason": "site_projection_unknown"})
+
+        for error in ("connection refused", "timed out"):
+            refused = ("refuse", {"site_id": "site-a", "pool_id": "p2", "reason": "pool_unavailable",
+                                  "error": error})
+            log.record("api", _cycle_report(unknown, refused), ["site-a"])
+
+        assert log.latest()["site-a"]["refusals"] == [
+            {"pool_id": "p2", "reason": "pool_unavailable", "error": "timed out"}
+        ]
+
     def test_a_standing_entry_whose_error_text_changes_is_not_logged_again(self, caplog):
         caplog.set_level(logging.INFO, logger=self.LOGGER)
         log = SiteDerivationLog()

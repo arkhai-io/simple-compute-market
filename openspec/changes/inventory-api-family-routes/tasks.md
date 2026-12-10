@@ -2273,6 +2273,90 @@ handbooks, the index row, and the Done notes above — are made with them.
       the credits service's `test_routes.py` 1 failed with the wheels rebuilt
       from that commit (`TEST_BEFORE_DIST=dist-domains`).
 
+### Review round 4, third review
+
+Fixes accepted at the triage of implementation review 20
+(`reviews/20-implementation.triage.md`); the operator handbook's note on
+entries standing beside a hold is made with them.
+
+- [x] R8.1 **An entry a held site's cycle derives again is not repeated
+      (F1).** In `kit/capacity-publication`'s `_standing`, when the previous
+      derivation's entries are kept beside a site hold, skip one whose
+      `_entry_key` an entry of the same list in the current derivation has;
+      compare previous against current only, so the current entry, with its
+      current `error`, stands. One docstring sentence. No version step:
+      0.14.1 is this branch's step, released nowhere; no lock moves. Kit unit
+      test: a site hold and a report recorded four times give one report,
+      logged once; a previous entry differing only in `error` gives the
+      current one. Selling library integration test: a seller-closed, paused
+      earlier listing at a configured site whose projection is not held,
+      over three cycles, gives one report. Rebuild the kit's wheel before the
+      selling suite runs.
+      Done: `_standing` keeps a previous entry beside a site hold only where
+      no entry of the same list in the current derivation has its
+      `_entry_key`, so the current one, with its current `error`, stands; the
+      docstring says a previous entry the cycle derived again is not repeated.
+      `arkhai-kit-capacity-publication` stays 0.14.1. Unit
+      (`kit/capacity-publication/tests/unit/test_cycle.py`,
+      `TestSiteDerivationLog`): a site hold and a report recorded four times
+      leave one report in the status, and the report is logged once, which
+      the log's key sets already ensured; a refusal recorded beside a site
+      hold twice with another `error` stands once with the later one. Library
+      integration (`test_derivation.py`): a seller-closed, paused earlier
+      listing at the configured site, its projection never polled, leaves
+      after three cycles one `successor_unknown` report beside the
+      `site_projection_unknown` hold; only the status after the third cycle is
+      asserted. Wheels rebuilt before every dependent suite.
+- [x] R8.2 **The new scenarios are proven as written (F2).** Run
+      `test_derivation.py`'s no-successor test over two cycles through a
+      `SiteDerivationLog`, asserting the same single `no_successor` report
+      after each; in the API-credits service's
+      `test_one_is_adopted_keeping_its_rows_and_ends_as_a_fresh_one`, give
+      the 0.3.0 grant a `fulfillment_id` and a fixed `granted_at`, and after
+      the chain assert `last_unaddressed_issuance_at()` through a
+      `KeysService` built as the service's container builds it.
+      Done: `test_an_earlier_listing_with_no_successor_is_reported_by_every_cycle`
+      runs two cycles through a `SiteDerivationLog`; each reports, and the log
+      holds, one `no_successor` entry. Reading: the entry is not the same in
+      both, as the task has it: the first cycle reports the open listing and
+      then closes it, so the second reports `closed_by` `reconciliation`; the
+      test asserts each as the code produces it. The API-credits service's
+      migration test gives the 0.3.0 grant `fulfillment_id` `f1` and
+      `granted_at` `2026-01-02 03:04:05`, and after the chain a `KeysService`
+      over `create_session_factory`, `build_capacity_ledger` and the service's
+      `authority_config` answers `2026-01-02T03:04:05+00:00` (library
+      integration of the migration chain, no application served).
+- [x] R8.3 **Checks.** The kit's, the selling library's, the API-credits
+      service's, both storefronts', and the VM and bare-metal storefronts'
+      suites that use the kit; a test-before run of the new tests; the
+      pre-commit; a fresh-context check of the diff; record each.
+      Done: the kit 143 passed, selling 371, the credits service 158, the
+      credits storefront 299, the inference storefront 108, the VM storefront
+      744, the bare-metal storefront 786. Wheels and locks rebuilt; no lock
+      changed. The pre-commit run reports only the four accepted `owner`
+      lines; its local `make test` stops at the Linux-only bare-metal suite.
+      The fresh-context check found no defect in the code and confirmed the
+      version claim (`origin/dev` 0.14.0, no release tag carrying 0.14.x);
+      fixed from it: the selling test's name claiming each cycle, a test
+      comment phrased as history, and the notes on what the kit test's log
+      assertion and the selling test show. Left for the owner: the operator
+      handbook's note on entries beside a hold follows the
+      `availability_unknown` sentence, though a cycle that cannot read
+      availability reports nothing; the case it describes is the
+      `site_projection_unknown` hold earlier in that paragraph. The
+      `storefront-publication` companion and configuration documents state
+      the standing rule without the new sentence, for closeout's promotion.
+      The check was not run again after its fixes; those changed a test name,
+      a test comment and these notes, after which the selling library's and
+      the credits service's suites passed again and `make check-repository`
+      passed.
+      Test-before at `26103cf21`: the kit's `test_cycle.py` 2 failed (both new
+      tests); the selling library's `test_derivation.py` 1 failed (the
+      three-cycle test) with the kit's wheel rebuilt from that commit
+      (`TEST_BEFORE_DIST=dist-kits`), and passed against the current wheels;
+      the credits service's `test_migrations.py` passed there, as expected:
+      it adds evidence for code that commit already held.
+
 ## 10. Closeout
 
 Per `arkhai-change-workflow`'s guidance, "Closeout", with this repository's

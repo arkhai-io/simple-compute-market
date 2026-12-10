@@ -602,17 +602,45 @@ async def test_every_cycle_converges_the_registries_then_retires_what_it_does_no
     assert calls == []
 
 
-async def test_an_earlier_listing_with_no_successor_is_reported_by_the_cycle(tmp_path, authority):
-    store = Storefront(tmp_path / "storefront.db", authority, offers=[])
+async def test_an_earlier_listing_with_no_successor_is_reported_by_every_cycle(tmp_path, authority):
+    log = SiteDerivationLog()
+    store = Storefront(tmp_path / "storefront.db", authority, offers=[], derivation_log=log)
     await store.earlier_listing("old", route_id="route-a", product="alpha", paused=True)
 
-    report = await store.cycle()
+    # The first cycle reports the open listing and then closes it; the second
+    # reports it as that close left it.
+    for closed_by in (None, "reconciliation"):
+        report = await store.cycle()
 
-    assert [
-        (item["listing_id"], item["site_id"], item["detail"], item["closed_by"], item["paused"])
-        for item in _of(report, "report")
-        if item["reason"] == NO_SUCCESSOR
-    ] == [("old", SITE, NO_OFFER, None, True)]
+        assert [
+            (item["listing_id"], item["site_id"], item["detail"], item["closed_by"], item["paused"])
+            for item in _of(report, "report")
+            if item["reason"] == NO_SUCCESSOR
+        ] == [("old", SITE, NO_OFFER, closed_by, True)]
+        assert log.latest()[SITE]["reports"] == [
+            {"listing_id": "old", "reason": NO_SUCCESSOR, "detail": NO_OFFER, "closed_by": closed_by,
+             "paused": True}
+        ]
+
+
+async def test_an_earlier_listing_at_a_site_whose_projection_is_not_held_stands_once_in_the_status(
+    tmp_path, authority
+):
+    log = SiteDerivationLog()
+    store = Storefront(tmp_path / "storefront.db", authority, offers=[{"product": "alpha"}], derivation_log=log)
+    await store.earlier_listing(
+        "old", route_id="route-a", product="alpha", status="closed", closed_by="seller", paused=True
+    )
+
+    # No poll: the configured site's projection is never read, so it is held whole.
+    for _ in range(3):
+        await store.derivation.run(store.db)
+
+    assert [hold["reason"] for hold in log.latest()[SITE]["holds"]] == [SITE_PROJECTION_UNKNOWN]
+    assert log.latest()[SITE]["reports"] == [
+        {"listing_id": "old", "reason": SUCCESSOR_UNKNOWN, "detail": AUTHORITY_UNREAD,
+         "closed_by": "seller", "paused": True}
+    ]
 
 
 async def test_an_earlier_listing_awaiting_its_successor_is_reported_until_it_is_carried(tmp_path):
