@@ -711,7 +711,8 @@ keep it to this pool, save this pool override to `override.json`:
 }
 ```
 
-While the lifecycle loops are held, apply the override.
+Use the [pause and status checks](#pause-and-refresh-the-physical-resource)
+before applying this optional unbacked override.
 
 ```bash
 bare_metal_storefront pool-override set --file /dev/stdin \
@@ -722,7 +723,7 @@ A deal on it settles by introduction: once the buyer reveals it, each party
 receives the other's contact through its `[Delivery]` sinks, and the deal has no
 settlement or fulfillment, so a settle request is answered 409 and its fulfillment
 routes 404. A pool whose clauses leave such a listing no option refuses it, as the
-cycle below describes.
+[publication preview](#preview-and-publish-the-offer) below describes.
 
 ### First offers and buyer discovery
 
@@ -747,7 +748,47 @@ IDs.
 }
 ```
 
-With lifecycle loops held, apply and read the exact scoped override:
+#### Pause and refresh the Physical Resource
+
+For the first offer, start with the backed Physical Resource's publication
+disabled. Before changing the offer, record the current signed listings and
+accepted deal IDs for comparison. With the storefront running, use the
+authenticated storefront administrator client to call
+`POST /api/v1/admin/lifecycle/pause`. Read `GET /api/v1/system/status` through the
+same client and confirm every lifecycle loop is paused. This is process-local;
+a restart clears it. It pauses lifecycle loops, not buyer negotiations, and a
+dry run alone does not stop publication.
+
+While held, stage the intended host and backed `bare_metal` pool declaration.
+In the Physical Resource declaration, set both the resource's `enabled` and
+`attributes.bare_metal_publication.enabled` to `true` if they are still
+disabled. Preserve the rest of the declaration. Read the configured site's
+current projection identity through its signed site client.
+
+```text
+GET /api/v1/capacity/site-resource-pools/version
+GET /api/v1/capacity/site-capacity-buckets/version
+```
+
+Bare-metal publication reads the resource-pool projection; record any relevant
+capacity-bucket version only when the site configuration uses it. Still while
+held, explicitly load the site's updated projections:
+
+```text
+POST /api/v1/admin/lifecycle/site-projections/run-cycle
+```
+
+Require the response and authenticated system-status view to identify the
+configured site, show the resource-pool family as `loaded`, and report a
+revision and digest matching the site's post-change version plus a
+`fetched_at` later than the staged change. The bare-metal storefront reads the
+resource-pool projection for its publication source; capacity buckets are not a
+required family for this bare-metal path. If a relevant family is absent,
+`stale`, invalid, unavailable, or has a mismatched identity, keep the loops
+paused and resolve the source problem. Do not interpret an unloaded projection
+as an empty pool.
+
+With the lifecycle loops held, apply and read the exact scoped override.
 
 ```bash
 bare_metal_storefront pool-override set --file /dev/stdin \
@@ -756,8 +797,35 @@ bare_metal_storefront pool-override get --site california-1 \
   --pool whole-host-california --mode bare_metal --storefront-url http://127.0.0.1:8000
 ```
 
-The buyer discovers the signed listing and chooses its advertised introduction
-option. Use the buyer's configured registry profile for both command scopes:
+#### Preview and publish the offer
+
+Verify the effective site declaration and the override read-back before
+preview. The dry run reports the publication action and its source. Read the
+effective terms from the declaration and the override. Run the preview while
+the loops remain paused.
+
+```bash
+bare_metal_storefront publish --dry-run --storefront-url http://127.0.0.1:8000
+```
+
+Require the report to identify the intended candidate and source. Check the
+configured registry with the buyer's authenticated client: a newly eligible
+candidate must not yet be published while loops are held, while previously
+signed records are compared by captured ID and are not expected to disappear.
+If the candidate or source is omitted, or any required input is incomplete,
+stale, invalid, or unavailable, remain paused. Only after these checks pass,
+call `POST /api/v1/admin/lifecycle/resume` with the authenticated administrator
+client, then use `market --config <buyer.toml> bare-metal list --config <buyer.toml>` and
+`market --config <buyer.toml> bare-metal show <listing-id> --config
+<buyer.toml>` to verify the signed listing, publisher, backing, host access
+method, and the selected settlement option in the intended registry. For the
+first offer, require that the listing advertises only the rateless introduction
+option before inviting the buyer.
+
+#### Complete the introduction
+
+Use the signed introduction listing verified above. Use the buyer's
+configured registry profile for both command scopes.
 
 ```bash
 market --config <buyer.toml> bare-metal list --config <buyer.toml>
@@ -781,10 +849,11 @@ Verify that `counterparty_contact` matches the seller's configured contact.
 Keep contact values in the restricted rehearsal record. Both steps complete
 without payment, reservation, or host provisioning.
 
+#### Reserved TEST rental
+
 Before changing the offer, confirm that the paid path uses an authorized TEST
-payments service, that `[Settlement.arkhai_payments].livemode = false`, that
-the buyer's TEST funding is attributed and sufficient, and that the buyer sees
-the exact signed option. Configure `[Settlement.arkhai_payments]` with the
+payments service, that `[Settlement.arkhai_payments].livemode = false`, and
+that the buyer's TEST funding is attributed and sufficient. Configure `[Settlement.arkhai_payments]` with the
 TEST service URL, its receipt-signing identity, fee policy, and `livemode =
 false`; add `arkhai.payments.v1` to `[Settlement].priority`. Keep `api_key` only
 in `[Settlement.arkhai_payments]` in `storefront.secrets.toml`. The pool's selected settlement clause names the
@@ -824,7 +893,12 @@ actual asset, rate, seller account, deadline, and minimum dispute window:
 }
 ```
 
-Apply and verify the replacement while lifecycle loops are held:
+If the TEST payment settings require a restart, first follow the
+[guarded restart steps](#restart-recovery-and-targeted-retirement). Before
+applying the replacement, repeat the
+[pause and projection refresh](#pause-and-refresh-the-physical-resource),
+including the read of existing signed listings and accepted deals. Apply and
+verify the replacement while the lifecycle loops are held.
 
 ```bash
 bare_metal_storefront pool-override set --file /dev/stdin \
@@ -833,13 +907,10 @@ bare_metal_storefront pool-override get --site california-1 \
   --pool whole-host-california --mode bare_metal --storefront-url http://127.0.0.1:8000
 ```
 
-After the buyer completes the introduction, switch the backed pool's override
-while lifecycle loops are held. Read it back with the required site, pool, and
-mode arguments, then preview and verify that the signed listing advertises the
-TEST option before inviting the funded buyer. If payment configuration was
-added after startup, first follow the guarded restart and projection steps in
-[Stage, preview, publish, and retire one listing](#stage-preview-publish-and-retire-one-listing); do not change the effective settlement mechanism only in
-the JSON while the running storefront still has different payment settings. The shipped buyer syntax is:
+Repeat [preview and publication](#preview-and-publish-the-offer) for the
+replacement. Compare the existing listing with the captured signed record while
+the loops are paused. After resume, verify the signed listing advertises the
+approved TEST option before inviting the funded buyer.
 
 ```bash
 market --config <buyer.toml> bare-metal list --config <buyer.toml>
@@ -978,73 +1049,16 @@ different site or resource.
 
 While the configuration has an Alkahest section, enabled or not, it settles with at least one `[Chains.<name>]` and the overlay's `[Wallet].private_key`, since a disabled section still services accepted deals; Alkahest readiness names each one missing. The key's account is the seller's address, so `[Wallet].address` is optional, and one naming another account is a blocker too. With no Alkahest section they must be absent, or the storefront refuses to start. Payments-only startup constructs no wallet, RPC, chain, or Alkahest client, and with Alkahest configured, startup constructs no chain client either: the `alkahest-chain-probe` loop builds each and probes each chain every `[Settlement.alkahest].probe_interval_seconds`, so the storefront starts while a chain is down and its Alkahest listings wait for it. The public `[Settlement]` section contains service, account, and trust settings only. An Alkahest listing advertises the release condition its escrow will use on each chain, the recipient arbiter paying the seller's wallet by default; configured for the interruptible release model, which bare metal cannot deliver, the storefront refuses to start. The runtime composes obligation servicing for Alkahest and contact exchange, and receipt-based settlement and reconciliation for Arkhai payments.
 
-### Stage, preview, publish, and retire one listing
+### Restart, recovery, and targeted retirement
 
-Start with no eligible bare-metal publication declaration. Leave the backed
-Physical Resource disabled or set its `bare_metal_publication.enabled` to
-`false`; a configured site can otherwise publish eligible capacity
-automatically. Start or restart the Compose services, then use the authenticated
-storefront administrator client to call `POST
-/api/v1/admin/lifecycle/pause`. Read `GET /api/v1/system/status` through the
-same client and confirm every lifecycle loop is paused. This is process-local;
-a restart clears it. It pauses lifecycle loops, not buyer negotiations, and a
-dry run alone does not stop publication.
-
-While held, stage the intended host and backed `bare_metal` pool declaration,
-then enable the one Physical Resource for publication. Confirm the configured
-site ID and read the site's current projection identity through its signed
-site client:
-
-```text
-GET /api/v1/capacity/site-resource-pools/version
-GET /api/v1/capacity/site-capacity-buckets/version
-```
-
-Bare-metal publication reads the resource-pool projection; record any relevant
-capacity-bucket version only when the site configuration uses it. Still while
-held, explicitly load the site's updated projections:
-
-```text
-POST /api/v1/admin/lifecycle/site-projections/run-cycle
-```
-
-Require the response and authenticated system-status view to identify the
-configured site, show the resource-pool family as `loaded`, and report a
-revision and digest matching the site's post-change version plus a
-`fetched_at` later than the staged change. The bare-metal storefront reads the
-resource-pool projection for its publication source; capacity buckets are not a
-required family for this bare-metal path. If a relevant family is absent,
-`stale`, invalid, unavailable, or has a mismatched identity, keep the loops
-paused and resolve the source problem. Do not interpret an unloaded projection
-as an empty pool.
-
-Before preview, verify the effective site declaration and read the pool override
-with the `bare_metal_storefront pool-override get` command above. The preview
-does not show every settlement term. Record
-current signed listing IDs and deal IDs from the intended registry before
-making the change. Then preview while held:
-
-```bash
-bare_metal_storefront publish --dry-run --storefront-url http://127.0.0.1:8000
-```
-
-Require the report to identify the intended candidate and source. Check the
-configured registry with the buyer's authenticated client: a newly eligible
-candidate must not yet be published while loops are held, while previously
-signed records are compared by captured ID and are not expected to disappear.
-If the candidate or source is omitted, or any required input is incomplete,
-stale, invalid, or unavailable, remain paused. Only after these checks pass,
-call `POST /api/v1/admin/lifecycle/resume` with the authenticated administrator
-client, then use `market --config <buyer.toml> bare-metal list --config <buyer.toml>` and
-`market --config <buyer.toml> bare-metal show <listing-id> --config
-<buyer.toml>` to verify the signed listing, publisher, backing, host access
-method, and the selected settlement option in the intended registry.
-
-Repeat the complete held sequence after every restart. Before a restart that
-changes currently eligible supply, first suppress that new supply at the site,
-then restart; immediately pause and confirm status before restoring or staging
-eligible declarations. Compare existing signed records to their captured state.
-Never assume the old process's pause survived.
+Capture existing signed listings and accepted deal IDs before restarting.
+If the restart changes eligible supply, suppress that supply at the site
+before restart. A restart clears the old pause. After restart, follow
+[pause and projection refresh](#pause-and-refresh-the-physical-resource).
+Confirm the loops are paused before restoring or staging capacity, then
+refresh the staged projection. Apply and verify the intended override while
+held, then repeat [preview and publication](#preview-and-publish-the-offer).
+Compare existing signed records to their captured state.
 
 For the paid rehearsal, record the buyer's run ID and reservation identity.
 If the response is lost before the buyer prints a run ID, use that buyer's same
