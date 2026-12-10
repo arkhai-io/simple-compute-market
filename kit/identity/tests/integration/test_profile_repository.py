@@ -175,6 +175,41 @@ def test_interrupted_atomic_replace_preserves_previous_store(
     assert not tuple(repository.path.parent.glob(".profiles.json.*.tmp"))
 
 
+def _giving_one_principal_to_two_profiles(store: ProfileStore) -> ProfileStore:
+    # Built unvalidated, as no store function would build it, so the repository's
+    # own validation is what refuses it.
+    return ProfileStore.model_construct(
+        schema_version=store.schema_version,
+        revision=store.revision + 1,
+        selected_profile_id=store.selected_profile_id,
+        profiles=(*store.profiles, _profile("second", b"a" * 32)),
+    )
+
+
+@pytest.mark.parametrize("mutation", ("replace", "update"))
+def test_a_candidate_giving_one_principal_to_two_profiles_is_a_store_error(
+    tmp_path: Path,
+    mutation: str,
+) -> None:
+    repository = _repository(tmp_path)
+    initial = repository.replace(
+        add_profile(ProfileStore.empty(), _profile("first", b"a" * 32)),
+        expected_revision=0,
+    )
+    before = repository.path.read_bytes()
+    with pytest.raises(
+        ProfileStoreError, match="an active principal may belong to only one profile"
+    ):
+        if mutation == "replace":
+            repository.replace(
+                _giving_one_principal_to_two_profiles(initial),
+                expected_revision=initial.revision,
+            )
+        else:
+            repository.update(_giving_one_principal_to_two_profiles)
+    assert repository.path.read_bytes() == before
+
+
 def test_multiprocess_updates_are_serialized(tmp_path: Path) -> None:
     repository = _repository(tmp_path)
     initial = repository.replace(

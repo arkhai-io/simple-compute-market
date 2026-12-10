@@ -32,8 +32,8 @@ from core_buyer.account_certificates import (
     install_registry_attachment,
 )
 from core_buyer.account_login import (
+    ACCOUNT_FAILURES,
     AccountLogin,
-    AccountLoginError,
     AccountServiceClient,
     AccountSettings,
     CredentialChoice,
@@ -46,7 +46,7 @@ from core_buyer.orchestrator import (
     query_registry_for_matches_multi,
 )
 from core_buyer.buyer_config import resolve_fresh_buyer_identity
-from core_buyer.profile_service import BuyerProfileService, ProfileServiceError
+from core_buyer.profile_service import BuyerProfileService
 from core_buyer.rfq_cli import build_rfq_app
 from core_buyer.plugins import discover_domains
 from core_buyer.time_source import (
@@ -63,12 +63,10 @@ from core_buyer.registry_config import (
 )
 from market_core import MarketDomainContract, validate_domain_contracts
 from market_identity import (
-    CredentialProviderError,
     CredentialProviderKind,
     CredentialReference,
     Identity,
     IdentityScheme,
-    ProfileStoreError,
 )
 
 if TYPE_CHECKING:
@@ -251,14 +249,6 @@ def _registry_attachment() -> RegistryAttachment:
     return RegistryAttachment(source)
 
 
-_ACCOUNT_FAILURES = (
-    AccountLoginError,
-    ProfileServiceError,
-    ProfileStoreError,
-    CredentialProviderError,
-)
-
-
 def _register_account_commands(app: typer.Typer) -> None:
     @app.command("login")
     def login(
@@ -302,7 +292,7 @@ def _register_account_commands(app: typer.Typer) -> None:
                 credential_file=credential_file,
                 show=lambda message: typer.secho(message, err=True),
             )
-        except _ACCOUNT_FAILURES as exc:
+        except ACCOUNT_FAILURES as exc:
             typer.secho(str(exc), err=True, fg=typer.colors.RED)
             raise typer.Exit(2) from exc
         if result.created and not result.selected:
@@ -344,7 +334,7 @@ def _register_account_commands(app: typer.Typer) -> None:
                 fg=typer.colors.RED,
             )
             raise typer.Exit(1) from exc
-        except _ACCOUNT_FAILURES as exc:
+        except ACCOUNT_FAILURES as exc:
             typer.secho(str(exc), err=True, fg=typer.colors.RED)
             raise typer.Exit(2) from exc
         account = result.profile.account

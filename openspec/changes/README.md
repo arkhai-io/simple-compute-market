@@ -380,7 +380,7 @@ add-buyer-account-login (archived) ──────┬──► add-buyer-comp
 unify-introduction-custody (archived) ───┤                             └──► rotate-registry-account-principals
 qualify-account-login-against-the-hosted-service (archived) ─┘
 add-buyer-account-login (archived) ──► deny-banned-buyer-accounts
-add-buyer-account-login (archived) ──► refuse-login-when-another-profile-holds-the-key
+add-buyer-account-login (archived) ──► refuse-login-when-another-profile-holds-the-key (archived)
 ```
 
 | Change | Status | Depends on | Notes | Acceptance boundary |
@@ -392,7 +392,7 @@ add-buyer-account-login (archived) ──► refuse-login-when-another-profile-h
 | [`search-rfqs-in-the-database`](search-rfqs-in-the-database/) | ready for design | `add-buyer-compute-rfqs` | Proposed 2026-11-27. After the MVP. Its first open question is its relation to `index-registry-filters` | RFQ search filters in the database on SQLite and PostgreSQL with results equal to today's; listings and RFQs share region codes |
 | [`rotate-registry-account-principals`](rotate-registry-account-principals/) | ready for design | `add-buyer-compute-rfqs` | Proposed 2026-11-27. After the MVP. Reuses `kit/identity`'s dual-proof rotation, as publisher rotation does | RFQ ownership survives a two-proof rotation of the buyer's key, and principal-owned RFQs move to account subjects |
 | [`deny-banned-buyer-accounts`](deny-banned-buyer-accounts/) | ready for design | — | Proposed 2026-11-27. After the MVP. `add-buyer-account-login`'s design (2026-12-01) has no admission mode: a fixed rule admits a write key or an account certificate, whose `sub` is the account and which the rule returns verified; this design is reverified against it, which has landed, its deny placed in front of that rule | A denied account is refused with a valid certificate, under a new key, and with an operator-issued key |
-| [`refuse-login-when-another-profile-holds-the-key`](refuse-login-when-another-profile-holds-the-key/) | ready for design | — | Proposed 2026-12-06 from an unowned gap found during `qualify-account-login-against-the-hosted-service`'s live verification. `market login` crashes with an unhandled `ValidationError` when the written-back key is already active in another profile, such as one bound to the same account under an earlier issuer URL. Its design records D1, the refusal, and two open questions: whether login revokes the session it obtained, and the remedy for a profile bound under an earlier issuer. Independent of the MVP | `market login` refuses, naming the profile that holds the key and how to proceed, and stores nothing, when the written-back key is active in another profile |
+| [`refuse-login-when-another-profile-holds-the-key`](archive/2026-12-09-refuse-login-when-another-profile-holds-the-key/) | archived | — | Archived 2026-12-09. Proposed 2026-12-06 from an unowned gap found during `qualify-account-login-against-the-hosted-service`'s live verification. Login refuses before its name check and before storing anything when another profile holds the key, naming it and the remedy of retiring it (D1, D2; no rebinding to another issuer), and refuses a retired profile bound to the account rather than renewing it (D1); every login refused after sign-in revokes the newest session token it holds, best effort (D3); `principal_holder` finds a principal's holder, guarded in the profile service, and the store's invariant fails as `ProfileStoreError` (D4); a failed profile mutation deletes only the secrets the store does not name (D6). Promoted to `marketplace-identity` (its spec through the archive, and its architecture companion; the design's promotion record). Independent of the MVP | `market login` refuses, naming the profile that holds the key and how to proceed, and stores nothing, when the written-back key is active in another profile |
 
 `add-buyer-account-login`, `unify-introduction-custody` and `add-buyer-compute-rfqs` are
 the goal's MVP: a buyer logs in from the CLI, posts an RFQ, and is introduced to the
@@ -402,6 +402,12 @@ against them. The other three changes follow the MVP and lift its accepted
 limitations, as the roadmap states.
 `refuse-login-when-another-profile-holds-the-key` corrects a defect in the login and
 waits on nothing.
+
+### Unowned work found by `refuse-login-when-another-profile-holds-the-key`
+
+| Item | Origin |
+|---|---|
+| The certificate refresh drops the refresh token a refused refresh answer rotated: `AccountCertificateSource` catches `RefreshAnswerRefused` as an `AccountLoginError` and does not store its `rotated_refresh_token`, so after an answer that rotated the token but held no access token the profile keeps a superseded token, and the session is lost at the next refresh. Only an issuer breaking RFC 6749 §5.1 reaches it; storing the token through `store_session_token` before reporting no certificate closes it | Implementation round 1, triage of review 16, F1 |
 
 ### Unowned work found by the review of pull request #401
 

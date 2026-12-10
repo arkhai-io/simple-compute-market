@@ -29,7 +29,7 @@ dependencies = [
     "arkhai-kit-config>=0.6.0",
     "arkhai-kit-negotiation-runtime==0.6.3",
     "arkhai-kit-policy>=0.6.0",
-    "arkhai-kit-identity==0.7.0",
+    "arkhai-kit-identity==0.8.0",
     "arkhai-kit-site-client>=0.14.0",
     "arkhai-kit-capacity-publication==0.14.0",
     "arkhai-kit-pool-overrides==0.4.1",
