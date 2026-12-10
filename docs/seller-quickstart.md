@@ -842,10 +842,26 @@ market listing list --resource 'gpu_model=H200 gpu_count>=1'
 market listing show <listing_id>
 ```
 
-For the introduction offer, the buyer selects the advertised option ID with
-`market request-introduction <listing_id> --option-id <option_id>`; this
-negotiates the rateless option and provisions nothing. For the reserved TEST
-offer, negotiate against the exact signed listing on the approved registry:
+For the introduction offer, the buyer requests the advertised rateless option.
+
+```bash
+market request-introduction '<LISTING_ID>' --option-id '<INTRODUCTION_OPTION_ID>'
+```
+
+Confirm the result is `agreed` and retain the returned `run_id`. Use the same
+buyer profile and an approved TEST contact to complete the exchange.
+
+```bash
+market settlement contact introduce --run-id '<INTRODUCTION_RUN_ID>' \
+  --contact 'email=<APPROVED_TEST_BUYER_EMAIL>'
+```
+
+Verify that `counterparty_contact` matches the seller contact configured for
+the listing's site. Keep contact values in the restricted rehearsal record.
+These steps charge nothing and provision no capacity.
+
+For the reserved TEST offer, negotiate against the exact signed listing on the
+approved registry:
 
 ```bash
 market negotiate \

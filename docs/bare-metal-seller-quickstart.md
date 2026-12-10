@@ -766,10 +766,20 @@ market --config <buyer.toml> bare-metal request-introduction <listing-id> \
   --option-id <introduction-option-id> --config <buyer.toml>
 ```
 
-This action exchanges contacts without payment, reservation, or host
-provisioning. Retain the returned buyer run ID and captured listing ID in the
-restricted rehearsal record. The buyer command verifies that the selected
-option is the exact rateless contact option advertised by the listing.
+The buyer command verifies the advertised rateless option and negotiates the
+introduction. Confirm the result is `agreed` and retain the returned `run_id`
+and listing ID. Use the same buyer profile and an approved TEST contact to
+complete the exchange.
+
+```bash
+market --config '<buyer.toml>' bare-metal settlement contact introduce \
+  --run-id '<INTRODUCTION_RUN_ID>' --contact 'email=<APPROVED_TEST_BUYER_EMAIL>' \
+  --config '<buyer.toml>'
+```
+
+Verify that `counterparty_contact` matches the seller's configured contact.
+Keep contact values in the restricted rehearsal record. Both steps complete
+without payment, reservation, or host provisioning.
 
 Before changing the offer, confirm that the paid path uses an authorized TEST
 payments service, that `[Settlement.arkhai_payments].livemode = false`, that
