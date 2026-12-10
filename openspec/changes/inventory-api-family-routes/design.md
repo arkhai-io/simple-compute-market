@@ -604,8 +604,10 @@ is carried only as the successor is first bound; a successor that exists is
 never altered, so one its seller resumed stays open across restarts. An
 earlier listing with no route for its resource, another service name, or no
 offer, or whose route's pool is disabled or no longer advertises the mode,
-carries nothing, closes, and is reported, with its reason, by the cycle that
-first reads the authority. One whose route's pool cannot be resolved is held
+carries nothing and closes; each cycle that reads the authority reports every
+earlier listing whose successor it does not find, as `successor_unknown` or
+`no_successor`, with its reason, its seller's close and its pause, and a cycle
+that cannot read the authority leaves those reports standing. One whose route's pool cannot be resolved is held
 until it resolves, as a derived listing is (D3): an unknown declaration is
 not a withdrawn one (`storefront-publication`, "Backing is declared by the
 projected pool"). While the authority cannot be reached such listings are

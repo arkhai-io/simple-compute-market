@@ -28,7 +28,7 @@ def test_only_older_versions_advise_upgrading_the_storefront(named):
 def test_only_newer_versions_advise_upgrading_the_service(named):
     message = _refusal(named)
 
-    assert message.endswith("; upgrade this service to a release supporting one")
+    assert message.endswith("; upgrade the issuing service to a release supporting one")
 
 
 @pytest.mark.parametrize("named", [[0, 3], []])

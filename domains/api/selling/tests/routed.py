@@ -19,7 +19,7 @@ from unittest.mock import MagicMock
 from core_storefront.aggregation import AggregateCapacityClient
 from core_storefront.multi_registry_client import RegistryListings
 from core_storefront.publication_runner import PublicationPayload
-from market_capacity_publication import SiteProjectionState
+from market_capacity_publication import SiteDerivationLog, SiteProjectionState
 from market_core import ImmutableCodecCapability
 from market_resource_pools_contracts import ResolvedPool
 from market_resource_pools_contracts.backing import BACKED
@@ -284,6 +284,7 @@ class Storefront:
         offers: Any = None,
         registry: Registry | None = None,
         bundle: SellingContributions = ROUTED,
+        derivation_log: SiteDerivationLog | None = None,
     ) -> None:
         self.bundle = bundle
         self.authority = authority
@@ -322,6 +323,7 @@ class Storefront:
             seller_principal=lambda: CLAIMANT,
             storefront_url=lambda: STOREFRONT_URL,
             stage_event=MagicMock(),
+            derivation_log=derivation_log,
         )
 
     async def _settlement_terms(self, _candidate: Mapping[str, Any]) -> PublicationPayload:
@@ -359,6 +361,7 @@ class Storefront:
         closed_by: str | None = None,
         paused: bool = False,
         escrows_only: bool = False,
+        site_id: str = SITE,
     ) -> None:
         """A listing as it was bound before routes: created over a quota resource, stating an address."""
         resource = {
@@ -371,7 +374,7 @@ class Storefront:
             binding=prepare_listing_binding(
                 self.bundle,
                 listing_id=listing_id,
-                site_id=SITE,
+                site_id=site_id,
                 listing_resource=resource,
                 pool=QuotaPool("default", ResolvedPool(BACKED, frozenset({"example"}), True)),
                 domain=ROUTED_DOMAIN,

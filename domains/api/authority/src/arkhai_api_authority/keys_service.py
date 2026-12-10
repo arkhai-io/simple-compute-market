@@ -99,7 +99,7 @@ def _upgrade_advice(named: Sequence[int]) -> str:
     if named and all(version < min(SUPPORTED_RESULT_VERSIONS) for version in named):
         return "; upgrade the storefront to a release naming one"
     if named and all(version > max(SUPPORTED_RESULT_VERSIONS) for version in named):
-        return "; upgrade this service to a release supporting one"
+        return "; upgrade the issuing service to a release supporting one"
     return ""
 
 

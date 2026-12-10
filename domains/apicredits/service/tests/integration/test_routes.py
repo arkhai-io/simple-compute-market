@@ -442,6 +442,6 @@ async def test_a_caller_naming_only_an_unsupported_result_version_is_refused(ser
         with pytest.raises(AuthorityError) as refused:
             await call()
         assert (refused.value.reason, refused.value.status_code) == (refusals.RESULT_VERSION_UNSUPPORTED, 422)
-        assert "supported: 1, 2" in refused.value.detail and "upgrade this service" in refused.value.detail
+        assert "supported: 1, 2" in refused.value.detail and "upgrade the issuing service" in refused.value.detail
     assert service.rows("SELECT COUNT(*) FROM credit_grants") == [(0,)]
     assert (await seller_client(service.app, result_versions=(2, 3)).submit_issuance(request)).schema == V2

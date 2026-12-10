@@ -2078,8 +2078,8 @@ D8, D10, task 9.3, the proposal and the index row — are made with them.
       `grant_addresses` row, or None, read at each call; `SystemRouteService`
       takes the key service, and both containers pass theirs; the status
       answers it as `last_unaddressed_issuance_at`. The refusal of named
-      versions none supported adds "upgrade the storefront to a release
-      naming one". Status docstrings, the client's, and the contracts'
+      versions none supported adds advice naming the side to upgrade (see the
+      correction below). Status docstrings, the client's, and the contracts'
       `openapi.json` description re-recorded (that line alone changed); both
       services' `test_system_time` assertions carry the field, null.
       Unit: the status with a doubled key service, null and then a time
@@ -2102,11 +2102,11 @@ D8, D10, task 9.3, the proposal and the index row — are made with them.
       Correction, on the owner's "Yes, fix it first": the refusal names the
       side to upgrade only where it is known. Where every named version is
       older than those supported it advises upgrading the storefront; where
-      every one is newer, upgrading this service to a release supporting one;
+      every one is newer, upgrading the issuing service to a release supporting one;
       otherwise, a mix or none named, it names the supported versions alone
       (`_upgrade_advice` beside `select_result_version`). Unit:
       `tests/unit/test_result_versions.py`, each case and the version
-      answered. The library test (`[3]` advising this service, `[0, 7]` no
+      answered. The library test (`[3]` advising the issuing service, `[0, 7]` no
       upgrade) and the credits service's test (`(3,)`) now assert that. The
       release handbook's v1 row is unchanged: its refusal is of a caller
       naming no version once version 1 is retired, which the storefront's
@@ -2119,9 +2119,7 @@ D8, D10, task 9.3, the proposal and the index row — are made with them.
       cases); `test_issuance_address.py` 2 failed (`[3]` and `[0, 7]`); the
       credits service's `test_routes.py` 1 failed, with the wheels rebuilt
       from that commit (`TEST_BEFORE_DIST=dist-domains`). No fresh-context
-      check was run of this correction. The refusal's text is the task's, though a caller naming
-      only a version newer than the authority's would be helped by upgrading
-      the authority instead.
+      check was run of this correction.
 - [x] R6.2 **The status names each earlier listing still owed its carry-over
       (F7a).** In the derivation cycle's carry-over report, record each held
       earlier listing as a `report` with reason `successor_unknown` and its
@@ -2146,8 +2144,8 @@ D8, D10, task 9.3, the proposal and the index row — are made with them.
       later yields none (its offer removed, its pool disabled or unresolved)
       is reported again, as a `no_successor` listing already was; no record of
       carried listings is kept, as the triage chose. The comment and both
-      handbooks say so. D10's "reported ... by the cycle that first reads the
-      authority" holds of the log line; the status reports at every cycle. Application integration, each storefront through its
+      handbooks say so. D10 and the `api-family` delta now say the status reports at every cycle
+      that reads the authority (implementation review 18, F1). Application integration, each storefront through its
       administrator's client: the API-credits storefront's
       `test_upgrade_to_routes.py` (a pool that does not resolve, then does)
       and the inference storefront's `test_publish_reconcile.py` (an offer
@@ -2194,11 +2192,86 @@ D8, D10, task 9.3, the proposal and the index row — are made with them.
       where the why is in `detail` (corrected); a hand-written double beside
       the file's (now a `MagicMock`); an import misplaced; the application
       test not showing UTC; and the `authority_unread` report untested (each
-      fixed). Declined: the new status entries are in no delta or decision,
-      which closeout's promotion writes; the refusal's advice to upgrade the
-      storefront is the task's wording, though a caller naming only a newer
-      version needs the authority upgraded, and both tests assert it with
-      `3` (R6.1's reading). It was not run again after the fixes.
+      fixed). Declined at first, both since settled: the new status entries
+      were in no delta or decision, now stated in the `api-family` delta and
+      D10 (implementation review 18, F1); the refusal's advice to upgrade the
+      storefront whatever was named, now naming the side to upgrade where it
+      is known (R6.1's correction). It was not run again after the fixes.
+
+### Review round 4, second review
+
+Fixes accepted at the triage of implementation review 18
+(`reviews/18-implementation.triage.md`). Its document edits — the `api-family`
+delta's two requirements and scenarios, D10, the release and operator
+handbooks, the index row, and the Done notes above — are made with them.
+
+- [x] R7.1 **An earlier listing at a site no longer configured reaches the
+      status (F2).** In the derivation cycle's run, where it ran the
+      carry-over, record the derivation log for the cycle's sites and also
+      the sites of the earlier listings the carry-over reported as held or
+      not carried; a cycle that could not read the authority passes only its
+      own sites, so a site's standing entries are kept. No kit change. One
+      library integration test: an earlier listing at a site the storefront
+      does not configure, closed by its seller and paused, is reported in
+      the log under its own site as `successor_unknown` with `detail`
+      `authority_unread`, its `closed_by` and `paused`, and still stands after
+      a cycle that cannot read the authority.
+      Done: `ListingDerivation._run` logs, after a cycle that ran the
+      carry-over, the cycle's sites and then, sorted, every other site of an
+      earlier listing the carry-over held, read from
+      `CarryOverReport.earlier`; a cycle whose availability could not be read
+      logs its own sites alone. `kit/capacity-publication` is unchanged. The
+      test storefront `routed.Storefront` takes an optional `derivation_log`
+      and `earlier_listing` a `site_id`.
+      Departure: the task names the sites of listings held or not carried.
+      Only held ones can add a site: the carry-over holds, as
+      `authority_unread`, every earlier listing at a site it has no
+      projection of, so one not carried is always at a configured site; the
+      fresh-context check found the second half unreachable, and it was
+      dropped. Library integration
+      (`test_derivation.py`, `test_an_earlier_listing_at_a_site_no_longer_configured_is_logged_under_its_own_site`):
+      a seller-closed, paused earlier listing at `retired-site` is logged
+      there as `successor_unknown`, `authority_unread`, `closed_by` `seller`,
+      `paused`; after a cycle whose authority does not answer, the entry
+      stands and the configured site holds `availability_unknown`.
+      Reading: a site no longer configured is logged only while it holds an
+      entry, so its log never clears; the listing there is never carried, so
+      its entry stands as long as the listing does.
+- [x] R7.2 **The refusal names the issuing service (F4).** Advise a caller
+      naming only newer result versions to "upgrade the issuing service to a
+      release supporting one"; update the three assertions (the authority's
+      unit and integration tests, the API-credits service's routes test).
+      Done: `_upgrade_advice` answers "; upgrade the issuing service to a
+      release supporting one"; the three assertions match it.
+- [x] R7.3 **Checks.** The selling, authority, both services' and both
+      storefronts' suites, a test-before run of the new tests, the
+      pre-commit, and a fresh-context check of the diff; record each.
+      Done: selling 370 passed, authority 279, the credits service 158, the
+      inference service 62, the credits storefront 299, the inference
+      storefront 108. Wheels and locks rebuilt; no lock changed. The
+      pre-commit run reports only the four accepted `owner` lines; its local
+      `make test` stops at the Linux-only bare-metal suite.
+      The fresh-context check found the unreachable half of R7.1's sites
+      (dropped, R7.1's departure), a comment's "too" (reworded), and the note
+      calling the test storefront a double (corrected); after those, selling
+      370 passed and both storefronts as above. Left for the owner, as the
+      triage's documents state them: the operator handbook's "Correct what it
+      names" meets `authority_unread` at a site no longer configured, which
+      names an unread projection, not a missing configuration; its "the status
+      adds a hold to each site" while availability is unread holds of the
+      configured sites, a site no longer configured keeping its entries with
+      no hold; and the release handbook's v1 row still says "the last grant
+      answered with no address", where the delta now says the latest grant
+      made by issuance that records no address. Not exercised: an open earlier
+      listing at a site no longer configured.
+      A later history-wording report of the reworded comment was corrected
+      and `make check-repository` passed again; the rest of the pre-commit
+      ran on the tree before that one-comment change.
+      Test-before at `3bcb11696`: the selling library's `test_derivation.py`
+      1 failed (the new test), the authority's `test_result_versions.py` 2
+      failed and `test_issuance_address.py` 1 failed (the advice's text), and
+      the credits service's `test_routes.py` 1 failed with the wheels rebuilt
+      from that commit (`TEST_BEFORE_DIST=dist-domains`).
 
 ## 10. Closeout
 

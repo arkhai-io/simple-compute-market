@@ -424,6 +424,10 @@ names none it supports. To a caller that names none the authority MUST issue
 as it did before routes and answer the earlier version, with no address and
 none of the refusals below. The family's client MUST read both versions and
 MUST name the versions its composer gives it, and none where it gives none.
+The authority's administrator system status MUST report, as
+`last_unaddressed_issuance_at`, when the latest grant made by issuance that
+records no address was granted, as an ISO 8601 UTC time, or null where no such
+grant exists, grants made before routes included.
 
 To a caller that accepts the version carrying an address, the authority MUST
 answer a repeated issuance from its recorded fulfillment
@@ -561,6 +565,12 @@ result with its request MUST NOT compare the address.
   granted over it is requested again
 - **THEN** the recorded result is returned
 
+#### Scenario: A grant made before routes is reported
+
+- **WHEN** the administrator reads the status of an upgraded authority whose
+  latest issuance grant was made before routes and records no address
+- **THEN** `last_unaddressed_issuance_at` is that grant's time in ISO 8601 UTC
+
 ### Requirement: A delivery records the address its issuance returned
 
 The selling library MUST deliver, as a credential's base URL, the address the
@@ -614,8 +624,13 @@ carry state only
 as it first binds the successor and MUST NOT alter a successor that exists. An
 earlier listing with no route for its resource, another service name, no
 offer, or a route whose pool is disabled or no longer advertises the mode MUST
-carry nothing and MUST be reported, with its reason, by the cycle that first
-reads the authority. One whose route's pool cannot be resolved MUST be held
+carry nothing. At every derivation cycle that reads the authority, the
+storefront MUST report each earlier listing, open or closed, whose successor
+that cycle does not find, in its system status under `publication_derivation`,
+among the `reports` of the listing's site: as `successor_unknown` while its
+successor cannot yet be known, or `no_successor` once the cycle finds none,
+each with its reason in `detail`, its `closed_by`, and `paused`. A cycle that
+cannot read the authority MUST leave the last such reports standing. One whose route's pool cannot be resolved MUST be held
 until the pool resolves, as a derived listing is, because an unknown
 declaration is not a withdrawn one.
 
@@ -647,12 +662,20 @@ listing, naming the offers and the route-definitions document that replace it.
 - **WHEN** a storefront starts holding an open earlier listing that was paused
 - **THEN** the listing derived for its route is bound paused
 
+#### Scenario: An earlier listing without a successor is reported at every cycle
+
+- **WHEN** successive derivation cycles read an authority that registers no
+  route for an earlier listing's resource
+- **THEN** each cycle's system status reports the listing under its site's
+  `publication_derivation` `reports` as `no_successor`, with its reason in
+  `detail`, its `closed_by`, and `paused`
+
 #### Scenario: An earlier listing names another service
 
 - **WHEN** a storefront starts holding an earlier listing whose service name
   differs from its resource's route's
 - **THEN** the listing closes, nothing is carried from it, and the cycle
-  reports it with its reason
+  reports it as `no_successor` with its reason
 
 #### Scenario: A seller resumed a carried successor
 
@@ -696,7 +719,7 @@ listing, naming the offers and the route-definitions document that replace it.
 
 - **WHEN** a cycle reads an earlier listing whose route's pool is disabled
 - **THEN** the listing closes, nothing is carried from it, and the cycle
-  reports it with its reason
+  reports it as `no_successor` with its reason
 
 #### Scenario: The authority cannot be reached at upgrade
 

@@ -1844,13 +1844,13 @@ to state. Upgrade the pair as follows.
    storefront. A document the service cannot apply stops it before it reports
    healthy, naming each problem and writing nothing: correct the document and
    start it again. Until the storefront is upgraded, the service answers its
-   issuance as before, with no address and none of the route refusals, and
-   its administrator status (`GET /api/v1/system/status`) reports, as
-   `last_unaddressed_issuance_at`, when the last grant answered with no address
-   was made, the release before routes' grants included, but
+   issuance as before, with no address and none of the route refusals, but
    refuses its seed's capacity declaration, which only the administrator may
    now make: an earlier storefront restarted in between publishes nothing from
-   its seed. Upgrade the storefront next.
+   its seed. The service's administrator status (`GET /api/v1/system/status`)
+   reports, as `last_unaddressed_issuance_at`, when the latest grant made by
+   issuance that records no address was granted, the earlier release's grants
+   included. Upgrade the storefront next.
 5. **Roll back both together**, each over its backup.
 
 Once the upgraded storefront reads the service, each listing published before
@@ -1862,16 +1862,19 @@ was. An earlier listing with no successor — no enabled route for its
 resource, a route for another service, no offer, or a route whose pool is
 disabled or no longer advertises the mode — is reported as `no_successor`, with
 why in `detail`, and its `closed_by` and `paused`, in the storefront's status (`GET /api/v1/system/status`, under
-`publication_derivation`). An earlier listing stays open while its site's
-projection cannot be read, or while its route is enabled but its view cannot
+`publication_derivation`). An earlier listing, open or closed, stays as it is,
+with no successor, while its site's projection cannot be read or its site is
+no longer configured, or while its route is enabled but its view cannot
 be read, its pool cannot be resolved, the domain refuses the listing its route
 and offer yield, or its offer cannot be read; the storefront's status reports
 it as `successor_unknown`, with that reason in `detail`. Each cycle reports
 every earlier listing whose successor it does not find, so one already
 carried is reported again while its route and offer yield no candidate. While the authority's availability cannot be read,
-no listing is closed or succeeded, and the status holds each site instead
-(`availability_unknown`). Correct what it names and the next cycle closes or
-succeeds the listing. A purchase accepted before the upgrade is delivered
+no listing is closed or succeeded, and the status adds a hold to each site
+(`availability_unknown`), beside the entries of the site's last cycle that
+read it, which stand until the availability is read again. Correct what it
+names and the next cycle succeeds the listing, closing it first if it is
+open. A purchase accepted before the upgrade is delivered
 with its route's address; until its resource's route is registered it waits,
 its hold kept, and is retried: a payment by the storefront, an escrow purchase
 each time its buyer settles or polls. An escrow purchase whose route registers

@@ -252,6 +252,7 @@ class ListingDerivation:
         unread: Exception | None,
     ) -> dict[str, Any]:
         cycle = self._cycle(db)
+        site_ids = list(cycle.site_ids)
         if availability is None:
             # A hold names the error's type alone: the status read serves the
             # report, and an error's text may carry the authority's address.
@@ -261,12 +262,17 @@ class ListingDerivation:
                 )
         else:
             cycle.derive(availability)
-            self._record_carry_over(await cycle.carry_over())
+            carried = await cycle.carry_over()
+            self._record_carry_over(carried)
             await cycle.publish()
-        if self._derivation_log is not None:
-            self._derivation_log.record(
-                self._contributions.contribution_id, cycle.report, cycle.site_ids
+            # An earlier listing bound at a site the storefront does not
+            # configure is held, and its report is logged under its own site
+            # beside the configured ones.
+            site_ids.extend(
+                sorted({carried.earlier[listing_id].site_id for listing_id in carried.held} - set(site_ids))
             )
+        if self._derivation_log is not None:
+            self._derivation_log.record(self._contributions.contribution_id, cycle.report, site_ids)
         runtime = self._publication.runtime(db)
         await converge_registries(runtime, cycle.report)
         await retire_unheld_listings(runtime, cycle.report)

@@ -13,8 +13,10 @@ from types import SimpleNamespace
 
 import pytest
 from core_storefront.publication_runner import NoSettlementOption, PublicationPayload
+from market_capacity_publication import SiteDerivationLog
 
 from arkhai_api_selling import derivation as derivation_module
+from arkhai_api_selling.carryover import AUTHORITY_UNREAD
 from arkhai_api_selling.derivation import (
     AVAILABILITY_UNKNOWN,
     LISTING_UNBUILDABLE,
@@ -631,6 +633,29 @@ async def test_an_earlier_listing_awaiting_its_successor_is_reported_until_it_is
     ] == [("old", SITE, SUCCESSOR_UNKNOWN, POOL_UNRESOLVABLE, "seller", True)]
     assert _of(carried, "report") == []
     assert store.derivation.carry_over_report()["successors"].keys() == {"old"}
+
+
+async def test_an_earlier_listing_at_a_site_no_longer_configured_is_logged_under_its_own_site(tmp_path, authority):
+    log = SiteDerivationLog()
+    store = Storefront(tmp_path / "storefront.db", authority, offers=[{"product": "alpha"}], derivation_log=log)
+    await store.earlier_listing(
+        "old", route_id="route-a", product="alpha", status="closed", closed_by="seller", paused=True,
+        site_id="retired-site",
+    )
+    expected = [
+        {"listing_id": "old", "reason": SUCCESSOR_UNKNOWN, "detail": AUTHORITY_UNREAD,
+         "closed_by": "seller", "paused": True}
+    ]
+
+    await store.cycle()
+    reported = log.latest()["retired-site"]["reports"]
+    authority.error = ConnectionError("authority unreachable")
+    await store.derivation.run(store.db)
+    standing = log.latest()["retired-site"]["reports"]
+
+    assert reported == expected
+    assert standing == expected
+    assert [hold["reason"] for hold in log.latest()[SITE]["holds"]] == [AVAILABILITY_UNKNOWN]
 
 
 # -- the reopen entry ---------------------------------------------------------

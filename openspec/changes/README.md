@@ -583,6 +583,12 @@ No change owns this yet. It was found in `inventory-api-family-routes`' implemen
 |---|---|
 | The storefronts' removed and renamed settings other than `seed` and `capacity.seed_site` — in `domains/vms/storefront/src/market_storefront/retired_settings.py`, `domains/apicredits/storefront/src/apicredits_storefront/retired_settings.py` and `domains/inference/storefront/src/inference_storefront/retired_settings.py` — are refused with neither a row in the release handbook's "Compatibility to retire" nor a statement that the refusal is permanent current behaviour, which `retiring-compatibility.md` asks of each | `inventory-api-family-routes` implementation review 16, F1 |
 
+No change owns this yet. It was found in `inventory-api-family-routes`' implementation review 18.
+
+| Item | Origin |
+|---|---|
+| An open listing at a site the API-credit or inference storefront no longer configures is neither closed nor reported: the derivation's close pass skips sites it does not load, and the status reports only an earlier listing's carry-over there | `inventory-api-family-routes` implementation review 18, F2 |
+
 No change owns this yet. It was found in `compose-inference-domain-stack`'s first pipeline run.
 
 | Item | Origin |
