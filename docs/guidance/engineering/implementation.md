@@ -7,8 +7,9 @@ tags: [engineering, implementation]
 How production code is written: what it guards against, what it builds rather than
 reuses, how shared behaviour is composed and classes are related, how a service's
 layers divide the work, which operations are safe to repeat, where a process reads
-the time, how a long-running worker is driven by hand, and what an operational
-command does when run with no arguments.
+the time, and how a long-running worker is driven by hand. What an operational
+command does when run with no arguments is
+[Operational commands](operational-commands.md).
 
 ## No speculative guard code
 
@@ -18,8 +19,10 @@ a guard is code no test defends.
 
 ## Prefer an existing library
 
-Use an existing open-source library wherever one meets the requirements, and build
-your own only when none does.
+Use an existing open-source library or tool wherever one meets the requirements, and
+build your own only when none does. Before building something to get a property from
+a tool the system already uses, such as reproducible output, check whether that
+tool's current version provides it.
 
 ## Generic infrastructure is a standalone component
 
@@ -202,25 +205,3 @@ carry it out, only to wind it down. A service whose messaging feature is switche
 for example, stops accepting messages and stops re-encrypting stored ones under a new
 key, and keeps deleting stored messages as their retention ends; switched on again,
 it first deletes whatever fell due while it was off.
-
-## An operational command changes nothing when run bare
-
-An operational command or build target — one an operator, a job, or a deployment
-runs to change state outside a service's routine startup, such as a backfill, a
-repair, an upgrade step, a deletion, a deployment, or publishing a release's
-artifacts — causes side effects only when an explicit flag or parameter asks for
-them (`--apply`, or for a build target a variable such as `APPLY=1`). Run bare, it
-reports what it would do, or refuses, and changes nothing.
-
-- A command that destroys data reports what it would destroy — how many records,
-  which keys — before any flag makes it act.
-- A command that needs an input to act safely, such as an expected count or a
-  target, refuses without it rather than assume a default. A required parameter
-  naming the target meets the rule, since without it the command refuses.
-
-The invocation is the last guard: a mistyped job, a job definition copied from an
-environment where the work is done, or a runner that drops or replaces the arguments
-then costs a report, not data. A migration a deployment runs on every rollout is
-routine and outside the rule: running it again changes nothing, and its check mode is
-its preview ([Migrations](migrations.md#a-check-mode-previews)). A deployment's
-harmless run is its check ([Deployment](deployment.md#a-deployment-checks-before-it-deploys-through-the-same-command)).
