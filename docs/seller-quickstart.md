@@ -64,7 +64,10 @@ make build-seller
 `build-seller` builds the images you need (`arkhai:storefront`,
 `arkhai:bare-metal-storefront`, `arkhai:compute-provisioning`) and the release's
 wheels they are built from — ~3 minutes on a warm machine. Build on Linux; macOS hits a known cross-platform
-`uv sync` issue.
+`uv sync` issue. The provisioning image defaults to UID 1000. If the operator
+who owns the Ansible key has a different UID, run `make build-seller-for-host`
+as that operator in place of `make build-seller`. It builds the provisioning
+image with that user's numeric UID and GID.
 
 ## 2. Configure
 
@@ -318,14 +321,16 @@ The provisioning service creates VMs by running Ansible against your KVM hosts
 over SSH, so the stack needs a key that reaches them and a host definitions
 document declaring them before it starts.
 
-1. Generate an SSH keypair the provisioning container will use to reach
-   your KVM hosts, install the pubkey on each host, and put the privkey
-   at `./keys/id_ed25519`:
+1. Generate a dedicated SSH keypair outside the checkout and install the
+   public key on each KVM host. Use the private key's absolute path for
+   `SELLER_SSH_PRIVKEY`.
 
    ```bash
-   ssh-keygen -t ed25519 -N "" -f ./keys/id_ed25519
-   ssh-copy-id -i ./keys/id_ed25519 <ansible_user>@<ssh_host>
-   chmod 600 ./keys/id_ed25519
+   seller_key_directory="$HOME/.config/arkhai/seller-provisioning"
+   install -d -m 0700 "$seller_key_directory"
+   ssh-keygen -t ed25519 -N "" -f "$seller_key_directory/id_ed25519"
+   ssh-copy-id -i "$seller_key_directory/id_ed25519.pub" <ansible_user>@<ssh_host>
+   chmod 0600 "$seller_key_directory/id_ed25519"
    ```
 
 2. Declare the execution hosts the service registers, in a host definitions
@@ -462,9 +467,10 @@ document declaring them before it starts.
 `compose/seller.yml` bundles the storefront and provisioning services, but it is
 topology only: its required public identity values and private identity
 environment-file paths have no defaults. It also does not mount the storefront
-Secret overlay. Keep the operator's inputs in the ignored local directory
-`deploy-base-sepolia/`; do not copy development identity files from
-`dev-env/identities/` into a public deployment.
+Secret overlay. Keep the Compose inputs for this section in the ignored local
+directory `deploy-base-sepolia/`. Point `SELLER_SSH_PRIVKEY` to the private
+key outside the checkout, as prepared above. Keep the development identities
+under `dev-env/identities/` out of the deployment.
 
 ```bash
 mkdir -p deploy-base-sepolia
@@ -490,7 +496,7 @@ all six public identity fields; `config --quiet` will fail if one is missing:
 
 ```dotenv
 SELLER_CONFIG_PATH=/absolute/path/config.seller.toml
-SELLER_SSH_PRIVKEY=/absolute/path/keys/id_ed25519
+SELLER_SSH_PRIVKEY=/absolute/path/.config/arkhai/seller-provisioning/id_ed25519
 SELLER_HOST_DEFINITIONS=/absolute/path/host-definitions.yaml
 SELLER_SECRET_CONFIG_PATH=/absolute/path/deploy-base-sepolia/storefront.secrets.toml
 SELLER_IDENTITY_ENV_FILE=/absolute/path/deploy-base-sepolia/storefront.identity.env
@@ -550,6 +556,29 @@ env -i PATH="$PATH" HOME="$HOME" docker compose \
   -f compose/seller.yml \
   -f deploy-base-sepolia/compose.local.yml config --quiet
 ```
+
+Before the first start, check the actual SSH key mount with a one-off
+provisioning container. The check prints only numeric UIDs and requires
+`appuser` to own and be able to read the mode-0600 file.
+
+```bash
+seller_compose run --rm --no-deps -T --entrypoint sh seller-provisioning -ec '
+  key=/home/appuser/.ssh/id_ed25519
+  app_uid=$(id -u appuser)
+  test -f "$key"
+  key_uid=$(stat -c %u "$key")
+  printf "Provisioning appuser UID %s, SSH key owner UID %s\n" "$app_uid" "$key_uid"
+  test "$(id -u)" = "$app_uid"
+  test "$app_uid" = "$key_uid"
+  test "$(stat -c %a "$key")" = 600
+  test -r "$key"
+'
+```
+
+If the check fails, confirm the mounted source path, file mode, and image
+UID with the key owner. Rebuild as described in the build step when the
+provisioning UID needs to match the operator, then rerun the check before
+starting. Keep the key mode at 0600.
 
 For the introduction-first walkthrough in the next section, configure the
 enabled contact mechanism, seller contact, public profile, and contact-exchange

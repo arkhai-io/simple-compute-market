@@ -44,6 +44,15 @@ The installed `arkhai-bare-metal-buyer` contribution supplies `market bare-metal
 make dist build-provisioning build-bare-metal-storefront
 ```
 
+The provisioning image defaults to UID and GID 1000. If the owner of the
+Ansible key has a different UID, rebuild the provisioning image after placing
+the key. Use the same host path as the SSH key mount in your Compose overlay.
+
+```bash
+key=/run/operator/site-ssh-key
+make build-provisioning APPUSER_UID="$(stat -c %u "$key")" APPUSER_GID="$(stat -c %g "$key")"
+```
+
 For the local-registry recipe below, also run `make build-registry`. An
 external-registry deployment does not build or start the local registry.
 
@@ -222,7 +231,9 @@ Use separate owner-readable files:
   delivery sink's credentials;
 - `provisioning-identity.env`, holding the provisioning authority's
   `ARKHAI_IDENTITY_CREDENTIAL`;
-- the Ansible key for the selected host. It is not a marketplace credential.
+- the Ansible private key for the selected host, kept outside the checkout in
+  an owner-only directory with mode 0600 on the file. The example mounts
+  `/run/operator/site-ssh-key`.
 
 The files must be regular owner-readable files. Do not reuse one principal or
 credential across services, and do not commit credential values. The registry
@@ -542,10 +553,32 @@ bare_metal_storefront() {
 }
 ```
 
-Check the Compose configuration, start the services, and check their health.
+Render the Compose configuration and check the actual SSH key mount with a
+one-off provisioning container. The check prints only numeric UIDs and
+requires `appuser` to own and be able to read the mode-0600 file.
 
 ```bash
 bare_metal_compose config --quiet
+bare_metal_compose run --rm --no-deps -T --entrypoint sh bare-metal-provisioning -ec '
+  key=/home/appuser/.ssh/id_ed25519
+  app_uid=$(id -u appuser)
+  test -f "$key"
+  key_uid=$(stat -c %u "$key")
+  printf "Provisioning appuser UID %s, SSH key owner UID %s\n" "$app_uid" "$key_uid"
+  test "$(id -u)" = "$app_uid"
+  test "$app_uid" = "$key_uid"
+  test "$(stat -c %a "$key")" = 600
+  test -r "$key"
+'
+```
+
+If the check fails, confirm the mounted source path, file mode, and image
+UID with the key owner. Use the matching-UID build when needed and rerun
+the check before starting. Keep the key mode at 0600.
+
+Start the services and check their health.
+
+```bash
 bare_metal_compose up -d
 bare_metal_compose ps
 curl -fsS http://localhost:8000/health

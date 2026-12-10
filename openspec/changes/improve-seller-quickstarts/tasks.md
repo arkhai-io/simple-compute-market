@@ -111,6 +111,18 @@ context and identified one remaining bare-metal startup issue. The TEST recipe
 now also removes the public wallet and chain settings and the Secret overlay
 wallet input that the runtime refuses without an Alkahest section.
 
+The review of `42726f8` also found an absent and unignored key directory
+in the clean VM recipe and an ownership mismatch for non-default
+provisioning UIDs. The VM key now lives outside the checkout in a private
+directory. Both guides check the mounted key's mode, numeric ownership,
+and readability before startup and document the matching-UID build.
+A clean scratch checkout reproduced the old key-generation failure and
+verified the corrected path and modes. With a cached provisioning image,
+network-isolated one-off Compose tests for both services accepted matching
+ownership, rejected mismatched ownership, and accepted an aligned
+simulated non-default appuser. The build command dry run propagated numeric
+UID and GID. The tests neither connected to a host nor started either stack.
+
 End-to-end: `e2e_vm_real_provisioning`, `e2e_bare_metal_deal`, and `e2e_bare_metal_introduction` are related scenarios described above; they do not exercise the two public walkthroughs as a whole. No existing pipeline scenario is evidence of the guide rehearsals, and no CI workflow is owed for this documentation-only slice.
 
 ### Section 3 handoff notes
