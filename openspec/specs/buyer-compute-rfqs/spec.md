@@ -69,7 +69,7 @@ A registry with RFQs off MUST start whatever introduction custody still holds an
 
 ### Requirement: The RFQ declaration is derived from the listing schema
 
-At startup the registry MUST derive an RFQ declaration from the active filter specification. `requirements` MUST hold each property of `listing_shape.properties.listing_resource` whose schema is `integer`, `number`, `boolean`, or `string` with `enum`, other than `region`, and MUST admit no other property. A construct the derivation cannot read in an eligible property, such as `$ref` or `anyOf`, MUST refuse startup naming the property.
+With RFQs on, the registry MUST derive an RFQ declaration from the active filter specification at startup; with RFQs off it MUST NOT derive one, so a listing schema the derivation cannot read never stops a registry that offers no RFQ. `requirements` MUST hold each property of `listing_shape.properties.listing_resource` whose schema is `integer`, `number`, `boolean`, or `string` with `enum`, other than `region`, and MUST admit no other property. A construct the derivation cannot read in an eligible property, such as `$ref` or `anyOf`, MUST refuse startup naming the property.
 
 #### Scenario: A listing field is typed
 
@@ -78,8 +78,13 @@ At startup the registry MUST derive an RFQ declaration from the active filter sp
 
 #### Scenario: The listing schema uses a reference
 
-- **WHEN** an eligible listing property is declared through `$ref`
+- **WHEN** an eligible listing property is declared through `$ref` and the registry starts with RFQs on
 - **THEN** the registry refuses to start, naming the property
+
+#### Scenario: RFQs are off
+
+- **WHEN** an eligible listing property is declared through `$ref` and the registry starts with RFQs off
+- **THEN** the registry starts, deriving no declaration
 
 ### Requirement: The registry serves the RFQ declaration
 

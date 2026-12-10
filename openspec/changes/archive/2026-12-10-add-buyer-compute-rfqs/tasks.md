@@ -788,6 +788,8 @@ Secret and the chart's schema, and of 4.1 and 4.2 where they describe a lock row
   capability's `listing_schema_ids`); custody's private `LifecycleWorker`; and the filter grammar
   in the registry's `api/` with the registry's pre-existing lint failures. `make
   check-change-index` passed. Named in the design-promotion record.
+  Closeout review 67's triage (F1) removed the row for specification text behind the code, once
+  it promoted that text (12.9), and named the promotion in the change's Notes.
 - [x] 12.7 Packaging: run `make check-packaging` and resolve every failure; run `make check-architecture-change CHANGE=add-buyer-compute-rfqs` and confirm the change owns no architecture exception or override row; run `make check-agent-skills` only if the diff touches `.agents/`, `.claude/` or `.codex/`, and confirm whether it does.
   Done: `change-workflow run pre-archive add-buyer-compute-rfqs` passed, exit 0: `make
   check-packaging` (every lock, layer, scope, dependency and kind rule, and the release
@@ -837,6 +839,13 @@ Secret and the chart's schema, and of 4.1 and 4.2 where they describe a lock row
   without `utc_instant` and `region`, and no specification states the buyer capability's
   `listing_schema_ids`; each needs a specification change no delta carries, and is an unowned row
   (12.6).
+  Promoted at closeout review 67's triage (F1), by hand after the archive: `cli-query-language`'s
+  "Common comparison grammar" lists `utc_instant` and `region` among its value types;
+  `buyer-compute-rfqs`' "The RFQ declaration is derived from the listing schema" derives the
+  declaration at startup with RFQs on and none with them off, with a scenario for each; and
+  `market-composition`'s new "A buyer capability names the listing schemas it reads" states
+  `listing_schema_ids` and the RFQ commands' match against it. The archived deltas are left as
+  the archive merged them.
 - [x] 12.10 Guidance placement: read the guidance this change added or rewrote — `implementation.md`'s and `messaging.md`'s sections and the new capability's `testing.md` and `configuration.md` — against the layer test, adjacency and exception placement, move anything misplaced and re-point its citations within the inert paths, and run `make check-guidance`.
   Done: `messaging.md`'s "Values travel in canonical units" and `implementation.md`'s wind-down
   paragraph hold without the workflow or this repository and carry neutral examples (a booking's
