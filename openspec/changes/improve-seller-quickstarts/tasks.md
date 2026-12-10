@@ -106,7 +106,10 @@ command passed for the VM and both bare-metal Compose variants. Both
 bare-metal TOML examples parsed and the startup order check passed. Native
 strict OpenSpec and SCM repository pre-commit checks passed for the guide
 edits. These checks used no running storefront. Tasks 1.3 and 2.3 still
-require the real rehearsals.
+require the real rehearsals. The review of `33a7bbb` confirmed the Compose CLI
+context and identified one remaining bare-metal startup issue. The TEST recipe
+now also removes the public wallet and chain settings and the Secret overlay
+wallet input that the runtime refuses without an Alkahest section.
 
 End-to-end: `e2e_vm_real_provisioning`, `e2e_bare_metal_deal`, and `e2e_bare_metal_introduction` are related scenarios described above; they do not exercise the two public walkthroughs as a whole. No existing pipeline scenario is evidence of the guide rehearsals, and no CI workflow is owed for this documentation-only slice.
 

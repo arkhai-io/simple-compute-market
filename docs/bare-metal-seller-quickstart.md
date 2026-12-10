@@ -453,10 +453,12 @@ protect real seller or buyer contacts.
 
 For the single configured site, add the following public settings to
 the dedicated TEST storefront's `storefront.toml`. Replace the Alkahest example's
-`[Settlement]` tables with these tables and remove any Alkahest clauses from
-`[pricing].settlements` for this deployment. Keep other deployments and their
-accepted deals on their original settlement configuration. Include every enabled
-mechanism in the priority list.
+`[Settlement]` tables with these tables. Remove the `[Wallet]` table, each
+`[Chains.<chain>]` table, and any Alkahest clauses in `[pricing].settlements`.
+Remove the Alkahest `[Wallet]` table from `storefront.secrets.toml` as well.
+Startup rejects leftover wallet or chain settings when there is no Alkahest
+section. Keep other deployments and their accepted deals on their original
+settlement configuration. Include every enabled mechanism in the priority list.
 
 ```toml
 [Settlement]
