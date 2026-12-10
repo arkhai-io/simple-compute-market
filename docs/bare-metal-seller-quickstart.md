@@ -36,7 +36,14 @@ inputs each mechanism needs.
 - One strict shared settlement configuration, the `[Settlement]` section of the storefront's configuration. A storefront settling through Alkahest requires chain configuration and the wallet key in its Secret overlay, whose account, funded, is the public seller address. A payments-only storefront uses public service, account, and receipt-trust settings without wallet or RPC inputs. Never put a wallet private key, payment credential, or provider object in Compose, the public configuration file, or this document.
 - For a paid rehearsal, a separate buyer identity and tenant SSH key, and a TEST payer with funding confirmed by the selected payments authority. Keep the buyer key separate from the seller's Ansible key. Agree a bounded disposable host, price, maximum duration, and cleanup window with the host owner before inviting a buyer.
 
-The installed `arkhai-bare-metal-buyer` contribution supplies `market bare-metal` discovery, negotiation, contact introduction, and physical lifecycle commands. A running seller stack is not end-to-end evidence until the public path also observes authenticated access, teardown, and access revocation against a disposable host.
+Use the [marketplace release's bundled buyer CLI](buyer-quickstart.md#1-install)
+for this walkthrough. It includes the `bare-metal` commands and the root
+`market logs` commands used to recover the buyer's original run. If you install
+from wheels, install `arkhai-core-buyer` with both `arkhai-bare-metal-buyer`
+and `arkhai-vms-buyer` from the same release. The VM contribution supplies
+`market logs`, which reads the run log shared by both domains. To complete the
+paid rehearsal, observe authenticated access, teardown, and access revocation
+against the disposable host.
 
 ## Build the images
 
@@ -670,8 +677,9 @@ pools:
     provider_config: {}
 ```
 
-and register each machine in it as a Physical Resource whose `bare_metal_publication`
-opts it in, with no host:
+Register each machine in the pool as a disabled Physical Resource without a
+host. Keep both publication switches off until the storefront is paused and
+the intended contact offer is configured.
 
 ```json
 {
@@ -681,9 +689,9 @@ opts it in, with no host:
   "attributes": {
     "gpu_model": "H200",
     "allocation_mode": "exclusive",
-    "bare_metal_publication": {"enabled": true}
+    "bare_metal_publication": {"enabled": false}
   },
-  "enabled": true
+  "enabled": false
 }
 ```
 
@@ -711,13 +719,20 @@ keep it to this pool, save this pool override to `override.json`:
 }
 ```
 
-Use the [pause and status checks](#pause-and-refresh-the-physical-resource)
-before applying this optional unbacked override.
+Follow [Pause publication](#pause-publication) and confirm the loops are
+held before applying this optional unbacked override. Read it back for
+`california-1/whole-host-direct` in mode `bare_metal` before enabling the
+resource.
 
 ```bash
 bare_metal_storefront pool-override set --file /dev/stdin \
   --storefront-url http://127.0.0.1:8000 < override.json
 ```
+
+While still paused, [enable the resource and refresh the projection](#enable-the-physical-resource-and-refresh)
+for this unbacked pool, then [preview and publish the offer](#preview-and-publish-the-offer).
+Verify the signed listing is unbacked and offers only the intended contact
+option before inviting a buyer.
 
 A deal on it settles by introduction: once the buyer reveals it, each party
 receives the other's contact through its `[Delivery]` sinks, and the deal has no
@@ -748,7 +763,7 @@ IDs.
 }
 ```
 
-#### Pause and refresh the Physical Resource
+#### Pause publication
 
 For the first offer, start with the backed Physical Resource's publication
 disabled. Before changing the offer, record the current signed listings and
@@ -759,8 +774,11 @@ same client and confirm every lifecycle loop is paused. This is process-local;
 a restart clears it. It pauses lifecycle loops, not buyer negotiations, and a
 dry run alone does not stop publication.
 
-While held, stage the intended host and backed `bare_metal` pool declaration.
-In the Physical Resource declaration, set both the resource's `enabled` and
+#### Enable the Physical Resource and refresh
+
+While held, stage the intended `bare_metal` pool and resource declaration.
+For a backed offer, confirm it names the intended registered host. In the
+Physical Resource declaration, set both the resource's `enabled` and
 `attributes.bare_metal_publication.enabled` to `true` if they are still
 disabled. Preserve the rest of the declaration. Read the configured site's
 current projection identity through its signed site client.
@@ -817,8 +835,9 @@ stale, invalid, or unavailable, remain paused. Only after these checks pass,
 call `POST /api/v1/admin/lifecycle/resume` with the authenticated administrator
 client, then use `market --config <buyer.toml> bare-metal list --config <buyer.toml>` and
 `market --config <buyer.toml> bare-metal show <listing-id> --config
-<buyer.toml>` to verify the signed listing, publisher, backing, host access
-method, and the selected settlement option in the intended registry. For the
+<buyer.toml>` to verify the signed listing, publisher, backing and selected settlement
+option in the intended registry. For a backed offer, also verify the host
+access method. For the
 first offer, require that the listing advertises only the rateless introduction
 option before inviting the buyer.
 
@@ -896,8 +915,9 @@ actual asset, rate, seller account, deadline, and minimum dispute window:
 If the TEST payment settings require a restart, first follow the
 [guarded restart steps](#restart-recovery-and-targeted-retirement). Before
 applying the replacement, repeat the
-[pause and projection refresh](#pause-and-refresh-the-physical-resource),
-including the read of existing signed listings and accepted deals. Apply and
+[pause and status checks](#pause-publication) and
+[projection refresh](#enable-the-physical-resource-and-refresh), including the
+read of existing signed listings and accepted deals. Apply and
 verify the replacement while the lifecycle loops are held.
 
 ```bash
@@ -1053,10 +1073,9 @@ While the configuration has an Alkahest section, enabled or not, it settles with
 
 Capture existing signed listings and accepted deal IDs before restarting.
 If the restart changes eligible supply, suppress that supply at the site
-before restart. A restart clears the old pause. After restart, follow
-[pause and projection refresh](#pause-and-refresh-the-physical-resource).
-Confirm the loops are paused before restoring or staging capacity, then
-refresh the staged projection. Apply and verify the intended override while
+before restart. A restart clears the old pause. After restart, follow [Pause publication](#pause-publication).
+Confirm the loops are paused, then
+[restore the staged capacity and refresh its projection](#enable-the-physical-resource-and-refresh). Apply and verify the intended override while
 held, then repeat [preview and publication](#preview-and-publish-the-offer).
 Compare existing signed records to their captured state.
 
