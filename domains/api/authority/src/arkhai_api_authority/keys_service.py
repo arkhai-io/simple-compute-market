@@ -78,7 +78,9 @@ def select_result_version(named: Sequence[int] | None) -> int:
 
     The highest the authority supports among them, chosen from the names alone
     and never from the resource's state; the first to a caller naming none. A
-    caller naming none the authority supports is refused.
+    caller naming none the authority supports is refused, told which side to
+    upgrade where every version it names is older, or every one newer, than
+    those supported.
     """
     if named is None:
         return RESULT_VERSION
@@ -88,9 +90,17 @@ def select_result_version(named: Sequence[int] | None) -> int:
             RESULT_VERSION_UNSUPPORTED,
             "none of the result versions named is supported; supported: "
             + ", ".join(str(version) for version in SUPPORTED_RESULT_VERSIONS)
-            + "; upgrade the storefront to a release naming one",
+            + _upgrade_advice(named),
         )
     return max(supported)
+
+
+def _upgrade_advice(named: Sequence[int]) -> str:
+    if named and all(version < min(SUPPORTED_RESULT_VERSIONS) for version in named):
+        return "; upgrade the storefront to a release naming one"
+    if named and all(version > max(SUPPORTED_RESULT_VERSIONS) for version in named):
+        return "; upgrade this service to a release supporting one"
+    return ""
 
 
 def stored_service_identity(route_resource: type[RouteResource], block: Any) -> str | None:

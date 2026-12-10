@@ -2098,7 +2098,28 @@ D8, D10, task 9.3, the proposal and the index row — are made with them.
       field already names the last of them, which the handbooks now say; a
       grant answered `v1` and later repeated by a caller accepting `v2`
       records an address, so it no longer counts. The read takes the key
-      service's lock, as its other reads do. The refusal's text is the task's, though a caller naming
+      service's lock, as its other reads do.
+      Correction, on the owner's "Yes, fix it first": the refusal names the
+      side to upgrade only where it is known. Where every named version is
+      older than those supported it advises upgrading the storefront; where
+      every one is newer, upgrading this service to a release supporting one;
+      otherwise, a mix or none named, it names the supported versions alone
+      (`_upgrade_advice` beside `select_result_version`). Unit:
+      `tests/unit/test_result_versions.py`, each case and the version
+      answered. The library test (`[3]` advising this service, `[0, 7]` no
+      upgrade) and the credits service's test (`(3,)`) now assert that. The
+      release handbook's v1 row is unchanged: its refusal is of a caller
+      naming no version once version 1 is retired, which the storefront's
+      upgrade cures, and no handbook quotes this advice.
+      Checks: authority 279 passed, the credits service 158, the inference
+      service 62; wheels and locks rebuilt, no lock changed; the pre-commit
+      run reports only the four accepted `owner` lines and stops its local
+      `make test` at the Linux-only bare-metal suite. Test-before at
+      `158188ffc`: `test_result_versions.py` 4 failed (the newer and the mixed
+      cases); `test_issuance_address.py` 2 failed (`[3]` and `[0, 7]`); the
+      credits service's `test_routes.py` 1 failed, with the wheels rebuilt
+      from that commit (`TEST_BEFORE_DIST=dist-domains`). No fresh-context
+      check was run of this correction. The refusal's text is the task's, though a caller naming
       only a version newer than the authority's would be helped by upgrading
       the authority instead.
 - [x] R6.2 **The status names each earlier listing still owed its carry-over

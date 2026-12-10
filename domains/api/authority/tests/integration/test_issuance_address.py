@@ -288,7 +288,10 @@ def test_a_request_and_a_read_naming_no_supported_version_are_refused_with_nothi
     with pytest.raises(IssuanceError) as refused:
         issue(authority, result_versions=named)
     assert refused.value.reason == RESULT_VERSION_UNSUPPORTED and "1, 2" in refused.value.message
-    assert "upgrade the storefront" in refused.value.message
+    if named == [3]:
+        assert "upgrade this service" in refused.value.message
+    else:
+        assert "upgrade" not in refused.value.message
     assert authority.path.read_bytes() == before
 
     issue(authority)
