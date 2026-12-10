@@ -266,6 +266,7 @@ def open_registry_custody(
     keyset_setting: str,
     retention_seconds: int,
     deadline_interval_seconds: int,
+    rfq_retention_seconds: int,
 ) -> RegistryCustody:
     """Custody on the registry's database, refusing what the registry must not start over.
 
@@ -295,7 +296,9 @@ def open_registry_custody(
             loops.append(
                 Loop(INTRODUCTION_REKEY_LOOP, IntroductionRekey(engine, custody), INTRODUCTION_REKEY_INTERVAL_SECONDS)
             )
-        loops.append(Loop(RFQ_DEADLINE_LOOP, RfqDeadline(engine), deadline_interval_seconds))
+        loops.append(
+            Loop(RFQ_DEADLINE_LOOP, RfqDeadline(engine, retention_seconds=rfq_retention_seconds), deadline_interval_seconds)
+        )
     except BaseException:
         engine.dispose()
         raise

@@ -78,6 +78,7 @@ from core_registry.rfqs import (
     lock_rfq,
     response_state,
     response_view,
+    rfq_not_found,
     state_of,
     wire_instant,
 )
@@ -90,10 +91,6 @@ RESPONDENT_ROLE = "respondent"
 #: The slot of an introduction the respondent's held contact is promoted into;
 #: the owner's contact fills the other.
 _RESPONDENT_SLOT = "b"
-
-
-def _not_found() -> RfqRefused:
-    return RfqRefused(404, "rfq_not_found", "No such RFQ")
 
 
 def _response_not_found() -> RfqRefused:
@@ -153,14 +150,14 @@ class RfqResponses:
         now = utcnow()
         rfq = self._lock_rfq(rfq_id)
         if rfq is None:
-            raise _not_found()
+            raise rfq_not_found()
         state = state_of(rfq, now)
         if rfq.owner_principal == respondent:
             raise RfqRefused(403, "rfq_owner_may_not_respond", "An RFQ's owner may not respond to it")
         if state is not RfqState.OPEN:
             if self._has_responded(rfq_id, respondent):
                 raise RfqRefused(409, "rfq_not_open", f"The RFQ is {state.value}", state=state.value)
-            raise _not_found()
+            raise rfq_not_found()
         if counterparty != rfq.buyer_reference:
             raise RfqRefused(
                 409,
@@ -408,13 +405,13 @@ class RfqResponses:
 
     def _require_owner(self, rfq: Rfq | None, owner: str, now: datetime) -> None:
         if rfq is None:
-            raise _not_found()
+            raise rfq_not_found()
         if rfq.owner_principal != owner:
             # Another principal sees an open RFQ, so it is told it is not the
             # owner; one that is not open is unknown to it.
             if state_of(rfq, now) is RfqState.OPEN:
                 raise RfqRefused(403, "rfq_not_owner", "Only the RFQ's owner may act on it")
-            raise _not_found()
+            raise rfq_not_found()
 
     def _settle(self, response: RfqResponse, rfq: Rfq, now: datetime, settled: ResponseState) -> dict[str, Any]:
         state = response_state(response, rfq, now)

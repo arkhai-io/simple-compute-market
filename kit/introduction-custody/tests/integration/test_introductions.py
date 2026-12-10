@@ -24,9 +24,10 @@ from market_introduction_custody import (
     RetentionPolicy,
     RevealedIntroduction,
     end,
+    is_unredacted,
     redact,
 )
-from sqlalchemy import Connection, Engine, text
+from sqlalchemy import Connection, Engine, literal, select, text
 
 from .refusals import refused
 from .values import BUYER, CONTEXT, SELLER, START
@@ -204,6 +205,23 @@ class TestRedaction:
         by_operator, by_sweep = read(engine, custody, "by-operator"), read(engine, custody, "by-sweep")
         assert isinstance(by_operator, RedactedIntroduction) and isinstance(by_sweep, RedactedIntroduction)
         assert by_operator.redacted_at == by_sweep.redacted_at == datetime.fromtimestamp(START + 120, timezone.utc)
+
+
+    def test_only_an_introduction_holding_its_contacts_is_unredacted(
+        self, engine: Engine, custody: IntroductionCustody
+    ) -> None:
+        reveal(engine, custody, "live")
+        reveal(engine, custody, "redacted")
+        with engine.begin() as conn:
+            redact(conn, "redacted")
+
+        with engine.connect() as conn:
+            found = {
+                name: conn.execute(select(is_unredacted(literal(name)))).scalar_one()
+                for name in ("live", "redacted", "never")
+            }
+
+        assert found == {"live": True, "redacted": False, "never": False}
 
 
 class TestEnd:

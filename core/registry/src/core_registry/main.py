@@ -162,6 +162,7 @@ async def lifespan(app: FastAPI):
         keyset_setting=INTRODUCTION_CUSTODY_KEYSET_SETTING,
         retention_seconds=settings.introduction_retention_seconds,
         deadline_interval_seconds=settings.rfq_deadline_interval_seconds,
+        rfq_retention_seconds=settings.rfq_retention_seconds,
     )
     app.state.registry_custody = registry_custody
     logger.info("[STARTUP] Introduction custody loops: %s", ", ".join(registry_custody.loop_names))
@@ -260,6 +261,8 @@ app = install(
         "/admin/lifecycle/{loop}/run-cycle",
         "/admin/lifecycle/{loop}/preview",
         "/admin/introductions/{introduction_id}",
+        "/admin/rfqs/{rfq_id}",
+        "/admin/rfqs/{rfq_id}/takedown",
     ),
 )
 

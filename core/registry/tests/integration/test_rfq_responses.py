@@ -31,7 +31,7 @@ from market_identity import Ed25519Signer, TrustedIdentitySet, principal_text
 from market_introduction_custody import RedactedIntroduction, RevealedIntroduction
 from registry_client import RegistryClient, RegistryClientError
 from request_replay.harness import DoubleDispatchCase, run_double_dispatch
-from sqlalchemy import create_engine, func, select, text
+from sqlalchemy import create_engine, func, inspect, select, text
 
 from core_registry.api import admission
 from core_registry.db.models import Publisher, RfqConsentRecord, RfqResponse
@@ -660,6 +660,55 @@ async def test_an_end_retried_after_the_other_party_s_end_changes_nothing(owner,
     await run_double_dispatch(
         _end_case(owner, first, {"introduction_id": selected.introduction_id}), snapshot=database_snapshot(registry_database)
     )
+
+
+# -- The flow ends at the introduction ------------------------------------------------
+
+#: The tables an RFQ, its responses and its introductions write, and the replay
+#: table every recorded write writes.
+_RFQ_FLOW_TABLES = {
+    "rfqs",
+    "rfq_responses",
+    "rfq_principal_locks",
+    "rfq_write_records",
+    "rfq_consent_records",
+    "custody_introductions",
+    "custody_held_contacts",
+    REPLAY_TABLE,
+}
+
+
+def _row_counts(database_url: str) -> dict[str, int]:
+    engine = create_engine(database_url)
+    try:
+        with engine.connect() as conn:
+            return {
+                name: conn.execute(select(func.count()).select_from(text(f'"{name}"'))).scalar_one()
+                for name in inspect(conn).get_table_names()
+            }
+    finally:
+        engine.dispose()
+
+
+async def test_a_completed_introduction_leaves_no_deal_reservation_or_payment(
+    owner, first, registry_database
+) -> None:
+    before = _row_counts(registry_database)
+
+    rfq = await owner.create_rfq({"node_count": 4})
+    response = await _respond(first, rfq, node_count=4)
+    selected = await _select(owner, rfq.rfq_id, response.respondent_reference)
+    await owner.get_rfq_introduction(selected.introduction_id)
+    await first.get_rfq_introduction(selected.introduction_id)
+
+    after = _row_counts(registry_database)
+    assert {name for name in after if after[name] != before.get(name)} <= _RFQ_FLOW_TABLES
+    # The registry holds no deal, reservation or payment state at all.
+    assert not [
+        name
+        for name in after
+        if any(word in name for word in ("deal", "reservation", "payment", "escrow", "settlement", "provision"))
+    ]
 
 
 # -- Races: one pending response, and a response settling once ------------------------

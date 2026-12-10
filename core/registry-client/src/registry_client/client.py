@@ -48,6 +48,7 @@ from registry_client.models import (
     FilterSpecResponse,
     HealthResponse,
     IntroductionDeletionResponse,
+    RfqAdministratorView,
     ListingListResponse,
     ListingRequest,
     ListingSummary,
@@ -503,6 +504,21 @@ class RegistryClient(_RegistryClientBase):
             self._url(f"/admin/introductions/{introduction_id}"), headers=_admin_headers(admin_key)
         )
         return IntroductionDeletionResponse.from_dict(_admin_answer(response))
+
+    async def take_down_rfq(self, rfq_id: str, *, admin_key: str) -> RfqAdministratorView:
+        """POST /admin/rfqs/{rfq_id}/takedown with the administrator key: close the
+        RFQ's pending responses, discarding their contacts, and take it down for
+        good; a repeat converges. Answers the administrator's read of it."""
+        response = await self._client.post(
+            self._url(f"/admin/rfqs/{rfq_id}/takedown"), headers=_admin_headers(admin_key)
+        )
+        return RfqAdministratorView.from_dict(_admin_answer(response))
+
+    async def get_admin_rfq(self, rfq_id: str, *, admin_key: str) -> RfqAdministratorView:
+        """GET /admin/rfqs/{rfq_id} with the administrator key: the RFQ, its
+        create's request record, and its responses' states and consent records."""
+        response = await self._client.get(self._url(f"/admin/rfqs/{rfq_id}"), headers=_admin_headers(admin_key))
+        return RfqAdministratorView.from_dict(_admin_answer(response))
 
     async def get_system_stats(self) -> SystemStatsResponse:
         return SystemStatsResponse.from_dict(await self._send("GET", "/api/v1/system/stats"))
@@ -1072,6 +1088,19 @@ class SyncRegistryClient(_RegistryClientBase):
             self._url(f"/admin/introductions/{introduction_id}"), headers=_admin_headers(admin_key)
         )
         return IntroductionDeletionResponse.from_dict(_admin_answer(response))
+
+    def take_down_rfq(self, rfq_id: str, *, admin_key: str) -> RfqAdministratorView:
+        """POST /admin/rfqs/{rfq_id}/takedown with the administrator key: close the
+        RFQ's pending responses, discarding their contacts, and take it down for
+        good; a repeat converges. Answers the administrator's read of it."""
+        response = self._client.post(self._url(f"/admin/rfqs/{rfq_id}/takedown"), headers=_admin_headers(admin_key))
+        return RfqAdministratorView.from_dict(_admin_answer(response))
+
+    def get_admin_rfq(self, rfq_id: str, *, admin_key: str) -> RfqAdministratorView:
+        """GET /admin/rfqs/{rfq_id} with the administrator key: the RFQ, its
+        create's request record, and its responses' states and consent records."""
+        response = self._client.get(self._url(f"/admin/rfqs/{rfq_id}"), headers=_admin_headers(admin_key))
+        return RfqAdministratorView.from_dict(_admin_answer(response))
 
     def get_system_stats(self) -> SystemStatsResponse:
         return SystemStatsResponse.from_dict(self._send("GET", "/api/v1/system/stats"))

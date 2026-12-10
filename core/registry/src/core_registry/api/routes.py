@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 
 from core_registry.api.admin_routes import router as admin_router
+from core_registry.api.admin_routes import rfq_router as admin_rfq_router
 from core_registry.api.admin_routes import status_router as admin_status_router
 from core_registry.api.descriptor_routes import router as descriptor_router
 from core_registry.api.filter_spec import router as filter_spec_router
@@ -24,6 +25,9 @@ router = APIRouter()
 router.include_router(make_health_router())
 router.include_router(admin_router)
 router.include_router(admin_status_router)
+# An operator's takedown and read of an RFQ are served whether or not the
+# registry offers RFQs: RFQs and their records stay until purged either way.
+router.include_router(admin_rfq_router)
 router.include_router(descriptor_router)
 
 router.include_router(make_system_router())

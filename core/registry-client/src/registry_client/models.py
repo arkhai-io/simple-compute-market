@@ -783,6 +783,112 @@ class RfqIntroductionEnded:
         )
 
 
+@dataclass(frozen=True)
+class RfqConsentRecordView:
+    """The registry's record of a consenting response or selection, as its
+    administrator reads it: who signed, the request, the counterparty named and
+    the disclosure echoed. It holds no contact."""
+
+    kind: str
+    principal: str
+    account_issuer: str | None
+    account_subject: str | None
+    request_id: str
+    signed_at: int
+    counterparty: str
+    disclosed: dict[str, Any]
+    consent: bool
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "RfqConsentRecordView":
+        return cls(
+            kind=str(d["kind"]),
+            principal=str(d["principal"]),
+            account_issuer=d.get("account_issuer"),
+            account_subject=d.get("account_subject"),
+            request_id=str(d["request_id"]),
+            signed_at=int(d["signed_at"]),
+            counterparty=str(d["counterparty"]),
+            disclosed=dict(d["disclosed"]),
+            consent=bool(d["consent"]),
+        )
+
+
+@dataclass(frozen=True)
+class RfqAdministratorResponse:
+    """A response to an RFQ as its administrator reads it: its respondent's
+    principal beside its reference, its state, and its consent records."""
+
+    response_id: str
+    respondent_principal: str
+    respondent_reference: str
+    state: str
+    node_count: int | None
+    created_at: str
+    settled_at: str | None
+    introduction_id: str | None
+    consents: list[RfqConsentRecordView]
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "RfqAdministratorResponse":
+        return cls(
+            response_id=str(d["response_id"]),
+            respondent_principal=str(d["respondent_principal"]),
+            respondent_reference=str(d["respondent_reference"]),
+            state=str(d["state"]),
+            node_count=d.get("node_count"),
+            created_at=str(d["created_at"]),
+            settled_at=d.get("settled_at"),
+            introduction_id=d.get("introduction_id"),
+            consents=[RfqConsentRecordView.from_dict(consent) for consent in d["consents"]],
+        )
+
+
+@dataclass(frozen=True)
+class RfqAdministratorView:
+    """``GET /admin/rfqs/{rfq_id}`` and a takedown's answer: the RFQ, its stored
+    body, the create's request record, which verifies against that body offline,
+    and each response with its consent records; never a contact."""
+
+    rfq_id: str
+    state: str
+    version: int
+    owner_principal: str
+    buyer_reference: str
+    created_at: str
+    respond_by: str
+    latest_respond_by: str
+    closed_at: str | None
+    taken_down_at: str | None
+    ended_at: str | None
+    replacement: str | None
+    body: str
+    request: dict[str, Any]
+    create_record: dict[str, Any] | None
+    responses: list[RfqAdministratorResponse]
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "RfqAdministratorView":
+        return cls(
+            rfq_id=str(d["rfq_id"]),
+            state=str(d["state"]),
+            version=int(d["version"]),
+            owner_principal=str(d["owner_principal"]),
+            buyer_reference=str(d["buyer_reference"]),
+            created_at=str(d["created_at"]),
+            respond_by=str(d["respond_by"]),
+            latest_respond_by=str(d["latest_respond_by"]),
+            closed_at=d.get("closed_at"),
+            taken_down_at=d.get("taken_down_at"),
+            ended_at=d.get("ended_at"),
+            replacement=d.get("replacement"),
+            body=str(d["body"]),
+            request=dict(d["request"]),
+            create_record=d.get("create_record"),
+            responses=[RfqAdministratorResponse.from_dict(response) for response in d["responses"]],
+        )
+
+
 @dataclass
 class ValidatePublishResponse:
     """Response from POST /api/v1/listings/validate-publish."""

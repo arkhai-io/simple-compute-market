@@ -3,7 +3,7 @@ from collections.abc import Mapping
 
 from market_core import MAX_ACCOUNT_ISSUERS
 from market_identity import AccountIssuer
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from core_registry.settings_source import (
@@ -23,6 +23,7 @@ __all__ = [
     "RFQ_MAX_HORIZON_SETTING",
     "RFQ_MAX_OPEN_SETTING",
     "RFQ_MAX_PENDING_SETTING",
+    "RFQ_RETENTION_SETTING",
     "Settings",
     "load_settings",
     "profile_env_files",
@@ -76,6 +77,11 @@ DEFAULT_RFQ_MAX_OPEN_PER_PRINCIPAL = 100
 #: The setting giving how many pending responses one principal may hold.
 RFQ_MAX_PENDING_SETTING = "REGISTRY_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL"
 DEFAULT_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL = 100
+#: The setting giving how long an ended RFQ, its responses and its records are
+#: kept before the deadline worker purges them.
+RFQ_RETENTION_SETTING = "REGISTRY_RFQ_RETENTION_SECONDS"
+#: Ninety days after an RFQ ends.
+DEFAULT_RFQ_RETENTION_SECONDS = 7_776_000
 
 
 def _parse_introduction_retention(value: object) -> object:
@@ -292,6 +298,13 @@ class Settings(BaseSettings):
         default=DEFAULT_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL,
         validation_alias=RFQ_MAX_PENDING_SETTING,
     )
+    # How long an ended RFQ is kept, with its responses and records, before it
+    # is purged. Never shorter than the introduction retention, so with both
+    # workers running no purge waits on a live introduction.
+    rfq_retention_seconds: PositiveInt = Field(
+        default=DEFAULT_RFQ_RETENTION_SECONDS,
+        validation_alias=RFQ_RETENTION_SETTING,
+    )
 
     # The process's time source: unset or "wall" for the wall clock, "injected"
     # for a time the administrator sets through POST /admin/time. The
@@ -317,6 +330,15 @@ class Settings(BaseSettings):
                 "the deadline an RFQ stating none is given"
             )
         return value
+
+    @model_validator(mode="after")
+    def validate_rfq_retention(self) -> "Settings":
+        if self.rfq_retention_seconds < self.introduction_retention_seconds:
+            raise ValueError(
+                f"{RFQ_RETENTION_SETTING} ({self.rfq_retention_seconds}) must be at least "
+                f"{INTRODUCTION_RETENTION_SETTING} ({self.introduction_retention_seconds})"
+            )
+        return self
 
     @field_validator("account_issuers", mode="before")
     @classmethod

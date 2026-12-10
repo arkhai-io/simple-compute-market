@@ -1,5 +1,6 @@
 """The registry client's administrator calls -- its status, its time, its lifecycle
-loops and an introduction's deletion: bearer-keyed and unsigned."""
+loops, an introduction's deletion, and an RFQ's takedown and read: bearer-keyed
+and unsigned."""
 
 from __future__ import annotations
 
@@ -159,3 +160,95 @@ def test_an_introduction_s_deletion_deletes_with_the_administrator_key():
     (request,) = seen
     assert (request.method, request.url.path) == ("DELETE", "/admin/introductions/intro-1")
     assert request.headers["Authorization"] == f"Bearer {_KEY}"
+
+
+_ADMIN_RFQ = {
+    "rfq_id": "r-1",
+    "state": "taken_down",
+    "version": 3,
+    "owner_principal": "ed25519:owner",
+    "buyer_reference": "br_0123",
+    "created_at": "2026-12-09T13:05:00Z",
+    "respond_by": "2027-01-08T13:05:00Z",
+    "latest_respond_by": "2027-03-09T13:05:00Z",
+    "closed_at": None,
+    "taken_down_at": "2026-12-10T09:00:00Z",
+    "ended_at": "2026-12-10T09:00:00Z",
+    "replacement": None,
+    "body": "{}",
+    "request": {},
+    "create_record": {"request_id": "req-1"},
+    "responses": [
+        {
+            "response_id": "resp-1",
+            "respondent_principal": "ed25519:respondent",
+            "respondent_reference": "rp_0456",
+            "state": "selected",
+            "node_count": None,
+            "created_at": "2026-12-09T14:00:00Z",
+            "settled_at": "2026-12-09T15:00:00Z",
+            "introduction_id": "i-1",
+            "consents": [
+                {
+                    "kind": "respond",
+                    "principal": "ed25519:respondent",
+                    "account_issuer": None,
+                    "account_subject": None,
+                    "request_id": "req-2",
+                    "signed_at": 1_797_000_000,
+                    "counterparty": "br_0123",
+                    "disclosed": {"retention": {"window_seconds": 2_592_000}},
+                    "consent": True,
+                }
+            ],
+        }
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    ("call", "method", "path"),
+    [
+        (lambda client: client.take_down_rfq("r-1", admin_key=_KEY), "POST", "/admin/rfqs/r-1/takedown"),
+        (lambda client: client.get_admin_rfq("r-1", admin_key=_KEY), "GET", "/admin/rfqs/r-1"),
+    ],
+    ids=["takedown", "read"],
+)
+@pytest.mark.parametrize("kind", ["async", "sync"])
+def test_an_rfq_s_takedown_and_read_send_the_administrator_key_and_read_the_rfq(kind, call, method, path) -> None:
+    seen: list[httpx.Request] = []
+    transport = _registry(seen, 200, _ADMIN_RFQ)
+
+    if kind == "sync":
+        with SyncRegistryClient("http://registry", **_arguments(transport)) as client:
+            answer = call(client)
+    else:
+
+        async def run():
+            async with RegistryClient("http://registry", **_arguments(transport)) as client:
+                return await call(client)
+
+        answer = asyncio.run(run())
+
+    assert (answer.state, answer.create_record, answer.body) == ("taken_down", {"request_id": "req-1"}, "{}")
+    (response,) = answer.responses
+    assert (response.respondent_principal, response.state, response.introduction_id) == (
+        "ed25519:respondent",
+        "selected",
+        "i-1",
+    )
+    assert response.consents[0].request_id == "req-2"
+    (request,) = seen
+    assert (request.method, request.url.path) == (method, path)
+    assert request.headers["Authorization"] == f"Bearer {_KEY}"
+    assert not any(name.lower().startswith("market-") for name in request.headers)
+
+
+def test_an_unknown_rfq_s_takedown_raises_with_its_status() -> None:
+    transport = _registry([], 404, {"code": "rfq_not_found", "detail": "No such RFQ"})
+
+    with SyncRegistryClient("http://registry", **_arguments(transport)) as client:
+        with pytest.raises(RegistryClientError) as refused:
+            client.take_down_rfq("r-9", admin_key=_KEY)
+
+    assert refused.value.status_code == 404

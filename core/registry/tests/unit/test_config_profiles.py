@@ -32,7 +32,7 @@ def _isolated(monkeypatch, tmp_path):
         "REGISTRY_DESCRIPTOR_RECOMMENDED_DISPUTE_AUTHORITIES", "REGISTRY_ACCOUNT_ISSUERS",
         "REGISTRY_RFQS_ENABLED", "REGISTRY_INTRODUCTION_RETENTION_SECONDS",
         "REGISTRY_RFQ_MAX_HORIZON_SECONDS", "REGISTRY_RFQ_MAX_OPEN_PER_PRINCIPAL",
-        "REGISTRY_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL",
+        "REGISTRY_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL", "REGISTRY_RFQ_RETENTION_SECONDS",
         "REGISTRY_INTRODUCTION_CUSTODY_KEYSET_FILE", "REGISTRY_RFQ_DEADLINE_INTERVAL_SECONDS",
         "CONFIG_DIRECTORY", "ACTIVE_PROFILES",
     ):
@@ -344,6 +344,36 @@ def test_a_pending_cap_that_is_not_a_positive_integer_is_refused(profiles, cap):
     _profile(profiles, "rfqs", f"REGISTRY_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL={cap}")
 
     with pytest.raises(ValidationError, match="REGISTRY_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL"):
+        load_settings(_selecting(profiles, "rfqs"))
+
+
+def test_an_ended_rfq_is_kept_ninety_days_unless_configured(profiles):
+    assert load_settings(_selecting(profiles, "")).rfq_retention_seconds == 7_776_000
+
+    _profile(profiles, "rfqs", "REGISTRY_RFQ_RETENTION_SECONDS=2592000")
+
+    assert load_settings(_selecting(profiles, "rfqs")).rfq_retention_seconds == 2_592_000
+
+
+def test_an_rfq_retention_shorter_than_the_introduction_retention_is_refused_naming_both(profiles):
+    _profile(
+        profiles,
+        "rfqs",
+        "REGISTRY_INTRODUCTION_RETENTION_SECONDS=3600",
+        "REGISTRY_RFQ_RETENTION_SECONDS=3599",
+    )
+
+    with pytest.raises(ValidationError) as refused:
+        load_settings(_selecting(profiles, "rfqs"))
+
+    assert "REGISTRY_RFQ_RETENTION_SECONDS (3599)" in str(refused.value)
+    assert "REGISTRY_INTRODUCTION_RETENTION_SECONDS (3600)" in str(refused.value)
+
+
+def test_the_default_rfq_retention_refuses_a_longer_introduction_retention(profiles):
+    _profile(profiles, "rfqs", "REGISTRY_INTRODUCTION_RETENTION_SECONDS=7776001")
+
+    with pytest.raises(ValidationError, match="REGISTRY_RFQ_RETENTION_SECONDS"):
         load_settings(_selecting(profiles, "rfqs"))
 
 

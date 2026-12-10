@@ -66,6 +66,8 @@ ADMIN_METHODS = (
     "run_loop_cycle",
     "preview_loop",
     "delete_introduction",
+    "take_down_rfq",
+    "get_admin_rfq",
 )
 
 

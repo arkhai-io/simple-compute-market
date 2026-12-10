@@ -1,4 +1,5 @@
-"""The RFQ deadline worker: discards the contacts of responses whose RFQ's deadline passed.
+"""The RFQ deadline worker: discards the contacts of responses whose RFQ's deadline
+passed, and purges ended RFQs once their retention has passed.
 
 A response's contact is held in introduction custody while the response is
 pending. A response whose RFQ's deadline has passed cannot be selected, so each
@@ -8,6 +9,18 @@ cycle discards the held contact of every pending response whose RFQ's
 after the deadline, whether or not anyone reads the RFQ again. A response reads
 ``expired`` from the moment the deadline passes, however long before the cycle
 marks it.
+
+Each cycle also purges, a batch at a time, each RFQ that ended -- closed, taken
+down, or expired at its deadline -- once ``REGISTRY_RFQ_RETENTION_SECONDS`` have
+passed since it ended, with its responses and its records, provided every
+introduction it authorizes is redacted or deleted and no response to it is still
+pending, and not before: the parties keep their terminal history that long, no
+introduction custody still holds is left without the RFQ it came from, and no
+held contact is left without its response. While custody's retention sweep is
+paused, an RFQ whose introduction is still live therefore stays, and is purged
+once the sweep has redacted it. An RFQ retained after the one it named as its
+replacement is purged names no replacement from then on, so no reference is left
+dangling.
 
 The worker keeps the controls custody's own workers keep, so the registry runs
 and controls all three alike: a gate (``pause``, ``resume``, ``is_at_gate``) that
@@ -22,14 +35,14 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import injected_time
-from market_introduction_custody import discard, format_timestamp
-from sqlalchemy import Connection, Engine, func, select, update
+from market_introduction_custody import discard, format_timestamp, is_unredacted
+from sqlalchemy import Connection, Engine, and_, delete, exists, func, or_, select, update
 
-from core_registry.db.models import Rfq, RfqResponse
+from core_registry.db.models import Rfq, RfqConsentRecord, RfqResponse, RfqWriteRecord
 
 #: The loop name the registry runs the worker under, and its controls' path.
 RFQ_DEADLINE_LOOP = "rfq_deadline"
@@ -39,6 +52,8 @@ DEADLINE_BATCH_LIMIT = 500
 
 _responses = RfqResponse.__table__
 _rfqs = Rfq.__table__
+_consents = RfqConsentRecord.__table__
+_records = RfqWriteRecord.__table__
 
 
 def settle_responses(conn: Connection, response_ids: Sequence[str], *, state: str, now: datetime) -> int:
@@ -74,11 +89,51 @@ def _past_deadline(now: datetime):
     )
 
 
-class RfqDeadline:
-    """The worker; each cycle settles one batch of responses past their deadline."""
+def _purgeable(now: datetime, retention_seconds: int):
+    """RFQs the retention has passed since they ended, at ``now``, whose every
+    introduction is redacted or deleted and none of whose responses is pending."""
 
-    def __init__(self, engine: Engine) -> None:
+    cutoff = now - timedelta(seconds=retention_seconds)
+    # An RFQ expired at its deadline records no end; it ended at ``respond_by``.
+    ended = func.coalesce(_rfqs.c.ended_at, _rfqs.c.respond_by)
+    live_introduction = exists(
+        select(_responses.c.response_id).where(
+            _responses.c.rfq_id == _rfqs.c.rfq_id, is_unredacted(_responses.c.introduction_id)
+        )
+    )
+    # A response the deadline settles in a later batch still holds its contact.
+    pending = exists(
+        select(_responses.c.response_id).where(_responses.c.rfq_id == _rfqs.c.rfq_id, _responses.c.state == "pending")
+    )
+    return and_(
+        or_(_rfqs.c.closed_at.is_not(None), _rfqs.c.taken_down_at.is_not(None), _rfqs.c.respond_by <= now),
+        ended <= cutoff,
+        ~live_introduction,
+        ~pending,
+    )
+
+
+def _purge(conn: Connection, rfq_ids: Sequence[str]) -> int:
+    """Delete the RFQs, their responses and their records, and the replacement
+    any retained RFQ names among them."""
+
+    if not rfq_ids:
+        return 0
+    conn.execute(update(_rfqs).where(_rfqs.c.replacement_rfq_id.in_(rfq_ids)).values(replacement_rfq_id=None))
+    responses = select(_responses.c.response_id).where(_responses.c.rfq_id.in_(rfq_ids))
+    conn.execute(delete(_consents).where(_consents.c.response_id.in_(responses)))
+    conn.execute(delete(_responses).where(_responses.c.rfq_id.in_(rfq_ids)))
+    conn.execute(delete(_records).where(_records.c.rfq_id.in_(rfq_ids)))
+    return conn.execute(delete(_rfqs).where(_rfqs.c.rfq_id.in_(rfq_ids))).rowcount
+
+
+class RfqDeadline:
+    """The worker; each cycle settles one batch of responses past their deadline
+    and purges one batch of RFQs past their retention."""
+
+    def __init__(self, engine: Engine, *, retention_seconds: int) -> None:
         self._engine = engine
+        self._retention_seconds = retention_seconds
         self._resume = asyncio.Event()
         self._resume.set()
         # Timer cycles past the gate and not yet finished: a pause stops new
@@ -177,15 +232,38 @@ class RfqDeadline:
                 .values(version=_rfqs.c.version)
             )
             expired = settle_responses(conn, self._due(conn, now), state="expired", now=now)
-        return {"expired": expired}
+            # Needs no lock: an ended RFQ never opens again, and an introduction
+            # is never made from it nor unredacted, so what makes an RFQ
+            # purgeable stays true until it is purged.
+            purged = _purge(conn, self._purgeable(conn, now))
+        return {"expired": expired, "purged": purged}
+
+    def _purgeable(self, conn: Connection, now: datetime) -> list[str]:
+        return list(
+            conn.execute(
+                select(_rfqs.c.rfq_id)
+                .where(_purgeable(now, self._retention_seconds))
+                .order_by(_rfqs.c.created_at, _rfqs.c.rfq_id)
+                .limit(DEADLINE_BATCH_LIMIT)
+            ).scalars()
+        )
 
     def _preview(self) -> dict[str, Any]:
+        now = _now()
         with self._engine.connect() as conn:
-            due = self._due(conn, _now())
-        return {"dry_run": True, "eligible": due, "eligible_count": len(due)}
+            due = self._due(conn, now)
+            purgeable = self._purgeable(conn, now)
+        return {
+            "dry_run": True,
+            "eligible": due,
+            "eligible_count": len(due),
+            "purgeable": purgeable,
+            "purgeable_count": len(purgeable),
+        }
 
     async def preview(self) -> dict[str, Any]:
-        """The responses the next cycle would settle if it ran now, settling none."""
+        """The responses the next cycle would settle and the RFQs it would purge
+        if it ran now, changing nothing."""
 
         return await asyncio.to_thread(self._preview)
 

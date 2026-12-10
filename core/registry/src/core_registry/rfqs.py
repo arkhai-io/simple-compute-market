@@ -71,6 +71,7 @@ __all__ = [
     "lock_principal",
     "lock_rfq",
     "response_state",
+    "rfq_not_found",
     "response_view",
     "settle_pending",
     "state_of",
@@ -229,7 +230,9 @@ def _open_at(now: datetime) -> Any:
     return and_(Rfq.closed_at.is_(None), Rfq.taken_down_at.is_(None), Rfq.respond_by > now)
 
 
-def _not_found() -> RfqRefused:
+def rfq_not_found() -> RfqRefused:
+    """The refusal of an RFQ the reader may not see, or that does not exist."""
+
     return RfqRefused(404, "rfq_not_found", "No such RFQ")
 
 
@@ -339,7 +342,7 @@ class Rfqs:
         now = utcnow()
         rfq = self.db.get(Rfq, rfq_id)
         if rfq is None or (state_of(rfq, now) is not RfqState.OPEN and not self.is_party(rfq, reader)):
-            raise _not_found()
+            raise rfq_not_found()
         return self._detail(rfq, now, reader=reader)
 
     def is_party(self, rfq: Rfq, principal: str) -> bool:
@@ -430,14 +433,14 @@ class Rfqs:
     def _owned_open(self, rfq_id: str, owner: str, now: datetime) -> Rfq:
         rfq = self._lock_rfq(rfq_id)
         if rfq is None:
-            raise _not_found()
+            raise rfq_not_found()
         state = state_of(rfq, now)
         if rfq.owner_principal != owner:
             # Another principal sees an open RFQ, so it is told it is not the
             # owner; one that is not open is unknown to it.
             if state is RfqState.OPEN:
                 raise RfqRefused(403, "rfq_not_owner", "Only the RFQ's owner may act on it")
-            raise _not_found()
+            raise rfq_not_found()
         if state is not RfqState.OPEN:
             raise RfqRefused(409, "rfq_not_open", f"The RFQ is {state.value}", state=state.value)
         return rfq

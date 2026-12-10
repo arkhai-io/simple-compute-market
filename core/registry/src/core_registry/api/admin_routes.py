@@ -1,5 +1,6 @@
 """Admin endpoints: API keys, the registry's status, its time, its lifecycle
-loops, and an operator's deletion of an introduction.
+loops, an operator's deletion of an introduction, and an RFQ's takedown and the
+administrator's read of it.
 
 Every endpoint here is gated by ``require_admin_api_key`` — operators
 authenticate with the single shared ``REGISTRY_ADMIN_API_KEY`` env
@@ -27,6 +28,8 @@ from core_registry.api.api_key_auth import (
 from core_registry.custody import LoopNotFound, RegistryCustody
 from core_registry.db.database import get_db
 from core_registry.db.models import ApiKey
+from core_registry.rfq_administration import RfqAdministration
+from core_registry.rfqs import RfqRefused
 
 router = APIRouter(
     prefix="/admin/api-keys",
@@ -191,6 +194,39 @@ async def delete_introduction(introduction_id: str, request: Request) -> Introdu
     operation, leaving its tombstone; a repeat converges."""
     answer = await _custody(request).delete_introduction(introduction_id)
     return IntroductionDeletionResponse(**answer)
+
+
+rfq_router = APIRouter(
+    prefix="/admin/rfqs",
+    tags=["admin"],
+    dependencies=[Depends(require_admin_api_key)],
+)
+
+
+def _rfq_answer(operation) -> JSONResponse:
+    try:
+        return JSONResponse(content=operation())
+    except RfqRefused as refused:
+        return JSONResponse(status_code=refused.status, content=refused.body())
+
+
+# A takedown takes no body and is final: a repeat finds the RFQ taken down and
+# answers the same read, changing nothing. An administrator route carries no
+# signed request ID, so its retry is never answered from a record; it converges
+# on the RFQ's state.
+@rfq_router.post("/{rfq_id}/takedown")
+def take_down_rfq(rfq_id: str, db: Session = Depends(get_db)) -> JSONResponse:
+    """Take the RFQ down: close its pending responses, discarding their held
+    contacts, leaving its introductions as they are; answer the
+    administrator's read of it."""
+    return _rfq_answer(lambda: RfqAdministration(db).take_down(rfq_id))
+
+
+@rfq_router.get("/{rfq_id}")
+def read_rfq(rfq_id: str, db: Session = Depends(get_db)) -> JSONResponse:
+    """The RFQ, its stored body, its create's request record, and each
+    response's state and consent records; never a contact."""
+    return _rfq_answer(lambda: RfqAdministration(db).read(rfq_id))
 
 
 def make_time_router() -> APIRouter:

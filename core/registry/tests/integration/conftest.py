@@ -358,6 +358,7 @@ def rfqs_offered(registry_authority, registry_database, tmp_path):
         keyset_setting=INTRODUCTION_CUSTODY_KEYSET_SETTING,
         retention_seconds=settings.introduction_retention_seconds,
         deadline_interval_seconds=settings.rfq_deadline_interval_seconds,
+        rfq_retention_seconds=settings.rfq_retention_seconds,
     )
     api.state.registry_descriptor = RegistryDescriptor.model_validate(
         api.state.registry_descriptor.to_wire()

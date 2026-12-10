@@ -253,7 +253,7 @@ async def test_a_stepped_deadline_cycle_discards_a_held_contact_and_is_reported(
 
     assert preview["eligible"] == [response_id]
     assert held_before is not None
-    assert cycle == {"loop": "rfq_deadline", "expired": 1}
+    assert cycle == {"loop": "rfq_deadline", "expired": 1, "purged": 0}
     assert _held(db_engine, custody, response_id) is None
     assert _response_states(db_engine) == ["expired"]
     assert sorted(status.loops) == ["introduction_rekey", "introduction_retention", "rfq_deadline"]
