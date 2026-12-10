@@ -22,7 +22,9 @@ from arkhai_api_selling.derivation import (
     NO_SUCCESSOR,
     OFFER_WITHDRAWN,
     POOL_UNAVAILABLE,
+    POOL_UNRESOLVABLE,
     SITE_PROJECTION_UNKNOWN,
+    SUCCESSOR_UNKNOWN,
     UNAVAILABLE,
     VIEW_UNBUILDABLE,
 )
@@ -600,15 +602,35 @@ async def test_every_cycle_converges_the_registries_then_retires_what_it_does_no
 
 async def test_an_earlier_listing_with_no_successor_is_reported_by_the_cycle(tmp_path, authority):
     store = Storefront(tmp_path / "storefront.db", authority, offers=[])
-    await store.earlier_listing("old", route_id="route-a", product="alpha")
+    await store.earlier_listing("old", route_id="route-a", product="alpha", paused=True)
 
     report = await store.cycle()
 
     assert [
-        (item["listing_id"], item["site_id"], item["detail"])
+        (item["listing_id"], item["site_id"], item["detail"], item["closed_by"], item["paused"])
         for item in _of(report, "report")
         if item["reason"] == NO_SUCCESSOR
-    ] == [("old", SITE, NO_OFFER)]
+    ] == [("old", SITE, NO_OFFER, None, True)]
+
+
+async def test_an_earlier_listing_awaiting_its_successor_is_reported_until_it_is_carried(tmp_path):
+    authority = Authority(backing="no-such-backing")
+    authority.route("route-a", "alpha")
+    store = Storefront(tmp_path / "storefront.db", authority, offers=[{"product": "alpha"}])
+    await store.earlier_listing(
+        "old", route_id="route-a", product="alpha", status="closed", closed_by="seller", paused=True
+    )
+
+    held = await store.cycle()
+    authority.backing = "backed"
+    carried = await store.cycle()
+
+    assert [
+        (item["listing_id"], item["site_id"], item["reason"], item["detail"], item["closed_by"], item["paused"])
+        for item in _of(held, "report")
+    ] == [("old", SITE, SUCCESSOR_UNKNOWN, POOL_UNRESOLVABLE, "seller", True)]
+    assert _of(carried, "report") == []
+    assert store.derivation.carry_over_report()["successors"].keys() == {"old"}
 
 
 # -- the reopen entry ---------------------------------------------------------

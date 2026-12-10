@@ -623,7 +623,8 @@ class AuthorityClient:
     async def get_system_status(
         self, *, timeout: float = 10.0, request_id: str | None = None
     ) -> dict[str, Any]:
-        """The authority's status, ``{"time": {...}}``; the ``admin`` role alone reads it."""
+        """The authority's status, ``{"time": {...}, "last_unaddressed_issuance_at": ...}``;
+        the ``admin`` role alone reads it."""
         return _answered(await self._request(_system_status(timeout), request_id))
 
     async def set_time(

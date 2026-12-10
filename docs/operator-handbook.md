@@ -22,8 +22,7 @@ It sits beside three other kinds of document:
 
 The provisioning service can be given three documents describing what its site
 holds: a pool document, a host document, and a capacity document. A fourth, the
-relay document, belongs to the VM domain; this chapter covers the first three,
-and the API-credit and inference services' route document.
+relay document, belongs to the VM domain; this chapter covers the first three.
 Each is a YAML file mounted like any
 configuration file, named by its path setting, and under Helm supplied as the
 provisioning chart's `definitions.<kind>` value, which the chart renders,
@@ -1845,7 +1844,10 @@ to state. Upgrade the pair as follows.
    storefront. A document the service cannot apply stops it before it reports
    healthy, naming each problem and writing nothing: correct the document and
    start it again. Until the storefront is upgraded, the service answers its
-   issuance as before, with no address and none of the route refusals, but
+   issuance as before, with no address and none of the route refusals, and
+   its administrator status (`GET /api/v1/system/status`) reports, as
+   `last_unaddressed_issuance_at`, when the last grant answered with no address
+   was made, the release before routes' grants included, but
    refuses its seed's capacity declaration, which only the administrator may
    now make: an earlier storefront restarted in between publishes nothing from
    its seed. Upgrade the storefront next.
@@ -1856,12 +1858,27 @@ routes closes, with its row kept, and the route's derived listing is published
 in its place, carrying its seller's state: closed by its seller, and unpublished, only if
 every earlier listing of its resource and service was; paused if one that was
 open was paused, or, where none was open, if one its seller had not closed
-was. An earlier listing with no successor — no route for its
-resource, a route for another service, or no offer — is reported with its reason
-in the storefront's status (`GET /api/v1/system/status`, under
-`publication_derivation`). A purchase accepted before the upgrade is delivered
+was. An earlier listing with no successor — no enabled route for its
+resource, a route for another service, no offer, or a route whose pool is
+disabled or no longer advertises the mode — is reported as `no_successor`, with
+why in `detail`, and its `closed_by` and `paused`, in the storefront's status (`GET /api/v1/system/status`, under
+`publication_derivation`). An earlier listing stays open while its site's
+projection cannot be read, or while its route is enabled but its view cannot
+be read, its pool cannot be resolved, the domain refuses the listing its route
+and offer yield, or its offer cannot be read; the storefront's status reports
+it as `successor_unknown`, with that reason in `detail`. Each cycle reports
+every earlier listing whose successor it does not find, so one already
+carried is reported again while its route and offer yield no candidate. While the authority's availability cannot be read,
+no listing is closed or succeeded, and the status holds each site instead
+(`availability_unknown`). Correct what it names and the next cycle closes or
+succeeds the listing. A purchase accepted before the upgrade is delivered
 with its route's address; until its resource's route is registered it waits,
-its hold kept, and is retried.
+its hold kept, and is retried: a payment by the storefront, an escrow purchase
+each time its buyer settles or polls. An escrow purchase whose route registers
+only after its funding expires fails, its credits rolled back and its escrow
+left for the buyer to reclaim. A payment waits until the route is registered
+or you refund it, with a seller-signed
+`POST /api/v1/settlements/{negotiation_id}/refund`.
 
 The export ([Route definitions](#route-definitions)) holds registered routes
 only, so it cannot write this first document; it can capture the routes once

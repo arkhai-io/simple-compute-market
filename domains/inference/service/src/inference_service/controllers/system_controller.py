@@ -33,7 +33,8 @@ def make_system_router(get_service: Callable[[], SystemRouteService]) -> APIRout
 
     @router.get("/status")
     def status(service: SystemRouteService = Depends(get_service)) -> dict:
-        """The administrator's status: the service's time source, in either mode."""
+        """The administrator's status: the service's time source, in either mode,
+        and when the last issuance answered with no address was granted, or null."""
         return service.status()
 
     return router

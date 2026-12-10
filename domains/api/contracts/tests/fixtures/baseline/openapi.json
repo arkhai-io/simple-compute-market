@@ -2735,7 +2735,7 @@
     },
     "/api/v1/system/status": {
       "get": {
-        "description": "The administrator's status: the service's time source, in either mode.",
+        "description": "The administrator's status: the service's time source, in either mode,\nand when the last issuance answered with no address was granted, or null.",
         "operationId": "status_api_v1_system_status_get",
         "responses": {
           "200": {

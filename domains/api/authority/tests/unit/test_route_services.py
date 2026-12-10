@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from importlib.metadata import version as installed_version
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import injected_time
 import pytest
@@ -146,12 +147,22 @@ def test_lists_carry_their_totals():
     assert service.list_usage("k", after_id=0, limit=10)["total"] == 2
 
 
+def _grants(last: str | None = None) -> MagicMock:
+    """The key service's read of the last issuance answered with no address."""
+    keys = MagicMock()
+    keys.last_unaddressed_issuance_at.return_value = last
+    return keys
+
+
+_KEYS = _grants()
+
+
 def test_the_version_route_reports_the_configured_distribution_and_its_installed_version():
-    assert SystemRouteService("pytest").version() == {
+    assert SystemRouteService("pytest", _KEYS).version() == {
         "service": "pytest",
         "version": installed_version("pytest"),
     }
-    assert SystemRouteService("no-such-distribution").version()["version"] == "dev"
+    assert SystemRouteService("no-such-distribution", _KEYS).version()["version"] == "dev"
 
 
 @pytest.fixture
@@ -163,14 +174,22 @@ def source():
 
 
 def test_the_status_reports_the_installed_time_source(source):
-    system = SystemRouteService("pytest")
-    assert system.status() == {"time": {"source": "injected", "now": T}}
+    system = SystemRouteService("pytest", _KEYS)
+    assert system.status() == {"time": {"source": "injected", "now": T}, "last_unaddressed_issuance_at": None}
     injected_time.install(WallTime())
-    assert system.status() == {"time": {"source": "wall"}}
+    assert system.status() == {"time": {"source": "wall"}, "last_unaddressed_issuance_at": None}
+
+
+def test_the_status_reports_the_last_issuance_answered_with_no_address_as_the_keys_read_it(source):
+    grants = _grants()
+    system = SystemRouteService("pytest", grants)
+    assert system.status()["last_unaddressed_issuance_at"] is None
+    grants.last_unaddressed_issuance_at.return_value = "2026-12-09T17:00:00+00:00"
+    assert system.status()["last_unaddressed_issuance_at"] == "2026-12-09T17:00:00+00:00"
 
 
 def test_the_time_route_sets_the_injected_source_and_refuses_without_changing_it(source):
-    system = SystemRouteService("pytest")
+    system = SystemRouteService("pytest", _KEYS)
     assert system.set_time(b'{"now": %d}' % (T + 900)) == {"source": "injected", "now": T + 900}
     assert source.now() == T + 900
     earlier = _refusal(lambda: system.set_time(b'{"now": %d}' % T))

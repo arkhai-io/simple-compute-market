@@ -19,6 +19,7 @@ from arkhai_api_selling.derivation import (
     OTHER_SERVICE,
     POOL_UNAVAILABLE,
     POOL_UNRESOLVABLE,
+    SUCCESSOR_UNKNOWN,
 )
 from arkhai_api_selling.quota_listing import (
     BOUND_BEFORE_ROUTES,
@@ -395,9 +396,14 @@ async def test_an_earlier_listing_at_a_site_never_read_is_reported_held(tmp_path
     store = _storefront(tmp_path, authority)
     await store.earlier_listing("old", route_id="route-a", product="alpha")
 
-    await store.derivation.run(store.db, availability={(SITE, "route-a"): 5})
+    report = await store.derivation.run(store.db, availability={(SITE, "route-a"): 5})
 
     assert store.derivation.carry_over_report()["held"] == {"old": AUTHORITY_UNREAD}
+    assert [
+        (item["listing_id"], item["reason"], item["detail"])
+        for item in report["actions"]
+        if item["action"] == "report"
+    ] == [("old", SUCCESSOR_UNKNOWN, AUTHORITY_UNREAD)]
     assert await store.statuses() == {"old": ("open", None)}
 
 

@@ -126,7 +126,8 @@ creates each listing from a request's arguments.
 - [x] `docs/development/ROADMAP.md` — the goal's gap row leaves its table and
       its current state says what a listing is derived from.
 - [x] `docs/operator-handbook.md` and `docs/release-handbook.md` — the
-      API-credit upgrade and the retired seed.
+      API-credit upgrade and the retired seed; the earlier issuance result
+      version's and the carry-over's retirement.
 - [x] `docs/cookbooks/vllm-apicredits-seller.md` — a route and an offer in
       place of a seed.
 
@@ -171,8 +172,8 @@ creates each listing from a request's arguments.
 - D10: the upgrade of a deployed API-credit pair —
   `openspec/specs/deployment-state/spec.md`; `docs/operator-handbook.md`,
   including where the service a resource was sold as is read from;
-  `docs/release-handbook.md`, "Compatibility to retire", for the seed and for
-  the earlier issuance result version; the inference filter
+  `docs/release-handbook.md`, "Compatibility to retire", for the earlier
+  issuance result version and the carry-over of seller state; the inference filter
   specification's version in `openspec/specs/inference/spec.md`;
   `docs/development/TESTING.md`; `docs/development/ROADMAP.md`.
 

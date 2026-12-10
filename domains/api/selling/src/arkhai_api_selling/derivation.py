@@ -127,6 +127,8 @@ VIEW_UNBUILDABLE = "publication_view_unbuildable"
 
 #: An earlier listing carries nothing to a successor; its detail says why.
 NO_SUCCESSOR = "no_successor"
+#: Whether an earlier listing has a successor is not yet known; its detail says why.
+SUCCESSOR_UNKNOWN = "successor_unknown"
 
 NO_ROUTE = "no route is registered for its resource"
 OTHER_SERVICE = "its route serves another service"
@@ -534,15 +536,19 @@ class _Cycle:
             seller_principal=self._seller_principal,
             storefront_url=self._storefront_url,
         )
-        for listing_id, reason in sorted(report.not_carried.items()):
-            source = await listing_source(self._db, listing_id)
-            if source is not None:
+        # Every earlier listing whose successor this cycle does not find is
+        # reported at each cycle, with its seller's close and pause.
+        for outcome, entries in ((NO_SUCCESSOR, report.not_carried), (SUCCESSOR_UNKNOWN, report.held)):
+            for listing_id, reason in sorted(entries.items()):
+                listing = report.earlier[listing_id]
                 self.report.record(
                     "report",
-                    site_id=source.binding.site_id,
+                    site_id=listing.site_id,
                     listing_id=listing_id,
-                    reason=NO_SUCCESSOR,
+                    reason=outcome,
                     detail=reason,
+                    closed_by=listing.closed_by,
+                    paused=listing.paused,
                 )
         return report
 

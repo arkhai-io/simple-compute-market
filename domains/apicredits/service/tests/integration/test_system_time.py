@@ -91,12 +91,12 @@ async def test_an_injected_service_is_set_by_its_administrator_and_reports_it(co
         await admin.set_time(True)  # type: ignore[arg-type]
     held = await admin.get_system_status()
 
-    assert before == {"time": {"source": "injected", "now": T}}
+    assert before == {"time": {"source": "injected", "now": T}, "last_unaddressed_issuance_at": None}
     assert answer == {"source": "injected", "now": T + 900}
-    assert after == {"time": {"source": "injected", "now": T + 900}}
+    assert after == {"time": {"source": "injected", "now": T + 900}, "last_unaddressed_issuance_at": None}
     assert (backward.value.status_code, backward.value.reason) == (409, "time_moves_forward")
     assert (invalid.value.status_code, invalid.value.reason) == (422, "invalid_time")
-    assert held == {"time": {"source": "injected", "now": T + 900}}
+    assert held == {"time": {"source": "injected", "now": T + 900}, "last_unaddressed_issuance_at": None}
 
 
 async def test_a_gated_service_cannot_set_the_time(composed):
@@ -164,7 +164,7 @@ async def test_a_wall_time_service_serves_no_time_route_and_reports_wall(compose
     with pytest.raises(AuthorityError) as missing:
         await admin.set_time(T)
 
-    assert status == {"time": {"source": "wall"}}
+    assert status == {"time": {"source": "wall"}, "last_unaddressed_issuance_at": None}
     assert missing.value.status_code == 404
 
 

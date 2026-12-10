@@ -71,10 +71,10 @@ async def test_an_injected_service_is_set_by_its_administrator_and_reports_it(co
     with pytest.raises(AuthorityError) as backward:
         await admin.set_time(T)
 
-    assert before == {"time": {"source": "injected", "now": T}}
+    assert before == {"time": {"source": "injected", "now": T}, "last_unaddressed_issuance_at": None}
     assert answer == {"source": "injected", "now": T + 900}
     assert (backward.value.status_code, backward.value.reason) == (409, "time_moves_forward")
-    assert await admin.get_system_status() == {"time": {"source": "injected", "now": T + 900}}
+    assert await admin.get_system_status() == {"time": {"source": "injected", "now": T + 900}, "last_unaddressed_issuance_at": None}
 
 
 async def test_the_gateway_cannot_set_or_read_the_time(composed):
@@ -120,7 +120,7 @@ async def test_the_composed_service_admits_the_time_setting_alone_outside_the_sk
 async def test_a_wall_time_service_serves_no_time_route_and_reports_wall(composed):
     admin = _client(composed(None), signer=OPERATOR_SIGNER, role=ADMIN_ROLE)
 
-    assert await admin.get_system_status() == {"time": {"source": "wall"}}
+    assert await admin.get_system_status() == {"time": {"source": "wall"}, "last_unaddressed_issuance_at": None}
     with pytest.raises(AuthorityError) as missing:
         await admin.set_time(T)
     assert missing.value.status_code == 404

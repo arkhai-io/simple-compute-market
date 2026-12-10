@@ -191,6 +191,37 @@ async def test_earlier_listings_close_and_each_route_publishes_a_successor_carry
     }
 
 
+def _owed(status) -> list[tuple]:
+    """Each earlier listing the status reports as owed its carry-over."""
+    return [
+        (entry["listing_id"], entry["reason"], entry["detail"], entry["closed_by"], entry["paused"])
+        for derivation in (status.publication_derivation or {}).values()
+        for entry in derivation["reports"]
+    ]
+
+
+async def test_the_status_names_an_earlier_listing_awaiting_its_successor_until_it_is_carried(
+    storefront, credits_authority, registry
+):
+    """A paused earlier listing whose route's pool does not resolve is held and
+    reported; once the pool resolves, its successor is bound and the entry clears."""
+    migrate_storefront_database(CHAIN, str(storefront))
+    db = storefront_sqlite_client(db_path=str(storefront))
+    await _earlier_listing(db, "L-held", "svc-quota", SERVICE, status="open", paused=True)
+    credits_authority.backing = "no-such-backing"
+
+    with _replaced(offers=[_offer(SERVICE)]):
+        async with _started(_settlement()) as (_seller, _public, admin):
+            await derive(admin)
+            held = await admin.get_system_status()
+            credits_authority.backing = "backed"
+            await derive(admin)
+            carried = await admin.get_system_status()
+
+    assert _owed(held) == [("L-held", "successor_unknown", "pool_unresolvable", None, True)]
+    assert _owed(carried) == []
+
+
 # -- a purchase whose grant's answer was lost ---------------------------------
 
 

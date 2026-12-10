@@ -90,7 +90,7 @@ def init() -> None:
         config=authority_config,
     )
     resolved_route_service = AuthorityRouteService(resolved_keys_service)
-    resolved_system_service = SystemRouteService(authority_config.distribution)
+    resolved_system_service = SystemRouteService(authority_config.distribution, resolved_keys_service)
     resolved_route_registry = RouteRegistry(
         session_factory=resolved_session_factory,
         capacity_ledger=resolved_capacity_ledger_service,

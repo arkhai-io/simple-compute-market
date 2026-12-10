@@ -195,11 +195,16 @@ def parse_route_definitions(
 def dump_route_definitions(routes: Sequence[Route]) -> str:
     """``routes`` as a route-definitions document that parses back to them.
 
-    Every character beyond printable ASCII is escaped and no line is folded,
-    so an identity holding a line separator, or surrounding whitespace,
-    survives the round trip.
+    Each entry names its ``route_id`` first, then the rest in the model's
+    order. Every character beyond printable ASCII is escaped and no line is
+    folded, so an identity holding a line separator, or surrounding
+    whitespace, survives the round trip.
     """
-    document = {"routes": [route.model_dump(mode="json") for route in routes]}
+    entries = []
+    for route in routes:
+        fields = route.model_dump(mode="json")
+        entries.append({"route_id": fields.pop("route_id"), **fields})
+    document = {"routes": entries}
     return yaml.safe_dump(document, sort_keys=False, allow_unicode=False, width=2**31 - 1)
 
 

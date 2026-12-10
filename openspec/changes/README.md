@@ -577,6 +577,12 @@ No change owns these yet. They were found in `inventory-api-family-routes`' desi
 | Lower bounds are not checked against what a package imports: a package resolved at its lowest declared versions can lack a name it imports, as several on this branch did until `inventory-api-family-routes` implementation review 13 raised them. A check that resolves each package at its lowest declared versions and imports it would catch the class | `inventory-api-family-routes` implementation review 13, F2 |
 | Four inference storefront tests settle with a raw request (`test_delivered_address.py`, `test_exact_retries.py`, `test_settlement_retries.py`, `test_reprice_before_fulfillment.py`) because the Alkahest stage requires `chain_name` in the settle body, while `StorefrontClient.settle_evm` sends none, the storefront reading the chain from the accepted negotiation as the VM storefront does. Defaulting the stage's chain to the accepted proposal's, then settling through `settle_evm`, would close it | `inventory-api-family-routes` implementation review 13, F4 |
 
+No change owns this yet. It was found in `inventory-api-family-routes`' implementation review 16.
+
+| Item | Origin |
+|---|---|
+| The storefronts' removed and renamed settings other than `seed` and `capacity.seed_site` — in `domains/vms/storefront/src/market_storefront/retired_settings.py`, `domains/apicredits/storefront/src/apicredits_storefront/retired_settings.py` and `domains/inference/storefront/src/inference_storefront/retired_settings.py` — are refused with neither a row in the release handbook's "Compatibility to retire" nor a statement that the refusal is permanent current behaviour, which `retiring-compatibility.md` asks of each | `inventory-api-family-routes` implementation review 16, F1 |
+
 No change owns this yet. It was found in `compose-inference-domain-stack`'s first pipeline run.
 
 | Item | Origin |

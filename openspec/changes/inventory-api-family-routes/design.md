@@ -466,10 +466,13 @@ advisory beside the authority's record, and a retry cannot change it.
 
 A resource declared but not yet registered as a route is one a release
 without routes left, awaiting the operator's document; the selling library
-retries a 5xx answer on both mechanisms and fails any other, so the refusal
-is a 503. The retry lasts as long as the purchase's own re-drive: an escrow
-purchase until its funding expires, a payments purchase until the route is
-registered or the operator refunds. On a final refusal the failure policy
+retries `route_not_registered` on both mechanisms whatever its status, its
+hold kept. The retry lasts as long as the purchase's own re-drive: an escrow
+purchase each time its buyer settles or polls, a payments purchase until the
+route is registered or the operator refunds. An escrow whose route registers
+after its funding expires has its grant committed late; the grant is rolled
+back, no failure policy runs, and the escrow is not collected. On a final
+refusal the failure policy
 runs as it does for any refused issuance: an escrow is not collected, and a
 payment stays held unless the policy or the operator refunds it.
 
@@ -506,6 +509,14 @@ endpoint record the repeat is refused `route_not_registered`, retried, with
 nothing written and no secret rotated, until the operator registers the
 route. A read records nothing. A result comparison does not include the
 address.
+
+This repeat is current behaviour, not a compatibility path: its retirement
+cannot be stated. Once the earlier result version retires no grant is written
+without an address, but grants are kept and each stays answerable; the
+authority cannot tell which of them still has a purchase awaiting delivery;
+and refusing the repeat would, if final, run the failure policy over a credit
+that stands, and, if retried, leave an escrow purchase undelivered without end
+and a payment to the operator's refund.
 
 The storefront delivers and records the address the issuance result carried,
 as its client accepted it; it keeps no copy of the authority's signed answer.
@@ -607,6 +618,7 @@ accepted resource id, and with no route registered yet it is refused
 `route_not_registered` and retried (D8), never delivered without an address.
 One the earlier authority had already granted, its answer lost, is repeated
 by the upgraded storefront and answered with the route's address (D8).
+That repeat has no retirement row: D8 settles it as current behaviour.
 
 Rejected: adopting an earlier listing under its listing id, which rewrites an
 immutable binding and invents a rule for several listings on one resource; and

@@ -8,10 +8,19 @@ registries doubled.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
+from arkhai_api_selling.migrations import migrate_storefront_database
+from arkhai_api_selling.quota_listing import QuotaPool, prepare_listing_binding
+from market_resource_pools_contracts import ResolvedPool
+from market_resource_pools_contracts.backing import BACKED
 from storefront_client import StorefrontClientError
 
-from tests.cards import route_view
+from inference_storefront import container
+from inference_storefront.domain_runtime import get_market_domain_contract
+from inference_storefront.migrate import CHAIN
+from tests.cards import bound_card, route_view
 from tests.integration.conftest import (
     SELLER_SIGNER,
     SITE,
@@ -118,6 +127,48 @@ async def test_the_storefront_starts_before_its_authority_and_publishes_once_it_
     }
     assert listing.listing_resource["resource_id"] == "svc-quota"
     assert [published.listing_id for published in registries.published] == [listing.listing_id]
+
+
+async def _earlier_listing(db_path, listing_id: str) -> None:
+    """A paused listing as a storefront bound it before routes, its derivation identity the listing itself."""
+    migrate_storefront_database(CHAIN, str(db_path))
+    db = container.storefront_sqlite_client(str(db_path))
+    card = bound_card()
+    now = datetime.now(UTC).isoformat()
+    binding = prepare_listing_binding(
+        container.SELLING_CONTRIBUTIONS,
+        listing_id=listing_id,
+        site_id=SITE,
+        listing_resource=card,
+        pool=QuotaPool("default", ResolvedPool(BACKED, frozenset({"inference"}), True)),
+        domain=get_market_domain_contract(),
+    )
+    await db.upsert_listing_with_binding(
+        binding=binding, status="open", paused=True, created_at=now, updated_at=now,
+        listing_resource=card, fulfillment_resource=None, max_duration_seconds=None,
+        storefront_url="http://seller.test", seller_principal=SELLER_SIGNER.identity,
+    )
+
+
+async def test_the_status_names_an_earlier_listing_awaiting_its_successor_until_it_is_carried(
+    storefront, quota_site, registries, monkeypatch
+):
+    """An earlier listing is held while its offer cannot be read, and the status
+    reports it; once the offer reads, its successor is bound and the entry clears."""
+    await _earlier_listing(storefront, "L-earlier")
+    set_offers(offer(context_length=8192))
+    async with running(monkeypatch) as clients:
+        await derive(clients.admin)
+        held = await clients.admin.get_system_status()
+        set_offers(offer())
+        await derive(clients.admin)
+        carried = await clients.admin.get_system_status()
+
+    assert [
+        (entry["listing_id"], entry["reason"], entry["detail"], entry["closed_by"], entry["paused"])
+        for entry in held.publication_derivation[SITE]["reports"]
+    ] == [("L-earlier", "successor_unknown", "offer_unreadable", None, True)]
+    assert carried.publication_derivation[SITE]["reports"] == []
 
 
 async def test_a_route_with_no_units_publishes_nothing(storefront, quota_site, registries, monkeypatch):

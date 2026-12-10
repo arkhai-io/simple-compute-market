@@ -87,7 +87,8 @@ def select_result_version(named: Sequence[int] | None) -> int:
         raise IssuanceError(
             RESULT_VERSION_UNSUPPORTED,
             "none of the result versions named is supported; supported: "
-            + ", ".join(str(version) for version in SUPPORTED_RESULT_VERSIONS),
+            + ", ".join(str(version) for version in SUPPORTED_RESULT_VERSIONS)
+            + "; upgrade the storefront to a release naming one",
         )
     return max(supported)
 
@@ -946,6 +947,29 @@ class KeysService:
             key.balance = balance + int(delta)
             db.commit()
             return self._key_payload(key)
+
+    def last_unaddressed_issuance_at(self) -> str | None:
+        """When the latest grant made by issuance and recording no address was
+        granted, in ISO 8601 UTC, or None where there is none.
+
+        Every grant answered with an address records one, so this is the last
+        issuance answered with none, as a caller naming no result version is,
+        or as a release before routes answered every one.
+        """
+        with self._lock, self._session_factory() as db:
+            row = (
+                db.query(CreditGrant.granted_at)
+                .outerjoin(GrantAddress, GrantAddress.grant_id == CreditGrant.id)
+                .filter(CreditGrant.fulfillment_id.isnot(None), GrantAddress.grant_id.is_(None))
+                .order_by(CreditGrant.id.desc())
+                .first()
+            )
+        if row is None:
+            return None
+        granted_at = row[0]
+        if granted_at.tzinfo is None:
+            granted_at = granted_at.replace(tzinfo=timezone.utc)
+        return granted_at.isoformat()
 
     def list_grants(self, key_id: str) -> list[dict[str, Any]]:
         with self._lock, self._session_factory() as db:

@@ -266,11 +266,12 @@ class SystemRouteService:
     """The version, status and time routes of the composing distribution.
 
     The status and the time setting read the process's installed time source at
-    each call.
+    each call; the status reads the key service's grants too.
     """
 
-    def __init__(self, distribution: str) -> None:
+    def __init__(self, distribution: str, keys: KeysService) -> None:
         self._distribution = distribution
+        self._keys = keys
 
     def version(self) -> dict[str, str]:
         try:
@@ -280,8 +281,12 @@ class SystemRouteService:
         return {"service": self._distribution, "version": installed}
 
     def status(self) -> dict[str, Any]:
-        """The administrator's status: the time source, in either mode."""
-        return {"time": TimeRouteService(injected_time.installed()).status()}
+        """The administrator's status: the time source, in either mode, and when
+        the last issuance answered with no address was granted, or None."""
+        return {
+            "time": TimeRouteService(injected_time.installed()).status(),
+            "last_unaddressed_issuance_at": self._keys.last_unaddressed_issuance_at(),
+        }
 
     def set_time(self, body: bytes) -> dict[str, Any]:
         """Set the injected source to the instant ``body`` carries, and answer it.

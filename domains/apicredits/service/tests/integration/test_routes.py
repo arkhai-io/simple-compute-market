@@ -11,6 +11,7 @@ no typed client sends is raw, for a refusal alone.
 from __future__ import annotations
 
 import importlib
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -327,9 +328,11 @@ async def test_a_caller_accepting_the_second_result_version_is_answered_the_rout
 
 
 async def test_a_caller_naming_no_result_version_is_answered_the_first_over_a_route(service: Service) -> None:
-    await operator(service).register_route("svc-quota", document("weather-api", units=1000))
+    admin = operator(service)
+    await admin.register_route("svc-quota", document("weather-api", units=1000))
     seller = seller_client(service.app)
     request = credit_request("neg-earlier", 5)
+    assert (await admin.get_system_status())["last_unaddressed_issuance_at"] is None
 
     issued = await seller.submit_issuance(request)
     read = await seller.get_issuance(request.fulfillment_id)
@@ -339,6 +342,11 @@ async def test_a_caller_naming_no_result_version_is_answered_the_first_over_a_ro
         assert answer.schema == V1 and "base_url" not in answer.model_fields_set
     assert (issued.balance, read.balance) == (5, 5)
     assert service.rows("SELECT COUNT(*) FROM grant_addresses") == [(0,)]
+    (granted_at,) = service.rows("SELECT granted_at FROM credit_grants")[0]
+    reported = (await admin.get_system_status())["last_unaddressed_issuance_at"]
+    stored = datetime.fromisoformat(str(granted_at))
+    assert datetime.fromisoformat(reported) == stored.replace(tzinfo=stored.tzinfo or timezone.utc)
+    assert reported.endswith("+00:00")
 
 
 async def test_a_grant_answered_the_first_version_is_repeated_with_the_routes_address(service: Service) -> None:
@@ -350,6 +358,7 @@ async def test_a_grant_answered_the_first_version_is_repeated_with_the_routes_ad
 
     assert (repeated.schema, repeated.base_url, repeated.key_id) == (V2, ADDRESS, first.key_id)
     assert service.rows("SELECT base_url FROM grant_addresses") == [(ADDRESS,)]
+    assert (await operator(service).get_system_status())["last_unaddressed_issuance_at"] is None
 
 
 async def test_a_seller_declares_no_capacity(service: Service) -> None:
@@ -433,6 +442,6 @@ async def test_a_caller_naming_only_an_unsupported_result_version_is_refused(ser
         with pytest.raises(AuthorityError) as refused:
             await call()
         assert (refused.value.reason, refused.value.status_code) == (refusals.RESULT_VERSION_UNSUPPORTED, 422)
-        assert "supported: 1, 2" in refused.value.detail
+        assert "supported: 1, 2" in refused.value.detail and "upgrade the storefront" in refused.value.detail
     assert service.rows("SELECT COUNT(*) FROM credit_grants") == [(0,)]
     assert (await seller_client(service.app, result_versions=(2, 3)).submit_issuance(request)).schema == V2

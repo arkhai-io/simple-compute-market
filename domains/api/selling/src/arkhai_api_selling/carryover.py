@@ -86,6 +86,8 @@ class CarryOverReport:
     successors: dict[str, str] = field(default_factory=dict)
     not_carried: dict[str, str] = field(default_factory=dict)
     held: dict[str, str] = field(default_factory=dict)
+    #: Every earlier listing read, by its identity.
+    earlier: dict[str, EarlierListing] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -164,6 +166,7 @@ async def carry_over_seller_state(
     report = CarryOverReport()
     groups: dict[str, tuple[Successor, list[EarlierListing]]] = {}
     for listing in await earlier_listings(contributions, db):
+        report.earlier[listing.listing_id] = listing
         if listing.site_id not in loaded_sites:
             report.held[listing.listing_id] = AUTHORITY_UNREAD
             continue

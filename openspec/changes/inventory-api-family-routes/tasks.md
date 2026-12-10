@@ -1949,22 +1949,23 @@ Touches `domains/inference/buyer`, `domains/apicredits/buyer`,
       handbook to say a document's entries are judged in order; R1.6 made them
       judged as a whole, which is what it says. No Helm chart deploys these
       services, so the section names none.
-- [x] 9.3 Add the retired `[seed]` table, and the earlier issuance result
-      version the authority still answers, to `docs/release-handbook.md`,
-      "Compatibility to retire" (D8, D10), and rewrite
+- [x] 9.3 Add the earlier issuance result version the authority still
+      answers to `docs/release-handbook.md`, "Compatibility to retire" (D8),
+      and rewrite
       `docs/cookbooks/vllm-apicredits-seller.md`'s seed and `base_url` steps
       as a route and an offer (D3).
-      Done: two rows, `First released in` left for the cut. The `[seed]`
-      refusal retires at the second release after the one first carrying it,
-      as the table's other configuration rows do; the first result version at
-      the release after it, as D8 says ("retired with the release that
-      follows"). The cookbook's `[seed]` is an `[[offers]]` entry beside a
+      Done: one row, `First released in` left for the cut; the first result
+      version retires at the release after it, as D8 says ("retired with the
+      release that follows"). The `[seed]` refusal is permanent current
+      behaviour, as the delta requirement states it: retiring it would leave
+      `[seed]` silently ignored, which `retiring-compatibility.md` refuses
+      (implementation review 16, F1). The cookbook's `[seed]` is an `[[offers]]` entry beside a
       route document the credits service mounts, its flow and Compose sketch
       name the route, its non-local notes set the route's address to the
       gateway's, and the buyer's call goes to the base URL issued with the key.
-      Readings: the `[seed]` row names both storefronts' refusals, though only
-      the API-credit storefront was released with a seed; the cookbook's other
-      settings were left as they were.
+      Readings: the cookbook's other settings were left as they were; the
+      repeat recording an address for a grant with none has no row, since D8
+      settles it as current behaviour.
 - [x] 9.4 Describe the stacks in
       `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Per-domain stack
       composition" — the route-definitions document, its configuration key,
@@ -2051,10 +2052,132 @@ Touches `domains/inference/buyer`, `domains/apicredits/buyer`,
       service; both retirement rows naming no document; the export's escaping
       tested only at library level (now a unit test, the library and
       application tests one case each); and two 9.4a wordings. Each is fixed
-      above. For the owner: `retiring-compatibility.md` asks a retired path
-      to leave a refusal naming the old form, and retiring the `[seed]`
-      refusal leaves a storefront that ignores `[seed]`; the row is written
-      as the task asks. The check was not run again after the fixes.
+      above. The owner's question on the `[seed]` row is settled by
+      implementation review 16: the refusal is permanent and the row is
+      removed. The check was not run again after the fixes.
+
+### Review round 4
+
+Fixes accepted at the triage of implementation review 16
+(`reviews/16-implementation.triage.md`). Its document edits — the release
+handbook's rows, the operator handbook's introduction and upgrade section,
+D8, D10, task 9.3, the proposal and the index row — are made with them.
+
+- [x] R6.1 **The authority reports the last issuance answered with no address
+      (F2).** The authority's administrator status (`SystemRouteService`,
+      given the key service in both service containers) reports the time of
+      the last issuance answered with no address, read from storage: the
+      latest grant made by issuance with no `grant_addresses` row, or none;
+      never a counter kept in memory. A refusal of named result versions none
+      of which is supported also says to upgrade the storefront. Update the
+      status docstrings and the contracts baseline's description, both
+      services' `test_system_time` assertions, and add a unit and an
+      integration test (D8).
+      Done: `KeysService.last_unaddressed_issuance_at`, the `granted_at`, in
+      ISO 8601 UTC, of the latest grant with a fulfillment and no
+      `grant_addresses` row, or None, read at each call; `SystemRouteService`
+      takes the key service, and both containers pass theirs; the status
+      answers it as `last_unaddressed_issuance_at`. The refusal of named
+      versions none supported adds "upgrade the storefront to a release
+      naming one". Status docstrings, the client's, and the contracts'
+      `openapi.json` description re-recorded (that line alone changed); both
+      services' `test_system_time` assertions carry the field, null.
+      Unit: the status with a doubled key service, null and then a time
+      (`test_route_services.py`). Library integration
+      (`test_issuance_address.py`, under injected time): none issued, then a
+      `v2` issuance, leave it null; a `v1` issuance's instant, kept over a
+      later `v2` one and replaced by a later `v1` one; a `v2` repeat that
+      records an address clears it; an adjustment is no issuance; the
+      refusal's text. Application integration, the credits service's
+      `test_routes.py` through the typed client: the operator's status null
+      before, then the issued grant's `granted_at`, in UTC, after a request
+      naming no version; null after that grant's `v2` repeat; the refusal's detail.
+      Readings: the read is of grants, so it reports when the grant was made,
+      not when a later repeat or read of it was answered; every grant the
+      release before routes made has no address row, so after an upgrade the
+      field already names the last of them, which the handbooks now say; a
+      grant answered `v1` and later repeated by a caller accepting `v2`
+      records an address, so it no longer counts. The read takes the key
+      service's lock, as its other reads do. The refusal's text is the task's, though a caller naming
+      only a version newer than the authority's would be helped by upgrading
+      the authority instead.
+- [x] R6.2 **The status names each earlier listing still owed its carry-over
+      (F7a).** In the derivation cycle's carry-over report, record each held
+      earlier listing as a `report` with reason `successor_unknown` and its
+      held reason as detail, and add the listing's `closed_by` and `paused` to
+      those entries and to the existing `no_successor` ones. Record nothing
+      for a carried listing. One status assertion per storefront: a held entry
+      appears, and clears once its successor is bound (D10).
+      Done: `SUCCESSOR_UNKNOWN` in `derivation.py`; `CarryOverReport` keeps
+      each earlier listing it read (`earlier`), from which the cycle reports
+      each held listing as `successor_unknown` and each not carried as
+      `no_successor`, both with `detail`, `closed_by` and `paused`; a carried
+      listing is reported by neither. The site comes from the earlier
+      listing's binding, as `listing_source` gave it before. A listing whose
+      site is not loaded is reported too, its detail `authority_unread`.
+      Library integration (`test_derivation.py`): the `no_successor` entry
+      with its close and pause, and a seller-closed, paused listing in an
+      unresolvable pool reported `successor_unknown` and then nothing once
+      carried; `test_earlier_listings.py`: a listing at a site never read
+      reported `successor_unknown`, `authority_unread`.
+      Reading: whether a listing was carried is told each cycle from the
+      candidate its route and offer yield, so a carried listing whose route
+      later yields none (its offer removed, its pool disabled or unresolved)
+      is reported again, as a `no_successor` listing already was; no record of
+      carried listings is kept, as the triage chose. The comment and both
+      handbooks say so. D10's "reported ... by the cycle that first reads the
+      authority" holds of the log line; the status reports at every cycle. Application integration, each storefront through its
+      administrator's client: the API-credits storefront's
+      `test_upgrade_to_routes.py` (a pool that does not resolve, then does)
+      and the inference storefront's `test_publish_reconcile.py` (an offer
+      stating a served fact, then a readable one), each a held entry in
+      `publication_derivation`'s `reports`, then none once the successor is
+      bound.
+- [x] R6.3 **The export puts `route_id` first (F3); the test's characters are
+      escaped (F4).** In `dump_route_definitions`, emit each route with
+      `route_id` first and the rest in model order; assert the exported text
+      starts `routes:\n- route_id: a\n`. Write the raw U+2028 and U+00A0 in
+      `test_route_document.py` as escapes.
+      Done: `dump_route_definitions` writes each entry's `route_id` first
+      and the rest in `Route`'s dump order. Unit: the text starts
+      `routes:\n- route_id: a\n  pool_id: default\n` and the second entry
+      starts `- route_id: b` (`test_route_document.py`); its two characters
+      are escapes, and its round-trip cases pass as before.
+- [x] R6.4 **Checks.** The suites of every package touched, a test-before run
+      of the new tests, the pre-commit run, and a fresh-context check of the
+      diff; record each. Confirm the handbook rows' and sections' wording
+      matches what R6.1 and R6.2 built, and correct it if the status names
+      differ.
+      Done: authority 269 passed, contracts 116, client 60, selling 369,
+      selling-alkahest 41, selling-arkhai-payments 9, the credits service 158,
+      the inference service 62, the credits storefront 299, the inference
+      storefront 108; `make check-doc-citations` passes. Wheels rebuilt and
+      locks refreshed; no lock changed. The pre-commit run reports only the
+      four accepted `owner` lines; its local `make test` stops at the
+      Linux-only bare-metal suite, and `make check-repository` passes.
+      Test-before at `e980451c1`: the authority's `test_route_services.py`
+      (4 failed: the status and the constructor), `test_route_document.py`
+      (1 failed: the order), and `test_issuance_address.py` (5 failed: the
+      read and the refusal's text) fail by assertion; the selling library's
+      `test_derivation.py` and `test_earlier_listings.py` fail as they are
+      collected, `SUCCESSOR_UNKNOWN` not existing there. The services' and
+      storefronts' tests were not run that way.
+      The handbooks' names are those built: `last_unaddressed_issuance_at`,
+      `successor_unknown` and `no_successor`, with `detail`, `closed_by` and
+      `paused`.
+      The fresh-context check found: the comment and both handbooks claiming
+      a carried listing is never reported, and the status time described as
+      the last answer where it is the last grant, the earlier release's
+      included (both corrected, R6.1's and R6.2's readings); the new read
+      without the key service's lock (taken); the handbook naming `reason`
+      where the why is in `detail` (corrected); a hand-written double beside
+      the file's (now a `MagicMock`); an import misplaced; the application
+      test not showing UTC; and the `authority_unread` report untested (each
+      fixed). Declined: the new status entries are in no delta or decision,
+      which closeout's promotion writes; the refusal's advice to upgrade the
+      storefront is the task's wording, though a caller naming only a newer
+      version needs the authority upgraded, and both tests assert it with
+      `3` (R6.1's reading). It was not run again after the fixes.
 
 ## 10. Closeout
 

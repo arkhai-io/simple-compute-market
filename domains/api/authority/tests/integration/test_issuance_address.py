@@ -6,8 +6,10 @@ file-backed database and the real site ledger; no application.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 
+import injected_time
 import pytest
 from arkhai_api.issuance import fulfillment_id
 from arkhai_api_contracts.refusals import (
@@ -286,6 +288,7 @@ def test_a_request_and_a_read_naming_no_supported_version_are_refused_with_nothi
     with pytest.raises(IssuanceError) as refused:
         issue(authority, result_versions=named)
     assert refused.value.reason == RESULT_VERSION_UNSUPPORTED and "1, 2" in refused.value.message
+    assert "upgrade the storefront" in refused.value.message
     assert authority.path.read_bytes() == before
 
     issue(authority)
@@ -329,3 +332,46 @@ def test_a_route_whose_stored_block_its_domain_cannot_read_serves_no_service(aut
 
     assert refused(lambda: issue(authority)) == ROUTE_SERVICE_MISMATCH
     assert authority.path.read_bytes() == before
+
+
+@pytest.fixture
+def clock():
+    before = injected_time.installed()
+    yield injected_time.install(injected_time.InjectedTime(start=1_800_000_000))
+    injected_time.install(before)
+
+
+def _at(seconds: int) -> str:
+    return datetime.fromtimestamp(seconds, tz=timezone.utc).isoformat()
+
+
+def test_the_last_issuance_answered_with_no_address_is_read_from_the_grants(authority: Authority, clock):
+    assert authority.keys.last_unaddressed_issuance_at() is None
+
+    issue(authority, "neg-v2")
+    assert authority.keys.last_unaddressed_issuance_at() is None
+
+    issue(authority, "neg-v1", result_versions=None)
+    clock.set(1_800_000_600)
+    issue(authority, "neg-later-v2")
+    assert authority.keys.last_unaddressed_issuance_at() == _at(1_800_000_000)
+
+    issue(authority, "neg-v1-later", result_versions=[1])
+    assert authority.keys.last_unaddressed_issuance_at() == _at(1_800_000_600)
+
+
+def test_a_repeat_that_records_an_address_leaves_no_issuance_answered_without_one(authority: Authority, clock):
+    issue(authority, result_versions=None)
+    assert authority.keys.last_unaddressed_issuance_at() == _at(1_800_000_000)
+
+    issue(authority)
+
+    assert authority.keys.last_unaddressed_issuance_at() is None
+
+
+def test_an_adjustment_is_no_issuance(authority: Authority, clock):
+    issued = issue(authority)
+
+    authority.keys.adjust(key_id=issued["key_id"], delta=3, reason="goodwill")
+
+    assert authority.keys.last_unaddressed_issuance_at() is None

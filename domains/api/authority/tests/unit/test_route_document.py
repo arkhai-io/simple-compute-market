@@ -22,7 +22,7 @@ def _route(route_id: str, service: str = "weather", **fields) -> Route:
 #: Values a document must quote or escape to carry: surrounding whitespace,
 #: non-ASCII, line separators beyond ASCII, YAML's indicators, and words YAML
 #: reads as another type.
-AWKWARD = (" padded ", "天気", "a\u0085b", "a b", "a b", "\U0001f600", "weather quota #1 (eu)? 100%",
+AWKWARD = (" padded ", "天気", "a\u0085b", "a\u2028b", "a\u00a0b", "\U0001f600", "weather quota #1 (eu)? 100%",
            "yes", "off", "null", "007", "1.5", "- x: y", "'quoted'", '"double"', "a" * 255)
 
 
@@ -52,6 +52,13 @@ def test_every_field_survives_and_the_document_is_ascii_with_no_folded_line():
     assert text.isascii()
     assert ("word " * 39) + "word" in text
     assert parse_route_definitions(text) == (routes, ())
+
+
+def test_each_entry_names_its_route_id_first():
+    text = dump_route_definitions((_route("a"), _route("b", service="b")))
+
+    assert text.startswith("routes:\n- route_id: a\n  pool_id: default\n")
+    assert "\n- route_id: b\n" in text
 
 
 def test_no_route_is_an_empty_document():
