@@ -179,8 +179,8 @@ deployment's bill of materials as `manifests/release-bom.cdx.json`, tagged
 `make check-release-record` (`scripts/check_release_record.py`) needs no wheelhouse and
 no Helm. It refuses unless:
 
-1. the tag's commit is the tip of `releases/<semver>`, locally and as every
-   remote-tracking branch of that name as of the last fetch, and its parent is
+1. every branch named `releases/<semver>`, local or remote-tracking as of the last
+   fetch, is at the tag's commit, and at least one exists; the commit's parent is
    reachable from the default branch;
 2. the commit changes exactly one path, adding `manifests/release-bom.cdx.json`;
 3. the document is layout 1, carries only layout 1's fields, and has no URL but the
