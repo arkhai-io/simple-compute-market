@@ -332,6 +332,10 @@ The administrator of a service is that service's operator, and reaches what the 
 | **Marketplace release** | A release candidate the deployment promoted, named by its semver and recorded by its `marketplace-v<semver>` tag | The deployment; recorded by the bill of materials |
 | **Release component** | An entry of the release declaration other than a development image: a distribution, a release image, the chart, or the binary | `manifests/release-components.json` |
 | **Candidate store** | The set of revision-keyed generic packages a release candidate's files are stored in | Provisioned outside this repository |
+| **RFQ** | A request for quote: a buyer's published demand for compute over a term, stated in the registry's listing vocabulary through a declaration the registry derives from its listing schema. Owned by the principal that created it; never a listing | The registry offering RFQs ([buyer compute RFQs](../../openspec/specs/buyer-compute-rfqs/architecture.md)) |
+| **Respondent** | A principal that responds to another's RFQ, with a contact it consents to share if selected. Any principal but the RFQ's owner, with or without a listing | The registry |
+| **Buyer reference** | The opaque reference a registry gives an RFQ's owner, scoped to that one RFQ, which a respondent's consent names; it links nothing across RFQs. A respondent reference is its counterpart for a response | The registry |
+| **Region** | Where compute is: an ISO 3166-1 alpha-2 country, a UN M49 area, or an opaque region token such as a provider's own region name, written as a bare string whose form gives its kind. Countries and areas match by containment, a token only itself | The registry's packaged code tables ([registry discovery](../../openspec/specs/registry-discovery/architecture.md#query-semantic-concurrency)) |
 
 A bare "candidate" is never said, nor a bare "release" where a Helm release could be
 meant. Nor is "buyer account service": the account is a person's, whatever role they
@@ -339,7 +343,7 @@ take.
 
 ### One name per concept
 
-Five concepts sit close enough together to have been conflated, and each has
+Six concepts sit close enough together to have been conflated, and each has
 exactly one name.
 
 | Concept | Name |
@@ -349,6 +353,7 @@ exactly one name.
 | The fulfillment implementation selected for a pool | `provider` |
 | The component that validates, submits, and polls an execution action | `executor` |
 | One listing a publication pass could publish, derived from a source declaration before anything is decided about it | `publication candidate` |
+| Where compute is: a country, an area, or a provider's region | `region` |
 
 The offering mode carries one name on every surface that names it: the capacity
 claim, the Resource Pool's deliverable and advertisable declarations, the durable
@@ -385,6 +390,11 @@ before deciding anything: a candidate with no listing is published, one matching
 existing listing refreshes or reopens it, and an open listing no candidate matches
 closes. It is not a scheduling candidate, a Physical Resource considered for placement
 of an admitted reservation, which is chosen after a deal and never becomes a listing.
+
+Where compute is has one name, **region**, never `locations` or a second field beside
+it: a listing states one `region`, still free text, and an RFQ states `regions`, the
+alternatives it accepts, each a country, an M49 area or an opaque token
+([buyer compute RFQs, "Regions"](../../openspec/specs/buyer-compute-rfqs/architecture.md#regions)).
 
 ### Identifiers
 
@@ -483,6 +493,28 @@ Physical release is proof-driven and crosses four components:
 6. The capacity-released callback tells the storefront, which only then marks its own lifecycle released.
 
 See [physical provisioning, "Proof-driven release"](../../openspec/specs/physical-provisioning/architecture.md#proof-driven-release) and ["Lease-end report delivery"](../../openspec/specs/physical-provisioning/architecture.md#lease-end-report-delivery), [fulfillment, "Durable persistence and recovery"](../../openspec/specs/fulfillment/architecture.md#durable-persistence-and-recovery), and [compute delivery, "The end hand-off"](../../openspec/specs/compute-delivery/architecture.md#the-end-hand-off).
+
+### Requests for compute
+
+A buyer publishes demand to a registry that offers RFQs, and the flow ends at an introduction: no price, payment, reservation or provisioning follows from it, and the parties arrange any contract themselves ([buyer compute RFQs](../../openspec/specs/buyer-compute-rfqs/architecture.md)).
+
+1. The buyer reads the registry's descriptor, which states whether it offers RFQs and the introduction retention it discloses, and the RFQ declaration derived from its listing schema, then posts an RFQ, a write granted to its account or a write key.
+2. A seller searches open RFQs with the declaration's filters, written in its own direction, and reads one's detail, the note included.
+3. The seller responds with a contact, consenting to share it with the buyer reference and under the disclosure it was shown; the registry holds the contact in introduction custody.
+4. The buyer selects any responses it wants, consenting with its own contact; each selection promotes the held contact beside the buyer's into an introduction private to that pair.
+5. Each party of an introduction reads the other's contact until either ends it or the retention window redacts it. Unselected contacts are discarded when a response is withdrawn, dismissed, closed or taken down, or its RFQ's deadline passes.
+
+```text
+descriptor + RFQ declaration
+    ↓
+buyer posts RFQ
+    ↓
+seller searches and responds (contact held in custody)
+    ↓
+buyer selects (introduction)
+    ↓
+each party reads the other's contact
+```
 
 ## Deployment topology
 

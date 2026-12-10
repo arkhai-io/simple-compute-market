@@ -1519,6 +1519,110 @@ The registry verifies certificates against these keys alone, never against keys
 fetched from the issuer, so a key the issuer serves but the values do not list is
 refused until the operator adds it.
 
+## RFQs on a registry
+
+A registry offering RFQs holds buyers' requests for compute, sellers' responses and
+the contacts each introduction reveals, those contacts in introduction custody
+encrypted under the keyset in the registry's secret profile. What it does is
+[buyer compute RFQs](../openspec/specs/buyer-compute-rfqs/architecture.md), and its
+settings are [that capability's configuration](../openspec/specs/buyer-compute-rfqs/configuration.md).
+Every route below is behind the administrator key, `Authorization: Bearer
+<REGISTRY_ADMIN_API_KEY>` ("Registry secret profile" above).
+
+### Switching RFQs on and off
+
+The registry chart turns RFQs on by default (`config.rfqsEnabled: true`); the service
+itself, run from its defaults, does not. To run a registry with RFQs on:
+
+1. Generate a keyset with Tinkey's `AES256_GCM` template
+   ([`tools/keyset-aead`, "Editing a keyset with Tinkey"](../tools/keyset-aead/README.md#editing-a-keyset-with-tinkey)).
+2. Add it to the registry's secret profile as one dotenv line, its JSON in single
+   quotes:
+
+   ```
+   REGISTRY_INTRODUCTION_CUSTODY_KEYSET='<the keyset JSON on one line>'
+   ```
+
+3. Update the Secret and restart, or upgrade, the registry. It refuses to start with
+   RFQs on and no usable keyset, naming `REGISTRY_INTRODUCTION_CUSTODY_KEYSET` and
+   never the keyset's text, and refuses a keyset lacking a key a stored contact names,
+   naming the key ids. The descriptor then states `rfqs` `offered` with the
+   introduction retention it discloses.
+
+To switch RFQs off, set `config.rfqsEnabled: false` (`REGISTRY_RFQS_ENABLED=false`)
+and restart. The registry winds down rather than refusing anything: it starts
+whatever custody still holds, needs no keyset, and keeps running the retention sweep
+and the deadline worker with their controls, so held contacts are discarded at their
+deadlines and introductions redacted at their windows; re-encryption stops, and the
+RFQ routes answer `operation_not_served`. The keyset may stay in the profile, unread.
+Switching RFQs back on runs the retention sweep until nothing is eligible, then one
+deadline cycle, before any RFQ route answers.
+
+### Reading custody's status and stepping the workers
+
+`GET /admin/status` reports, beside the registry's time source, each loop the registry
+runs under its name — `introduction_retention`, `rfq_deadline` and, with RFQs on,
+`introduction_rekey` — each with whether it is paused (`paused`) and held at its gate
+(`at_gate`), and its last cycle; `rfq_deadline` adds `pending_past_deadline`, the
+pending responses past their RFQ's deadline not yet settled, which stays above zero
+only while the worker is held or behind. Each loop has its own controls under `/admin/lifecycle/<loop>/`:
+
+- `POST …/pause` holds it at its next cycle boundary, and `POST …/resume` releases it;
+- `POST …/preview` reports what its next cycle would do, changing nothing: for
+  `rfq_deadline` the responses it would expire and the RFQs it would purge;
+- `POST …/run-cycle` runs one cycle now, held or not.
+
+A loop the registry does not run answers `404` `loop_not_found`, naming those it runs.
+`introduction_retention` and `introduction_rekey` run every hour; `rfq_deadline`
+every `REGISTRY_RFQ_DEADLINE_INTERVAL_SECONDS`, five minutes by default. Rotating the
+keyset follows the storefront's steps ("Rotating the keyset" above), with the
+registry's secret profile carrying the edited keyset and `introduction_rekey`'s
+preview and run-cycle in place of the storefront's routes.
+
+### Taking an RFQ down
+
+`POST /admin/rfqs/{rfq_id}/takedown`, with no body, takes an RFQ down for good:
+its pending responses are closed, or `expired` once its deadline has passed, and
+their held contacts discarded; its introductions are left as they are; its owner
+and respondents then read `taken_down`, anyone else an unknown RFQ; and the owner's
+open-RFQ slot is freed. It answers the administrator's read of the RFQ. A repeat
+answers the same read and changes nothing. No reason is recorded or shown, and no
+restore exists. To end an introduction the RFQ already made as well, delete it
+("Ending one introduction" below).
+
+`GET /admin/rfqs/{rfq_id}` reads an RFQ in any state until it is purged: the RFQ, its
+stored body, its create's request record — against which the body verifies offline,
+so it shows who signed what was published — and each response's principal,
+reference, state and consent records, naming who consented to what and under which
+disclosure. It never carries a contact. Both routes are served whether or not RFQs
+are on, and an unknown RFQ answers `404`.
+
+### Ending one introduction
+
+`DELETE /admin/introductions/{introduction_id}` deletes one RFQ introduction's
+contacts now, whatever its window says, through custody's one deletion operation,
+and answers `{"introduction_id", "redacted", "redacted_at"}`: whether this request
+deleted them, and when they were deleted. A repeat converges. Either party ends its
+own introduction with `market rfq introduction end`; after either, both read the
+deleted outcome, `410` `introduction_payloads_deleted`.
+
+### Redacting a restored backup
+
+A restored registry database holds every contact its backup held, among them
+contacts deleted after the backup was taken, so redact them before the registry
+serves it. With the registry stopped, run its image's `registry-migrate` with its
+configuration:
+
+1. **Restore** the database and **check it** with `registry-migrate --check`,
+   migrating it with `registry-migrate` if it is behind: the redaction runs only on a
+   database at the image's head, refusing any other and changing nothing.
+2. **Preview.** `registry-migrate --redact-restored-introductions --preview` prints
+   what it would redact, discard and close, changing nothing.
+3. **Redact.** `registry-migrate --redact-restored-introductions` redacts every
+   introduction, discards every held contact and closes every pending response in one
+   transaction, printing the counts. It decrypts nothing, so it needs no keyset.
+4. **Start** the registry.
+
 ## Storefront configuration under Helm
 
 How the VM and bare-metal storefront charts render an agent's configuration is
@@ -1724,6 +1828,15 @@ sequence:
 
 ### What the upgrade from v0.3.0 changes
 
+- **RFQs on the registry.** The registry chart's 0.4.0 and the umbrella chart's 0.8.0
+  turn RFQs on by default (`config.rfqsEnabled: true`), so an upgraded release's
+  registry needs introduction custody's keyset: add
+  `REGISTRY_INTRODUCTION_CUSTODY_KEYSET` to the registry's secret profile, and to the
+  API-credit alias's where that instance is enabled, or set
+  `config.rfqsEnabled: false` for each registry that is to offer none. A registry with
+  RFQs on and no keyset refuses to start, naming the setting ("Switching RFQs on and
+  off" above). The registry's database gains the RFQ and custody tables by its own
+  migrations.
 - **Host connections.** Compute provisioning rewrites every host's `ssh`
   connection stored at version 1 — which v0.3.0 itself wrote, and refuses, so that
   every job dispatched to such a host failed before any playbook ran — to version

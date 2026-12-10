@@ -5,9 +5,9 @@ membership is written, collected as the lane collects it: over pytest's own
 test paths, not its lane's directory, so a module in any directory that joins a
 lane comes under the rule. Each module it selects holds, for the whole module,
 its lane's storefront loops, fulfillment convergence, lease watchdog, event
-delivery and capacity-reservation watchdog, and a VM-lane module also Alice's
-storefront loops and Alice's provisioning timers: a timer left running is a
-participant no stage scripted. Two kinds of module are outside the rule: one no
+delivery and capacity-reservation watchdog, and its registries' lifecycle loops,
+and a VM-lane module also Alice's storefront loops and Alice's provisioning
+timers: a timer left running is a participant no stage scripted. Two kinds of module are outside the rule: one no
 lane selects, such as one an operator runs against a real host, and one under
 ``scenarios/core/``, which reaches only the dev chain and messages no storefront
 or provisioning service, so it meets none of the timers its lane holds.
@@ -41,6 +41,7 @@ BARE_METAL_HOLDS = (
     "lease_watchdog_held",
     "event_delivery_held",
     "capacity_reservation_watchdog_held",
+    "registry_loops_held",
 )
 VM_HOLDS = (*BARE_METAL_HOLDS, "alice_loops_held", "alice_provisioning_held")
 #: Each compute pipeline lane's marker-expression variable, and the holds every
@@ -163,6 +164,7 @@ def test_a_planted_plan_missing_a_hold_names_the_module_and_the_hold():
         "tests/e2e/roles/scenarios/bare_metal/test_m.py: lease_watchdog_held",
         "tests/e2e/roles/scenarios/bare_metal/test_m.py: event_delivery_held",
         "tests/e2e/roles/scenarios/bare_metal/test_m.py: capacity_reservation_watchdog_held",
+        "tests/e2e/roles/scenarios/bare_metal/test_m.py: registry_loops_held",
     ]
 
 

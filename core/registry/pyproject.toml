@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-core-registry"
-version = "0.8.0"
+version = "0.9.0"
 license = "MIT"
 description = "Listing discovery/index service (registry role)"
 requires-python = ">=3.12"
@@ -17,10 +17,12 @@ dependencies = [
     "pyyaml>=6.0",
     "jsonschema>=4.20",
     "jsonpath-ng>=1.6",
-    "arkhai-core==0.7.0",
+    "arkhai-core==0.8.0",
     "arkhai-injected-time>=0.1.0",
     "arkhai-kit-authenticated-requests[sqlalchemy]>=0.2.0",
     "arkhai-kit-identity==0.8.0",
+    "arkhai-kit-introduction-custody>=0.2.0",
+    "arkhai-kit-introduction-custody-contracts>=0.1.0",
     "arkhai-kit-deal-lifecycle>=0.1.0",
     "arkhai-kit-schema-migrations>=0.2.0",
     "arkhai-request-replay>=0.1.0",
@@ -38,7 +40,10 @@ dev = [
     "pytest>=7.4.0",
     "pytest-asyncio>=0.21.0",
     "httpx>=0.27.0",
-    "arkhai-core-registry-client>=0.15.0",
+    "arkhai-core-registry-client>=0.16.0",
+    # Tests build introduction custody keysets with Tink's own keyset builder,
+    # as an operator does with Tinkey.
+    "tink>=1.16.1",
     "black>=23.11.0",
     "ruff>=0.1.6",
 ]
@@ -48,6 +53,10 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 addopts = ["--tb=short", "-v"]
 filterwarnings = ["ignore:EdDSA is deprecated:UserWarning"]
+markers = [
+    "postgresql: the PostgreSQL variant of an integration test, which make test-registry-postgres selects",
+    "sqlite_only(reason): an integration test reading what only SQLite has, run on SQLite alone",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/core_registry"]

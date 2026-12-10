@@ -11,7 +11,6 @@ fields; a replayed answer through a transport that returns it.
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 from unittest.mock import MagicMock
 
@@ -34,8 +33,8 @@ from sqlalchemy import text
 
 from registry_client import CertificateSource, RegistryClient, RegistryClientError, SyncRegistryClient
 from core_registry.api.descriptor_routes import DESCRIPTOR_OPERATION
-from core_registry.config import settings
 from core_registry.main import api, app, lifespan
+from tests.integration.conftest import configure_startup, new_keyset_text
 
 DESCRIPTOR_PATH = "/.well-known/arkhai/registry-descriptor.json"
 
@@ -137,28 +136,11 @@ async def _read_with_a_certificate(signer: Ed25519Signer) -> int:
 async def test_startup_binds_the_configured_issuers_and_states_them_and_the_gate(
     tmp_path, monkeypatch, registry_database, registry_authority, issuers, gated
 ) -> None:
-    # The registry's own startup, over the suite's migrated database, with its
-    # signer's credential in a file as a deployment mounts it.
     before = api.state.registry_descriptor.to_wire()
     assert before["accountIssuers"] != [entry.issuer for entry in issuers] or before["writeAdmission"]["gated"] != gated
-    credential = tmp_path / "credential"
-    credential.write_text(base64.urlsafe_b64encode(bytes(range(1, 33))).rstrip(b"=").decode())
-    for name, value in {
-        "database_url": registry_database,
-        "registry_authority_id": "test-registry",
-        "registry_authority_scheme": "ed25519",
-        "registry_authority_identifier": registry_authority.identity.identifier,
-        "registry_authority_credential_file": str(credential),
-        "registry_descriptor_base_url": "http://test",
-        "registry_descriptor_display_name": "Test Registry",
-        "registry_descriptor_operator_identity": "test-operator",
-        "registry_descriptor_access_acquisition_pointer": None,
-        "require_read_api_key": False,
-        "bootstrap_api_key": None,
-        "account_issuers": issuers,
-        "require_write_api_key": gated,
-    }.items():
-        monkeypatch.setattr(settings, name, value)
+    configure_startup(
+        tmp_path, monkeypatch, registry_database, registry_authority, account_issuers=issuers, require_write_api_key=gated
+    )
 
     async with lifespan(api):
         descriptor = await _bootstrapped()
@@ -167,6 +149,40 @@ async def test_startup_binds_the_configured_issuers_and_states_them_and_the_gate
     assert descriptor.to_wire()["accountIssuers"] == [entry.issuer for entry in issuers]
     assert descriptor.to_wire()["writeAdmission"] == {"gated": gated}
     assert read == (200 if issuers else 401)
+
+
+@pytest.mark.parametrize(
+    ("offered", "rfqs"),
+    [
+        (False, {"offered": False}),
+        (
+            True,
+            {
+                "offered": True,
+                "retention": {"window_seconds": 2_592_000, "basis": "current_policy", "scope": "introduction_record"},
+            },
+        ),
+    ],
+    ids=["rfqs-off", "rfqs-on"],
+)
+async def test_startup_states_whether_the_registry_offers_rfqs(
+    tmp_path, monkeypatch, registry_database, registry_authority, offered, rfqs
+) -> None:
+    # The introduction retention is left as configured by default: thirty days.
+    configure_startup(
+        tmp_path,
+        monkeypatch,
+        registry_database,
+        registry_authority,
+        rfqs_enabled=offered,
+        introduction_custody_keyset=new_keyset_text(),
+    )
+
+    async with lifespan(api):
+        descriptor = await _bootstrapped()
+
+    assert descriptor.to_wire()["rfqs"] == rfqs
+    assert descriptor.rfqs.offered is offered
 
 
 def _descriptor(signer, *, base_url: str = "http://test", **fields) -> RegistryDescriptor:
@@ -180,6 +196,7 @@ def _descriptor(signer, *, base_url: str = "http://test", **fields) -> RegistryD
             "schema": {"id": "compute.market", "version": "1"},
             "accountIssuers": [],
             "writeAdmission": {"gated": False},
+            "rfqs": {"offered": False},
             **fields,
         }
     )

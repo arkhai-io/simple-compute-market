@@ -75,6 +75,7 @@ pytestmark = [
         "payments_config", "storefront_loops_held", "fulfillment_convergence_held",
         "lease_watchdog_held",
         "event_delivery_held", "capacity_reservation_watchdog_held",
+        "registry_loops_held",
         "purchase_cleanup", "lane_doubles_evidence", "lane_double_rules",
     ),
     pytest.mark.e2e_bare_metal_rate_dispute,

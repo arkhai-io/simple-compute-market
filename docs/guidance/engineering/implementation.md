@@ -193,6 +193,16 @@ and may expose aggregate state counts, claim ages, and failure counts, but not
 credentials or unbounded provider payloads. A test drives such a worker through these
 controls ([Test seams](test-seams.md#pause-the-loop-then-advance-it-explicitly)).
 
+A subsystem an operator switches off winds down rather than stopping: it stops
+serving and stops whatever needs what the operator may then withdraw, such as a
+secret, and keeps running the cleanup that needs neither, with its controls, so state
+it holds is still removed when its time comes. It never refuses to start over state
+it left behind, which would leave the operator needing a procedure, and functions to
+carry it out, only to wind it down. A service whose messaging feature is switched off,
+for example, stops accepting messages and stops re-encrypting stored ones under a new
+key, and keeps deleting stored messages as their retention ends; switched on again,
+it first deletes whatever fell due while it was off.
+
 ## An operational command changes nothing when run bare
 
 An operational command or build target — one an operator, a job, or a deployment

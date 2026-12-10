@@ -88,6 +88,11 @@ gives obtaining one).
   registry's ConfigMap, whose profile line decodes to the entry as given, the issuer
   URL that keys it becoming its `issuer`; and an overlay adding a key to one of two
   issuers and setting the other to `null` renders the one issuer with both keys.
+  It asserts RFQs: on by default, rendering `REGISTRY_RFQS_ENABLED` into the
+  profile from `config.rfqsEnabled`, and off where that value says so; the chart
+  names no keyset and mounts nothing for it, introduction custody's keyset
+  reaching the registry in its secret profile, whose absence the registry refuses
+  at startup.
   `helm/charts/provisioning/tests/test_render.py` asserts the same of
   `compute-provisioning-migrate`, and that the application container mounts the
   SSH key from the Secret `sshKey.secretName` names only without `mockMode`,
@@ -125,16 +130,22 @@ gives obtaining one).
   `CONFIG_DIRECTORY` and `ACTIVE_PROFILES` in the pod environment, layers a
   `secretProfile` after it, and refuses the retired `auth.*KeySecret` values
   naming `secretProfile`; its exact set of a registry's rendered settings includes
-  `REGISTRY_ACCOUNT_ISSUERS`, `[]` for each registry of release one. Through the
+  `REGISTRY_ACCOUNT_ISSUERS`, `[]` for each registry of release one, and
+  `REGISTRY_RFQS_ENABLED`, `true`, with nothing mounted for introduction custody.
+  Through the
   interpreter `REGISTRY_PYTHON` names, which `test-render.sh` sets when
   `core/registry/.venv` exists, it loads the rendered profile with the registry's
   own loader, release one rendered with an account issuer at the minimum lifetime
-  bound parsing to the same entry; without it that check reports a skip.
+  bound parsing to the same entry, and a secret profile after it carrying the
+  Compose stacks' development custody keyset line, which the loader reads as the
+  keyset RFQs need; without it that check reports a skip.
 - Release tooling (`make test-release-tooling`) reads back the secret overlays
   `topology-secrets` writes: the seller payments key in each storefront's
-  runtime overlay, and Bob's `[[DisputeCredential]]` equal to his Compose
+  runtime overlay, Bob's `[[DisputeCredential]]` equal to his Compose
   secret overlay's but for its `ca_bundle_path`, which names the storefront
-  chart's CA file (`storefront.caBundleFile`) rather than the Compose mount
+  chart's CA file (`storefront.caBundleFile`) rather than the Compose mount, and
+  the registry's secret profile carrying the Compose stacks' custody keyset line
+  beside its administrator key
   (`scripts/tests/test_change_build_and_helm_targets.py`).
 
 ## Writing one here

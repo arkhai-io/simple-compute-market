@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from market_core import RegistryDescriptor
 from market_identity import AccountIssuer, Identity
 from market_deal_lifecycle.configuration import DisputeEntry
+from market_introduction_custody import RetentionPolicy, retention_disclosure
 
 from core_registry.api.filter_spec import FilterSpec
 
@@ -23,13 +24,18 @@ def build_registry_descriptor(
     acquisition_pointer: str | None,
     account_issuers: Sequence[AccountIssuer],
     require_write_api_key: bool,
+    rfqs_enabled: bool,
+    introduction_retention_seconds: int,
     recommended_dispute_authorities: list[dict] | None = None,
 ) -> RegistryDescriptor:
     """Build one descriptor without duplicating signer, schema, or gate state.
 
     Its ``accountIssuers`` are the issuers of the entries the registry's admission
-    core authenticates accounts from, and its ``writeAdmission`` states the write
-    gate, so each is the registry's own configuration rather than a copy of it.
+    core authenticates accounts from, its ``writeAdmission`` states the write
+    gate, and its ``rfqs`` whether the RFQ routes are served, so each is the
+    registry's own configuration rather than a copy of it. A registry offering
+    RFQs states introduction custody's disclosure of its retention window, the
+    value every reveal carries.
     """
 
     required = {
@@ -86,5 +92,13 @@ def build_registry_descriptor(
             },
             "accountIssuers": [entry.issuer for entry in account_issuers],
             "writeAdmission": {"gated": require_write_api_key},
+            "rfqs": (
+                {
+                    "offered": True,
+                    "retention": retention_disclosure(RetentionPolicy(window_seconds=introduction_retention_seconds)),
+                }
+                if rfqs_enabled
+                else {"offered": False}
+            ),
         }
     )

@@ -46,6 +46,7 @@ from tests.e2e.roles.helpers.lane_time import (
     lane_time_of,
     parties_from,
     poll_until,
+    registry_admins_from,
     wait_until,
 )
 
@@ -677,3 +678,27 @@ def test_a_wall_run_installs_no_injected_source(restored) -> None:
 
     assert lane is not None and not lane.injected
     assert isinstance(injected_time.installed(), WallTime)
+
+
+def test_the_lane_s_registries_are_its_registry_parties_with_their_administrator_keys() -> None:
+    registry = {
+        "kind": "registry", "url": "http://registry-b:8080", "authority_id": "registry-b",
+        "authority_scheme": "eip191",
+        "authority_identifier": "0x15d34aaf54267db7d7c367839aaf71a00a2c6a65",
+        "caller_scheme": "eip191",
+        "caller_credential": "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d",
+    }
+    section = {"mode": "injected", "parties": {
+        "registry-a": {**registry, "url": "http://registry:8080", "admin_key": "key-a"},
+        "registry-b": {**registry, "admin_key_setting": "secrets.registry_admin_key"},
+        "anvil": {"kind": "chain", "url": "http://anvil:8545"},
+    }}
+
+    admins = registry_admins_from(
+        section, setting={"secrets.registry_admin_key": "key-b"}.get)
+
+    assert [(admin.name, admin.admin_key) for admin in admins] == [
+        ("registry-a", "key-a"), ("registry-b", "key-b")]
+    assert registry_admins_from(None) == []
+    with pytest.raises(LaneTimeError, match="'registry-a' names no admin_key"):
+        registry_admins_from({"parties": [{**registry, "name": "registry-a"}]})

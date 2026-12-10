@@ -15,7 +15,9 @@
 # trusts and authenticates with; Bob's credential toward the mediation lane
 # double, the dispute authority release 1's registry recommends, from his
 # Compose secret overlay; and each storefront's introduction custody keyset, a
-# Tink keyset generated once and committed in its Compose secret overlay.
+# Tink keyset generated once and committed in its Compose secret overlay, and
+# the registries' one, committed as the secret profile their Compose stacks
+# layer.
 #
 # Inputs:
 #   NAMESPACE                          the namespace both releases run in, created
@@ -41,6 +43,10 @@
 #                                      in the Compose stacks, whose
 #                                      [introduction_custody] keyset release 2's
 #                                      runtime overlay takes
+#   REGISTRY_CUSTODY_PROFILE_FILE      the registries' secret profile in the
+#                                      Compose stacks, whose
+#                                      REGISTRY_INTRODUCTION_CUSTODY_KEYSET line
+#                                      release 1's registry's secret profile takes
 #   STOREFRONT_CA_BUNDLE_FILE          the file the storefront chart mounts an
 #                                      agent's caBundle as, which each copied
 #                                      credential's ca_bundle_path is rewritten to
@@ -67,7 +73,7 @@ require NAMESPACE DEV_MNEMONIC DEV_ACCOUNT_PROVISIONING DEV_ACCOUNT_BUYER DEV_AC
     DEV_ACCOUNT_BARE_METAL_STOREFRONT \
     DEV_ACCOUNT_BARE_METAL_PROVISIONING PAYMENTS_LANE_CA_FILE \
     PAYMENTS_LANE_ENV BOB_COMPOSE_SECRETS_FILE BARE_METAL_COMPOSE_SECRETS_FILE \
-    STOREFRONT_CA_BUNDLE_FILE TEST_VOLUMES TEST_VOLUME_SIZE
+    REGISTRY_CUSTODY_PROFILE_FILE STOREFRONT_CA_BUNDLE_FILE TEST_VOLUMES TEST_VOLUME_SIZE
 
 for tool in cast kubectl python3; do
     if ! command -v "$tool" >/dev/null 2>&1; then
@@ -76,7 +82,7 @@ for tool in cast kubectl python3; do
     fi
 done
 for file in PAYMENTS_LANE_CA_FILE PAYMENTS_LANE_ENV BOB_COMPOSE_SECRETS_FILE \
-    BARE_METAL_COMPOSE_SECRETS_FILE; do
+    BARE_METAL_COMPOSE_SECRETS_FILE REGISTRY_CUSTODY_PROFILE_FILE; do
     if [ ! -r "${!file}" ]; then
         echo "ERROR: $file (${!file}) is not a readable file" >&2
         exit 1
@@ -205,20 +211,50 @@ PY
 bob_custody_keyset="$(custody_keyset "$BOB_COMPOSE_SECRETS_FILE")"
 bare_metal_custody_keyset="$(custody_keyset "$BARE_METAL_COMPOSE_SECRETS_FILE")"
 
+# The registries' introduction custody keyset, as the line of their Compose
+# secret profile states it: a registry offering RFQs refuses to start without a
+# usable keyset, so a profile stating none, or a value that is not a Tink JSON
+# keyset on one single-quoted line, is refused here, before any Secret is
+# written.
+registry_custody_keyset_line="$(python3 -I - "$REGISTRY_CUSTODY_PROFILE_FILE" <<'PY'
+import json
+import sys
+
+path = sys.argv[1]
+setting = "REGISTRY_INTRODUCTION_CUSTODY_KEYSET"
+with open(path, encoding="utf-8") as handle:
+    lines = [line.rstrip("\n") for line in handle if line.startswith(f"{setting}=")]
+if len(lines) != 1:
+    sys.exit(f"ERROR: {path} states no single {setting}")
+value = lines[0].split("=", 1)[1]
+quoted = len(value) >= 2 and value[0] == value[-1] == "'"
+if not quoted or "'" in value[1:-1] or "\\" in value:
+    sys.exit(f"ERROR: {path}: its {setting} is not one single-quoted line")
+try:
+    keyset = json.loads(value[1:-1])
+except ValueError:
+    keyset = None
+if not isinstance(keyset, dict) or not isinstance(keyset.get("primaryKeyId"), int) or not keyset.get("key"):
+    sys.exit(f"ERROR: {path}: its {setting} is not a Tink JSON keyset")
+print(lines[0])
+PY
+)"
+
 # Release 1: the registry, Bob, and the provisioning service.
 credential arkhai-registry-identity "$DEV_ACCOUNT_REGISTRY"
 
 # The registry's secret profile under local-values.yaml: the administrator key
 # every /admin route takes, through which the end-to-end session reads its time
-# source. It is a bearer string, any non-empty value serving, so it is derived
-# as every other key is; config-e2e-secret.yml below repeats it as
-# registry.admin_key.
+# source, and introduction custody's keyset, the Compose stacks' line. The key is
+# a bearer string, any non-empty value serving, so it is derived as every other
+# key is; config-e2e-secret.yml below repeats it as registry.admin_key.
 registry_admin_key="$(key "$DEV_ACCOUNT_REGISTRY_ADMIN")"
 cat >"$work/config-admin.env" <<EOF
 REGISTRY_ADMIN_API_KEY=$registry_admin_key
+$registry_custody_keyset_line
 EOF
 apply arkhai-registry-runtime "config-admin.env=$work/config-admin.env"
-echo "  arkhai-registry-runtime: config-admin.env, REGISTRY_ADMIN_API_KEY, Anvil account $DEV_ACCOUNT_REGISTRY_ADMIN"
+echo "  arkhai-registry-runtime: config-admin.env, REGISTRY_ADMIN_API_KEY (Anvil account $DEV_ACCOUNT_REGISTRY_ADMIN), REGISTRY_INTRODUCTION_CUSTODY_KEYSET from $REGISTRY_CUSTODY_PROFILE_FILE"
 credential arkhai-bob-identity "$DEV_ACCOUNT_BOB"
 credential arkhai-provisioning-identity "$DEV_ACCOUNT_PROVISIONING"
 

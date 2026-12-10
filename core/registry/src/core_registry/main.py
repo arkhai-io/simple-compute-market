@@ -11,11 +11,15 @@ from market_identity import Identity, create_signer
 from sqlalchemy import create_engine
 from core_registry.api import admission
 from core_registry.api.admin_routes import make_time_router
+from core_registry.api.rfq_routes import rfq_refusal_response
 from core_registry.api.routes import router
 from core_registry.config import settings
+from core_registry.custody import open_registry_custody
 from core_registry.db.migrations import require_compatible_database
 from core_registry.api.filter_spec import get_loaded_spec
 from core_registry.registry_descriptor import build_registry_descriptor
+from core_registry.rfq_declaration import current_rfq_declaration
+from core_registry.rfqs import RfqRefused
 
 # Configure logging
 logging.basicConfig(
@@ -101,11 +105,23 @@ async def lifespan(app: FastAPI):
         acquisition_pointer=(settings.registry_descriptor_access_acquisition_pointer),
         account_issuers=settings.account_issuers,
         require_write_api_key=settings.require_write_api_key,
+        rfqs_enabled=settings.rfqs_enabled,
+        introduction_retention_seconds=settings.introduction_retention_seconds,
         recommended_dispute_authorities=(
             settings.registry_descriptor_recommended_dispute_authorities
         ),
     )
     logger.info("Database compatible with the registry's migrations")
+    if settings.rfqs_enabled:
+        # Derived before any route is served: a listing schema the derivation
+        # cannot read refuses startup, naming the property.
+        declaration = current_rfq_declaration()
+        logger.info(
+            "[STARTUP] RFQs offered; declaration %s derived from %s version %s",
+            declaration.etag,
+            declaration.derived_from["id"],
+            declaration.derived_from["version"],
+        )
 
     # Bootstrap a single API key from env if configured AND the table
     # is empty. Lets a private registry start with a known operator
@@ -135,10 +151,34 @@ async def lifespan(app: FastAPI):
                     "[BOOTSTRAP] api_keys table not empty; bootstrap key ignored"
                 )
 
-    logger.info(f"Listing registry server ready on {settings.host}:{settings.port}")
+    # Custody before any route: with RFQs on, the settings refuse a missing or
+    # unusable keyset naming the setting, and a keyset lacking a key a stored
+    # contact names refuses startup naming the key ids; with them off no keyset
+    # is read, and the sweep and the deadline worker keep running so held
+    # contacts still leave on time.
+    registry_custody = open_registry_custody(
+        settings.database_url,
+        keyset=settings.custody_keyset(),
+        retention_seconds=settings.introduction_retention_seconds,
+        deadline_interval_seconds=settings.rfq_deadline_interval_seconds,
+        rfq_retention_seconds=settings.rfq_retention_seconds,
+    )
+    app.state.registry_custody = registry_custody
+    logger.info("[STARTUP] Introduction custody loops: %s", ", ".join(registry_custody.loop_names))
 
-    async with admission.registry_core.sweeping():
-        yield
+    try:
+        if settings.rfqs_enabled:
+            # Nothing past its window or its deadline while the registry was down
+            # is readable once an RFQ route answers.
+            await registry_custody.before_rfqs()
+        logger.info(f"Listing registry server ready on {settings.host}:{settings.port}")
+        async with admission.registry_core.sweeping(), registry_custody.running():
+            yield
+    finally:
+        # Whether startup failed or the registry stopped, nothing controls the
+        # loops now, and their engine is closed.
+        del app.state.registry_custody
+        registry_custody.engine.dispose()
 
     logger.info("Shutting down...")
     logger.info("Shutdown complete")
@@ -169,6 +209,9 @@ api.include_router(router)
 # ``admission_required``, naming what the route grants on; the admission core
 # signs the answer as it signs every answer a route gives.
 api.add_exception_handler(admission.AdmissionRequired, admission.admission_required_response)
+# An RFQ operation the registry refuses answers its code and detail, signed as
+# every answer is.
+api.add_exception_handler(RfqRefused, rfq_refusal_response)
 
 # The time-setting route, mounted only while the source installed above is
 # injected: a wall-time registry serves no such route, and its time is changed
@@ -212,6 +255,13 @@ app = install(
         "/admin/api-keys/{key_id}",
         "/admin/status",
         "/admin/time",
+        "/admin/lifecycle/{loop}/pause",
+        "/admin/lifecycle/{loop}/resume",
+        "/admin/lifecycle/{loop}/run-cycle",
+        "/admin/lifecycle/{loop}/preview",
+        "/admin/introductions/{introduction_id}",
+        "/admin/rfqs/{rfq_id}",
+        "/admin/rfqs/{rfq_id}/takedown",
     ),
 )
 

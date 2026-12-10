@@ -61,6 +61,7 @@ jobs:
           - test-provisioning
           - test-provisioning-iac
           - test-registry
+          - test-registry-postgres
           - test-registry-client
           - test-e2e-unit
           - test-deployment-packaging
@@ -73,6 +74,20 @@ jobs:
           - test-payments-lane-double
           - test-mediation-lane-double
           - test-account-lane-double
+    # The PostgreSQL gate's server, started for its job alone: a service whose
+    # image is empty is not started. Its job finds it in ARKHAI_TEST_POSTGRES_URL.
+    services:
+      postgres:
+        image: ${{ matrix.target == 'test-registry-postgres' && 'postgres:16-alpine' || '' }}
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --host 127.0.0.1 --username test --dbname test"
+          --health-interval 2s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@v4
       - name: Use the repository's declared Python version
@@ -115,6 +130,8 @@ jobs:
           GITLEAKS_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}
           HELM_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}
           COMPOSE_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}
+          ARKHAI_TEST_POSTGRES_URL: ${{ matrix.target == 'test-registry-postgres' && 'postgresql://test:test@127.0.0.1:5432/test' || '' }}
+          POSTGRES_REQUIRED: ${{ matrix.target == 'test-registry-postgres' && '1' || '' }}
         run: make ${{ matrix.target }}
 
   # The frps admission plugin's gate, which needs the network: real frps and frpc,

@@ -64,6 +64,14 @@ config:
   # discovery, gated publishing). See core/registry/src/core_registry/config.py.
   requireReadApiKey: false
   requireWriteApiKey: false
+  # Buyers' requests for compute (RFQs), offered unless turned off
+  # (REGISTRY_RFQS_ENABLED). A registry offering them holds the contacts of their
+  # introductions in introduction custody, encrypted under the Tink keyset its
+  # secret profile carries as REGISTRY_INTRODUCTION_CUSTODY_KEYSET (see
+  # secretProfile below); the registry refuses to start without a usable one,
+  # naming the setting. Off, it serves no RFQ route, reads no keyset, and keeps
+  # redacting what custody still holds as its window passes.
+  rfqsEnabled: true
   # The account services whose certificates the registry authenticates
   # accounts from (REGISTRY_ACCOUNT_ISSUERS), keyed by each https issuer, so an
   # overlay adding an issuer's next key states that issuer alone and null
@@ -88,8 +96,10 @@ config:
 
 # Secret settings, such as the bootstrap API key (REGISTRY_BOOTSTRAP_API_KEY,
 # seeding one write-scoped operator key when the api_keys table is empty at
-# startup) and the shared administrator key (REGISTRY_ADMIN_API_KEY, enabling
-# the /admin/api-keys routes). They arrive as a profile env file,
+# startup), the shared administrator key (REGISTRY_ADMIN_API_KEY, enabling
+# the /admin/api-keys routes) and, while config.rfqsEnabled is on, introduction
+# custody's keyset (REGISTRY_INTRODUCTION_CUSTODY_KEYSET, its Tink JSON
+# single-quoted on one line). They arrive as a profile env file,
 # config-<profile>.env, in an existing Secret -- as External Secrets writes one
 # -- never from values: the chart mounts it beside the rendered profile and
 # appends the profile to ACTIVE_PROFILES, so a setting it states overrides the
