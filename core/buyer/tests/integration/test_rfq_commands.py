@@ -1,16 +1,21 @@
-"""The buyer's ``market rfq create`` refused by a gated registry, and explained.
+"""The ``market rfq`` commands against the registry: a create refused by a gated
+registry, and explained; and an RFQ answered, selected and its introduction read
+by both of its pair.
 
 Application integration: the registry's served application in process, over a
-database its migration chain built, with its write gate on, the account double's
-issuer pinned, and its RFQ routes served as a registry with RFQs on serves them.
-The buyer logs in through the account double, and the ``market`` command runs as
-the console script runs it, its registry client built by the RFQ command module's
-factory over a transport to that application, carrying what the command's
-account attachment decides.
+database its migration chain built, with its RFQ routes served as a registry
+with RFQs on serves them. For the refusal, its write gate is on and the account
+double's issuer pinned, and the buyer logs in through the account double; for
+the introduction, the gate is open and introduction custody is composed over the
+committed development keyset. The ``market`` command runs as the console script
+runs it, its registry client built by the RFQ command module's factory over a
+transport to that application, signing as the owner under ``buyer`` or as the
+respondent under ``seller``.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -50,13 +55,20 @@ from core_buyer.account_certificates import registry_certificates
 from core_buyer.account_login import AccountLogin, CredentialChoice
 from core_registry.api import admission
 from core_registry.api.rfq_routes import router as rfq_router
+from core_registry.config import INTRODUCTION_CUSTODY_KEYSET_SETTING
 from core_registry.config import settings as registry_settings
+from core_registry.custody import open_registry_custody
 from core_registry.db.database import get_db
 from core_registry.db.migrations import migrate_database
 from core_registry.db.models import Rfq
 from core_registry.main import api, app
 
 _URL = "http://registry.test"
+#: The registry's public development keyset, never for a public network.
+_KEYSET = Path(__file__).resolve().parents[4] / "dev-env" / "registry" / "introduction-custody-keyset.json"
+_OWNER = Ed25519Signer(bytes(range(40, 72)))
+_RESPONDENT = Ed25519Signer(bytes(range(120, 152)))
+_RETENTION = {"window_seconds": 2_592_000, "basis": "reveal", "scope": "contacts"}
 _REGISTRY = Ed25519Signer(bytes(range(1, 33)))
 _DOUBLE_ISSUER = AccountIssuer.model_validate({
     "issuer": FIXTURE.issuer,
@@ -134,6 +146,58 @@ def gated_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[
     engine.dispose()
 
 
+@pytest.fixture
+def open_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The registry composed with RFQs on and introduction custody over the
+    development keyset, its write gate open."""
+
+    url = f"sqlite:///{tmp_path / 'registry.db'}"
+    migrate_database(url)
+    engine = create_engine(url, connect_args={"check_same_thread": False})
+    sessions = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+    def served_session():
+        session = sessions()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    admission.bind(signer=_REGISTRY, store=sqlalchemy_replay_store(engine), account_issuers=())
+    monkeypatch.setattr(registry_settings, "require_write_api_key", False)
+    monkeypatch.setattr(registry_settings, "registry_authority_id", "test-registry")
+    api.dependency_overrides[get_db] = served_session
+    served_routes = list(api.router.routes)
+    api.include_router(rfq_router)
+    custody = api.state.registry_custody = open_registry_custody(
+        url,
+        rfqs_enabled=True,
+        keyset_file=str(_KEYSET),
+        keyset_setting=INTRODUCTION_CUSTODY_KEYSET_SETTING,
+        retention_seconds=_RETENTION["window_seconds"],
+        deadline_interval_seconds=300,
+        rfq_retention_seconds=7_776_000,
+    )
+    api.state.registry_descriptor = RegistryDescriptor.model_validate({
+        "access": {"posture": "public"},
+        "authority": {"name": "test-registry", "principals": [_REGISTRY.identity.model_dump(mode="json")]},
+        "baseUrl": _URL,
+        "displayName": "Open registry",
+        "operatorIdentity": "test-operator",
+        "schema": {"id": "compute.market", "version": "10"},
+        "accountIssuers": [],
+        "writeAdmission": {"gated": False},
+        "rfqs": {"offered": True, "retention": _RETENTION},
+    })
+    yield
+    del api.state.registry_descriptor
+    del api.state.registry_custody
+    custody.engine.dispose()
+    api.router.routes[:] = served_routes
+    api.dependency_overrides.pop(get_db, None)
+    engine.dispose()
+
+
 def _compute_domain() -> MarketDomainContract:
     def normalize(value):
         return value
@@ -193,7 +257,9 @@ def test_a_create_refused_for_want_of_a_grant_is_explained_naming_the_issuer_and
     monkeypatch.setattr(
         rfq_cli,
         "registry_client",
-        lambda url: client(registry_certificates(url, read_descriptor=lambda: client().get_registry_descriptor())),
+        lambda url, role="buyer": client(
+            registry_certificates(url, read_descriptor=lambda: client().get_registry_descriptor())
+        ),
     )
     config = tmp_path / "buyer.toml"
     config.write_text("", encoding="utf-8")
@@ -212,3 +278,49 @@ def test_a_create_refused_for_want_of_a_grant_is_explained_naming_the_issuer_and
     assert FIXTURE.issuer in result.output and "market login" in result.output
     with gated_registry() as session:
         assert session.query(Rfq).count() == 0
+
+
+def test_an_rfq_is_answered_selected_and_its_introduction_read_by_both_of_its_pair(
+    tmp_path: Path, open_registry: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def client(url: str, role: str = "buyer") -> SyncRegistryClient:
+        return SyncRegistryClient(
+            url, signer=_OWNER if role == "buyer" else _RESPONDENT, caller_role=role,
+            expected_registries=TrustedIdentitySet(identities=(_REGISTRY.identity,)),
+            registry_authority="test-registry", transport=_Served(),
+        )
+
+    monkeypatch.setattr(rfq_cli, "registry_urls", lambda: [_URL])
+    monkeypatch.setattr(rfq_cli, "registry_client", client)
+    config = tmp_path / "buyer.toml"
+    config.write_text("", encoding="utf-8")
+    buyer_contact, seller_contact = tmp_path / "buyer-contact.json", tmp_path / "seller-contact.json"
+    buyer_contact.write_text('{"email": "buyer@buyer.example.test"}', encoding="utf-8")
+    seller_contact.write_text('{"email": "capacity@seller.example.test"}', encoding="utf-8")
+    app = cli.build_app(domains=[_compute_domain()])
+
+    def market(*arguments: str) -> dict:
+        result = CliRunner().invoke(app, ["--config", str(config), "rfq", *arguments])
+        assert result.exit_code == 0, result.output
+        return json.loads(result.stdout)
+
+    try:
+        created = market("create", "--node-count", "4")
+        responded = market(
+            "respond", created["rfq_id"], "--node-count", "2", "--counterparty", created["buyer_reference"],
+            "--contact-file", str(seller_contact), "--consent", "--json",
+        )
+        selected = market(
+            "select", created["rfq_id"], "--counterparty", responded["respondent_reference"],
+            "--contact-file", str(buyer_contact), "--consent", "--json",
+        )
+        by_respondent = market("introduction", "show", selected["introduction_id"], "--role", "seller", "--json")
+        by_owner = market("introduction", "show", selected["introduction_id"], "--json")
+    finally:
+        set_user_config_path(None)
+
+    assert (responded["state"], responded["node_count"]) == ("pending", 2)
+    assert selected["state"] == "selected"
+    assert by_respondent["counterparty_contact"] == {"email": "buyer@buyer.example.test"}
+    assert by_owner["counterparty_contact"] == {"email": "capacity@seller.example.test"}
+    assert by_owner["retention"] == _RETENTION

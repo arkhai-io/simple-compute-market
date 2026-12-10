@@ -51,6 +51,17 @@ _DETAIL = {
     "responses": [],
     "node_count": 4,
 }
+_RETENTION = {"window_seconds": 2_592_000, "basis": "reveal", "scope": "contacts"}
+_RESPONSE = {
+    "response_id": "resp-1", "rfq_id": "r-1", "respondent_reference": "rp_0456", "state": "pending",
+    "node_count": 2, "created_at": "2026-12-09T14:00:00Z", "introduction_id": None,
+}
+_SELECTED = {**_RESPONSE, "state": "selected", "introduction_id": "i-1"}
+_INTRODUCTION = {
+    "introduction_id": "i-1", "rfq_id": "r-1", "respondent_reference": "rp_0456",
+    "counterparty_contact": {"email": "buyer@buyer.example.test"}, "revealed_at": "2026-12-09T15:00:00Z",
+    "retention": _RETENTION,
+}
 _SUMMARY = {k: _DETAIL[k] for k in ("rfq_id", "state", "created_at", "respond_by", "node_count")}
 _OWN = {"rfq_id": "r-1", "state": "open", "respond_by": _RESPOND_BY, "version": 2,
         "created_at": "2026-12-09T13:05:00Z", "request_id": "req-1"}
@@ -93,11 +104,15 @@ class StandInRegistry:
         self.unreachable: set[tuple[str, str]] = set()
         self.requests: list[httpx.Request] = []
         self.refusals: dict[tuple[str, str], tuple[int, dict]] = {}
+        self.answers: dict[tuple[str, str], tuple[int, dict]] = {}
+        self.roles: list[str] = []
 
     def _answer(self, request: httpx.Request) -> tuple[int, dict]:
         route = (request.method, request.url.path)
         if route in self.refusals:
             return self.refusals[route]
+        if route in self.answers:
+            return self.answers[route]
         if route == ("GET", DESCRIPTOR_PATH):
             return 200, self._descriptor()
         return {
@@ -108,6 +123,17 @@ class StandInRegistry:
             ("GET", "/rfqs/own"): (200, {"items": [_OWN], "count": 1}),
             ("POST", "/rfqs/r-1/deadline"): (200, {**_DETAIL, "version": 3, "respond_by": "2026-12-29T13:05:00Z"}),
             ("POST", "/rfqs/r-1/close"): (200, {**_DETAIL, "state": "closed", "version": 3, "replacement": "r-2"}),
+            ("POST", "/rfqs/r-1/responses"): (201, _RESPONSE),
+            ("POST", "/rfqs/r-1/responses/rp_0456/withdraw"): (200, {**_RESPONSE, "state": "withdrawn"}),
+            ("POST", "/rfqs/r-1/responses/rp_0456/dismiss"): (200, {**_RESPONSE, "state": "dismissed"}),
+            ("GET", "/rfqs/responses/own"): (200, {"items": [{**_RESPONSE, "request_id": "req-2"}], "count": 1}),
+            ("POST", "/rfqs/r-1/select"): (200, _SELECTED),
+            ("GET", "/rfqs/introductions/i-1"): (200, _INTRODUCTION),
+            ("POST", "/rfqs/introductions/i-1/end"): (
+                200,
+                {"code": "introduction_payloads_deleted", "introduction_id": "i-1",
+                 "payloads_deleted_at": "2026-12-09T16:00:00Z"},
+            ),
         }[route]
 
     def transport(self) -> httpx.MockTransport:
@@ -147,7 +173,7 @@ class StandInRegistry:
             "accountIssuers": [],
             "writeAdmission": {"gated": True},
             "rfqs": (
-                {"offered": True, "retention": {"window_seconds": 2_592_000, "basis": "reveal", "scope": "contacts"}}
+                {"offered": True, "retention": _RETENTION}
                 if self.offered
                 else {"offered": False}
             ),
@@ -181,11 +207,12 @@ def _domain(*schema_ids: str) -> MarketDomainContract:
 def registry(monkeypatch) -> StandInRegistry:
     stand_in = StandInRegistry()
 
-    def client(url: str) -> SyncRegistryClient:
+    def client(url: str, role: str = "buyer") -> SyncRegistryClient:
+        stand_in.roles.append(role)
         return SyncRegistryClient(
             url,
             signer=development_signer(),
-            caller_role="buyer",
+            caller_role=role,
             expected_registries=TrustedIdentitySet(identities=(_REGISTRY.identity,)),
             registry_authority="test-registry",
             transport=stand_in.transport(),
@@ -198,11 +225,11 @@ def registry(monkeypatch) -> StandInRegistry:
     return stand_in
 
 
-def _market(tmp_path: Path, *arguments: str, domains=None):
+def _market(tmp_path: Path, *arguments: str, domains=None, input: str | None = None):
     config = tmp_path / "buyer.toml"
     config.write_text("", encoding="utf-8")
     app = build_app(domains=[_domain("compute.market")] if domains is None else domains)
-    return CliRunner().invoke(app, ["--config", str(config), "rfq", *arguments])
+    return CliRunner().invoke(app, ["--config", str(config), "rfq", *arguments], input=input)
 
 
 def _sent(request: httpx.Request) -> dict:
@@ -414,7 +441,7 @@ def test_a_create_that_cannot_reach_the_registry_names_its_request_id(registry, 
 
 
 def test_a_configuration_the_command_cannot_read_is_reported_not_raised(registry, monkeypatch, tmp_path) -> None:
-    def unconfigured(url: str):
+    def unconfigured(url: str, role: str = "buyer"):
         raise RuntimeError("Missing required [registry.authorities] identity pins")
 
     monkeypatch.setattr(rfq_cli, "registry_client", unconfigured)
@@ -423,3 +450,188 @@ def test_a_configuration_the_command_cannot_read_is_reported_not_raised(registry
 
     assert result.exit_code == 2
     assert "Missing required [registry.authorities] identity pins" in result.output
+
+
+# -- Responding, selecting and introductions ---------------------------------------
+
+
+def _contact_file(tmp_path: Path, contact: dict | None = None) -> Path:
+    path = tmp_path / "contact.json"
+    path.write_text(json.dumps(contact or {"email": "capacity@seller.example.test"}), encoding="utf-8")
+    return path
+
+
+def _posted(registry: StandInRegistry, path: str) -> list[httpx.Request]:
+    return [request for request in registry.requests if request.method == "POST" and request.url.path == path]
+
+
+def test_a_respond_shows_what_it_consents_to_and_sends_once_confirmed(registry, monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(rfq_cli, "interactive", lambda: True)
+
+    result = _market(
+        tmp_path, "respond", "r-1", "--node-count", "2", "--contact-file", str(_contact_file(tmp_path)), input="y\n"
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "share this contact with br_0123" in result.output
+    assert "email: capacity@seller.example.test" in result.output
+    assert "retention: 2592000 seconds, basis reveal, scope contacts" in result.output
+    assert "latest deadline: 2027-03-09T13:05:00Z" in result.output
+    assert "response rp_0456 to RFQ r-1 is pending" in result.output
+    (sent,) = _posted(registry, "/rfqs/r-1/responses")
+    assert _sent(sent) == {
+        "counterparty": "br_0123",
+        "consent": True,
+        "disclosed": {"retention": _RETENTION, "latest_respond_by": "2027-03-09T13:05:00Z"},
+        "contact": {"email": "capacity@seller.example.test"},
+        "node_count": 2,
+    }
+    assert registry.roles == ["seller"]
+
+
+def test_a_respond_declined_at_the_terminal_sends_nothing(registry, monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(rfq_cli, "interactive", lambda: True)
+
+    result = _market(tmp_path, "respond", "r-1", "--contact-file", str(_contact_file(tmp_path)), input="n\n")
+
+    assert result.exit_code == 1
+    assert "nothing was sent" in result.output
+    assert _posted(registry, "/rfqs/r-1/responses") == []
+
+
+@pytest.mark.parametrize("omitted", ["--consent", "--counterparty", "--contact-file"])
+def test_a_respond_without_a_terminal_missing_an_input_sends_nothing_and_names_it(registry, tmp_path, omitted) -> None:
+    arguments = {"--counterparty": ["--counterparty", "br_0123"],
+                 "--contact-file": ["--contact-file", str(_contact_file(tmp_path))], "--consent": ["--consent"]}
+    given = [item for flag, items in arguments.items() if flag != omitted for item in items]
+
+    result = _market(tmp_path, "respond", "r-1", *given)
+
+    assert result.exit_code == 2
+    assert f"with {omitted}; nothing was sent" in result.output
+    assert registry.requests == []
+
+
+def test_a_respond_without_a_terminal_echoes_the_disclosure_and_answers_in_json(registry, tmp_path) -> None:
+    result = _market(
+        tmp_path, "respond", "r-1", "--counterparty", "br_0123", "--contact-file", str(_contact_file(tmp_path)),
+        "--consent", "--json",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "consenting to share a contact with br_0123" in result.stderr
+    assert "retention: 2592000 seconds" in result.stderr
+    answer = json.loads(result.stdout)
+    (sent,) = _posted(registry, "/rfqs/r-1/responses")
+    assert answer == {**_RESPONSE, "request_id": sent.headers["Market-Request-ID"]}
+    assert registry.roles == ["seller"]
+
+
+@pytest.mark.parametrize(
+    ("current", "named", "shown", "unchanged"),
+    [
+        (
+            {"retention": {**_RETENTION, "window_seconds": 604_800}, "latest_respond_by": "2027-03-09T13:05:00Z"},
+            "the contact retention changed", "retention: 604800 seconds", "latest deadline",
+        ),
+        (
+            {"retention": _RETENTION, "latest_respond_by": "2027-02-01T00:00:00Z"},
+            "the RFQ's latest deadline changed", "latest deadline: 2027-02-01T00:00:00Z", "retention:",
+        ),
+    ],
+)
+def test_a_stale_consent_is_explained_naming_what_changed(registry, tmp_path, current, named, shown, unchanged) -> None:
+    registry.refusals[("POST", "/rfqs/r-1/responses")] = (
+        409, {"code": "stale_disclosure", "detail": "What the response consents to has changed", "disclosed": current}
+    )
+
+    result = _market(
+        tmp_path, "respond", "r-1", "--counterparty", "br_0123", "--contact-file", str(_contact_file(tmp_path)),
+        "--consent",
+    )
+
+    assert result.exit_code == 1
+    explained = result.stderr.split("stale_disclosure", 1)[1]
+    assert f"{named} since you consented" in explained and shown in explained
+    assert unchanged not in explained
+
+
+def test_a_changed_counterparty_is_explained_naming_the_rfq_s_reference(registry, tmp_path) -> None:
+    registry.refusals[("POST", "/rfqs/r-1/responses")] = (
+        409, {"code": "rfq_counterparty_changed", "detail": "Not the RFQ's buyer reference", "counterparty": "br_0123"}
+    )
+
+    result = _market(
+        tmp_path, "respond", "r-1", "--counterparty", "br_other", "--contact-file", str(_contact_file(tmp_path)),
+        "--consent",
+    )
+
+    assert result.exit_code == 1
+    assert "the RFQ's buyer reference is br_0123" in result.output
+
+
+def test_a_select_shares_the_owner_s_contact_with_the_named_respondent(registry, tmp_path) -> None:
+    contact = _contact_file(tmp_path, {"email": "buyer@buyer.example.test"})
+
+    result = _market(
+        tmp_path, "select", "r-1", "--counterparty", "rp_0456", "--contact-file", str(contact), "--consent", "--json"
+    )
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == _SELECTED
+    (sent,) = _posted(registry, "/rfqs/r-1/select")
+    assert _sent(sent) == {
+        "counterparty": "rp_0456",
+        "consent": True,
+        "disclosed": {"retention": _RETENTION},
+        "contact": {"email": "buyer@buyer.example.test"},
+    }
+    assert registry.roles == ["buyer"]
+
+
+def test_a_select_at_a_terminal_shows_what_it_consents_to_and_a_decline_sends_nothing(
+    registry, monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setattr(rfq_cli, "interactive", lambda: True)
+    contact = _contact_file(tmp_path, {"email": "buyer@buyer.example.test"})
+
+    result = _market(tmp_path, "select", "r-1", "--counterparty", "rp_0456", "--contact-file", str(contact), input="n\n")
+
+    assert result.exit_code == 1
+    assert "share this contact with rp_0456, the respondent to RFQ r-1" in result.output
+    assert "email: buyer@buyer.example.test" in result.output
+    assert "retention: 2592000 seconds, basis reveal, scope contacts" in result.output
+    assert "nothing was sent" in result.output
+    assert _posted(registry, "/rfqs/r-1/select") == []
+
+
+def test_withdraw_responses_and_dismiss_sign_under_each_part_s_role(registry, tmp_path) -> None:
+    withdrawn = _market(tmp_path, "withdraw", "r-1", "rp_0456")
+    listed = _market(tmp_path, "responses")
+    dismissed = _market(tmp_path, "dismiss", "r-1", "rp_0456")
+
+    assert json.loads(withdrawn.output)["state"] == "withdrawn"
+    assert json.loads(listed.output)["items"][0]["request_id"] == "req-2"
+    assert json.loads(dismissed.output)["state"] == "dismissed"
+    assert registry.roles == ["seller", "seller", "buyer"]
+
+
+def test_an_introduction_is_shown_and_ended_under_the_part_named(registry, tmp_path) -> None:
+    shown = _market(tmp_path, "introduction", "show", "i-1", "--role", "seller")
+    as_json = _market(tmp_path, "introduction", "show", "i-1", "--json")
+    ended = _market(tmp_path, "introduction", "end", "i-1", "--role", "seller")
+
+    assert shown.exit_code == 0, shown.output
+    assert "email: buyer@buyer.example.test" in shown.output
+    assert "retention: 2592000 seconds" in shown.output
+    assert json.loads(as_json.stdout)["counterparty_contact"] == {"email": "buyer@buyer.example.test"}
+    assert json.loads(ended.output)["payloads_deleted_at"] == "2026-12-09T16:00:00Z"
+    assert registry.roles == ["seller", "buyer", "seller"]
+
+
+def test_show_lists_the_responses_its_reader_may_see(registry, tmp_path) -> None:
+    registry.answers[("GET", "/rfqs/r-1")] = (200, {**_DETAIL, "responses": [_RESPONSE]})
+
+    result = _market(tmp_path, "show", "r-1")
+
+    assert json.loads(result.output)["responses"] == [_RESPONSE]

@@ -462,7 +462,7 @@ class RfqResponses:
         ).first()
         if found is None:
             raise _introduction_not_found()
-        response, rfq = found.tuple()
+        response, rfq = found
         if reader not in (rfq.owner_principal, response.respondent_principal):
             raise _introduction_not_found()
         return response, rfq
