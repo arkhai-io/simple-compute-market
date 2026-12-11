@@ -1,5 +1,9 @@
 # Design
 
+Archived 2026-12-11 as superseded in part, without implementation and with `--skip-specs`; `proposal.md`'s "Disposition" says what was delivered elsewhere, what passed to which owner, and why the delta is not merged. No design session was held: below are the proposal's design notes as written on 2026-08-06 and last amended on 2026-11-04, kept as history and not corrected.
+
+Of its decisions, "The idempotency key generalizes rather than being replaced" and "Unresolved reserve replay is not a fresh placement" are delivered, in another form, by `unify-compute-delivery-path` and `redesign-authenticated-requests`, and step 3 of the migration plan with them. The expiry decisions pass with the due-hold index to the change the Disposition names, and the retention decision and both open questions to the unowned row it names. Three statements below are false of the code and the guidance today: the terminal states are `released` and `force_released`, `provisioning_failed` being no state; lazy expiry commits what it lapses before the decision transaction begins, so the two are not one transaction; and a migration fails forward, so no step is rolled back by reverting code.
+
 ## Context
 
 Verified by inspection 2026-08-06; re-verify before implementing.
