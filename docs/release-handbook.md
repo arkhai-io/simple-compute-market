@@ -56,7 +56,8 @@ now do since the last merge to `main`, and is built in this order:
 
 1. **The roadmap's goals.** Each goal's value statement in
    [`ROADMAP.md`](development/ROADMAP.md) says what its delivered work is worth to a
-   user. The description is organized by goal and opens each section with that value.
+   user. The description is organized by goal and opens each section with that value,
+   in one plain line.
 2. **The archived changes.** Every change archived since the last merge to `main` is
    placed under the goal it serves, from its proposal's Why and What Changes.
 3. **The merged pull requests.** The pull requests merged into `dev` in that window
@@ -81,11 +82,41 @@ The description has these sections, in order:
   resolved.
 
 Work on how the repository adopts the change workflow, on its guidance, and on agent
-tooling is not a user
-feature; it is mentioned briefly under operations, if at all. Like every description
-here, it is public
+tooling is not a user feature. Internal work a contributor would want to know of goes
+in a collapsed "For contributors" section after the merge notes, if anywhere. Like
+every description here, it is public
 ([`repository-content.md`](guidance/engineering/repository-content.md)): it names
 what a user can see, never a private deployment, host or project.
+
+### How the notes read
+
+The notes are written as
+[`releasing.md`, "Release notes are written for the release's users"](guidance/engineering/releasing.md#release-notes-are-written-for-the-releases-users)
+asks, in this form:
+
+- **The headline.** Each feature after "It is the first release where:" is one bullet
+  that opens in bold with what a seller or buyer can now do, in their words, and names
+  its goal in parentheses. A line after the list says the sections follow the goals in
+  the roadmap.
+- **Upgrade notes.** The heading carries ⚠️. Each bullet opens in bold with what the
+  operator must do or expect, such as "**Upgrade every service and client together.**",
+  then says why and how in a sentence or two.
+- **Goal sections.** Each opens with the goal's value in one italic line,
+  *Value: …*, said plainly rather than quoted from the roadmap. Its line items are
+  grouped by who uses them, such as **For buyers**, **For sellers** or **For registry
+  operators**. Each item opens in bold with what that reader can now do, and names the
+  command, flag or setting they would use. A goal with no work a user sees in this
+  release has no section.
+- **Known limits.** Each limit opens in bold with what a user meets, such as "**RFQ
+  search slows as open RFQs pile up.**", and does not name the change that will lift
+  it.
+- **No internal names.** Line items name no change, package path, kit, specification
+  or pull request. Those belong to the "For contributors" section.
+- **Layout.** A horizontal rule separates the sections.
+
+The merge commit's message is the pull request's title alone, such as `Release: merge
+dev into main for marketplace <semver> (#<number>)`: the notes live in the pull
+request.
 
 ## Loading a release candidate
 
@@ -103,8 +134,8 @@ make load-candidate AR_PROJECT=<project> AR_LOCATION=<region>
 The root publishing targets, this one among them, require explicit `AR_PROJECT` and
 `AR_LOCATION`, supplied on the make command line or in the environment. `AR_PREFIX`
 defaults to `AR_PROJECT` and names the repositories: `<prefix>-docker` for images,
-`<prefix>-cli` for the binary, and `<prefix>-candidates`, the candidate store, for the
-wheels and the chart package. `AR_CANDIDATES` names another generic repository as the
+and `<prefix>-cli`, the candidate store, a generic repository for the wheels, the
+chart package and the binary. `AR_GENERIC` names another generic repository as the
 candidate store. The candidate store is provisioned outside this repository. In one
 invocation, in this order, the load (`scripts/load_candidate.py`):
 
@@ -119,10 +150,10 @@ invocation, in this order, the load (`scripts/load_candidate.py`):
    and every declared component was built;
 4. deletes the revision's stored `wheelhouse`, `chart` and binary versions, all of
    them, before uploading any;
-5. uploads the declared wheels as generic package `wheelhouse` and the chart package as
-   `chart`, version `<rev9>`, in the candidate store, the binary as package `market` in
-   `<prefix>-cli`, and pushes every declared image and development image as
-   `arkhai:<name>-<rev9>` beside its bare tag.
+5. uploads the declared wheels as generic package `wheelhouse`, the chart package as
+   `chart` and the binary as `market`, version `<rev9>`, in the candidate store, and
+   pushes every declared image and development image as `arkhai:<name>-<rev9>` beside
+   its bare tag.
 
 Confirm that the version check's summary, which names every tag it compared, names the
 newest marketplace release.

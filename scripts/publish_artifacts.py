@@ -99,10 +99,13 @@ def upload_generic(destination: Destination, repository: str, package: str, vers
 
 
 def upload_binaries(destination: Destination, binaries: Iterable[Binary], suffix: str,
-                    root: Path = REPO_ROOT, run: Run = subprocess.run) -> None:
+                    root: Path = REPO_ROOT, run: Run = subprocess.run,
+                    repository: str | None = None) -> None:
+    """Upload each binary as the generic package of its name, to `repository`, or
+    `<prefix>-cli` when none is named."""
     for binary in binaries:
-        upload_generic(destination, destination.repository("cli"), binary.name, suffix,
-                       root / binary.path, run)
+        upload_generic(destination, repository or destination.repository("cli"),
+                       binary.name, suffix, root / binary.path, run)
 
 
 def main(argv: list[str] | None = None, run: Run = subprocess.run,
