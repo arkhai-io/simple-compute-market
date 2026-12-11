@@ -91,11 +91,14 @@ Design phase; not planned.
   owns it.
 - **A mechanism-named seam on the neutral lifespan.** *Gates the executable-assembly
   step.* `core_storefront.app_lifecycle.StorefrontLifecycleCallbacks` has a
-  `build_alkahest_clients` field, and every storefront root fills it by reading its
-  own `[Settlement].alkahest` section and wallet configuration and calling
-  `market_storefront_kit.build_alkahest_clients`
+  `build_alkahest_clients` field, which no storefront fills: nothing but that module's
+  own test imports it. Every storefront root reads its own `[Settlement].alkahest`
+  section and wallet configuration into an `AlkahestClientPolicy` and hands
+  `market_storefront_kit.alkahest_client_constructor` to the Alkahest chain probe in
+  `kit/alkahest`, which constructs each chain's client
   (`vms/storefront/server.py`, `apicredits/storefront/server.py`,
-  `bare_metal/storefront/runtime.py`). That factory, `kit/storefront/src/market_storefront_kit/alkahest_clients.py`,
+  `bare_metal/storefront/runtime.py`); `market_storefront_kit.build_alkahest_clients`
+  has no production caller. That factory, `kit/storefront/src/market_storefront_kit/alkahest_clients.py`,
   is why `kit/storefront` declares `arkhai-kit-alkahest` and `alkahest-py`, which the
   kit-areas text forbids and `ARCHITECTURE.md` records as a divergence: a kit that is
   not the Alkahest kit holds Alkahest in its scope. Arkhai payments and contact

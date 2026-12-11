@@ -1,5 +1,9 @@
 # Design
 
+Archived 2026-12-11 as delivered, in a documentation pass outside the workflow's closeout steps, with no closeout review. "Context" through "Open Questions" below are the design as written in August 2026: "Context" describes the system before the change, the decisions describe the plan, and "Implementation and drift record (2026-08-15)" describes what was built. Notes dated 2026-12-11 say where the code differs today, and "Disposition of the original delta requirements" at the end says where each requirement's rule lives.
+
+The change landed on 2026-08-15 in `d858d8ac6`, and its two requirements were written into `openspec/specs/market-composition/spec.md` by hand in that commit. Of its two proving concerns, the storefronts use the watchdog's sweep under the kit's loop controller, and hand the chain factory's per-chain constructor to the Alkahest chain probe in `kit/alkahest`; the loop and the eager factory this change shipped have no production caller. Those two functions, one function-level import, the factory's unexplained lazy SDK load, and the VM storefront's hand-built chain client in `escrow show` are the leftovers, each with its owner in `proposal.md`, "Disposition (2026-12-11)".
+
 ## Context
 
 Verified 2026-08-06; re-verify before implementing.
@@ -8,6 +12,8 @@ Verified 2026-08-06; re-verify before implementing.
   `apicredits_storefront` 33 files / 3,786 lines; `arkhai_bare_metal_storefront` 14
   files / 1,930 lines.
 - API credits reimplements eight VM storefront concerns; bare metal carries none of the two this change extracts and composes both from `kit/storefront`.
+  *2026-12-11:* these sizes and the count of eight are the measurement of 2026-08-06
+  (`proposal.md`, the note under its table, gives today's).
 - Kit packages carry almost no domain vocabulary already: `kit/policy`, `kit/identity`,
   `kit/fulfillment`, `kit/config`, and `kit/alkahest` have none at all. The layering
   discipline holds where kit has been used; the problem is the concerns that never
@@ -79,6 +85,17 @@ build/start/stop callbacks, ordered routers and middleware, and app metadata.
 The kit checks contract object identity across the app and lifespan container;
 there is no module-global domain fallback.
 
+*2026-12-11:* the composition object differs today in two ways. It also carries
+the frozen domain registry and the selected binding
+(`kit/storefront/src/market_storefront_kit/composition.py:63-72`), which
+`multi-domain-storefront-composition`'s merge added on the same day. And its
+route contribution carries no middleware: `StorefrontRouteHooks` holds the
+ordered routers, the admission core every one of their routes admits through,
+and the paths served unauthenticated (`composition.py:49-60`), and the builder
+wraps the application in that core (`composition.py:179-200`). The middleware
+field was removed on 2026-11-30 (`54c42b687`). The identity checks stand
+(`composition.py:79-84`, `119-123`, `142-146`).
+
 The Alkahest copies agreed on failure isolation but differed in readiness
 inputs. VM required both wallet address and private key; API credits required
 only its private key. The shared factory therefore owns network/address
@@ -86,6 +103,18 @@ resolution, construction, and per-chain warning/skip control flow, while each
 root contributes its own missing-requirements tuple. This preserves both
 readiness policies. Bare metal contributes its environment-derived private key
 and chain table to the same factory.
+
+*2026-12-11:* the kit still owns network and address resolution and
+construction, as the per-chain constructor `alkahest_client_constructor`
+(`kit/storefront/src/market_storefront_kit/alkahest_clients.py:61-100`), and
+each root still contributes its own readiness policy. The per-chain
+warning-and-skip control flow is the Alkahest chain probe's since 2026-10-27
+(`704ad0b7c`): each root hands the constructor to `AlkahestChainProbe`, which
+isolates each chain's construction
+(`kit/alkahest/src/market_alkahest/chain_probe.py:326`). The factory described
+above, `build_alkahest_clients` (`alkahest_clients.py:103-152`), has no
+production caller. Bare metal's private key and chain table come from its typed
+settings, not from environment variables.
 
 The watchdog copies differed in timestamp parsing, loop diagnostics, and API
 credits' effective cadence: its old loop slept for a hard-coded 15 seconds
@@ -95,6 +124,17 @@ flags remain domain supplied. API credits deliberately adopts its documented
 `negotiation_watchdog_interval` setting (60 seconds by default) rather than the
 unreported hard-coded cadence; VM preserves its configured 60-second default,
 and bare metal gains environment-supplied timeout and interval values.
+
+*2026-12-11:* the sweep, with its timestamp parsing and per-row failure
+isolation, is what the storefronts use today: `sweep_stale_negotiations`
+(`kit/storefront/src/market_storefront_kit/negotiation_watchdog.py:102-163`),
+called from a step each storefront holds in the kit's loop controller, which
+owns the cadence since 2026-10-20 (`ed8eaddd4`). The kit's own loop,
+`run_negotiation_watchdog` (`negotiation_watchdog.py:171-242`), has no
+production caller, and neither have the two policy fields only it reads,
+`initial_delay_seconds` and `log_loop_start`. Bare metal's timeout and interval
+are typed settings
+(`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/runtime.py:142-147`).
 
 ## Risks / Trade-offs
 
@@ -132,6 +172,12 @@ dependency edges narrow: a domain that has no settlement mechanism does not impo
 the settlement runtime, and the composition root names exactly the clusters it
 composes.
 
+*2026-12-11:* `kit/storefront` holds more than those three today — the loop
+controller, the lifecycle and deal-control route services, and the trading
+pause among them — and the storefront-side kits beside it also include
+`kit/pool-overrides` and `kit/deal-servicing` (`docs/development/ARCHITECTURE.md`,
+"Kit areas").
+
 ## Open Questions
 
 None. Whether the VM storefront's size hid concerns worth extracting is answered:
@@ -140,3 +186,23 @@ None. Whether the VM storefront's size hid concerns worth extracting is answered
 residue every storefront duplicates are the next extraction wave
 (`kit-owned-storefront-shell`, `kit-owned-listing-and-fulfillment-lifecycles`,
 `kit-owned-storefront-auth-and-persistence`).
+
+*2026-12-11:* `site_projection_cache` is extracted: `share-site-projection-state`,
+archived 2026-10-19, did it. The three changes named remain open.
+
+## Disposition of the original delta requirements
+
+The delta written with the proposal added two requirements to `market-composition`. It was not merged: on 2026-08-15 the permanent specification received both, written by hand under the same two titles and in other words, and the archive refuses to add a requirement whose title is already present. The archive merges one corrective delta in its place. Each original requirement, and where its rule lives:
+
+| Original delta requirement | Where its rule lives |
+|---|---|
+| ADDED "Cross-cutting storefront runtime is kit-owned" | The permanent requirement of the same title, as the corrective delta modifies it. The original's scenario "A mechanism differs in control flow between domains" is the scenario "Existing copies have drifted" of "An extracted concern leaves no domain-local implementation"; its rule that kit depends downward only is "From-below kit dependencies" |
+| ADDED "An extracted concern leaves no domain-local implementation" | The permanent requirement of the same title, reworded, which also requires that the extracted mechanism keep the domain's configured timing, terminal vocabulary, readiness, and client construction behaviour. No delta: its text holds today |
+
+The corrective delta changes three things in "Cross-cutting storefront runtime is kit-owned" and nothing else:
+
+- "MUST live in the storefront kit" becomes "MUST live in a kit, or in its family's kit where it speaks one market family's vocabulary". Extracted storefront mechanisms live in several kits, and one that speaks the compute family's vocabulary belongs in the family's kit (`docs/guidance/repository/family-kits.md`).
+- What a domain supplies gains "the admission core its routes admit through", which the composition requires of every route contribution.
+- The scenario "A new domain composes a storefront" no longer names middleware, which the composition does not take: a domain supplies "an app description, service/container lifecycle hooks, and its ordered routes with the admission core they admit through, around its validated contract".
+
+Two sentences of the companion's "Storefront composition kit" (`openspec/specs/market-composition/architecture.md`) had gone stale the same way and were corrected by hand in the same pass: the "ordered route and middleware contribution", and that the kit places the registry in application state, which the core storefront shell does.

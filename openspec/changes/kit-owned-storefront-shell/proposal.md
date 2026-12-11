@@ -56,6 +56,29 @@ domain; and a fourth compute domain would begin by copying a shell.
     importers. Make `test_migrated_storefront_wheels_require_negotiation_runtime`
     (`domains/apicredits/tests/test_distribution.py`) cover bare metal's storefront
     wheel, which requires the kit too.
+- Take three small leftovers of `kit-storefront-composition-seam`, archived 2026-12-11:
+  - The kit's own watchdog loop has no production caller: every storefront runs
+    `sweep_stale_negotiations` from a step under the loop controller. Remove
+    `run_negotiation_watchdog`
+    (`kit/storefront/src/market_storefront_kit/negotiation_watchdog.py:171-242`), the
+    two `NegotiationWatchdogPolicy` fields only it reads, `initial_delay_seconds` and
+    `log_loop_start` (`negotiation_watchdog.py:46-47`), the API-credit storefront's
+    setting of `log_loop_start`
+    (`domains/apicredits/storefront/src/apicredits_storefront/lifecycle_steps.py:126`),
+    the loop's export (`kit/storefront/src/market_storefront_kit/__init__.py:60`,
+    `:112`), and the four tests that drive it
+    (`kit/storefront/tests/unit/test_negotiation_watchdog.py:219-311`).
+  - The kit's eager chain factory has no production caller: every storefront root
+    hands `alkahest_client_constructor` to the Alkahest chain probe. Remove
+    `build_alkahest_clients`
+    (`kit/storefront/src/market_storefront_kit/alkahest_clients.py:103-152`), its export
+    (`__init__.py:7`, `:104`), and the three tests that drive it
+    (`kit/storefront/tests/unit/test_alkahest_clients.py:32`, `:67`, `:137`), with
+    whatever `design.md`'s question on the Alkahest lifespan seam settles for the
+    constructor.
+  - `build_storefront_lifespan` imports `asynccontextmanager` inside the function
+    (`kit/storefront/src/market_storefront_kit/composition.py:125`) with no recorded
+    reason. Move it to module level.
 - Take the API-credit storefront's module getter from
   `bare-metal-and-credits-domain-stacks`, archived 2026-12-11 (its `tasks.md`, section
   4a). The API-credit storefront's `ListingService.publish_from_quota` reads its domain
@@ -125,12 +148,15 @@ The paths this change creates, each marked possible where its design decides whe
 
 ## Dependencies and Related Changes
 
-- Depends on `kit-storefront-composition-seam` for the seam and the extraction rule,
-  and on the negotiation, settlement, and capacity/publication kits, whose hooks the
-  shared routes dispatch to.
+- Builds on the seam `kit-storefront-composition-seam` (archived 2026-12-11)
+  established and on the extraction rule, `market-composition`'s "An extracted concern
+  leaves no domain-local implementation", and depends on the negotiation, settlement,
+  and capacity/publication kits, whose hooks the shared routes dispatch to.
 - Depends on `kit-owned-storefront-loop-lifecycle`, carved out of this change, for the
   kit loop controller and lifecycle route service.
 - Took three small code leftovers from `kit-owned-negotiation-runtime` when it was
+  archived as delivered on 2026-12-11; "What Changes" lists them.
+- Took three small code leftovers from `kit-storefront-composition-seam` when it was
   archived as delivered on 2026-12-11; "What Changes" lists them.
 - Took the API-credit storefront's module getter from
   `bare-metal-and-credits-domain-stacks` when it was archived as delivered in part on

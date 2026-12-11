@@ -138,11 +138,12 @@ Extracting that machinery into kit changes what adding a domain means. A Kuberne
 
 **Current state.** Kit's layering discipline now includes `kit/storefront`,
 `kit/negotiation-runtime`, `kit/settlement-runtime`, and
-`kit/capacity-publication`. The storefront kit owns application/lifespan
-assembly, container construction, route and middleware contribution, Alkahest
-client construction, and the stale-negotiation watchdog; VM and API-credit
-storefronts contribute their domain routes and timing, while bare metal
-composes the shared watchdog and chain factory.
+`kit/capacity-publication`. The storefront kit owns application and lifespan
+assembly around one exact registered contract, Alkahest client construction,
+and the stale-negotiation sweep. The VM, API-credit and bare-metal storefronts
+each contribute the hooks that build, start and stop their service container,
+their ordered routes with the admission core those routes admit through, and
+their timing, and each composes the shared sweep and chain-client construction.
 
 The negotiation kit owns signed round ordering, canonical-principal and
 terminal-state guards, durable transcript recovery, and the acceptance
@@ -217,18 +218,6 @@ The domain layer's own structure is better than the duplication suggests. All th
 | The typed lifecycle clients name no seller command but a notice and take no request ID, so the storefronts' and `kit/deal-servicing`'s exact-retry tests send those requests through the storefront client's generic transport or sign them raw | Unowned — needs a new change |
 | CLI tests replace library names, names a command module imports, or names inside core, rather than the module's own factories | Unowned — needs a new change. A command module's factory functions are its one test seam ([`testing-python.md`](../guidance/engineering/testing-python.md#a-command-modules-factories-are-its-seam)); the bare-metal buyer CLI has that shape, and every other CLI's tests, and the bare-metal buyer package's older unit test, still patch around it |
 | API credits classifies an unknown mechanism with its own predicate rather than the kit's `MechanismReadiness.unknown`; VM's text `settlement status` prints each blocker's code and message but not its kind, which only its JSON carries; API-credit tests leak dotted `settings_overrides` keys; and no test covers a typed-client VM settle after a listing change, contact exchange's blockers beside `disabled`, or API credits' `negotiate` run-log recording and `--from` carry-forward | Unowned — needs a new change |
-
-**Design promotion (2026-08-15).** `kit-storefront-composition-seam`,
-`kit-owned-negotiation-runtime`, and `kit-owned-capacity-and-publication` are now
-implemented by `kit/storefront`, `kit/negotiation-runtime`, and
-`kit/capacity-publication` and recorded permanently in the market composition,
-negotiation, and storefront-publication specifications and architecture. VM and
-API credits preserve their one-domain route and timing behavior through
-explicit storefront contributions, inject domain hooks into the shared
-negotiation lifecycle, and use the shared durable capacity/publication binding;
-bare metal composes the previously missing watchdog and chain factory and the
-same capacity seams. The remaining multi-domain, domain-stack, and live
-settlement qualification gaps build on these seams rather than reopening them.
 
 API-credit issuance uses canonical principal ownership, deterministic fulfillment/grant identities, request digests, unknown-outcome retrieval, and a private credential result channel. Arkhai payment receipts gate issuance; Alkahest retains its own condition and collection path.
 

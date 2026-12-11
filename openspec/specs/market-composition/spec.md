@@ -301,11 +301,12 @@ A storefront composition root MUST discover and validate a non-empty configured 
 
 Storefront functionality that differs between market domains only in which
 immutable domain hooks it invokes and which configuration values it reads MUST
-live in the storefront kit and be composed by a domain, not reimplemented in
-the domain layer. A domain MUST supply its validated contract, service
-lifecycle hooks, route contribution, and configuration explicitly. The shared
-runtime MUST NOT discover a contract through module-global state, import a
-concrete domain, or depend on a deployed service.
+live in a kit, or in its family's kit where it speaks one market family's
+vocabulary, and be composed by a domain, not reimplemented in the domain layer.
+A domain MUST supply its validated contract, service lifecycle hooks, route
+contribution, the admission core its routes admit through, and configuration
+explicitly. The shared runtime MUST NOT discover a contract through
+module-global state, import a concrete domain, or depend on a deployed service.
 
 #### Scenario: Two domains need the same storefront mechanism
 
@@ -316,8 +317,9 @@ concrete domain, or depend on a deployed service.
 
 #### Scenario: A new domain composes a storefront
 
-- **WHEN** a domain supplies an app description, service/container lifecycle,
-  ordered routes, and middleware around its validated contract
+- **WHEN** a domain supplies an app description, service/container lifecycle
+  hooks, and its ordered routes with the admission core they admit through,
+  around its validated contract
 - **THEN** the shared shell carries that exact contract through application
   state and the lifespan-owned container without a global resolver
 

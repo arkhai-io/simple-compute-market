@@ -63,6 +63,15 @@ Escrow is Alkahest's model, but it still sits in shared carriers. `SettlementObl
     `build_alkahest_clients` callback on `core_storefront.app_lifecycle`, become
     the Alkahest registration's typed resource model; see
     `kit-owned-storefront-shell`'s design for which change lands the lifespan step.
+  - The VM storefront's `escrow show` command builds its chain client by hand
+    (`domains/vms/storefront/src/market_storefront/groups/escrow.py:384-399`),
+    repeating the four steps of the factory's per-chain constructor
+    (`kit/storefront/src/market_storefront_kit/alkahest_clients.py:89-98`). It
+    constructs through the moved factory instead. The factory loads the Alkahest SDK
+    inside a function (`_load_dependencies`, `alkahest_clients.py:38-51`) with no
+    comment giving the reason; where the factory lands, the load moves to module
+    level or its reason is recorded. Both are leftovers of
+    `kit-storefront-composition-seam`, archived 2026-12-11.
   - `market_core.schemas`'s Alkahest-named escrow fields leave with
     `SettlementObligation`'s, which the first bullet above already moves.
   - `kit/config`'s settlement migration (`market_config/settlement_migration.py`)
@@ -105,6 +114,7 @@ Escrow is Alkahest's model, but it still sits in shared carriers. `SettlementObl
 ## Dependencies
 
 - `route-settlement-by-mechanism` (archived 2026-10-09): stages must exist before the escrow branch they replace can be removed.
+- Took two small code leftovers from `kit-storefront-composition-seam` when it was archived as delivered on 2026-12-11; "What Changes" lists them with the client factory.
 
 ## Compatibility
 

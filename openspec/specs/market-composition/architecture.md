@@ -269,10 +269,12 @@ role-composition layer between the common schema-opaque storefront executable
 and the lower core storefront shell. A composition supplies the frozen
 `StorefrontDomainRegistry`, one selected durable binding, the exact registered
 `MarketDomainContract`, immutable service/container lifecycle callbacks, and
-an ordered route and middleware contribution. The kit places the registry in
-application state, builds the lifespan-owned container against the selected
-contract, and rejects even an equal contract reconstructed outside the
-registry. Domain codecs, negotiation policy, settlement, fulfillment, and
+an ordered route contribution with the admission core its routes admit
+through. The core storefront shell places the registry's projection in
+application state. The kit places the selected binding and the lifespan-owned
+container there, has the domain's build hook construct that container against
+the selected contract, and rejects even an equal contract reconstructed outside
+the registry. Domain codecs, negotiation policy, settlement, fulfillment, and
 publication semantics remain behind registered hooks; the kit never looks them
 up globally or interprets their payloads.
 
