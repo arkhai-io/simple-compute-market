@@ -238,18 +238,19 @@ async def test_state_is_carried_by_the_first_cycle_that_reads_the_authority(tmp_
 
 
 @pytest.mark.parametrize(
-    ("route", "offers", "reason"),
+    ("route", "options", "offers", "reason"),
     [
-        (("route-a", "beta"), ({"product": "beta"},), OTHER_SERVICE),
-        (("route-z", "alpha"), (ALPHA,), NO_ROUTE),
-        (("route-a", "alpha"), ({"product": "beta"},), NO_OFFER),
+        (("route-a", "beta"), {}, ({"product": "beta"},), OTHER_SERVICE),
+        (("route-z", "alpha"), {}, (ALPHA,), NO_ROUTE),
+        (("route-a", "alpha"), {"enabled": False}, (ALPHA,), NO_ROUTE),
+        (("route-a", "alpha"), {}, ({"product": "beta"},), NO_OFFER),
     ],
 )
 async def test_an_earlier_listing_with_no_successor_carries_nothing_closes_and_is_reported(
-    tmp_path, route, offers, reason
+    tmp_path, route, options, offers, reason
 ):
     authority = Authority()
-    authority.route(*route)
+    authority.route(*route, **options)
     store = _storefront(tmp_path, authority, *offers)
     await store.earlier_listing(
         "old", route_id="route-a", product="alpha", status="open", paused=True

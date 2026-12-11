@@ -602,8 +602,8 @@ a reconciliation close keeps the pause, and an open, unpaused predecessor
 shows the seller is selling that service now. State
 is carried only as the successor is first bound; a successor that exists is
 never altered, so one its seller resumed stays open across restarts. An
-earlier listing with no route for its resource, another service name, or no
-offer, or whose route's pool is disabled or no longer advertises the mode,
+earlier listing with no enabled route for its resource, another service name,
+or no offer, or whose route's pool is disabled or no longer advertises the mode,
 carries nothing and closes; each cycle that reads the authority reports every
 earlier listing whose successor it does not find, as `successor_unknown` or
 `no_successor`, with its reason, its seller's close and its pause, and a cycle
@@ -699,6 +699,17 @@ it: a registry serving the earlier specification refuses a card with no
 
 ## Open Questions
 
-- Whether the maintainers' "authority and inventory" in their chart list means
-  two deployed roles. Revisit D1 if they intend an inventory deployed apart
-  from the authority.
+None open here. The maintainers' question on D1, whether their chart list
+means an inventory deployed apart from the authority, is recorded in
+`chart-api-family-domains`' proposal.
+
+## Design promotion record
+
+Completed at closeout (task 10.9).
+
+| Accepted decision | Permanent location |
+|---|---|
+| D1–D10 | Named at closeout, as the proposal's "Knowledge to promote" places each |
+| Implementation record | `last_unaddressed_issuance_at`, in the `api-family` delta, merged by the archive |
+| Roadmap currency | Named at closeout (task 10.5) |
+| Campaign index currency | Named at closeout (task 10.6) |

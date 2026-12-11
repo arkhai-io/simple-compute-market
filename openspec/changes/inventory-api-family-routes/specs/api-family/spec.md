@@ -622,8 +622,8 @@ bind it paused when any open predecessor was paused or, where no predecessor
 is open, when any predecessor its seller did not close was paused. It MUST
 carry state only
 as it first binds the successor and MUST NOT alter a successor that exists. An
-earlier listing with no route for its resource, another service name, no
-offer, or a route whose pool is disabled or no longer advertises the mode MUST
+earlier listing with no enabled route for its resource, another service name,
+no offer, or a route whose pool is disabled or no longer advertises the mode MUST
 carry nothing. At every derivation cycle that reads the authority, the
 storefront MUST report each earlier listing, open or closed, whose successor
 that cycle does not find, in its system status under `publication_derivation`,

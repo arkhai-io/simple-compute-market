@@ -152,8 +152,9 @@ creates each listing from a request's arguments.
 - D4: one enabled route per service identity in a pool, held to the grants
   recorded on its resource — `openspec/specs/api-family/spec.md`; the reason
   several routes are declined in the `api-family` companion's "Current
-  limits"; the `api-credits` companion, which says several listings may sell
-  one resource.
+  limits"; the `api-credits` companion, which says a resource is sold by one
+  listing, its route's, and that a listing carries several settlement
+  options.
 - D5: the operator registers routes by document and by route, and the
   document is authoritative when submitted —
   `openspec/specs/api-family/spec.md`; `docs/operator-handbook.md`;
@@ -179,5 +180,4 @@ creates each listing from a request's arguments.
 
 ## Status
 
-Design settled. `tasks.md` is authored by planning once the design review's
-triage advances the change.
+Implemented in sections 1–9 and validated; section 10 closes it out.

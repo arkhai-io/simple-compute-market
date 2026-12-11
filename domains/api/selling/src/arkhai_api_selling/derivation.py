@@ -130,7 +130,7 @@ NO_SUCCESSOR = "no_successor"
 #: Whether an earlier listing has a successor is not yet known; its detail says why.
 SUCCESSOR_UNKNOWN = "successor_unknown"
 
-NO_ROUTE = "no route is registered for its resource"
+NO_ROUTE = "no enabled route is registered for its resource"
 OTHER_SERVICE = "its route serves another service"
 NO_OFFER = "no offer names its service"
 

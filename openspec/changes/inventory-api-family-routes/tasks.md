@@ -2397,6 +2397,37 @@ owner's word; neither changes behaviour.
       found every new sentence true of the code and nothing beyond the
       remedies.
 
+### Pre-closeout review
+
+Fixes accepted at the triage of pre-closeout review 24
+(`reviews/24-pre-closeout.triage.md`), made by the triage itself on the
+owner's word. Its document edits — 10.5, 10.6, 10.9 and 10.10, the proposal's
+status and D4 line, the design's Open Questions and its design-promotion
+record, and `chart-api-family-domains`' proposal — are made with them.
+
+- [x] R10.1 **A route that is not enabled is named so (F3).** `NO_ROUTE`
+      reads "no enabled route is registered for its resource", true of a
+      missing route, a disabled one and one naming no service; the carry-over
+      module's docstring, D10 and the `api-family` delta's carry-nothing
+      sentence say "no enabled route". The no-successor test gains a
+      registered, disabled route.
+      Done: nothing asserts the string; the selling library is new against
+      `origin/dev`, so no version step. The new case passes at the commit
+      before as well, the reason being the same constant: it pins the
+      disabled route's reason, and the wording is the change.
+- [x] R10.2 **Checks.**
+      Done: the selling library's suite, library unit and integration, 372
+      passed. The pre-commit (`--base origin/dev`) ran `make lock` (no lock
+      moved), `make validate-local`, which failed only at the Linux-only
+      `domains/bare_metal/provisioning/iac` suite, and `make
+      check-repository`, closing "OK: every check of
+      inventory-api-family-routes passed"; its only report was the
+      change-names check's four accepted `ARCHITECTURE.toml` lines. A
+      fresh-context check found every statement 10.9 asserts true at HEAD and
+      the diff confined to the remedies; its one formatting point, a long
+      line in 10.9, was rewrapped. The merged HEAD's validation covers this
+      code, as a pre-closeout triage's fixes are validated after the merge.
+
 ## 10. Closeout
 
 Per `arkhai-change-workflow`'s guidance, "Closeout", with this repository's
@@ -2420,10 +2451,12 @@ edit returns the change to implementation.
 - [ ] 10.5 **Roadmap currency.** In `docs/development/ROADMAP.md`'s inference
       goal, remove this change's gap row and absorb its result into the
       goal's current state: what a listing is derived from, who registers a
-      route, and that a card's served facts are the provider's.
+      route, and that a card's served facts are the provider's; name the
+      update in the design-promotion record in `design.md`.
 - [ ] 10.6 **Campaign index currency.** This change's row in
       `openspec/changes/README.md`, status `in closeout`, and the inference
-      goal's graph lines; `change-workflow check index`.
+      goal's graph lines; `change-workflow check index`; name the update in
+      the design-promotion record in `design.md`.
 - [ ] 10.7 **Packaging.** `make check-packaging`, then `make
       check-architecture-change CHANGE=inventory-api-family-routes`; the
       change owns no exception row.
@@ -2433,7 +2466,14 @@ edit returns the change to implementation.
 - [ ] 10.9 **Promotion.** Write the permanent documents:
       - `openspec/specs/api-family/architecture.md` — "Conceptual model" and
         "Service roots and the capacity profile": the authority holds routes
-        (D1, D2, D5); "Negotiation, publication, and lifecycle": derivation
+        (D1, D2, D5); "Contribution bundles": `route_publication` in place of
+        `publication_mapping`, filling a listing from its route's view and
+        an offer; neither issuance projection states an endpoint, the address
+        being the route's, resolved at issuance; API credits' guard refuses a
+        listing that states `base_url`; the API-credit buyer shows the
+        OpenAPI URL alone; the closing paragraph describes a route
+        publication, not a mapping from a quota resource (D2, D3, D7);
+        "Negotiation, publication, and lifecycle": derivation
         from routes and offers, the withdrawn source, earlier listings (D3,
         D6, D10), and the pair a held site can show for one listing, its
         `successor_unknown` beside an entry reported before the hold
@@ -2444,10 +2484,22 @@ edit returns the change to implementation.
         buyer has no record of the address's origin (D8);
       - `openspec/specs/inference/architecture.md` — "One listing, one served
         model" and "Role composition over the family kit": served facts come
-        from the route, the registered address is the gateway's (D2, D9);
-      - `openspec/specs/api-credits/architecture.md` — "Authority boundaries"
-        and "Implementation composition": a listing is derived from a route,
-        one per route (D3, D4);
+        from the route, the registered address is the gateway's (D2, D9); the
+        storefront derives cards from routes and offers, with no publish
+        request, publication mapping, listing seed or `publish` command, and
+        derivation waits for the authority (D3); "Composition": a listing is
+        bound to its route's pool (D3); "Current limits": the card states no
+        `endpoint`, and the rate card's `asset` stays required (D7, D9);
+      - `openspec/specs/api-credits/architecture.md` — "Authority boundaries":
+        the domain's route resource block `api_credits.route.v1` (`service`,
+        an optional `openapi_url`), and no seeded quota or `[seed]`, listings
+        being derived by the family's selling library (D2, D3);
+        "Implementation composition", "Listing bindings and the bound pool":
+        a listing is derived from its route, one per route, and carries
+        several settlement options (D3, D4);
+      - `openspec/specs/test-compatibility/architecture.md` — "Current
+        limits": the API-credit lane steps its storefront's chain probe and
+        `listing-derivation`, not a listing seed (D3);
       - `openspec/specs/storefront-publication/configuration.md` and
         `openspec/specs/settlement-configuration/configuration.md`: the
         derivation step in place of the seed (D3);
@@ -2462,8 +2514,16 @@ edit returns the change to implementation.
         — the last derivation that read it and any held cycle's since — not
         only its pool entries, and one the cycle derives again stands once, as
         now derived (R8.1).
-- [ ] 10.10 **Guidance placement.** The change writes no guidance file;
-      record that, and run `make check-guidance`.
+      Then complete `design.md`'s design-promotion record: D1–D10, each with
+      its permanent locations, the review rounds' outcomes under D3 and D10;
+      an implementation-record row for `last_unaddressed_issuance_at`; and
+      the roadmap and campaign index currency rows 10.5 and 10.6 name. Name
+      the `spec.md` files the archive writes.
+- [ ] 10.10 **Guidance placement.** Read the change's one guidance edit,
+      `docs/guidance/repository/deterministic-tests.md` (the API-credit
+      storefront row of the loop table and the `listing-derivation`
+      paragraph), against the layer test and adjacency; record the reading,
+      and run `make check-guidance`.
 - [ ] 10.11 **Documentation citations.** `make check-doc-citations
       CHANGE=inventory-api-family-routes` and `make check-citations
       CHANGE=inventory-api-family-routes CHANGE_BASE=origin/dev`.

@@ -14,8 +14,8 @@ left it:
   is open, any paused predecessor its seller did not close does.
 
 A successor that exists is never altered, so one its seller resumed stays open.
-An earlier listing with no route for its resource, another service name, or no
-offer carries nothing.
+An earlier listing with no enabled route for its resource, another service name,
+or no offer carries nothing.
 """
 
 from __future__ import annotations

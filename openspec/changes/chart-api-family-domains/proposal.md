@@ -38,6 +38,11 @@ inference cannot launch without one.
   service it deploys. The change may close out
   in two parts, or be split at design.
 - `package-inference-seller` no longer has to exclude Kubernetes sellers.
+- Whether the maintainers' chart list ("the inference storefront, authority
+  and inventory, and the metering service") means an inventory deployed apart
+  from the authority is theirs to answer before this design settles.
+  `inventory-api-family-routes`' D1 places routes in the authority, and this
+  proposal assumes it; a separate inventory reopens D1.
 
 ## Impact
 
