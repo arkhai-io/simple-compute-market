@@ -1,5 +1,16 @@
 # Design
 
+Archived 2026-12-11 as folded into another change, without implementation and with `--skip-specs`; `proposal.md`'s "Disposition" names the change that takes its questions, says what of its plan exists and which change delivered it, and why the delta is not merged. No design session was held: below are the proposal's design notes as written on 2026-08-06 and last amended on 2026-11-27, kept as history and not corrected.
+
+None of its decisions was built. "The trigger is the first genuine counter-offer, not the inquiry", "Placement and release are kit hooks", "One reservation per negotiation, superseded rather than accumulated" and "Holds are released on negotiation end, not left to lapse" pass to the taking change as open questions, with both of this document's own open questions; "Inquiry stays free" has no inquiry to describe, since a buyer's first request is its opening. Six statements below are false of the code today:
+
+- A hold's reserve is idempotent by its placement key, `<negotiation_id>:hold`, so "`reserve()`'s idempotency branch never applies to it" no longer holds.
+- A round carries a revised shape now, and for a listing priced by a rate structure the bargained quantity is a multiplier in basis points, not an amount.
+- Requests are admitted by the admission core under the version 3 profile, Ed25519 or EIP-191, with every answer signed; and a signed proposal proves who sent it, not that its sender agreed to pay for a hold.
+- API credits does not negotiate unheld "today": it places a quota hold at acceptance where its operator configures a duration. Bare metal is the domain that places none.
+- "A negotiation that fails or is abandoned leaves capacity held until its funded bound expires" describes no present state. Nothing is held before acceptance, and no one place makes a thread terminal: the runtime writes a buyer's exit and a seller's exit or rejection, the watchdog, which is given no domain hooks, writes abandonment through the repository, and the repository has a write that marks a listing's other threads superseded. The watchdog's write is not conditioned on the thread still being open.
+- `enforce-delivery-deadlines-at-the-site` landed in other terms than "a per-pool provisioning allowance the site reads at commit": the site records an activation deadline at a lease's first commit, on its own clock, from the deal's accepted delivery deadline, or from the value its pool resolves where the commit carries none (`openspec/specs/site-capacity/spec.md`, "Commit records an activation deadline on the site's own clock").
+
 ## Context
 
 Verified against the tree at planning time; re-verify before implementing.
