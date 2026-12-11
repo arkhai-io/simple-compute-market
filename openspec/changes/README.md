@@ -601,6 +601,12 @@ No change owns this yet. It was found in `inventory-api-family-routes`' implemen
 |---|---|
 | The storefronts' removed and renamed settings other than `seed` and `capacity.seed_site` — in `domains/vms/storefront/src/market_storefront/retired_settings.py`, `domains/apicredits/storefront/src/apicredits_storefront/retired_settings.py` and `domains/inference/storefront/src/inference_storefront/retired_settings.py` — are refused with neither a row in the release handbook's "Compatibility to retire" nor a statement that the refusal is permanent current behaviour, which `retiring-compatibility.md` asks of each | `inventory-api-family-routes` implementation review 16, F1 |
 
+No change owns this yet. It was found in the merge of `dev` into `inventory-api-family-routes`.
+
+| Item | Origin |
+|---|---|
+| The inference registry offers no RFQs: its listing schema's `max_completion_tokens` is a nullable integer (`[integer, "null"]`), which the RFQ declaration's derivation refuses, so a registry with RFQs on would refuse to start; the inference stack keeps RFQs off and the committed-stack test exempts it (`RFQ_LESS_REGISTRIES`). Making the field a plain integer in the inference filter specification, or letting the shared derivation read a nullable requirement, would let buyers post RFQs over inference listings; which is the maintainers' to choose | `inventory-api-family-routes`, the merge of `dev` at `57bfb49bd` |
+
 No change owns this yet. It was found in `inventory-api-family-routes`' implementation review 18.
 
 | Item | Origin |
