@@ -59,9 +59,10 @@
 ## 6. Scenario refactor
 
 - [ ] 6.1 Refactor end-to-end scenarios to await delivered events rather than poll.
-- [ ] 6.2 Build on the generalized fixtures from
-      `bare-metal-and-credits-domain-stacks`. A second fixture set here would duplicate
-      that work and guarantee drift.
+- [ ] 6.2 Build on the shared deal state and stages
+      (`e2e-tests/tests/e2e/roles/helpers/domain_deal.py`,
+      `e2e-tests/tests/e2e/roles/helpers/compute_deal_stages.py`). A second fixture set
+      here would duplicate them and guarantee drift.
 - [ ] 6.3 Await facts independently rather than assuming an order between events with no
       guaranteed sequence.
 - [ ] 6.4 Coordinate with `refactor-e2e-fulfillment-lifecycle`, whose three open tasks

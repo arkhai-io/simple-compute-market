@@ -52,10 +52,10 @@ and the API-credit storefront does the same
 **The two compute storefronts are two programs.** They serve the same paths over the
 same core models: listings, negotiate, settle, fulfillment events, system status, the
 lifecycle controls, pool overrides, identity rotation and time. The VM storefront
-mounts routers from its own controllers and three middleware (`server.py`). Bare
-metal serves them from one module,
-`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/api.py`, with one
-response-authentication middleware (`server.py`). Each has routes the other lacks:
+mounts routers from its own controllers (`server.py`). Bare metal serves them from
+one module, `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/api.py`.
+Both admit their requests through the kit's admission core, which the storefront kit
+installs around the application. Each has routes the other lacks:
 the buyer's reads of fulfillment status, result and access under
 `/api/v1/fulfillments/{negotiation_id}` are bare metal's alone. No shared route set
 exists: neither
@@ -225,15 +225,21 @@ until then, beside the two-seller introduction scenario the change index records
 Rejected: keeping a two-site proof here as coverage. It would hold Goal 3 open on work
 that is not the goal's.
 
-### D4 — The order against Goal 4's extractions is settled in this change's design session
+### D4 — The order against Goal 4's shell extraction is settled in this change's design session
 
 `kit-owned-storefront-shell` moves every storefront's route set and executable assembly
-into kit, and two more extractions follow it. This change and those extractions each
-cost less if the other lands first. Built after the shell, the dispatch from a
-record's binding to its registration is written once, on the kit's routes. Built
-before it, every remaining extraction handles two storefronts where it would handle
-three. Which order is taken is decided in this change's design session (Q1), and both
-changes say so.
+into kit. Built after it, the dispatch from a record's binding to its registration is
+written once, on the kit's routes. Built before it, Goal 3 waits for no Goal 4 change,
+and the dispatch is written in the VM storefront's controllers and moved into kit by
+the shell. The shell handles two storefronts in either order, since it leaves bare
+metal's program alone. Which order is taken is decided in this change's design session
+(Q1), and both changes say so.
+
+Goal 4's other open changes are not in this order.
+`compose-one-alkahest-fulfillment-step` changes no route.
+`own-settlement-evidence-in-kit` moves each domain's settlement evidence into one
+kit-owned store and meets this change at the compute storefront's database, where
+neither waits for the other (Q5).
 
 Until then the change index records this change as waiting for
 `kit-owned-storefront-shell`, the order accepted as the default, with its cost: Goal 3
@@ -241,7 +247,8 @@ waits on a Goal 4 change. The dependency gates implementation and not design, si
 the design session is where the order is settled.
 
 Rejected: fixing the order now, in either direction. What each order costs depends on
-what the shell's own design settles, and two of its questions are open.
+what the shell's own design session settles: the form its routes are bound in and
+the order of its own sections.
 
 ### D5 — Restart and unavailability are proven at integration level
 
@@ -327,8 +334,8 @@ Rejected:
 
 ### D11 — Bare metal's own routes, runtime and server are deleted here
 
-`bare-metal-and-credits-domain-stacks` planned to route bare metal's negotiation and
-listings through shared routes and to reduce its runtime and server to contribution
+`bare-metal-and-credits-domain-stacks` (archived 2026-12-11) planned to route bare
+metal's negotiation and listings through shared routes and to reduce its runtime and server to contribution
 adapters (its tasks 4a.3 to 4a.6). Under D10 they are neither moved nor reduced: they
 are deleted when the compute storefront serves bare metal. That work is this change's,
 and those tasks move here. What they asked to be shown, that bare metal's negotiation
@@ -353,64 +360,91 @@ Two things follow in the roadmap:
 Rejected: moving the routes onto shared routes first and deleting the program later.
 The routes would be moved for a program that is going.
 
+### D12 — The compute storefront's composition moves to the compute family's directory here
+
+The package that composes the compute storefront moves from `domains/vms/storefront`
+to `domains/compute/storefront` in this change, and is renamed. A composition under a
+domain's directory composes that domain alone, and one under a family's directory
+composes that family's domains (`docs/guidance/repository/package-layers.md`,
+"Scope"). The storefront that serves both compute domains is the family's
+composition, as the provisioning service under the family's directory is. What stays
+under `domains/vms/storefront` is the VM contribution, as the bare-metal contribution
+stays under `domains/bare_metal/storefront` (D10).
+
+Its names say one domain where it serves two: the import root `market_storefront`
+names none, and the distribution `arkhai-vms-storefront` names the VM domain. Both
+are renamed with the move. Which names they take, and whether the `market-storefront`
+command keeps its name, are provisional answers (Q10).
+
+Two scope exception rows in `docs/development/ARCHITECTURE.toml` excuse the VM
+storefront's distribution declaring the bare-metal vocabulary and the bare-metal
+storefront wheel from under one domain's directory. This change owns them and deletes
+them with the move, and the guard test that holds the package to declaring and not
+importing its sibling goes with them
+(`test_vm_storefront_imports_no_bare_metal_composition` in
+`domains/vms/storefront/tests/unit/test_architecture_imports.py`).
+
+`kit-owned-storefront-shell` handed this over on 2026-12-11: it extracts the VM
+storefront where it stands and moves nothing. The move is here because the rows'
+reason is that one domain's storefront installs its sibling, and only a storefront
+that serves both from the family's directory removes that reason.
+
+Rejected:
+
+- `kit-owned-storefront-shell` making the move with its extraction. The same package
+  would be rewritten for two unrelated reasons in one change, and the result would
+  sit under the family's directory while still serving one domain.
+- `align-package-paths-with-layers` making it. That change moves a package whose path
+  says the wrong thing and changes no content; this move changes what the package
+  composes.
+
 ## Open Questions
 
 Each is decided in this change's design session.
 
-### Q1 — The order against Goal 4's remaining extractions
+### Q1 — The order against `kit-owned-storefront-shell`
 
-Three extractions remain in Goal 4. `kit-owned-storefront-shell` moves the route set,
-executable assembly, health and system service into kit.
-`kit-owned-listing-and-fulfillment-lifecycles` and
-`kit-owned-storefront-auth-and-persistence` follow it. Each composes every storefront
-and removes every domain-local copy, so each is smaller with two storefronts than with
-three, and this change removes one (D10). Against that, this change needs routes that
-choose a record's registration, and the shell is where shared routes come to exist.
+One extraction of the storefront's shell remains in Goal 4.
+`kit-owned-storefront-shell` moves the route set, a listing's close, pause and resume
+among it, executable assembly, health and system service into kit. This change needs
+routes that choose a record's registration, and the shell is where shared routes come
+to exist.
 
-| Order | Each extraction handles | The dispatch is built | Goal 3 waits for |
+| Order | The shell handles | The dispatch is built | Goal 3 waits for |
 |---|---|---|---|
-| (a) shell, this change, the two that follow | the shell three storefronts, the others two | once, on the kit's routes | the shell |
-| (b) this change, shell, the two that follow | two | in the VM storefront's controllers, then moved into kit by the shell | nothing |
-| (c) the shell's route set, this change, the shell's executable assembly and health, the two that follow | the route set three, everything else two | once, on the kit's routes | a change carved out of the shell for its route set |
-| (d) all three extractions, this change | three | once, with one authentication arrangement and one listing lifecycle in place | all of Goal 4's next wave |
+| (a) shell, this change | two storefronts, since it leaves bare metal's program alone | once, on the kit's routes | the shell |
+| (b) this change, shell | two | in the VM storefront's controllers, then moved into kit by the shell | nothing |
+
+Goal 4's other open changes, `compose-one-alkahest-fulfillment-step` and
+`own-settlement-evidence-in-kit`, are not in this order: neither changes a route, and
+neither waits for a change. The second meets this change at the compute storefront's
+database (Q5).
 
 What each costs beyond the table:
 
 - **(a)** This is the gate the owner accepted, knowing Goal 3 then waits on a Goal 4
-  change. The shell composes bare metal's program onto kit: its routes become hooks,
-  which this change keeps, and its server and runtime become an entry point, which
-  this change then deletes. The shell could leave that second part alone, turning
-  bare metal's routes into hooks and having its existing server mount the kit's
-  routes, under a recorded exception to the extraction rule that names this change as
-  the one removing the copy; what it saves is the assembly of one executable. The
-  shell's design has two questions that gate its executable-assembly step, the
-  Alkahest lifespan seam and the compute shell's home, and Goal 3 waits on both.
+  change. The shell extracts the VM and API-credit storefronts and does not compose
+  bare metal's program onto kit (its D1): that program keeps running as it is until
+  this change deletes it, and this change adds bare metal's hooks to the routes the
+  shell bound. Nothing in the shell's design gates its assembly step any longer: it
+  extracts the compute storefront where it stands (D12), and the Alkahest client seam
+  is `move-escrow-into-alkahest`'s.
 - **(b)** This change deletes bare metal's routes, runtime and server directly. Its
   routes are folded into the VM storefront's controllers behind a hook seam designed
-  here and replaced by the shell's. The VM storefront package then
-  composes its sibling in code, where today it only installs it, under the two scope
-  exceptions `docs/development/ARCHITECTURE.toml` records against the shell change.
-  Bare-metal requests authenticate through the VM storefront's middleware set, so no
-  second arrangement needs reconciling. This change decides where the compute
-  storefront's composition lives.
-- **(c)** The dispatch is built once and Goal 3 does not wait on the shell's
-  executable-assembly questions, which do not bear on routes. It takes carving the
-  shell change in two, as `kit-owned-storefront-loop-lifecycle` was carved out of it
-  before. This change deletes one of the three executables the second half would
-  otherwise assemble.
-- **(d)** Nothing is reconciled twice, and Goal 3 is last.
+  here and replaced by the shell's. The package then composes its sibling in code,
+  where today it only installs it, so the move of D12 comes first. Bare-metal
+  requests are admitted by the VM storefront's own route declarations, so no second
+  set of declarations needs reconciling.
 
-One consideration cuts across (a) and (c). The two storefronts authenticate by
-different arrangements, the VM storefront through a middleware set of its own and bare
-metal through one response middleware and its routes, and one path served for both
-needs one. Either the shell owns its routes' authentication, which its design lists as
-open, or this change reconciles the two as far as its scenario needs, or
-`kit-owned-storefront-auth-and-persistence` also lands first.
+One consideration bears on (a). Both storefronts admit their requests through the
+kit's admission core, the VM storefront by a declaration on each route and bare metal
+from a route table of its own. A path served for both domains needs one declaration,
+and under (a) it has one: the shell declares every shared route once in a route
+contract table and its binder admits each route from its row (its D2).
 
 Recommended: (a), the order the change index records. It builds the dispatch once and
-splits no change. It would move to (c) if the shell's route set is ready while its
-executable-assembly questions are still open, and to (b) if the shell's design has not
-begun when this change is ready to plan.
+splits no change. It would move to (b) if the shell's design has not begun when this
+change is ready to plan.
 
 ### Q2 — The path from a 0.4.0 bare-metal deployment
 
@@ -494,6 +528,16 @@ differs by route:
   settlement worker, the servicing cycle and the negotiation watchdog scan tables that
   hold both domains' records and know no binding. Each such loop runs once and
   dispatches each record it claims to its registration's hooks.
+
+  The settlement worker's ready step is where this bites first. Bare metal's Alkahest
+  fulfillment starts from it, and the VM storefront's worker has none: its fulfillment
+  starts from an in-process task the settle route begins. One worker over both
+  registrations' obligations would call a ready step for VM records too.
+  `compose-one-alkahest-fulfillment-step` gives every storefront one Alkahest step in
+  `kit/alkahest`, and its Q1 recommends the worker's ready step for both compute
+  registrations; with that landed, the dispatch here is to each registration's delivery
+  hook and nothing else. Without it, the VM registration's ready hook does nothing and
+  its task-started path runs beside the worker.
 - (b) **One service set whose collaborators take the binding.** One negotiation
   runtime, one settlement composition, one fulfillment service, each holding every
   registration's hooks and choosing per call, as the provisioning service's job engine
@@ -518,9 +562,12 @@ Three things the session settles with it:
   loops of one name. `site-projections` is already one loop over one state. For the
   rest, one loop of each name that serves every registration keeps the lifecycle
   routes and the canonical client's methods as they are.
-- **The VM storefront's module-level services and settings**, which
-  `kit-owned-storefront-shell` may or may not have turned into instances by then, and
-  bare metal's runtime object, whose services stay and whose composition goes (D10).
+- **The VM storefront's module-level services and settings**, and bare metal's
+  runtime object, whose services stay and whose composition goes (D10).
+  `kit-owned-storefront-shell`'s design recommends leaving the module-level services
+  where a domain's own code reads them and giving its route services accessors over
+  what the lifespan holds (its Q6), which is the seam a service set per registration
+  needs.
 - **Process-wide routes.** System status reports every registration; one trading pause
   refuses new negotiations of every mode.
 
@@ -544,6 +591,13 @@ publication while the other runs.
 
 In either case the VM contribution's `served_offering_modes` stops being a statement
 about a neighbouring storefront: the process names the modes it serves.
+
+Whether this change absorbs the change index's unowned Goal 4 item is decided with this
+question: the VM and bare-metal storefronts run the same publication pipeline in two
+shapes — classifying candidates, applying holds, comparing identity against terms, and
+reconciling — which is compute-family work API credits does not share, holds in the
+code today, and is not removed by either option, since one process would still run both
+pipelines.
 
 ### Q5 — Persistence
 
@@ -588,6 +642,16 @@ migrations, which is where `deployment-state`'s "Composition-owned migration ord
 already says a kit's tables come from. A released database records them under its own
 domain's identifiers, so the reconciled chain still lists both sets and each tolerates
 the tables being present.
+
+`own-settlement-evidence-in-kit` (Goal 4) moves each domain's settlement-evidence
+table into one kit-owned store, and neither change waits for the other. Three points
+hold in either order and are agreed between the two design sessions (its Q6). The
+store is created by one kit-declared migration that every chain lists under one
+identifier. Each domain's cutover into the store has an identifier of its own and
+succeeds on an empty table. And no migration of that change adds the obligation
+columns to a bare-metal database's `escrows` table: the VM baseline's `ALTER TABLE
+escrows ADD COLUMN obligation_ref` runs on that database when it joins this chain and
+fails on a column that exists.
 
 Under every alternative two live databases are not merged. An operator who moves a
 bare-metal deployment's hosts onto another storefront's site carries no deal across;
@@ -740,8 +804,9 @@ bare-metal-only lane keeps bare metal's evidence apart.
     ```
 
   Recommended: (a). A seller learns one command for both form factors, and a third
-  domain adds no group. Whether the shell owns the operator command line is open in
-  `kit-owned-storefront-shell`'s design, and this follows it. Whether the
+  domain adds no group. `kit-owned-storefront-shell`'s design recommends that it
+  does not own the operator command line beyond the serving and migration entries
+  (its Q9), so one command line for both compute domains is decided here. Whether the
   `bare-metal-storefront` command names stay for a period follows Q2.
 - **Buyer.** The buyer executable loads each domain's commands as a plugin and takes
   a deal's storefront address from the listing and the run's record, so nothing in it
@@ -777,6 +842,10 @@ and not when a lease next needs servicing.
 Each follows from something settled or from the nearest precedent, and is confirmed or
 moved in the design session.
 
+- **The moved package's names** (D12). The import root and the distribution take
+  names that say the compute family; the `market-storefront` and
+  `market-storefront-migrate` commands and the `storefront` image and chart keep
+  theirs, since each already names no domain.
 - **Requirements this change modifies**, their deltas written once Q2 to Q7 settle.
   `market-composition`: "Role-owned executable composition", which names a bare-metal
   storefront executable as a composition root; "Storefront roots inject a frozen
@@ -869,7 +938,7 @@ nothing is proven over two sites (D3).
 | D1 one storefront process sells VM and bare metal | `openspec/specs/market-composition/spec.md` and `architecture.md`; `docs/development/ARCHITECTURE.md`, "Capacity publication and multi-domain storefront composition" and "Deployment topology"; `docs/development/DEPLOYMENT_AND_CONFIG.md` |
 | D2 what completes Goal 3 | `docs/development/ROADMAP.md`, Goal 3; `openspec/specs/test-compatibility/spec.md`; `docs/development/TESTING.md` |
 | D3 several sites per storefront is another goal's | `docs/development/ROADMAP.md`, Goal 3; `docs/development/ARCHITECTURE.md`, "Site authority" and "Deployment topology" |
-| D4 the order against Goal 4's extractions is this design session's | None: the change index records the default while both changes are open |
+| D4 the order against Goal 4's shell extraction is this design session's | None: the change index records the default while both changes are open |
 | D5 restart and unavailability at integration level | `openspec/specs/market-composition/testing.md` |
 | D6 no real GPU or real-host run | None: stated with the scenario under D2 |
 | D7 a path from marketplace 0.4.0 | `docs/operator-handbook.md`, "Upgrading a deployment"; `openspec/specs/deployment-state/spec.md` |
@@ -877,3 +946,4 @@ nothing is proven over two sites (D3).
 | D9 API credits keeps its own storefront | `docs/development/ARCHITECTURE.md`, "Capacity publication and multi-domain storefront composition" |
 | D10 one compute storefront executable | `openspec/specs/market-composition/spec.md` and `architecture.md`; `openspec/specs/deployment-state/spec.md`; `docs/development/ARCHITECTURE.md`, "Deployment topology"; `docs/development/DEPLOYMENT_AND_CONFIG.md` |
 | D11 bare metal's own routes, runtime and server are deleted here | `docs/development/ROADMAP.md`, Goals 3 and 4 |
+| D12 the compute storefront's composition moves to the compute family's directory | `docs/development/ARCHITECTURE.md`, "Repository layers" and "Capacity publication and multi-domain storefront composition"; `openspec/specs/market-composition/architecture.md`, "Package ownership"; `docs/development/ARCHITECTURE.toml`, which loses the two rows |
