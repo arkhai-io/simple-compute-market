@@ -105,10 +105,12 @@ None.
 ## Dependencies and Related Changes
 
 - **Recorded as depending on `kit-owned-storefront-shell`**, gating implementation.
-  That is the default order; the order against that change and the two extractions
-  that follow it, `kit-owned-listing-and-fulfillment-lifecycles` and
-  `kit-owned-storefront-auth-and-persistence`, is settled in this change's design
-  session (D4, Q1).
+  That is the default order; the order against that change and the extraction that
+  follows it, `kit-owned-storefront-auth-and-persistence`, is settled in this change's
+  design session (D4, Q1).
+- **`compose-one-alkahest-fulfillment-step`** (Goal 4) gives both compute registrations
+  one Alkahest ready step on the settlement worker, if its Q1 settles as recommended.
+  Neither change waits for the other (Q3).
 - **Took tasks 4a.3 to 4a.6 from `bare-metal-and-credits-domain-stacks`** (archived
   2026-12-11) (D11): the bare-metal negotiate and listing routes, the reduction of its
   runtime and server, and the proof that its negotiation stages pass through shared

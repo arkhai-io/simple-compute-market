@@ -228,7 +228,8 @@ that is not the goal's.
 ### D4 — The order against Goal 4's extractions is settled in this change's design session
 
 `kit-owned-storefront-shell` moves every storefront's route set and executable assembly
-into kit, and two more extractions follow it. This change and those extractions each
+into kit, and one more extraction, `kit-owned-storefront-auth-and-persistence`,
+follows it. This change and those extractions each
 cost less if the other lands first. Built after the shell, the dispatch from a
 record's binding to its registration is written once, on the kit's routes. Built
 before it, every remaining extraction handles two storefronts where it would handle
@@ -359,20 +360,23 @@ Each is decided in this change's design session.
 
 ### Q1 — The order against Goal 4's remaining extractions
 
-Three extractions remain in Goal 4. `kit-owned-storefront-shell` moves the route set,
-executable assembly, health and system service into kit.
-`kit-owned-listing-and-fulfillment-lifecycles` and
-`kit-owned-storefront-auth-and-persistence` follow it. Each composes every storefront
+Two extractions of the storefront's shell remain in Goal 4.
+`kit-owned-storefront-shell` moves the route set, a listing's close, pause and resume
+among it, executable assembly, health and system service into kit.
+`kit-owned-storefront-auth-and-persistence` follows it. Each composes every storefront
 and removes every domain-local copy, so each is smaller with two storefronts than with
 three, and this change removes one (D10). Against that, this change needs routes that
 choose a record's registration, and the shell is where shared routes come to exist.
 
 | Order | Each extraction handles | The dispatch is built | Goal 3 waits for |
 |---|---|---|---|
-| (a) shell, this change, the two that follow | the shell three storefronts, the others two | once, on the kit's routes | the shell |
-| (b) this change, shell, the two that follow | two | in the VM storefront's controllers, then moved into kit by the shell | nothing |
-| (c) the shell's route set, this change, the shell's executable assembly and health, the two that follow | the route set three, everything else two | once, on the kit's routes | a change carved out of the shell for its route set |
-| (d) all three extractions, this change | three | once, with one authentication arrangement and one listing lifecycle in place | all of Goal 4's next wave |
+| (a) shell, this change, the one that follows | the shell three storefronts, the other two | once, on the kit's routes | the shell |
+| (b) this change, shell, the one that follows | two | in the VM storefront's controllers, then moved into kit by the shell | nothing |
+| (c) the shell's route set, this change, the shell's executable assembly and health, the one that follows | the route set three, everything else two | once, on the kit's routes | a change carved out of the shell for its route set |
+| (d) both extractions, this change | three | once, with one authentication arrangement in place | both extractions |
+
+Goal 4's third open change, `compose-one-alkahest-fulfillment-step`, is not in this
+order: it changes no route and waits for no change.
 
 What each costs beyond the table:
 
@@ -494,6 +498,16 @@ differs by route:
   settlement worker, the servicing cycle and the negotiation watchdog scan tables that
   hold both domains' records and know no binding. Each such loop runs once and
   dispatches each record it claims to its registration's hooks.
+
+  The settlement worker's ready step is where this bites first. Bare metal's Alkahest
+  fulfillment starts from it, and the VM storefront's worker has none: its fulfillment
+  starts from an in-process task the settle route begins. One worker over both
+  registrations' obligations would call a ready step for VM records too.
+  `compose-one-alkahest-fulfillment-step` gives every storefront one Alkahest step in
+  `kit/alkahest`, and its Q1 recommends the worker's ready step for both compute
+  registrations; with that landed, the dispatch here is to each registration's delivery
+  hook and nothing else. Without it, the VM registration's ready hook does nothing and
+  its task-started path runs beside the worker.
 - (b) **One service set whose collaborators take the binding.** One negotiation
   runtime, one settlement composition, one fulfillment service, each holding every
   registration's hooks and choosing per call, as the provisioning service's job engine

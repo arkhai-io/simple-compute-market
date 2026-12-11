@@ -184,18 +184,21 @@ system status reports; a loop registers as a timer loop or as a fan-out, such as
 the per-site capacity-event poller aggregate the capacity kit owns.
 
 Beneath the extracted runtimes each storefront still duplicates its shell — a
-route set over the same core models, executable assembly, and health — its
-seller listing lifecycle and restart-safe fulfillment convergence,
-its authentication middleware, and a persistence client beside core's. Those are
-the next wave of extraction; each follows the rule that an extracted concern
-leaves no domain-local copy.
+route set over the same core models, the close, pause and resume of a listing
+among them, executable assembly, and health — its authentication middleware, and
+a persistence client beside core's. The Alkahest seller's fulfillment step is
+written three ways: bare metal starts, journals and publishes it through kit
+code, and the VM and API-credit storefronts each keep their own. Those are the
+next wave of extraction; each follows the rule that an extracted concern leaves
+no domain-local copy.
 
 Settlement assigns stable identity to every accepted-plan obligation, journals
 materialize/status/check/collect/reclaim attempts, persists opaque mechanism
 state across retry, preserves partial outcomes, and supports directional
-interval payments and seller penalty bonds. VM and API-credit roots use this
+interval payments and seller penalty bonds. All three storefronts use this
 runtime for exact verified-obligation adoption, fulfillment binding, and
-collection. Their connection details, credentials, capacity repair, refund,
+collection; bare metal alone uses its journaled fulfillment submission. Their
+connection details, credentials, capacity repair, refund,
 and issuance rollback remain at their real domain boundaries rather than
 becoming generic settlement state.
 
@@ -209,7 +212,7 @@ The domain layer's own structure is better than the duplication suggests. All th
 |---|---|
 | Production buyers build storefront requests by hand instead of using the storefront's typed client, so the route contract has two independent implementations | [`buyers-use-the-storefront-client`](../../openspec/changes/buyers-use-the-storefront-client/) |
 | Every storefront carries its own route set, executable assembly, and health service | [`kit-owned-storefront-shell`](../../openspec/changes/kit-owned-storefront-shell/) |
-| Every storefront reimplements the seller listing lifecycle and restart-safe fulfillment convergence | [`kit-owned-listing-and-fulfillment-lifecycles`](../../openspec/changes/kit-owned-listing-and-fulfillment-lifecycles/) |
+| The Alkahest seller's fulfillment step is written three ways. Bare metal starts it from the settlement worker and journals and publishes it through kit code; the VM and API-credit storefronts start it from an in-process task and keep submission code of their own, and API credits records no submission intent | [`compose-one-alkahest-fulfillment-step`](../../openspec/changes/compose-one-alkahest-fulfillment-step/) |
 | Every storefront carries its own authentication middleware and a persistence client whose boundary with core's is unstated | [`kit-owned-storefront-auth-and-persistence`](../../openspec/changes/kit-owned-storefront-auth-and-persistence/) |
 | A negotiation's continuation is resolved against the listing as currently stored in VM and against the opening's in bare metal, so a repriced option ends a VM negotiation that bare metal would continue | Unowned — needs a new change |
 | Each storefront's buyer-facing settle status route still resolves a reference its own way rather than through the settlement-runtime kit's resolver, as the administrator's settle wait does. Those routes carry their own authentication and replay semantics; with the resolver public, the move is a call-site change | Unowned — needs a new change |

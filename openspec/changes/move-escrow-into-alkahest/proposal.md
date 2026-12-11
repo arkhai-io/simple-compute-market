@@ -115,6 +115,7 @@ Escrow is Alkahest's model, but it still sits in shared carriers. `SettlementObl
 
 - `route-settlement-by-mechanism` (archived 2026-10-09): stages must exist before the escrow branch they replace can be removed.
 - Took two small code leftovers from `kit-storefront-composition-seam` when it was archived as delivered on 2026-12-11; "What Changes" lists them with the client factory.
+- `compose-one-alkahest-fulfillment-step` (Goal 4, ready for design) puts the Alkahest seller's fulfillment step, from an adopted obligation to a bound fulfillment, in `kit/alkahest`, and removes `SettlementJobCoordinator` and the VM and API-credit storefronts' own submission code. Neither change waits for the other. Landed first, it leaves this change one fulfillment step to move inside the mechanism and no coordinator; landed second, it writes that step beside a journal that is already Alkahest's. This change's design is written against whichever state it finds.
 
 ## Compatibility
 
