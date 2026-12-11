@@ -67,7 +67,7 @@ on 2026-12-11.
 
 How a 0.4.0 bare-metal deployment upgrades, how one process holds two registrations,
 how publication, persistence, configuration and the charts are composed, which lanes
-run what, and the order against Goal 4's remaining extractions are open in the
+run what, and the order against Goal 4's shell extraction are open in the
 design's "Open Questions".
 
 ## Capabilities
@@ -115,9 +115,12 @@ The paths this change creates, each marked possible where its design decides whe
 ## Dependencies and Related Changes
 
 - **Recorded as depending on `kit-owned-storefront-shell`**, gating implementation.
-  That is the default order; the order against that change and the extraction that
-  follows it, `kit-owned-storefront-auth-and-persistence`, is settled in this change's
-  design session (D4, Q1).
+  That is the default order; the order against that change is settled in this
+  change's design session (D4, Q1).
+- **`own-settlement-evidence-in-kit`** (Goal 4) moves each domain's settlement-evidence
+  table into one kit-owned store. Neither change waits for the other; the migration
+  shape that holds in either order is settled with this change's persistence question
+  (Q5) and that change's Q6.
 - **`compose-one-alkahest-fulfillment-step`** (Goal 4) gives both compute registrations
   one Alkahest ready step on the settlement worker, if its Q1 settles as recommended.
   Neither change waits for the other (Q3).

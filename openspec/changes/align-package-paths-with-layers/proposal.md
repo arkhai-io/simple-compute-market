@@ -13,8 +13,8 @@ because they are the ones where the directory says something false:
   implementations and a deployed service — under the directory whose name means
   "carriers with no internal dependencies". `core/storefront` alone is 13.7k lines
   with persistence, FastAPI assembly, and an EVM transfer helper, and two kits
-  depend on its hook shapes; `kit-owned-storefront-auth-and-persistence` carves
-  those shapes out into `kit/storefront-contracts` before what remains moves.
+  depend on its hook shapes; `kit-owned-storefront-shell` carves what the kits
+  import out of it, in its first section, before what remains moves.
 - `core/storefront-client` and `core/registry-client` are repository-wide client
   kits, like `kit/site-client`, under `core/`.
 Beside the ten, the four vocabulary packages take one shape: `domains/vms/domain`
@@ -42,9 +42,8 @@ only to describe these ten paths.
 - `core/buyer`, `core/storefront`, `core/registry` → a composition directory for
   repository-wide roles (name decided in `design.md`), leaving `core/` as the
   carrier alone. `core/storefront` moves only after
-  `kit-owned-storefront-auth-and-persistence` has carved its hook shapes and
-  models out into `kit/storefront-contracts`; moving it whole would put a package
-  two kits depend on under a composition directory.
+  `kit-owned-storefront-shell` has carved out of it what the kits import; moving
+  it whole would put a package two kits depend on under a composition directory.
 - `core/storefront-client` → `kit/storefront-client`;
   `core/registry-client` → `kit/registry-client`.
 - The vocabulary projects take one shape (decided in `design.md`): either every
@@ -79,7 +78,7 @@ None.
 
 - No change to any distribution's contents, name, version, or dependencies.
 - No change to `core/storefront`'s role-shaped content; carving its contracts out is
-  `kit-owned-storefront-auth-and-persistence`.
+  `kit-owned-storefront-shell`'s.
 - No rename of import packages or distributions. Carrying a mechanism in a
   specialization's name (`domains/vms/settlement-alkahest`) is a directory move
   this change may own once `enforce-package-layers`'s audit says which packages

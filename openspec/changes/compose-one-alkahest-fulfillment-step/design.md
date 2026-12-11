@@ -267,9 +267,11 @@ Three things an archived change pointed here are not this change's:
 
 - The buyer-facing settle status route resolving a reference through the kit's resolver
   is `kit-owned-storefront-shell`'s.
-- One kit-owned store in place of each domain's settlement evidence table stays an
-  unowned row of the roadmap's Goal 4 gap table; it is a data migration across two
-  status vocabularies with a design of its own.
+- One kit-owned store in place of each domain's settlement evidence table is
+  `own-settlement-evidence-in-kit`'s, with the migration across the domains' status
+  vocabularies. It and this change both name `api-credits`' "API-credit settlement
+  evidence has independent persistence" among the requirements they modify, and
+  whichever lands second reverifies against the other.
 - What a storefront keeps of a delivery, and when it stops serving it, is retention.
   The storefronts compose retention eligibility and invoke no prune trigger
   (`openspec/specs/deal-lifecycle/architecture.md`), and the fulfillment step neither

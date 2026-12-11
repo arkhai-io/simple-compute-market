@@ -56,9 +56,8 @@ Escrow is Alkahest's model, but it still sits in shared carriers. `SettlementObl
   - `core_storefront`'s `refund.py`, `token_transfer.py`, and `escrow_identity.py`
     are Alkahest and EVM helpers in the storefront role package, the first two
     importing `market_alkahest.schemas` and `web3` without declaring them. They move
-    to `kit/alkahest`, in coordination with
-    `kit-owned-storefront-auth-and-persistence`, which decides what remains of
-    `core_storefront`.
+    to `kit/alkahest`, in coordination with `kit-owned-storefront-shell`, whose
+    carve-out of what the kits import decides what remains of `core_storefront`.
   - The Alkahest client factory, `kit/storefront/src/market_storefront_kit/alkahest_clients.py`, and the
     `build_alkahest_clients` callback on `core_storefront.app_lifecycle`, become
     the Alkahest registration's typed resource model, and this change lands the

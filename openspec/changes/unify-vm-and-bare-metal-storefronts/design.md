@@ -52,10 +52,10 @@ and the API-credit storefront does the same
 **The two compute storefronts are two programs.** They serve the same paths over the
 same core models: listings, negotiate, settle, fulfillment events, system status, the
 lifecycle controls, pool overrides, identity rotation and time. The VM storefront
-mounts routers from its own controllers and three middleware (`server.py`). Bare
-metal serves them from one module,
-`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/api.py`, with one
-response-authentication middleware (`server.py`). Each has routes the other lacks:
+mounts routers from its own controllers (`server.py`). Bare metal serves them from
+one module, `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/api.py`.
+Both admit their requests through the kit's admission core, which the storefront kit
+installs around the application. Each has routes the other lacks:
 the buyer's reads of fulfillment status, result and access under
 `/api/v1/fulfillments/{negotiation_id}` are bare metal's alone. No shared route set
 exists: neither
@@ -225,17 +225,21 @@ until then, beside the two-seller introduction scenario the change index records
 Rejected: keeping a two-site proof here as coverage. It would hold Goal 3 open on work
 that is not the goal's.
 
-### D4 — The order against Goal 4's extractions is settled in this change's design session
+### D4 — The order against Goal 4's shell extraction is settled in this change's design session
 
 `kit-owned-storefront-shell` moves every storefront's route set and executable assembly
-into kit, and one more extraction, `kit-owned-storefront-auth-and-persistence`,
-follows it. This change and those extractions each
-cost less if the other lands first. Built after the shell, the dispatch from a
-record's binding to its registration is written once, on the kit's routes. Built
-before it, the extraction that follows the shell handles two storefronts where it
-would handle three; the shell handles two in either order, since it leaves bare
-metal's program alone. Which order is taken is decided in this change's design session (Q1), and both
-changes say so.
+into kit. Built after it, the dispatch from a record's binding to its registration is
+written once, on the kit's routes. Built before it, Goal 3 waits for no Goal 4 change,
+and the dispatch is written in the VM storefront's controllers and moved into kit by
+the shell. The shell handles two storefronts in either order, since it leaves bare
+metal's program alone. Which order is taken is decided in this change's design session
+(Q1), and both changes say so.
+
+Goal 4's other open changes are not in this order.
+`compose-one-alkahest-fulfillment-step` changes no route.
+`own-settlement-evidence-in-kit` moves each domain's settlement evidence into one
+kit-owned store and meets this change at the compute storefront's database, where
+neither waits for the other (Q5).
 
 Until then the change index records this change as waiting for
 `kit-owned-storefront-shell`, the order accepted as the default, with its cost: Goal 3
@@ -398,24 +402,23 @@ Rejected:
 
 Each is decided in this change's design session.
 
-### Q1 — The order against Goal 4's remaining extractions
+### Q1 — The order against `kit-owned-storefront-shell`
 
-Two extractions of the storefront's shell remain in Goal 4.
+One extraction of the storefront's shell remains in Goal 4.
 `kit-owned-storefront-shell` moves the route set, a listing's close, pause and resume
-among it, executable assembly, health and system service into kit.
-`kit-owned-storefront-auth-and-persistence` follows it. Each composes every storefront
-and removes every domain-local copy, so each is smaller with two storefronts than with
-three, and this change removes one (D10). Against that, this change needs routes that
-choose a record's registration, and the shell is where shared routes come to exist.
+among it, executable assembly, health and system service into kit. This change needs
+routes that choose a record's registration, and the shell is where shared routes come
+to exist.
 
-| Order | Each extraction handles | The dispatch is built | Goal 3 waits for |
+| Order | The shell handles | The dispatch is built | Goal 3 waits for |
 |---|---|---|---|
-| (a) shell, this change, the one that follows | the shell two storefronts, since it leaves bare metal's program alone, and the other two | once, on the kit's routes | the shell |
-| (b) this change, shell, the one that follows | two | in the VM storefront's controllers, then moved into kit by the shell | nothing |
-| (c) both extractions, this change | the shell two, the other three | once, with one authentication arrangement in place | both extractions |
+| (a) shell, this change | two storefronts, since it leaves bare metal's program alone | once, on the kit's routes | the shell |
+| (b) this change, shell | two | in the VM storefront's controllers, then moved into kit by the shell | nothing |
 
-Goal 4's third open change, `compose-one-alkahest-fulfillment-step`, is not in this
-order: it changes no route and waits for no change.
+Goal 4's other open changes, `compose-one-alkahest-fulfillment-step` and
+`own-settlement-evidence-in-kit`, are not in this order: neither changes a route, and
+neither waits for a change. The second meets this change at the compute storefront's
+database (Q5).
 
 What each costs beyond the table:
 
@@ -431,8 +434,7 @@ What each costs beyond the table:
   here and replaced by the shell's. The package then composes its sibling in code,
   where today it only installs it, so the move of D12 comes first. Bare-metal
   requests are admitted by the VM storefront's own route declarations, so no second
-  arrangement needs reconciling.
-- **(c)** Nothing is reconciled twice, and Goal 3 is last.
+  set of declarations needs reconciling.
 
 One consideration bears on (a). Both storefronts admit their requests through the
 kit's admission core, the VM storefront by a declaration on each route and bare metal
@@ -640,6 +642,16 @@ migrations, which is where `deployment-state`'s "Composition-owned migration ord
 already says a kit's tables come from. A released database records them under its own
 domain's identifiers, so the reconciled chain still lists both sets and each tolerates
 the tables being present.
+
+`own-settlement-evidence-in-kit` (Goal 4) moves each domain's settlement-evidence
+table into one kit-owned store, and neither change waits for the other. Three points
+hold in either order and are agreed between the two design sessions (its Q6). The
+store is created by one kit-declared migration that every chain lists under one
+identifier. Each domain's cutover into the store has an identifier of its own and
+succeeds on an empty table. And no migration of that change adds the obligation
+columns to a bare-metal database's `escrows` table: the VM baseline's `ALTER TABLE
+escrows ADD COLUMN obligation_ref` runs on that database when it joins this chain and
+fails on a column that exists.
 
 Under every alternative two live databases are not merged. An operator who moves a
 bare-metal deployment's hosts onto another storefront's site carries no deal across;
@@ -926,7 +938,7 @@ nothing is proven over two sites (D3).
 | D1 one storefront process sells VM and bare metal | `openspec/specs/market-composition/spec.md` and `architecture.md`; `docs/development/ARCHITECTURE.md`, "Capacity publication and multi-domain storefront composition" and "Deployment topology"; `docs/development/DEPLOYMENT_AND_CONFIG.md` |
 | D2 what completes Goal 3 | `docs/development/ROADMAP.md`, Goal 3; `openspec/specs/test-compatibility/spec.md`; `docs/development/TESTING.md` |
 | D3 several sites per storefront is another goal's | `docs/development/ROADMAP.md`, Goal 3; `docs/development/ARCHITECTURE.md`, "Site authority" and "Deployment topology" |
-| D4 the order against Goal 4's extractions is this design session's | None: the change index records the default while both changes are open |
+| D4 the order against Goal 4's shell extraction is this design session's | None: the change index records the default while both changes are open |
 | D5 restart and unavailability at integration level | `openspec/specs/market-composition/testing.md` |
 | D6 no real GPU or real-host run | None: stated with the scenario under D2 |
 | D7 a path from marketplace 0.4.0 | `docs/operator-handbook.md`, "Upgrading a deployment"; `openspec/specs/deployment-state/spec.md` |
