@@ -21,9 +21,14 @@ which is too large for `redesign-authenticated-requests`, so it is this change.
 
 To be settled by its design:
 
-- Every authenticated route on the registry, the three storefronts and deal-servicing
-  is declared in a route contract table and served through the admission core's
-  contract-driven form, as the provisioning service and the site kit already are.
+- Every authenticated route on the registry and deal-servicing is declared in a route
+  contract table and served through the admission core's contract-driven form, as the
+  provisioning service and the site kit already are.
+- The storefronts' routes are declared in a route contract table by
+  `kit-owned-storefront-shell`, which took that share of this change on 2026-12-11.
+  Which admission form those routes use until this change lands is open in that
+  change's design (its Q3); this change serves the storefronts through the
+  contract-driven form over that table if they are not yet in it.
 - The request-dependency form, the unmatched-request fallback and the route inventory
   that `redesign-authenticated-requests` adds are retired once no authority uses them.
 
@@ -42,21 +47,24 @@ None expected.
 
 - The version 3 profile, the replay component and the admission core's behaviour,
   which `redesign-authenticated-requests` owns.
-- The storefront role middleware set, its administrator route contracts and how the
-  shell applies them, which `kit-owned-storefront-auth-and-persistence` keeps; this
-  change's design settles how it meets that change's route contracts.
+- Declaring the storefronts' routes in a route contract table and binding them from
+  it, which is `kit-owned-storefront-shell`'s; this change's design settles how it
+  meets that table.
 
 ## Dependencies and Related Changes
 
 - Follows `redesign-authenticated-requests`, whose admission core and contract-driven
   form it extends to every authority.
-- Related to `kit-owned-storefront-auth-and-persistence` and `kit-owned-storefront-shell`,
-  which own the storefront's route contracts and how the shell applies them.
+- Related to `kit-owned-storefront-shell`, which owns the storefronts' route contract
+  table and the binder that builds their routes from it. Neither change waits for the
+  other: landed after it, this change hands the admission core the table that
+  exists; landed before it, that change declares its table in the form this one
+  serves.
 
 ## Impact
 
-The registry's and the storefronts' route modules, deal-servicing's routes, and
-`kit/authenticated-requests`.
+The registry's route modules, deal-servicing's routes, how each storefront's
+application installs the admission core, and `kit/authenticated-requests`.
 
 ## Permanent documentation impact
 

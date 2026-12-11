@@ -36,7 +36,8 @@ Only directories move. `arkhai-compute-provisioning-service` keeps its name and
 `compute_provisioning_service` its import root, so no lock, wheel, image, or
 consumer changes content. Renaming packages whose names now say the wrong layer
 (`core_storefront`, `market_storefront`, `core_buyer`) is real work with real
-consumers — `kit-owned-storefront-shell` already owns the VM storefront's rename —
+consumers — `unify-vm-and-bare-metal-storefronts` already owns the VM storefront's
+rename —
 and bundling it here would turn a mechanical move into a migration.
 
 ### One commit per move, plumbing included

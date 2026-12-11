@@ -88,10 +88,10 @@ None.
   a mechanism directory. Each is the one kit the rules file names for its
   mechanism, so their paths are not wrong; grouping them is a readability choice
   this change does not make.
-- No move of the compute storefront shell. `kit-owned-storefront-shell` decides
-  whether the shell at `domains/vms/storefront` becomes a
-  family composition or a repository-wide role; this change moves it once that is
-  decided.
+- No move of the compute storefront. It is a family composition, and
+  `unify-vm-and-bare-metal-storefronts` moves it from `domains/vms/storefront` to the
+  compute family's directory and renames it, when it comes to serve both compute
+  domains.
 
 ## New paths
 
@@ -127,7 +127,7 @@ The paths this change creates, each marked possible where its design decides whe
 - `enforce-package-layers`'s audit should land first, so the override rows exist
   to be deleted and the check proves each move conforms. The moves are not blocked
   on it; without it, the acceptance test is the citation and packaging checks alone.
-- `kit-owned-storefront-auth-and-persistence`'s contracts carve-out precedes the
+- `kit-owned-storefront-shell`'s contracts carve-out, its first section, precedes the
   `core/storefront` move; the other two roles and the two clients do not wait.
 - Coordinate with any active change touching the moved projects. On the current
   head `resolve-compute-family-findings` (design not started) and

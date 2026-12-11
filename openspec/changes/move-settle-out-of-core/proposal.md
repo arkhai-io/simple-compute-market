@@ -26,6 +26,7 @@ Settle runs after the agreement is committed, so under `agreed-evidence-and-earl
 
 - `agreed-evidence-and-early-termination`: the lifecycle routes and client.
 - `move-escrow-into-alkahest`: Alkahest must own its escrow-shaped settle path before it moves. `drop-escrow-from-shared-wire` also touches the `escrow_uid` routes; whichever lands second follows the first.
+- `kit-owned-storefront-shell` binds the settle, settle status and refund routes once in the kit and moves their declarations from `storefront_client.settlement_routes` into the storefronts' route contract table. Neither change waits for the other, and whichever lands second follows the first: after the shell, this change retires one binding and one set of contract rows, where today it would remove a controller in each storefront.
 
 ## Compatibility
 

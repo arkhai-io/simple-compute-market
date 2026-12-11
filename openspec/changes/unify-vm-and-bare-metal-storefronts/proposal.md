@@ -46,6 +46,10 @@ on 2026-12-11.
   configuration, and a bare-metal-only deployment is that program with one
   registration. The dedicated bare-metal storefront, its commands, image and chart go
   (D10).
+- **The compute storefront's composition moves to the compute family's directory and
+  is renamed.** The VM contribution stays under `domains/vms/storefront`, and the two
+  scope exceptions that excuse one domain's storefront installing its sibling are
+  deleted (D12).
 - **Bare metal's own routes, runtime and server are deleted.** Tasks 4a.3 to 4a.6 of
   `bare-metal-and-credits-domain-stacks` (archived 2026-12-11), which would have moved
   those routes onto shared routes and reduced the runtime and server to adapters, moved
@@ -102,6 +106,12 @@ None.
   unavailable. Those behaviours are proven at integration level (D5).
 - Evidence from a real host or a GPU (D6).
 
+## New paths
+
+The paths this change creates, each marked possible where its design decides whether it does:
+
+- `domains/compute/storefront`
+
 ## Dependencies and Related Changes
 
 - **Recorded as depending on `kit-owned-storefront-shell`**, gating implementation.
@@ -118,8 +128,9 @@ None.
   program this change removes, and this change rewrites or deletes them. Its unbuilt
   buyer items went to `buyers-use-the-storefront-client`. Its deferred deployment shape
   is settled here: one process (D1, D10).
-- `align-package-paths-with-layers` moves the compute storefront's composition to the
-  home decided for it.
+- **Took the compute storefront's move, its rename and two scope exception rows from
+  `kit-owned-storefront-shell`** on 2026-12-11 (D12). That change extracts the VM
+  storefront where it stands; `align-package-paths-with-layers` does not move it.
 - **Builds on**, all archived: `storefront-domain-parameterization` and
   `multi-domain-storefront-composition` (the frozen registry, the bindings and
   record-bound resolution), `pool-declared-offering-modes` (the offering mode on every
@@ -133,9 +144,10 @@ None.
 
 ## Impact
 
-The compute storefront's composition root; `kit/storefront` (what a composition is
-given); `core/storefront` (publication source construction); the VM contribution
-(`domains/vms/storefront`); `domains/bare_metal/storefront`, which keeps its
+The compute storefront's composition root, which moves to
+`domains/compute/storefront`; `docs/development/ARCHITECTURE.toml`; `kit/storefront`
+(what a composition is given); `core/storefront` (publication source construction);
+the VM contribution (`domains/vms/storefront`); `domains/bare_metal/storefront`, which keeps its
 contribution and loses its routes, runtime, server and commands; both migration
 chains; `helm/charts/storefront` and the umbrella chart;
 `helm/charts/bare-metal-storefront` and the `bare-metal-storefront` image, which go;
@@ -208,3 +220,7 @@ Compatibility is owed to `marketplace-v0.4.0`, the newest release tag (D7).
   "Deployment topology";
   `docs/development/DEPLOYMENT_AND_CONFIG.md`.
 - D11: `docs/development/ROADMAP.md`, Goals 3 and 4.
+- D12: `docs/development/ARCHITECTURE.md`, "Repository layers" and "Capacity
+  publication and multi-domain storefront composition";
+  `openspec/specs/market-composition/architecture.md`, "Package ownership";
+  `docs/development/ARCHITECTURE.toml`, which loses the two rows.

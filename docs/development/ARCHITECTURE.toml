@@ -249,7 +249,7 @@ reason = "The API-credits domain holds both mechanisms' settlement codecs, and i
 rule = "layer"
 project = "arkhai-kit-storefront"
 target = "arkhai-core-storefront"
-owner = "kit-owned-storefront-auth-and-persistence"
+owner = "kit-owned-storefront-shell"
 since = 2026-10-13
 reason = "The kit composes the storefront role's hook shapes, which move to a storefront contracts kit."
 
@@ -257,7 +257,7 @@ reason = "The kit composes the storefront role's hook shapes, which move to a st
 rule = "layer"
 project = "arkhai-kit-capacity-publication"
 target = "arkhai-core-storefront"
-owner = "kit-owned-storefront-auth-and-persistence"
+owner = "kit-owned-storefront-shell"
 since = 2026-10-13
 reason = "The kit uses the storefront role's capacity hook shapes, which move to a storefront contracts kit."
 
@@ -265,7 +265,7 @@ reason = "The kit uses the storefront role's capacity hook shapes, which move to
 rule = "layer"
 project = "arkhai-vms"
 target = "arkhai-core-storefront"
-owner = "kit-owned-storefront-auth-and-persistence"
+owner = "kit-owned-storefront-shell"
 since = 2026-10-13
 reason = "The vocabulary's publication adapter uses PublicationSource, which moves to a storefront contracts kit."
 
@@ -273,7 +273,7 @@ reason = "The vocabulary's publication adapter uses PublicationSource, which mov
 rule = "layer"
 project = "arkhai-bare-metal"
 target = "arkhai-core-storefront"
-owner = "kit-owned-storefront-auth-and-persistence"
+owner = "kit-owned-storefront-shell"
 since = 2026-10-13
 reason = "The vocabulary's publication adapter uses PublicationSource, which moves to a storefront contracts kit."
 
@@ -281,17 +281,17 @@ reason = "The vocabulary's publication adapter uses PublicationSource, which mov
 rule = "scope"
 project = "arkhai-vms-storefront"
 target = "arkhai-bare-metal"
-owner = "kit-owned-storefront-shell"
+owner = "unify-vm-and-bare-metal-storefronts"
 since = 2026-10-13
-reason = "The compute-family storefront shell lives under the VM domain and installs the bare-metal domain."
+reason = "The compute storefront lives under the VM domain and installs the bare-metal domain."
 
 [[exceptions]]
 rule = "scope"
 project = "arkhai-vms-storefront"
 target = "arkhai-bare-metal-storefront"
-owner = "kit-owned-storefront-shell"
+owner = "unify-vm-and-bare-metal-storefronts"
 since = 2026-10-13
-reason = "The compute-family storefront shell lives under the VM domain and installs the bare-metal contribution."
+reason = "The compute storefront lives under the VM domain and installs the bare-metal contribution."
 
 [[exceptions]]
 rule = "scope"

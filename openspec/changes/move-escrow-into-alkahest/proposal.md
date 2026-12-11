@@ -61,8 +61,11 @@ Escrow is Alkahest's model, but it still sits in shared carriers. `SettlementObl
     `core_storefront`.
   - The Alkahest client factory, `kit/storefront/src/market_storefront_kit/alkahest_clients.py`, and the
     `build_alkahest_clients` callback on `core_storefront.app_lifecycle`, become
-    the Alkahest registration's typed resource model; see
-    `kit-owned-storefront-shell`'s design for which change lands the lifespan step.
+    the Alkahest registration's typed resource model, and this change lands the
+    lifespan step that builds it. `kit-owned-storefront-shell` builds no resource
+    mechanism in its place (its D7); it removes the kit's eager factory
+    `build_alkahest_clients` and `core_storefront.app_lifecycle`, neither of which
+    has a production caller.
   - The VM storefront's `escrow show` command builds its chain client by hand
     (`domains/vms/storefront/src/market_storefront/groups/escrow.py:384-399`),
     repeating the four steps of the factory's per-chain constructor
