@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-vms-listings"
-version = "0.10.1"
+version = "0.11.0"
 license = "MIT"
 description = "VM listing derivation, pricing resolution, and reconciliation, shared by the VM storefront and buyer."
 requires-python = ">=3.12,<3.14"
@@ -13,13 +13,13 @@ dependencies = [
     "arkhai-kit-capability-admissibility>=0.1.0",
     "pydantic>=2",
     "arkhai-kit-alkahest>=0.7.0",
-    "arkhai-kit-identity==0.7.0",
+    "arkhai-kit-identity==0.8.0",
     # The capacity backing vocabulary and its delegate: a listing publishes its
     # backing's label, and reconciliation asks the delegate what backing means;
     # and the readers of a site's projected pool declarations and asking rates,
     # which derivation resolves each pool through. A contracts package, so the
     # buyer that imports the listing models stays free of the pool authority.
-    "arkhai-kit-resource-pools-contracts>=0.5.0",
+    "arkhai-kit-resource-pools-contracts>=0.7.0",
 ]
 
 [project.optional-dependencies]

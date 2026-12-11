@@ -100,6 +100,62 @@ def test_compiles_heterogeneous_spec_to_canonical_registry_parameters() -> None:
     assert compiled.as_params()["ram_gb_min"] == "64"
 
 
+def _demand_spec() -> FilterSpecResponse:
+    return FilterSpecResponse.from_dict(
+        {
+            "version": 1,
+            "etag": "rfq-1",
+            "listing_shape": {"type": "object"},
+            "filters": [
+                {"name": "region", "path": "$.regions[*]", "op": "in", "value_type": "region", "on_missing": "fail"},
+                {
+                    "name": "start_from",
+                    "path": "$.start_window.latest",
+                    "op": "range",
+                    "value_type": "utc_instant",
+                    "alias_kind": "lower_bound",
+                    "on_missing": "pass",
+                },
+            ],
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "parameter"),
+    [
+        ('region="Northern Virginia"', "Northern Virginia"),
+        ('region="Frankfurt, DE"', "Frankfurt, DE"),
+        ("region=001", "001"),
+        ("region in [150,eu-central-1]", "in:[150,eu-central-1]"),
+    ],
+)
+def test_a_region_is_sent_unchanged_as_an_in_value(source, parameter) -> None:
+    """A single region travels as the ``in`` filter's single value, so a token
+    holding a comma is sent; a list travels in the set form."""
+    compiled = compile_resource_query(source, filter_spec=_demand_spec(), registry_url="https://registry.example")
+
+    assert compiled.parameters == (("region", parameter),)
+
+
+def test_a_region_with_a_control_character_is_refused_before_sending() -> None:
+    with pytest.raises(QueryValidationError):
+        compile_resource_query('region="eu\\tcentral"', filter_spec=_demand_spec(), registry_url="https://registry.example")
+
+
+def test_a_utc_instant_bound_is_sent_as_a_utc_instant() -> None:
+    compiled = compile_resource_query(
+        "start_from>=2027-01-15T00:00:00+00:00", filter_spec=_demand_spec(), registry_url="https://registry.example"
+    )
+
+    assert compiled.parameters == (("start_from", "2027-01-15T00:00:00Z"),)
+
+
+def test_a_bound_that_is_not_a_utc_instant_is_refused_before_sending() -> None:
+    with pytest.raises(QueryValidationError):
+        compile_resource_query('start_from>="next tuesday"', filter_spec=_demand_spec(), registry_url="https://registry.example")
+
+
 def test_friendly_and_canonical_aliases_compile_to_same_parameter() -> None:
     friendly = compile_resource_query(
         "ram_gb>64", filter_spec=_spec(), registry_url="https://registry.example"

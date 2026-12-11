@@ -42,12 +42,19 @@ from core_registry.config import Settings
 from core_registry.config import settings as process_settings
 from core_registry.db.database import get_db
 
+#: A search's query parameter naming the declaration ETag its filters were
+#: compiled under, on the listing query and the RFQ search alike; the request's
+#: signature covers it, as it covers the whole query.
+FILTER_SPEC_ETAG_PARAM = "filter_spec_etag"
+
 
 # ---------------------------------------------------------------------------
 # Spec models
 # ---------------------------------------------------------------------------
 
-ValueType = Literal["string", "integer", "number", "boolean", "address", "decimal_text"]
+ValueType = Literal[
+    "string", "integer", "number", "boolean", "address", "decimal_text", "utc_instant", "region"
+]
 Op = Literal["in", "range", "not_in", "exists"]
 AliasKind = Literal["lower_bound", "upper_bound"]
 OnMissing = Literal["fail", "pass"]
@@ -146,7 +153,7 @@ def compute_etag(spec: FilterSpec) -> str:
     body: dict[str, Any] = {
         "version": spec.version,
         "listing_shape": spec.listing_shape,
-        "filters": [_dump_filter(f) for f in spec.filters],
+        "filters": [dump_filter(f) for f in spec.filters],
     }
     if spec.schema_identity is not None:
         body["schema"] = spec.schema_identity.model_dump()
@@ -165,13 +172,23 @@ def load_filter_spec(
 
     Raises ``FileNotFoundError`` if the file is missing, ``yaml.YAMLError``
     on parse failure, ``pydantic.ValidationError`` on shape problems, and
-    ``ValueError`` on duplicate filter names.
+    ``ValueError`` on filters :func:`check_filter_spec` refuses.
     """
     target = path or resolve_spec_path(settings)
     with open(target, encoding="utf-8") as fh:
         raw = yaml.safe_load(fh)
     spec = FilterSpec.model_validate(raw)
+    check_filter_spec(spec)
+    return spec
 
+
+def check_filter_spec(spec: FilterSpec) -> None:
+    """Refuse a specification whose filters cannot be served as declared.
+
+    Raises ``ValueError`` on a duplicate filter or query name, a query name
+    the URL grammar cannot carry, a region filter whose op is not ``in``, and
+    a co-requirement on itself, on an undeclared filter, or in a cycle.
+    """
     seen_filters: set[str] = set()
     seen_queries: set[str] = set()
     for declaration in spec.filters:
@@ -196,6 +213,13 @@ def load_filter_spec(
                 raise ValueError(f"duplicate query name in spec: {query_name!r}")
             seen_queries.add(query_name)
 
+    for declaration in spec.filters:
+        # A region matches by containment, which only set membership states.
+        if declaration.value_type == "region" and declaration.op != "in":
+            raise ValueError(
+                f"filter {declaration.name!r}: value_type 'region' admits only op 'in'"
+            )
+
     by_name = {declaration.name: declaration for declaration in spec.filters}
     for declaration in spec.filters:
         for target in declaration.requires:
@@ -208,7 +232,6 @@ def load_filter_spec(
                     f"{declaration.name!r} requires undeclared filter {target!r}"
                 )
     _check_requires_acyclic(by_name)
-    return spec
 
 
 def _check_requires_acyclic(by_name: dict[str, "FilterDecl"]) -> None:
@@ -231,7 +254,7 @@ def _check_requires_acyclic(by_name: dict[str, "FilterDecl"]) -> None:
             visit(name, [])
 
 
-def _dump_filter(declaration: FilterDecl) -> dict[str, Any]:
+def dump_filter(declaration: FilterDecl) -> dict[str, Any]:
     """Serialize one filter, omitting ``requires`` entirely when empty.
 
     Every other field keeps ``exclude_none=False`` semantics so an absent
@@ -278,7 +301,7 @@ def _spec_body(spec: FilterSpec) -> dict[str, Any]:
         "version": spec.version,
         "etag": compute_etag(spec),
         "listing_shape": spec.listing_shape,
-        "filters": [_dump_filter(f) for f in spec.filters],
+        "filters": [dump_filter(f) for f in spec.filters],
     }
     if spec.schema_identity is not None:
         body["schema"] = spec.schema_identity.model_dump()

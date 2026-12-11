@@ -50,6 +50,7 @@ from tests.e2e.roles.helpers import compute_deal
 from tests.e2e.roles.helpers.compute_deal import SiteCapacity
 from tests.e2e.roles.helpers.compute_deal_stages import ComputeDealState
 from tests.e2e.roles.helpers.domain_deal import require_state
+from tests.e2e.roles.helpers.lane_time import lane_time_settings, registry_admins_from
 from tests.e2e.roles.scenarios.vms.compute_deal_driver import VmComputeDealDriver
 from tests.e2e.roles.scenarios.vms.host_registry import resource_gpus
 
@@ -830,6 +831,19 @@ def capacity_reservation_watchdog_held(provisioning_client):
     module."""
     with compute_deal.capacity_reservation_watchdog_held(provisioning_client) as held:
         yield held
+
+
+@pytest.fixture(scope="module")
+def registry_loops_held():
+    """The lifecycle loops of every registry the lane runs, held for the module:
+    each registry the run's ``lane_time`` section names, ``registry-a`` and
+    ``registry-b`` both, since lane time moves every registry's clock. Released
+    in the reverse order."""
+    with ExitStack() as stack:
+        yield [
+            stack.enter_context(compute_deal.registry_loops_held(registry))
+            for registry in registry_admins_from(lane_time_settings(settings))
+        ]
 
 
 @pytest.fixture(scope="module")

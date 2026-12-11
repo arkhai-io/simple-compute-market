@@ -48,22 +48,27 @@ structure replaced by a richer one, is judged under the rules above on its own m
 Each later stage's release is named when the first stage lands
 ([Retiring compatibility, "A staged change names each stage's release"](retiring-compatibility.md#a-staged-change-names-each-stages-release)).
 
-## Compatibility is owed to what has been deployed
+## Compatibility is owed to what has been released
 
-Migration paths, compatibility shims and recovery machinery are built only for forms a
-deployment has run: a kind of record, a message, a configuration key's use. A form
-changed again before any deployment ran it affects no one, so it is revised with no
-migration or deprecation and none is built ahead of it; a form a deployment does run
-keeps the path the rules above give it. A path built for such a form is added with its
-retirement ([Retiring compatibility](retiring-compatibility.md)).
+Migration paths, compatibility shims and recovery machinery are built only for forms
+a release carried: a kind of record, a message, a configuration key's use. A form
+changed again before any release carried it affects no one the project answers to,
+so it is revised with no migration or deprecation, and none is built ahead of it; a
+form a release carried keeps the path the rules above give it. A path built for such
+a form is added with its retirement ([Retiring compatibility](retiring-compatibility.md)).
 
-The rule holds only against a named record of what has been deployed, such as a
-release tag cut only once production runs the release. A project relaxing
-compatibility under it names where that record is, and a design that leaves out a
-migration or compatibility path under it names the release it read. Where no record is
-named, or the record is unclear, everything released or published is treated as
-deployed, and the release policy is settled with whoever decides releases before a
-migration or compatibility path is designed or left out.
+The rule is held against the project's own record of its releases, such as its
+release tags, because that is what a repository knows: what an environment runs is
+known to whoever deploys it. A project names its release record, and a design that
+leaves out a migration or compatibility path names the release it read. A version
+published where others can install it, such as to a package registry, is a release
+for this rule whether or not the record lists it. A project that has released
+nothing owes nothing.
+
+The rule leaves a deployer's own state to the deployer: an environment holding a
+form no release carried keeps or recreates that state by its own means, and the
+repository builds no path for it. Nor does it set when a project cuts a release; one
+that cuts a release only once production runs it keeps that procedure.
 
 ## The version numbers are the record
 

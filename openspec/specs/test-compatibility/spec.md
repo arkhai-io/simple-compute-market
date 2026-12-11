@@ -365,10 +365,12 @@ With a ready payments target configured, the bare-metal lane MUST qualify one fi
 
 Every end-to-end scenario module a compute pipeline lane selects MUST hold, for the whole
 module, its lane's storefront lifecycle loops, provisioning's fulfillment convergence,
-its lease watchdog, its event delivery and its capacity-reservation watchdog; a module
-the VM lane selects MUST also hold Alice's storefront loops and Alice's provisioning
-timers. A lane's selection is its marker expression, not its directory; a module no lane
-selects is outside this rule, and so is a module under `scenarios/core/`, which reaches
+its lease watchdog, its event delivery, its capacity-reservation watchdog, and the
+lifecycle loops of every registry the lane runs — the RFQ deadline worker, the
+introduction retention sweep and introduction re-encryption; a module the VM lane selects
+MUST also hold Alice's storefront loops and Alice's provisioning timers. A lane's
+selection is its marker expression, not its directory; a module no lane selects is
+outside this rule, and so is a module under `scenarios/core/`, which reaches
 only the dev chain and messages no storefront or provisioning service. Each hold MUST be the
 lane's hold fixture, built on one shared helper per pause kind, taken before the module's
 first stage, waiting until each held loop reports itself paused at its gate, and released
@@ -378,6 +380,13 @@ site's report or release to reach its storefront MUST step event delivery, not w
 it. Source checks MUST refuse a scenario or stage that calls a pause route directly, and
 a module this rule covers whose resolved fixtures lack one of its lane's holds. Every
 lane that holds MUST use the same mechanism.
+
+#### Scenario: The lane's registries run their loops
+
+- **WHEN** a module a compute pipeline lane selects runs against a lane whose registries
+  run the RFQ deadline worker, the introduction retention sweep and re-encryption
+- **THEN** each registry's loops report themselves paused at their gate for the whole
+  module, and resumed when it ends
 
 #### Scenario: A deal scenario fails part-way
 
@@ -392,16 +401,16 @@ lane that holds MUST use the same mechanism.
 
 #### Scenario: A stage pauses a service
 
-- **WHEN** a scenario module or stage calls a storefront or provisioning pause route
-  directly
+- **WHEN** a scenario module or stage calls a storefront, provisioning or registry pause
+  route directly
 - **THEN** the source check fails, naming the call
 
 #### Scenario: A compute-lane module omits a hold
 
 - **WHEN** the resolved fixtures of a scenario module a compute pipeline lane selects,
   outside `scenarios/core/`, lack its lane's storefront, fulfillment-convergence,
-  lease-watchdog, event-delivery or capacity-reservation-watchdog hold, or a module the
-  VM lane selects lacks Alice's storefront or provisioning holds
+  lease-watchdog, event-delivery, capacity-reservation-watchdog or registry-loops hold,
+  or a module the VM lane selects lacks Alice's storefront or provisioning holds
 - **THEN** the source check fails, naming the module and the missing hold
 
 #### Scenario: A release reaches the storefront by a step

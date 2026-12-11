@@ -149,6 +149,18 @@ holding a real contact never runs with one.
 | `bare-metal.storefront.secrets.toml` | `351657348` | the bare-metal storefront in the bare-metal lane, and, copied by the same target into `arkhai-bare-metal-storefront-runtime`, release 2's storefront in the local cluster |
 | `alice.storefront.secrets.toml` | `1368773507` | Alice's storefront in the VM lane and the full local stack, once her configuration composes contact exchange; it does not today |
 
+The registries hold the contacts of their RFQ introductions in custody too, under one
+shared keyset of the same kind (primary key id `951380458`), generated the same way and
+committed as the registries' secret profile
+`dev-env/registry/config-introduction-custody.env`, the setting
+`REGISTRY_INTRODUCTION_CUSTODY_KEYSET` holding its JSON on one single-quoted line. A
+registry with RFQs on refuses to start without a usable keyset, so every registry
+profile here turns RFQs on (`REGISTRY_RFQS_ENABLED=true`) and every stack's registry
+layers that secret profile after its own (`ACTIVE_PROFILES=<registry>,introduction-custody`);
+`make -C helm topology-secrets` copies its line into the registry's secret profile
+in the local cluster, `arkhai-registry-runtime`'s `config-admin.env`, beside the
+administrator key. It is as public as the storefronts'.
+
 The credits storefront composes no contact exchange, so
 `api-credits.storefront.secrets.toml` holds no keyset. Rotating a keyset —
 adding a key, promoting it, retiring the old one once the rekey loop reports no

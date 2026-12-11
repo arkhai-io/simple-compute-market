@@ -75,11 +75,19 @@ Custody owns its schema. Its two tables, `custody_introductions` and `custody_he
 are SQLAlchemy Core `Table`s that the store builds its statements from, and the statements
 creating them are custody's too, keyed by SQLAlchemy dialect name (`SCHEMA_STATEMENTS`,
 `schema_statements`), because the constraints and triggers that make redaction one-way are
-the database's half of the guarantee, written in each dialect's own SQL. SQLite is the dialect
-custody ships, and `schema_statements` refuses any other, naming the dialects it supports,
-rather than approximating one: a dialect without the triggers would hold contacts with only
-the service's half of the guarantee. A host on PostgreSQL adds that dialect's statements, the
-trigger as a PL/pgSQL trigger function, with a gate that proves them on PostgreSQL. SQLAlchemy
+the database's half of the guarantee, written in each dialect's own SQL. SQLite and PostgreSQL
+are the dialects custody ships, and `schema_statements` refuses any other, naming the dialects
+it supports, rather than approximating one: a dialect without the triggers would hold contacts
+with only the service's half of the guarantee. On PostgreSQL each trigger is a PL/pgSQL
+function of the same name, run before each row, `IS NOT DISTINCT FROM` standing for SQLite's
+`IS`, raising SQLSTATE `integrity_constraint_violation`, so the driver reports a refusal as
+`IntegrityError`, as SQLite's `RAISE(ABORT)` is reported. No statement holds a colon, so a host
+passes each to `exec_driver_sql` or SQLAlchemy's `text` alike. Custody's whole conformance suite
+runs on each dialect, the PostgreSQL variant against the server `ARKHAI_TEST_POSTGRES_URL` names,
+and the registry's PostgreSQL gate, `make test-registry-postgres` and its CI job, runs it there
+with no variant skipped
+([`TESTING.md`, "2. Integration Tests"](../../../docs/development/TESTING.md#2-integration-tests)).
+SQLAlchemy
 is the dialect layer a store over an execution port of custody's own would rebuild, and a
 store port each host implements over its own tables would be the two implementations of a
 security property the layer exists to remove.
@@ -122,6 +130,13 @@ an upgraded storefront, and drops the plaintext table. The storefront then opens
 engine over its existing SQLite file for custody alone (`open_custody_store`), its own tables
 staying on `sqlite3`, and `CustodyIntroductionStore` runs each operation on a worker thread
 off the event loop, one transaction per operation.
+
+On the registry, an Alembic revision runs `schema_statements(<dialect>)` on SQLite or
+PostgreSQL, refusing to downgrade, and the registry's own schema comparison leaves custody's
+tables to custody; the registry composes custody on its own database
+([buyer compute RFQs, "The registry as custody's host"](../buyer-compute-rfqs/architecture.md#the-registry-as-custodys-host)).
+A host that must know whether an introduction is still live without a key reads it through
+`is_unredacted`, a keyless SQL predicate custody exports, rather than naming custody's tables.
 
 ## Keyed encryption through Tink
 

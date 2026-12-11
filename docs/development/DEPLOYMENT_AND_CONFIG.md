@@ -114,6 +114,16 @@ Where the charts differ:
   configuration rendered there from `config.accountIssuers`, keyed by issuer URL,
   `[]` by default, never a Secret
   ([registry discovery configuration, "Account issuers"](../../openspec/specs/registry-discovery/configuration.md#account-issuers)).
+  Whether the registry offers RFQs, `REGISTRY_RFQS_ENABLED`, is rendered there from
+  `config.rfqsEnabled`, `true` by default, though the service's own default is off.
+  A registry offering RFQs holds introduction custody's keyset,
+  `REGISTRY_INTRODUCTION_CUSTODY_KEYSET`, in its secret profile beside the
+  administrator key, so the chart mounts nothing for RFQs and types no RFQ setting:
+  with RFQs on and no keyset in that profile, the registry refuses to start naming
+  the setting. The other RFQ settings — the introduction retention, the RFQ bounds,
+  caps and retention, and the deadline worker's interval — are the registry's
+  defaults unless a profile sets them
+  ([buyer compute RFQs' configuration](../../openspec/specs/buyer-compute-rfqs/configuration.md)).
 - The provisioning chart and the umbrella's generated `helm` profile
   write JSON syntax into that YAML profile so 0x-prefixed EIP-191
   identifiers remain strings when Dynaconf reads it
@@ -462,7 +472,9 @@ contact exchange refuses to start without one; and, for the payment storefronts,
 its payments `api_key` and Bob's `[[DisputeCredential]]`, which only a lane
 configuration enabling payments uses);
 `dev-env/registry/` for the registry profiles, one `config-<registry>.env` per
-registry, `config-payments-lane.env`, which each lane layers last, and
+registry, `config-introduction-custody.env`, the secret profile every stack layers
+next on each registry, carrying introduction custody's public development keyset,
+`config-payments-lane.env`, which each lane layers last, and
 `config-account-lane.env`, which the VM lane layers on both its registries before it,
 pinning the account double's issuer key; and
 `dev-env/provisioning/` for each site's profile (`config-<site>.yml`), holding its
@@ -670,9 +682,13 @@ Agreement does not fix is a blocked skip there.
   `arkhai-bare-metal-storefront-runtime`, so the Compose stacks and the local
   cluster hold one development keyset per storefront, refusing an overlay that
   states none. It gives the registry the Compose lanes' development
-  administrator key, in `arkhai-registry-runtime`, and repeats it in
-  `arkhai-e2e-credentials` for the end-to-end session's read of the registry's
-  time source.
+  administrator key, in `arkhai-registry-runtime`'s secret profile, and repeats it
+  in `arkhai-e2e-credentials` for the end-to-end session's read of the registry's
+  time source; beside the key, that secret profile carries the registries'
+  development introduction custody keyset, the `REGISTRY_INTRODUCTION_CUSTODY_KEYSET`
+  line of `dev-env/registry/config-introduction-custody.env`, the secret profile
+  the Compose stacks' registries layer, refusing a profile stating no Tink JSON
+  keyset on one single-quoted line.
   `helm/scripts/topology-secrets.sh` says what each Secret holds. It also
   creates, if absent, the deal test's buyer-profile volume, `arkhai-buyer-profiles`,
   which no chart creates, and leaves an existing claim as it is.

@@ -3,19 +3,35 @@
 Each test runs the registry's served application over its own database, built by
 the registry's migration chain, with the admission core's replay store bound to
 it through an engine of its own, as startup binds it.
+
+Every test runs on SQLite and on PostgreSQL. The PostgreSQL variant carries the
+``postgresql`` mark and runs against the server ``ARKHAI_TEST_POSTGRES_URL``
+names, each test in a database of its own copied from one the chain migrated
+once per session, dropped after the test. With the URL unset the variant is
+skipped, and under ``POSTGRES_REQUIRED=1`` it fails instead, so the gate running
+it (``make test-registry-postgres``) cannot pass on a skip. A test that reads
+what only SQLite has -- its file, its pragmas, the v0.3.0 release's SQLite
+fixture -- is marked ``sqlite_only`` with its reason, and has no PostgreSQL
+variant.
 """
 
 from __future__ import annotations
 
+import base64
 import json
+import os
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import httpx
 import injected_time
 import pytest
 import pytest_asyncio
+from market_authenticated_requests import REPLAY_TABLE
 from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
+from market_introduction_custody import RetentionPolicy, load_keyset, retention_disclosure
 from market_core import RegistryDescriptor
 from market_identity import (
     AccountIssuer,
@@ -26,12 +42,20 @@ from market_identity import (
     build_public_request,
     sign_market_request,
 )
-from sqlalchemy import create_engine
+from sqlalchemy import Engine, create_engine, inspect, make_url, text
+from sqlalchemy.engine import URL
 from sqlalchemy.orm import sessionmaker
+from starlette.routing import Match
+from tink import aead, json_proto_keyset_format, secret_key_access
+from tink.testing import keyset_builder
 
 from registry_client import RegistryClient, request_route
 from core_registry.api import admission
+from core_registry.api.admin_routes import make_time_router
 from core_registry.api.descriptor_routes import DESCRIPTOR_OPERATION
+from core_registry.api.rfq_routes import router as rfq_router
+from core_registry.config import INTRODUCTION_CUSTODY_KEYSET_SETTING, settings
+from core_registry.custody import open_registry_custody
 from core_registry.db.database import get_db
 from core_registry.db.migrations import migrate_database
 from core_registry.main import api, app
@@ -46,6 +70,55 @@ ED25519_SECRET = bytes(range(32))
 MAKER_ADDRESS = "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc"
 TAKER_ADDRESS = "0x90f79bf6eb2c4f870365e785982e1f101e93b906"
 DESCRIPTOR_PATH = "/.well-known/arkhai/registry-descriptor.json"
+
+
+def mount_time_route() -> None:
+    """Mount the time route on the suite's app once, as an injected registry does.
+
+    The registry mounts it only when its source is injected when it is imported,
+    which the suite's process is not; once mounted it stays, and under wall time
+    it sets nothing and answers 404, as the unmounted route's absence does."""
+
+    scope = {"type": "http", "path": "/admin/time", "method": "POST", "root_path": ""}
+    if not any(route.matches(scope)[0] is Match.FULL for route in api.routes):
+        api.include_router(make_time_router())
+
+
+def new_keyset_text() -> str:
+    """A fresh introduction custody keyset, one AES-256-GCM key, as the
+    cleartext JSON its setting holds, built with Tink's own keyset builder as an
+    operator builds one with Tinkey: a test never writes key material by hand."""
+
+    builder = keyset_builder.new_keyset_builder()
+    builder.set_primary_key(builder.add_new_key(aead.aead_key_templates.AES256_GCM))
+    return json_proto_keyset_format.serialize(builder.keyset_handle(), secret_key_access.TOKEN)
+
+
+def configure_startup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registry_database: str, registry_authority, **overrides) -> None:
+    """The registry's own startup configuration over the suite's migrated
+    database, with its signer's credential in a file as a deployment mounts it."""
+
+    credential = tmp_path / "credential"
+    credential.write_text(base64.urlsafe_b64encode(bytes(range(1, 33))).rstrip(b"=").decode())
+    for name, value in {
+        "database_url": registry_database,
+        "registry_authority_id": "test-registry",
+        "registry_authority_scheme": "ed25519",
+        "registry_authority_identifier": registry_authority.identity.identifier,
+        "registry_authority_credential_file": str(credential),
+        "registry_descriptor_base_url": "http://test",
+        "registry_descriptor_display_name": "Test Registry",
+        "registry_descriptor_operator_identity": "test-operator",
+        "registry_descriptor_access_acquisition_pointer": None,
+        "require_read_api_key": False,
+        "bootstrap_api_key": None,
+        "account_issuers": (),
+        "require_write_api_key": False,
+        "rfqs_enabled": False,
+        "introduction_custody_keyset": None,
+        **overrides,
+    }.items():
+        monkeypatch.setattr(settings, name, value)
 
 
 @pytest.fixture
@@ -63,18 +136,145 @@ def ed25519_signer() -> Ed25519Signer:
     return Ed25519Signer(ED25519_SECRET)
 
 
+POSTGRES_URL = "ARKHAI_TEST_POSTGRES_URL"
+POSTGRES_REQUIRED = "POSTGRES_REQUIRED"
+
+
+def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
+    """Run every test reaching a database on each dialect it can run on."""
+
+    if "dialect" not in metafunc.fixturenames:
+        return
+    sqlite_only = metafunc.definition.get_closest_marker("sqlite_only")
+    if sqlite_only is not None and not sqlite_only.kwargs.get("reason"):
+        raise pytest.UsageError(f"{metafunc.definition.nodeid}: sqlite_only(reason=...) names why")
+    dialects = [pytest.param("sqlite")]
+    if sqlite_only is None:
+        dialects.append(pytest.param("postgresql", marks=pytest.mark.postgresql))
+    metafunc.parametrize("dialect", dialects, indirect=True)
+
+
 @pytest.fixture
-def registry_database(tmp_path: Path) -> str:
+def dialect(request: pytest.FixtureRequest) -> str:
+    """The database the test runs on: ``sqlite`` or ``postgresql``."""
+
+    return request.param
+
+
+class PostgresServer:
+    """The PostgreSQL server the gate names, making a database per test."""
+
+    def __init__(self, url: URL) -> None:
+        self.url = url
+        self.admin = create_engine(url, isolation_level="AUTOCOMMIT")
+        self._template: str | None = None
+
+    def _run(self, statement: str) -> None:
+        with self.admin.connect() as connection:
+            connection.exec_driver_sql(statement)
+
+    def _render(self, name: str) -> str:
+        return self.url.set(database=name).render_as_string(hide_password=False)
+
+    def _migrated_template(self) -> str:
+        if self._template is None:
+            name = f"registry_template_{uuid.uuid4().hex}"
+            self._run(f'CREATE DATABASE "{name}"')
+            self._template = name
+            migrate_database(self._render(name))
+        return self._template
+
+    @contextmanager
+    def database(self, *, migrated: bool) -> Iterator[str]:
+        """A database of the test's own, empty or copied from the migrated
+        template, dropped once the test ends."""
+
+        name = f"registry_{uuid.uuid4().hex}"
+        template = f' TEMPLATE "{self._migrated_template()}"' if migrated else ""
+        self._run(f'CREATE DATABASE "{name}"{template}')
+        try:
+            yield self._render(name)
+        finally:
+            self._run(f'DROP DATABASE "{name}" WITH (FORCE)')
+
+    def close(self) -> None:
+        if self._template is not None:
+            self._run(f'DROP DATABASE "{self._template}" WITH (FORCE)')
+        self.admin.dispose()
+
+
+@pytest.fixture(scope="session")
+def postgres_server() -> Iterator[PostgresServer]:
+    server = os.environ.get(POSTGRES_URL)
+    if not server:
+        if os.environ.get(POSTGRES_REQUIRED) == "1":
+            pytest.fail(f"{POSTGRES_URL} is unset, and {POSTGRES_REQUIRED}=1 refuses to skip the PostgreSQL variant")
+        pytest.skip(f"{POSTGRES_URL} is unset")
+    # The driver is the one the registry declares, named since SQLAlchemy's
+    # default for a bare ``postgresql`` URL differs between its releases.
+    made = PostgresServer(make_url(server).set(drivername="postgresql+psycopg2"))
+    yield made
+    made.close()
+
+
+@pytest.fixture
+def empty_database(dialect: str, tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[str]:
+    """The URL of an empty database in the test's dialect, which nothing migrated."""
+
+    if dialect == "sqlite":
+        yield f"sqlite:///{tmp_path / 'empty-registry.db'}"
+        return
+    with request.getfixturevalue("postgres_server").database(migrated=False) as url:
+        yield url
+
+
+@pytest.fixture
+def registry_database(dialect: str, tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[str]:
     """The URL of a database the registry's migration chain built."""
 
-    url = f"sqlite:///{tmp_path / 'served-registry.db'}"
-    migrate_database(url)
-    return url
+    if dialect == "sqlite":
+        url = f"sqlite:///{tmp_path / 'served-registry.db'}"
+        migrate_database(url)
+        yield url
+        return
+    with request.getfixturevalue("postgres_server").database(migrated=True) as url:
+        yield url
+
+
+def database_snapshot(url: str):
+    """A reader of every table's rows but the replay store's, each table's in a
+    fixed order, read through SQLAlchemy so a snapshot is the same on either
+    database: what a re-run route's exact retry must leave unchanged."""
+
+    def snapshot() -> object:
+        engine = create_engine(url)
+        try:
+            with engine.connect() as connection:
+                names = sorted(set(inspect(connection).get_table_names()) - {REPLAY_TABLE})
+                return {
+                    name: sorted(
+                        (tuple(row) for row in connection.execute(text(f'SELECT * FROM "{name}"'))), key=repr
+                    )
+                    for name in names
+                }
+        finally:
+            engine.dispose()
+
+    return snapshot
+
+
+def database_engine(url: str) -> Engine:
+    """An engine over ``url`` that sessions on several threads may share, as the
+    served application's engine is."""
+
+    if make_url(url).get_backend_name() == "sqlite":
+        return create_engine(url, connect_args={"check_same_thread": False})
+    return create_engine(url)
 
 
 @pytest.fixture
 def db_engine(registry_database: str):
-    engine = create_engine(registry_database, connect_args={"check_same_thread": False})
+    engine = database_engine(registry_database)
     yield engine
     engine.dispose()
 
@@ -120,6 +320,7 @@ def registry_authority(monkeypatch, registry_database: str, account_issuers):
             "schema": {"id": "compute.market", "version": "1"},
             "accountIssuers": [entry.issuer for entry in account_issuers],
             "writeAdmission": {"gated": False},
+            "rfqs": {"offered": False},
         }
     )
     monkeypatch.setattr(
@@ -129,6 +330,42 @@ def registry_authority(monkeypatch, registry_database: str, account_issuers):
     yield signer
     del api.state.registry_descriptor
     replay_engine.dispose()
+
+
+@pytest.fixture
+def rfqs_offered(registry_authority, registry_database, tmp_path):
+    """Serve the RFQ routes on the suite's app, compose introduction custody on
+    its database under a keyset of the test's own, and state the offer in its
+    descriptor, as a registry started with ``REGISTRY_RFQS_ENABLED`` on does. The
+    suite's process starts with it off, so the routes and custody are removed
+    again after the test. Custody's loops are composed but not run on their
+    timers: a test steps one through its lifecycle controls."""
+
+    served = list(api.router.routes)
+    api.include_router(rfq_router)
+    composed = api.state.registry_custody = open_registry_custody(
+        registry_database,
+        keyset=load_keyset(new_keyset_text(), setting=INTRODUCTION_CUSTODY_KEYSET_SETTING),
+        retention_seconds=settings.introduction_retention_seconds,
+        deadline_interval_seconds=settings.rfq_deadline_interval_seconds,
+        rfq_retention_seconds=settings.rfq_retention_seconds,
+    )
+    api.state.registry_descriptor = RegistryDescriptor.model_validate(
+        api.state.registry_descriptor.to_wire()
+        | {
+            "rfqs": {
+                "offered": True,
+                "retention": retention_disclosure(RetentionPolicy(window_seconds=settings.introduction_retention_seconds)),
+            }
+        }
+    )
+    yield composed
+    composed.engine.dispose()
+    # A test that starts the registry's own lifespan meanwhile replaces this
+    # custody with the lifespan's, which removes its own when it stops.
+    if getattr(api.state, "registry_custody", None) is composed:
+        del api.state.registry_custody
+    api.router.routes[:] = served
 
 
 @pytest.fixture(autouse=True)

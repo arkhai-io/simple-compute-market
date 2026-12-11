@@ -73,3 +73,7 @@ permanent document describing behaviour its branch does not implement is not a
 harmless forward reference: it is how work from another branch, or from an earlier
 plan, gets treated as inherited without anyone deciding to inherit it. Treat an
 unresolvable citation as a blocking defect rather than a stale link to fix later.
+
+A record of one piece of work, such as a tracker item, an attachment, or a change's
+own documents, is not held to this. It describes the system as it stood when it was
+written, and is never reworded to follow a later removal.

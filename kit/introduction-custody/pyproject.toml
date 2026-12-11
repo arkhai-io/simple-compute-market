@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-kit-introduction-custody"
-version = "0.1.0"
+version = "0.2.0"
 description = "Introduction custody: the encrypted, one-way-redacted contacts of every introduction a host makes"
 requires-python = ">=3.12,<3.14"
 license = "MIT"
@@ -22,11 +22,15 @@ packages = ["src/market_introduction_custody"]
 pythonpath = ["src", "tests"]
 testpaths = ["tests/unit", "tests/integration"]
 asyncio_mode = "auto"
+markers = ["postgresql: the PostgreSQL variant of a store test, which make test-registry-postgres selects"]
 
 [dependency-groups]
 dev = [
   "pytest>=8.3.4,<9.0.0",
   "pytest-asyncio>=0.23",
+  # The store tests' PostgreSQL variant connects through psycopg2, which its
+  # URL names, the driver the registry declares.
+  "psycopg2-binary>=2.9.9",
   # Tests build and rotate keysets with Tink's own keyset builder, as an
   # operator does with Tinkey; the package itself reaches Tink only through
   # arkhai-keyset-aead.

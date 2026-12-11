@@ -117,6 +117,18 @@ what lets a format accept one spelling of each message. An operation on one orde
 for example, always names the order; a list of orders never carries an empty order
 field.
 
+## Values travel in canonical units
+
+A value is stored and exchanged in one canonical unit — a duration in seconds, an
+instant as a UTC timestamp, an amount as exact decimal text in its asset — and the
+units a person thinks in, months or weeks, a local time zone, a rounded price, are a
+client's presentation. A message carrying `{count, unit}`, or a unit a person chose,
+can be compared with nothing on the other side without a conversion each receiver
+writes for itself, and a conversion of calendar units such as months is ambiguous. A
+service that compares a requested term with what it offers needs both in the same
+unit; an interface asking how long a booking runs states it in seconds, and the form
+that asks the person shows months and converts.
+
 ## A message kept as evidence is a record of its signed values
 
 A signed message kept as evidence, for a third party to verify later, is stored as a

@@ -15,8 +15,9 @@ from market_introduction_custody import (
     CUSTODY_TABLES,
     IntroductionCustody,
 )
+from market_introduction_custody.schema import introductions
 from market_introduction_custody.store import slot_associated_data
-from sqlalchemy import Engine, inspect, text
+from sqlalchemy import Engine, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 
 from .values import BUYER, CONTEXT, RESPONDENT, SELLER
@@ -34,7 +35,7 @@ def run(engine: Engine, statement: str, **params: Any) -> int:
 def row(engine: Engine, introduction_id: str = "intro-1") -> dict[str, Any]:
     with engine.connect() as conn:
         found = conn.execute(
-            text("SELECT * FROM custody_introductions WHERE introduction_id = :id"), {"id": introduction_id}
+            select(introductions).where(introductions.c.introduction_id == introduction_id)
         ).mappings().one()
     return dict(found)
 

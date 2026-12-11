@@ -12,6 +12,7 @@ services.
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -33,6 +34,8 @@ PAUSE_OPERATIONS = frozenset(
         "resume_event_delivery",
         "pause_capacity_reservation_watchdog",
         "resume_capacity_reservation_watchdog",
+        "pause_loop",
+        "resume_loop",
     }
 )
 #: The same operations' routes, for a call that posts to one without the
@@ -49,6 +52,9 @@ PAUSE_ROUTES = (
     "capacity-reservation-watchdog/pause",
     "capacity-reservation-watchdog/resume",
 )
+#: A registry loop's routes, ``/admin/lifecycle/<loop>/pause|resume``, its loop
+#: named in the path; an f-string's placeholder stands for the loop.
+REGISTRY_LOOP_ROUTE = re.compile(r"lifecycle/(?:\{\}|[^/\s'\"{}]+)/(pause|resume)")
 #: The hold helpers, which only a lane's conftest calls, to build its fixtures.
 HOLD_HELPER_NAMES = frozenset(
     {
@@ -57,6 +63,7 @@ HOLD_HELPER_NAMES = frozenset(
         "lease_watchdog_held",
         "event_delivery_held",
         "capacity_reservation_watchdog_held",
+        "registry_loops_held",
     }
 )
 #: The lane conftests' hold fixtures, each built on the hold helpers.
@@ -120,9 +127,10 @@ def forbidden_calls(
     helper (a name, an attribute, or an import of one), each string that is a
     pause operation's name (as ``getattr`` takes it), and each string naming a
     pause route (in a call, a constant, or an f-string; docstrings aside),
-    outside the top-level functions named in ``exempt``. A route assembled
-    from pieces that name no route, such as a prefix constant and ``"/pause"``,
-    is not caught."""
+    outside the top-level functions named in ``exempt``; a registry loop's
+    route is caught whether its loop is written or an f-string's placeholder. A
+    route assembled from pieces that name no route, such as a prefix constant
+    and ``"/pause"``, is not caught."""
     tree = ast.parse(source, filename=filename)
     skipped = _docstrings(tree) | {
         id(inner)
@@ -141,6 +149,10 @@ def forbidden_calls(
             if node.value in PAUSE_OPERATIONS:
                 found.add((node.lineno, node.value))
             found.update((node.lineno, route) for route in PAUSE_ROUTES if route in node.value)
+            found.update((node.lineno, f"lifecycle/<loop>/{verb}") for verb in REGISTRY_LOOP_ROUTE.findall(node.value))
+        if isinstance(node, ast.JoinedStr):
+            text = "".join(part.value if isinstance(part, ast.Constant) else "{}" for part in node.values)
+            found.update((node.lineno, f"lifecycle/<loop>/{verb}") for verb in REGISTRY_LOOP_ROUTE.findall(text))
     return [f"{filename}:{line} {name}" for line, name in sorted(found)]
 
 
@@ -168,6 +180,10 @@ def test_the_check_names_a_direct_pause_a_route_and_a_hold_helper_reference():
         "from helpers.compute_deal import lease_watchdog_held as hold\n"
         "def by_name(admin):\n"
         "    getattr(admin, 'admin_resume_lifecycle_loops')()\n"
+        "def registry_stage(registry, key):\n"
+        "    registry.pause_loop('rfq_deadline', admin_key=key)\n"
+        "    http.post('/admin/lifecycle/rfq_deadline/pause')\n"
+        "    http.post(f'{registry_url}/admin/lifecycle/{loop}/resume')\n"
     )
 
     assert forbidden_calls(planted, "planted.py") == [
@@ -178,6 +194,9 @@ def test_the_check_names_a_direct_pause_a_route_and_a_hold_helper_reference():
         "planted.py:6 lifecycle/resume",
         "planted.py:9 lease_watchdog_held",
         "planted.py:11 admin_resume_lifecycle_loops",
+        "planted.py:13 pause_loop",
+        "planted.py:14 lifecycle/<loop>/pause",
+        "planted.py:15 lifecycle/<loop>/resume",
     ]
 
 
@@ -201,11 +220,11 @@ def test_each_lane_conftest_holds_through_the_helpers():
         ("vms", {
             "storefront_loops_held", "alice_loops_held", "fulfillment_convergence_held",
             "lease_watchdog_held", "event_delivery_held", "capacity_reservation_watchdog_held",
-            "alice_provisioning_held",
+            "alice_provisioning_held", "registry_loops_held",
         }),
         ("bare_metal", {
             "storefront_loops_held", "fulfillment_convergence_held", "lease_watchdog_held",
-            "event_delivery_held", "capacity_reservation_watchdog_held",
+            "event_delivery_held", "capacity_reservation_watchdog_held", "registry_loops_held",
         }),
     ):
         conftest = ROLES / "scenarios" / lane / "conftest.py"

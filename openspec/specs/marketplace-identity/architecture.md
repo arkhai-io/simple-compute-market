@@ -612,6 +612,38 @@ entry may hold `/`-separated segments, so login's references are
 `arkhai-market/<profile UUID>/key` and `.../session`, or a secret file `PATH` and
 `PATH.session`.
 
+`principal_holder` in `market_identity.profiles` is the one rule for which profile holds
+a principal: the active profile with it among its non-retired principals, primary or
+retained, which is the invariant the store's validation holds — an active principal
+belongs to at most one profile. Login asks it through
+`BuyerProfileService.profile_holding` to refuse a held key in its own words;
+`create_account_profile` checks it against the very store it replaces, so a profile
+another process gave the key since login looked is refused before anything is stored;
+and rotation's check that a replacement principal belongs to no other profile calls it.
+A store candidate that breaks an invariant, whether a store function built it or it was
+passed to `ProfileRepository.replace` or `update`, is refused as `ProfileStoreError`,
+naming each invariant from the validation's messages and never quoting the candidate's
+metadata, so any path that would break one reaches the CLI's account handler as a
+refusal rather than a traceback.
+
+A profile mutation that stores a secret and then fails — creating a profile with a
+generated key, a rotation's replacement key, creating an account profile, and renewing
+a session that had ended — deletes only the secrets the store does not name. The
+repository's replacement can fail after its rename made the new store visible, its
+`chmod` or directory fsync failing, with that store already naming the secret, so once
+the replacement was attempted the service reads the store again and deletes only the
+references it does not name; when the store cannot be read, it deletes nothing, since a
+leftover secret is harmless and a profile naming a deleted one is not. The original
+failure propagates unchanged: one after a rename stays an untyped `OSError`, which the
+CLI reports as a traceback, not a refusal. A provider removes a secret it created but
+fails to report stored: the secret-file provider's exclusive create attempts to remove
+the file when the directory fsync after it fails, and a removal that fails leaves an
+orphan secret no profile names. A keyring backend may write an entry and then raise, so
+the keyring provider reads the entry back when its write raises: holding the value
+written, the store took effect and returns; holding anything else, nothing was replaced
+and it raises `CredentialProviderError`; and when the read-back fails too, the outcome is
+unknown and the backend's exception propagates untyped.
+
 ## Account login and the account service
 
 The **account service** signs a person up, holds their **Arkhai account** — the
@@ -671,11 +703,51 @@ that channel.
 Login writes an account-bound profile and never replaces a key
 ([Login writes the account key into an account-bound profile](spec.md#requirement-login-writes-the-account-key-into-an-account-bound-profile)):
 with no profile bound to the issuer and account it creates one, named by `--profile`
-or `account`, and selects it only when none is selected; with one bound, it stores the
-new refresh token at the same session reference and changes nothing else; a
-`--profile` holding another key is refused naming both principals, since a profile's
-history ties runs and payer bindings to its principal. A failure after either secret is
-stored deletes what was stored. Once the session is stored, login caches the sign-in
+or `account`, and selects it only when none is selected; with an active one bound, it
+stores the new refresh token at the same session reference and changes nothing else.
+Before creating a profile, and before its name check, login looks for the profile
+holding the key — an active profile with the key's principal among its non-retired
+principals, the store's own rule ("Local buyer profile boundary" above) — and refuses
+when one does, storing nothing and naming the key, that profile and its binding (to
+this account at another issuer, to another account, or to none), with the remedy of
+retiring it (`market profile retire`) and logging in again: under another name, or
+after deleting the retired profile, when the new profile would take its name. The
+holder is checked first, so the name check finds a profile under the name only when it
+holds another key, refused naming both principals, since a profile's history ties runs
+and payer bindings to its principal, or is retired, refused in its own words with the
+remedies of another name or deleting it.
+
+A profile's account binding is fixed once bound, so a profile bound to the account
+under another issuer is retired, never rebound. Under the configured issuer it can
+refresh no certificate and log out only locally, so retiring it gives up only its UUID
+and its name, which deleting the retired profile frees; and the CLI cannot tell an
+earlier issuer that is gone from a live alias of the same service, between which a
+binding moved on each login would flip, dropping its session each time. A retired
+profile bound to the account is refused at both binding lookups, never renewed: no
+command can use a retired profile, retirement is final, and creation's binding check
+counts retired profiles, so deleting it is the way back. A failure after either secret
+is stored deletes only what the store, read again after the failure, does not name
+("Local buyer profile boundary" above).
+
+A login refused after sign-in revokes the session it obtained (RFC 7009), best effort,
+as logout does: a refresh token left live fetches the account's key by writeback until
+it lapses, and a buyer working through a refusal's remedy logs in more than once. Login
+holds the newest refresh token — the sign-in's, then the writeback refresh's rotated
+one as soon as the refresh answers, a refused answer's included, which the client
+raises as `RefreshAnswerRefused` carrying it — since a service may answer a superseded
+token's revocation `200` without ending the session. The refusals revoked on are the
+failures the CLI's account handler reports (`ACCOUNT_FAILURES`: `AccountLoginError`,
+`ProfileServiceError`, `ProfileStoreError` and `CredentialProviderError`), each raised
+before the write it refuses takes effect, so a refused login has kept no session. A
+failure whose write may have taken effect — an `OSError` after a rename, or a keyring
+write whose read-back fails ("Local buyer profile boundary" above) — is untyped and
+revokes nothing, nor does an interrupt. The refusal says the session was revoked, or,
+when the revocation fails, names the issuer and the failure and says the session is not
+kept on this machine and lapses at the account service; the refusal and its exit status
+stay its own. The refusals' wording is `_held_key_refusal`, `_refuse_retired` and
+`_LoginRefusal` in `core_buyer.account_login`.
+
+Once the session is stored, login caches the sign-in
 grant's market certificate in the profile's certificate cache ("Account certificates"
 below), holding the profile's session lock, which a first login takes before it
 publishes the profile, so no command that finds the new profile can refresh and cache a

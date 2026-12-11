@@ -9,7 +9,11 @@ import json
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 from market_identity.fixtures.accounts import development_account_issuer
+from market_introduction_custody import KeysetConfigurationError
+from tink import aead, json_proto_keyset_format, secret_key_access
+from tink.testing import keyset_builder
 
 from core_registry.config import load_settings, profile_env_files
 
@@ -17,6 +21,16 @@ from core_registry.config import load_settings, profile_env_files
 IDENTIFIER = "0x90f79bf6eb2c4f870365e785982e1f101e93b906"
 # The lanes' mediation double's account and origin, public development values.
 AUTHORITIES = [{"account": "00000000-0000-4000-8000-0000000000d1", "origin": "https://mediation-double:8443"}]
+
+
+def _keyset_line() -> str:
+    """A fresh introduction custody keyset as a secret profile states it: one
+    AES-256-GCM key built with Tink's own keyset builder, its JSON on one line,
+    single-quoted so the dotenv reader takes it literally."""
+    builder = keyset_builder.new_keyset_builder()
+    builder.set_primary_key(builder.add_new_key(aead.aead_key_templates.AES256_GCM))
+    text = json_proto_keyset_format.serialize(builder.keyset_handle(), secret_key_access.TOKEN)
+    return "REGISTRY_INTRODUCTION_CUSTODY_KEYSET='" + json.dumps(json.loads(text), separators=(",", ":")) + "'"
 
 
 @pytest.fixture(autouse=True)
@@ -29,6 +43,10 @@ def _isolated(monkeypatch, tmp_path):
         "REGISTRY_AUTHORITY_ID", "REGISTRY_AUTHORITY_IDENTIFIER",
         "REGISTRY_DESCRIPTOR_DISPLAY_NAME", "REGISTRY_DESCRIPTOR_OPERATOR_IDENTITY",
         "REGISTRY_DESCRIPTOR_RECOMMENDED_DISPUTE_AUTHORITIES", "REGISTRY_ACCOUNT_ISSUERS",
+        "REGISTRY_RFQS_ENABLED", "REGISTRY_INTRODUCTION_RETENTION_SECONDS",
+        "REGISTRY_RFQ_MAX_HORIZON_SECONDS", "REGISTRY_RFQ_MAX_OPEN_PER_PRINCIPAL",
+        "REGISTRY_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL", "REGISTRY_RFQ_RETENTION_SECONDS",
+        "REGISTRY_INTRODUCTION_CUSTODY_KEYSET", "REGISTRY_RFQ_DEADLINE_INTERVAL_SECONDS",
         "CONFIG_DIRECTORY", "ACTIVE_PROFILES",
     ):
         monkeypatch.delenv(name, raising=False)
@@ -269,3 +287,154 @@ def test_more_issuers_than_a_descriptor_states_refuse_startup(profiles):
     assert len(_issuers(profiles, entries[:64]).account_issuers) == 64
     with pytest.raises(ValueError, match="REGISTRY_ACCOUNT_ISSUERS names more than the 64 issuers"):
         _issuers(profiles, entries)
+
+
+def test_rfqs_are_off_and_introductions_kept_thirty_days_unless_configured(profiles):
+    settings = load_settings(_selecting(profiles, ""))
+
+    assert settings.rfqs_enabled is False
+    assert settings.introduction_retention_seconds == 2_592_000
+
+
+def test_a_profile_turns_rfqs_on_and_sets_the_introduction_retention(profiles):
+    _profile(profiles, "rfqs", "REGISTRY_RFQS_ENABLED=true", "REGISTRY_INTRODUCTION_RETENTION_SECONDS=604800")
+    _profile(profiles, "secrets", _keyset_line())
+
+    settings = load_settings(_selecting(profiles, "rfqs,secrets"))
+
+    assert settings.rfqs_enabled is True
+    assert settings.introduction_retention_seconds == 604_800
+
+
+@pytest.mark.parametrize("window", ["indefinite", "0", "-60", "30d"])
+def test_an_introduction_retention_that_is_not_a_positive_number_of_seconds_is_refused(profiles, window):
+    _profile(profiles, "rfqs", f"REGISTRY_INTRODUCTION_RETENTION_SECONDS={window}")
+
+    with pytest.raises(ValidationError, match="REGISTRY_INTRODUCTION_RETENTION_SECONDS"):
+        load_settings(_selecting(profiles, "rfqs"))
+
+
+def test_rfqs_are_bounded_to_ninety_days_and_a_hundred_open_unless_configured(profiles):
+    settings = load_settings(_selecting(profiles, ""))
+
+    assert settings.rfq_max_horizon_seconds == 7_776_000
+    assert settings.rfq_max_open_per_principal == 100
+
+
+def test_a_profile_sets_the_rfq_horizon_and_open_cap(profiles):
+    _profile(profiles, "rfqs", "REGISTRY_RFQ_MAX_HORIZON_SECONDS=2592000", "REGISTRY_RFQ_MAX_OPEN_PER_PRINCIPAL=5")
+
+    settings = load_settings(_selecting(profiles, "rfqs"))
+
+    assert (settings.rfq_max_horizon_seconds, settings.rfq_max_open_per_principal) == (2_592_000, 5)
+
+
+@pytest.mark.parametrize("horizon", ["2591999", "0", "-1", "90d"])
+def test_a_horizon_shorter_than_the_default_deadline_is_refused(profiles, horizon):
+    _profile(profiles, "rfqs", f"REGISTRY_RFQ_MAX_HORIZON_SECONDS={horizon}")
+
+    with pytest.raises(ValidationError, match="REGISTRY_RFQ_MAX_HORIZON_SECONDS"):
+        load_settings(_selecting(profiles, "rfqs"))
+
+
+@pytest.mark.parametrize("cap", ["0", "-5", "many"])
+def test_an_open_cap_that_is_not_a_positive_integer_is_refused(profiles, cap):
+    _profile(profiles, "rfqs", f"REGISTRY_RFQ_MAX_OPEN_PER_PRINCIPAL={cap}")
+
+    with pytest.raises(ValidationError, match="REGISTRY_RFQ_MAX_OPEN_PER_PRINCIPAL"):
+        load_settings(_selecting(profiles, "rfqs"))
+
+
+def test_a_respondent_holds_at_most_a_hundred_pending_responses_unless_configured(profiles):
+    assert load_settings(_selecting(profiles, "")).rfq_max_pending_responses_per_principal == 100
+
+    _profile(profiles, "rfqs", "REGISTRY_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL=7")
+
+    assert load_settings(_selecting(profiles, "rfqs")).rfq_max_pending_responses_per_principal == 7
+
+
+@pytest.mark.parametrize("cap", ["0", "-5", "many"])
+def test_a_pending_cap_that_is_not_a_positive_integer_is_refused(profiles, cap):
+    _profile(profiles, "rfqs", f"REGISTRY_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL={cap}")
+
+    with pytest.raises(ValidationError, match="REGISTRY_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL"):
+        load_settings(_selecting(profiles, "rfqs"))
+
+
+def test_an_ended_rfq_is_kept_ninety_days_unless_configured(profiles):
+    assert load_settings(_selecting(profiles, "")).rfq_retention_seconds == 7_776_000
+
+    _profile(profiles, "rfqs", "REGISTRY_RFQ_RETENTION_SECONDS=2592000")
+
+    assert load_settings(_selecting(profiles, "rfqs")).rfq_retention_seconds == 2_592_000
+
+
+def test_an_rfq_retention_shorter_than_the_introduction_retention_is_refused_naming_both(profiles):
+    _profile(
+        profiles,
+        "rfqs",
+        "REGISTRY_INTRODUCTION_RETENTION_SECONDS=3600",
+        "REGISTRY_RFQ_RETENTION_SECONDS=3599",
+    )
+
+    with pytest.raises(ValidationError) as refused:
+        load_settings(_selecting(profiles, "rfqs"))
+
+    assert "REGISTRY_RFQ_RETENTION_SECONDS (3599)" in str(refused.value)
+    assert "REGISTRY_INTRODUCTION_RETENTION_SECONDS (3600)" in str(refused.value)
+
+
+def test_the_default_rfq_retention_refuses_a_longer_introduction_retention(profiles):
+    _profile(profiles, "rfqs", "REGISTRY_INTRODUCTION_RETENTION_SECONDS=7776001")
+
+    with pytest.raises(ValidationError, match="REGISTRY_RFQ_RETENTION_SECONDS"):
+        load_settings(_selecting(profiles, "rfqs"))
+
+
+def test_no_keyset_is_read_and_the_deadline_worker_runs_every_five_minutes_unless_configured(profiles):
+    settings = load_settings(_selecting(profiles, ""))
+
+    assert settings.introduction_custody_keyset is None
+    assert settings.custody_keyset() is None
+    assert settings.rfq_deadline_interval_seconds == 300
+
+
+def test_a_secret_profile_carries_the_keyset_and_a_profile_the_deadline_interval(profiles):
+    _profile(profiles, "rfqs", "REGISTRY_RFQS_ENABLED=true", "REGISTRY_RFQ_DEADLINE_INTERVAL_SECONDS=60")
+    line = _keyset_line()
+    _profile(profiles, "secrets", line)
+
+    settings = load_settings(_selecting(profiles, "rfqs,secrets"))
+
+    keyset = settings.custody_keyset()
+    assert keyset is not None
+    assert keyset.primary_key_id == json.loads(line.split("=", 1)[1][1:-1])["primaryKeyId"]
+    assert settings.rfq_deadline_interval_seconds == 60
+    # The keyset is a secret: the settings never show it.
+    assert line.split("=", 1)[1][1:-1] not in repr(settings)
+
+
+@pytest.mark.parametrize("keyset", [None, "'not-a-keyset-but-a-secret-value'"])
+def test_rfqs_on_refuse_settings_without_a_usable_keyset_naming_the_setting(profiles, keyset):
+    _profile(profiles, "rfqs", "REGISTRY_RFQS_ENABLED=true",
+             *([] if keyset is None else [f"REGISTRY_INTRODUCTION_CUSTODY_KEYSET={keyset}"]))
+
+    with pytest.raises(KeysetConfigurationError) as refused:
+        load_settings(_selecting(profiles, "rfqs"))
+
+    assert "REGISTRY_INTRODUCTION_CUSTODY_KEYSET" in str(refused.value)
+    assert "not-a-keyset-but-a-secret-value" not in str(refused.value)
+
+
+def test_rfqs_off_read_no_keyset_even_an_unusable_one(profiles):
+    _profile(profiles, "rfqs", "REGISTRY_INTRODUCTION_CUSTODY_KEYSET='not-a-keyset'")
+
+    assert load_settings(_selecting(profiles, "rfqs")).custody_keyset() is None
+
+
+@pytest.mark.parametrize("interval", ["0", "-300", "5m"])
+def test_a_deadline_interval_that_is_not_a_positive_integer_is_refused(profiles, interval):
+    _profile(profiles, "rfqs", f"REGISTRY_RFQ_DEADLINE_INTERVAL_SECONDS={interval}")
+
+    with pytest.raises(ValidationError, match="REGISTRY_RFQ_DEADLINE_INTERVAL_SECONDS"):
+        load_settings(_selecting(profiles, "rfqs"))
