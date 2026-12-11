@@ -146,9 +146,9 @@ composes the shared watchdog and chain factory.
 
 The negotiation kit owns signed round ordering, canonical-principal and
 terminal-state guards, durable transcript recovery, and the acceptance
-chokepoint. VM and API-credit storefronts inject their listing resolution,
-codecs, seller policy, configuration, accepted-artifact construction, and
-persistence/effect hooks, so neither retains a lifecycle copy. The settlement
+chokepoint. VM, bare-metal and API-credit storefronts inject their listing
+resolution, codecs, seller policy, configuration, accepted-artifact construction,
+and persistence/effect hooks, so none retains a lifecycle copy. The settlement
 kit owns one stable per-obligation operation journal, conditional-escrow client
 port, servicing worker, and failure dispatcher. It also owns how the
 administrator's settle wait resolves a reference — by settlement reference, then

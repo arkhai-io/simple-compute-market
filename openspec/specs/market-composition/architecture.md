@@ -217,10 +217,11 @@ accepted artifacts are always recorded. `kit/storefront`'s evaluate-negotiate
 and force-accept route services call them, and no storefront records negotiation
 state any other way.
 
-Each domain contributes the check of a listing against the declaration it was
-published from, and a domain whose listings derive from no declaration, such as
-API credits, contributes none. The runtime applies the verdict after the policy
-chain, so the chain's guards still refuse a malformed request for its own reason
+Each storefront contributes the check of a listing against the declaration it
+was published from: VM, bare metal and API credits each supply one. The check is
+optional in the hook set, and a domain whose listings derive from no declaration
+would contribute none. The runtime applies the verdict after the policy chain,
+so the chain's guards still refuse a malformed request for its own reason
 first.
 
 ## Settlement configuration registration

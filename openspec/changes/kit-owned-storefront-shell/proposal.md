@@ -33,6 +33,29 @@ domain; and a fourth compute domain would begin by copying a shell.
   this change, per the extraction rule.
 - Record, per concern, where the three copies already diverged and which behavior was
   chosen.
+- Take three small leftovers of `kit-owned-negotiation-runtime`, archived 2026-12-11:
+  - The kit negotiation runtime answers `no_floor_price` by matching a domain's error
+    message: its opening (`_plan_opening` in
+    `kit/negotiation-runtime/src/market_negotiation_runtime/runtime.py`) looks for
+    `price-less` or `default_min_price`, a seller configuration key the VM and
+    API-credit pricing modules name in their messages. Move the classification into
+    each domain's `evaluate_round` hook, so the kit reads no domain text, and keep the
+    refusal string.
+  - The VM and API-credit negotiation adapters import `stage_event` inside functions:
+    `_place_capacity_hold` and `build_vm_negotiation_runtime`
+    (`domains/vms/storefront/src/market_storefront/negotiation_runtime.py`) and
+    `build_api_credit_negotiation_runtime`
+    (`domains/apicredits/storefront/src/apicredits_storefront/negotiation_runtime.py`).
+    Move each to module level, as the bare-metal adapter has it, or record why it
+    cannot move.
+  - Rename what still carries the deleted `sync_negotiation` module's name: a
+    docstring in
+    `domains/vms/negotiation/src/arkhai_vms_negotiation/rl/torch_arkhai_strategy.py`,
+    one in `domains/vms/storefront/tests/unit/test_extract_initial_price.py`, and the
+    VM and API-credit storefronts' `test_sync_negotiation*` test files with their
+    importers. Make `test_migrated_storefront_wheels_require_negotiation_runtime`
+    (`domains/apicredits/tests/test_distribution.py`) cover bare metal's storefront
+    wheel, which requires the kit too.
 
 ## Capabilities
 
@@ -93,6 +116,8 @@ The paths this change creates, each marked possible where its design decides whe
   shared routes dispatch to.
 - Depends on `kit-owned-storefront-loop-lifecycle`, carved out of this change, for the
   kit loop controller and lifecycle route service.
+- Took three small code leftovers from `kit-owned-negotiation-runtime` when it was
+  archived as delivered on 2026-12-11; "What Changes" lists them.
 - Sequenced first of the three follow-on extractions:
   `kit-owned-listing-and-fulfillment-lifecycles` and
   `kit-owned-storefront-auth-and-persistence` land as contributions to this shell.
