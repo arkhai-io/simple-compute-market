@@ -54,9 +54,11 @@ None.
 ## Non-Goals
 
 - Do not change any authentication scheme, principal model, or wire signature; the
-  same requests authenticate the same way, except API credits' advance, pause, and
-  resume routes, which today refuse the canonical client's correctly signed requests
-  and accept it once they check the contracts it signs.
+  same requests authenticate the same way. API credits' negotiation-advance,
+  listing-pause, and listing-resume routes already accept the canonical client's
+  signed requests: its admission declares each for the operation and resource that
+  client signs
+  (`domains/apicredits/storefront/src/apicredits_storefront/admission.py`).
 - Do not migrate persisted data; the boundary is stated and code moves, tables stay.
 - Do not extract the shell or the lifecycles — sibling changes.
 

@@ -93,6 +93,40 @@ domain; and a fourth compute domain would begin by copying a shell.
   deletes them (its D11). Owed here: the service takes the contract its composition root
   builds (`domains/apicredits/storefront/src/apicredits_storefront/server.py`), and the
   getter has no caller below that root.
+- Take the API-credit storefront's half of `apicredits-end-to-end-lane`, split on
+  2026-12-11; the rest of that change is `hold-the-api-credit-lane-timers`.
+  - No test runs the API-credit storefront's whole startup. Five integration modules
+    build the storefront's own application and run its lifespan over a migrated
+    database through `StorefrontClient`, and all five take one fixture that replaces
+    the startup tasks with a no-op and the capacity runtime with a fake
+    (`domains/apicredits/storefront/tests/integration/test_alkahest_release_conditions.py`,
+    whose fixture `test_store_open.py`, `test_time_controls.py`,
+    `test_exact_retries.py` and `test_registry_dispute_authorities.py` import).
+    `test_lifecycle_status.py` beside them calls the storefront's own startup tasks
+    and does not run the lifespan. Owed here: an integration test, through the
+    lifespan and the canonical client, in which the storefront's own startup starts
+    the loops, a lifecycle route holds them and steps one, and startup completes
+    with the credits service unreachable. The quota authority is doubled at the HTTP
+    boundary (`domains/apicredits/storefront/tests/site_authority.py`) and reaches
+    the application through its composition seams (`ApiCreditCompositionSeams` in
+    `domains/apicredits/storefront/src/apicredits_storefront/server.py`), not by
+    replacing a module's name.
+  - The API-credit storefront stops no loop when its lifespan ends
+    (`_stop_api_credit_services` in `server.py`), so that test would leave loop tasks
+    running. This is the API-credit case of `design.md`'s question on whether every
+    storefront stops its loops at shutdown, and what that question settles is built
+    here.
+  - How far "integration" reaches for the storefront's existing modules. Seven
+    assemble a `FastAPI()` of their own from production routers and the production
+    admission core: `test_trading_pause_api.py`, `test_administrator_reach.py`,
+    `test_exact_selection_api.py`, `test_force_accept_api.py`,
+    `test_payment_settlement.py`, `test_credits_buy_selection.py` and
+    `test_credits_negotiate_cli.py`, under
+    `domains/apicredits/storefront/tests/integration/`. Recommended: the narrow
+    reading. Require the startup proof above and leave the seven as they are,
+    recorded as a gap the shared route set closes when it replaces the routers they
+    assemble. Rebuilding them on the production application before startup moves
+    into kit would be done twice.
 
 ## Capabilities
 
@@ -161,6 +195,9 @@ The paths this change creates, each marked possible where its design decides whe
 - Took the API-credit storefront's module getter from
   `bare-metal-and-credits-domain-stacks` when it was archived as delivered in part on
   2026-12-11; "What Changes" states it.
+- Took the API-credit storefront's half of `apicredits-end-to-end-lane` when it was
+  split on 2026-12-11; "What Changes" states it. `hold-the-api-credit-lane-timers`
+  holds the lane's timers; it neither waits for this change nor is waited for.
 - Sequenced first of the three follow-on extractions:
   `kit-owned-listing-and-fulfillment-lifecycles` and
   `kit-owned-storefront-auth-and-persistence` land as contributions to this shell.
