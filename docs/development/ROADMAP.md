@@ -242,7 +242,6 @@ Nothing else about a hold has changed. A reservation carries no rate, no funding
 
 | Open gap | Owned by |
 |---|---|
-| Holds bypass reservation idempotency; expiry scans all held rows on every operation; terminal reservations accumulate without bound | [`capacity-reservation-lifecycle-hardening`](../../openspec/changes/capacity-reservation-lifecycle-hardening/) |
 | Holding capacity is free, so exclusivity cannot be granted before payment without exposing the denial vector; no posted hold rate exists beside the lease rate | [`billable-capacity-reservations`](../../openspec/changes/billable-capacity-reservations/) |
 | Capacity is not held while a buyer is negotiating for it, so two buyers can negotiate the same capacity to completion | [`negotiation-time-capacity-hold`](../../openspec/changes/negotiation-time-capacity-hold/) |
 | An on-demand deal's default horizon is the seller's whole availability (`min(max_duration, available_until − start)`, possibly years) and admission accounts the full agreed window, so every on-demand deal holds its capacity in the admission view to the seller's availability date although most stop early; harmless while admission is first-come, in tension with forward reservation of future windows and `pools-6-fair-scheduling-policy` | Unowned — record before either goal designs forward admission; the default horizon is [`negotiation-protocol`](../../openspec/specs/negotiation-protocol/spec.md)'s "Compute horizons bind both seller bounds" |
