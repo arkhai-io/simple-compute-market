@@ -1,6 +1,6 @@
 # Design
 
-Archived 2026-12-11 as folded into another change, without implementation and with `--skip-specs`; `proposal.md`'s "Disposition" names the change that takes its questions, says what of its plan exists and which change delivered it, and why the delta is not merged. No design session was held: below are the proposal's design notes as written on 2026-08-06 and last amended on 2026-11-27, kept as history and not corrected.
+Archived 2026-12-11 as folded into another change, without implementation and with `--skip-specs`; `proposal.md`'s "Disposition" names the change that takes its questions, `offer-paid-capacity-holds`, which the text below calls `billable-capacity-reservations`, says what of its plan exists and which change delivered it, and why the delta is not merged. No design session was held: below are the proposal's design notes as written on 2026-08-06 and last amended on 2026-11-27, kept as history and not corrected.
 
 None of its decisions was built. "The trigger is the first genuine counter-offer, not the inquiry", "Placement and release are kit hooks", "One reservation per negotiation, superseded rather than accumulated" and "Holds are released on negotiation end, not left to lapse" pass to the taking change as open questions, with both of this document's own open questions; "Inquiry stays free" has no inquiry to describe, since a buyer's first request is its opening. Six statements below are false of the code today:
 

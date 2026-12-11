@@ -1,6 +1,6 @@
 # Design
 
-Archived 2026-12-11 as delivered, in a documentation pass with no closeout review. "Context" through "Open Questions" below are the design as written on 2026-08-06. Its requirement is `negotiation-protocol`'s "Acceptance holds no capacity under shipped configuration", the corrective delta the archive merged in place of the ADDED one this design was written beside. `proposal.md`, "Disposition", gives what was delivered, what was lost, and what passes to `billable-capacity-reservations`. Notes dated 2026-12-11 say where a statement below does not hold.
+Archived 2026-12-11 as delivered, in a documentation pass with no closeout review. "Context" through "Open Questions" below are the design as written on 2026-08-06. Its requirement is `negotiation-protocol`'s "Acceptance holds no capacity under shipped configuration", the corrective delta the archive merged in place of the ADDED one this design was written beside. `proposal.md`, "Disposition", gives what was delivered, what was lost, and what passes to `offer-paid-capacity-holds`, which was named `billable-capacity-reservations` when the text below was written. Notes dated 2026-12-11 say where a statement below does not hold.
 
 ## Context
 
@@ -111,7 +111,7 @@ default is a security posture and naming the condition under which it may be rai
 once held capacity is billed. This change's own documents will be archived; the comment
 will not.
 
-*2026-12-11:* true of the VM `settings.toml` only. The comment this change wrote in the API-credit `settings.toml` was removed by `47a383a78` on 2026-08-12, before any release tag; `billable-capacity-reservations` takes it (`proposal.md`, "Disposition"). The cookbook names a different condition from the VM comment: "Only raise this on a deployment whose buyers you trust", against "only once held capacity is billed". Which is right is that change's question, and the cookbook is left as it is. The key is described for an operator in `openspec/specs/storefront-publication/configuration.md`, "The acceptance hold".
+*2026-12-11:* true of the VM `settings.toml` only. The comment this change wrote in the API-credit `settings.toml` was removed by `47a383a78` on 2026-08-12, before any release tag; `offer-paid-capacity-holds` takes it (`proposal.md`, "Disposition"). The cookbook names a different condition from the VM comment: "Only raise this on a deployment whose buyers you trust", against "only once held capacity is billed". Which is right is that change's question, and the cookbook is left as it is. The key is described for an operator in `openspec/specs/storefront-publication/configuration.md`, "The acceptance hold".
 
 ### Local profiles keep holds on, deliberately
 
@@ -138,7 +138,7 @@ match the default.
   implementation stays, and `billable-capacity-reservations` restores a non-zero default
   once holding costs the holder something.
 
-*2026-12-11:* on the third risk, the annotations are all that keeps the overrides in place: no test holds the packaged value at 0 or the profiles' at 900, and the API-credit lane would pass with its override removed. A static check is among what passes to `billable-capacity-reservations`. On the fourth, this change settles no restoration: whether and where a hold is enabled once it is charged is that change's to decide.
+*2026-12-11:* on the third risk, the annotations are all that keeps the overrides in place: no test holds the packaged value at 0 or the profiles' at 900, and the API-credit lane would pass with its override removed. A static check is among what passes to `offer-paid-capacity-holds`. On the fourth, this change settles no restoration: whether and where a hold is enabled once it is charged is that change's to decide.
 
 ## Migration Plan
 
@@ -159,4 +159,4 @@ rollback should not be treated as a routine option.
   the local e2e profiles. Deferrable: the default plus justification addresses the
   shipped-configuration risk, which is the immediate exposure.
 
-*2026-12-11:* not answered here. The question passes, still open, to `billable-capacity-reservations`, which carries it together with the fate of `capacity.hold_ttl_seconds`, the static check that committed configuration outside the test stacks never sets it, and the API-credit `settings.toml` comment (`proposal.md`, "Disposition"). The requirement the archive merged takes no side: it forbids a hold under shipped configuration and permits one an operator configures.
+*2026-12-11:* not answered here. The question passes, still open, to `offer-paid-capacity-holds`, which carries it together with the fate of `capacity.hold_ttl_seconds`, the static check that committed configuration outside the test stacks never sets it, and the API-credit `settings.toml` comment (`proposal.md`, "Disposition"). The requirement the archive merged takes no side: it forbids a hold under shipped configuration and permits one an operator configures.

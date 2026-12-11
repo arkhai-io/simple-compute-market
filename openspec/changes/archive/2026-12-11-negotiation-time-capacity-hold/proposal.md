@@ -2,7 +2,7 @@
 
 Archived as folded into another change, without implementation, in a documentation pass, with `--skip-specs`. This change was never designed with the owner, planned or built: it has no branch, review, workflow log or validation record. Below this section is the proposal as written on 2026-08-06 and last amended on 2026-11-26, kept as history. Where it describes the code, this section is the current account.
 
-The change it is folded into is `billable-capacity-reservations`. This section and the head notes of `design.md` and `tasks.md` call it the taking change.
+The change it is folded into is `offer-paid-capacity-holds`, which was named `billable-capacity-reservations` when the text below this section was written. This section and the head notes of `design.md` and `tasks.md` call it the taking change.
 
 **The premise stands.** Two buyers can negotiate the same capacity to completion, and the one who loses learns of it at settlement, after it has funded. A storefront running its shipped configuration reserves nothing at acceptance (`openspec/specs/negotiation-protocol/spec.md`, "Acceptance holds no capacity under shipped configuration"), so a deal's first reservation is its settlement placement, and a placement that finds no capacity ends the deal before delivery, with nothing dispatched (`openspec/specs/compute-delivery/spec.md`, "A deal ended before delivery settles the wait as ended").
 

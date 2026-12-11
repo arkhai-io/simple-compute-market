@@ -15,7 +15,7 @@
 - [x] 1.4 Replace the comment framing 0 as a contention trade-off with the security
       justification, stating why shortening the window is not a mitigation and naming
       billing as the condition for raising it.
-      *2026-12-11:* done in both files on 2026-08-06; only the VM comment stands. The API-credit comment was removed by `47a383a78` on 2026-08-12, before any release tag, and `billable-capacity-reservations` takes it (`proposal.md`, "Disposition").
+      *2026-12-11:* done in both files on 2026-08-06; only the VM comment stands. The API-credit comment was removed by `47a383a78` on 2026-08-12, before any release tag, and `offer-paid-capacity-holds`, named `billable-capacity-reservations` until 2026-12-11, takes it (`proposal.md`, "Disposition").
 
 ## 2. Preserve coverage of the two-phase path
 
@@ -92,11 +92,11 @@ Per `arkhai-change-workflow`'s guidance, "Closeout", with this repository's part
       permanent-documentation destinations, moving durable rationale into `design.md`
       first.
       Not needed (2026-12-11): no completed-task note existed to compress. The notes dated 2026-12-11 are this pass's.
-- [ ] 5.5 **Roadmap currency.** Update the affected goal's current state and gap
+- [x] 5.5 **Roadmap currency.** Update the affected goal's current state and gap
       mapping in `docs/development/ROADMAP.md`, or record that no goal is affected.
       Here Goal 5's current-state description: the vector is closed by denying the
       capability, and the goal is what buys it back.
-      Done in part on 2026-12-11, so not ticked: this change's row left Goal 5's gap table, a closed gap in a table of open ones, and Goal 2's sentence was corrected (5.3). Goal 5's "Current state" has stated the posture since 2026-08-06; its rewrite, with "Value" and the closing sentence, is owed by the pass that rewrites the goal once its other three changes are decided.
+      Done on 2026-12-11: this change's row left Goal 5's gap table, a closed gap in a table of open ones, and Goal 2's sentence was corrected (5.3). Goal 5's "Value", "Current state" and closing sentence were rewritten the same day, in the same pull request, once the goal's other three changes were decided.
 - [x] 5.6 **Campaign index currency.** Update this change's row, and its campaign's
       dependency graph, in `openspec/changes/README.md`, or record that both are
       unchanged. Other rows' `Depends on` are left alone: archive cleanup releases
@@ -140,12 +140,12 @@ Per `arkhai-change-workflow`'s guidance, "Closeout", with this repository's part
 | Roadmap currency (5.5) | `docs/development/ROADMAP.md`: no gap row for this change in Goal 5, and Goal 2's sentence on holds |
 | Campaign index currency (5.6) | `openspec/changes/README.md`: its row, the campaign graph, and "Archived and superseded" |
 
-*2026-12-11:* three rows above moved. The first row's requirement is `negotiation-protocol`'s "Acceptance holds no capacity under shipped configuration", written by the corrective delta the archive merged, not "Unfunded exclusivity is not a shipped default"; that the setting documents its exposure is no part of it, and the key, its exposure and what bounds it are described in `openspec/specs/storefront-publication/configuration.md`, "The acceptance hold". The second row's text in `docs/development/ARCHITECTURE.md`, "Capacity reservation", is one sentence, and the detail is in `openspec/specs/compute-delivery/architecture.md` and `openspec/specs/site-capacity/architecture.md`. The third row holds for the VM `settings.toml` alone: the API-credit comment was removed by `47a383a78` and passes to `billable-capacity-reservations`.
+*2026-12-11:* three rows above moved. The first row's requirement is `negotiation-protocol`'s "Acceptance holds no capacity under shipped configuration", written by the corrective delta the archive merged, not "Unfunded exclusivity is not a shipped default"; that the setting documents its exposure is no part of it, and the key, its exposure and what bounds it are described in `openspec/specs/storefront-publication/configuration.md`, "The acceptance hold". The second row's text in `docs/development/ARCHITECTURE.md`, "Capacity reservation", is one sentence, and the detail is in `openspec/specs/compute-delivery/architecture.md` and `openspec/specs/site-capacity/architecture.md`. The third row holds for the VM `settings.toml` alone: the API-credit comment was removed by `47a383a78` and passes to `offer-paid-capacity-holds`.
 
 Archived 2026-12-11 as delivered, in a documentation pass outside the workflow's closeout steps, with no closeout review. That pass:
 
 - replaced the ADDED delta with one corrective ADDED delta, which the archive merged (5.11; `proposal.md`, "Disposition");
-- recorded what was delivered, what was lost and what passes to `billable-capacity-reservations`, and where this change's documents do not hold (`proposal.md`, "Disposition"; the notes dated 2026-12-11 in `design.md`);
+- recorded what was delivered, what was lost and what passes to `offer-paid-capacity-holds`, and where this change's documents do not hold (`proposal.md`, "Disposition"; the notes dated 2026-12-11 in `design.md`);
 - confirmed by reading which tests and lane stages hold the hold path and settlement's reserve with no hold (2.2, 2.3, 4.1, 4.2), and searched the documents for guidance that enables a hold (3.2);
 - corrected by hand one sentence of `docs/development/ARCHITECTURE.md` and one of the roadmap's Goal 2, removed this change's row from Goal 5's gap table, and described the key in `openspec/specs/storefront-publication/configuration.md` (5.3, 5.5, 5.9);
 - set the index row to `archived`, dropped its line from the campaign graph, and added its paragraph under "Archived and superseded" (5.6).
