@@ -472,12 +472,13 @@ construction behavior.
 
 The storefront-side multi-site capacity source, exact site projection,
 capacity-event reconciliation loop, registry publication, durable publication
-result recording, and close/reopen mechanics MUST be owned by one foundation
+result recording, and close/reopen mechanics MUST be owned by one storefront-side
 kit. A composing domain MUST contribute only schema-opaque publication
 candidates, listing codecs, candidate reconciliation policy, and durable
-binding lookup hooks. The kit MUST NOT import a concrete domain, provider, or
-deployed service, and a composing domain MUST NOT retain a parallel capacity or
-publication lifecycle.
+binding lookup hooks. A composing domain MUST build the claim a capacity effect
+carries, and the kit MUST forward it to the site without reading it. The kit MUST
+NOT import a concrete domain, provider, or deployed service, and a composing
+domain MUST NOT retain a parallel capacity or publication lifecycle.
 
 Every publication candidate MUST carry one exact durable
 `PublicationBinding(site_id, offering_mode, source_id, backing)`: trusted
@@ -504,14 +505,16 @@ domain composes the kit's capacity runtime or its own aggregate capacity client.
 
 - **WHEN** the seller submits a schema-valid public offer with its exact
   trusted site and pool or Physical Resource source
-- **THEN** the storefront verifies that the source identity, GPU quantity,
-  configured site, and offering mode match the offer and atomically persists
-  the listing and immutable binding before registry publication
+- **THEN** the storefront verifies that the source identity, the quantities and
+  GPU model of the source's listing shape, configured site, and offering mode
+  match the offer and atomically persists the listing and immutable binding
+  before registry publication
 
 #### Scenario: Seller source provenance disagrees with the offer
 
 - **WHEN** the submitted site is unconfigured or the source pool, Physical
-  Resource, GPU quantity, or offering mode differs from the public offer
+  Resource, a quantity or the GPU model of the source's listing shape, or
+  offering mode differs from the public offer
 - **THEN** listing creation fails before local listing persistence or registry
   publication
 

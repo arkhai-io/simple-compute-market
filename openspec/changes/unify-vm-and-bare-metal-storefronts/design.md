@@ -545,6 +545,13 @@ publication while the other runs.
 In either case the VM contribution's `served_offering_modes` stops being a statement
 about a neighbouring storefront: the process names the modes it serves.
 
+Whether this change absorbs the change index's unowned Goal 4 item is decided with this
+question: the VM and bare-metal storefronts run the same publication pipeline in two
+shapes — classifying candidates, applying holds, comparing identity against terms, and
+reconciling — which is compute-family work API credits does not share, holds in the
+code today, and is not removed by either option, since one process would still run both
+pipelines.
+
 ### Q5 — Persistence
 
 One process has one database
