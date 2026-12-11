@@ -38,17 +38,27 @@ those bytes ship.
 5. **Publication.** The operator publishes the promoted bytes, after the cut and all or
    nothing.
 
-A fault found during validation is fixed on `main`, and a later commit becomes the next
-release candidate. A release candidate that fails before production gets no branch, no
-tag and no public artifact.
+A fault found during validation is fixed on `main`, by a hotfix commit landed there
+directly, and that commit becomes the next release candidate. A release candidate that
+fails before production gets no branch, no tag and no public artifact.
 
 ## The release pull request
 
 `dev` reaches `main` through one pull request per release. It comes from a branch
 `release/merge-dev-to-main-<semver>`, cut from `dev`, with `origin/main` merged into it
 and any conflict resolved there, so neither long-lived branch changes until the pull
-request merges. It merges with a merge commit, which keeps `dev`'s history on `main`.
-That merge commit is the commit loaded as the release candidate.
+request merges. It is squash-merged, so `main` is a list of release candidates: one
+commit per release pull request, and a hotfix commit wherever a candidate failed to
+promote. The squash commit is the commit loaded as the release candidate.
+
+`main` is merged back into `dev` after every squash and every hotfix, through a pull
+request into `dev` merged with a merge commit, never squashed. A squash commit is a new
+commit that `dev` does not contain, even where `dev` holds the same files. Without the
+merge back, each later release branch merges `origin/main` against an ever older common
+ancestor and conflicts on every file both releases changed, and a hotfix landed only on
+`main` never reaches `dev`. Where the release branch was cut from `dev` and nothing else
+has landed on `main`, the merge back changes no files: it makes `main`'s commit part of
+`dev`'s history.
 
 Its description is the release's notes, written for the people who use the release:
 sellers running storefronts and buyers using `market`. It summarizes what they can
@@ -114,9 +124,9 @@ asks, in this form:
   or pull request. Those belong to the "For contributors" section.
 - **Layout.** A horizontal rule separates the sections.
 
-The merge commit's message is the pull request's title alone, such as `Release: merge
-dev into main for marketplace <semver> (#<number>)`: the notes live in the pull
-request.
+The squash commit's subject is the pull request's title, such as `Release: merge dev
+into main for marketplace <semver> (#<number>)`, and its body is the pull request's
+description, so each release candidate on `main` carries its notes.
 
 ## Loading a release candidate
 
