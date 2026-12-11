@@ -466,7 +466,7 @@ applies it at startup, before it reports healthy, and each storefront starts onc
 its service is healthy. The storefront states what it sells each route for as
 `[[offers]]` in its `storefront.toml`, keyed by the route's service identity —
 `service` for API credits, `served_model_name` for inference — and derives one
-listing from each route an offer names; it registers nothing at the service.
+listing from each route a configured offer names; it registers nothing at the service.
 
 What a base file and an overlay may bind is
 [`compose-stacks.md`](../guidance/repository/compose-stacks.md). The overlays, each

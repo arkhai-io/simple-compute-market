@@ -61,8 +61,8 @@ and closes none, and its fulfillment and settlement calls to the site fail
 retryably. An API-credit or inference storefront's listings are derived by its
 `listing-derivation` loop step, from its authority's routes and the `[[offers]]`
 its configuration states, never at startup: the step waits while the authority
-cannot be reached or a mechanism an offer's clauses use is unknown, and derives
-nothing for an offer whose configuration fails, logging once.
+cannot be reached or a mechanism a configured offer's clauses use is unknown, and derives
+nothing for a configured offer whose configuration fails, logging once.
 
 ## Durations are positive seconds
 

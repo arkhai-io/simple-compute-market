@@ -507,7 +507,7 @@ project of its own:
   conformance trace. The credits service applies the route-definitions document
   `compose.apicredits-local.yml` mounts, `domains/apicredits/routes.credits.yaml`,
   whose one route is the sample app's address, and the storefront's lane
-  configuration offers that route's service. Both deals buy the listing derived
+  configuration states a configured offer for that route's service. Both deals buy the listing derived
   from it and assert the delivered base URL is the route's address;
   `e2e_credits_deal` also steps the storefront's derivation and reads that the
   listing states no address.
@@ -524,7 +524,7 @@ project of its own:
   the lane's route-definitions document, `domains/inference/routes.inference.lane.yaml`,
   mounted by `compose.inference-lane.yml` over the development stack's: two
   routes with their own served names, both at the gateway's address. The
-  storefront's lane configuration offers both, so both listings are derived from
+  storefront's lane configuration states a configured offer for each, so both listings are derived from
   one derivation pass the scenario steps before discovery; it asserts the
   delivered base URL is the gateway's, and the key bought under the other route
   is the one refused there.

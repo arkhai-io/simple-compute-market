@@ -38,8 +38,8 @@ yields no listing. A claim names no `api_resource`, so the served facts
 constrain no admission, and `kit/site` is unchanged.
 
 The operator registers routes, by a route-definitions document the service
-root applies at startup, once per document digest, and by operator-only routes
-(`PUT /api/v1/routes/{route_id}`, `POST /api/v1/routes/definitions/import` with
+root applies at startup, once per document digest, and by operator-only HTTP
+routes (`PUT /api/v1/routes/{route_id}`, `POST /api/v1/routes/definitions/import` with
 a validate-only mode, and an export that imports unchanged). A document is
 authoritative when it is submitted, as
 [`definition-documents.md`](../../../docs/guidance/engineering/definition-documents.md)
@@ -66,7 +66,7 @@ for tidiness. The family is named among the repository's family kits in
 | `domains/api/contracts` | the authority's wire models, its route declarations as plain data, and the negotiation and delivery carriers each domain binds | every side: the authority, the storefront, and the buyer through its domain's codecs | the route-contract pattern, and the carriers below |
 | `domains/api/client` | the typed authority client, signing from the declarations | the storefront, to call the authority | a thin client, so the server never depends on its own client |
 | `domains/api/authority` | the key service, the prepaid ledger, quota as capacity over the site and pool kits, the provider's routes and their publication views, migrations, route services, the admission core a service root installs, and the adapter from the declarations to the site kit's contracts | a domain's service root | dependency weight: SQLAlchemy and the site kits |
-| `domains/api/selling` | issuance and settlement composition, negotiation, listing derivation from routes and offers, lifecycle, route services, the storefront's route admission and persistence, and `SellingContributions` | a domain's storefront | dependency weight: the storefront runtimes |
+| `domains/api/selling` | issuance and settlement composition, negotiation, listing derivation from routes and configured offers, lifecycle, route services, the storefront's route admission and persistence, and `SellingContributions` | a domain's storefront | dependency weight: the storefront runtimes |
 | `domains/api/selling-alkahest`, `selling-arkhai-payments` | each mechanism's seller stage | a storefront whose seller table composes that mechanism | a specialization that knows a mechanism carries it in its name, split by side so a buyer installs no selling code |
 | `domains/api/buying` | the buy, negotiate, settle, and listing flows and `BuyingContributions` | a domain's buyer plugin | dependency weight: the buyer's orchestration |
 | `domains/api/buying-alkahest`, `buying-arkhai-payments` | each mechanism's buyer stage | a buyer plugin whose stage table composes that mechanism | the same, for the buyer side |
@@ -101,7 +101,7 @@ valid, so a domain supplies no placeholder.
 | `label` | `api-credits`, with the grant prefix `api-credit-fulfillment.v1` | `inference`, with the grant prefix `inference-fulfillment.v1` |
 | `kind` | `api_credits.v1` | `inference.v1` |
 | `offering_mode`, `contribution_id`, `table_prefix` | `api_credits`, `apicredits`, `api_credit` | `inference`, `inference`, `inference` |
-| `listing_schema`, `route_publication` | the named-service listing; its route's view is `api_credits.route.v1`, keyed by `service`, whose served fact `openapi_url` it carries beside the offer's description | the model-card listing; its route's view is `inference.route.v1`, keyed by `served_model_name`, whose served facts fill the card beside the offer's display name and rate card |
+| `listing_schema`, `route_publication` | the named-service listing; its route's view is `api_credits.route.v1`, keyed by `service`, whose served fact `openapi_url` it carries beside the configured offer's description | the model-card listing; its route's view is `inference.route.v1`, keyed by `served_model_name`, whose served facts fill the card beside the configured offer's display name and rate card |
 | `issuance_projection` | service from `service_name`, resource from `resource_id` | service from the card's `served_model_name`, resource from `resource_id`, with the accepted terms, their digest, and the request charge |
 | `publication_guards`, `acceptance_hook`, `public_result_extension` | one guard refusing a listing that states `base_url`; no acceptance hook; no extension | one guard refusing a card that is not request-priced; no acceptance hook; an extension placing the contract's materialization in the public result |
 | `consumption_rule` | a fixed amount per request, configured at the gate | the accepted card's `request_credits` per request, charged by the gateway |
@@ -117,11 +117,11 @@ carries no filter vocabulary of its own.
 
 `route_publication` (`RoutePublication` in `arkhai_api_selling.contributions`)
 names the view kind a route's served facts are published under, the field that
-is the service identity in the view and in an offer, the view's other fields as
-the served facts an offer may not state, and the mapping that fills a listing
-resource from the route's view, the offer's terms, and the route's site, pool,
+is the service identity in the view and in a configured offer, the view's other fields as
+the served facts a configured offer may not state, and the mapping that fills a listing
+resource from the route's view, the configured offer's terms, and the route's site, pool,
 resource and offering mode. A listing is a route publication: the served facts
-are the route's, the commercial terms the storefront's offer, and no field of
+are the route's, the commercial terms the storefront's configured offer, and no field of
 it is taken from a request.
 
 Another domain supplies the same fields: its label and kind, a listing schema,
@@ -210,12 +210,13 @@ reads every domain-specific choice from the bundle:
   (`ListingDerivation` in `arkhai_api_selling.derivation`) over the kit's
   candidate, binding and reconcile types. For each enabled route the
   resource-pool projection carries, it joins the route's publication view with
-  the storefront's offer for the route's service identity (`[[offers]]`,
-  `arkhai_api_selling.offers`) into one listing candidate. A route with no
-  offer, and an offer with no route, publish nothing; a second offer naming one
-  service identity is refused and derives nothing; an offer that cannot be read
+  the storefront's configured offer for the route's service identity
+  (`[[offers]]`, `arkhai_api_selling.offers`) into one listing candidate. A
+  route with no configured offer, and a configured offer with no route, publish
+  nothing; a second configured offer naming one service identity is refused and
+  derives nothing; a configured offer that cannot be read
   holds its listing, and one that cannot be attributed to a service holds every
-  listing. The library reads only an offer's service identity and settlement
+  listing. The library reads only a configured offer's service identity and settlement
   terms; the settlement builder comes from the storefront's settlement
   composition. A site never loaded decides nothing, and one whose refresh fails
   keeps deriving from its last complete generation.

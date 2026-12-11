@@ -620,6 +620,12 @@ No change owns this yet. It was found in `inventory-api-family-routes`' implemen
 |---|---|
 | An open listing at a site the API-credit or inference storefront no longer configures is neither closed nor reported: the derivation's close pass skips sites it does not load, and the status reports only an earlier listing's carry-over there | `inventory-api-family-routes` implementation review 18, F2 |
 
+No change owns this yet. It was found in `inventory-api-family-routes`' closeout review 27.
+
+| Item | Origin |
+|---|---|
+| The `SiteDerivationLog` docstring (`kit/capacity-publication/src/market_capacity_publication/cycle.py`) says a capacity-event reconciliation has no cycle report to record, which holds for the VM and bare-metal storefronts only: an api-family storefront's capacity event runs a derivation cycle, which records, as `storefront-publication`'s companion states. A source change, so it waits for the next change that touches the kit | `inventory-api-family-routes` closeout review 27, F4 |
+
 No change owns this yet. It was found in `compose-inference-domain-stack`'s first pipeline run.
 
 | Item | Origin |

@@ -198,7 +198,7 @@ their own, outside the eventing system.
                                       └────────────────────┘
 ```
 
-The buyer is normally a pure HTTP client. The registry is a shared discovery service. A storefront is seller-owned market state. The compute provisioner hosts the site capacity authority and shared physical-provisioning service, with concrete domain adapters registered at composition time; it also runs the timer-driven recovery workers described in "Recovery workers" below. An api-family seller stack, which API credits is, instead composes a storefront over the family's `selling` library and its own service root over the family's `authority` library, which owns keys, balances, grants, quota as capacity, the provider's routes, and online consumption; the operator registers each route there by a mounted document or an operator-only route, the storefront derives one listing per enabled route from the route's served facts and its own offer, and issuance returns the route's address; the seller's own application checks each request through the family's bearer gate. An inference seller stack is the same shape with a gateway in place of the seller's application: a domain executable over the family's `gateway` library sits in front of a model server, admits only the model its listing serves, verifies and charges each request through the gate, and forwards it under the deployment's own upstream credential.
+The buyer is normally a pure HTTP client. The registry is a shared discovery service. A storefront is seller-owned market state. The compute provisioner hosts the site capacity authority and shared physical-provisioning service, with concrete domain adapters registered at composition time; it also runs the timer-driven recovery workers described in "Recovery workers" below. An api-family seller stack, which API credits is, instead composes a storefront over the family's `selling` library and its own service root over the family's `authority` library, which owns keys, balances, grants, quota as capacity, the provider's routes, and online consumption; the operator registers each route there by a mounted document or an operator-only HTTP route, the storefront derives one listing per enabled route from the route's served facts and its configured offer, and issuance returns the route's address; the seller's own application checks each request through the family's bearer gate. An inference seller stack is the same shape with a gateway in place of the seller's application: a domain executable over the family's `gateway` library sits in front of a model server, admits only the model its listing serves, verifies and charges each request through the gate, and forwards it under the deployment's own upstream credential.
 
 ## Authority boundaries
 
@@ -327,6 +327,8 @@ The administrator of a service is that service's operator, and reaches what the 
 | **Settlement Record** | Durable lifecycle record linking reservation, resource, provider snapshot, operations, and results | Compute provisioning lifecycle |
 | **Rate card** | The prices an inference listing charges for consumption, as integers in base units of one named asset: per million prompt, completion, and cached prompt tokens, per image unit, and per request | Inference domain |
 | **Usage record** | What one inference request consumed: the model and key it ran under, its request identity, its token and image counts, and its outcome, from which the charge is derived | Inference domain |
+| **Route** (api-family) | What a provider's operator registers at an api-family domain's authority: a capacity declaration whose resource id is the route's `route_id` and whose `api_resource` carries the served facts, and an endpoint record whose `base_url` is the address buyers call. It is the publication source an api-family listing is derived from, and the same declaration seen as capacity is its quota resource | The domain's authority, from the operator's registration ([api family](../../openspec/specs/api-family/architecture.md#conceptual-model)) |
+| **Configured offer** | An api-family storefront's terms for one route's service: an `[[offers]]` entry keyed by the route's service identity, stating its settlement clauses and accepted escrows and the domain's commercial terms (for inference a display name and rate card, for API credits a description), and never a served fact. The storefront derives the route's listing from it and the route's served facts; it is not itself sent or published, and buyers see its terms only in that listing | The storefront's configuration ([api family](../../openspec/specs/api-family/architecture.md#negotiation-publication-and-lifecycle)) |
 | **Kind allowlist** | What a package of one light kind — contracts or client — may depend on, by layer, kind, distribution, or its family's vocabulary | `docs/development/ARCHITECTURE.toml`, held by `make check-architecture` |
 | **Package allowlist** | Every distribution, internal or third-party, one package may declare or import beyond the standard library: its `allowed-dependencies` | The package's own `pyproject.toml`, held by `make check-architecture` |
 | **Role** | An actor in the market — buyer, seller, operator — whose part a role package such as core buyer or core storefront implements, or the authorization role a principal is bound to, such as `seller`, `admin`, or `service`. A deployable process is a service, not a role | The market's participants; each authority's role bindings |
@@ -373,8 +375,10 @@ Resource Pool, so one machine offered both as VM slices and as a whole host is
 registered as two hosts, and `physical_host_id` is what lets cross-mode accounting
 see one machine.
 
-A seller's published shape is a **listing**, never an offer. `offer` names a
-negotiation message either party sends. For a domain using capability-shaped
+A seller's published shape is a **listing**, never an offer. `offer` alone names a
+negotiation message either party sends; within a VM shape's bounds, `offer` is the
+stated value beside `min` and `max`. An api-family storefront's `[[offers]]` entry
+is its **configured offer**, never a bare offer. For a domain using capability-shaped
 publication, what one listing offers, in its family-grouped vocabulary, is its
 **listing shape**; VM publication states its shapes, from an override or a pool's
 `listing_shapes` hint, and bare-metal publication derives each one from a Physical
@@ -396,15 +400,6 @@ before deciding anything: a candidate with no listing is published, one matching
 existing listing refreshes or reopens it, and an open listing no candidate matches
 closes. It is not a scheduling candidate, a Physical Resource considered for placement
 of an admitted reservation, which is chosen after a deal and never becomes a listing.
-
-An api-family **route** is what a provider's operator registers at the domain's
-authority: a capacity declaration whose resource id is the route's identity and
-whose `api_resource` carries the served facts, and an endpoint record whose
-`base_url` is the address buyers call. The route is the publication source an
-api-family listing is derived from, beside the **quota resource** that is the
-same declaration seen as capacity. Its address is its `endpoint`, the name the
-`inference` specification gives it
-([api family, "Conceptual model"](../../openspec/specs/api-family/architecture.md#conceptual-model)).
 
 Where compute is has one name, **region**, never `locations` or a second field beside
 it: a listing states one `region`, still free text, and an RFQ states `regions`, the

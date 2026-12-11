@@ -55,7 +55,7 @@ inference authority, so the served model's facts are the route's: its
 weights, interface style, limits, quantization, architecture, supported
 parameters and provenance, and the card publishes them as registered. What the
 storefront adds is commercial — a display name, the rate card and settlement —
-from its offer for the route's `served_model_name`. Two builds of one model are
+from its configured offer for the route's `served_model_name`. Two builds of one model are
 two routes with one `model_id` and two served names, and so two listings. The
 route's address is the one buyers call, and in the inference stack it is the
 gateway's, which admits only paid requests: registering the model server's
@@ -219,13 +219,16 @@ another: the storefront and the service compose the label, and the storefront
 and the gateway build the terms payload.
 
 The storefront fills the family's selling contributions. It derives its cards
-from routes and offers, with no publish request, publication mapping, listing
-seed, or `publish` command: its route publication (`route_model_card` in
-`inference_storefront.model_card`) fills a card's served facts from the route's
-view, its display name and rate card from the offer, and its resource, site,
-pool and offering mode from the route, and refuses an offer stating a served
-fact. A card is therefore bound to its route's resource and pool, and cannot
-name a resource other than the one its route is. Its issuance projection names
+from routes and configured offers, with no publish request, publication
+mapping, listing seed, or `publish` command: its route publication
+(`route_model_card` in `inference_storefront.model_card`) fills a card's served
+facts from the route's view, its display name and rate card from the configured
+offer, and its resource, site and offering mode from the route, and refuses a
+configured offer stating a served fact. A card is therefore bound to its
+route's resource, and the derivation refuses one that names another resource
+or service than its route's. The card carries no pool: the derivation resolves
+the route's pool, and the listing's durable binding records it. The
+storefront's issuance projection names
 the served model as the digested service, so a grant is bound to what the
 gateway admits in a request's `model` field; the convergent `model_id` stays in
 the accepted listing the kit pins, and the address is the route's, which

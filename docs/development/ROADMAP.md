@@ -423,7 +423,7 @@ through the gateway, and consumes the balance. The provider's operator
 registers each route — a served model's facts and the address buyers call — at
 the domain's authority, by a mounted document or an operator-only route; the
 storefront derives one listing per enabled route from the route's served facts
-and its own offer, so a card's served facts are the provider's registered ones
+and its configured offer, so a card's served facts are the provider's registered ones
 and no listing states an address; issuance returns the route's address and
 the delivery records it. Nothing meters a request: a
 listing publishes only at a flat charge per request, as API credits consumes

@@ -664,7 +664,7 @@ storefront publishes from a declaration is in the
 A route is what an API-credit or inference provider serves at one address: the
 credits it may sell, whether it is on sale, the address buyers call, and what is
 served there. The API-credit or inference service holds its provider's routes,
-and its storefront derives one listing from each route whose service an offer in
+and its storefront derives one listing from each route whose service a configured offer in
 its configuration names. The contract is the
 [`api-family` specification](../openspec/specs/api-family/spec.md).
 
@@ -692,10 +692,10 @@ An inference route states what it serves in a resource of kind
 `inference.route.v1` — `model_id`, `served_model_name`, `artifact_ref`,
 `context_length`, `quantization`, `architecture`, `supported_parameters` and
 `provenance`, and optionally `artifact_digest`, `max_completion_tokens` and
-`api_style` (`openai.v1`, the only style) — and its storefront's offer names its
+`api_style` (`openai.v1`, the only style) — and its storefront's configured offer names its
 `served_model_name`. An API-credit route's service is `service`, beside an
-optional `openapi_url`, and its offer names it as `service`. Every fact of what
-is served is the route's; an offer states only what the storefront sells it
+optional `openapi_url`, and its configured offer names it as `service`. Every fact of what
+is served is the route's; a configured offer states only what the storefront sells it
 for, and one stating a served fact is refused.
 
 - **An entry replaces the route it names whole.** A route the document does not
@@ -1942,9 +1942,9 @@ of a 0.5.0 storefront. Upgrade the pair as follows.
    against the listing: a purchase already accepted there names that service,
    and is refused if the route names another.
 3. **Replace `[seed]` with `[[offers]]`** in the storefront's configuration,
-   and remove `capacity.seed_site`. The offer's `service` is the route's;
+   and remove `capacity.seed_site`. The configured offer's `service` is the route's;
    `description`, `price_per_token`, `token` and `chain` move from `[seed]` to
-   the offer; `resource_id`, `total_units`, `base_url` and `openapi_url` are the
+   the configured offer; `resource_id`, `total_units`, `base_url` and `openapi_url` are the
    route's now. A storefront stating `[seed]` refuses to start, naming what
    replaces it.
 4. **Upgrade the service first, with the document mounted**, then the
@@ -1966,7 +1966,7 @@ in its place, carrying its seller's state: closed by its seller, and unpublished
 every earlier listing of its resource and service was; paused if one that was
 open was paused, or, where none was open, if one its seller had not closed
 was. An earlier listing with no successor — no enabled route for its
-resource, a route for another service, no offer, or a route whose pool is
+resource, a route for another service, no configured offer, or a route whose pool is
 disabled or no longer advertises the mode — is reported as `no_successor`, with
 why in `detail`, and its `closed_by` and `paused` as that cycle found it (an
 open one the cycle closes as `bound_before_routes` shows `closed_by`
@@ -1975,7 +1975,7 @@ open one the cycle closes as `bound_before_routes` shows `closed_by`
 with no successor, while its site's projection cannot be read or its site is
 no longer configured, or while its route is enabled but its view cannot
 be read, its pool cannot be resolved, the domain refuses the listing its route
-and offer yield, or its offer cannot be read; the storefront's status reports
+and configured offer yield, or its configured offer cannot be read; the storefront's status reports
 it as `successor_unknown`, with that reason in `detail`, under its own site:
 `authority_unread` names a site whose projection the storefront holds none of,
 whether it cannot be read or the site is no longer in the storefront's
@@ -1986,7 +1986,7 @@ reported before the hold, such as a listing's `no_successor` or its earlier
 `closed_by` and `paused`, stands beside the current one until the site is
 read again. Each cycle reports
 every earlier listing whose successor it does not find, so one already
-carried is reported again while its route and offer yield no candidate. While the authority's availability cannot be read,
+carried is reported again while its route and configured offer yield no candidate. While the authority's availability cannot be read,
 no listing is closed or succeeded, and the status adds a hold to each site
 the storefront configures (`availability_unknown`), beside the entries of the
 site's last cycle that read it, which stand until the availability is read

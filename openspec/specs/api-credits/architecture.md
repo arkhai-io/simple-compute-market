@@ -133,7 +133,7 @@ Each API-credits composition root composes the api family's libraries:
   which also builds the seller stage table, the listing derivation, the loops,
   authentication, persistence, and the route services once. Its route
   publication derives a listing's `service_name` and `openapi_url` from the
-  route and its `description` from the offer, and its publication guard
+  route and its `description` from the configured offer, and its publication guard
   refuses a listing that states `base_url`: the address is the route's,
   delivered at issuance.
   Its controllers are class-based bindings over `selling`'s route services,
@@ -168,7 +168,7 @@ not repository-relative editable paths or `pythonpath` fallbacks — see
 ### Listing bindings and the bound pool
 
 Each API-credit listing is derived from its route: one listing per route,
-whose quota resource is the route's identity, joined with the offer the
+whose quota resource is the route's identity, joined with the configured offer the
 storefront's configuration states for the route's `service`. A resource is sold
 by one listing, its route's, and that listing carries several settlement
 options where a buyer is to choose a mechanism. Its durable listing binding is

@@ -1035,20 +1035,20 @@ domain.
 ### Requirement: Api-family listings are derived from registered routes
 
 An api-family storefront MUST derive its listings from the site projections it
-holds of its authority, joined with the offers its configuration states, and
+holds of its authority, joined with the configured offers its configuration states, and
 MUST NOT create a listing from a request's arguments. For each enabled route —
 a projected entry carrying its domain's publication view — whose service
-identity an offer names it MUST derive one listing: what is served from the
+identity a configured offer names it MUST derive one listing: what is served from the
 route's publication view, and the display name, price, and settlement options
-from the offer. An offer MUST NOT state a served fact. The storefront MUST
+from the configured offer. A configured offer MUST NOT state a served fact. The storefront MUST
 derive at most one open listing per route: it MUST refuse, naming the route, a
-second offer naming a service identity an earlier offer names. It MUST publish
-nothing for a route no offer names or an offer no route serves. An open
-listing whose offer is removed MUST close through reconciliation and reopen
-under the same identity when the offer is stated again, unless its seller
+second configured offer naming a service identity an earlier one names. It MUST publish
+nothing for a route no configured offer names or a configured offer no route serves. An open
+listing whose configured offer is removed MUST close through reconciliation and reopen
+under the same identity when it is stated again, unless its seller
 closed it. The storefront MUST hold, neither refreshing nor closing it, a
-listing whose offer it cannot read, whose derived listing the domain refuses
-to build, or whose route's pool declarations do not resolve, and MUST hold every listing while an offer entry cannot be
+listing whose configured offer it cannot read, whose derived listing the domain refuses
+to build, or whose route's pool declarations do not resolve, and MUST hold every listing while a configured offer cannot be
 attributed to a service identity. It MUST NOT publish a listing its seller
 closed, MUST NOT republish an open paused one, and MUST NOT publish by any
 path a listing that records neither a settlement option nor an accepted
@@ -1093,36 +1093,36 @@ derives a listing they do not bind.
 #### Scenario: Two routes serve two models
 
 - **WHEN** an authority holds two enabled routes with different service
-  identities and the storefront's configuration states an offer for each
+  identities and the storefront's configuration states a configured offer for each
 - **THEN** the storefront publishes two listings, neither stating an address
 
-#### Scenario: A route has no offer
+#### Scenario: A route has no configured offer
 
-- **WHEN** an authority holds an enabled route whose service identity no offer
-  names
+- **WHEN** an authority holds an enabled route whose service identity no configured
+  offer names
 - **THEN** no listing is published for it
 
-#### Scenario: An offer has no route
+#### Scenario: A configured offer has no route
 
-- **WHEN** the storefront's configuration states an offer for a service
+- **WHEN** the storefront's configuration states a configured offer for a service
   identity no enabled route has
 - **THEN** no listing is published for it
 
-#### Scenario: Two offers name one service identity
+#### Scenario: Two configured offers name one service identity
 
-- **WHEN** the storefront's configuration states two offers for the service
-  identity of one route
-- **THEN** one listing is derived for the route, and the second offer is
-  refused naming the route
+- **WHEN** the storefront's configuration states two configured offers for the
+  service identity of one route
+- **THEN** one listing is derived for the route, and the second configured
+  offer is refused naming the route
 
-#### Scenario: An offer states a served fact
+#### Scenario: A configured offer states a served fact
 
-- **WHEN** an offer states a field its route's publication view states
-- **THEN** the offer is refused and no listing is derived from it
+- **WHEN** a configured offer states a field its route's publication view states
+- **THEN** the configured offer is refused and no listing is derived from it
 
-#### Scenario: An offer cannot be read
+#### Scenario: A configured offer cannot be read
 
-- **WHEN** a published listing's offer can no longer be read
+- **WHEN** a published listing's configured offer can no longer be read
 - **THEN** the listing is held, neither refreshed nor closed
 
 #### Scenario: A request asks for a listing
@@ -1131,9 +1131,9 @@ derives a listing they do not bind.
   arguments
 - **THEN** the storefront serves no such route and no listing is created
 
-#### Scenario: An offer is removed and stated again
+#### Scenario: A configured offer is removed and stated again
 
-- **WHEN** an open listing's offer is removed from the storefront's
+- **WHEN** an open listing's configured offer is removed from the storefront's
   configuration, and later stated again
 - **THEN** the listing closes through reconciliation, and the same listing
   reopens
@@ -1147,7 +1147,7 @@ derives a listing they do not bind.
 
 #### Scenario: A held listing's route is exhausted
 
-- **WHEN** a backed listing is held because its offer cannot be read, and its
+- **WHEN** a backed listing is held because its configured offer cannot be read, and its
   route has no unit left
 - **THEN** the listing closes as unavailable
 
@@ -1420,7 +1420,7 @@ A storefront MUST NOT reopen a listing bound under the listing source envelope
 that preceded routes, MUST close such a listing by reconciliation while it is
 open, in the derivation cycle and only after its seller's state is carried,
 and MUST keep its row and binding. While its authority cannot be reached, or
-its route's view or its offer cannot be read, or the domain refuses to build
+its route's view or its configured offer cannot be read, or the domain refuses to build
 its derived listing, it MUST hold such listings.
 
 At the head of every derivation cycle the storefront MUST carry seller state to each
@@ -1433,7 +1433,7 @@ is open, when any predecessor its seller did not close was paused. It MUST
 carry state only
 as it first binds the successor and MUST NOT alter a successor that exists. An
 earlier listing with no enabled route for its resource, another service name,
-no offer, or a route whose pool is disabled or no longer advertises the mode MUST
+no configured offer, or a route whose pool is disabled or no longer advertises the mode MUST
 carry nothing. At every derivation cycle that reads the authority, the
 storefront MUST report each earlier listing, open or closed, whose successor
 that cycle does not find, in its system status under `publication_derivation`,
@@ -1446,7 +1446,7 @@ pool cannot be resolved MUST be held until the pool resolves, as a derived listi
 declaration is not a withdrawn one.
 
 The storefront MUST refuse to start on a configuration that states a seed
-listing, naming the offers and the route-definitions document that replace it.
+listing, naming the configured offers and the route-definitions document that replace it.
 
 #### Scenario: A deployed storefront is upgraded
 
@@ -1542,5 +1542,5 @@ listing, naming the offers and the route-definitions document that replace it.
 #### Scenario: A configuration still states a seed
 
 - **WHEN** a storefront starts with a configuration stating a seed listing
-- **THEN** it refuses to start, naming the offers and the route-definitions
+- **THEN** it refuses to start, naming the configured offers and the route-definitions
   document

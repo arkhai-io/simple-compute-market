@@ -51,7 +51,7 @@ address. Every field describing what is served — `model_id`, `artifact_ref`,
 `artifact_digest`, `served_model_name`, `api_style`, the context and completion
 limits, `quantization`, the architecture block, `supported_parameters`, and
 `provenance` — MUST be the value the listing's route registers at the inference
-authority; the storefront's offer states the display name and the rate card. A
+authority; the storefront's configured offer states the display name and the rate card. A
 listing omitting any
 required field MUST be refused before it is published: the domain's listing
 codec refuses it on the storefront's publication path, and a registry serving
@@ -75,7 +75,7 @@ listing is a legitimate listing.
 #### Scenario: Seller serves several models
 
 - **WHEN** a provider registers three routes for three models at one address
-  and the seller's storefront states an offer for each
+  and the seller's storefront states a configured offer for each
 - **THEN** the storefront publishes three listings, each with its own
   `listing_id` and one model card, and a filter on one model's rate matches
   only that model's listing
@@ -408,7 +408,7 @@ outside its grant.
 
 An inference listing MUST be derived from a route registered at the inference
 authority of a configured site, whose identity is the listing's quota
-resource, and from the offer the storefront's configuration states for the
+resource, and from the configured offer the storefront's configuration states for the
 route's `served_model_name`; publication MUST require that route to be enabled
 with available credits. Reconciliation MUST close an open listing when
 authoritative
@@ -631,7 +631,7 @@ base URL issued with it, and the served model name.
 
 #### Scenario: A buyer searches by model
 
-- **WHEN** a buyer lists inference offers for a `model_id` with a compute
+- **WHEN** a buyer lists inference listings for a `model_id` with a compute
   registry, an API-credits registry, and an inference registry configured
 - **THEN** only the registry declaring the `inference` schema is queried and
   only listings for that model are returned

@@ -1822,8 +1822,8 @@ storefront started while its authority is unreachable still starts, as it does t
 #### Scenario: The inference stack is brought up
 
 - **WHEN** a contributor brings up the inference stack with its mounted route-definitions
-  document and its storefront's offers
-- **THEN** the storefront publishes one listing per route an offer names, with no
+  document and its storefront's configured offers
+- **THEN** the storefront publishes one listing per route a configured offer names, with no
   request made on the seller's behalf
 
 #### Scenario: A route-definitions document cannot be applied

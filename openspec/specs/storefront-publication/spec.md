@@ -3633,8 +3633,8 @@ A storefront MUST check each asking rate it would publish against the asset patt
 An API-credit storefront's derived listings, and an inference storefront's, MUST
 be created by a lifecycle loop step, never during startup: the step MUST wait while the
 storefront's authority — the credits service, or the inference service — cannot be
-reached or a mechanism an offer's clauses use is unknown, and MUST log once and derive
-nothing for an offer whose configuration fails. Neither storefront may serve such a route: each MUST NOT
+reached or a mechanism a configured offer's clauses use is unknown, and MUST log once and derive
+nothing for a configured offer whose configuration fails. Neither storefront may serve such a route: each MUST NOT
 create a listing from a request's arguments.
 The storefront CLI's listing commands MUST act through the running storefront's routes and
 MUST NOT build the storefront's services or open its database in their own process.
@@ -3642,7 +3642,7 @@ MUST NOT build the storefront's services or open its database in their own proce
 #### Scenario: A storefront starts with its dependencies up
 
 - **WHEN** an API-credit storefront with a configured offer starts while its chain and its
-  credits service answer, and the credits service holds the offer's route
+  credits service answer, and the credits service holds the configured offer's route
 - **THEN** the listing is published once its chain's first probe succeeds
 
 #### Scenario: A storefront starts with its chain down
@@ -3652,10 +3652,10 @@ MUST NOT build the storefront's services or open its database in their own proce
 - **THEN** no listing is created while the chain is unreachable, and it is published
   after a probe reaches the chain, without a restart
 
-#### Scenario: An offer's configuration fails
+#### Scenario: A configured offer's configuration fails
 
-- **WHEN** an offer names a settlement asset the storefront's configuration cannot resolve
-- **THEN** the step logs the failure once and derives no listing for that offer
+- **WHEN** a configured offer names a settlement asset the storefront's configuration cannot resolve
+- **THEN** the step logs the failure once and derives no listing for that configured offer
 
 #### Scenario: An operator lists through the CLI
 
