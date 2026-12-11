@@ -130,13 +130,13 @@ the site refuse the cross-mode conflict. That scenario is the acceptance of
 
 ## Goal 4 — Make a domain a composition of kit
 
-**Value.** The architecture's layering is core for what applies to every domain, kit for composable functionality many domains share, and the domain layer for instantiating and configuring kit. The storefront role does not follow it, so the marginal cost of a market domain is roughly three thousand lines of negotiation, settlement, capacity, publication, and failure-handling machinery that is identical in every domain but its codecs.
+**Value.** The architecture's layering is core for what applies to every domain, kit for composable functionality many domains share, and the domain layer for instantiating and configuring kit. A storefront follows it for its runtimes and not for the program around them. Negotiation, settlement, capacity, publication, the timer loops and request admission are kit's; the VM and API-credit storefronts each bind the same routes in controllers of their own, assemble themselves around the kit's application, carry their own status service, record settlement evidence in tables of their own, and write the Alkahest seller's fulfillment step their own way.
 
-That cost is why bare metal has been a storefront skeleton and why API credits carries a full parallel copy of eight VM services. It compounds: every defect fixed in one copy stays live in the other, and every new cross-cutting capability — billable holds, shape-aware pricing, feasibility verification — must be built once per domain or silently skip the domains that lack it. A capability that reads as "the market does X" is often really "the VM market does X."
+That remainder is what a market domain costs beyond its codecs, and it compounds. A defect fixed in one copy stays live in the other, the two copies answer some of the same requests differently, and a cross-cutting capability is built once per storefront or silently skips the one that lacks it. A capability that reads as "the market does X" can be "the VM market does X."
 
-Extracting that machinery into kit changes what adding a domain means. A Kubernetes-pod domain, an inference-token domain, or a model-training domain becomes codecs, a contract, and configuration rather than a fork of the VM storefront. The two domains delivered here are both the beneficiaries and the proof: bare metal because it has none of the machinery, API credits because it has a complete parallel copy, so composing them exercises both directions.
+With that program in kit, a Kubernetes-pod domain, an inference-token domain, or a model-training domain is codecs, a contract, and configuration rather than a fork of a storefront. The compute storefront and API credits are both the beneficiaries and the proof: one sells machines a site provisions and the other credits a storefront issues, so what the two compose from one kit is what a third domain gets without writing it.
 
-**Current state.** Kit's layering discipline now includes `kit/storefront`,
+**Current state.** Kit's layering discipline includes `kit/storefront`,
 `kit/negotiation-runtime`, `kit/settlement-runtime`, and
 `kit/capacity-publication`. The storefront kit owns application and lifespan
 assembly around one exact registered contract, Alkahest client construction,
@@ -183,14 +183,19 @@ place a cycle runs and records each cycle's outcome, which every storefront's
 system status reports; a loop registers as a timer loop or as a fan-out, such as
 the per-site capacity-event poller aggregate the capacity kit owns.
 
-Beneath the extracted runtimes each storefront still duplicates its shell — a
-route set over the same core models, the close, pause and resume of a listing
-among them, executable assembly, and health — its authentication middleware, and
-a persistence client beside core's. The Alkahest seller's fulfillment step is
-written three ways: bare metal starts, journals and publishes it through kit
-code, and the VM and API-credit storefronts each keep their own. Those are the
-next wave of extraction; each follows the rule that an extracted concern leaves
-no domain-local copy.
+Beneath the extracted runtimes the VM and API-credit storefronts each carry the
+rest of a storefront's program. Each binds the same routes over the same core
+models in controllers of its own, a listing's close, pause and resume among
+them: 26 of the API-credit storefront's 27 routes are on paths the VM storefront
+also serves. Each assembles itself around the kit's application and carries its
+own system status service, and the kits that would hold shared routes import the
+storefront role's composition under recorded exceptions to the layer rule. Each
+domain records settlement evidence in a table of its own, and two domains each
+add the same columns to a table every storefront shares. The Alkahest seller's
+fulfillment step is written three ways: bare metal starts, journals and
+publishes it through kit code, and the VM and API-credit storefronts each keep
+their own. Those are the next wave of extraction; each follows the rule that an
+extracted concern leaves no domain-local copy.
 
 Settlement assigns stable identity to every accepted-plan obligation, journals
 materialize/status/check/collect/reclaim attempts, persists opaque mechanism
