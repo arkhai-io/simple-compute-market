@@ -583,7 +583,38 @@ If the check fails, confirm the mounted source path, file mode, and image
 UID with the key owner. Use the matching-UID build when needed and rerun
 the check before starting. Keep the key mode at 0600.
 
-Start the services and check their health.
+#### Configure the optional unbacked pool
+
+For machines you deliver directly, add this entry to the existing
+authoritative `pools` list. Keep the backed pool and other entries and apply
+the complete document before starting provisioning.
+
+```yaml
+pools:
+  - id: whole-host-direct
+    label: Whole Host, arranged directly
+    provider: bare_metal.ansible
+    enabled: true
+    policy_tags:
+      deliverable_modes: []
+      advertisable_modes: [bare_metal]
+      capacity_backing: unbacked
+      region: California, US
+    provider_config: {}
+```
+
+#### Start the services
+
+If provisioning is already running and you amended the mounted pool document,
+recreate the provisioning container so startup reconciles the new pool list:
+
+```bash
+bare_metal_compose up -d --no-deps --force-recreate bare-metal-provisioning
+```
+
+Start any remaining services and check their health. After the health checks,
+continue to [Register an unbacked resource](#register-an-unbacked-resource)
+for the optional pool.
 
 ```bash
 bare_metal_compose up -d
@@ -659,23 +690,7 @@ projected, without the view and with the reason, and the storefront reports it a
 `publication_view_unbuildable`. Its open listing is held until you correct the
 declaration; disabling the declaration still closes it.
 
-**Listing machines the marketplace does not deliver.** A machine you arrange
-directly with the buyer, outside this site's provisioning, is listed from an
-unbacked pool. Declare one that delivers nothing and advertises bare metal:
-
-```yaml
-pools:
-  - id: whole-host-direct
-    label: Whole Host, arranged directly
-    provider: bare_metal.ansible
-    enabled: true
-    policy_tags:
-      deliverable_modes: []
-      advertisable_modes: [bare_metal]
-      capacity_backing: unbacked
-      region: California, US
-    provider_config: {}
-```
+#### Register an unbacked resource
 
 Register each machine in the pool as a disabled Physical Resource without a
 host. Keep both publication switches off until the storefront is paused and
@@ -694,6 +709,18 @@ the intended contact offer is configured.
   "enabled": false
 }
 ```
+
+After registering the disabled resource, use the configured signed site
+client to read the resource-pool projection:
+
+```text
+GET /api/v1/capacity/site-resource-pools
+```
+
+Verify the selected site's response contains `whole-host-direct` and the
+disabled resource before writing its override. The site groups registered
+resources into pool rows, so an empty pool has no row. Repeat the signed
+read after a restart.
 
 The shape, region, and asking-rate rules are a backed machine's. Its listing
 publishes `capacity_backing: unbacked` and carries no `host_id`,
@@ -719,8 +746,11 @@ keep it to this pool, save this pool override to `override.json`:
 }
 ```
 
-Follow [Pause publication](#pause-publication) and confirm the loops are
-held before applying this optional unbacked override. Read it back for
+For either unbacked settlement path, follow [Pause publication](#pause-publication)
+and confirm the loops are held before reading or applying an override.
+For the optional override below, verify that the site's
+live resource-pool projection already contains `whole-host-direct` with
+resource publication disabled. Read back the override for
 `california-1/whole-host-direct` in mode `bare_metal` before enabling the
 resource.
 
@@ -731,10 +761,17 @@ bare_metal_storefront pool-override get --site california-1 \
   --pool whole-host-direct --mode bare_metal --storefront-url http://127.0.0.1:8000
 ```
 
-If you configured this through `[pricing].settlements`, check the effective
-site default and confirm whether a pool override replaces it. Use the
-verified `california-1/whole-host-direct` scope in the refresh and preview
-steps below.
+If you are using configured terms for the unbacked offer, skip the override
+write and run this read-back for the same scope.
+
+```bash
+bare_metal_storefront pool-override get --site california-1 \
+  --pool whole-host-direct --mode bare_metal --storefront-url http://127.0.0.1:8000
+```
+
+Follow [Verify the selected pool's settlement terms](#verify-the-selected-pools-settlement-terms)
+to identify the winning input. Use the verified
+`california-1/whole-host-direct` scope in the refresh and preview steps below.
 
 While still paused, [enable the resource and refresh the projection](#enable-the-physical-resource-and-refresh)
 for this unbacked pool, then [preview and publish the offer](#preview-and-publish-the-offer).
@@ -774,21 +811,80 @@ IDs.
 
 For the first offer, start with the backed Physical Resource's publication
 disabled. Before changing the offer, record the current signed listings and
-accepted deal IDs for comparison. With the storefront running, use the
+accepted deal IDs for comparison.
+
+##### Pause and check the lifecycle loops
+
+With the storefront running, use the
 authenticated storefront administrator client to call
 `POST /api/v1/admin/lifecycle/pause`. Read `GET /api/v1/system/status` through the
 same client and confirm every lifecycle loop is paused. This is process-local;
 a restart clears it. It pauses lifecycle loops, not buyer negotiations, and a
 dry run alone does not stop publication.
 
+#### Verify the selected pool's settlement terms
+
+Keep the lifecycle loops paused and resource publication disabled. Verify the
+intended site and pool from the site declaration before staging the resource.
+For an override write, the pool must already appear in the site's live
+resource-pool projection. An unprojected pool returns 404. The override
+write attempts its own storefront projection refresh. After enabling the
+resource, run and verify the explicit refresh in the next step.
+
+For the unbacked pool, retain the exact scoped read-back above.
+For a backed introduction-only override, apply the file with this command.
+For inherited terms, skip this write.
+
+```bash
+bare_metal_storefront pool-override set --file /dev/stdin \
+  --storefront-url http://127.0.0.1:8000 < override.json
+```
+
+For either backed path, read back the stored terms for the exact scope:
+
+```bash
+bare_metal_storefront pool-override get --site california-1 \
+  --pool whole-host-california --mode bare_metal --storefront-url http://127.0.0.1:8000
+```
+
+##### Resolve settlement terms
+
+The read-back shows the stored override for that scope. An HTTP 404 with
+the specific `no override` error means the scope has no override. Continue
+through the lower tiers for that result or for a stored override whose
+read-back omits `settlements` or shows `"settlements": null`. Resolve other
+read errors before proceeding. Inspect the selected
+pool's pricing hints in the intended site declaration and check the
+storefront's configuration. The resolver takes the settlement list from the
+first tier that defines one, in this order:
+
+1. The storefront override for the exact site, pool, and mode.
+2. The pool's GPU-model hint, `policy_tags.pricing.gpu.<model>.settlements`, when the listing has a GPU model.
+3. The pool-wide `policy_tags.pricing.settlements` hint.
+4. The storefront's GPU-model default, `[pricing.defaults.gpu.<model>].settlements`, when present.
+5. The storefront's flat `[pricing].settlements` fallback.
+
+A missing, null, or non-list pool hint falls through. An empty pool hint
+or configured settlement list supplies zero clauses and leaves no publishable
+settlement option. The override write rejects an empty settlement list with
+HTTP 422. An override that specifies only other terms can omit `settlements`
+or set it to `null` to inherit the settlement list. Check
+the intended winning input before staging, then verify it again using the
+refreshed projection before allowing publication.
+
 #### Enable the Physical Resource and refresh
 
-While held, stage the intended `bare_metal` pool and resource declaration.
+After verifying the terms for the selected pool, stage the intended
+`bare_metal` pool and resource declaration with the loops still paused.
 For a backed offer, confirm it names the intended registered host. In the
 Physical Resource declaration, set both the resource's `enabled` and
 `attributes.bare_metal_publication.enabled` to `true` if they are still
-disabled. Preserve the rest of the declaration. Read the configured site's
-current projection identity through its signed site client.
+disabled. Preserve the rest of the declaration.
+
+##### Read and refresh the projection
+
+Read the configured site's current projection identity through its signed site
+client.
 
 ```text
 GET /api/v1/capacity/site-resource-pools/version
@@ -813,26 +909,13 @@ required family for this bare-metal path. If a relevant family is absent,
 paused and resolve the source problem. Do not interpret an unloaded projection
 as an empty pool.
 
-With the lifecycle loops held, verify the terms for the pool you are
-refreshing. The following example uses the backed `whole-host-california`
-pool. For the optional unbacked pool, retain the previously verified
-`california-1/whole-host-direct` scope and follow its override read-back above.
-If the effective terms come from the site default, verify them without
-applying a pool override.
-
-```bash
-bare_metal_storefront pool-override set --file /dev/stdin \
-  --storefront-url http://127.0.0.1:8000 < override.json
-bare_metal_storefront pool-override get --site california-1 \
-  --pool whole-host-california --mode bare_metal --storefront-url http://127.0.0.1:8000
-```
-
 #### Preview and publish the offer
 
-Verify the effective site declaration and the override read-back before
-preview. The dry run reports the publication action and its source. Read the
-effective terms from the declaration and the override. Run the preview while
-the loops remain paused.
+With the matching post-refresh projection loaded, verify the effective
+settlement terms again using its selected pool, the storefront configuration,
+and the exact scoped override read-back. Read the list from the winning
+input in the order above. The dry run checks the planned publication action
+and its source. Run it while the loops remain paused.
 
 ```bash
 bare_metal_storefront publish --dry-run --storefront-url http://127.0.0.1:8000
@@ -924,13 +1007,14 @@ actual asset, rate, seller account, deadline, and minimum dispute window:
 }
 ```
 
-If the TEST payment settings require a restart, first follow the
-[guarded restart steps](#restart-recovery-and-targeted-retirement). Before
-applying the replacement, repeat the
-[pause and status checks](#pause-publication) and
-[projection refresh](#enable-the-physical-resource-and-refresh), including the
-read of existing signed listings and accepted deals. Apply and
-verify the replacement while the lifecycle loops are held.
+Capture the current signed listing and accepted deals. Follow the
+[pause and status checks](#pause-publication), then set the resource's
+`attributes.bare_metal_publication.enabled` to `false` at the site and verify
+it there. Keep publication disabled through any restart required by the TEST
+payment settings. A publication cycle before you reapply the pause can close
+the existing listing while its source is disabled. Repeat the pause and status
+checks after startup because the previous pause has cleared. Verify the existing site projection contains the
+target pool, then apply and read back the replacement with the loops held.
 
 ```bash
 bare_metal_storefront pool-override set --file /dev/stdin \
@@ -939,10 +1023,11 @@ bare_metal_storefront pool-override get --site california-1 \
   --pool whole-host-california --mode bare_metal --storefront-url http://127.0.0.1:8000
 ```
 
-Repeat [preview and publication](#preview-and-publish-the-offer) for the
-replacement. Compare the existing listing with the captured signed record while
-the loops are paused. After resume, verify the signed listing advertises the
-approved TEST option before inviting the funded buyer.
+With the replacement verified, [enable the resource and refresh its
+projection](#enable-the-physical-resource-and-refresh). Then repeat
+[preview and publication](#preview-and-publish-the-offer) for the replacement. Compare the existing listing with the captured signed record while
+the loops are paused. After resume, verify that the signed listing is open
+and advertises the approved TEST option before inviting the funded buyer.
 
 ```bash
 market --config <buyer.toml> bare-metal list --config <buyer.toml>
@@ -1084,11 +1169,27 @@ While the configuration has an Alkahest section, enabled or not, it settles with
 ### Restart, recovery, and targeted retirement
 
 Capture existing signed listings and accepted deal IDs before restarting.
-If the restart changes eligible supply, suppress that supply at the site
-before restart. A restart clears the old pause. After restart, follow [Pause publication](#pause-publication).
-Confirm the loops are paused, then
-[restore the staged capacity and refresh its projection](#enable-the-physical-resource-and-refresh). Apply and verify the intended override while
-held, then repeat [preview and publication](#preview-and-publish-the-offer).
+If the restart changes eligible supply, pause publication and suppress
+that supply at the site before restarting. If you intend to replace the
+stored terms, also pause and set the resource's
+`attributes.bare_metal_publication.enabled` to `false` at the site before
+restarting. A restart clears the old pause. After restart, follow
+[Pause and check the lifecycle loops](#pause-and-check-the-lifecycle-loops).
+After confirming that the loops are paused, use a fresh `pool-override get`
+for the actual site, pool, and mode. For any resource you suppressed before
+restart, keep publication disabled until you confirm the terms. A routine
+restart can read the stored override with the captured publication flags intact.
+Check the [terms precedence](#resolve-settlement-terms) for that scope. Apply
+a replacement only when you intend to change the stored terms.
+Before writing it, use the signed site client to read
+`GET /api/v1/capacity/site-resource-pools` and confirm the live projection
+contains the selected pool. Read back the replacement before restoring capacity.
+Restore the captured values of the enable flags you temporarily changed for
+the restart. For a routine restart, retain the captured flags. Use the
+[projection read and refresh checks](#read-and-refresh-the-projection)
+for the resulting declaration. Verify the effective terms against the refreshed
+projection before repeating [preview and publication](#preview-and-publish-the-offer)
+for the resources intended for publication.
 Compare existing signed records to their captured state.
 
 For the paid rehearsal, record the buyer's run ID and reservation identity.
