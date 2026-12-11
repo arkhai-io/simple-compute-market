@@ -1,5 +1,7 @@
 # Implementation Tasks
 
+*Archived 2026-12-11 as folded into another change, without implementation; `proposal.md`'s "Disposition" gives the whole account. No task below was started and no box is ticked. Tasks 1.2 and 1.3 ask for what exists: the storefront's `capacity_holds` record, and the placement key `unify-compute-delivery-path` and `redesign-authenticated-requests` delivered. The gate on section 3 landed with `negotiation-driven-capacity-resize`. Sections 2, 3 and 4 pass, as open questions, to the taking change the Disposition names; task 3.2a, that a resize admits an `unmanaged` reservation against `site-capacity`'s "Only a forced release MAY free an `unmanaged` reservation", passes with the supersede question. The plan is kept as written, as the archived `capacity-reservation-lifecycle-hardening` kept its own.*
+
 Both prerequisites must have landed. Landing this change first is the sequencing error
 `design.md` names: it converts hold placement into uncompensated exclusion and raises
 hold population before expiry and idempotency are ready for it.

@@ -1,5 +1,7 @@
 # Implementation Tasks
 
+*Archived 2026-12-11 as superseded in part, without implementation; `proposal.md`'s "Disposition" gives the whole account. No task below was started and no box is ticked. Section 3 was carried out by `unify-compute-delivery-path` and `redesign-authenticated-requests`; sections 1 and 2 pass to the change the Disposition names, and section 4 to the unowned row it names. The plan is kept as written, as the archived `retain-authenticated-request-outcomes` kept its own.*
+
 ## 1. Comparable, indexed hold expiry
 
 - [ ] 1.1 Re-verify `design.md`'s Context findings before editing, particularly that
