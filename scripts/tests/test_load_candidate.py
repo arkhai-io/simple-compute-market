@@ -176,7 +176,7 @@ def test_a_load_builds_checks_deletes_and_then_uploads_in_order(root: Path) -> N
                                                                           "inspect"]]
     deletes = processes.matching(["gcloud", "artifacts", "versions", "delete"])
     assert [(_flag(c, "repository"), _flag(c, "package")) for c in deletes] == [
-        ("prefix-candidates", "wheelhouse"), ("prefix-candidates", "chart"),
+        ("prefix-cli", "wheelhouse"), ("prefix-cli", "chart"),
         ("prefix-cli", "market")]
     assert all(command[4] == REVISION for command in deletes)
     delete_indices = [i for i, c in enumerate(processes.commands) if c in deletes]
@@ -198,42 +198,42 @@ def test_the_store_receives_exactly_the_declared_wheels_one_chart_and_one_binary
                 _flag(c, "source"))
                for c in processes.matching(["gcloud", "artifacts", "generic", "upload"])]
     assert uploads == [
-        *[("prefix-candidates", "wheelhouse", REVISION, str(root / ".dist" / wheel))
+        *[("prefix-cli", "wheelhouse", REVISION, str(root / ".dist" / wheel))
           for wheel in WHEELS],
-        ("prefix-candidates", "chart", REVISION, str(root / CHART)),
+        ("prefix-cli", "chart", REVISION, str(root / CHART)),
         ("prefix-cli", "market", REVISION, str(root / ".dist" / "bin" / "market")),
     ]
 
 
-def test_a_named_candidate_store_receives_the_wheels_and_chart(root: Path) -> None:
-    """A candidate store named apart from the prefix holds the wheels and the chart; the
-    binary stays in the prefix's CLI repository."""
+def test_a_named_generic_repository_receives_the_wheels_chart_and_binary(root: Path) -> None:
+    """A generic repository named apart from the prefix holds the wheels, the chart and
+    the binary."""
     processes = Processes(root)
 
-    assert main([*ARGUMENTS, "--candidates-repository", "elsewhere"], run=processes,
+    assert main([*ARGUMENTS, "--generic-repository", "elsewhere"], run=processes,
                 root=root) == 0
 
     deletes = processes.matching(["gcloud", "artifacts", "versions", "delete"])
     assert [(_flag(c, "repository"), _flag(c, "package")) for c in deletes] == [
-        ("elsewhere", "wheelhouse"), ("elsewhere", "chart"), ("prefix-cli", "market")]
+        ("elsewhere", "wheelhouse"), ("elsewhere", "chart"), ("elsewhere", "market")]
     uploads = {(_flag(c, "repository"), _flag(c, "package"))
                for c in processes.matching(["gcloud", "artifacts", "generic", "upload"])}
     assert uploads == {("elsewhere", "wheelhouse"), ("elsewhere", "chart"),
-                       ("prefix-cli", "market")}
+                       ("elsewhere", "market")}
 
 
-def test_make_names_the_candidate_store_it_is_given() -> None:
+def test_make_names_the_generic_repository_it_is_given() -> None:
     environment = {key: value for key, value in os.environ.items()
                    if key not in ("MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKELEVEL")}
     printed = subprocess.run(
         ["make", "-n", "--no-print-directory", "load-candidate", "AR_PROJECT=project",
-         "AR_LOCATION=region", "AR_CANDIDATES=elsewhere"], cwd=REPO_ROOT,
+         "AR_LOCATION=region", "AR_GENERIC=elsewhere"], cwd=REPO_ROOT,
         capture_output=True, text=True, check=True, env=environment).stdout
     line = next(line for line in printed.replace("\\\n", " ").splitlines()
                 if "scripts/load_candidate.py" in line)
     words = shlex.split(line)
 
-    assert dict(zip(words[2::2], words[3::2]))["--candidates-repository"] == "elsewhere"
+    assert dict(zip(words[2::2], words[3::2]))["--generic-repository"] == "elsewhere"
 
 
 def test_every_declared_image_and_development_image_is_pushed_under_the_revision(
@@ -374,7 +374,7 @@ def test_a_delete_refused_for_another_reason_uploads_nothing(
     assert main(ARGUMENTS, run=processes, root=root) == 1
 
     assert not processes.matching(["gcloud", "artifacts", "generic", "upload"])
-    assert "cannot delete wheelhouse 0123456ab from prefix-candidates: PERMISSION_DENIED" in (
+    assert "cannot delete wheelhouse 0123456ab from prefix-cli: PERMISSION_DENIED" in (
         capsys.readouterr().err)
 
 
@@ -393,8 +393,8 @@ def test_a_first_load_deletes_nothing_and_uploads_everything(root: Path) -> None
 
 def test_only_the_revisions_stored_versions_are_deleted(root: Path) -> None:
     """A package stored at other revisions keeps them; only this revision's go."""
-    processes = Processes(root, stored={("prefix-candidates", "wheelhouse"): {REVISION, "fedcba987"},
-                                        ("prefix-candidates", "chart"): {"fedcba987"},
+    processes = Processes(root, stored={("prefix-cli", "wheelhouse"): {REVISION, "fedcba987"},
+                                        ("prefix-cli", "chart"): {"fedcba987"},
                                         ("prefix-cli", "market"): {REVISION}})
 
     assert main(ARGUMENTS, run=processes, root=root) == 0
@@ -411,7 +411,7 @@ def test_a_listing_that_fails_uploads_nothing(
     assert main(ARGUMENTS, run=processes, root=root) == 1
 
     assert not processes.uploaded()
-    assert "cannot list packages in prefix-candidates: PERMISSION_DENIED" in capsys.readouterr().err
+    assert "cannot list packages in prefix-cli: PERMISSION_DENIED" in capsys.readouterr().err
 
 
 def test_an_upload_failing_after_the_deletes_stops_the_load(root: Path) -> None:
@@ -440,5 +440,5 @@ def test_make_passes_the_load_its_destination_and_nine_character_revision() -> N
 
     assert values == {"--project": "project", "--location": "region", "--prefix": "project",
                       "--docker-registry": "region-docker.pkg.dev/project/project-docker",
-                      "--revision": revision, "--candidates-repository": "project-candidates"}
+                      "--revision": revision, "--generic-repository": "project-cli"}
     assert len(revision) == 9

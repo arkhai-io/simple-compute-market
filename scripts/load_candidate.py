@@ -21,12 +21,11 @@ stored wheels to the images validated, in this order:
    built from no wheelhouse;
 4. delete each of the revision's `wheelhouse`, `chart` and binary versions the
    repositories' listings show stored, all of them, before uploading any;
-5. upload the declared wheels as the generic package `wheelhouse` and the chart's
-   package as `chart`, version `<revision>`, in the candidate store
-   (`<prefix>-candidates` unless `--candidates-repository` names another generic
-   repository), each declared binary as the package of its name in
-   `<prefix>-cli`, and push every declared image and development image as
-   `make push-images` does.
+5. upload the declared wheels as the generic package `wheelhouse`, the chart's
+   package as `chart` and each declared binary as the package of its name, all
+   version `<revision>`, to the candidate store, a generic repository
+   (`<prefix>-cli` unless `--generic-repository` names another), and push every
+   declared image and development image as `make push-images` does.
 
 A generic upload cannot replace a file its version holds, so without the deletes
 a reload would fail part-way after replacing some files. With them, the store
@@ -65,7 +64,7 @@ from release_components import (
 )
 from wheelhouse_digest import LABEL, MissingWheels, wheelhouse_digest
 
-CANDIDATES = "candidates"
+GENERIC = "cli"
 WHEELHOUSE_PACKAGE = "wheelhouse"
 CHART_PACKAGE = "chart"
 
@@ -158,7 +157,7 @@ def delete_version(destination: Destination, repository: str, package: str, vers
 
 def load_candidate(destination: Destination, docker_registry: str, revision: str,
                    root: Path = REPO_ROOT, run: Run = subprocess.run,
-                   candidates_repository: str | None = None) -> None:
+                   generic_repository: str | None = None) -> None:
     """Steps 1 to 5, raising before any delete or upload when a check refuses."""
     dist_dir = root / ".dist"
     _make(root, "dist", run)
@@ -173,17 +172,17 @@ def load_candidate(destination: Destination, docker_registry: str, revision: str
     if problems:
         raise LoadRefused("uploaded nothing:\n" + "\n".join(f"  {line}" for line in problems))
 
-    candidates = candidates_repository or destination.repository(CANDIDATES)
-    delete_version(destination, candidates, WHEELHOUSE_PACKAGE, revision, run)
-    delete_version(destination, candidates, CHART_PACKAGE, revision, run)
+    generic = generic_repository or destination.repository(GENERIC)
+    delete_version(destination, generic, WHEELHOUSE_PACKAGE, revision, run)
+    delete_version(destination, generic, CHART_PACKAGE, revision, run)
     for binary in components.binaries:
-        delete_version(destination, destination.repository("cli"), binary.name, revision, run)
+        delete_version(destination, generic, binary.name, revision, run)
 
     for wheel in declared_wheels(components, root, dist_dir):
-        upload_generic(destination, candidates, WHEELHOUSE_PACKAGE, revision, wheel, run)
-    upload_generic(destination, candidates, CHART_PACKAGE, revision,
+        upload_generic(destination, generic, WHEELHOUSE_PACKAGE, revision, wheel, run)
+    upload_generic(destination, generic, CHART_PACKAGE, revision,
                    chart_package(components, dist_dir, root), run)
-    upload_binaries(destination, components.binaries, revision, root, run)
+    upload_binaries(destination, components.binaries, revision, root, run, generic)
     push_images(docker_registry, components.images, revision, run)
     push_images(docker_registry, components.development_images, revision, run)
 
@@ -193,13 +192,13 @@ def main(argv: list[str] | None = None, run: Run = subprocess.run,
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     for name in ("project", "location", "prefix", "docker-registry", "revision"):
         parser.add_argument(f"--{name}", required=True)
-    parser.add_argument("--candidates-repository", default=None,
-                        help="the candidate store; default <prefix>-candidates")
+    parser.add_argument("--generic-repository", default=None,
+                        help="the candidate store, a generic repository; default <prefix>-cli")
     args = parser.parse_args(argv)
     try:
         load_candidate(Destination(args.project, args.location, args.prefix),
                        args.docker_registry, args.revision, root, run,
-                       args.candidates_repository)
+                       args.generic_repository)
     except subprocess.CalledProcessError as error:
         command = " ".join(map(str, error.cmd))
         print(f"load-candidate: {command} failed with exit status {error.returncode}",

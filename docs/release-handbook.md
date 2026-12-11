@@ -134,8 +134,8 @@ make load-candidate AR_PROJECT=<project> AR_LOCATION=<region>
 The root publishing targets, this one among them, require explicit `AR_PROJECT` and
 `AR_LOCATION`, supplied on the make command line or in the environment. `AR_PREFIX`
 defaults to `AR_PROJECT` and names the repositories: `<prefix>-docker` for images,
-`<prefix>-cli` for the binary, and `<prefix>-candidates`, the candidate store, for the
-wheels and the chart package. `AR_CANDIDATES` names another generic repository as the
+and `<prefix>-cli`, the candidate store, a generic repository for the wheels, the
+chart package and the binary. `AR_GENERIC` names another generic repository as the
 candidate store. The candidate store is provisioned outside this repository. In one
 invocation, in this order, the load (`scripts/load_candidate.py`):
 
@@ -150,10 +150,10 @@ invocation, in this order, the load (`scripts/load_candidate.py`):
    and every declared component was built;
 4. deletes the revision's stored `wheelhouse`, `chart` and binary versions, all of
    them, before uploading any;
-5. uploads the declared wheels as generic package `wheelhouse` and the chart package as
-   `chart`, version `<rev9>`, in the candidate store, the binary as package `market` in
-   `<prefix>-cli`, and pushes every declared image and development image as
-   `arkhai:<name>-<rev9>` beside its bare tag.
+5. uploads the declared wheels as generic package `wheelhouse`, the chart package as
+   `chart` and the binary as `market`, version `<rev9>`, in the candidate store, and
+   pushes every declared image and development image as `arkhai:<name>-<rev9>` beside
+   its bare tag.
 
 Confirm that the version check's summary, which names every tag it compared, names the
 newest marketplace release.
