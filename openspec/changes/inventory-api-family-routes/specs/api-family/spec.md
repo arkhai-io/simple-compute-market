@@ -629,9 +629,10 @@ storefront MUST report each earlier listing, open or closed, whose successor
 that cycle does not find, in its system status under `publication_derivation`,
 among the `reports` of the listing's site: as `successor_unknown` while its
 successor cannot yet be known, or `no_successor` once the cycle finds none,
-each with its reason in `detail`, its `closed_by`, and `paused`. A cycle that
-cannot read the authority MUST leave the last such reports standing. One whose route's pool cannot be resolved MUST be held
-until the pool resolves, as a derived listing is, because an unknown
+each with its reason in `detail`, and its `closed_by` and `paused` as the
+cycle found it, before any close that cycle makes. A cycle that cannot read
+the authority MUST leave the last such reports standing. One whose route's
+pool cannot be resolved MUST be held until the pool resolves, as a derived listing is, because an unknown
 declaration is not a withdrawn one.
 
 The storefront MUST refuse to start on a configuration that states a seed
@@ -668,7 +669,8 @@ listing, naming the offers and the route-definitions document that replace it.
   route for an earlier listing's resource
 - **THEN** each cycle's system status reports the listing under its site's
   `publication_derivation` `reports` as `no_successor`, with its reason in
-  `detail`, its `closed_by`, and `paused`
+  `detail`, and its `closed_by` and `paused` as that cycle found it, before
+  any close it makes
 
 #### Scenario: An earlier listing names another service
 

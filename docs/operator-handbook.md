@@ -1861,7 +1861,9 @@ open was paused, or, where none was open, if one its seller had not closed
 was. An earlier listing with no successor — no enabled route for its
 resource, a route for another service, no offer, or a route whose pool is
 disabled or no longer advertises the mode — is reported as `no_successor`, with
-why in `detail`, and its `closed_by` and `paused`, in the storefront's status (`GET /api/v1/system/status`, under
+why in `detail`, and its `closed_by` and `paused` as that cycle found it (an
+open one the cycle closes as `bound_before_routes` shows `closed_by`
+`reconciliation` from the next cycle, once that close lands), in the storefront's status (`GET /api/v1/system/status`, under
 `publication_derivation`). An earlier listing, open or closed, stays as it is,
 with no successor, while its site's projection cannot be read or its site is
 no longer configured, or while its route is enabled but its view cannot

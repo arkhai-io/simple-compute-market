@@ -332,10 +332,11 @@ def _standing(previous: SiteDerivation, derivation: SiteDerivation) -> SiteDeriv
     """A site's derivation as it now stands.
 
     A hold naming no pool holds the whole site: the cycle could not read it,
-    so every other entry of the last derivation that did still describes it
+    so every other entry the site's previous record holds still describes it
     and stands beside the site's hold, rather than clearing until the site is
     read again. The earlier site hold itself is replaced by the current one,
-    and a previous entry the cycle derived again is not repeated.
+    and a previous entry the cycle derived again is not repeated: the
+    cycle's own entry stands.
     """
     current = {name: list(derivation.get(name, ())) for name in _DERIVATION_ACTIONS.values()}
     if not any(_holds_the_site(entry) for entry in current["holds"]):
@@ -365,8 +366,11 @@ class SiteDerivationLog:
     An entry is logged as a warning when it first appears in a site's
     derivation and at info when it clears; a standing entry is not logged
     again, however many cycles it stands for, nor when only its error text
-    changes. While a hold naming no pool holds a whole site, the site's pool
-    entries from its last derivation stand beside it (see ``_standing``).
+    changes. While a hold naming no pool holds a whole site, every other entry
+    of the site's previous record stands beside the hold — the last
+    derivation that read the site and any held cycle's since — once: an entry
+    the cycle derived again stands as the cycle now derived it (see
+    ``_standing``).
     """
 
     def __init__(self) -> None:

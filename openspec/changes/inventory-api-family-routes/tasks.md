@@ -2357,6 +2357,46 @@ entries standing beside a hold is made with them.
       the credits service's `test_migrations.py` passed there, as expected:
       it adds evidence for code that commit already held.
 
+### Review round 4, fourth review
+
+Fixes accepted at the triage of implementation review 22
+(`reviews/22-implementation.triage.md`), made by the triage itself on the
+owner's word; neither changes behaviour.
+
+- [x] R9.1 **The standing rule is described as the code keeps it (F1).** The
+      kit's `SiteDerivationLog` and `_standing` docstrings say every other
+      entry of the site's previous record stands beside a site hold — the
+      last derivation that read the site and any held cycle's since — once,
+      the cycle's own entry standing. Task 10.9 names the
+      `storefront-publication` companion's `publication_derivation`
+      paragraph and the pair a held site can show for one listing.
+      Done: the main spec's "the site's other entries … MUST stand beside
+      that hold" is a floor that stays true, so no delta sentence. No
+      version step: the kit's 0.14.1 is this branch's, released nowhere.
+- [x] R9.2 **A report states the listing as the cycle found it (F2).** The
+      `api-family` delta's carry-over requirement and its scenario, and both
+      handbooks, say `closed_by` and `paused` as the cycle found it, before
+      any close it makes; the operator handbook adds that an open one closed
+      as `bound_before_routes` shows `closed_by` `reconciliation` from the
+      next cycle, once that close lands.
+      Done: the reports are made in the carry-over, before publication
+      closes anything; the close writes only `reconciliation` and never
+      clears a pause, so the release handbook's detection reads the same.
+- [x] R9.3 **Checks.**
+      Done: the kit's suite, library unit and integration, 143 passed, run
+      again after the last docstring edit. No new test, so no test-before.
+      The pre-commit (`--base origin/dev`) ran `make lock` (no lock moved),
+      `make validate-local`, which failed only at the Linux-only
+      `domains/bare_metal/provisioning/iac` suite, and `make check-repository`,
+      whose closing line was "OK: every check of inventory-api-family-routes
+      passed"; its only report was the change-names check's four accepted
+      `ARCHITECTURE.toml` lines. After the fresh-context check's three
+      cosmetic fixes (a docstring naming which entry stands, two rewrapped
+      paragraphs), `scripts/openspec validate --strict` and `make
+      check-repository` passed again. A fresh-context check of the diff
+      found every new sentence true of the code and nothing beyond the
+      remedies.
+
 ## 10. Closeout
 
 Per `arkhai-change-workflow`'s guidance, "Closeout", with this repository's
@@ -2395,7 +2435,9 @@ edit returns the change to implementation.
         "Service roots and the capacity profile": the authority holds routes
         (D1, D2, D5); "Negotiation, publication, and lifecycle": derivation
         from routes and offers, the withdrawn source, earlier listings (D3,
-        D6, D10); "The accepted listing and the issuance projection": the
+        D6, D10), and the pair a held site can show for one listing, its
+        `successor_unknown` beside an entry reported before the hold
+        (R8.1); "The accepted listing and the issuance projection": the
         address is resolved at issuance and recorded, the three refusals, a
         key bound through its first grant (D7, D8); "Current limits": one
         route per service identity and why several are declined (D4), that a
@@ -2413,7 +2455,13 @@ edit returns the change to implementation.
         for an api-family route and its address, and routes in the
         api-family service root's row; "Runtime service map"; "One name per
         concept", a route beside the quota resource as a publication source
-        (D1).
+        (D1);
+      - `openspec/specs/storefront-publication/architecture.md` — "Autonomous
+        publication", the `publication_derivation` paragraph: while a site is
+        held, every other entry of its previous record stands beside the hold
+        — the last derivation that read it and any held cycle's since — not
+        only its pool entries, and one the cycle derives again stands once, as
+        now derived (R8.1).
 - [ ] 10.10 **Guidance placement.** The change writes no guidance file;
       record that, and run `make check-guidance`.
 - [ ] 10.11 **Documentation citations.** `make check-doc-citations
