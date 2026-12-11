@@ -577,9 +577,11 @@ and a migration seeds only fixed rows. The operator:
    misspelled service there refuses a purchase in flight; the operator
    handbook says where the service is read from;
 3. upgrades the authority, then the storefront, in the order the pair already
-   upgrades, and rolls both back together. A storefront of the earlier
-   release that meets the upgraded authority meanwhile is answered as it was
-   before (D8).
+   upgrades, and rolls both back together. A storefront of marketplace 0.5.0
+   that meets the upgraded authority meanwhile is answered as it was before
+   (D8). One of 0.4.0 signs under a request version the credits service has
+   refused since 0.5.0, so it is refused `unsupported_protocol` by the
+   upgraded authority as by 0.5.0's.
 
 **Listings bound before routes.** A listing's binding is immutable and its
 derivation identity was the listing itself, so no earlier listing is adopted.

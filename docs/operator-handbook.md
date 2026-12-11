@@ -1918,7 +1918,10 @@ listing from the storefront's `[seed]`, whose resource the storefront
 registered at the service. This release derives listings from routes instead
 ([Route definitions](#route-definitions)), and no migration writes a route: the
 address is in the storefront's configuration, and the route is the operator's
-to state. Upgrade the pair as follows.
+to state. A storefront of 0.4.0 or earlier signs its requests under a version
+the credits service has refused since 0.5.0 (`400`, `unsupported_protocol`), so
+what this section says of an earlier storefront meeting the upgraded service is
+of a 0.5.0 storefront. Upgrade the pair as follows.
 
 1. **Back up and preview both databases**, as steps 1 and 2 of
    [the procedure](#the-procedure) say.
@@ -1947,8 +1950,8 @@ to state. Upgrade the pair as follows.
 4. **Upgrade the service first, with the document mounted**, then the
    storefront. A document the service cannot apply stops it before it reports
    healthy, naming each problem and writing nothing: correct the document and
-   start it again. Until the storefront is upgraded, the service answers its
-   issuance as before, with no address and none of the route refusals, but
+   start it again. Until the storefront is upgraded, the service answers a
+   0.5.0 storefront's issuance as before, with no address and none of the route refusals, but
    refuses its seed's capacity declaration, which only the administrator may
    now make: an earlier storefront restarted in between publishes nothing from
    its seed. The service's administrator status (`GET /api/v1/system/status`)
