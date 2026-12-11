@@ -73,6 +73,8 @@ class FakeSite:
         self.calls: list[str] = []
         #: Each commit's requested window, as sent.
         self.commits: list[tuple[str, str | None, str | None]] = []
+        #: Each commit's accepted delivery deadline, as sent.
+        self.commit_deadlines: list[int | None] = []
         #: An answer raised before an operation takes effect.
         self.refuse_first: dict[str, SiteCapacityClientError] = {}
         #: Called as an operation arrives, before it takes effect.
@@ -93,12 +95,12 @@ class FakeSite:
             raise LostAcknowledgement(f"{operation} acknowledgement lost")
         return {**row, "site": SITE, **self.rewrite.get(operation, {})}
 
-    async def reserve(self, *, claim, deal_ref, ttl_seconds=None, lease_start_utc=None,
+    async def reserve(self, *, placement_key, claim, deal_ref, ttl_seconds=None, lease_start_utc=None,
                       lease_duration_seconds=None, site=None):
         self._arrive("reserve")
-        key = (deal_ref or {}).get("placement_key")
+        key = placement_key
         request = {"claim": dict(claim), "start": lease_start_utc, "duration": lease_duration_seconds}
-        if key is not None and key in self.keys:
+        if key in self.keys:
             reservation_id, recorded = self.keys[key]
             if recorded != request:
                 raise SiteCapacityClientError("placement replay changes the request", status_code=409)
@@ -108,20 +110,22 @@ class FakeSite:
         reservation_id = f"res-{len(self.rows) + 1}"
         self.rows[reservation_id] = {
             "capacity_reservation_id": reservation_id, "state": "reserved",
+            "placement_key": key,
             "deal_ref": dict(deal_ref or {}), "lease_start_utc": None, "lease_end_utc": None,
             "activated_at_utc": None,
             "hold_expires_at": None if ttl_seconds is None else self.clock[0] + int(ttl_seconds),
         }
-        if key is not None:
-            self.keys[key] = (reservation_id, request)
+        self.keys[key] = (reservation_id, request)
         return self._answer("reserve", self.rows[reservation_id])
 
     def expire(self, reservation_id: str) -> None:
         self.rows[reservation_id].update(state="released", failure_reason="hold_expired")
 
     async def commit(self, *, resource_id, capacity_reservation_id, lease_start_utc=None,
-                     lease_end_utc=None, idempotency_ref=None, deal_ref=None, site_id=None):
+                     lease_end_utc=None, idempotency_ref=None, deal_ref=None,
+                     delivery_deadline_seconds=None, site_id=None):
         self.commits.append((capacity_reservation_id, lease_start_utc, lease_end_utc))
+        self.commit_deadlines.append(delivery_deadline_seconds)
         self._arrive("commit")
         row = self.rows.get(capacity_reservation_id)
         if row is None:
@@ -133,7 +137,7 @@ class FakeSite:
                        hold_expires_at=None)
         return self._answer("commit", row)
 
-    async def release(self, *, capacity_reservation_id, deal_ref=None, failure_reason=None,
+    async def release(self, *, capacity_reservation_id, failure_reason=None,
                       failure_message=None, site_id=None):
         self._arrive("release")
         row = self.rows[capacity_reservation_id]
@@ -424,6 +428,22 @@ class Rig:
     def record(self) -> DeliveryRecord:
         with transaction(self.path) as conn:
             return EndSession(conn).read(self.negotiation_id)
+
+    def another_deal(self, negotiation_id: str, **register: Any) -> None:
+        """Make the rig drive ``negotiation_id``, registered with ``register``.
+
+        The rig's payment adapter is bound to one deal, so the new deal gets
+        its own, whose commitment validator answers as the rig's does.
+        """
+        async def validate(evidence):
+            self.validations.append(self.commitment_valid[0])
+            return self.commitment_valid[0]
+
+        self.negotiation_id = negotiation_id
+        self.adapter.inner = AlkahestOnceAdapter(
+            negotiation_id=negotiation_id, commitment_ref="commitment", validate_commitment=validate,
+        )
+        self.register(**register)
 
     def register(self, *, start: int = START, term_end: int | None = None, committed_at: int | None = None,
                  delivery_deadline_seconds: int | None = None, once_only: bool = True) -> None:

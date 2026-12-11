@@ -16,6 +16,12 @@ buyer discovery
 
 Centralizing filter meaning prevents every buyer and storefront from independently inventing discovery semantics. Domain packages still own interpretation of listing fields; the registry owns whether a document conforms and how declared filter operations are evaluated.
 
+Which registry a listing is published to is an operator curation decision, expressed by forking a filter specification, rather than a property of the listing. A registry deployment serves one filter specification and buyer commands match its declared schema identity, so listing shape is deployment-scoped. The compute family's form factors share one schema identity rather than needing a registry each; separate profiles exist for listings whose shape genuinely differs, such as the sparse option-only profile an introduction market ships (`core/registry/filter-spec.introductions.yaml`).
+
+The same specification is the vocabulary of demand. A registry offering RFQs derives an RFQ declaration from it at startup (`core_registry.rfq_declaration`): its typed capacity fields become an RFQ's `requirements`, its asking-rate object an RFQ's `target_rate`, and its filters are projected into the seller's search direction, so supply and demand evolve together and an operator keeps no second schema in step ([buyer compute RFQs, "The declaration derived from the listing schema"](../buyer-compute-rfqs/architecture.md#the-declaration-derived-from-the-listing-schema)). The registry derives it only with RFQs on, so a listing schema the derivation cannot read never stops a registry that serves no RFQ.
+
+From version 10 the compute specification bounds the one asset a buyer compares across listings, `pricing.asking_rate.asset`, to a code's form, `^[A-Za-z0-9:._-]{1,66}$`: a currency code, a ticker or a `0x` address, never free text, and the asset an RFQ's `target_rate` inherits. The pattern sits beside a `not: {pattern: "\n"}` clause, since the registry's JSON Schema validator applies `pattern` with Python's `re.search`, whose `$` matches before a final newline; the storefronts' copy of the pattern, which they match whole, refuses it too ([storefront publication, "Asking rates"](../storefront-publication/architecture.md#asking-rates)). The other assets a listing carries, each `pricing.rate_structure` entry's and each settlement option's price, are a settlement mechanism's and keep any non-empty string: the Arkhai payments mechanism prices in scaled codes such as `USD/6`, and a shape-priced clause's rate is composed from family rates in that clause's own asset, so what such an asset may be is its mechanism registration's to say, not the listing schema's. A listing retained under an earlier version is still served, and its next publication must fit. Version 10 also adds `sla_min`, a buyer's lower bound beside the exact `sla` filter.
+
 ## Stable publisher and listing subjects
 
 Cryptographic principals are credentials; publishers and listings are durable registry subjects. A valid first publication can establish a publisher without a separate preregistration service or chain lookup, but later replacement and removal resolve the caller's complete canonical principal to that stable publisher. Possession of a listing identifier, an identifier text that matches under another scheme, or a body-level ownership claim is therefore insufficient.
@@ -26,17 +32,19 @@ Storefront-local listing state is not global discovery truth. A storefront decid
 
 ## Query-semantic concurrency
 
-The filter specification has an entity tag because a query has meaning only under the vocabulary against which it was constructed. `If-Match` protects a client from silently submitting an old query after operator configuration changed:
+The filter specification has an entity tag because a query has meaning only under the vocabulary against which it was constructed. The ETag a query carries as the signed query parameter `filter_spec_etag` protects a client from silently submitting an old query after operator configuration changed; an `If-Match` header is refused, since the version 3 request profile does not sign it:
 
 ```text
 read filter specification + ETag
         ↓ construct query under that meaning
-query with If-Match
+query with filter_spec_etag
         ↓
 execute, or reject if meaning changed
 ```
 
-This is stronger than ordinary cache freshness. It is semantic concurrency control. Clients that omit the precondition do not receive that protection, and the ETag does not by itself provide rolling compatibility across non-additive schema changes.
+This is stronger than ordinary cache freshness. It is semantic concurrency control. Clients that omit the parameter do not receive that protection, and the ETag does not by itself provide rolling compatibility across non-additive schema changes. RFQ search follows the same rule under the RFQ declaration's own ETag, and the registry's typed client requires that ETag of every RFQ search, so every caller has read the declaration it compiled against.
+
+Two value types carry meanings a string or a number cannot. A `utc_instant` compares parsed UTC instants (`market_core.utc_instants`, the one reading the grammar, the compiler and `Agreement` share): a query bound that does not parse is refused, and a stored value that does not parse is no value, so `on_missing` decides it, as for a malformed decimal. A `region` admits only `in` and matches by containment under the registry's packaged code tables (`core_registry.regions`, a snapshot of CLDR's territory list and containment with its release and licence beside it, so search never depends on an upstream service): two letters claim an ISO 3166-1 alpha-2 country and three digits a UN M49 area, either refused when the snapshot does not know it; a query value matches a document region it equals, contains or is contained by, so `region=DE` finds `DE`, `155`, `150` and `001`; and any other trimmed text of 1 to 64 characters is an opaque token, such as a provider's own region name, matching only itself. Most sellers are independent operators with no standard region codes, so the grammar does not tell a provider's code from a word; matching several known region formats at once is an unowned gap in the [change index](../../changes/README.md). The query compiler checks a region's form (`market_core.region_forms`) and passes the values on as `in` unchanged; it cannot know the table, so only the registry expands containment and refuses an unknown code.
 
 The resource-query compiler therefore reads the active filter specification before parsing field semantics. Aliases, accepted operators, types, and missing-value rules come from that document rather than a VM-specific CLI table. The compiled canonical parameters retain the same ETag and behavior-affecting values enter the signed semantic request body.
 
@@ -50,18 +58,85 @@ A registry may load another vocabulary on restart, but safe live rotation and co
 
 The well-known registry descriptor assembles facts without creating a second
 authority for them. Its principal comes from the loaded response signer, its
-schema identity comes from the active filter specification, and its access
-posture comes from the read gate. Only the public base URL, display name,
+schema identity comes from the active filter specification, its access
+posture comes from the read gate, its `accountIssuers` from the issuers the
+registry binds to its admission core, and its `writeAdmission` from the write gate.
+Only the public base URL, display name,
 operator identity, and—when reads are gated—the acquisition pointer are
 operator-authored configuration. Contradictory or incomplete inputs stop
 startup.
 
-The descriptor is returned through the ordinary authenticated registry
-exchange. Its response proof shows that the named principal controls the
-active signing credential. That is proof of possession, not an endorsement of
-the claimed URL or operator. A directory may separately curate and sign the
-portable descriptor body; that offline assertion is a different trust layer
-from the registry's online response proof.
+The descriptor read is the registry's one public operation: its request
+carries only a request identity, the operation and a request ID, with no
+signature, and needs no read key, and the registry answers it with the version
+3 signed response bound over that identity. Nothing is reserved, since the read
+changes nothing. A client adding a registry by its URL knows no registry
+principal, so the bootstrap, `RegistryClient.bootstrap_registry_descriptor`,
+verifies the signed answer against the principals the descriptor names, which
+its caller then pins; that answer, bound to the client's fresh request ID,
+proves that whoever answered holds the named key at the time of the read and
+is no replay of an older descriptor. A client configured with the registry's principals verifies
+the same answer against them.
+
+That is proof of possession, not an endorsement of the claimed URL or
+operator. The bootstrap therefore makes TLS its precondition: it refuses a URL
+whose scheme is not `https`, before sending any request, unless its caller
+passes `allow_insecure_http`, an opt-in for local stacks and tests, and the
+client's certificate checking proves the host. It refuses a descriptor whose
+base URL is not the URL it read, so a site holding a certificate for its own
+name cannot pin its key under another registry's base URL. Trust on first use
+is kept for adding a registry by URL; after it, every read is verified against
+the learned principal. A directory may separately curate and sign the portable
+descriptor body; that offline assertion is a different trust layer from the
+registry's online response proof.
+
+The descriptor always states both of its account statements, apart:
+
+```json
+"access": {"posture": "public"},
+"accountIssuers": ["https://accounts.example.net"],
+"writeAdmission": {"gated": true}
+```
+
+`accountIssuers` lists the URLs of the issuers whose certificates the registry
+authenticates, an empty list when it trusts none, and `gated` states
+`REGISTRY_REQUIRE_WRITE_API_KEY`. The registry is the authority on both, so each is
+its own signed statement: a buyer's CLI reads `accountIssuers` to decide whether to
+attach its certificate
+([marketplace identity, "Account certificates"](../marketplace-identity/architecture.md#account-certificates)),
+and `gated` tells a client whether a write needs a grant before a refusal does. A
+field the kind of message fixes is always present
+([`messaging.md`, "A message's kind fixes which fields it carries"](../../../docs/guidance/engineering/messaging.md#a-messages-kind-fixes-which-fields-it-carries)),
+so the strict descriptor carrier (`market_core.RegistryDescriptor`, with
+`RegistryWriteAdmission`) requires both and refuses a descriptor without them. The
+issuers are not nested under `writeAdmission`, which would join whom the registry
+authenticates to what it grants, and are bare URLs, since a client needs no more.
+
+The descriptor always states whether the registry offers RFQs, its `offered` value
+fixing which fields follow:
+
+```json
+"rfqs": {"offered": true,
+         "retention": {"window_seconds": 2592000, "basis": "current_policy",
+                       "scope": "introduction_record"}}
+```
+
+With RFQs off it is `{"offered": false}`. `retention` is introduction custody's
+disclosure value, built from the registry's introduction retention, and every
+introduction's reveal carries the same value, so a client learns before it signs a
+write both whether RFQs are served and how long an introduction's contacts are kept;
+the CLI's response and selection previews show it, and the consenting request echoes
+it ([buyer compute RFQs, "Consent bound to what was shown"](../buyer-compute-rfqs/architecture.md#consent-bound-to-what-was-shown)).
+One registry-wide statement serves every RFQ, so no RFQ detail repeats it. The strict
+carrier (`RegistryRfqs`, `RegistryRfqRetention`) requires `rfqs`, so a client of an
+earlier release refuses the descriptor, as `accountIssuers` already made it do; it
+carries custody's `basis` and `scope` as tokens, restating none of custody's terms.
+
+The optional `recommendedDisputeAuthorities` list is operator-authored and
+signed with the rest of the descriptor. A role resolves its local preferences
+before the recommendations of the registry it read them from, and a buyer opts
+in to them explicitly. A recommendation is not an embedded authority or
+credential.
 
 ## Injected signer boundary
 
@@ -69,11 +144,82 @@ The registry client depends on the scheme-neutral signer interface rather than a
 
 ## Body-bound exchanges and durable replay
 
-The version 2 marketplace envelope binds the complete canonical request body, semantic mutation, resource, caller role and principal, request identity, and time. The route supplies the expected operation and resource independently of URL spelling, and query inputs that affect discovery are represented in the signed semantic body. Authentication precedes schema validation and dispatch, ensuring a valid proof cannot accompany altered listing fields.
+The registry admits every signed request through the market's admission core (`kit/authenticated-requests`), under the shared version 3 request profile, whose signature binds the body bytes' digest, caller role and principal, method, query, semantic operation, resource where the operation has one, audience, request ID, origin, and signing time. The route supplies the expected operation and resource independently of URL spelling, and query inputs that affect discovery, the filter-spec ETag among them, travel in the query the signature covers. Authentication precedes schema validation and dispatch, ensuring a valid proof cannot accompany altered listing fields.
 
-Registry responses are authenticated in the opposite direction. Their proof binds the authority principal, request identity, operation, resource, status, timestamp, and response body; the client checks it against an explicit registry trust set before treating a publication, read, update, close, or rotation result as authoritative.
+Registry responses are authenticated in the opposite direction. The version 3 response profile binds the authority principal, status, originating request, signing time, and response body; the client checks it against an explicit registry trust set before treating a publication, read, update, close, or rotation result as authoritative.
 
-Replay reservations are durable database state keyed by principal and request ID. A reservation is acquired before dispatch and leased to one attempt. Changed reuse is rejected, a concurrent attempt cannot run beside the lease owner, and an expired unfinished lease can be reclaimed. Once complete, the recorded status and body are returned under a newly signed response for an exact retry. This makes retry after a lost acknowledgement safe without weakening request freshness or duplicating a mutation.
+Replay reservations are durable rows in the admission core's replay table on the registry's own database, keyed by principal and request ID. A reservation is acquired before dispatch and leased to one attempt. Changed reuse is rejected, and a concurrent attempt cannot run beside the lease owner. Each route declares how an exact retry is resolved: listing publication, update, and deletion are recorded, so an exact retry within the retention is answered the recorded status and body under a freshly signed response and never runs again; the reads and publisher rotation and retirement run an exact retry again, and an expired unfinished lease on such a route can be reclaimed. Every row expires and a periodic sweep deletes it. This makes retry after a lost acknowledgement safe without weakening request freshness or duplicating a mutation.
+
+## Write admission
+
+Who signed is authenticated before any route runs; what a signer may do is each
+route's policy
+([`messaging.md`, "Who signed is authenticated apart from what a signer may do"](../../../docs/guidance/engineering/messaging.md#who-signed-is-authenticated-apart-from-what-a-signer-may-do)).
+The admission core authenticates an account a request's certificate carries against
+the issuers the registry pins
+([marketplace identity, "The admission core"](../marketplace-identity/architecture.md#the-admission-core);
+[`configuration.md`, "Account issuers"](configuration.md#account-issuers)), and one
+rule in code, `admit_write` (`core_registry.api.admission`), decides every signed
+write over the write key and that account
+([Registry writes are admitted by a fixed rule over write keys and authenticated accounts](spec.md#requirement-registry-writes-are-admitted-by-a-fixed-rule-over-write-keys-and-authenticated-accounts)).
+The registry has no admission mode: `REGISTRY_REQUIRE_WRITE_API_KEY` keeps its
+meaning, and each write route declares whether it grants to accounts, as its
+`accounts` argument. The five listing and publisher write routes — publication,
+update and deletion, rotation and retirement — never do, so a registry that vets its
+sellers can trust an issuer for its buyers without opening publication to everyone
+who signs up. A key is `Authorization: Bearer`; a header of another scheme sends no
+key, as the read gate reads it.
+
+| Gate | Route grants to accounts | Key | Account | Outcome |
+|---|---|---|---|---|
+| off | either | any, ignored | any | admitted, `open` |
+| on | either | write-scoped, valid | any | admitted, `write_key` |
+| on | either | invalid or revoked | any | signed 401, `"Invalid or revoked API key"` |
+| on | either | read-scoped | any | signed 403, `"Write access requires a write-scoped API key"` |
+| on | no | none | any | signed 403 `admission_required`, `"accepts": ["write_key"]` |
+| on | yes | none | authenticated | admitted, `account` |
+| on | yes | none | none | signed 403 `admission_required`, `"accepts": ["write_key", "account"]` |
+
+A key that is sent is judged alone: a failing key is refused even where an account
+would have granted the write, so each request has one outcome and a revoked key
+reaches its holder, and with a valid key and an account both, the key grants. The
+refusal of a gated write presenting no grant, `{"code": "admission_required",
+"accepts": [...], "detail": ...}`, names in `accepts` what the route grants on — which
+the descriptor already discloses — so a client can name the remedy, an operator key or
+`market login`. The rule returns `WriteAdmission(granted_by, account)`: what granted
+the write, `open`, `write_key` or `account`, and the authenticated account whatever
+granted it, so a deny of an account can stand in front of it, a key-admitted write
+carrying one included. The registry stores nothing per account, and revoking an
+account at its account service takes effect when its certificate expires. A
+configured mode for every write, accepted admissions per writer role, a failing key
+falling back to the account, a key and an account together refused, a list of
+admitted principals the account service maintains on the registry, and asking the
+account service on each write were each weighed against this rule and rejected: a
+mode turns away sellers holding keys, roles are each caller's own claim, a fallback
+hides an operator's revocation, refusing both refuses every write of an account-bound
+buyer holding a key, a list copies the service's users into every registry, and a call
+per write makes every write depend on that service.
+
+The RFQ writes are the routes that grant to accounts, so a buyer or seller who signed
+in through `market login` writes without an operator's key: create, the deadline
+move, close, dismiss and select under the role `buyer`, respond and withdraw under
+`seller`, and an introduction's end under either
+([buyer compute RFQs, "Owners and grants"](../buyer-compute-rfqs/architecture.md#owners-and-grants)).
+The rows for a route granting to accounts are proven through the registry's typed
+client on those routes, with its certificate source attached
+([buyer compute RFQs' testing](../buyer-compute-rfqs/testing.md)); the registry keeps
+the request's certificate in an RFQ create's request record and records no grant, so
+`granted_by` is not on the wire.
+
+The write key travels in `Authorization`, which the request signature does not cover,
+a stated limit. Covering it would put a bearer secret among the covered values the
+registry keeps as evidence of a publication, and a record with the secret stripped
+([`messaging.md`, "A secret is stripped before the message is kept"](../../../docs/guidance/engineering/messaging.md#a-secret-is-stripped-before-the-message-is-kept))
+would not rebuild the signature base. Leaving it uncovered costs little:
+stripping the key only brings a refusal or, where the request carries an account, a
+grant to that account; replacing it needs another valid key; and adding an invalid one
+brings the refusal the rule gives, no more than dropping the request, which anyone on
+the path can do.
 
 ## Publisher principal rotation
 
@@ -85,7 +231,7 @@ The replacement becomes primary immediately. The old credential is either retire
 
 A registry stores the complete body a publication was admitted with, as one JSON document, and serves it with its own fields overlaid: publisher identity and principals, creation and update times, and the publication and update evidence below. Every term the configured schema admits survives, including properties the schema does not name and explicit nulls, so a domain adds a listing term by declaring it in its filter specification, with no registry code change. Keeping the body whole is less fragile than mirroring the listing schema in database columns, and it is what keeps the registry opaque to domain payloads: the alternative, keeping only a fixed set of carriers, would acknowledge a term and then discard it, and pushes every new commercial term into the capacity description, where it does not belong.
 
-Publication authenticates first, then validates the complete body against the configured listing shape, as the dry run does, so the dry run and publication cannot disagree on whether a listing is valid; a publisher sends a complete schema-valid document, never a patch. A refused publication or republication changes nothing: the listing last stored stays in place and served. Names the registry owns in its responses are refused at publication by that exact list, so a published document cannot spoof registry metadata or seller evidence. A current limit: by default a registry admits publication from any self-generated key (`REGISTRY_REQUIRE_WRITE_API_KEY` defaults to false) and sets no request-body size limit, so nothing but the schema bounds what a retained document holds; write hardening is an unowned gap in the [change index](../../changes/README.md).
+Publication authenticates first, then validates the complete body against the configured listing shape, as the dry run does, so the dry run and publication cannot disagree on whether a listing is valid; a publisher sends a complete schema-valid document, never a patch. A refused publication or republication changes nothing: the listing last stored stays in place and served. Names the registry owns in its responses are refused at publication by that exact list, so a published document cannot spoof registry metadata or seller evidence. A current limit: by default a registry admits publication from any self-generated key (`REGISTRY_REQUIRE_WRITE_API_KEY` defaults to false) and sets no request-body size limit, so nothing but the schema bounds what a retained document holds. Nothing bounds what the registry reads either: the admission core's wrapper buffers every request body whole, through `tools/request-replay`'s `read_body`, before routing, signature checks or schema validation, on every authority, so a stored RFQ is bounded by its schema while the read ahead of admission is not. Write hardening, which owns a request-body limit with more granularity than one limit for every route, is an unowned gap in the [change index](../../changes/README.md).
 
 Republication replaces the document whole. A term the publisher omits disappears, and a null is kept as a null rather than read as a request to keep an old value: a per-field merge would leave a withdrawn term live. Listing and publisher identity and creation time stay stable; status survives a republication that states none, since close and reopen are explicit updates. The update route stays narrow, status and oracle address alone, and refuses any other key by name rather than discarding it.
 
@@ -95,11 +241,13 @@ A listing's signed `storefront_url` is its own, so a storefront that moves reach
 
 ## Seller publication evidence
 
-The registry's response signature proves what the registry served, not what the seller published. A listing therefore also carries the seller's own evidence: `publisher_publication` holds `body_base64`, the exact HTTP body bytes received, and `request`, the complete authenticated version 2 envelope — principal, operation, resource, request ID, timestamp, body hash, and proof. The marketplace signature binds the canonical JSON hash, not whitespace; keeping the transport bytes preserves the original representation without pretending the protocol signs it. No secret is retained, and the per-row size is acceptable at this scale.
+The registry's response signature proves what the registry served, not what the seller published ([`adversarial-design.md`, "An authority speaks for its own records and nothing else"](../../../docs/guidance/engineering/adversarial-design.md#an-authority-speaks-for-its-own-records-and-nothing-else)). A listing therefore also carries the seller's own evidence, the seller's request record beside the body bytes: `publication` holds `body_base64`, the exact HTTP body bytes received, and `request`, the record of the seller's signed request as the admission core admitted it — every value its signature covers, as data: protocol, principal, role, method, query, operation, resource where the request named one, request ID, signing time, origin, audience, and proof. No digest is kept, since the verifier computes it from the body, and no header is kept, since the record holds every signed value and the profile's one accepted spelling rebuilds the signature base from it. The signature binds the body bytes' digest, so keeping the transport bytes keeps exactly what the seller signed. No secret is retained, and the per-row size is acceptable at this scale. Evidence the registry retained under version 2 is returned as stored, its `request` the version 2 envelope, whose own `protocol` tells a reader which verifier applies.
 
-A consumer verifies a listing's terms by decoding the body, checking its canonical hash and the envelope's signature, checking the listing identity and the `listing.publish` operation, and then reading the terms from that verified body. Historical verification uses the signed timestamp, not the live request freshness window. The registry attests which keys belong to the publisher, in `publisher_principals` at read time; the seller's proof attests the terms. One consequence of rotation follows: a listing signed by a key since retired no longer verifies until its seller republishes. An independent seller identity beside the registry-attested keys is a candidate for that write hardening. A rebuilt row has no seller evidence, and says so with nulls.
+A consumer verifies a listing's terms offline through `kit/identity`'s request evidence verifier, giving it the record, the decoded body, the listing's `publisher_principals` as the trusted principals, the `seller` role, and the `listing.publish` operation; the verifier reads either version by its `protocol`, rebuilds the signature base, computes the digest from the body, checks the proof under the principal's scheme and the principal against the trusted set, and the consumer then reads the terms from that verified body. Historical verification applies no request freshness and checks no audience membership, which concerned only the registry that admitted the request ([`adversarial-design.md`, "A record is verified as of the time it claims"](../../../docs/guidance/engineering/adversarial-design.md#a-record-is-verified-as-of-the-time-it-claims)). The registry attests which keys belong to the publisher, in `publisher_principals` at read time; the seller's proof attests the terms. One consequence of rotation follows: a listing signed by a key since retired does not verify until its seller republishes. An independent seller identity beside the registry-attested keys is a candidate for that write hardening. A rebuilt row has no seller evidence, and says so with nulls.
 
-Status and oracle updates do not rewrite the publication evidence. `publisher_updates` holds, per mutable field, the latest signed update in the same `{body_base64, request}` shape, so an oracle change is never presented as part of the original signed publication. A republication replaces the publication evidence and clears the oracle update's, since it replaces the commercial content; it keeps the status update's when it states no status. Full mutation history is not kept; a consumer that needs it, or a versioned identity protocol that changes the envelope, is the trigger to revisit the shape.
+Status and oracle updates do not rewrite the publication evidence. `updates` maps each field a signed update changed, `status` or `oracle_address`, to that update's publication in the same `{body_base64, request}` shape, so an oracle change is never presented as part of the original signed publication. A republication overwrites the publication evidence and clears the oracle update's, since it supersedes the commercial content; it keeps the status update's when it states no status. Full mutation history is not kept; a consumer that needs it is the trigger to revisit the shape.
+
+The read lays this evidence over the seller's published document, whose shape admits any extra field, so a seller's published document may not carry `publication`, `updates`, `publisher_publication`, or `publisher_updates`: publication refuses each by name as reserved registry metadata. The last two are the names a consumer's previously retained record may hold the evidence under, so no seller term is silently overwritten by evidence or read as evidence.
 
 ## Listing pricing and the resize carrier
 
@@ -115,6 +263,7 @@ A buyer pricing a shape the listing does not offer reads `pricing.rate_structure
 - [Market composition](../market-composition/spec.md)
 - [Storefront publication](../storefront-publication/spec.md)
 - [Buyer orchestration](../buyer-orchestration/spec.md)
+- [Buyer compute RFQs](../buyer-compute-rfqs/spec.md)
 
 ## Buyer fan-in identity
 

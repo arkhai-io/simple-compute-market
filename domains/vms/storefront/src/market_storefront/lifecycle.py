@@ -38,6 +38,10 @@ from market_capacity_publication import (
     SiteEventCycle,
 )
 from market_alkahest import ALKAHEST_CHAIN_PROBE_LOOP
+from market_contact_exchange_storefront import (
+    INTRODUCTION_REKEY_LOOP,
+    INTRODUCTION_RETENTION_LOOP,
+)
 from market_storefront_kit import (
     LoopSnapshot,
     LoopStep,
@@ -69,7 +73,8 @@ SETTLEMENT_SERVICING = "settlement_servicing"
 CAPACITY_EVENTS_POLLER = "capacity_events_poller"
 SITE_PROJECTION_POLLER = "site_projection_poller"
 PUBLICATION = "publication"
-INTRODUCTION_RETENTION = "introduction_retention"
+INTRODUCTION_RETENTION = INTRODUCTION_RETENTION_LOOP
+INTRODUCTION_REKEY = INTRODUCTION_REKEY_LOOP
 #: The Alkahest kit names its own loop, so every storefront registers it alike.
 ALKAHEST_CHAIN_PROBE = ALKAHEST_CHAIN_PROBE_LOOP
 

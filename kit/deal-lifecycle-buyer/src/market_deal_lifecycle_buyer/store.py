@@ -11,10 +11,42 @@ import sqlite3
 
 from market_deal_lifecycle.evidence import CommitmentAttempt, EvidenceRecord
 from market_deal_lifecycle_contracts.models import EvidenceItem
-from market_identity import AuthenticatedResponse, CapturedEnvelope
+from market_identity import CapturedEnvelope, ResponseRecord
 
 from .ending import BuyerEndJournal
 from .watchdog import WatchdogJournal
+
+
+#: Where a version 3 item keeps its record in its context, by the kind of message.
+REQUEST_RECORD = "request"
+RESPONSE_RECORD = "response"
+
+#: The keys the store adds beside a retained message in an item's context.
+_CONTEXT_KEYS = frozenset({"expected_principals", "producer", "digest"})
+
+
+def retained_message(item: EvidenceItem) -> dict | None:
+    """The signed message a captured item retains, as the evidence verifiers read
+    it: a version 3 record, or a version 2 envelope as it was stored, each telling
+    its version by its ``protocol``; ``None`` for an item that holds no signed
+    message."""
+
+    if item.kind not in {"signed_request", "signed_response"}:
+        return None
+    for key in (REQUEST_RECORD, RESPONSE_RECORD):
+        record = item.context.get(key)
+        if isinstance(record, dict):
+            return dict(record)
+    return {key: value for key, value in item.context.items() if key not in _CONTEXT_KEYS}
+
+
+def _is_seller_response(item: EvidenceItem) -> bool:
+    # A version 3 response signs no role: only the storefront answers the buyer's
+    # requests, so every captured response is the seller's. A version 2 envelope
+    # stored its signed role.
+    if item.kind != "signed_response":
+        return False
+    return RESPONSE_RECORD in item.context or item.context.get("role") == "seller"
 
 
 class FileEvidenceStore:
@@ -66,6 +98,13 @@ class FileEvidenceStore:
         return record.model_copy(update={"items": [*record.items, item]})
 
     def capture(self, captured: CapturedEnvelope) -> None:
+        """Keep one verified signed message with its exact body.
+
+        The message is kept as its record, in the item's context under ``request``
+        or ``response``, with the principals it was verified against and no
+        headers: the record is everything verification needs. Items a buyer kept
+        under version 2 keep their stored shape and are read as they are.
+        """
         envelope = captured.envelope
         payload = json.loads(captured.body) if captured.body else {}
         negotiation_id = payload.get("negotiation_id") if isinstance(payload, dict) else None
@@ -84,17 +123,20 @@ class FileEvidenceStore:
             if not isinstance(negotiation_id, str):
                 raise ValueError("captured negotiation ID must be a string")
             db.execute("INSERT OR REPLACE INTO requests VALUES (?, ?)", (envelope.request_id, negotiation_id))
-            context = envelope.model_dump(mode="json")
+            response = isinstance(envelope, ResponseRecord)
+            context: dict = {(RESPONSE_RECORD if response else REQUEST_RECORD): envelope.model_dump(mode="json")}
             context["expected_principals"] = captured.expected_principals.model_dump(mode="json")
-            context["producer"] = envelope.principal.model_dump(mode="json")
+            context["producer"] = envelope.identity.model_dump(mode="json")
             context["digest"] = hashlib.sha256(captured.body).hexdigest()
-            identity = json.dumps([context, dict(captured.headers)], sort_keys=True).encode() + captured.body
+            # A record item keeps no headers; its identity hashes that empty map
+            # beside its context, as every record item's has.
+            identity = json.dumps([context, {}], sort_keys=True).encode() + captured.body
             item = EvidenceItem(
                 evidence_id=hashlib.sha256(identity).hexdigest(),
-                kind="signed_response" if isinstance(envelope, AuthenticatedResponse) else "signed_request",
-                classification="seller_assertion" if envelope.role == "seller" else "buyer_observation",
+                kind="signed_response" if response else "signed_request",
+                classification="seller_assertion" if response else "buyer_observation",
                 recorded_at=envelope.timestamp,
-                body=base64.b64encode(captured.body), headers=dict(captured.headers), context=context,
+                body=base64.b64encode(captured.body), headers={}, context=context,
             )
             record = self._append(self._read(db, negotiation_id), item)
             self._save(db, record)
@@ -137,7 +179,7 @@ class FileEvidenceStore:
     def _acceptances(record: EvidenceRecord) -> list[EvidenceItem]:
         acceptances = []
         for item in record.items:
-            if item.kind != "signed_response" or item.context.get("role") != "seller":
+            if not _is_seller_response(item):
                 continue
             try:
                 payload = json.loads(item.body)

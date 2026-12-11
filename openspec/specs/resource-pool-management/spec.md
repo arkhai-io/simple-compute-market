@@ -555,7 +555,9 @@ client MUST offer async and sync variants with identical operations over any tra
 that provides authenticated requests, so it depends on no compute-provisioning package. The
 pool authority imports its models from the contracts distribution, and the provisioning
 service that hosts the pool routes assembles the capability's route contracts into its
-table without owning them.
+table without owning them. The reader of a site's projected pool declarations and the
+asking-rate resolution MUST live in the contracts distribution, so a consumer that only
+reads a site's pools installs no pool authority.
 
 #### Scenario: An operator administers pools
 
@@ -567,6 +569,12 @@ table without owning them.
 
 - **WHEN** the compute provisioning contracts distribution is inspected
 - **THEN** it declares no resource-pool model or pool route contract
+
+#### Scenario: A storefront reads a site's pool declarations
+
+- **WHEN** a storefront resolves a site's projected pool declarations and asking rates
+- **THEN** it does so through the contracts distribution, and its runtime dependencies
+  include neither the pool authority nor SQLAlchemy through it
 
 ### Requirement: Capacity backing is interpreted by one delegate
 
@@ -978,9 +986,9 @@ is required.
 
 Pool contracts MUST support optional `max_duration_seconds` and
 `available_until_utc` hints per offering mode without making the site the authority
-for commercial entitlements. A stated absolute bound MUST be timezone-aware UTC;
+for commercial entitlements ([`adversarial-design.md`, "A value declared to the deciding party can only ever be advisory"](../../../docs/guidance/engineering/adversarial-design.md#a-value-declared-to-the-deciding-party-can-only-ever-be-advisory)). A stated absolute bound MUST be timezone-aware UTC;
 unset or nonpositive relative bounds MUST mean no relative limit. Malformed values
-MUST be refused rather than converted into guessed defaults.
+MUST be refused rather than converted into guessed defaults ([`adversarial-design.md`, "A message has one meaning, and is recognised whole before it is acted on"](../../../docs/guidance/engineering/adversarial-design.md#a-message-has-one-meaning-and-is-recognised-whole-before-it-is-acted-on)).
 
 #### Scenario: Absolute capacity date
 
@@ -991,6 +999,127 @@ MUST be refused rather than converted into guessed defaults.
 
 - **WHEN** a pool hint supplies a malformed or timezone-naive availability date
 - **THEN** validation refuses it with an actionable diagnostic
+
+### Requirement: The pool authority answers the site's pool facts
+
+Resource-pool management SHALL supply a reader satisfying the site authority's pool-facts
+port without importing the site authority. Given the caller's session and a pool
+identifier, it SHALL report whether the pool exists, whether it is enabled, its declared
+deliverable offering modes or that they are unreadable, and whether declarations in the
+pool need a host, resolved from the pool's provider and the host requirement its
+composition supplies. With no host requirement supplied, no pool SHALL need a host; with
+one supplied, a provider it does not name SHALL need one. It SHALL also report the
+delivery deadline the pool resolves, or that it resolves none, from the pool's tag and
+the provider defaults its composition supplies, and the site SHALL learn nothing of the
+tag or a default but that resolved value.
+
+#### Scenario: A pool whose provider needs a host
+
+- **GIVEN** a composition supplying a host requirement in which the pool's provider
+  needs a host
+- **WHEN** the site reads the pool's facts
+- **THEN** the pool is reported existing, with its enablement and deliverable modes, and
+  as needing a host
+
+#### Scenario: A composition supplying no host requirement
+
+- **WHEN** a composition supplying no host requirement reads a pool's facts
+- **THEN** the pool is reported as needing no host
+
+#### Scenario: A pool identifier with no stored pool
+
+- **WHEN** the site reads the facts of a pool identifier no stored pool has
+- **THEN** the pool is reported as not existing, not enabled, with unreadable deliverable
+  modes, and as needing a host exactly when a host requirement is supplied
+
+#### Scenario: A pool stating no delivery deadline, under a provider default
+
+- **GIVEN** a composition supplying a default delivery deadline for the pool's provider
+- **WHEN** the site reads the facts of a pool that states no delivery deadline
+- **THEN** the pool is reported as resolving that default
+
+#### Scenario: A composition supplying no provider default
+
+- **WHEN** a composition supplying no provider default reads the facts of a pool that
+  states no delivery deadline
+- **THEN** the pool is reported as resolving none
+
+### Requirement: A pool states its delivery deadline, nothing, or none
+
+A Resource Pool's policy metadata MUST support a `delivery_deadline_seconds` tag with three states: a positive whole number of seconds; absent; or a statement of none. The pool MUST resolve one value from it, which is what the site contributes: the ceiling on a commit's accepted deadline, the deadline of a commit that carries none, and the value publication caps a clause's deadline at and publishes where the clause states none. Any provider's pool MAY state a number. A pool stating a number MUST resolve that number. A pool stating nothing MUST resolve its provider's declared default, and none where its provider declares none. A pool stating none MUST resolve none, contributing none of the three, and MUST NOT stop the site enforcing a deadline a commit carries. No service-level or site-wide setting MAY turn a pool's resolved deadline on or off. Every surface that persists a pool's policy tags — the pool API and pool-document import — MUST validate the tag through one shared check, admitting only a positive whole number of seconds or the word `none`, and refuse any other value without changing the pool.
+
+#### Scenario: A pool states a number
+
+- **WHEN** an operator writes a pool whose tag states 900 seconds
+- **THEN** the pool resolves 900 seconds, whatever its provider's default
+
+#### Scenario: A pool states nothing
+
+- **WHEN** a pool of a provider declaring a default states no delivery deadline
+- **THEN** the pool resolves its provider's default
+
+#### Scenario: A pool states none
+
+- **WHEN** an operator writes a pool of a provider declaring a default, stating none
+- **THEN** the pool resolves no delivery deadline, whatever its provider's default
+
+#### Scenario: Two pools of one site differ
+
+- **WHEN** one site's VM pool states nothing and its bare-metal pool states none
+- **THEN** the VM pool resolves its provider's default and the bare-metal pool resolves none
+
+#### Scenario: A malformed value is written
+
+- **WHEN** an operator submits a negative, zero, fractional or null delivery deadline through the pool API or a pool document
+- **THEN** the write is refused and the stored pool is unchanged
+
+#### Scenario: A pool of a provider with no default states a number
+
+- **WHEN** an operator writes a pool of the API-credits provider stating 1800 seconds
+- **THEN** the write is accepted and the pool resolves 1800 seconds
+
+### Requirement: Providers declare a default delivery deadline
+
+Each provider MAY declare a default delivery deadline, a positive whole number of seconds, as data its adapter exports, and the service's composition MUST merge the providers' declarations and supply them to the pool-facts reader. The VM provider MUST declare 1800 seconds and the bare-metal provider 7200 seconds. A provider that declares none MUST leave a pool stating nothing with no resolved deadline. No service setting MAY replace a provider's declared default.
+
+#### Scenario: The compute providers' defaults
+
+- **WHEN** a VM pool and a bare-metal pool of one site each state no delivery deadline
+- **THEN** the VM pool resolves 1800 seconds and the bare-metal pool 7200 seconds
+
+#### Scenario: A quota provider declares none
+
+- **WHEN** the API-credits service composes its ledger with no provider declaring a default
+- **THEN** its pool resolves no delivery deadline
+
+#### Scenario: A provider's default changes
+
+- **WHEN** a provider's declared default changes between two releases
+- **THEN** a pool stating nothing resolves the new default, and a pool stating a number still resolves that number
+
+### Requirement: A pool states its unconfirmed-funding bound or none
+
+A Resource Pool's policy metadata MUST support an `unconfirmed_funding_seconds` tag: a positive whole number of seconds, absent, or a statement of none. It is how long a deal served from the pool outlasts a funded instant no verified payment read has confirmed. A pool stating a number MUST project that number; a pool stating none, and a pool stating nothing, MUST project no bound, and no provider MAY declare a default for it. No service-level or site-wide setting MAY turn a pool's bound on or off. Every surface that persists a pool's policy tags — the pool API and pool-document import — MUST validate the tag through one shared check, admitting only a positive whole number of seconds or the word `none`, and refuse any other value without changing the pool.
+
+#### Scenario: A pool states a number
+
+- **WHEN** an operator writes a pool whose tag states 900 seconds
+- **THEN** the pool projects a bound of 900 seconds
+
+#### Scenario: A pool states nothing
+
+- **WHEN** a pool of a provider that declares a default delivery deadline states no unconfirmed-funding bound
+- **THEN** the pool projects no bound
+
+#### Scenario: A pool states none
+
+- **WHEN** an operator writes a pool stating `none`
+- **THEN** the pool projects no bound
+
+#### Scenario: A malformed value is written
+
+- **WHEN** an operator submits a negative, zero, fractional, boolean or null bound, or any string but `none`, through the pool API or a pool document
+- **THEN** the write is refused and the stored pool is unchanged
 
 ## Evidence
 
@@ -1007,7 +1136,8 @@ MUST be refused rather than converted into guessed defaults.
 - A freshly migrated database holding no pool, and the startup check refusing a database behind or ahead of the chain: `provisioning/compute/service/tests/integration/test_database.py`; the API-credit service's `default` pool seeded at startup and never by its migration: `domains/apicredits/service/tests/integration/test_migrations.py` and `test_default_pool.py`.
 - Optional host placement: a host created, imported, or updated with no pool, an explicit `null`, or an empty INI `pool_id=` through the typed clients, an unknown pool refused, and a relay hook refusing an unplacing rolling back the whole import: `provisioning/compute/service/tests/integration/test_hosts_api.py` (`TestHostPlacement`) and `test_host_pool_moves_api.py`; the authority's three inventory states and hook-run unplacing: `provisioning/compute/tests/integration/test_host_authority.py`; INI parsing of a pool, an empty value, and an absent key: `provisioning/compute/ansible/tests/unit/test_inventory.py`; the client sending an explicit `null`: `provisioning/compute/client/tests/unit/test_client.py`.
 - `listing_shapes` hint structure, including constraint mappings and a base shape stated twice with different constraints, validated identically on create, replace, patch, and bulk import: `kit/resource-pools-contracts/tests/unit/test_hints.py` (`TestListingShapesHint`) and `kit/resource-pools/tests/integration/test_resource_pool_service.py`; refused and projected verbatim by the provisioning service: `provisioning/compute/service/tests/integration/test_pools_api.py` and `test_capacity_api.py`.
-- `asking_rates` structure, including the unit-token period and a stated null: `kit/resource-pools-contracts/tests/unit/test_asking_rates.py`; its validation identically on every pool-write surface: `kit/resource-pools/tests/integration/test_resource_pool_service.py`; resolution through the contracts-owned entry check with exact matching, override precedence, and unreadable input: `kit/resource-pools/tests/unit/test_asking_rates.py`.
+- `asking_rates` structure, including the unit-token period and a stated null: `kit/resource-pools-contracts/tests/unit/test_asking_rates.py`; its validation identically on every pool-write surface: `kit/resource-pools/tests/integration/test_resource_pool_service.py`; resolution through the contracts-owned entry check with exact matching, override precedence, and unreadable input: `kit/resource-pools-contracts/tests/unit/test_asking_rate_resolution.py`.
+- The reader of a pool's facts for the site authority — a provider needing a host, no requirement supplied, a provider the requirement does not name, a missing pool with and without a requirement, an unreadable deliverable declaration, and a read seeing the caller's own uncommitted write: `kit/resource-pools/tests/integration/test_pool_facts.py`; its values carrying every member of the site's port: `provisioning/compute/service/tests/unit/test_authority_composition.py`; the authority importing no site authority: `kit/resource-pools/tests/unit/test_import_boundaries.py`. The declaration and asking-rate readers through the contracts package alone: the moved `kit/resource-pools-contracts/tests/unit/test_site_declarations.py` and `test_asking_rate_resolution.py`, and the storefront suites that reach them.
 
 ## Scheduling membership and draining
 

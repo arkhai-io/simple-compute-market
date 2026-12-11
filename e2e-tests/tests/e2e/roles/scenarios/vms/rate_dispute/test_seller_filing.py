@@ -14,7 +14,7 @@ storefront records the authority's stop with no further filing, the deal is torn
 down, the payer gets back the unstarted remainder and every reversed amount, and
 the seller's list shows the deal ended. The stages are the recurring purchase's
 through its accepted money, the rate rows' reservation, then
-``rate_dispute/stages.py``'s. Lane-double evidence; mock delivery is never
+``rate_dispute_stages.py``'s. Lane-double evidence; mock delivery is never
 evidence of a real guest.
 """
 
@@ -47,6 +47,15 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
     Stage11a2_ReleaseTeardownGateAndDrain,
     Stage11b_TeardownCompletion,
 )
+from tests.e2e.roles.helpers.rate_dispute_stages import (
+    RateDispute07_FirstPeriodHeld,
+    RateDispute12_PayerReturned,
+    RateDispute13_DealEnded,
+    SellerFiling08_MechanicalRulingInstalled,
+    SellerFiling09_StorefrontFilesAsPayee,
+    SellerFiling10_RulingApplied,
+    SellerFiling11_StorefrontRecordsTheRuling,
+)
 from tests.e2e.roles.helpers.rate_servicing_stages import Reservation06_ThroughTheAgreementsEnd
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
     Recurring04_MandateApproved,
@@ -59,15 +68,6 @@ from tests.e2e.roles.scenarios.vms.host_registry import (
     E2E_RATE_SELLER_FILING_HOST,
     E2E_RATE_SELLER_FILING_POOL_ID,
     E2E_RATE_SELLER_FILING_RESOURCE_ID,
-)
-from tests.e2e.roles.scenarios.vms.rate_dispute.stages import (
-    RateDispute07_FirstPeriodHeld,
-    RateDispute12_PayerReturned,
-    RateDispute13_DealEnded,
-    SellerFiling08_MechanicalRulingInstalled,
-    SellerFiling09_StorefrontFilesAsPayee,
-    SellerFiling10_RulingApplied,
-    SellerFiling11_StorefrontRecordsTheRuling,
 )
 from tests.e2e.roles.scenarios.vms.rate_servicing.conftest import RateRow
 from tests.e2e.roles.scenarios.vms.rate_servicing.stages import (
@@ -83,6 +83,8 @@ pytestmark = [
     pytest.mark.usefixtures(
         "payments_config", "storefront_loops_held", "alice_loops_held",
         "fulfillment_convergence_held", "lease_watchdog_held",
+        "event_delivery_held", "capacity_reservation_watchdog_held", "alice_provisioning_held",
+        "registry_loops_held",
         "ensure_storefront_resumed", "reap_buyer_settle_subprocess", "release_reserved_resources",
         "purchase_cleanup", "lane_doubles_evidence", "lane_double_rules",
     ),

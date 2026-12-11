@@ -181,19 +181,19 @@ A capacity reservation MUST expose its identity, lifecycle state, hold expiry, r
 ### Requirement: Reservation lifecycle
 Capacity reservation MUST use a hold/commit/release lifecycle keyed by durable allocation identity, support expiry of uncommitted holds, and be idempotent for retries.
 
-`reserve()` itself is idempotent by `deal_ref`'s `escrow_uid` when present: a repeat call for an escrow_uid with an existing reservation in any held state (`reserved`, `leased`, `releasing`, `release_failed`, `unmanaged`) returns that reservation rather than admitting a second one. This closes the retry gap `commit`/`release` already closed for their own calls: a caller retrying `reserve()` itself after a crash — before it durably recorded the first reservation's identity elsewhere — does not double-reserve capacity for the same deal. An escrow_uid whose prior reservation already expired or was released is not matched (it has moved out of the held states), so a genuinely new attempt after expiry still admits fresh.
+`reserve()` is idempotent by its required `placement_key` (see "Reserve replay is keyed by the deal's placement"), not by `deal_ref`'s `escrow_uid`: a caller retrying `reserve()` after a crash — before it durably recorded the first reservation's identity elsewhere — repeats the placement key and does not double-reserve capacity. `escrow_uid` remains bookkeeping recorded on the reservation, and a reserve whose escrow is held by another placement is refused.
 
 #### Scenario: Two buyers reserve the same final unit
 - **WHEN** concurrent requests race at one site
 - **THEN** the authoritative ledger commits at most one reservation
 
 #### Scenario: Reserve is retried for the same deal before its identity is durably recorded elsewhere
-- **WHEN** `reserve()` is called again with the same `deal_ref.escrow_uid` while the first reservation is still in a held state
+- **WHEN** `reserve()` is called again with the same `placement_key` while the first reservation is still in a held state
 - **THEN** the existing reservation is returned and no additional capacity is admitted
 
 #### Scenario: Reserve is retried after the prior hold expired
-- **WHEN** `reserve()` is called again with an `escrow_uid` whose only prior reservation has already expired or been released
-- **THEN** a new reservation is admitted, exactly as if no prior attempt had occurred
+- **WHEN** `reserve()` is called again with the `placement_key` of a reservation that has since expired or been released
+- **THEN** that reservation is returned in its current state and no new capacity is admitted; a new attempt names a new placement key and is admitted as if no prior attempt had occurred
 
 ### Requirement: Multi-site aggregation
 A storefront MAY aggregate multiple site clients as soft state but MUST route each reserve to one authority and MUST NOT create cross-site hard-state capacity of its own.
@@ -249,11 +249,15 @@ The site authority MUST own Physical Resources, settlement-relevant Resource Poo
 - **THEN** resource, reservation, allocation, and event behavior remains available without concrete executor imports
 
 ### Requirement: Idempotent release recording
-The site authority MUST record release exactly once for an allocation and advance capacity version only when the authoritative allocation transition commits.
+The site authority MUST record release exactly once for an allocation and advance capacity version only when the authoritative allocation transition commits. A release MUST name the `capacity_reservation_id` it releases; a release naming only an escrow MUST be refused as malformed with nothing released.
 
 #### Scenario: Release command is repeated
 - **WHEN** the compute lifecycle repeats a successful release command with the same allocation identity
 - **THEN** the site authority returns the released state without duplicating capacity or event transitions
+
+#### Scenario: A release names only an escrow
+- **WHEN** a release request carries an escrow and no reservation identity
+- **THEN** the site refuses it and releases nothing
 
 ### Requirement: Separate capacity and deal event semantics
 Capacity projection events MUST remain anonymous and versioned, while deal-scoped lifecycle events MUST retain the owning deal/storefront reference recorded on the allocation.
@@ -270,12 +274,12 @@ Capacity projection events MUST remain anonymous and versioned, while deal-scope
 - Deployed reservation-boundary refusal before a hold exists: `e2e-tests/tests/e2e/roles/scenarios/vms/test_pool_declared_offering_modes.py`.
 - Site-tagged soft-state aggregation and failure isolation: `core/storefront/tests/unit/test_aggregation.py`.
 - Storefront-to-site HTTP contract: `kit/site-client/tests/unit/test_client.py`, `kit/site-client/tests/unit/test_opacity.py`.
-- “Do not close on ignorance” reconciliation: `domains/vms/storefront/tests/unit/test_cli_publish_helpers.py`.
+- “Do not close on ignorance” reconciliation: `domains/vms/storefront/tests/integration/test_publication_loop.py::test_a_listing_held_through_a_site_outage_stays_open_at_the_registry`.
 - Shared feasibility predicate: `kit/site/tests/unit/test_resource_satisfies_requirement.py`.
 - A stored declaration with no pool excluded from admission, both projections, scheduling, settlement assignment, and pool moves, logged, and still listed for its operator: `kit/site/tests/integration/test_ledger.py`; from projection and the injected exact matcher: `kit/site/tests/unit/test_projections.py` and `kit/site/tests/unit/test_dict_resource_satisfies_claim.py`; from the provisioning resource-pool projection: `provisioning/compute/service/tests/unit/services/test_capacity_inventory.py`.
-- Session-scoped settlement assignment, locked reservation reads, and in-session backing-resource lookup: `kit/site/tests/unit/test_settlement_assignment.py`.
+- Session-scoped settlement assignment, locked reservation reads, and in-session backing-resource lookup: `kit/site/tests/integration/test_settlement_assignment.py`.
 - Reservation supersede (`resize_reservation`) and unconditional settlement-abandonment hook invocation across TTL lapse, release, and resize: `kit/site/tests/integration/test_ledger.py`.
-- One release-handle name: the ledger payload and model in `kit/site/tests/integration/test_ledger.py`; the published and updatable VM lease handle in `provisioning/compute/service/tests/integration/test_leases_api.py`, the published bare-metal lease handle in `provisioning/compute/service/tests/integration/test_bare_metal_leases_api.py`, and the lease models in `provisioning/compute/service/tests/unit/test_lease_models.py`; and the deployed VM release path through teardown in `e2e-tests/tests/e2e/roles/scenarios/vms/test_full_deal.py`.
+- One release-handle name: the ledger payload and model in `kit/site/tests/integration/test_ledger.py`; the published and updatable VM lease handle in `provisioning/compute/service/tests/integration/test_leases_api.py`, the published bare-metal lease handle in `provisioning/compute/service/tests/integration/test_bare_metal_leases_api.py`; and the deployed VM release path through teardown in `e2e-tests/tests/e2e/roles/scenarios/vms/test_full_deal.py`.
 - Listing identity normalization and validation: `domains/vms/storefront/tests/unit/test_listing_model_capacity_identity.py`.
 - Claim identity precedence and fail-closed construction: `domains/vms/storefront/tests/integration/test_vm_delivery_path.py`, `domains/vms/storefront/tests/unit/test_vm_fulfillment_planner.py`, and `domains/compute/delivery/tests/integration/test_drive_entry.py`.
 - Listing publication and legacy-invalid remediation: `domains/vms/storefront/tests/integration/test_listings_api.py`.
@@ -327,7 +331,7 @@ The site authority publishes two independent pull projections:
 Each projection family has its own monotonic revision and canonical snapshot digest. Storefront caches replace complete generations atomically and retain the last complete generation when a refresh fails; unavailable projection state is distinct from an authoritative empty projection.
 
 ### Requirement: Resource-pool projection metadata
-The `site_resource_pools` projection MAY carry allowlisted, additive pool-level metadata alongside per-resource inventory: `label`, `enabled`, `mechanism` (the pool's configured provider kind, e.g. `"vm.ansible"` -- never provider credentials or connection configuration), opaque `policy_tags`, and a generic `pool_views` map. A projection producer omitting pool metadata, or a pool absent from a supplied metadata source, MUST yield a resource-pool row with no `pool_metadata` key at all, not an empty one -- older producers and consumers observe no behavioral change. Any change to projected pool metadata MUST advance that projection's existing revision and digest identically to a resource-level change.
+The `site_resource_pools` projection MAY carry allowlisted, additive pool-level metadata alongside per-resource inventory: `label`, `enabled`, `mechanism` (the pool's configured provider kind, e.g. `"vm.ansible"` -- never provider credentials or connection configuration), opaque `policy_tags`, a generic `pool_views` map, and `delivery_deadline_seconds`, the delivery deadline the pool resolves, which the hosting service writes from the resolver its pool-facts reader uses and omits where the pool resolves none. A projection producer omitting pool metadata, or a pool absent from a supplied metadata source, MUST yield a resource-pool row with no `pool_metadata` key at all, not an empty one -- older producers and consumers observe no behavioral change. Any change to projected pool metadata MUST advance that projection's existing revision and digest identically to a resource-level change.
 
 `pool_views` is domain-neutral at this layer: the site-capacity projection carries it as an opaque `dict[str, Any]` and MUST NOT interpret its contents or require any provider-specific key names. Domain-owned content lives under a versioned key inside it (mirroring the existing per-resource `publication_views` convention) -- for example, an Ansible-provider pool's configured VM size defaults are published as `pool_views["vm.ansible_pool_defaults.v1"]`, a mapping shaped and populated entirely by the VM provisioning domain, never by the generic site-capacity or resource-pool packages. A view keyed by a domain/mechanism name (for example `vm.*`) MUST only be published for a pool whose `mechanism` actually matches that domain -- a stale or orphaned provider-specific configuration row for a pool that no longer uses that provider MUST NOT surface that provider's view.
 
@@ -362,6 +366,16 @@ Every per-resource member MUST carry a non-empty `resource_type`: the resource k
 #### Scenario: A VM declaration without GPUs keeps the VM kind
 - **WHEN** a VM declaration states vCPU and memory and no GPU
 - **THEN** it is projected as `compute.gpu`, and a VM claim for a shape stating no GPUs can be admitted against it
+
+#### Scenario: A pool's resolved delivery deadline is projected
+
+- **WHEN** a pool states no delivery deadline and its provider declares 1800 seconds
+- **THEN** its projected `pool_metadata` carries `delivery_deadline_seconds` 1800, the value a commit to it is bounded by
+
+#### Scenario: A pool resolving none projects no deadline
+
+- **WHEN** a pool states `none`
+- **THEN** its projected `pool_metadata` carries no `delivery_deadline_seconds` key
 
 ### Requirement: Projection rows name their pool `pool_id`
 
@@ -691,9 +705,20 @@ recorded:
 - Entering `releasing` MUST be allowed from `reserved`, `leased`, and `release_failed` (a
   retry). A reservation already `releasing` under the same release handle MUST be returned
   unchanged; one releasing under another handle MUST be refused.
+- Every transition the lease lifecycle makes out of `leased` for a lease it read as due —
+  a direct release where nothing was dispatched, recording a release failure, and entering
+  `releasing` — MUST also be conditioned on what the due read observed of the lease: its
+  lease end, any deadline the site enforces on it, and whether an activation was recorded.
+  The site authority port MUST carry those observed values to the ledger. Where any of them
+  has changed, the transition MUST be refused, with nothing written, no event, no report
+  and no provider call. A transition made without observed values, as the releasing pass
+  makes, MUST be conditioned on the state alone.
 - Recording a release failure MUST be allowed from `reserved`, `leased`, and `releasing`. A
   `releasing` reservation MUST still be releasing under the handle the failure was
-  observed for.
+  observed for. A failure that takes a reservation out of `leased` with an end context
+  MUST first record, in the same transaction, the lease-end report that context names,
+  under the transition key a release and entering `releasing` use, and then its own
+  failure report, so a failure never stands as the only report of the end it follows.
 - Handing a reservation to an operator (`unmanaged`) MUST be allowed only from `leased`.
 - Only a forced release MAY free an `unmanaged` reservation.
 
@@ -718,6 +743,40 @@ release, expiry, and forced release.
 - **THEN** no ledger operation writes a state it names; the reservation reaches the state
   only through the lifecycle's transitions
 
+#### Scenario: Activation wins against a stale due read
+
+- **WHEN** a cycle reads a lease due at its activation deadline, and the lease is activated
+  before the cycle asks to begin releasing it
+- **THEN** the transition is refused with nothing written, and the lease stays `leased`
+  until its lease end
+
+#### Scenario: Expiry wins against activation
+
+- **WHEN** a cycle begins releasing a lease it read as due and unactivated, and activation
+  is requested afterwards
+- **THEN** the lease is `releasing` once, and the activation is refused
+
+#### Scenario: Activation wins against a stale direct release
+
+- **WHEN** a cycle reads an unactivated lease with nothing dispatched as due at its
+  activation deadline, and the lease is activated before the direct release is recorded
+- **THEN** the release is refused with nothing written and no report, and the lease stays
+  `leased`
+
+#### Scenario: A release fails directly at the activation deadline
+
+- **WHEN** a cycle claims an unactivated lease at its activation deadline and records a
+  release failure for it straight from `leased`
+- **THEN** the site records the activation-lapse report and then the failure's report
+  under cause `release_failed`, in one transaction, and the lease is `release_failed`
+
+#### Scenario: A truncation falls between the due read and the claim
+
+- **WHEN** a lease's end is truncated after a cycle read it as due and before the cycle asks
+  to begin releasing it
+- **THEN** the transition is refused with nothing written, and a later cycle reads the lease
+  again
+
 ### Requirement: Commit begins a lease once and never resurrects one
 
 The first commit of a reservation MUST leave it `leased` with its window: the start named,
@@ -727,7 +786,13 @@ MUST NOT move its lease start or end, whatever window it names. Committing a res
 MUST be refused when the reservation is `releasing`, `release_failed`, or `unmanaged`, and
 MUST NOT change its state. A commit MAY name the deal it serves; an escrow it names MUST be
 recorded where the reservation records none, on a repeated commit too, and MUST NOT replace
-a recorded one. A commit MUST answer with the reservation as the authority recorded it,
+a recorded one. A commit MAY carry the deal's accepted `delivery_deadline_seconds`. A first commit
+SHALL make its decision in a decision transaction, reading its pool's facts in that
+transaction's session. A first commit whose accepted deadline exceeds the delivery deadline
+its pool resolves MUST be refused as a conflict, leaving the reservation's state unchanged
+and recording nothing; a pool that resolves none MUST refuse no commit on the deadline's
+account. A repeated commit MUST NOT be judged against its pool's delivery deadline. A
+commit MUST answer with the reservation as the authority recorded it,
 through every client layer between the caller and the authority.
 
 #### Scenario: A resume pass commits a lease again
@@ -752,6 +817,13 @@ through every client layer between the caller and the authority.
 
 - **WHEN** a commit names a reservation whose release is in flight
 - **THEN** it is refused, and the reservation stays `releasing` with its release handle
+
+#### Scenario: The pool was shortened below the deal's accepted deadline
+
+- **WHEN** a deal accepted with 1800 seconds is first committed after its pool's delivery
+  deadline was lowered to 900
+- **THEN** the commit is refused as a conflict, and the reservation stays `reserved` with
+  no deadline recorded
 
 ### Requirement: Lease truncation neither resurrects nor extends a lease
 
@@ -869,7 +941,7 @@ no part of the response body, no header value, and no credential.
 
 ### Requirement: Lease end intent is recorded with its transition
 
-The site MUST record an immutable `lease_ended` event atomically with every transition establishing a lease's intended end, before teardown. It MUST carry stable event identity, reservation and site identities, effective instant, cause, source state, caller or failure reason when applicable, and the claimed deadline and its phase when a site deadline caused the end.
+The site MUST record an immutable `lease_ended` event atomically with every transition establishing a lease's intended end, before teardown ([`adversarial-design.md`, "Intent and outcome are separate records"](../../../docs/guidance/engineering/adversarial-design.md#intent-and-outcome-are-separate-records)). It MUST carry stable event identity, reservation and site identities, effective instant, cause, source state, caller or failure reason when applicable, and the claimed deadline and its phase when a site deadline caused the end.
 
 #### Scenario: An undelivered reservation ends directly
 
@@ -1073,7 +1145,7 @@ An activation request MUST name only the reservation, by its `capacity_reservati
 
 ### Requirement: Reserve replay is keyed by the deal's placement
 
-A reserve MAY carry `deal_ref.placement_key`, naming the deal and the purpose of the placement as `<negotiation_id>:<placement>`. The site MUST treat it as an idempotency key beside `escrow_uid`: an exact replay under a recorded key MUST return the recorded reservation in its current state, held, committed or released, and MUST NOT admit new capacity; a replay under the key that changes the claim, pool, site, offering mode or lease window MUST be refused with nothing written. A reserve without the key MUST behave as before.
+Every reserve MUST carry `placement_key`, a required field of the reserve request beside `claim` and `deal_ref`, naming one placement: `<negotiation_id>:<placement>` for a deal's placements, and a key derived from the administrator's own request for an administrator reserve. A reserve without it MUST be refused as malformed with nothing written. An exact replay under a recorded key MUST return the recorded reservation in its current state, held, committed or released, and MUST NOT admit new capacity; a replay under the key that changes the claim, pool, site, offering mode or lease window MUST be refused with nothing written ([`adversarial-design.md`, "A retry is the same request"](../../../docs/guidance/engineering/adversarial-design.md#a-retry-is-the-same-request)).
 
 #### Scenario: A lost reserve acknowledgement is replayed
 
@@ -1089,6 +1161,11 @@ A reserve MAY carry `deal_ref.placement_key`, naming the deal and the purpose of
 
 - **WHEN** the reservation recorded under `neg-4c1e:hold` has expired and a reserve under `neg-4c1e:settlement` arrives
 - **THEN** the site admits the settlement placement as a new reservation, and a replay under `neg-4c1e:hold` still returns the expired one
+
+#### Scenario: A reserve names no placement
+
+- **WHEN** a reserve request carries no `placement_key`
+- **THEN** the site refuses it as malformed and admits nothing
 
 ### Requirement: A capacity reservation is stored apart from its host, pool, and assignment
 
@@ -1158,7 +1235,7 @@ offering mode that shares the reservation table.
 
 ### Requirement: A lease records its activation instant
 
-A reservation MUST carry a nullable `activated_at_utc`, written only by activation as an ISO-8601 UTC instant from the site's clock. Whether the site has recorded a lease's activation MUST be derived from it and stored nowhere else. Null MUST mean only that no activation is recorded: on a reservation that predates the column it says nothing about whether the resource was delivered, and no consumer may treat it as evidence that it was not.
+A reservation MUST carry a nullable `activated_at_utc`, written only by activation as an ISO-8601 UTC instant from the site's clock ([`adversarial-design.md`, "A decision about time is made on its authority's clock"](../../../docs/guidance/engineering/adversarial-design.md#a-decision-about-time-is-made-on-its-authoritys-clock)). Whether the site has recorded a lease's activation MUST be derived from it and stored nowhere else. Null MUST mean only that no activation is recorded: on a reservation that predates the column it says nothing about whether the resource was delivered, and no consumer may treat it as evidence that it was not.
 
 #### Scenario: The instant is read
 
@@ -1187,3 +1264,165 @@ A site authority MUST admit the `admin` role on every route contract it serves, 
 
 - **WHEN** a request signed under the `seller` role calls the capacity definitions import, whose contract names no caller role
 - **THEN** it is refused, and the same request under the `admin` role is authorized
+
+### Requirement: The site authority reads pool facts through an injected port
+
+A site authority SHALL obtain every Resource Pool fact it decides on — whether the pool
+exists, whether it is enabled, the offering modes it delivers, whether its
+declarations need a host, and the delivery deadline it resolves — through a pool-facts
+reader its composition root supplies, and SHALL NOT read the pool authority's
+persistence or import the pool capability. The reader SHALL be required: no site
+authority is constructed without one. Every read SHALL take the session of the
+transaction making the decision, so a decision is judged against the pool state that
+transaction sees.
+
+The port's values SHALL be structural, so a reader satisfies it without importing the
+site authority. A pool the reader does not find SHALL be reported as not existing, not
+enabled, with unreadable deliverable modes, and as needing a host exactly when its
+composition supplies a host requirement.
+
+#### Scenario: Admission reads pool facts in its own transaction
+
+- **WHEN** a claim is reserved against a declaration in a pool
+- **THEN** the pool's enablement, deliverable modes, and host need are read through the
+  composition's reader in the session that creates the reservation
+
+#### Scenario: Registration names a pool the reader does not find
+
+- **WHEN** a capacity registration names a pool the reader reports as not existing
+- **THEN** the registration is refused and no declaration is written or changed
+
+#### Scenario: The offered read meets a pool the reader does not find
+
+- **GIVEN** a composition supplying a host requirement
+- **WHEN** the offered read reaches a declaration whose pool the reader reports as not
+  existing
+- **THEN** the declaration is judged as one in a backed pool whose provider needs a
+  host: it is offered enabled only when it has a usable host, as admission judges it
+
+#### Scenario: The site authority is installed without the pool capability
+
+- **WHEN** the site authority's package is inspected
+- **THEN** it neither imports nor declares the pool authority or its contracts
+  distribution
+
+#### Scenario: Commit reads the pool's resolved delivery deadline in its own transaction
+
+- **WHEN** a reservation is first committed
+- **THEN** the delivery deadline its pool resolves is read through the composition's
+  reader in the session that records the commit
+
+### Requirement: The site's ending and release transitions record their events
+
+Every transition that records a `lease_ended` event MUST also record a `site.lease_ended` event, keyed on the reservation and the transition's key, carrying that payload as its `details`, in the same transaction, through the event recorder its composition injects. A release that frees a reservation's capacity MUST record a `site.capacity_released` event, keyed on the reservation, with whether it was forced, whether the reservation was `release_failed` before it, and whether the lease lifecycle made it through the site authority port rather than a caller of the site's release route, in the same transaction.
+
+#### Scenario: A lease ends
+
+- **WHEN** a lease's ending transition commits
+- **THEN** its immutable `lease_ended` record and one `site.lease_ended` event carrying the same payload exist, and a repeated transition records neither again
+
+#### Scenario: An operator force-releases a lease left release_failed
+
+- **WHEN** an operator force-releases a reservation that was `release_failed`
+- **THEN** the release records one `site.capacity_released` event whose `forced` and `after_release_failure` attributes are true
+
+#### Scenario: A caller of the site's release route releases a reservation
+
+- **WHEN** a reservation is released through the site's release route rather than by the lease lifecycle
+- **THEN** its `site.capacity_released` event's `lease_lifecycle` attribute is false, as it is true for a release the lease lifecycle makes
+
+#### Scenario: A release is refused by its guard
+
+- **WHEN** the release guard refuses to free a reservation's capacity
+- **THEN** no `site.capacity_released` event is recorded
+
+### Requirement: A failing transition records a caller's prepared event
+
+The site's release-failure transition MUST accept an optional prepared event from its caller and record it in the transition's transaction without interpreting its kind. A transition the site refuses MUST record no event.
+
+#### Scenario: A release failure is recorded
+
+- **WHEN** the lease lifecycle records a release failure with a prepared event and the site accepts the transition
+- **THEN** the reservation is `release_failed` and the prepared event is recorded in the same transaction
+
+#### Scenario: A stale release failure is refused
+
+- **WHEN** the lease lifecycle records a release failure with a prepared event for a reservation an operator has since force-released
+- **THEN** the site refuses the transition and no event is recorded
+
+### Requirement: Commit records an activation deadline on the site's own clock
+
+The first commit of a reservation MUST record an activation deadline where the commit names a lease end and either carries the deal's accepted `delivery_deadline_seconds` or the reservation's pool resolves a delivery deadline: the later of the site's own instant of that commit and the lease start, plus the accepted value where the commit carries one, on every pool, else plus the value the pool resolves. The commit MUST NOT carry, and the site MUST NOT read, a commitment instant from the committer. A commit that carries none, to a pool that resolves none, MUST record none, and a commit naming no lease end MUST record none whatever it carries or its pool resolves. The pool read MUST be that of the bucket the reservation is bound to at the commit. Where the lease start is later than the commit, the site's deadline and the storefront's run from the same agreed instant read on two clocks, so the site's clock and the storefront's MUST be kept synchronised within the clock bound the operator handbook states; the site MUST apply no leeway of its own, and a delivery recorded within that bound of the storefront's deadline on such a lease is the seller's risk (`docs/guidance/engineering/adversarial-design.md`, "Where two clocks must agree, the party that depends on it covers the difference"). A recorded deadline MUST NOT be rewritten by a repeated commit, by activation, by truncation, by a rebinding of the reservation, or by a later change to the pool. A reservation committed before the site recorded deadlines MUST carry none. The site's reservation view, and the reservation a commit answers with through every client layer, MUST show the deadline as `activation_deadline_utc`, null where none is recorded.
+
+#### Scenario: A commit carries the deal's accepted deadline
+
+- **WHEN** a reservation in a pool resolving 1800 seconds is first committed at 10:00 on the site's clock with an accepted deadline of 1800 seconds and a lease starting at 10:00
+- **THEN** the site records an activation deadline of 10:30, and the commit's answer carries it
+
+#### Scenario: A lease starts after the commit
+
+- **WHEN** a lease starting at 12:00 is first committed at 10:00 on the site's clock with an accepted deadline of 1800 seconds
+- **THEN** its activation deadline is 12:30, and its agreed window is unchanged
+#### Scenario: A late settlement commits a lease whose start has passed
+
+- **WHEN** a lease that started at 09:00 is first committed at 10:00 on the site's clock with an accepted deadline of 1800 seconds
+- **THEN** its activation deadline is 10:30, not 09:30
+
+#### Scenario: A commit carries no accepted deadline
+
+- **WHEN** a commit carrying no accepted deadline names a reservation in a pool resolving 1800 seconds
+- **THEN** the site records a deadline from the pool's 1800 seconds
+
+#### Scenario: A commit carries a deadline to a pool that resolves none
+
+- **WHEN** a commit carrying an accepted deadline of 1200 seconds names a reservation in a pool that resolves none
+- **THEN** the site records the deadline from 1200 seconds
+
+#### Scenario: A commit carries no deadline to a pool that resolves none
+
+- **WHEN** a commit carrying no accepted deadline names a reservation in a pool that resolves none
+- **THEN** the reservation is committed with no activation deadline
+
+#### Scenario: A quota commit names no lease end
+
+- **WHEN** a commit naming no lease end names a reservation in a pool resolving 1800 seconds
+- **THEN** the reservation is committed with no activation deadline
+
+#### Scenario: The pool was lengthened after the deal was accepted
+
+- **WHEN** a deal accepted with 1800 seconds is committed after its pool's deadline was raised to 3600
+- **THEN** the site records the deadline from 1800 seconds
+
+#### Scenario: A commit is repeated after the pool changes
+
+- **WHEN** a committed reservation is committed again, naming another accepted deadline, after its pool's delivery deadline changed
+- **THEN** it is returned unchanged with its recorded deadline, and is not judged again against the pool
+
+#### Scenario: A lease predates the deadline
+
+- **WHEN** the site's schema is migrated over a lease committed before it recorded deadlines
+- **THEN** the lease carries no activation deadline
+
+### Requirement: An unactivated lease is due at its activation deadline
+
+A lease with an activation deadline and no recorded activation MUST be due at or after the earlier of that deadline and its lease end, an instant equal to the reading counting as due. A lease with a recorded activation, and a lease with no activation deadline, MUST be due only at its lease end; a null `activated_at_utc` MUST NOT by itself make a lease due. Admission MUST account a lease's agreed window whatever its deadline, and its capacity MUST stay held until release succeeds.
+
+#### Scenario: A storefront stops before delivery
+
+- **WHEN** a lease's activation deadline passes with no activation recorded and its lease end still ahead
+- **THEN** the lease is due
+
+#### Scenario: A lease was activated before its deadline
+
+- **WHEN** an activated lease's activation deadline passes with its lease end still ahead
+- **THEN** the lease is not due
+
+#### Scenario: A lease with no deadline was never activated
+
+- **WHEN** a lease with no activation deadline and no recorded activation is read before its lease end
+- **THEN** the lease is not due
+
+#### Scenario: A reservation overlaps a lease past its deadline
+
+- **WHEN** a new reservation overlaps the agreed window of a lease whose activation deadline has passed and whose release has not succeeded
+- **THEN** admission still accounts the lease against capacity

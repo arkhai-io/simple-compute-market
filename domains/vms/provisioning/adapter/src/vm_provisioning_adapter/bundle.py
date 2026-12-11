@@ -28,6 +28,14 @@ HOST_REQUIREMENT = MappingProxyType(
     {ANSIBLE_PROVIDER: JobFulfillmentProvider.needs_host}
 )
 
+#: The delivery deadline, in seconds, a pool of this bundle's provider resolves
+#: when it states none of its own, keyed by provider identity. Composition
+#: hands it to the pool-facts reader as it does the host requirement. Not
+#: measured: it equals the deadline the shipped payments clause example states,
+#: so a deal accepted at that example's value fits within it, and a site's admin
+#: sets any pool's own value through its `delivery_deadline_seconds` tag.
+DEFAULT_DELIVERY_DEADLINE = MappingProxyType({ANSIBLE_PROVIDER: 1800})
+
 #: Every action a VM job runs, whether submitted through the operator VM and
 #: host routes or by fulfillment create and teardown.
 VM_JOB_ACTIONS = frozenset(

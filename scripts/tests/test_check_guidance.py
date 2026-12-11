@@ -1,6 +1,7 @@
 """The guidance check holds every guidance file to the layer model: one layer tag,
 tags its layer's vocabulary or a lower one's defines, every vocabulary row carried,
-well-formed tables, no link to a higher layer, and every cited anchor a heading."""
+well-formed tables, no link to a higher layer nor from workflow guidance to engineering
+guidance, and every cited anchor a heading."""
 
 from __future__ import annotations
 
@@ -9,7 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from check_guidance import anchors, check, frontmatter_tags, main, repository_files, slug
+from check_guidance import (_HEADING, anchors, check, frontmatter_tags, main, prose,
+                            repository_files, slug)
+from workflow_command import WorkflowRefused
 
 ENGINEERING_README = """---
 tags: [engineering]
@@ -58,7 +61,7 @@ tags: [workflow, closeout]
 
 ## Archival
 
-Tests prove completion as [`testing.md`, "Levels"](../engineering/testing.md#levels) says.
+Tests prove completion as the engineering guidance's section "Levels" says.
 """
 
 AGENTS = """---
@@ -166,16 +169,82 @@ def _problems(root: Path) -> list[str]:
     return check(root, _files(root)).problems
 
 
+# The workflow's layer as this repository holds it: the installed workflow's own
+# guidance, outside the checkout, its row of the layer table naming no path here.
+INSTALLED_ROW = ("| workflow | The installed `arkhai-change-workflow`'s guidance, the "
+                 "directory `change-workflow config --json` names as `workflow.guidance` |")
+WORKFLOW_FILES = {"docs/guidance/workflow/README.md": "README.md",
+                  WORKFLOW_CLOSEOUT: "closeout.md"}
+
+
+def _installed_tree(tmp_path: Path, changes: dict[str, str | None] | None = None,
+                    installed: dict[str, str] | None = None) -> tuple[Path, Path]:
+    """The passing tree in a checkout, its workflow files instead in an installed
+    directory beside it, with `changes` and `installed` written over each; the
+    checkout and the installed directory."""
+    root = tmp_path / "checkout"
+    workflow = tmp_path / "installed"
+    moved = {path: None for path in WORKFLOW_FILES}
+    agents = AGENTS.replace(
+        "| workflow | [`docs/guidance/workflow/`](docs/guidance/workflow/README.md) |",
+        INSTALLED_ROW)
+    _tree(root, {**moved, "AGENTS.md": agents, **(changes or {})})
+    files = {name: TREE[path] for path, name in WORKFLOW_FILES.items()}
+    for name, text in {**files, **(installed or {})}.items():
+        (workflow / name).parent.mkdir(parents=True, exist_ok=True)
+        (workflow / name).write_text(text, "utf-8")
+    return root, workflow
+
+
 def _testing_tags(tags: str) -> dict[str, str | None]:
     return {ENGINEERING_TESTING: TESTING.replace("[engineering, testing]", tags)}
 
 
 def test_the_passing_tree_passes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    root = _tree(tmp_path)
+    root, installed = _installed_tree(tmp_path)
 
-    assert _problems(root) == []
-    assert main([], root=root, lister=_files) == 0
-    assert capsys.readouterr().out.startswith("OK: 8 guidance files are tagged")
+    assert check(root, _files(root), installed).problems == []
+    assert main([], root=root, lister=_files, workflow_guidance=lambda _: installed) == 0
+    assert capsys.readouterr().out.startswith("OK: 6 guidance files are tagged")
+
+
+def test_the_installed_layers_vocabulary_holds_and_its_files_are_no_members(
+        tmp_path: Path) -> None:
+    """A repository document carries a tag only the installed workflow's vocabulary
+    defines, and the vocabulary's rows are carried by the installed files; none of
+    them is a member of the set, and the layer table's row naming the installed
+    guidance names no path here."""
+    root, installed = _installed_tree(tmp_path, {
+        "openspec/README.md": OPENSPEC_README.replace("[repository]", "[repository, closeout]")})
+
+    guidance = check(root, _files(root), installed)
+
+    assert guidance.problems == []
+    assert guidance.vocabularies["workflow"][0] == str(installed / "README.md")
+    assert not any(path.startswith(str(installed)) for path in guidance.tags)
+
+
+def test_an_installed_vocabulary_row_no_installed_file_carries(tmp_path: Path) -> None:
+    root, installed = _installed_tree(tmp_path, installed={
+        "closeout.md": CLOSEOUT.replace("[workflow, closeout]", "[workflow]")})
+
+    assert check(root, _files(root), installed).problems == [
+        f"{installed / 'README.md'}: the workflow vocabulary's tag closeout is carried by no "
+        "guidance file"]
+
+
+def test_without_the_workflow_installed_the_check_fails_saying_it_is_needed(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root, _ = _installed_tree(tmp_path)
+
+    def missing(_: Path) -> Path:
+        raise WorkflowRefused("cannot run change-workflow: not found")
+
+    assert main([], root=root, lister=_files, workflow_guidance=missing) == 1
+    assert capsys.readouterr().out == (
+        "FAIL: the guidance's workflow layer is the installed change workflow's, "
+        "`arkhai-change-workflow`, which this check needs installed: cannot run "
+        "change-workflow: not found\n")
 
 
 def test_the_set_is_found_by_place_tags_and_the_layer_table(tmp_path: Path) -> None:
@@ -350,6 +419,25 @@ def test_workflow_guidance_links_to_a_repository_document(tmp_path: Path) -> Non
                for problem in _problems(root))
 
 
+def test_workflow_guidance_links_to_engineering_guidance(tmp_path: Path) -> None:
+    """CW-d2rw: the workflow's guidance names the engineering section it relies on, and
+    links no engineering file, though engineering guidance is the lower layer."""
+    root = _tree(tmp_path, {WORKFLOW_CLOSEOUT: CLOSEOUT
+                            + "\nAs [Levels](../engineering/testing.md#levels) says.\n"})
+
+    assert _problems(root) == [
+        f"{WORKFLOW_CLOSEOUT}:11: links to {ENGINEERING_TESTING}, a guidance file tagged "
+        "engineering, from a file tagged workflow, which names the engineering guidance's "
+        "section it relies on rather than linking a file"]
+
+
+def test_workflow_guidance_names_an_engineering_section(tmp_path: Path) -> None:
+    root = _tree(tmp_path, {WORKFLOW_CLOSEOUT: CLOSEOUT
+                            + '\nAs the engineering guidance\'s section "Levels" says.\n'})
+
+    assert _problems(root) == []
+
+
 def test_a_link_inside_code_is_no_link(tmp_path: Path) -> None:
     root = _tree(tmp_path, {ENGINEERING_TESTING: TESTING + (
         "\n`[root](../../../AGENTS.md)`\n\n```\n[root](../../../AGENTS.md)\n```\n")})
@@ -493,9 +581,9 @@ def test_the_listing_of_exceptions_prints_every_row(
 
 def test_a_failing_tree_fails_naming_each_problem(
         tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    root = _tree(tmp_path, {POOL: "# Pool testing\n"})
+    root, installed = _installed_tree(tmp_path, {POOL: "# Pool testing\n"})
 
-    assert main([], root=root, lister=_files) == 1
+    assert main([], root=root, lister=_files, workflow_guidance=lambda _: installed) == 1
 
     out = capsys.readouterr().out
     assert out.startswith(f"{POOL}: has no tags")
@@ -521,3 +609,21 @@ def test_the_files_are_those_git_tracks_or_would_track(tmp_path: Path) -> None:
     assert "AGENTS.md" in listed and POOL in listed
     assert "ignored/notes.md" not in listed
     assert listed == sorted(set(_files(root)) - {"ignored/notes.md"})
+
+
+# This repository's engineering guidance, which the workflow's skills cite by section
+# name: each name heads one section, so a citation of one is never ambiguous.
+
+REPOSITORY = Path(__file__).resolve().parents[2]
+ENGINEERING = REPOSITORY / "docs/guidance/engineering"
+
+
+def test_no_heading_repeats_beneath_the_engineering_guidance() -> None:
+    """A section name that heads two sections resolves no citation of it."""
+    where: dict[str, list[str]] = {}
+    for path in sorted(ENGINEERING.rglob("*.md")):
+        for _, line in prose(path.read_text("utf-8")):
+            if heading := _HEADING.match(line):
+                where.setdefault(heading[2], []).append(path.name)
+
+    assert {name: files for name, files in where.items() if len(files) > 1} == {}

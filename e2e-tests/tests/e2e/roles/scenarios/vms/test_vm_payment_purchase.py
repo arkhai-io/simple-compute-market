@@ -62,6 +62,7 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
     Stage11a2_ReleaseTeardownGateAndDrain,
     Stage11a_TeardownDispatch,
     Stage11b_TeardownCompletion,
+    Stage11c_LeaseEventsRecorded,
 )
 from tests.e2e.roles.helpers.domain_deal import require_state
 from tests.e2e.roles.helpers.payments import configured_payments, payment_setting
@@ -89,6 +90,8 @@ pytestmark = [
     pytest.mark.usefixtures(
         "payments_config", "storefront_loops_held", "alice_loops_held",
         "fulfillment_convergence_held", "lease_watchdog_held",
+        "event_delivery_held", "capacity_reservation_watchdog_held", "alice_provisioning_held",
+        "registry_loops_held",
         "ensure_storefront_resumed", "reap_buyer_settle_subprocess", "release_reserved_resources",
         "purchase_cleanup", "lane_doubles_evidence",
     ),
@@ -333,4 +336,8 @@ class TestStage11a2_ReleaseTeardownGateAndDrain(Stage11a2_ReleaseTeardownGateAnd
 
 
 class TestStage11b_TeardownCompletion(Stage11b_TeardownCompletion):
+    pass
+
+
+class TestStage11c_LeaseEventsRecorded(Stage11c_LeaseEventsRecorded):
     pass

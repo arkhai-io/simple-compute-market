@@ -3,21 +3,23 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import injected_time
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from market_authenticated_requests import Unauthenticated, install
+from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
 from market_identity import Identity, create_signer
+from sqlalchemy import create_engine
+from core_registry.api import admission
 from core_registry.api.admin_routes import make_time_router
+from core_registry.api.rfq_routes import rfq_refusal_response
 from core_registry.api.routes import router
-from core_registry.api.publisher_auth import (
-    complete_authenticated_error,
-    registry_authority_signer,
-    signed_response,
-)
 from core_registry.config import settings
+from core_registry.custody import open_registry_custody
 from core_registry.db.migrations import require_compatible_database
 from core_registry.api.filter_spec import get_loaded_spec
 from core_registry.registry_descriptor import build_registry_descriptor
+from core_registry.rfq_declaration import current_rfq_declaration
+from core_registry.rfqs import RfqRefused
 
 # Configure logging
 logging.basicConfig(
@@ -84,7 +86,14 @@ async def lifespan(app: FastAPI):
         raise RuntimeError(
             "registry authority credential does not match configured principal"
         )
-    app.state.registry_authority_signer = registry_signer
+    # The replay store's own engine on the registry's database: the
+    # application's SQLite engine shares one connection between its sessions,
+    # and a replay step's transaction must not interleave with a request's.
+    admission.bind(
+        signer=registry_signer,
+        store=sqlalchemy_replay_store(create_engine(settings.database_url)),
+        account_issuers=settings.account_issuers,
+    )
     app.state.registry_descriptor = build_registry_descriptor(
         base_url=settings.registry_descriptor_base_url,
         display_name=settings.registry_descriptor_display_name,
@@ -94,11 +103,25 @@ async def lifespan(app: FastAPI):
         filter_spec=get_loaded_spec(),
         require_read_api_key=settings.require_read_api_key,
         acquisition_pointer=(settings.registry_descriptor_access_acquisition_pointer),
+        account_issuers=settings.account_issuers,
+        require_write_api_key=settings.require_write_api_key,
+        rfqs_enabled=settings.rfqs_enabled,
+        introduction_retention_seconds=settings.introduction_retention_seconds,
         recommended_dispute_authorities=(
             settings.registry_descriptor_recommended_dispute_authorities
         ),
     )
     logger.info("Database compatible with the registry's migrations")
+    if settings.rfqs_enabled:
+        # Derived before any route is served: a listing schema the derivation
+        # cannot read refuses startup, naming the property.
+        declaration = current_rfq_declaration()
+        logger.info(
+            "[STARTUP] RFQs offered; declaration %s derived from %s version %s",
+            declaration.etag,
+            declaration.derived_from["id"],
+            declaration.derived_from["version"],
+        )
 
     # Bootstrap a single API key from env if configured AND the table
     # is empty. Lets a private registry start with a known operator
@@ -128,16 +151,41 @@ async def lifespan(app: FastAPI):
                     "[BOOTSTRAP] api_keys table not empty; bootstrap key ignored"
                 )
 
-    logger.info(f"Listing registry server ready on {settings.host}:{settings.port}")
+    # Custody before any route: with RFQs on, the settings refuse a missing or
+    # unusable keyset naming the setting, and a keyset lacking a key a stored
+    # contact names refuses startup naming the key ids; with them off no keyset
+    # is read, and the sweep and the deadline worker keep running so held
+    # contacts still leave on time.
+    registry_custody = open_registry_custody(
+        settings.database_url,
+        keyset=settings.custody_keyset(),
+        retention_seconds=settings.introduction_retention_seconds,
+        deadline_interval_seconds=settings.rfq_deadline_interval_seconds,
+        rfq_retention_seconds=settings.rfq_retention_seconds,
+    )
+    app.state.registry_custody = registry_custody
+    logger.info("[STARTUP] Introduction custody loops: %s", ", ".join(registry_custody.loop_names))
 
-    yield
+    try:
+        if settings.rfqs_enabled:
+            # Nothing past its window or its deadline while the registry was down
+            # is readable once an RFQ route answers.
+            await registry_custody.before_rfqs()
+        logger.info(f"Listing registry server ready on {settings.host}:{settings.port}")
+        async with admission.registry_core.sweeping(), registry_custody.running():
+            yield
+    finally:
+        # Whether startup failed or the registry stopped, nothing controls the
+        # loops now, and their engine is closed.
+        del app.state.registry_custody
+        registry_custody.engine.dispose()
 
     logger.info("Shutting down...")
     logger.info("Shutdown complete")
 
 
-# Create FastAPI app
-app = FastAPI(
+# Create FastAPI app; ``app``, below, is the application the admission core wraps.
+api = FastAPI(
     title="Listing Registry",
     version="0.2.0",
     lifespan=lifespan,
@@ -145,35 +193,8 @@ app = FastAPI(
 )
 
 
-@app.exception_handler(HTTPException)
-async def authenticated_http_error(request: Request, error: HTTPException):
-    authenticated = getattr(
-        request.state,
-        "authenticated_registry_request",
-        None,
-    )
-    if authenticated is None:
-        return JSONResponse(
-            status_code=error.status_code,
-            content={"detail": error.detail},
-            headers=error.headers,
-        )
-    db = request.state.authenticated_registry_db
-    complete_authenticated_error(
-        authenticated=authenticated,
-        db=db,
-        error=error,
-    )
-    return signed_response(
-        authenticated=authenticated,
-        signer=registry_authority_signer(request),
-        status=error.status_code,
-        body={"detail": error.detail},
-    )
-
-
 # Add CORS middleware
-app.add_middleware(
+api.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_credentials=True,
@@ -182,35 +203,67 @@ app.add_middleware(
 )
 
 # Register routes
-app.include_router(router)
+api.include_router(router)
+
+# A gated write presenting no grant its route accepts is refused 403
+# ``admission_required``, naming what the route grants on; the admission core
+# signs the answer as it signs every answer a route gives.
+api.add_exception_handler(admission.AdmissionRequired, admission.admission_required_response)
+# An RFQ operation the registry refuses answers its code and detail, signed as
+# every answer is.
+api.add_exception_handler(RfqRefused, rfq_refusal_response)
 
 # The time-setting route, mounted only while the source installed above is
 # injected: a wall-time registry serves no such route, and its time is changed
 # only by reconfiguring and restarting it.
 if injected_time.TimeRouteService(injected_time.installed()).settable:
-    app.include_router(make_time_router())
+    api.include_router(make_time_router())
 
 
 def _custom_openapi():
-    if app.openapi_schema:
-        return app.openapi_schema
+    if api.openapi_schema:
+        return api.openapi_schema
     from fastapi.openapi.utils import get_openapi
 
     schema = get_openapi(
-        title=app.title,
-        version=app.version,
-        routes=app.routes,
+        title=api.title,
+        version=api.version,
+        routes=api.routes,
     )
     # Inject gateway path prefix as the OpenAPI server URL so Swagger UI
     # generates correct curl examples. The FastAPI app root_path above drives
     # the docs page's OpenAPI URL; this servers block drives "try it out".
     if settings.root_path:
         schema["servers"] = [{"url": settings.root_path}]
-    app.openapi_schema = schema
+    api.openapi_schema = schema
     return schema
 
 
-app.openapi = _custom_openapi
+api.openapi = _custom_openapi
+
+# Every signed route admits its requests through the admission core, which signs
+# every answer naming a request, a path no route serves included, and refuses to
+# start over a route that neither admits through it nor is marked here. Health,
+# the OpenAPI document and the administrator routes, which take the shared
+# administrator key rather than a signature, are served unauthenticated.
+app = install(
+    api,
+    admission.registry_core,
+    unauthenticated=Unauthenticated.of(
+        "/health",
+        "/admin/api-keys",
+        "/admin/api-keys/{key_id}",
+        "/admin/status",
+        "/admin/time",
+        "/admin/lifecycle/{loop}/pause",
+        "/admin/lifecycle/{loop}/resume",
+        "/admin/lifecycle/{loop}/run-cycle",
+        "/admin/lifecycle/{loop}/preview",
+        "/admin/introductions/{introduction_id}",
+        "/admin/rfqs/{rfq_id}",
+        "/admin/rfqs/{rfq_id}/takedown",
+    ),
+)
 
 
 if __name__ == "__main__":

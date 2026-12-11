@@ -39,10 +39,11 @@ from market_settlement_runtime.rate_servicing import (
 )
 from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
 
+import market_storefront.admission as admission
 import market_storefront.container as container
 from market_storefront.controllers.settle_controller import router as settle_router
 from market_storefront.controllers.settle_controller import settlements_router
-from market_storefront.deal_lifecycle import VmDealLifecycle
+from market_storefront.deal_lifecycle import VmDealLifecycle, pool_bound_reader
 from market_storefront.domain_runtime import build_vm_storefront_domain
 from market_storefront.payment_settlement import VmPaymentsCoordinator
 from market_storefront.settlement_composition import (
@@ -54,7 +55,6 @@ from tests._settings_overrides import replaced_setting
 from tests.delivery_fakes import DeliveryProvisioning, DeliverySite
 from tests.fake_site import TEST_MARKETPLACE_SIGNER, TEST_SITE_AUTHORITIES
 from tests.publication_app import (
-    ADMIN_SIGNER,
     BUYER_SIGNER,
     SELLER_WALLET,
     SETTLEMENT,
@@ -275,7 +275,8 @@ async def settlement(
     payments = payments or FakePaymentsClient(signer=PAYMENTS_SERVICE)
     composition = replace(world.app.composition, domain=domain, payments_client_for_owner=payments)
     stage = composition.arkhai_payments_stage
-    site = DeliverySite(SITE)
+    # The site stamps its activations at the lifecycle's clock.
+    site = DeliverySite(SITE, clock=clock)
     capacity = delivery_capacity(site)
     provisioning = DeliveryProvisioning(site)
     coordinator = VmPaymentsCoordinator(
@@ -288,6 +289,9 @@ async def settlement(
     lifecycle = VmDealLifecycle(
         world.app.db, TEST_MARKETPLACE_SIGNER, coordinator, composition.disputes, fulfillment=provisioning,
         capacity=capacity, **({"clock": clock} if clock is not None else {}),
+        # A deal's unconfirmed-funding bound is read from the app's site
+        # projection state, as the storefront's runtime wires it.
+        pool_bound=pool_bound_reader(world.app.site_projections),
     )
     coordinator.lifecycle = lifecycle
     previous = container.resolved_settlement_composition
@@ -296,9 +300,7 @@ async def settlement(
     )
     world.app.app.include_router(settle_router)
     world.app.app.include_router(settlements_router)
-    world.app.app.include_router(create_lifecycle_router(
-        lambda _: lifecycle.routes(TrustedIdentitySet(identities=(ADMIN_SIGNER.identity,))),
-    ))
+    world.app.app.include_router(create_lifecycle_router(lifecycle.routes, core=admission.core))
     try:
         async with LifecycleClient(
             "http://test", BUYER_SIGNER, TrustedIdentitySet(identities=(TEST_MARKETPLACE_SIGNER.identity,)),
@@ -325,6 +327,8 @@ async def recurring_world(
     published: list[dict[str, Any]] | None = None,
     default_penalty_periods: int = DEFAULT_PREMATURE_STOP_PENALTY_PERIODS,
     pool_deadline: int | None = DELIVERY_DEADLINE_SECONDS,
+    projected: Mapping[str, Any] | None = None,
+    unconfirmed_funding_seconds: int | str | None = None,
 ) -> AsyncIterator[RecurringWorld]:
     """The VM storefront with one bounded pool publishing ``published``, by
     default the four clauses of ``clauses``.
@@ -334,9 +338,17 @@ async def recurring_world(
     ``[Settlement].rate_servicing`` does. ``pricing`` is the pool's family rates,
     which make its listing shape-priced. ``default_penalty_periods`` is the
     composition's configured penalty multiple. ``pool_deadline`` is the pool's
-    effective delivery deadline, ``None`` where the pool supplies none, as in a
-    deployed composition, which wires no pool port.
+    effective delivery deadline, ``None`` where the pool supplies none, as a
+    composition built with no pool port. ``projected`` instead wires the port
+    as the storefront's runtime does, to its site projection state, and maps
+    each pool the site projects to the ``delivery_deadline_seconds`` its
+    metadata carries, ``None`` for none and any other value as written: the
+    world's pool is the first, and each other is a copy of it.
+    ``unconfirmed_funding_seconds`` is the bound every pool's policy tags
+    state, a number or ``none``; ``None`` states nothing.
     """
+    # The port reads the projection state the app builds after the composition.
+    built: list[Any] = []
     declarations: dict[str, RateServicingDeclaration] = {}
     # One declaration object for every door: the composition's publication and
     # acceptance and the stage's materialization read the same mapping.
@@ -364,7 +376,10 @@ async def recurring_world(
             },
             disputes=RegistryDisputePolicy(DisputeConfig(entries=[DISPUTE_ENTRY])),
             rate_servicing=servicing,
-            delivery_deadline_for_pool=lambda _site, _pool: pool_deadline,
+            delivery_deadline_for_pool=(
+                (lambda site, pool_id: built[0].site_projections.pool_delivery_deadline(site, pool_id))
+                if projected is not None else (lambda _site, _pool: pool_deadline)
+            ),
             default_penalty_periods=default_penalty_periods,
         )
 
@@ -379,15 +394,22 @@ async def recurring_world(
             # composition's own dispatch gives it.
             negotiation_options={"accepted_obligation_dispatch": {MECHANISM: None}},
         ) as app:
+            built.append(app)
             app.set_settlement_clauses(published if published is not None else clauses())
-            app.pools.append(pool(
-                POOL_ID, backing="backed",
-                **({"pricing": dict(pricing)} if pricing is not None else {}),
-                capacity_bounds={"vm": {
-                    "max_duration_seconds": MAX_DURATION_SECONDS,
-                    "available_until_utc": AVAILABLE_UNTIL,
-                }},
-            ))
+            for pool_id, deadline in (projected or {POOL_ID: None}).items():
+                row = pool(
+                    pool_id, backing="backed",
+                    **({"pricing": dict(pricing)} if pricing is not None else {}),
+                    **({"unconfirmed_funding_seconds": unconfirmed_funding_seconds}
+                       if unconfirmed_funding_seconds is not None else {}),
+                    capacity_bounds={"vm": {
+                        "max_duration_seconds": MAX_DURATION_SECONDS,
+                        "available_until_utc": AVAILABLE_UNTIL,
+                    }},
+                )
+                if deadline is not None:
+                    row["pool_metadata"]["delivery_deadline_seconds"] = deadline
+                app.pools.append(row)
             world = RecurringWorld(app, declarations)
             world.declare(treatments)
             await app.client.get_system_status()

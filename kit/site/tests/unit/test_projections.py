@@ -338,3 +338,20 @@ def test_the_default_resource_pool_inventory_is_the_offered_read():
         for entry in rows[0]["resources"]
     }
     assert enabled == {"host-a": True, "host-b": False}
+
+
+def test_a_pools_delivery_deadline_passes_the_allowlist_and_moves_the_revision():
+    resources = _resources()
+    tracker = ProjectionRevisionTracker()
+    first_rows = resource_pool_projection(
+        resources, pool_metadata={"pool-1": {"enabled": True, "delivery_deadline_seconds": 1800}}
+    )
+    first = tracker.observe(first_rows)
+
+    changed = tracker.observe(resource_pool_projection(
+        resources, pool_metadata={"pool-1": {"enabled": True, "delivery_deadline_seconds": 900}}
+    ))
+
+    assert first_rows[0]["pool_metadata"]["delivery_deadline_seconds"] == 1800
+    assert changed.revision == first.revision + 1
+    assert changed.digest != first.digest

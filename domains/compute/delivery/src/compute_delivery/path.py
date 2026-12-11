@@ -330,6 +330,14 @@ class ComputeDeliveryPath:
     async def _site_commit(
         self, deal: _Deal, reservation_id: str, claim: ReserveClaim,
     ) -> Mapping[str, Any] | SiteCapacityClientError:
+        """Commit the Agreement window and the deal's accepted delivery deadline.
+
+        The deadline is sent as end service's delivery record holds it, and
+        omitted where the deal accepted none; the commitment instant is never
+        sent, since the site anchors its activation deadline at its own commit.
+        A site refuses a first commit whose deadline exceeds its pool's with a
+        signed 409, which the caller hands to the end operation before dispatch.
+        """
         try:
             committed = await self._capacity.commit(
                 deal.accepted.binding,
@@ -338,6 +346,7 @@ class ComputeDeliveryPath:
                 lease_start_utc=deal.window.start_utc,
                 lease_end_utc=deal.window.end_utc,
                 deal_ref=dict(claim.deal_ref) or None,
+                delivery_deadline_seconds=deal.record.delivery_deadline_seconds,
             )
         except SiteCapacityClientError as exc:
             return exc
@@ -425,8 +434,9 @@ class ComputeDeliveryPath:
         try:
             replay = await self._capacity.reserve(
                 deal.accepted.binding,
+                placement_key=f"{nid}:hold",
                 claim=placement.claim,
-                deal_ref={**placement.deal_ref, "negotiation_id": nid, "placement_key": f"{nid}:hold"},
+                deal_ref={**placement.deal_ref, "negotiation_id": nid},
                 ttl_seconds=placement.ttl_seconds,
                 lease_start_utc=placement.lease_start_utc,
                 lease_duration_seconds=placement.lease_duration_seconds,
@@ -464,8 +474,9 @@ class ComputeDeliveryPath:
         try:
             reserved = await self._capacity.reserve(
                 deal.accepted.binding,
+                placement_key=f"{nid}:settlement",
                 claim=claim.claim,
-                deal_ref={**claim.deal_ref, "negotiation_id": nid, "placement_key": f"{nid}:settlement"},
+                deal_ref={**claim.deal_ref, "negotiation_id": nid},
                 lease_start_utc=deal.window.start_utc,
                 lease_duration_seconds=deal.window.duration_seconds,
             )
@@ -953,7 +964,7 @@ class ComputeDeliveryPath:
         requests = session.requests(nid)
         if any(request.source_ref == failure.source_ref for request in requests):
             return
-        selected = requests[0] if requests else None
+        selected = session.selected_end(nid)
         controlling = _classification(conn, nid, selected.source_ref) if selected else None
         lawful = (
             selected is not None and controlling is not None

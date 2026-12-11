@@ -8,7 +8,9 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+import injected_time
 from dependency_injector import containers, providers
+from eventing import EventService
 from compute_provisioning.lease_lifecycle import LeaseLifecycleService
 from compute_provisioning.executor_leases import ExecutorLeaseService
 from compute_provisioning import JobExecutorTable
@@ -46,15 +48,19 @@ from compute_provisioning.release import (
     FulfillmentReleaseStatusPort,
     FulfillmentServiceTeardownPort,
 )
-from market_resource_pools import ResourcePoolService
+from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
+from market_resource_pools import ResourcePoolFacts, ResourcePoolService
 from market_site.authority import LedgerSiteAuthority
 from market_site.ledger import CapacityLedgerService
 
 from bare_metal_provisioning_adapter.runtime import (
+    DEFAULT_DELIVERY_DEADLINE as BARE_METAL_DEFAULT_DELIVERY_DEADLINE,
     HOST_REQUIREMENT as BARE_METAL_HOST_REQUIREMENT,
+    OPERATOR_REPAIRABLE_FAILURES as BARE_METAL_REPAIRABLE_FAILURES,
     build_bare_metal_runtime,
 )
 from vm_provisioning_adapter.runtime import (
+    DEFAULT_DELIVERY_DEADLINE as VM_DEFAULT_DELIVERY_DEADLINE,
     HOST_REQUIREMENT as VM_HOST_REQUIREMENT,
     build_vm_runtime,
 )
@@ -62,15 +68,13 @@ from vm_provisioning_adapter.runtime import (
 from compute_provisioning_service.config import settings
 from compute_provisioning_service.db.database import create_db_engine, create_session_factory
 from compute_provisioning_service.identity import resolve_identity_context
-from compute_provisioning_service.middleware.auth import (
-    SqlAlchemyProvisioningReplayStore,
-)
 from compute_provisioning.jobs.queue import AsyncJobQueue
 from compute_provisioning import ReleaseEffects, TeardownRerunPolicy, compose_adapter_bundles
 from compute_provisioning_service.services.deal_event_sink import (
-    SqlAlchemyCapacityReleaseOutbox,
-    StorefrontLifecycleEventSink,
-    notify_storefront_capacity_released,
+    CAPACITY_RELEASED_CONSUMER,
+    StorefrontPeer,
+    capacity_released_consumer,
+    storefront_peer_url,
 )
 from compute_provisioning_service.services.capacity_reservation_watchdog import CapacityReservationWatchdog
 from compute_provisioning_service.services.fulfillment_convergence import FulfillmentConvergenceWatchdog
@@ -80,7 +84,20 @@ from compute_provisioning_service.services.system_status import (
     SystemStatusService,
 )
 from compute_provisioning_service.services.lease_watchdog import LeaseWatchdog
-from compute_provisioning_service.services.lease_end_reports import LeaseEndReports
+from compute_provisioning_service.services.operator_events import (
+    EventDeliveryWorker,
+    event_catalogue,
+    event_pruner,
+    event_recorder,
+    event_runner,
+    event_sink_consumer,
+    events_settings,
+)
+from compute_provisioning_service.services.lease_end_reports import (
+    LEASE_END_REPORT_CONSUMER,
+    LeaseEndReports,
+    lease_end_report_consumer,
+)
 from compute_provisioning_service.services.principal_authority import (
     SqlAlchemyProvisioningPrincipalAuthority,
 )
@@ -172,22 +189,38 @@ def _inventory_views(composed_adapters):
     return composed_adapters.inventory_views
 
 
+def _merge_provider_declarations(what: str, *declarations: Mapping[str, Any]) -> Mapping[str, Any]:
+    """One provider -> value map from each adapter package's static declaration.
+
+    The adapters' declarations are static because the ledger exists before any
+    provider instance does. A provider declaring one thing twice is refused, as
+    no order between the adapters says which declaration holds.
+    """
+    merged: dict[str, Any] = {}
+    for declaration in declarations:
+        for provider, value in declaration.items():
+            if provider in merged:
+                raise ValueError(f"provider {provider!r} declares its {what} twice")
+            merged[provider] = value
+    return MappingProxyType(merged)
+
+
 def _merge_host_requirements(*requirements: Mapping[str, bool]) -> Mapping[str, bool]:
     """One provider -> needs-host map for the ledger, scheduler, and composition.
 
-    Built from each adapter package's static declaration, because the ledger
-    exists before any provider instance does. Composition then refuses to start
-    if the result disagrees with the providers it registers.
+    Composition refuses to start if the result disagrees with the providers it
+    registers.
     """
-    merged: dict[str, bool] = {}
-    for requirement in requirements:
-        for provider, needs_host in requirement.items():
-            if provider in merged:
-                raise ValueError(
-                    f"provider {provider!r} declares its host requirement twice"
-                )
-            merged[provider] = needs_host
-    return MappingProxyType(merged)
+    return _merge_provider_declarations("host requirement", *requirements)
+
+
+def _merge_delivery_deadlines(*defaults: Mapping[str, int]) -> Mapping[str, int]:
+    """One provider -> default delivery deadline map for the pool-facts reader.
+
+    The ledger's ceiling on a commit and the projected value a storefront caps
+    its term at both resolve through it, so the two cannot disagree.
+    """
+    return _merge_provider_declarations("default delivery deadline", *defaults)
 
 
 def _make_connection_codecs(cfg) -> ConnectionCodecs:
@@ -288,14 +321,55 @@ def _make_host_key_probes(runner) -> Mapping[str, HostKeyProbe]:
     return MappingProxyType({})
 
 
-def _make_job_engine(session_factory, job_executors, host_authority, cfg):
-    """The one job authority every domain submits to and every route reads."""
+def _make_job_engine(session_factory, job_executors, host_authority, cfg, recorder):
+    """The one job authority every domain submits to and every route reads.
+
+    It records its jobs' operator events through the service's recorder; a
+    teardown held for a class an operator repairs is reported for the classes
+    the domains raise.
+    """
     return JobEngine(
         session_factory,
         executors=job_executors,
         host_lookup=host_authority.lookup,
         retry_policy=retry_policy_from(cfg),
+        event_recorder=recorder,
+        held_failure_classes=BARE_METAL_REPAIRABLE_FAILURES,
     )
+
+
+def _make_event_service(session_factory):
+    return EventService(session_factory, clock=injected_time.now_datetime)
+
+
+def _make_event_delivery_worker(consumers, pruner, settings):
+    return EventDeliveryWorker(
+        consumers, pruner, interval_seconds=settings.delivery_interval_seconds
+    )
+
+
+def _make_storefront_peers(cfg, identity, principal_authority) -> tuple[StorefrontPeer, ...]:
+    """The configured storefront, once for each of its two consumers: a
+    consumer's cycles run one at a time, while the two consumers' may run
+    together, so neither shares the other's client."""
+    url = storefront_peer_url(cfg)
+    return tuple(StorefrontPeer(url, identity, principal_authority) for _ in range(2))
+
+
+def _make_storefront_consumers(session_factory, peers, identity):
+    """The storefront peer's consumers, each over its own peer: its signed
+    lease-end reports and its capacity-released callbacks, held under this
+    process's runner name."""
+    runner = event_runner(identity.storefront_site_id)
+    reports, callbacks = peers
+    return (
+        lease_end_report_consumer(session_factory, reports, runner=runner),
+        capacity_released_consumer(session_factory, callbacks, runner=runner),
+    )
+
+
+#: The consumers a lease's transitions record for: the storefront peer's.
+STOREFRONT_CONSUMERS = (LEASE_END_REPORT_CONSUMER, CAPACITY_RELEASED_CONSUMER)
 
 
 def _make_teardown_rerun_policy(cfg) -> TeardownRerunPolicy:
@@ -381,22 +455,19 @@ def _make_lease_lifecycle(
     site_authority,
     release_executor,
     release_status,
-    lifecycle_event_sink,
-    capacity_release_outbox,
-    lease_end_reports,
+    event_delivery_worker,
+    jobs,
 ):
+    """The lease lifecycle, delivering what its transitions record for the
+    storefront through the event delivery worker before each command returns,
+    unless the worker is paused, when the worker's next cycle delivers it."""
     return LeaseLifecycleService(
         cfg,
         site_authority,
         release_executor=release_executor,
         release_status=release_status,
-        capacity_released_notifier=(
-            lambda reservation: notify_storefront_capacity_released(
-                cfg, reservation, sink=lifecycle_event_sink
-            )
-        ),
-        capacity_release_outbox=capacity_release_outbox,
-        lease_end_report_drain=lambda: lease_end_reports.drain(lifecycle_event_sink.deliver_lease_end),
+        deliver_events=lambda: event_delivery_worker.deliver(*STOREFRONT_CONSUMERS),
+        jobs=jobs,
     )
 
 
@@ -430,9 +501,12 @@ class Container(containers.DeclarativeContainer):
         settings=config,
     )
 
-    provisioning_replay_store = providers.Singleton(
-        SqlAlchemyProvisioningReplayStore,
-        session_factory=session_factory,
+    # The admission core's replay store, over the service's own database. A
+    # file-backed SQLite engine opens a connection per checkout, so a replay
+    # step's transaction never interleaves with a request's session.
+    authenticated_request_replay_store = providers.Singleton(
+        sqlalchemy_replay_store,
+        engine=db_engine,
     )
 
     # ------------------------------------------------------------------
@@ -451,15 +525,75 @@ class Container(containers.DeclarativeContainer):
     # Declared ahead of the ledger, which runs it whenever it releases capacity.
     release_effects = providers.Singleton(_make_release_effects)
 
+    # The service's eventing system. One recorder, shared by the site ledger,
+    # the job engine and, through the site's release-failure transition, the
+    # lease lifecycle, records every kind in the transaction of the change it
+    # reports, a lease end's signed report with it; the delivery worker
+    # delivers, through the event-sink consumer and the storefront peer's two,
+    # and prunes.
+    events_settings = providers.Singleton(events_settings, cfg=config)
+    event_catalogue = providers.Singleton(
+        event_catalogue, signer=identity_context.provided.signer
+    )
+    event_recorder = providers.Singleton(
+        event_recorder,
+        catalogue=event_catalogue,
+        instance=identity_context.provided.storefront_site_id,
+    )
+    event_sink_consumer = providers.Singleton(
+        event_sink_consumer,
+        session_factory=session_factory,
+        catalogue=event_catalogue,
+        settings=events_settings,
+        signer=identity_context.provided.signer,
+        instance=identity_context.provided.storefront_site_id,
+    )
+    event_pruner = providers.Singleton(
+        event_pruner,
+        session_factory=session_factory,
+        catalogue=event_catalogue,
+        settings=events_settings,
+    )
+    principal_authority = providers.Singleton(
+        SqlAlchemyProvisioningPrincipalAuthority,
+        session_factory=session_factory,
+        bootstrap=identity_context,
+    )
+    storefront_peers = providers.Singleton(
+        _make_storefront_peers,
+        cfg=config,
+        identity=identity_context,
+        principal_authority=principal_authority,
+    )
+    storefront_consumers = providers.Singleton(
+        _make_storefront_consumers,
+        session_factory=session_factory,
+        peers=storefront_peers,
+        identity=identity_context,
+    )
+    event_delivery_worker = providers.Singleton(
+        _make_event_delivery_worker,
+        consumers=providers.Callable(
+            lambda sinks, storefront: (sinks, *storefront),
+            event_sink_consumer,
+            storefront_consumers,
+        ),
+        pruner=event_pruner,
+        settings=events_settings,
+    )
+    event_service = providers.Singleton(_make_event_service, session_factory=session_factory)
+
     host_requirement = providers.Object(
         _merge_host_requirements(VM_HOST_REQUIREMENT, BARE_METAL_HOST_REQUIREMENT)
     )
 
-    lease_end_reports = providers.Singleton(
-        LeaseEndReports, session_factory=session_factory,
-        signer=identity_context.provided.signer,
-        peer=providers.Callable(lambda cfg: str(getattr(cfg, "storefront_url", "") or "").rstrip("/"), config),
+    delivery_deadlines = providers.Object(
+        _merge_delivery_deadlines(
+            VM_DEFAULT_DELIVERY_DEADLINE, BARE_METAL_DEFAULT_DELIVERY_DEADLINE
+        )
     )
+
+    lease_end_reports = providers.Singleton(LeaseEndReports, session_factory=session_factory)
 
     connection_codecs = providers.Singleton(_make_connection_codecs, cfg=config)
 
@@ -478,10 +612,21 @@ class Container(containers.DeclarativeContainer):
         hosts=host_authority,
     )
 
+    # The site ledger reads every pool fact through this reader, which resolves
+    # each pool's provider against the merged host requirement the scheduler
+    # applies too, so admission and placement judge a pool's need for a host
+    # alike, and each pool's delivery deadline against the providers' merged
+    # defaults.
+    pool_facts = providers.Singleton(
+        ResourcePoolFacts,
+        host_requirement=host_requirement,
+        delivery_deadlines=delivery_deadlines,
+    )
+
     capacity_ledger_service = providers.Singleton(
         CapacityLedgerService,
         session_factory=session_factory,
-        host_requirement=host_requirement,
+        pool_facts=pool_facts,
         deliverable_hosts=deliverable_hosts,
         # "gpu_count" is this domain's alias for the generic "units" claim
         # key and the dimension its legacy scalar mirrors — kept explicit here
@@ -496,7 +641,7 @@ class Container(containers.DeclarativeContainer):
         ),
         release_effect=release_effects,
         site_id=identity_context.provided.storefront_site_id,
-        lease_end_effect=lease_end_reports.provided.record,
+        event_recorder=event_recorder,
     )
 
     # Filled and frozen by adapter composition; the job engine resolves each
@@ -516,6 +661,7 @@ class Container(containers.DeclarativeContainer):
         job_executors=job_executor_table,
         host_authority=host_authority,
         cfg=config,
+        recorder=event_recorder,
     )
 
     teardown_rerun_policy = providers.Singleton(_make_teardown_rerun_policy, cfg=config)
@@ -717,35 +863,14 @@ class Container(containers.DeclarativeContainer):
         unit_of_work=fulfillment_unit_of_work,
     )
 
-    principal_authority = providers.Singleton(
-        SqlAlchemyProvisioningPrincipalAuthority,
-        session_factory=session_factory,
-        bootstrap=identity_context,
-    )
-
-    lifecycle_event_sink = providers.Singleton(
-        StorefrontLifecycleEventSink,
-        settings=config,
-        identity=identity_context,
-        principal_authority=principal_authority,
-    )
-
-
-    capacity_release_outbox = providers.Singleton(
-        SqlAlchemyCapacityReleaseOutbox,
-        session_factory=session_factory,
-    )
-
-
     lease_lifecycle_service = providers.Singleton(
         _make_lease_lifecycle,
         cfg=config,
         site_authority=site_authority,
         release_executor=release_executor,
         release_status=release_status,
-        lifecycle_event_sink=lifecycle_event_sink,
-        capacity_release_outbox=capacity_release_outbox,
-        lease_end_reports=lease_end_reports,
+        event_delivery_worker=event_delivery_worker,
+        jobs=job_engine,
     )
 
     lease_route_service = providers.Singleton(
@@ -786,6 +911,8 @@ class Container(containers.DeclarativeContainer):
         job_executors=job_executor_table,
         components=status_components,
         identity_resolver=providers.Object(lambda: resolve_identity_context(settings)),
+        event_delivery=event_delivery_worker,
+        capacity_reservation_watchdog=capacity_reservation_watchdog,
     )
 
 
@@ -826,3 +953,5 @@ resolved_relay_service: Any | None = None
 resolved_physical_settlement_scheduler: "PhysicalSettlementScheduler | None" = None
 resolved_fulfillment_service: "FulfillmentOrchestrator | None" = None
 resolved_capacity_reservation_watchdog: "CapacityReservationWatchdog | None" = None
+resolved_event_delivery_worker: "EventDeliveryWorker | None" = None
+resolved_event_service: "EventService | None" = None

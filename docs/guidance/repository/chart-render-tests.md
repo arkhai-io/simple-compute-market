@@ -82,7 +82,17 @@ gives obtaining one).
   profile mounts but not its signer credential, over the application's data
   volume, and that the application container states its own command; in the
   umbrella with the `api-credits-registry` alias enabled both instances render the
-  same, and with it disabled nothing of the alias renders.
+  same, and with it disabled nothing of the alias renders. It also asserts the
+  account issuers: the default renders `REGISTRY_ACCOUNT_ISSUERS='[]'`; the umbrella
+  rendered with an issuer carries its key in plain text in exactly one document, the
+  registry's ConfigMap, whose profile line decodes to the entry as given, the issuer
+  URL that keys it becoming its `issuer`; and an overlay adding a key to one of two
+  issuers and setting the other to `null` renders the one issuer with both keys.
+  It asserts RFQs: on by default, rendering `REGISTRY_RFQS_ENABLED` into the
+  profile from `config.rfqsEnabled`, and off where that value says so; the chart
+  names no keyset and mounts nothing for it, introduction custody's keyset
+  reaching the registry in its secret profile, whose absence the registry refuses
+  at startup.
   `helm/charts/provisioning/tests/test_render.py` asserts the same of
   `compute-provisioning-migrate`, and that the application container mounts the
   SSH key from the Secret `sshKey.secretName` names only without `mockMode`,
@@ -119,14 +129,23 @@ gives obtaining one).
   renders its settings as the profile `config-production.env`, sets only
   `CONFIG_DIRECTORY` and `ACTIVE_PROFILES` in the pod environment, layers a
   `secretProfile` after it, and refuses the retired `auth.*KeySecret` values
-  naming `secretProfile`. Through the interpreter `REGISTRY_PYTHON` names, which
-  `test-render.sh` sets when `core/registry/.venv` exists, it loads the rendered
-  profile with the registry's own loader; without it that check reports a skip.
+  naming `secretProfile`; its exact set of a registry's rendered settings includes
+  `REGISTRY_ACCOUNT_ISSUERS`, `[]` for each registry of release one, and
+  `REGISTRY_RFQS_ENABLED`, `true`, with nothing mounted for introduction custody.
+  Through the
+  interpreter `REGISTRY_PYTHON` names, which `test-render.sh` sets when
+  `core/registry/.venv` exists, it loads the rendered profile with the registry's
+  own loader, release one rendered with an account issuer at the minimum lifetime
+  bound parsing to the same entry, and a secret profile after it carrying the
+  Compose stacks' development custody keyset line, which the loader reads as the
+  keyset RFQs need; without it that check reports a skip.
 - Release tooling (`make test-release-tooling`) reads back the secret overlays
   `topology-secrets` writes: the seller payments key in each storefront's
-  runtime overlay, and Bob's `[[DisputeCredential]]` equal to his Compose
+  runtime overlay, Bob's `[[DisputeCredential]]` equal to his Compose
   secret overlay's but for its `ca_bundle_path`, which names the storefront
-  chart's CA file (`storefront.caBundleFile`) rather than the Compose mount
+  chart's CA file (`storefront.caBundleFile`) rather than the Compose mount, and
+  the registry's secret profile carrying the Compose stacks' custody keyset line
+  beside its administrator key
   (`scripts/tests/test_change_build_and_helm_targets.py`).
 
 ## Writing one here
@@ -136,14 +155,23 @@ Use the standard library only. `test-render.sh` runs a plain
 and asserts on the rendered text; the storefront's `storefront.json` is read back
 with `json`.
 
-## A values schema generated from typed models
+## A chart's values schema types the chart's own values
 
-**A values schema generated from typed models**
-([`helm-render-tests.md`](../engineering/helm-render-tests.md#a-values-schema-generated-from-typed-models)).
-Each storefront chart's values
-schema carries a definition generated from that storefront's typed configuration
-models (`make helm-values-schema`, which runs each storefront's generator in its own
-environment). The generator is `kit/config`'s, with its own unit tests over small
+**A chart's values schema types the chart's own values**
+([`helm.md`](../engineering/helm.md#a-charts-values-schema-types-the-charts-own-values)).
+The provisioning chart passes its `config` through to the service's profile: its
+schema types the chart's own values and refuses under `config` only the keys the
+chart derives itself or delivers from a Secret, and retired ones, so a section the
+service adds, such as `[Events]`, deploys with no chart change. No chart gains a
+schema generated from a service's configuration models.
+
+The two storefront charts do not yet meet the rule, which is deferred work: each
+storefront chart's values schema carries a definition generated from that
+storefront's typed configuration models (`make helm-values-schema`, which runs each
+storefront's generator in its own environment), because the storefront's loader does
+not refuse a secret in its public file, an unknown key, or a doubled spelling
+itself. Moving those refusals into the loader would let the definitions go. The generator
+is `kit/config`'s, with its own unit tests over small
 model sets; each storefront supplies only its sections, settlement registrations,
 and discovered delivery sinks, and writes only its own chart's schema. Both
 storefronts opt into the generator's `accepting_null` form: the definition accepts
@@ -153,7 +181,5 @@ refused as `null`; the transformation does not widen array item schemas to
 accept null elements. Each storefront's drift test is its own unit test —
 `domains/vms/storefront/tests/unit/test_values_schema.py` and
 `domains/bare_metal/storefront/tests/test_values_schema.py` — so `make test` fails
-when a model or settlement registration changes without regenerating; it runs in
-the storefront's environment because the definition is built from the storefront's
-models and installed sinks. The render tests then assert what the schema refuses
-and accepts.
+when a model or settlement registration changes without regenerating. The render
+tests then assert what the schema refuses and accepts.

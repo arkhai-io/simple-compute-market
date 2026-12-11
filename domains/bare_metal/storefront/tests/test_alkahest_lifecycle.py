@@ -321,7 +321,7 @@ async def test_an_uncollected_settlement_ends_the_lease_once_delivery_began(
     )
     record = await _record(runtime, obligation_ref)
 
-    await runtime.obligation_servicing["alkahest.v1"].terminal(record, state, None)
+    await runtime.settlement_terminal(record, state, None)
 
     assert site.terminations == (
         [("reservation-a", stable_ref("neg-accepted", "terminate", "terminate"))] if terminated else []
@@ -334,7 +334,7 @@ async def test_a_parked_obligation_does_not_end_the_lease(tmp_path) -> None:
         tmp_path, site=site, chain=ChainClient(), escrow=EscrowOnChain()
     )
 
-    await runtime.obligation_servicing["alkahest.v1"].terminal(
+    await runtime.settlement_terminal(
         await _record(runtime, obligation_ref), "manual_required", "parked"
     )
 
@@ -534,7 +534,7 @@ async def test_alkahest_evidence_is_served_only_to_the_deals_parties(tmp_path) -
     )
     assert refused == {"stranger": 403}
     assert missing.value.status_code == 404
-    assert unsigned.status_code == 401
+    assert unsigned.status_code == 400
 
 
 async def test_the_buyers_fulfillment_status_names_the_published_evidence(

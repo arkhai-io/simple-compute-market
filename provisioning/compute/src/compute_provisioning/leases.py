@@ -69,6 +69,7 @@ def lease_view(reservation: dict[str, Any]) -> LeaseView:
         lease_start_utc=_parsed(reservation.get("lease_start_utc")),
         lease_end_utc=_parsed(reservation.get("lease_end_utc")),
         activated_at_utc=_parsed(reservation.get("activated_at_utc")),
+        activation_deadline_utc=_parsed(reservation.get("activation_deadline_utc")),
         create_job_id=reservation.get("create_job_id"),
         status=lease_state_for_reservation_state(str(reservation.get("state"))),
         release_job_id=reservation.get("release_job_id"),

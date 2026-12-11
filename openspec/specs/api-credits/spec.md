@@ -14,7 +14,7 @@ The API-credits domain MUST validate listings, round-zero provision intent, nego
 - **THEN** the domain rejects it before policy or settlement processing
 
 ### Requirement: Quota-backed publication
-An API-credits listing MUST identify a named service and an authoritative quota resource. Publication from quota MUST require that resource to exist with available capacity, and MUST resolve the backing the resource's pool declares from the credits service's resource-pool projection, which carries each pool's declarations. Listing creation MUST record the listing's immutable durable binding — site, offering mode, quota resource, pool, domain identity and version, and backing — and every capacity effect, reconciliation, and recheck MUST build the listing's binding from that record, never from the published listing. Listing creation MUST resolve the listing's settlement options from the settlement clauses the operator submits, or from the storefront's configured defaults when none are submitted, and a pool whose backing leaves none of them for the domain to publish MUST yield no listing. Reconciliation MUST close an open capacity-backed listing when authoritative availability reaches zero and MAY reopen it when availability later becomes positive, but only while its quota resource is still in its bound pool and that pool declares the listing's bound backing; an unavailable authority MUST preserve the last complete listing state rather than be interpreted as zero. Every reconciliation pass, whatever capacity event triggered it, MUST also close any open listing, backed or not, whose quota resource is no longer in its bound pool, or whose bound pool is unresolvable, disabled, no longer advertises `api_credits`, or declares a backing other than the listing's bound backing; a site whose pools cannot be read MUST close nothing. A pool declaration changed without a capacity event closes its listings on the next reconciliation pass, and the listing-source check refuses them until then. The storefront MUST refuse to start against a database holding a listing with no durable binding, naming that a fresh database is required.
+An API-credits listing MUST identify a named service and an authoritative quota resource. Publication from quota MUST require that resource to exist with available capacity, and MUST resolve the backing the resource's pool declares from the credits service's resource-pool projection, which carries each pool's declarations. Listing creation MUST record the listing's immutable durable binding — site, offering mode, quota resource, pool, domain identity and version, and backing — and every capacity effect, reconciliation, and recheck MUST build the listing's binding from that record, never from the published listing. Listing creation MUST resolve the listing's settlement options from the settlement clauses the operator submits, or from the storefront's configured defaults when none are submitted, and a pool whose backing leaves none of them for the domain to publish MUST yield no listing. Reconciliation MUST close an open capacity-backed listing when authoritative availability reaches zero and MAY reopen it when availability later becomes positive, but only while its quota resource is still in its bound pool and that pool declares the listing's bound backing; an unavailable authority MUST preserve the last complete listing state rather than be interpreted as zero. Every reconciliation pass, whatever capacity event triggered it, MUST also close any open listing, backed or not, whose quota resource is no longer in its bound pool, or whose bound pool is unresolvable, disabled, no longer advertises `api_credits`, or declares a backing other than the listing's bound backing; a site whose pools cannot be read MUST close nothing. A pool declaration changed without a capacity event closes its listings on the next reconciliation pass, and the listing-source check refuses them until then. The storefront MUST refuse to start against a database holding a listing with no durable binding, naming the listing and that no binding can be derived for it.
 
 #### Scenario: Quota is exhausted and later replenished
 - **WHEN** reconciliation observes zero available units for an open capacity-backed listing and later observes at least one available unit
@@ -42,7 +42,7 @@ An API-credits listing MUST identify a named service and an authoritative quota 
 
 #### Scenario: A database predates listing bindings
 - **WHEN** the storefront starts against a database holding a listing with no durable binding
-- **THEN** it refuses to start and names the listing and the fresh-database remedy
+- **THEN** it refuses to start, naming the listing and that its binding cannot be derived
 
 ### Requirement: Quantity-scaled pricing
 API-credits negotiation MUST interpret an advertised escrow rate as a per-credit-unit rate and compute the scalar reference payment as quantity multiplied by that rate in payment base units. Seller policy MUST evaluate offers against the same quantity-scaled reference amount. A hidden-reserve listing MUST have an operator-configured minimum price before it can accept an offer.
@@ -52,7 +52,7 @@ API-credits negotiation MUST interpret an advertised escrow rate as a per-credit
 - **THEN** buyer and seller policy use 300 base units as the scalar reference payment
 
 ### Requirement: Advisory negotiation checks and authoritative issuance
-Negotiation-time quota and key checks MUST be advisory guards over captured views. The quota check MUST compare a requested quantity with captured availability only for a listing whose backing is bounded by availability, and MUST report itself not applicable otherwise. Existing-key negotiation MUST reject known revoked keys, keys owned by another wallet, and unavailable keys while allowing an active unowned key to receive an open top-up. Issuance MUST recheck key status and ownership at the credits service and MUST commit a live quota hold or atomically reserve fresh quota before granting credits.
+Negotiation-time quota and key checks MUST be advisory guards over captured views ([`adversarial-design.md`, "A copy of another party's rule only avoids a refusal"](../../../docs/guidance/engineering/adversarial-design.md#a-copy-of-another-partys-rule-only-avoids-a-refusal)). The quota check MUST compare a requested quantity with captured availability only for a listing whose backing is bounded by availability, and MUST report itself not applicable otherwise. Existing-key negotiation MUST reject known revoked keys, keys owned by another wallet, and unavailable keys while allowing an active unowned key to receive an open top-up. Issuance MUST recheck key status and ownership at the credits service and MUST commit a live quota hold or atomically reserve fresh quota before granting credits.
 
 #### Scenario: Captured quota cannot satisfy the request
 - **WHEN** the captured availability is two units and the buyer requests three
@@ -98,7 +98,7 @@ The storefront MUST authorize issuance only after its selected settlement stage 
 - **THEN** its continuation attempts balance compensation and new-key revocation without making common issuance compare mechanism IDs
 
 ### Requirement: Online bearer consumption
-An API gate MUST parse bearer credentials as `<key_id>.<secret>`, verify them through the credits service, and consume a configured fixed amount for each admitted request. Missing or invalid credentials MUST return unauthenticated status, revoked credentials MUST return forbidden status, and exhausted credentials MUST return payment-required status with purchase guidance. Service-side consumption MUST be idempotent per key when an idempotency key is supplied. Optional middleware caching or batching MUST remain subordinate to the credits service as balance authority.
+An API gate MUST parse bearer credentials as `<key_id>.<secret>`, verify them through the credits service, and consume a configured fixed amount for each admitted request. Missing or invalid credentials MUST return unauthenticated status, revoked credentials MUST return forbidden status, and exhausted credentials MUST return payment-required status with purchase guidance. Every consumption request MUST carry an idempotency key, and service-side consumption MUST be idempotent per key and idempotency key, so an exact retry of a consume runs again and charges once; a consume whose idempotency key is already recorded for its key MUST be answered as a duplicate before the key's status is checked, so its retry after a revocation still tells the caller it applied. Optional middleware caching or batching MUST remain subordinate to the credits service as balance authority.
 
 #### Scenario: Key balance is exhausted
 - **WHEN** admitted requests consume the final available units and another request arrives
@@ -107,6 +107,14 @@ An API gate MUST parse bearer credentials as `<key_id>.<secret>`, verify them th
 #### Scenario: Consumption request is retried
 - **WHEN** a middleware repeats consumption for one key with the same idempotency key
 - **THEN** the credits service charges the balance at most once
+
+#### Scenario: A consume is retried after its key was revoked
+- **WHEN** a consume applies, its acknowledgement is lost, the key is then revoked, and the consume's exact retry arrives
+- **THEN** the credits service answers it as a duplicate, charging nothing, rather than refusing it as revoked
+
+#### Scenario: Consumption omits its idempotency key
+- **WHEN** a consumption request carries no idempotency key
+- **THEN** the credits service refuses it before charging any balance
 
 ### Requirement: Payment grants are principal-bound and exact once
 

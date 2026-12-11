@@ -3,16 +3,19 @@
 only what fails.
 
 The change workflow's `pre-commit` hook runs the workflow's default checks of a
-change — the change index, its task list, the agent skills, and the strict OpenSpec
-validation — and then this repository's command for the hook, which is this one:
-comment hygiene, the change's documentation citations, the indexed capabilities'
-specifications against their indexes with the change's deltas counted, and the
-written rules the change's own work must keep — each design decision's destination,
-no history wording in the comments it adds, one version step per package it bumps,
-a reason for each import it adds inside a function, a capability index listing
-every capability, and the guidance kept layered — every guidance file tagged from
-its vocabularies, no link to a higher layer, every cited anchor a heading. Run as
-separate commands, each is a tool call that replays the
+change — the change index, its task list, the agent skills, the indexed
+capabilities' specifications against their indexes with the change's deltas
+counted, each design decision's destination, and the strict OpenSpec validation —
+and then this repository's command for the hook, which is this one: comment
+hygiene, the change's documentation citations, the citations of what the change
+wrote or broke as the workflow's own citation check reads them, which
+`.agents/workflow.toml` turns off and `scripts/check_citations.py` holds here, and
+the written rules the change's
+own work must keep — no history wording in the comments it adds, one version step
+per package it bumps, a reason for each import it adds inside a function, a
+capability index listing every capability, and the guidance kept layered — every
+guidance file tagged from its vocabularies, no link to a higher layer, every cited
+anchor a heading. Run as separate commands, each is a tool call that replays the
 step's whole conversation; run here, they are one call, and an answer of one line
 when everything passes. Every check runs whatever the others report, and each
 failing check's own output is printed under its name, so one call says everything
@@ -20,8 +23,8 @@ that needs fixing.
 
 The checks of what the change adds read its diff from the merge-base with the
 branch it lands on: `--base` when given, as the hook gives it, else the landing
-branch the change's clone recorded, which `scripts/change-workflow find --json`
-prints as `base`. A change with neither is refused, naming `--base`, since a
+branch the change's clone recorded, which the installed workflow's `change-workflow
+find --json` prints as `base`. A change with neither is refused, naming `--base`, since a
 guessed branch would read another diff.
 
 Usage: `make check-repository CHANGE=<change> [CHANGE_BASE=<branch>]`; `make
@@ -43,6 +46,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Runs a command in a directory and returns its exit status and merged output.
 Runner = Callable[[Sequence[str], Path], tuple[int, str]]
+# The change of a name in a checkout, as the workflow's `find --json` prints it.
+Finder = Callable[[Path, str], dict[str, object]]
 
 
 def _run(command: Sequence[str], cwd: Path) -> tuple[int, str]:
@@ -59,8 +64,7 @@ def checks(change: str, base: str) -> list[tuple[str, list[str]]]:
     return [
         ("comment hygiene", [*make, "check-comment-hygiene"]),
         ("documentation citations", [*make, "check-doc-citations", f"CHANGE={change}"]),
-        ("specification index", [*make, "check-spec-index", f"CHANGE={change}"]),
-        ("decision destinations", [*make, "check-decision-destinations", f"CHANGE={change}"]),
+        ("citations", [*make, "check-citations", f"CHANGE={change}", lands_on]),
         ("history wording", [*make, "check-history-wording", lands_on]),
         ("version bumps", [*make, "check-version-bumps", lands_on]),
         ("local imports", [*make, "check-local-imports", lands_on]),
@@ -70,10 +74,11 @@ def checks(change: str, base: str) -> list[tuple[str, list[str]]]:
 
 
 def run_checks(change: str, *, root: Path = ROOT, runner: Runner = _run,
-               echo: Callable[[str], None] = print, base: str | None = None) -> int:
+               echo: Callable[[str], None] = print, base: str | None = None,
+               find: Finder = found_change) -> int:
     """Run every check, print each failure with its output, and return the exit status."""
     try:
-        found = found_change(root, change)
+        found = find(root, change)
     except WorkflowRefused as exc:
         echo(f"ERROR: {exc}")
         return 1

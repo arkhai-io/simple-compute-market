@@ -39,14 +39,19 @@ the code imports carries its language's tag.
 | `diagrams` | topic | Diagrams, their sources, and what holds them to what they draw |
 | `dependencies` | topic | Imports and declared dependencies, and where a package belongs |
 | `testing` | topic | Test levels, the coverage between them, seams, doubles, and determinism |
-| `implementation` | topic | How production code is written: guards, libraries, composition and class hierarchies, service layering, authority between parties, the time a process reads, operator controls |
+| `implementation` | topic | How production code is written: guards, libraries, composition and class hierarchies, service layering, operations safe to repeat, the time a process reads, operator controls |
+| `adversarial-design` | topic | Systems whose components answer to parties that do not trust one another: authority over a decision, claim admissibility, clocks, order and deadlines between parties, evidence, dispute adjudication, and enforcement |
 | `repository-content` | topic | What may enter a repository, private or public |
 | `terms` | topic | Vocabulary: one name per concept, one home per term |
 | `persistence` | topic | Stored representations, schema changes, migrations, and cutovers |
+| `eventing` | topic | A service's events: one eventing system, recording with the state change, delivery guarantees, and the envelope and its evolution |
+| `messaging` | topic | Messages between services: signing in both directions, trust in configured keys, the signature format and what it covers, the fields a message carries, and storing a message holding a secret or kept as evidence |
 | `configuration` | topic | How a service resolves its configuration and secrets, and the documents it is given |
 | `packaging` | topic | Builds, artifacts, locks, environments, and images |
-| `deployment` | topic | How a service is deployed and started: dependencies, startup refusals, rehearsal |
+| `deployment` | topic | How a service is deployed and started: dependencies, startup refusals, the check before deploying, rehearsal |
 | `versioning` | topic | Version numbers, compatibility commitments, versioned contracts, and retiring compatibility |
+| `releasing` | topic | How built artifacts become a release: where they are stored and how their qualification is recorded |
+| `operational-commands` | topic | Commands, build targets, and scripts an operator, a job, or a deployment runs to change a system's state outside its routine work: how they guard their effects and how they are accepted |
 | `python` | tool | The Python language and the libraries Python code imports |
 | `uv` | tool | The uv package and project manager |
 | `hatchling` | tool | The Hatchling build backend |

@@ -13,6 +13,7 @@ from market_storefront.services.publication_terms import (
     configured_family_rate_problems,
     retired_pricing_configuration_keys,
 )
+from market_contact_exchange_storefront import retention_drain
 from market_storefront.lifecycle import start_loops
 from market_storefront.lifecycle_steps import register_vm_loops
 from typing import Any
@@ -26,6 +27,7 @@ from market_core import MarketDomainContract
 import market_storefront.container as _container
 from market_storefront.utils.config import (
     BASE_URL_OVERRIDE,
+    introduction_rekey_interval,
     introduction_retention_sweep_interval,
     settings,
     site_projection_poll_interval,
@@ -162,6 +164,20 @@ async def _load_site_projections() -> None:
     await _container.site_projections().poll_once()
 
 
+async def _drain_introduction_retention() -> None:
+    """Custody's startup sweep, while contact exchange is composed.
+
+    Runs before the server accepts requests, after custody's keyset checks at
+    composition, so a storefront that was down past the retention window
+    deletes what fell due meanwhile before any of it can be read; it logs how
+    far past the window the oldest introduction was.
+    """
+    composition = _container.resolved_contact_exchange
+    sweep = composition.retention_sweep() if composition is not None else None
+    if sweep is not None:
+        await retention_drain(sweep)
+
+
 def _start_lifecycle_loops() -> None:
     """Register every loop under the running configuration and start them all.
 
@@ -170,17 +186,20 @@ def _start_lifecycle_loops() -> None:
     settlement preflight and the escrow backfill the servicing sweep depends
     on. Nothing waits for a dependency to answer: a site, registry, or chain
     that cannot be reached is reported in system status and retried by the
-    loop that calls it. Introduction retention runs only while contact
-    exchange is composed.
+    loop that calls it. Introduction retention and re-encryption run only
+    while contact exchange is composed.
     """
     composition = _container.resolved_contact_exchange
-    retention = composition.retention() if composition is not None else None
+    section = composition.config() if composition is not None else None
     probe = _container.resolved_alkahest_chain_probe
     intervals = register_vm_loops(
         retention_interval_seconds=(
-            introduction_retention_sweep_interval(retention.policy.sweep_interval_seconds)
-            if retention is not None
+            introduction_retention_sweep_interval(section.retention_sweep_interval_seconds)
+            if section is not None
             else None
+        ),
+        rekey_interval_seconds=(
+            introduction_rekey_interval() if section is not None else None
         ),
         alkahest_probe_interval_seconds=(
             probe.interval_seconds if probe is not None else None
@@ -269,6 +288,12 @@ async def _startup_tasks(*, registry: Any, domain: MarketDomainContract) -> None
                 "load_site_projections",
                 _load_site_projections,
                 error_message="[STARTUP] Site projection load failed: %s",
+            ),
+            # Before any loop or request reads an introduction; fail-fast, so
+            # a storefront that cannot delete what fell due does not serve it.
+            StorefrontStartupStep(
+                "introduction_retention_drain",
+                _drain_introduction_retention,
             ),
             StorefrontStartupStep("lifecycle_loops", _start_lifecycle_loops),
         ),

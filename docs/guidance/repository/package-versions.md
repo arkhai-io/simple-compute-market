@@ -18,6 +18,12 @@ allows, and a contract that carries its own version is versioned rather than cha
 in place; the rule lapses at 1.0.0. Before a package reaches 1.0.0, the meaning of a
 configuration key it reads may change incompatibly in a minor release too.
 
+Before 1.0.0 no interface owes backward compatibility: clients and CLIs upgrade with
+every release, so an incompatible interface takes its version bump and no
+compatibility path. State owes roll-forward migration only: what a user or a service
+holds migrates to what the new release expects, and nothing is deleted or started
+fresh.
+
 ## Versioning policy
 
 This repository's packages follow
@@ -45,16 +51,16 @@ it. Backwards client compatibility stays available, through the staged pattern o
 [`versioning.md`, "A field may be renamed or retired in stages"](../engineering/versioning.md#a-field-may-be-renamed-or-retired-in-stages),
 where a change chooses it, but is not owed.
 
-Migration and backwards compatibility are engineered only for what has been deployed,
+Migration and backwards compatibility are engineered only for what has been released,
 as
-[`versioning.md`, "Compatibility is owed to what has been deployed"](../engineering/versioning.md#compatibility-is-owed-to-what-has-been-deployed)
-states, and this repository's record of what has been deployed is its release tags. A
+[`versioning.md`, "Compatibility is owed to what has been released"](../engineering/versioning.md#compatibility-is-owed-to-what-has-been-released)
+states, and this repository's release record is its release tags. A
 marketplace release is tagged `marketplace-v<semver>` only once production runs it, on
 `releases/<semver>` with its bill of materials
 ([the release handbook, "The release"](../../release-handbook.md#the-release);
 [`published-packages.md`, "The release record"](published-packages.md#the-release-record));
-the tags through `marketplace-v0.3.0` predate that record and sit on `main`. What the
-newest tag's release carried is deployed. A step fetches the release tags and reads
+the tags through `marketplace-v0.3.0` predate that record and sit on `main`. What
+a tagged release carried is owed its path. A step fetches the release tags and reads
 them with `git log --tags --no-walk --decorate`, and a design that leaves out a
 migration or compatibility path names the tag it read. A form no tagged release
 carried — a kind of deal, a record, a key's use — owes no migration path, compatibility

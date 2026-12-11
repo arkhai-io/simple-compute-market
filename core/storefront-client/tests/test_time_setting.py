@@ -3,32 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import json
 
 import httpx
 import pytest
-from market_identity import (
-    AuthenticatedRequest,
-    Ed25519Signer,
-    Identity,
-    ResponseEnvelope,
-    SignatureProof,
-    TrustedIdentitySet,
-    canonical_body_hash,
-    sign_response,
-    verify_request,
-)
+from market_identity import Ed25519Signer, TrustedIdentitySet, VerifiedRequest
 
-from storefront_client.auth import (
-    IDENTITY_IDENTIFIER_HEADER,
-    IDENTITY_SCHEME_HEADER,
-    REQUEST_ID_HEADER,
-    ROLE_HEADER,
-    SIGNATURE_HEADER,
-    SIGNATURE_VERSION_HEADER,
-    TIMESTAMP_HEADER,
-)
 from storefront_client.client import StorefrontClient, StorefrontClientError
+from storefront_double import signed_response, verify
 
 _ADMIN = Ed25519Signer(bytes(range(32)))
 _STOREFRONT = Ed25519Signer(bytes(range(1, 33)))
@@ -36,56 +17,16 @@ _T = 1000
 _LATER = 1794823200
 
 
-def _storefront(status: int, body: dict, seen: list[AuthenticatedRequest]):
+def _storefront(status: int, body: dict, seen: list[VerifiedRequest]):
     """A storefront answering every request with ``status`` and ``body``,
     signed at the instant the body names, after recording what was signed."""
 
     def handler(request: httpx.Request) -> httpx.Response:
-        principal = Identity(
-            scheme=request.headers[IDENTITY_SCHEME_HEADER],
-            identifier=request.headers[IDENTITY_IDENTIFIER_HEADER],
-        )
-        signed = AuthenticatedRequest(
-            protocol=request.headers[SIGNATURE_VERSION_HEADER],
-            role=request.headers[ROLE_HEADER],
-            principal=principal,
-            method=request.method,
-            operation="admin_time",
-            resource="time",
-            request_id=request.headers[REQUEST_ID_HEADER],
-            timestamp=int(request.headers[TIMESTAMP_HEADER]),
-            body_hash=canonical_body_hash(json.loads(request.content)),
-            proof=SignatureProof(
-                scheme=principal.scheme, value=request.headers[SIGNATURE_HEADER]
-            ),
-        )
-        seen.append(signed)
-        response = sign_response(
-            signer=_STOREFRONT,
-            envelope=ResponseEnvelope(
-                role="seller",
-                principal=_STOREFRONT.identity,
-                method=request.method,
-                operation="admin_time",
-                resource="time",
-                request_id=signed.request_id,
-                timestamp=int(body.get("now", signed.timestamp)),
-                status=status,
-                body_hash=canonical_body_hash(body),
-            ),
-        )
-        return httpx.Response(
-            status,
-            json=body,
-            headers={
-                SIGNATURE_VERSION_HEADER: response.protocol,
-                IDENTITY_SCHEME_HEADER: response.principal.scheme.value,
-                IDENTITY_IDENTIFIER_HEADER: response.principal.identifier,
-                ROLE_HEADER: response.role,
-                REQUEST_ID_HEADER: response.request_id,
-                TIMESTAMP_HEADER: str(response.timestamp),
-                SIGNATURE_HEADER: response.proof.value,
-            },
+        verified = verify(request)
+        seen.append(verified)
+        return signed_response(
+            request, _STOREFRONT, status=status, body=body,
+            created=int(body.get("now", verified.record.timestamp)),
         )
 
     return httpx.MockTransport(handler)
@@ -102,7 +43,7 @@ def _client(transport) -> StorefrontClient:
 
 
 def test_set_time_signs_admin_time_over_the_instant_and_reads_the_answer(held_time):
-    seen: list[AuthenticatedRequest] = []
+    seen: list[VerifiedRequest] = []
     held_time.set(_LATER)
     transport = _storefront(200, {"source": "injected", "now": _LATER}, seen)
 
@@ -114,18 +55,10 @@ def test_set_time_signs_admin_time_over_the_instant_and_reads_the_answer(held_ti
 
     assert (answer.source, answer.now) == ("injected", _LATER)
     (signed,) = seen
-    assert (signed.role, signed.timestamp) == ("admin", _LATER)
-    assert verify_request(
-        signed,
-        body={"now": _LATER},
-        now=_LATER,
-        max_skew=0,
-        expected_role="admin",
-        expected_method="POST",
-        expected_operation="admin_time",
-        expected_resource="time",
-        expected_principals=TrustedIdentitySet(identities=(_ADMIN.identity,)),
-    ).verified
+    assert (signed.role, signed.record.timestamp, signed.origin) == ("admin", _LATER, _LATER)
+    # The time-set acts on no target, so its request states no resource.
+    assert (signed.operation, signed.resource) == ("admin_time", None)
+    assert signed.principal == _ADMIN.identity
 
 
 @pytest.mark.parametrize(

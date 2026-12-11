@@ -32,6 +32,26 @@ admission test, for example, sends bytes from the proxy's public port to a liste
 behind its client, and a proxy that outlives a reload carries traffic on a held
 connection and on a new one.
 
+## A dependency's documented guarantee is cited; a double of it is verified live
+
+A test proves the repository's own claims about a dependency, never the dependency's
+promises. Where the repository runs a pinned build of a dependency directly and
+relies on a property its documentation states, such as a tool's reproducible output
+or a library's ordering, the design cites that documentation. The tests then prove
+only the repository's side: that it uses the dependency as the documentation
+requires, and that it refuses what it must refuse. No test re-proves the documented
+property.
+
+Where the repository's tests put a double in place of a dependency, the double is the
+repository's own claim about how the dependency behaves, and it is verified against
+the live dependency
+([System tests](system-tests.md#locally-verifiable-and-external-topology-scenarios)),
+whatever the dependency's documentation says. A hosted service runs code the
+repository does not pin, and is verified live for that reason too.
+
+A dependency used directly whose property is undocumented, or whose documentation
+the design does not rely on, is tested, and the design says why.
+
 ## Work is not complete because its own tests pass
 
 A unit of work is not complete because the tests written with it pass. The tier that

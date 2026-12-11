@@ -210,6 +210,58 @@ class TestPolicyHintValidationThroughAdminApi:
         assert await client.pools.export_pools_yaml() == before
 
 
+class TestUnconfirmedFundingThroughAdminApi:
+    """A malformed bound is refused on every write surface with nothing stored."""
+
+    _TAGS = {"advertisable_modes": [], "capacity_backing": "backed"}
+
+    async def test_a_malformed_bound_is_refused_on_create_update_and_import(
+        self, client_and_queue,
+    ):
+        client, _ = client_and_queue
+        original = await _create_pool(client)
+        before = await client.pools.export_pools_yaml()
+        malformed = {**self._TAGS, "unconfirmed_funding_seconds": 0}
+
+        # Rejection-path test: bodies built past the local models' own
+        # validation, so the server's refusal is what is exercised. Only the
+        # status and the stored state are asserted.
+        with pytest.raises(ComputeProvisioningError) as created:
+            await client.pools.create_pool(PoolCreate.model_construct(
+                id="malformed", label="Malformed", provider="vm.ansible",
+                enabled=True, policy_tags=malformed, provider_config=_ANSIBLE_CONFIG,
+            ))
+        assert created.value.status_code == 422
+        with pytest.raises(ComputeProvisioningError) as patched:
+            await client.pools.patch_pool(
+                original.id, PoolUpdate.model_construct(policy_tags=malformed),
+            )
+        assert patched.value.status_code == 422
+        with pytest.raises(ComputeProvisioningError) as imported:
+            await client.pools.import_pools(_declared_document(
+                "    policy_tags:\n"
+                "      advertisable_modes: []\n"
+                "      capacity_backing: backed\n"
+                "      unconfirmed_funding_seconds: '900'"
+            ))
+        assert imported.value.status_code == 400
+
+        assert await client.pools.get_pool(original.id) == original
+        assert await client.pools.export_pools_yaml() == before
+
+    @pytest.mark.parametrize("value", [900, "none"])
+    async def test_a_stated_bound_is_stored_as_written(self, client_and_queue, value):
+        client, _ = client_and_queue
+        tags = {**self._TAGS, "unconfirmed_funding_seconds": value}
+        created = await client.pools.create_pool(PoolCreate(
+            id="funded", label="Funded", provider="vm.ansible",
+            policy_tags=tags, provider_config=_ANSIBLE_CONFIG,
+        ))
+
+        assert created.policy_tags == tags
+        assert (await client.pools.get_pool("funded")).policy_tags == tags
+
+
 class TestVmSizeDefaultsThroughAdminApi:
     """Proves `default_vm_*` round-trips through the real typed client,
     the real HTTP API, the real `AnsiblePoolConfigHandler`, and the real
@@ -971,10 +1023,12 @@ class TestRouteFailureAfterAuthentication:
     A stored pool naming a provider no handler serves, written directly as
     service-internal state since no write path admits one, makes the pool
     list raise. Startup refuses such a pool; this exercises the answer a
-    running service gives when a route fails anyway.
+    running service gives when a route fails anyway. The pool list is a
+    ``rerun`` read, so its exact retry runs again rather than replaying the
+    failure.
     """
 
-    async def test_the_failure_is_signed_and_an_exact_retry_replays_it(
+    async def test_the_failure_is_signed_and_an_exact_retry_runs_the_read_again(
         self, client_and_queue, session_factory
     ):
         client, _ = client_and_queue
@@ -993,9 +1047,6 @@ class TestRouteFailureAfterAuthentication:
 
         with session_factory() as db, db.begin():
             db.delete(db.get(ResourcePool, "orphaned"))
-        with pytest.raises(ComputeProvisioningError) as replayed:
-            await client.pools.list_pools(request_id="pool-list-failure")
-        # The recorded answer, though the route would now succeed.
-        assert replayed.value.status_code == 500
-        assert str(replayed.value) == str(failed.value)
-        assert any(pool.id == "default" for pool in (await client.pools.list_pools()).pools)
+        retried = await client.pools.list_pools(request_id="pool-list-failure")
+
+        assert [pool.id for pool in retried.pools] == ["default"]

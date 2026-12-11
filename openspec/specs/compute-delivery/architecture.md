@@ -36,6 +36,17 @@ The access check is the library's too, not a repository-wide kit's: it composes 
 service's admission with the provisioning result read, and API credits composes no
 seller half, admission or availability record.
 
+![The compute delivery library: the ports each storefront supplies, its responsibilities, its runtime dependencies, and the development-only site rig of its clock tests](delivery-path.svg)
+
+The diagram's source is [`delivery-path.drawio`](delivery-path.drawio), beside its
+export. The wheel's runtime dependencies are the ones above. Its `dev` dependency group
+adds, beside the once-only adapters the path is proven against, a site rig for
+`tests/integration/test_commit_clocks.py`, which runs the path against a real site in
+process on a clock of the site's own: `kit/site`'s router and ledger, the admission core,
+schema migrations, core's `AggregateCapacityClient`, the injected-time component,
+FastAPI, httpx and SQLAlchemy. None of them is a dependency of the wheel, and
+`domains/compute/delivery/pyproject.toml` names what the test uses each for.
+
 ## Ports and `drive`
 
 A storefront composes `ComputeDeliveryPath` with its end service, its guarded
@@ -123,6 +134,40 @@ changed one ([site capacity](../site-capacity/architecture.md#reservation-lifecy
 A reservation placed at settlement or recovery uses `:settlement`; VM's acceptance
 hold uses `:hold`. A lost settlement acknowledgement therefore replays its own
 placement, while a lapsed hold is replaced by a different one.
+
+Every commit, of a `:settlement` reservation or an adopted hold, on the first attempt
+and on every retry, carries the Agreement window and the deal's accepted
+`delivery_deadline_seconds` as end service's delivery record holds it, and omits the
+deadline where the deal accepted none. It never carries the deal's commitment instant:
+the site anchors the lease's activation deadline at the later of its own commit and the
+lease start, an anchor it records itself, and refuses a first commit whose accepted
+deadline exceeds what the reservation's pool resolves with a signed 409
+([site capacity](../site-capacity/architecture.md#reservation-lifecycle)). Both domains
+commit through the one commit step, `_site_commit`, which passes the value through
+`CapacityEffects.commit`, core's `AggregateCapacityClient` and the site client. That
+409 is a site refusal like any other: the deal is a seller failure before dispatch,
+handed to [the end hand-off](#the-end-hand-off) under
+`delivery:commit-refused:<reservation>`, and its reservation is released through end
+service's no-dispatch path with nothing dispatched. The storefront's copy of the pool's
+value, which caps the published term, only avoids that refusal; the commit's read
+decides ([storefront publication](../storefront-publication/architecture.md#the-pools-delivery-deadline)).
+
+The two deadlines run on two clocks: the delivery record's from the later of the
+commitment instant and the Agreement start on the storefront's, the site's from the
+later of its commit and the lease start on its own. Where the start has passed at
+commit, the site's anchor is its commit, which follows the approval the record's
+deadline runs from, so in real time the site's deadline falls after the record's
+whatever either clock reads. Where the start follows the commit, both run from one
+agreed instant read on two clocks, and a site clock ahead of the storefront's lapses the
+lease up to that offset before the record's deadline. The storefront, whose deal
+depends on the site not reclaiming early, covers that offset: the two clocks are kept
+within the bound the operator handbook states, and a delivery recorded within that
+bound of the deadline, on a lease whose start follows its commit, is the seller's risk
+([operator handbook, "Leases the storefront has not delivered"](../../../docs/operator-handbook.md#leases-the-storefront-has-not-delivered)).
+`tests/integration/test_commit_clocks.py` proves both properties: the path commits
+through the production aggregate and site clients, in memory, to `kit/site`'s capacity
+router over a real ledger under the admission core, the site reading a process clock set
+apart from the storefront's by offsets ahead and behind.
 
 A live hold is adopted, never duplicated:
 
@@ -241,7 +286,11 @@ source fixed by what failed (`delivery:commit-refused:<reservation>`,
 `delivery:fulfillment-failed:<fulfillment>`, `delivery:activation-lapsed:<reservation>`,
 `delivery:window-elapsed:<negotiation>`), and records the end with its never-delivered
 `delivery_end` filing acting no earlier than the Agreement start. An earlier lawful end
-already due controls the classification instead, with no filing. The path then ends
+already due controls the classification instead, with no filing. The path reads the
+deal's end as end service selects it, `EndSession.selected_end`, the earliest request
+that echoes no other, both here and when it reports an ended deal, so a site report
+echoing an end never stands as the end it echoes
+([deal lifecycle](../deal-lifecycle/architecture.md#one-end-instant-transactional-admission)). The path then ends
 the physical side through end service's no-dispatch path under the terminate intent's
 key; a failure there leaves the intent pending for the next drive to repeat. The path
 computes no amounts, sends no payment stop or reverse, and never dispatches the filing:
@@ -258,6 +307,8 @@ fetch and at the current one if it changed — and discards the fetched material
 end won. A truncation still in the future discloses. No payment adapter is called, so
 a credential read reaches no payment authority. Physical teardown revokes material
 already disclosed; nothing claims to retract a response already in flight.
+Neither compute storefront stores a credential: a storefront records only how to
+reach a delivery, never the secret that admits a client to it.
 
 Each compute storefront declares its credential-capable routes beside their operation
 names — VM's `settle` and `settle-status`, bare metal's `access` and `status` — as a

@@ -10,6 +10,20 @@ A resource query derives its complete vocabulary from the active registry filter
 
 A settlement clause derives common option fields from the settlement runtime and qualified public fields from installed mechanism registrations. Registrations own projection and validation, but projections are pure functions of advertised listing data. They cannot construct clients, contact a provider or chain, or expose opaque mechanism state.
 
+## One parser, two schema compilers
+
+The only shared lexer, source-spanned AST, comparison operators, typed field descriptors, validation, and canonical rendering live in `market_core.query_dsl`, shipped by the dependency-light `arkhai-core` distribution. That module imports no registry client, settlement runtime, role, domain, CLI framework, or provider package. Schema-specific compilation stays with the lower-level consumer that owns each schema: `arkhai-core-registry-client` converts filter specifications into resource descriptors, while `arkhai-kit-settlement-runtime` combines common settlement descriptors with registration-owned projections and publication-input validators.
+
+The dependency edges point downward and never back into role or domain code:
+
+```text
+buyer/storefront role compositions
+        ├──> arkhai-core-registry-client ──> arkhai-core (`market_core.query_dsl`)
+        └──> arkhai-kit-settlement-runtime ─> arkhai-core (`market_core.query_dsl`)
+```
+
+Role compositions consume the two schema compilers and hold no parser of their own ([`package-layers.md`, "Layers"](../../../docs/guidance/repository/package-layers.md#layers)).
+
 ## Correlation and ordering
 
 One resource query is a conjunction pushed to each compatible registry. One settlement clause is a conjunction over one advertised `SettlementOption`; comparisons from different array elements cannot satisfy it. Repeated settlement clauses are pre-acceptance alternatives in source order.

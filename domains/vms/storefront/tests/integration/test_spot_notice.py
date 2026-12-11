@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from arkhai_bare_metal_storefront import deals_cli as bare_metal_deals
 from arkhai_bare_metal_storefront.cli import app as bare_metal_cli
 from arkhai_vms_buyer.lifecycle import buyer_lifecycle
+import market_storefront.admission as admission
 from market_storefront.cli import app as vm_cli
 from market_storefront.groups import deals as vm_deals
 from market_arkhai_payments import PaymentApproval
@@ -57,7 +58,8 @@ async def test_preempt_cli_recovers_pending_stop_and_an_earlier_payer_end(make, 
     cli, commands = OPERATOR_CLIS[domain]
     trust = TrustedIdentitySet(identities=(SELLER.identity,))
     app = FastAPI()
-    app.include_router(create_lifecycle_router(lambda _: h.lifecycle.routes(trust)))
+    app.include_router(create_lifecycle_router(h.lifecycle.routes, core=admission.core))
+    app = admission.install_admission(app)
     with TestClient(app) as server:
         def handle(request):
             answer = server.request(request.method, str(request.url), content=request.content, headers=request.headers)
@@ -129,6 +131,39 @@ async def test_on_demand_refuses_notice_before_payment_effect(make):
     await h.db.update_listing(listing_id="vm-payment-listing", settlement_options=[current])
     refused = await SellerLifecycleClient(h.administrator).notice(NEGOTIATION, operation_key="not-entitled")
     assert refused.outcome.status == "rejected" and "delivery_end" in refused.outcome.reason
+    assert h.payments.count("submit_event") == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("domain", ["vms", "bare_metal"])
+async def test_preempt_cli_on_demand_refusal_exits_naming_delivery_end(make, monkeypatch, domain):
+    """Each domain's `deals preempt` on a deal whose Agreement entitles no
+    seller notice prints the storefront's refusal, naming delivery_end, and
+    exits 1, with nothing sent to payments; the lanes' refused-notice rows
+    prove each storefront's refusal of the notice this command sends."""
+    h = await make()
+    approve_rate(h, entitled=False)
+    cli, commands = OPERATOR_CLIS[domain]
+    trust = TrustedIdentitySet(identities=(SELLER.identity,))
+    app = FastAPI()
+    app.include_router(create_lifecycle_router(h.lifecycle.routes, core=admission.core))
+    app = admission.install_admission(app)
+    with TestClient(app) as server:
+        def handle(request):
+            answer = server.request(request.method, str(request.url), content=request.content, headers=request.headers)
+            return httpx.Response(answer.status_code, content=answer.content, headers=answer.headers)
+
+        @contextmanager
+        def factory(_, signer=SELLER):
+            with SyncStorefrontClient("http://testserver", signer=signer, caller_role="admin",
+                                     expected_publishers=trust, transport=httpx.MockTransport(handle)) as core:
+                yield SyncSellerLifecycleClient(core)
+
+        monkeypatch.setattr(commands, "lifecycle_client", factory)
+        refused = CliRunner().invoke(cli, ["deals", "preempt", NEGOTIATION, "--operation-key", "not-entitled"])
+        assert refused.exit_code == 1, refused.output
+        outcome = json.loads(refused.output)["outcome"]
+        assert outcome["status"] == "rejected" and "delivery_end" in outcome["reason"]
     assert h.payments.count("submit_event") == 0
 
 

@@ -593,19 +593,30 @@ dispute_window_seconds = 1296000
   or the clause's own `recurring.premature_stop_penalty` in the asset's minor units.
   It is collectible only from earnings of yours the payments service still holds.
 - **The delivery deadline.** `delivery_deadline_seconds` in the payments clause is
-  the deadline every option promises: the VM is active within it after the buyer's
-  approval, or the agreed start if later. A default buyer refuses an option
-  promising none. The storefront enforces it: a deal not delivered by then is
-  recorded as the seller's non-delivery and filed with the deal's dispute authority,
-  and its lease ended. The site does not enforce it, so while the storefront is not
-  servicing such a deal, its lease keeps its capacity until the operator ends it or
-  the term ends
+  the deadline an option promises: the VM is active within it after the buyer's
+  approval, or the agreed start if later. Your site's pool resolves a delivery
+  deadline of its own, the limit the site sets for itself, and publication caps the
+  clause's value at it: a clause above the pool's publishes the pool's, reported in
+  the derivation log as `delivery_deadline_capped_by_pool`, and a clause stating none
+  publishes the pool's. A pool stating `none` publishes the clause's value alone, and
+  an option with neither promises none, which a default buyer refuses. How a pool
+  states its deadline, and the providers' defaults, are the operator handbook's
+  ["Pool definitions"](operator-handbook.md#pool-definitions). The storefront
+  enforces the deadline: a deal not delivered by then is recorded as the seller's
+  non-delivery and filed with the deal's dispute authority, and its lease ended. The
+  site enforces the deadline the deal accepted as well, from its own commit: a lease
+  never activated by then is reclaimed and its capacity freed, even while the
+  storefront is not running
+  ([operator handbook, "Leases the storefront has not delivered"](operator-handbook.md#leases-the-storefront-has-not-delivered)).
+  A lease activated before its deadline keeps its capacity, while the storefront is
+  not servicing its deal, until the operator ends it or the term ends
   ([operator handbook, "Serving rate deals"](operator-handbook.md#serving-rate-deals)).
 - **The dispute window.** `dispute_window_seconds` must cover the delivery deadline
-  plus the minimum dispute window the option's dispute authority advertises
-  (`minimum_dispute_window_seconds`); publication refuses a clause short of it
-  (`dispute_window_before_delivery_deadline`). The example's fifteen days cover its
-  half-hour deadline beside a fourteen-day minimum.
+  the option publishes plus the minimum dispute window the option's dispute authority
+  advertises (`minimum_dispute_window_seconds`); publication refuses an option short
+  of it, that option alone (`dispute_window_before_delivery_deadline`). A clause
+  stating no deadline publishes its pool's, so size its window for that value. The
+  example's fifteen days cover its half-hour deadline beside a fourteen-day minimum.
 - **Payout.** A part's earnings stay held at the payments service until the part's
   stop plus the dispute window, and the service pays them out a fixed delay after
   that release: 7 days in live mode, by the payments service's own documentation.

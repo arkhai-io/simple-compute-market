@@ -58,6 +58,8 @@ from mediation_lane_double.rules import Entry, RuleBook, check_ruling
 _KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 # The scheme name is case-insensitive (RFC 7235); a token holds no whitespace.
 _BEARER = re.compile(r"^bearer (\S+)$", re.IGNORECASE)
+#: The request id of a penalty's reversal of one part, beneath its effect's key.
+_PENALTY_REVERSAL = re.compile(r":effect:[0-9]+:part:[0-9]+$")
 
 
 class PaymentsPeer(Protocol):
@@ -494,9 +496,12 @@ class MediationDouble:
         if ruling.delivery_end:
             # The delivery end is consumed from the signed record, never sent to
             # payments, so it is applied as it is recorded, unless the ruling is
-            # held at its gate, which holds every effect.
+            # held at its gate, which holds every effect. It falls at the
+            # instant the ruling states, as a mechanical ruling states its
+            # claim's end, else at the ruling's time.
+            at = self._clock() if ruling.delivery_end_at is None else ruling.delivery_end_at
             outcome.append({"id": f"{prefix}:end",
-                            "effect": {"kind": "end_delivery", "at": self._clock()},
+                            "effect": {"kind": "end_delivery", "at": at},
                             "state": "prepared" if held else "applied"})
         outcome.extend({"id": f"{prefix}:{number}", "effect": deepcopy(effect),
                         "state": "prepared"} for number, effect in enumerate(ruling.effects, 1))
@@ -625,11 +630,15 @@ class MediationDouble:
         """The reversal following an accepted stop whose time had passed, if any.
 
         Payments stopped the part now, so it may have earned more than a stop at
-        the ruling's time would have. Those earnings, as far as the part still
-        holds them, are reversed to the payer, attributed to the stop, under a key
-        beneath the stop's. A stop requested at its time has none, nor one that
-        left nothing to reverse, nor one payments has not recorded: the double's
-        ``chosen`` entry takes a stop at once, so an accepted stop now is recorded.
+        the ruling's time would have. Those earnings, less what earlier reversals
+        of the part returned, and as far as the part still holds them, are
+        reversed to the payer, attributed to the stop, under a key beneath the
+        stop's. A part an earlier case stopped answers the stop with the stop it
+        holds, so a later case's earlier delivery end reverses only the earnings
+        between its end and what earlier rulings left. A stop requested at its
+        time has none, nor one that left nothing to reverse, nor one payments has
+        not recorded: the double's ``chosen`` entry takes a stop at once, so an
+        accepted stop now is recorded.
         """
 
         effect = item["effect"]
@@ -785,16 +794,20 @@ def penalty_reversals(amount: int, held: list[int]) -> list[tuple[int, int]]:
 
 def stop_reversal_amount(snapshot: Mapping[str, Any], part: int, at: int, rule: str) -> int:
     """What a rate part stopped later than ``at`` still holds beyond what a stop at
-    ``at`` would have earned under the partial-period ``rule``.
+    ``at`` would have earned under the partial-period ``rule``, net of what earlier
+    reversals of the part returned.
 
     A stop at ``at`` earns the periods completed by then at the period price the
     signed receipt fixes, plus the started period's share as payments cuts it: none
     when ``returned``, the period when ``charged``, its elapsed share when
-    ``prorated``. The reversal is the part's gross earned beyond that, as far as
-    the part still holds it. Earnings an earlier reversal of the part took are not
-    told apart from those it left: the dispute authority reconstructs each
-    reversal's offsets, and the double, which applies rulings its scenarios
-    program, reads only what the part still holds.
+    ``prorated``. The reversal is the part's gross earned beyond that, less every
+    earlier reversal of the part but a penalty's, as far as the part still holds
+    it: a revision's stop nets against what an earlier ruling's stop or reverse
+    already returned, and a penalty, taken at most once per Agreement, is not a
+    refund of earnings, as the dispute authority's published revision traces net
+    them. Earlier reversals are netted by amount, not by which earnings each
+    returned: the authority reconstructs each reversal's offsets, and the
+    double, which applies rulings its scenarios program, reads only amounts.
     """
 
     current = snapshot["parts"][part]
@@ -815,7 +828,11 @@ def stop_reversal_amount(snapshot: Mapping[str, Any], part: int, at: int, rule: 
         cut = 0 if rule == "returned" or not elapsed else (
             unit if rule == "charged" else unit * elapsed // (high - low))
         wanted = completed * unit + cut
-    return max(0, min(int(current["held"]), earned - wanted))
+    returned = sum(int(entry["event"]["amount"]) for entry in snapshot.get("events", [])
+                   if entry.get("event", {}).get("kind") == "reverse"
+                   and entry["event"].get("part") == part
+                   and not _PENALTY_REVERSAL.search(str(entry.get("requestId", ""))))
+    return max(0, min(int(current["held"]), earned - wanted - returned))
 
 
 def _claim_properties(operation: str, filer: str, transaction: str,

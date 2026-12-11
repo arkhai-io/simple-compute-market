@@ -10,6 +10,9 @@ the provider faked.
 
 from __future__ import annotations
 
+import uuid
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -27,9 +30,10 @@ from market_fulfillment import (
 from market_fulfillment.db import Base as FulfillmentBase
 from market_fulfillment.db import SettlementRecord
 from market_fulfillment.settlement_repository import SettlementRepository
-from market_resource_pools import ResourcePoolService
+from market_resource_pools import ResourcePoolFacts, ResourcePoolService
 from market_resource_pools.db import DEFAULT_POOL_ID, ResourcePool
 from market_resource_pools.db import Base as PoolsBase
+from market_site.authority import LedgerSiteAuthority
 from market_site.db import Base as SiteBase
 from market_site.ledger import CapacityLedgerService
 from sqlalchemy import create_engine
@@ -41,6 +45,7 @@ from compute_provisioning.jobs import JobRetryPolicy
 from compute_provisioning.jobs.db import Base as JobsBase
 from compute_provisioning.jobs.db import JobRecord
 from compute_provisioning.jobs.engine import JobEngine
+from compute_provisioning.lease_lifecycle import LeaseLifecycleService
 from compute_provisioning.release import (
     FulfillmentReleaseExecutor,
     FulfillmentReleaseGuard,
@@ -108,6 +113,7 @@ def _world(release_effects=None):
     repository = SettlementRepository()
     ledger = CapacityLedgerService(
         factory,
+        pool_facts=ResourcePoolFacts(),
         unit_claim_keys=("units", "gpu_count"),
         mirror_dimension="gpu_count",
         release_guard=FulfillmentReleaseGuard(repository),
@@ -123,6 +129,7 @@ def _world(release_effects=None):
 
 def _leased(ledger) -> str:
     reservation_id = ledger.reserve(
+        placement_key=f"placement-{uuid.uuid4()}",
         claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={"market": "vms"}
     )["capacity_reservation_id"]
     ledger.commit(capacity_reservation_id=reservation_id, lease_end_utc="2099-01-01 00:00")
@@ -359,6 +366,7 @@ def test_a_dispatch_that_wins_the_race_with_the_guard_keeps_the_capacity(tmp_pat
         )
     ledger = CapacityLedgerService(
         factory,
+        pool_facts=ResourcePoolFacts(),
         unit_claim_keys=("units", "gpu_count"),
         mirror_dimension="gpu_count",
         release_guard=FulfillmentReleaseGuard(_DispatchWinsRepository(factory)),
@@ -697,3 +705,252 @@ async def test_a_create_that_fails_after_the_read_is_left_for_the_next_cycle(wor
     assert _status_port(factory).get_status("f-1").progress is (
         ReleaseProgress.READY_FOR_TEARDOWN
     )
+
+
+# ----------------------------------------------------------------------
+# The lease lifecycle claims a lease the site reports due at its activation
+# deadline, through the site authority port over the real ledger
+# ----------------------------------------------------------------------
+
+#: The accepted delivery deadline each lifecycle case commits with.
+_DEADLINE = 600
+
+
+class _ActivatingAfterTheDueRead(LedgerSiteAuthority):
+    """The site port, with the lease activated just after each due read, as a
+    storefront's activation landing between the cycle's read and its write."""
+
+    def __init__(self, ledger, reservation_id: str) -> None:
+        super().__init__(ledger)
+        self._ledger_for_activation = ledger
+        self._reservation_id = reservation_id
+
+    def list_time_bounded_reservations_due(self, now):
+        due = super().list_time_bounded_reservations_due(now)
+        self._ledger_for_activation.activate_lease(self._reservation_id)
+        return due
+
+
+def _lifecycle(factory, ledger, executor, *, site=None, deliver_events=None):
+    return LeaseLifecycleService(
+        SimpleNamespace(lease_watchdog_grace_period_seconds=3600),
+        site or LedgerSiteAuthority(ledger),
+        release_executor=executor,
+        release_status=_status_port(factory),
+        deliver_events=deliver_events,
+    )
+
+
+def _committed_lease(ledger, source, *, end_after: int = 86400) -> str:
+    reservation_id = ledger.reserve(
+        placement_key=f"placement-{uuid.uuid4()}",
+        claim={"offering_mode": "vm", "gpu_count": 1}, deal_ref={"market": "vms"},
+    )["capacity_reservation_id"]
+    start = datetime.fromtimestamp(source.now(), timezone.utc)
+    ledger.commit(
+        capacity_reservation_id=reservation_id,
+        lease_start_utc=start.isoformat(),
+        lease_end_utc=(start + timedelta(seconds=end_after)).isoformat(),
+        delivery_deadline_seconds=_DEADLINE,
+    )
+    return reservation_id
+
+
+def _deadline(ledger, reservation_id: str) -> int:
+    return int(
+        datetime.fromisoformat(
+            ledger.get_reservation(reservation_id)["activation_deadline_utc"]
+        ).timestamp()
+    )
+
+
+def _reports(ledger, reservation_id: str) -> list[tuple]:
+    return [
+        (record["cause"], record["claimed_deadline"], record["deadline_phase"])
+        for record in ledger.lease_end_events(reservation_id)
+    ]
+
+
+def _available(ledger) -> int:
+    return ledger.snapshot()[0]["available_units"]
+
+
+@pytest.mark.asyncio
+async def test_the_watchdog_releases_a_lease_whose_storefront_stopped_before_delivery(
+    world, source
+):
+    factory, ledger, executor, port = world
+    reservation_id = _committed_lease(ledger, source)
+    deadline = _deadline(ledger, reservation_id)
+    source.set(source.now() + _DEADLINE)
+    _, version = ledger.events_after(0)
+
+    summary = await _lifecycle(factory, ledger, executor).force_check_leases()
+
+    assert summary["released"] == 1
+    assert ledger.get_reservation(reservation_id)["state"] == "released"
+    assert _reports(ledger, reservation_id) == [("activation_lapsed", deadline, "activation")]
+    assert _available(ledger) == 4
+    # Capacity's return is its own fact, beside the intended end.
+    assert [event["kind"] for event in ledger.events_after(version)[0]] == ["released"]
+    assert port.begun == []
+
+
+@pytest.mark.asyncio
+async def test_the_watchdog_leaves_a_lease_activated_before_its_deadline(world, source):
+    factory, ledger, executor, _ = world
+    reservation_id = _committed_lease(ledger, source)
+    ledger.activate_lease(reservation_id)
+    source.set(source.now() + _DEADLINE + 60)
+
+    summary = await _lifecycle(factory, ledger, executor).force_check_leases()
+
+    assert summary == {"checked": 0, "released": 0, "release_failed": 0, "skipped": 0}
+    assert ledger.get_reservation(reservation_id)["state"] == "leased"
+    assert _reports(ledger, reservation_id) == []
+
+
+def _move_aggregate(factory, reservation_id: str, state: str) -> None:
+    with factory() as db, db.begin():
+        SettlementRepository().get(db, reservation_id).state = state
+
+
+@pytest.mark.asyncio
+async def test_a_create_in_flight_at_the_deadline_is_adopted_and_torn_down_before_release(
+    world, source
+):
+    factory, ledger, executor, port = world
+    reservation_id = _committed_lease(ledger, source)
+    _aggregate(factory, reservation_id, _State.dispatching.value)
+    deadline = _deadline(ledger, reservation_id)
+    source.set(source.now() + _DEADLINE)
+    lifecycle = _lifecycle(factory, ledger, executor)
+
+    claimed = await lifecycle.force_check_leases()
+
+    row = ledger.get_reservation(reservation_id)
+    assert claimed["checked"] == 1
+    assert (row["state"], row["release_job_id"]) == ("releasing", "f-1")
+    assert _reports(ledger, reservation_id) == [("activation_lapsed", deadline, "activation")]
+    assert _available(ledger) == 3
+    assert port.begun == []
+
+    # The create lands: the releasing pass adopts its result and begins teardown,
+    # and capacity stays held until the teardown is proven.
+    _move_aggregate(factory, reservation_id, _State.active.value)
+    await lifecycle.force_check_leases()
+    assert port.begun == ["f-1"]
+    assert ledger.get_reservation(reservation_id)["state"] == "releasing"
+    assert _available(ledger) == 3
+
+    _move_aggregate(factory, reservation_id, _State.torn_down.value)
+    await lifecycle.force_check_leases()
+    assert ledger.get_reservation(reservation_id)["state"] == "released"
+    assert _available(ledger) == 4
+    assert _reports(ledger, reservation_id) == [("activation_lapsed", deadline, "activation")]
+
+
+@pytest.mark.asyncio
+async def test_an_activation_between_the_due_read_and_the_release_wins(world, source):
+    factory, ledger, executor, port = world
+    reservation_id = _committed_lease(ledger, source)
+    source.set(source.now() + _DEADLINE)
+    _, version = ledger.events_after(0)
+    site = _ActivatingAfterTheDueRead(ledger, reservation_id)
+
+    summary = await _lifecycle(factory, ledger, executor, site=site).force_check_leases()
+
+    row = ledger.get_reservation(reservation_id)
+    assert summary["skipped"] == 1
+    assert row["state"] == "leased" and row["activated_at_utc"] is not None
+    assert _reports(ledger, reservation_id) == []
+    assert ledger.events_after(version)[0] == []
+    assert port.begun == []
+
+
+@pytest.mark.asyncio
+async def test_an_activation_between_the_due_read_and_a_teardown_wins(world, source):
+    factory, ledger, executor, port = world
+    reservation_id = _committed_lease(ledger, source)
+    _aggregate(factory, reservation_id, _State.active.value)
+    source.set(source.now() + _DEADLINE)
+    site = _ActivatingAfterTheDueRead(ledger, reservation_id)
+
+    summary = await _lifecycle(factory, ledger, executor, site=site).force_check_leases()
+
+    assert summary["skipped"] == 1
+    assert ledger.get_reservation(reservation_id)["state"] == "leased"
+    assert _reports(ledger, reservation_id) == []
+    assert port.begun == []
+    assert _state(factory, reservation_id) == _State.active.value
+
+
+@pytest.mark.asyncio
+async def test_an_activation_between_the_due_read_and_a_failed_release_wins(world, source):
+    factory, ledger, executor, _ = world
+    reservation_id = _committed_lease(ledger, source)
+    _aggregate(
+        factory, reservation_id, _State.failed.value, failure_reason="provider_reported_failure"
+    )
+    source.set(source.now() + _DEADLINE)
+    site = _ActivatingAfterTheDueRead(ledger, reservation_id)
+
+    summary = await _lifecycle(factory, ledger, executor, site=site).force_check_leases()
+
+    assert summary["skipped"] == 1
+    assert ledger.get_reservation(reservation_id)["state"] == "leased"
+    assert _reports(ledger, reservation_id) == []
+
+
+@pytest.mark.asyncio
+async def test_a_release_failing_at_the_claim_follows_the_lapses_report(world, source):
+    factory, ledger, executor, _ = world
+    reservation_id = _committed_lease(ledger, source)
+    _aggregate(
+        factory, reservation_id, _State.failed.value, failure_reason="provider_reported_failure"
+    )
+    deadline = _deadline(ledger, reservation_id)
+    source.set(source.now() + _DEADLINE)
+
+    summary = await _lifecycle(factory, ledger, executor).force_check_leases()
+
+    assert summary["release_failed"] == 1
+    assert ledger.get_reservation(reservation_id)["state"] == "release_failed"
+    assert sorted(_reports(ledger, reservation_id)) == sorted([
+        ("activation_lapsed", deadline, "activation"),
+        ("release_failed", deadline, "activation"),
+    ])
+    assert _available(ledger) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_deadline_coinciding_with_the_end_reports_the_end(world, source):
+    factory, ledger, executor, _ = world
+    reservation_id = _committed_lease(ledger, source, end_after=_DEADLINE)
+    end = int(
+        datetime.fromisoformat(ledger.get_reservation(reservation_id)["lease_end_utc"]).timestamp()
+    )
+    assert _deadline(ledger, reservation_id) == end
+    source.set(source.now() + _DEADLINE)
+
+    await _lifecycle(factory, ledger, executor).force_check_leases()
+
+    assert _reports(ledger, reservation_id) == [("expiry", end, "lease")]
+
+
+@pytest.mark.asyncio
+async def test_the_claim_waits_for_no_report_to_reach_the_storefront(world, source):
+    factory, ledger, executor, _ = world
+    reservation_id = _committed_lease(ledger, source)
+    source.set(source.now() + _DEADLINE)
+
+    async def unreachable_storefront():
+        raise ConnectionError("the storefront is unreachable")
+
+    summary = await _lifecycle(
+        factory, ledger, executor, deliver_events=unreachable_storefront
+    ).force_check_leases()
+
+    assert summary["released"] == 1
+    assert ledger.get_reservation(reservation_id)["state"] == "released"
+    assert [cause for cause, _, _ in _reports(ledger, reservation_id)] == ["activation_lapsed"]

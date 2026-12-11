@@ -25,6 +25,7 @@ import {
   INSUFFICIENT_CREDITS,
   KEY_NOT_FOUND,
   KEY_REVOKED,
+  randomIdempotencyKey,
   type ConsumeItem,
   type TokensApi,
   type VerifyResult,
@@ -55,13 +56,6 @@ function nowSeconds(): number {
   return performance.now() / 1000;
 }
 
-function randomIdempotencyKey(): string {
-  // Hex, like Python's uuid4().hex — only needs to be unique per charge.
-  return (
-    Math.trunc(performance.now() * 1000).toString(16) +
-    Math.trunc(Math.random() * 0xffffffff).toString(16)
-  );
-}
 
 /**
  * Extract the bearer secret from an `Authorization` header. Accepts

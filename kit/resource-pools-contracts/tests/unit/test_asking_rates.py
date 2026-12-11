@@ -1,8 +1,15 @@
 """Domain-neutral asking-rate declaration structure."""
 
-import pytest
+from pathlib import Path
 
-from market_resource_pools_contracts import validate_asking_rates
+import pytest
+import yaml
+
+from market_resource_pools_contracts import ASSET_PATTERN, validate_asking_rates
+
+#: The compute registry's packaged listing schema, read as a file: the pattern
+#: is copied there and here, and this package may not import the registry.
+_COMPUTE_SPEC = Path(__file__).resolve().parents[4] / "core/registry/src/core_registry/filter-spec.yaml"
 
 H100_1 = {"gpu": {"model": "H100", "count": 1}}
 H100_8 = {"gpu": {"model": "H100", "count": 8}, "memory": {"gib": 512}}
@@ -58,6 +65,21 @@ class TestStructure:
     def test_an_unknown_key_is_refused(self):
         problems = validate_asking_rates({"asking_rates": {"vm": [{**_entry(), "rate": "1"}]}})
         assert problems == ["asking_rates.vm[0]: unknown rate"]
+
+    @pytest.mark.parametrize("asset", ["US dollar", "usd\n", "a" * 67, 1])
+    def test_an_asset_outside_the_pattern_is_refused_naming_asset(self, asset):
+        problems = validate_asking_rates({"asking_rates": {"vm": [_entry(asset=asset)]}})
+        assert len(problems) == 1 and problems[0].startswith("asking_rates.vm[0]: asset ")
+
+    @pytest.mark.parametrize("asset", ["USD", "usd", "0x" + "22" * 20])
+    def test_a_code_a_ticker_or_an_address_is_an_asset(self, asset):
+        assert validate_asking_rates({"asking_rates": {"vm": [_entry(asset=asset)]}}) == []
+
+    def test_the_asset_pattern_is_the_registry_listing_schemas(self):
+        spec = yaml.safe_load(_COMPUTE_SPEC.read_text())
+        asking_rate = spec["listing_shape"]["properties"]["pricing"]["properties"]["asking_rate"]
+
+        assert asking_rate["properties"]["asset"]["pattern"] == ASSET_PATTERN
 
     def test_an_untrimmed_asset_is_refused(self):
         problems = validate_asking_rates({"asking_rates": {"vm": [_entry(asset=" usd")]}})

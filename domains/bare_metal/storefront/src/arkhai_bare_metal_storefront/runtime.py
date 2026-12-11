@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Any
 
 import injected_time
+from arkhai_compute.end_classification import classify_terminal_settlement
 from core_storefront.auth import AuthError
 from core_storefront.identity_authority import IdentityAuthorityError
 from core_storefront.service_peers import ServicePeerTrust, seed_service_peers
@@ -35,15 +36,20 @@ from market_capacity_publication import (
 from market_contact_exchange import (
     MECHANISM as CONTACT_MECHANISM,
 )
-from market_contact_exchange import (
+from market_contact_exchange import ContactSettlementConfig
+from market_contact_exchange_storefront import (
+    INTRODUCTION_REKEY_INTERVAL_SECONDS,
     ContactExchangeComposition,
-    ContactSettlementConfig,
-    IntroductionRetentionService,
-    SQLiteIntroductionStore,
+    CustodyIntroductionStore,
+    IntroductionRekey,
+    IntroductionRetentionSweep,
+    SQLiteSellerDispatchClaims,
+    open_custody_store,
 )
 from compute_provisioning_contracts import COMPUTE_PROVISIONING_CONTRACT_VERSION
 from market_core import MarketDomainContract, validate_domain_contract
 from market_core.schemas import Agreement, SettlementPlan
+from market_deal_servicing import TerminalSettlement
 from market_identity import Identity, Signer, TrustedIdentitySet
 from market_negotiation_runtime import NegotiationRuntime
 from market_pool_overrides import PoolOverrideService, SQLitePoolOverrideStore
@@ -105,6 +111,7 @@ from .site_clients import (
 )
 from .sqlite_client import SQLiteClient
 from .lifecycle import BareMetalLifecycle
+from .lifecycle_records import pool_bound_reader
 from .startup_refusal import require_publishable_storefront
 
 logger = logging.getLogger(__name__)
@@ -239,6 +246,14 @@ class BareMetalStorefrontRuntime:
     )
     chain_config_paths: Mapping[str, str | None] = field(default_factory=dict)
     introduction_delivery: Any | None = field(default=None, repr=False)
+    #: Introduction custody, where the storefront holds its introductions while
+    #: a contact-exchange section is configured, opened from
+    #: ``[introduction_custody] keyset``; None while none is.
+    introduction_custody: CustodyIntroductionStore | None = field(
+        default=None, repr=False, compare=False
+    )
+    #: Seconds between the re-encryption loop's cycles.
+    introduction_rekey_interval_seconds: float = float(INTRODUCTION_REKEY_INTERVAL_SECONDS)
     escrow_verifier: Callable[..., Awaitable[int]] = field(
         default_factory=lambda: create_alkahest_registration().settlement_verifier
     )
@@ -315,7 +330,8 @@ class BareMetalStorefrontRuntime:
                 # section whatever current enablement says; enablement governs
                 # only new admission and what the storefront discloses.
                 config=self.contact_servicing_config,
-                store=SQLiteIntroductionStore(self.db.db_path),
+                custody=self.introduction_custody,
+                claims=SQLiteSellerDispatchClaims(self.db.db_path),
                 load_thread=self._accepted_contact_thread,
                 load_obligation=repository.load_settlement_obligation,
                 load_origin=self._negotiation_origin,
@@ -393,12 +409,6 @@ class BareMetalStorefrontRuntime:
             servicing = await self._accepted_servicing(record)
             await servicing.ready(record, worker_id)
 
-        async def on_terminal(record: Any, state: str, reason: str | None) -> None:
-            if state in {"expired", "reclaimed", "failed"}:
-                await self.lifecycle.local_end(record.agreement_ref, cause="settlement_" + state)
-            servicing = await self._accepted_servicing(record)
-            await servicing.terminal(record, state, reason)
-
         object.__setattr__(
             self,
             "settlement_worker",
@@ -409,9 +419,26 @@ class BareMetalStorefrontRuntime:
                 interval_seconds=self.settlement_servicing_interval_seconds,
                 on_event=record_servicing_event,
                 on_ready=on_ready,
-                on_terminal=on_terminal,
+                on_terminal=self.settlement_terminal,
             ),
         )
+
+    async def settlement_terminal(self, record: Any, state: str, reason: str | None) -> None:
+        """The settlement worker's terminal callback.
+
+        The kit's one terminal-settlement step, over the compute family's
+        classifier of terminal outcomes and the bare-metal physical end, decides
+        whether the outcome ends delivery; the accepted entry's own servicing
+        then settles the obligation.
+        """
+        await TerminalSettlement(
+            self.lifecycle.path,
+            classify=classify_terminal_settlement,
+            drive_physical=self.lifecycle.end.drive_physical,
+            clock=self.lifecycle_clock,
+        )(record, state, reason)
+        servicing = await self._accepted_servicing(record)
+        await servicing.terminal(record, state, reason)
 
     async def _accepted_servicing(self, record: Any) -> ObligationServicing:
         """The servicing of the seller entry the obligation's Agreement selected.
@@ -570,15 +597,29 @@ class BareMetalStorefrontRuntime:
         section = composition.config.mechanism_config("contact")
         return section if isinstance(section, ContactSettlementConfig) else None
 
-    def introduction_retention(self) -> IntroductionRetentionService | None:
-        """Introduction retention while contact exchange is enabled, or None.
+    def introduction_retention_sweep(self) -> IntroductionRetentionSweep | None:
+        """Custody's retention sweep while contact exchange is enabled, or None.
 
-        The sweep and operator deletion follow enablement; a disabled section
-        still services the reveal of introductions already accepted.
+        The sweep, the re-encryption loop and the operator's deletion follow
+        enablement; a disabled section still services the reveal of
+        introductions already accepted.
         """
         if self.contact_settlement_config() is None:
             return None
-        return self.contact_exchange.retention()
+        return self.contact_exchange.retention_sweep()
+
+    def introduction_rekey(self) -> IntroductionRekey | None:
+        """Custody's re-encryption worker while contact exchange is enabled, or None."""
+        if self.contact_settlement_config() is None:
+            return None
+        return self.contact_exchange.rekey()
+
+    async def delete_introduction(self, obligation_ref: str) -> dict[str, Any] | None:
+        """The operator's deletion of one introduction while contact exchange is
+        enabled, through custody's one deletion operation; None while it is not."""
+        if self.contact_settlement_config() is None:
+            return None
+        return await self.contact_exchange.delete_introduction(obligation_ref)
 
     def pool_override_service(self) -> PoolOverrideService | None:
         """The storefront's pool-override service, or ``None`` without sites.
@@ -921,6 +962,11 @@ def build_runtime_from_configuration(
         settlement_config,
         disputes=RegistryDisputePolicy.from_document(active.model_dump()),
         default_penalty_periods=active.pricing.default_premature_stop_penalty_periods,
+        # Publication caps each compute option's delivery deadline at the one
+        # its pool's site projects, as the projection state built below holds it.
+        delivery_deadline_for_pool=lambda site_id, pool_id: site_projections.pool_delivery_deadline(
+            site_id, pool_id,
+        ),
         resources={
             "marketplace_signer": signer,
             "claimant_principal": principal,
@@ -963,7 +1009,23 @@ def build_runtime_from_configuration(
     # builds it, and nothing here issues DDL, so a database not exactly at the
     # chain is refused naming the command, and none is created.
     require_compatible_storefront_database(active.db_path)
-    db = SQLiteClient(active.db_path, domain=selected_domain)
+    db = SQLiteClient(
+        active.db_path,
+        domain=selected_domain,
+        # A deal's first registration, and each servicing cycle, read its pool's
+        # unconfirmed-funding bound from the projection state built below.
+        pool_bound=lambda site_id, pool_id: pool_bound_reader(site_projections)(site_id, pool_id),
+    )
+    # Introductions are held in custody while a contact-exchange section is
+    # configured, enabled or not, since an accepted introduction is serviced
+    # either way. Custody refuses an absent or malformed keyset, and one
+    # lacking a key a stored contact names, so the storefront does not start.
+    contact_section = settlement_composition.config.mechanism_config("contact")
+    introduction_custody = (
+        open_custody_store(active.db_path, active.introduction_custody.keyset)
+        if isinstance(contact_section, ContactSettlementConfig)
+        else None
+    )
     # Built here and seeded when the server starts (``seed_service_peer_trust``),
     # so composing a runtime writes nothing to the identity state.
     service_peer_trust = ServicePeerTrust(db.db_path, active.service_peer_configs())
@@ -1007,6 +1069,8 @@ def build_runtime_from_configuration(
         default_available_until_utc=active.pricing.default_available_until_utc,
         payments_livemode=payments_livemode(settlement_config),
         introduction_delivery=introduction_delivery,
+        introduction_custody=introduction_custody,
+        introduction_rekey_interval_seconds=active.introduction_custody.rekey_interval_seconds,
         db=db,
         domain=selected_domain,
         seller_principal=principal,

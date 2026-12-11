@@ -33,12 +33,20 @@ The Alkahest servicing path MUST bind one immutable fulfillment reference, persi
 The buyer MAY emit signed deal heartbeats while service is healthy; the seller
 MUST authenticate the signer as the exact canonical scheme-tagged principal
 authorized as the deal buyer and persist accepted heartbeats as deal-scoped
-evidence.
+evidence. A heartbeat the seller has already persisted for the same deal, principals
+and send time MUST be answered as recorded before its send time's skew and its
+newness are checked, so an exact retry of an accepted heartbeat is never refused as
+stale or not newer.
 
 #### Scenario: Heartbeat identity mismatches the deal
 - **WHEN** a heartbeat signature does not authenticate the complete principal
   authorized as the deal buyer
 - **THEN** the seller rejects it without updating settlement evidence
+
+#### Scenario: An accepted heartbeat is retried
+- **WHEN** a buyer's heartbeat is persisted, its acknowledgement is lost, and its exact
+  retry arrives after the send time has left the skew window
+- **THEN** the seller answers the recorded heartbeat and persists nothing new
 
 ### Requirement: Mechanism clients own mechanism vocabulary
 Alkahest-specific plan, status, arbiter, collection, and reclaim encoding MUST
@@ -729,7 +737,7 @@ SCM MUST derive time rate parts through the agreed-price accessor and lifecycle 
 - **AND** its own partialPeriod determines the final period's charge, not a rounded-down term
 
 ### Requirement: Hosted rate commands preserve part identity and uncertain outcomes
-The hosted adapter MUST translate lifecycle commands into explicit per-part events with stable operation-derived request identities. It MUST require the deal-lifecycle versioned activated-delivery envelope for rate start. Every monetary rate call MUST record each descriptor's digest through the caller's operation store, under a part-derived key, before any I/O, so changed-content key reuse is refused before any authority call. Unknown outcomes MUST resolve by verified read before another monetary delta.
+The hosted adapter MUST translate lifecycle commands into explicit per-part events with stable operation-derived request identities. It MUST require the deal-lifecycle versioned activated-delivery envelope for rate start. Every monetary rate call MUST record each descriptor's digest through the caller's operation store, under a part-derived key, before any I/O, so changed-content key reuse is refused before any authority call. Unknown outcomes MUST resolve by verified read before another monetary delta ([`adversarial-design.md`, "An unknown outcome is neither success nor failure"](../../../docs/guidance/engineering/adversarial-design.md#an-unknown-outcome-is-neither-success-nor-failure)).
 
 #### Scenario: A start response is lost
 - **GIVEN** the end service's sole durably keyed start_billing intent with verified activation and provisioning-ready evidence
@@ -910,7 +918,7 @@ The hosted payment adapter MUST expose no exceptional-end operation and MUST NOT
 - **THEN** qualification reports the missing dependency without a seller-side stop/reverse substitute
 
 ### Requirement: Rate observations require verified authority state
-The hosted adapter MUST consume the verified snapshot interface before interpreting start, funding, pending stop, stop, extensions, releaseAt or event sequence. It MUST expose per-part changes to lifecycle read/watch without treating a courtesy hint or a missing funding field as an authoritative stop.
+The hosted adapter MUST consume the verified snapshot interface before interpreting start, funding, pending stop, stop, extensions, releaseAt or event sequence. It MUST expose per-part changes to lifecycle read/watch without treating a courtesy hint or a missing funding field as an authoritative stop ([`adversarial-design.md`, "A courtesy message carries no weight"](../../../docs/guidance/engineering/adversarial-design.md#a-courtesy-message-carries-no-weight); [`adversarial-design.md`, "An authority speaks for its own records and nothing else"](../../../docs/guidance/engineering/adversarial-design.md#an-authority-speaks-for-its-own-records-and-nothing-else)). A storefront MAY bound how long it serves past a funded instant only on the deadline of a verified observation it saved, and MUST NOT derive a funded instant, or any money figure, from a balance, an amount or a rate of its own.
 
 #### Scenario: A pending stop survives the storefront
 - **GIVEN** a verified authority pendingStop
@@ -922,8 +930,13 @@ The hosted adapter MUST consume the verified snapshot interface before interpret
 - **WHEN** snapshot verification fails or its known sequence regresses
 - **THEN** no rate state from it is used for billing, start admission or funding renewal
 
+#### Scenario: The storefront bounds service on a verified funded instant
+- **GIVEN** a rate deal whose last verified observation reported it funded through 12:00, its pool stating a bound
+- **WHEN** the storefront decides whether its funded instant has passed unconfirmed
+- **THEN** it compares that saved instant with its own clock, and reads no balance, amount or price
+
 ### Requirement: Rate stop requests are projected apart from final stops
-The hosted adapter MUST project a raw stop event on a rate-bearing mandate as a stop request, which never ends delivery, and MUST expose each rate part's verified pending and final stop, with the treatment its winning entry applied, as that part's observation. The winning final stop, an equal-time winner included, MUST come from the part's verified record, never from local arrival order. A once-only mandate's part stop MUST keep its projection as the deal's payment end.
+The hosted adapter MUST project a raw stop event on a rate-bearing mandate as a stop request, which never ends delivery, and MUST expose each rate part's verified pending and final stop, with the treatment its winning entry applied, as that part's observation. The winning final stop, an equal-time winner included, MUST come from the part's verified record, never from local arrival order ([`adversarial-design.md`, "Ties are broken by a stated rule"](../../../docs/guidance/engineering/adversarial-design.md#ties-are-broken-by-a-stated-rule)). A once-only mandate's part stop MUST keep its projection as the deal's payment end.
 
 #### Scenario: A payee notice is pending
 - **WHEN** the authority records a payee stop effective after its notice

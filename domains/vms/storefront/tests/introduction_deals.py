@@ -2,7 +2,8 @@
 
 The publication loop publishes a pool an operator offers by introduction, the
 buyer's storefront client negotiates the listing's introduction option to
-acceptance, and the production buyer's ``IntroductionTransport`` reaches the
+acceptance, and the contact-exchange kit's buyer client, over the sync
+storefront client the buyer's introduction commands sign with, reaches the
 introduction routes over loopback.
 """
 
@@ -12,10 +13,11 @@ import json
 from dataclasses import asdict
 from typing import Any
 
-from core_buyer.introductions import IntroductionTransport
-from market_identity import TrustedIdentitySet
+from market_contact_exchange import SyncIntroductionBuyerClient
+from market_identity import Signer, TrustedIdentitySet
 from market_pool_overrides import PoolOverrideClient
 from market_settlement_runtime import derive_obligation_ref
+from storefront_client import SyncStorefrontClient
 
 from tests.fake_site import TEST_MARKETPLACE_SIGNER
 from tests.fixtures.publication_cycle import validate_cycle_report
@@ -70,15 +72,23 @@ async def publish(world) -> dict[str, dict]:
     return by_pool
 
 
-def introduction_transport(base_url: str) -> IntroductionTransport:
-    """The production buyer's introduction client, pointed at ``base_url``."""
-    return IntroductionTransport(
-        seller_url=base_url,
-        principal=BUYER_SIGNER.identity,
-        signer=BUYER_SIGNER,
-        resolve_seller_principals=lambda: TrustedIdentitySet(
-            identities=(TEST_MARKETPLACE_SIGNER.identity,)
-        ),
+def buyer_introductions(
+    base_url: str, signer: Signer = BUYER_SIGNER
+) -> SyncIntroductionBuyerClient:
+    """The buyer's introduction client, signing as ``signer``, pointed at ``base_url``.
+
+    One instance is one storefront client, so a ``request_id`` repeated on it
+    with the same content is an exact retry.
+    """
+    return SyncIntroductionBuyerClient(
+        SyncStorefrontClient(
+            base_url,
+            signer=signer,
+            caller_role="buyer",
+            expected_publishers=TrustedIdentitySet(
+                identities=(TEST_MARKETPLACE_SIGNER.identity,)
+            ),
+        )
     )
 
 

@@ -5,6 +5,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Protocol
 
+from eventing import EventDraft
+
+from .lease_observation import LeaseObservation
+
 
 class SiteAuthorityPort(Protocol):
     """Reservation lifecycle facts consumed by compute orchestration."""
@@ -18,10 +22,17 @@ class SiteAuthorityPort(Protocol):
     # The lifecycle writes below are conditional transitions: each returns
     # ``None``, having written nothing, when the reservation's current state does
     # not allow it, so a lifecycle acting on a stale read re-reads instead of
-    # undoing what an operator or a completed release recorded.
+    # undoing what an operator or a completed release recorded. ``observed``,
+    # what the due read saw of a lease the lifecycle moves out of ``leased``,
+    # refuses the transition the same way where the lease differs from it.
 
     def begin_release(
-        self, capacity_reservation_id: str, *, end_context: dict[str, Any] | None = None, release_job_id: str
+        self,
+        capacity_reservation_id: str,
+        *,
+        end_context: dict[str, Any] | None = None,
+        release_job_id: str,
+        observed: LeaseObservation | None = None,
     ) -> dict[str, Any] | None: ...
 
     def record_release_failure(
@@ -32,6 +43,8 @@ class SiteAuthorityPort(Protocol):
         message: str | None = None,
         release_job_id: str | None = None,
         end_context: dict[str, Any] | None = None,
+        event: EventDraft | None = None,
+        observed: LeaseObservation | None = None,
     ) -> dict[str, Any] | None: ...
 
     def record_release_success(
@@ -42,6 +55,7 @@ class SiteAuthorityPort(Protocol):
         end_context: dict[str, Any] | None = None,
         reason: str | None = None,
         message: str | None = None,
+        observed: LeaseObservation | None = None,
     ) -> dict[str, Any] | None: ...
 
     def record_unmanaged(
@@ -63,7 +77,12 @@ class SiteAuthorityLedger(Protocol):
     def get_reservation(self, capacity_reservation_id: str) -> dict[str, Any] | None: ...
 
     def begin_releasing(
-        self, capacity_reservation_id: str, *, end_context: dict[str, Any] | None = None, release_job_id: str | None = None
+        self,
+        capacity_reservation_id: str,
+        *,
+        end_context: dict[str, Any] | None = None,
+        release_job_id: str | None = None,
+        observed: LeaseObservation | None = None,
     ) -> dict[str, Any] | None: ...
 
     def record_release_failed(
@@ -74,6 +93,8 @@ class SiteAuthorityLedger(Protocol):
         message: str | None = None,
         release_job_id: str | None = None,
         end_context: dict[str, Any] | None = None,
+        event: EventDraft | None = None,
+        observed: LeaseObservation | None = None,
     ) -> dict[str, Any] | None: ...
 
     def release(
@@ -84,6 +105,8 @@ class SiteAuthorityLedger(Protocol):
         end_context: dict[str, Any] | None = None,
         failure_reason: str | None = None,
         failure_message: str | None = None,
+        lease_lifecycle: bool = False,
+        observed: LeaseObservation | None = None,
     ) -> dict[str, Any] | None: ...
 
     def record_unmanaged(
@@ -111,10 +134,18 @@ class LedgerSiteAuthority:
         return self._ledger.get_reservation(capacity_reservation_id)
 
     def begin_release(
-        self, capacity_reservation_id: str, *, end_context: dict[str, Any] | None = None, release_job_id: str
+        self,
+        capacity_reservation_id: str,
+        *,
+        end_context: dict[str, Any] | None = None,
+        release_job_id: str,
+        observed: LeaseObservation | None = None,
     ) -> dict[str, Any] | None:
         return self._ledger.begin_releasing(
-            capacity_reservation_id, release_job_id=release_job_id, end_context=end_context
+            capacity_reservation_id,
+            release_job_id=release_job_id,
+            end_context=end_context,
+            observed=observed,
         )
 
     def record_release_failure(
@@ -125,13 +156,22 @@ class LedgerSiteAuthority:
         message: str | None = None,
         release_job_id: str | None = None,
         end_context: dict[str, Any] | None = None,
+        event: EventDraft | None = None,
+        observed: LeaseObservation | None = None,
     ) -> dict[str, Any] | None:
-        """Record a failed release; refused once an operator or a release won."""
+        """Record a failed release; refused once an operator or a release won.
+
+        ``event``, the caller's prepared event, is recorded with an accepted
+        failure in its transaction, and not at all with a refused one.
+        """
         return self._ledger.record_release_failed(
             capacity_reservation_id,
             reason=reason,
             message=message,
-            release_job_id=release_job_id, end_context=end_context,
+            release_job_id=release_job_id,
+            end_context=end_context,
+            event=event,
+            observed=observed,
         )
 
     def record_release_success(
@@ -142,6 +182,7 @@ class LedgerSiteAuthority:
         end_context: dict[str, Any] | None = None,
         reason: str | None = None,
         message: str | None = None,
+        observed: LeaseObservation | None = None,
     ) -> dict[str, Any] | None:
         """Free the reservation's capacity; ``None`` if the release guard refuses.
 
@@ -152,6 +193,8 @@ class LedgerSiteAuthority:
             forced=forced, end_context=end_context,
             failure_reason=reason,
             failure_message=message,
+            lease_lifecycle=True,
+            observed=observed,
         )
 
     def record_unmanaged(

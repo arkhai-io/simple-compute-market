@@ -38,6 +38,7 @@ from market_settlement_runtime import (
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 from market_settlement_runtime.presentation import PaymentPresentation, amount_rate_quote
+from market_settlement_runtime.rate_publication import PoolDeliveryDeadline
 
 from market_arkhai_payments.client import PaymentsClient
 from market_arkhai_payments.mandates import (
@@ -489,13 +490,13 @@ def arkhai_payments_option_builder(
     if entry is None:
         raise ValueError("no offered dispute authority advertises arkhai.payments.v1")
     AccountId.model_validate(entry.account)
-    # A compute option's deadline is the pool's effective one when the
-    # composition supplies it, so the published term never disagrees with what
-    # the site enforces; otherwise the clause's own, which the seller's servicing
-    # journal files non-delivery at. A compute option with neither publishes
-    # without the term, and the caller reports that a default buyer refuses it.
-    pool_deadline = resources.get("delivery_deadline_seconds") if resources.get("compute") else None
-    deadline = pool_deadline if pool_deadline is not None else params.delivery_deadline_seconds
+    # The clause's own deadline, which the seller's servicing journal files
+    # non-delivery at, resolved by publication's one rule: capped at the
+    # candidate's pool and filled from it where the clause states none. An
+    # option with neither publishes without the term, and the caller reports
+    # that a default buyer refuses it.
+    pool_deadline = resources.get("pool_delivery_deadline", PoolDeliveryDeadline())
+    deadline = pool_deadline.cap(params.delivery_deadline_seconds)
     lifecycle = LifecycleTerms.model_validate({
         "adjudication": Adjudication(
             version=1, dispute=entry.authority,

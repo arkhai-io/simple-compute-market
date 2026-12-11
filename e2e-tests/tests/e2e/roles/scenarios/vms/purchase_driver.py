@@ -224,8 +224,13 @@ class VmPurchaseDriver(VmPurchaseParts, VmComputeDealDriver):
     def listing_resource(self) -> dict[str, Any]:
         """The resource the purchase's listing sells: what ``seed_supply``
         declares at the site, which the seller's inventory guard compares by
-        equality."""
-        return {
+        equality.
+
+        A purchase whose pool states an unconfirmed-funding bound lists the
+        resource under its pool as well: the storefront reads a deal's bound
+        from the pool its listing's binding names, and a listing bound to no
+        pool reads none."""
+        resource: dict[str, Any] = {
             "offering_mode": "vm",
             "resource_id": self.reserved_resource_id,
             "gpu_model": self.gpu_model,
@@ -233,6 +238,9 @@ class VmPurchaseDriver(VmPurchaseParts, VmComputeDealDriver):
             "sla": 90.0,
             "region": "California, US",
         }
+        if self.unconfirmed_funding is not None:
+            resource["pool_id"] = self.pool_id
+        return resource
 
     def listing_settlement(self) -> dict[str, Any]:
         """The listing's one settlement: an hour of the VM in USD/6, paid

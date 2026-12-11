@@ -4,9 +4,10 @@ A lane is its marker expression in ``e2e-tests/Makefile``, the one place lane
 membership is written, collected as the lane collects it: over pytest's own
 test paths, not its lane's directory, so a module in any directory that joins a
 lane comes under the rule. Each module it selects holds, for the whole module,
-its lane's storefront loops, fulfillment convergence, and lease watchdog, and a
-VM-lane module also Alice's storefront loops: a timer left running is a
-participant no stage scripted. Two kinds of module are outside the rule: one no
+its lane's storefront loops, fulfillment convergence, lease watchdog, event
+delivery and capacity-reservation watchdog, and its registries' lifecycle loops,
+and a VM-lane module also Alice's storefront loops and Alice's provisioning
+timers: a timer left running is a participant no stage scripted. Two kinds of module are outside the rule: one no
 lane selects, such as one an operator runs against a real host, and one under
 ``scenarios/core/``, which reaches only the dev chain and messages no storefront
 or provisioning service, so it meets none of the timers its lane holds.
@@ -34,17 +35,15 @@ SCENARIOS = TESTS / "e2e" / "roles" / "scenarios"
 #: The chain-only scenario modules, which no lane's holds cover.
 CHAIN_ONLY = SCENARIOS / "core"
 
-VM_HOLDS = (
-    "storefront_loops_held",
-    "alice_loops_held",
-    "fulfillment_convergence_held",
-    "lease_watchdog_held",
-)
 BARE_METAL_HOLDS = (
     "storefront_loops_held",
     "fulfillment_convergence_held",
     "lease_watchdog_held",
+    "event_delivery_held",
+    "capacity_reservation_watchdog_held",
+    "registry_loops_held",
 )
+VM_HOLDS = (*BARE_METAL_HOLDS, "alice_loops_held", "alice_provisioning_held")
 #: Each compute pipeline lane's marker-expression variable, and the holds every
 #: module it selects takes.
 LANES = {
@@ -163,6 +162,18 @@ def test_a_planted_plan_missing_a_hold_names_the_module_and_the_hold():
 
     assert missing_holds(module_plans(plan), BARE_METAL_HOLDS) == [
         "tests/e2e/roles/scenarios/bare_metal/test_m.py: lease_watchdog_held",
+        "tests/e2e/roles/scenarios/bare_metal/test_m.py: event_delivery_held",
+        "tests/e2e/roles/scenarios/bare_metal/test_m.py: capacity_reservation_watchdog_held",
+        "tests/e2e/roles/scenarios/bare_metal/test_m.py: registry_loops_held",
+    ]
+
+
+def test_a_planted_vm_plan_missing_alice_s_provisioning_hold_names_it():
+    held = "".join(f"    SETUP    M {hold}\n" for hold in VM_HOLDS if hold != "alice_provisioning_held")
+    plan = held + "        tests/e2e/roles/scenarios/vms/test_m.py::test_a\n"
+
+    assert missing_holds(module_plans(plan), VM_HOLDS) == [
+        "tests/e2e/roles/scenarios/vms/test_m.py: alice_provisioning_held",
     ]
 
 
@@ -213,7 +224,7 @@ def test_the_selection_is_the_expression_not_the_directory(tmp_path: Path):
     ]
     assert missing_holds(held, BARE_METAL_HOLDS) == [
         *(f"elsewhere/test_joined.py: {hold}" for hold in BARE_METAL_HOLDS),
-        "lane/test_selected.py: lease_watchdog_held",
+        *(f"lane/test_selected.py: {hold}" for hold in BARE_METAL_HOLDS[2:]),
         *(f"lane/test_skipped_here.py: {hold}" for hold in BARE_METAL_HOLDS),
     ]
     assert lane_plans("no_such_lane", cwd=tmp_path) == {}

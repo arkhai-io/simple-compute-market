@@ -40,6 +40,12 @@ operator assertions, not credentials and not an instruction to override a role's
 local policy. Roles verify the descriptor under that registry URL's configured
 identity pins before using it.
 
+The descriptor's `rfqs` is built from configuration the registry already reads, so no
+descriptor setting states it: `REGISTRY_RFQS_ENABLED` fixes `offered`, and with RFQs
+on `retention` is introduction custody's disclosure of
+`REGISTRY_INTRODUCTION_RETENTION_SECONDS`. Those settings, and the rest of the RFQ
+settings, are [buyer compute RFQs' configuration](../buyer-compute-rfqs/configuration.md).
+
 The umbrella chart enables the compute registry by default and keeps the
 `api-credits-registry` alias disabled. Enabling the alias instantiates the same
 schema-opaque registry chart a second time. The compute instance selects
@@ -49,6 +55,69 @@ packaged in the registry image, but each process loads exactly one. Identity,
 credential Secret, descriptor, `secretProfile`, Service, and PVC values are
 instance-local. `global.registryIdentity` configures
 the compute storefront's trust pin and does not constrain the alias signer.
+
+## Account issuers
+
+`REGISTRY_ACCOUNT_ISSUERS` pins the account services whose account certificates the
+registry's admission core authenticates
+([A registry pins the keys of the account issuers it trusts](spec.md#requirement-a-registry-pins-the-keys-of-the-account-issuers-it-trusts);
+[marketplace identity, "Account certificates"](../marketplace-identity/architecture.md#account-certificates)).
+It is a JSON list, empty when unset, so by default the registry trusts no issuer and
+refuses every certificate:
+
+```
+REGISTRY_ACCOUNT_ISSUERS='[{
+  "issuer": "https://accounts.example.net",
+  "audience": "urn:arkhai:market",
+  "keys": [{"kty": "OKP", "crv": "Ed25519", "kid": "2026-12-a", "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}],
+  "max_lifetime_seconds": 3600
+}]'
+```
+
+Each entry names an `https` issuer, the audience its certificates carry, its Ed25519
+public keys as JWKs each with a `kid`, and an optional integer `max_lifetime_seconds`
+of at least 2100 — the 30-minute issuance plus the default 300-second request skew,
+for an issuer whose clock runs ahead — 3600 when absent. Startup refuses, naming
+`REGISTRY_ACCOUNT_ISSUERS`, the entry's position and its issuer, a malformed entry or
+an unknown member, a duplicate issuer, an issuer whose scheme is not `https`, a key
+that is not an Ed25519 JWK or has no `kid`, a `kid` repeated within the entry, and a
+bound that is not an integer of at least 2100; it refuses a value that is not a list,
+and more than 64 entries, the most a descriptor states (`market_core.MAX_ACCOUNT_ISSUERS`).
+The registry binds the issuers to its admission core at startup, with its signer, and
+states their URLs in the descriptor's `accountIssuers`.
+
+The keys are public configuration, in the registry's profile and the chart's values,
+never in a Secret: the registry trusts a key because its own configuration names it
+([`messaging.md`, "Trust comes from configured public keys"](../../../docs/guidance/engineering/messaging.md#trust-comes-from-configured-public-keys)),
+and verifies every certificate offline, never against a key set fetched from the
+issuer's `jwks_uri`, which would let the issuer change what the registry trusts
+without its configuration changing. An issuer rotates its key by overlap: it announces
+the next key, the operator lists it beside the current one, the issuer signs with it,
+and the operator removes the old key once the longest certificate lifetime has passed;
+a compromised key is removed by the operator's own edit
+([the operator handbook, "Registry account issuers"](../../../docs/operator-handbook.md#registry-account-issuers)).
+
+The registry chart renders the setting into its ConfigMap's profile from
+`config.accountIssuers`, a map from each issuer URL to its entry without `issuer`,
+default `{}`, as one JSON list sorted by URL, each key becoming its entry's `issuer`
+and a `null` entry left out, so an overlay changes or removes one issuer
+([`helm.md`, "Key a value that overlays change per entry; do not list it"](../../../docs/guidance/engineering/helm.md#key-a-value-that-overlays-change-per-entry-do-not-list-it)):
+
+```yaml
+registry:
+  config:
+    accountIssuers:
+      "https://accounts.example.net":
+        audience: "urn:arkhai:market"
+        keys:
+          - {kty: OKP, crv: Ed25519, kid: "2026-12-a", x: "<the issuer's public key>"}
+```
+
+The chart's values schema leaves the entries untyped, since the chart passes them
+through and the registry refuses at startup what it does not accept
+([`helm.md`, "A chart's values schema types the chart's own values"](../../../docs/guidance/engineering/helm.md#a-charts-values-schema-types-the-charts-own-values)).
+Only the VM lane's registries pin an issuer, the account double's, through the
+profile `dev-env/registry/config-account-lane.env`.
 
 ## The registry's time source
 

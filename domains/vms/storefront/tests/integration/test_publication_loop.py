@@ -2494,6 +2494,109 @@ async def test_a_clause_s_deadline_publishes_where_the_pool_supplies_none(
     assert all(item["detail"].endswith("no delivery deadline") for item in refusals)
 
 
+async def test_a_pool_deadline_below_the_clause_s_caps_every_payment_option_and_is_reported(tmp_path):
+    """The pool supplies 900 seconds and each payment clause configures 1200:
+    the once option, through the payments builder, and both recurring ones,
+    through the preset helper, publish 900, and the cycle's report names each
+    lowered clause under the candidate's site and pool."""
+    async with recurring_world(
+        tmp_path, pool_deadline=900, published=recurring_clauses(delivery_deadline_seconds=1200),
+    ) as world:
+        report = await world.publish()
+        validate_cycle_report(report)
+        ((_listing_id, listing),) = (await _listings(world.app)).items()
+
+    payments = [option for option in listing["settlement_options"]
+                if option["settlement"]["schema"] == RECURRING_MECHANISM]
+    assert len(payments) == 3
+    assert {option["lifecycle"]["delivery_deadline_seconds"] for option in payments} == {900}
+    capped = [item for item in report["actions"] if item.get("reason") == "delivery_deadline_capped_by_pool"]
+    assert len(capped) == 3
+    assert {(item["configured_seconds"], item["published_seconds"], item["mechanism"]) for item in capped} == {
+        (1200, 900, RECURRING_MECHANISM),
+    }
+    assert all(item["site_id"] and item["pool_id"] for item in capped)
+
+
+def _payment_deadlines(listing: dict) -> set:
+    return {option["lifecycle"].get("delivery_deadline_seconds") for option in listing["settlement_options"]
+            if option["settlement"]["schema"] == RECURRING_MECHANISM}
+
+
+@pytest.mark.parametrize(("projected", "published", "capped"), [(900, 900, 3), (None, 1200, 0)],
+                         ids=["pool-caps", "pool-projects-none"])
+async def test_the_site_s_projected_pool_deadline_caps_the_clause_s(tmp_path, projected, published, capped):
+    """The port reads the deadline the site projects for the pool from the
+    storefront's projection state: 900 caps each payment clause's 1200, which
+    the cycle reports, and a pool projecting none publishes the clause's own."""
+    async with recurring_world(
+        tmp_path, projected={"bounded": projected},
+        published=recurring_clauses(delivery_deadline_seconds=1200),
+    ) as world:
+        report = await world.publish()
+        validate_cycle_report(report)
+        ((_listing_id, listing),) = (await _listings(world.app)).items()
+
+    assert _payment_deadlines(listing) == {published}
+    reports = [item for item in report["actions"] if item.get("reason") == "delivery_deadline_capped_by_pool"]
+    assert len(reports) == capped
+    assert all(item["pool_id"] == "bounded" for item in reports)
+
+
+async def test_a_pool_whose_projected_deadline_cannot_be_read_is_held_and_the_other_publishes(tmp_path):
+    """A string where the deadline's seconds belong is not an omission: that
+    pool is unresolvable, so nothing is derived for it and the cycle names it,
+    and its clauses' 1200 is never published uncapped; the site's other pool
+    publishes its capped 900."""
+    async with recurring_world(
+        tmp_path, projected={"bounded": 900, "unreadable": "1800"},
+        published=recurring_clauses(delivery_deadline_seconds=1200),
+    ) as world:
+        report = await world.publish()
+        validate_cycle_report(report)
+        listings = await _listings(world.app)
+
+    assert len(listings) == 1
+    ((_listing_id, listing),) = listings.items()
+    assert listing["listing_resource"]["pool_id"] == "bounded"
+    assert _payment_deadlines(listing) == {900}
+    held = [item for item in report["actions"] if item.get("pool_id") == "unreadable"]
+    assert held and all("pool_delivery_deadline_unreadable" in json.dumps(item) for item in held)
+
+
+def _short_window(clause: dict) -> dict:
+    """``clause`` with a dispute window of 3000 seconds, short of a 3000-second
+    deadline plus the authority's 60-second minimum."""
+    return {**clause, "mechanism_input": {**clause["mechanism_input"], "dispute_window_seconds": 3000}}
+
+
+async def test_an_option_whose_window_cannot_cover_the_pool_s_deadline_is_refused_alone_on_either_path(
+    tmp_path,
+):
+    """The pool supplies 3000 seconds to clauses stating none. The once and the
+    on-demand clause's windows of 3000 cannot cover it: each option is omitted
+    with its refusal in the cycle's report, while the Alkahest option and the
+    spot option, whose window covers it, publish on the same listing."""
+    alkahest, once, on_demand, spot = recurring_clauses()
+    async with recurring_world(
+        tmp_path, pool_deadline=3000, published=[alkahest, _short_window(once), _short_window(on_demand), spot],
+    ) as world:
+        report = await world.publish()
+        validate_cycle_report(report)
+        ((_listing_id, listing),) = (await _listings(world.app)).items()
+
+    schemas = [option["settlement"]["schema"] for option in listing["settlement_options"]]
+    assert sorted(schemas) == sorted(["alkahest.v1", RECURRING_MECHANISM])
+    (published,) = [option for option in listing["settlement_options"]
+                    if option["settlement"]["schema"] == RECURRING_MECHANISM]
+    assert "period" in published["settlement"]
+    assert published["lifecycle"]["delivery_deadline_seconds"] == 3000
+    refusals = [item for item in report["actions"] if item.get("reason") == "dispute_window_before_delivery_deadline"]
+    assert len(refusals) == 2
+    assert {item["mechanism"] for item in refusals} == {RECURRING_MECHANISM}
+    assert not [item for item in report["actions"] if item.get("reason") == "payload_unbuildable"]
+
+
 @pytest.mark.parametrize("recurring", [None, {"period": "PT15M", "reserve_ahead_seconds": 1800}],
                          ids=["once", "recurring"])
 async def test_a_clause_naming_approval_window_publishes_through_listing_derivation(

@@ -5,9 +5,9 @@
 IMAGE_SUFFIX ?=
 REPO_ROOT := ..
 
-.PHONY: build build-payments-lane-double build-mediation-lane-double
+.PHONY: build build-payments-lane-double build-mediation-lane-double build-account-lane-double
 
-build: build-payments-lane-double build-mediation-lane-double ## Build every lane double's image
+build: build-payments-lane-double build-mediation-lane-double build-account-lane-double ## Build every lane double's image
 
 # The lanes' payments double.
 build-payments-lane-double: ## Build the payments double's image
@@ -20,3 +20,9 @@ build-mediation-lane-double: ## Build the mediation double's image
 	docker build --ulimit nofile=65536:65536 \
 		-f mediation-lane-double/Dockerfile \
 		-t arkhai:mediation-lane-double$(IMAGE_SUFFIX) $(REPO_ROOT)
+
+# The VM lane's account service double.
+build-account-lane-double: ## Build the account double's image
+	docker build --ulimit nofile=65536:65536 \
+		-f account-lane-double/Dockerfile \
+		-t arkhai:account-lane-double$(IMAGE_SUFFIX) $(REPO_ROOT)

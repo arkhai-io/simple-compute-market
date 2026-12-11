@@ -131,19 +131,26 @@ invocation is abandoned and reported.
 ### Requirement: Delivery fires once per reveal and re-delivery is explicit
 
 Seller-side delivery MUST be dispatched at most once per introduction, by the
-introduction start that completes its reveal, whether that is the first start or a new
-start after one whose completion failed. Once completion succeeds, the start MUST claim
-the introduction's seller-side delivery with a write that succeeds for exactly one
-caller, and only the start that claims it MUST dispatch; an exact replay, a subsequent
-read of the durable reveal, or any other start, concurrent or later, MUST NOT dispatch
-again. The claim records that dispatch was scheduled, not that a sink received it: a
-dispatch lost before it ran, or failed at every sink, is recovered only by re-delivery.
-Each side MUST offer an explicit operator action that re-delivers an already-revealed
-introduction, and no counterparty request MUST cause a side's sinks to send again.
+introduction start that completes its reveal, whether that is the first start, an exact
+retry of a start whose completion failed, or a new start after it. Once completion
+succeeds, the start MUST claim the introduction's seller-side delivery with a write that
+succeeds for exactly one caller, and only the start that claims it MUST dispatch; an
+exact retry of a start that completed, a subsequent read of the durable reveal, or any
+other start, concurrent or later, MUST NOT dispatch again. The claim records that
+dispatch was scheduled, not that a sink received it: a dispatch lost before it ran, or
+failed at every sink, is recovered only by re-delivery. Each side MUST offer an explicit
+operator action that re-delivers an already-revealed introduction, and no counterparty
+request MUST cause a side's sinks to send again.
 
-An exact replay of a start whose completion failed MUST answer its recorded outcome and
-MUST NOT complete the reveal; a new start, with a fresh request identity, completes it.
-The failed start's answer MUST say that starting the introduction again completes it.
+An introduction start MUST be declared `RERUN`, so its response body, which holds a
+counterparty's contact, is never recorded for replay. Completing a reveal whose completion
+failed MUST remain the buyer's, by a start of its own: an exact retry of the failed start
+runs the start again under current authorization and completes the reveal, as a new start
+with a fresh request identity does, dispatching the seller's side once through the same
+claim. The failed start's answer MUST say that starting the introduction again completes
+it. A start whose introduction already holds a record MUST take the seller's contact from
+that record before any contact is resolved from configuration, so a later change to the
+configured contact does not turn an applied start's replay into a refusal.
 
 An introduction whose contact payloads have been deleted MUST NOT be delivered: an
 introduction start that finds the payloads already deleted MUST NOT deliver, and an
@@ -154,10 +161,16 @@ the reveal from payloads it read before the deletion committed preceded the dele
 the one dispatch it claims belongs to it even if the deletion commits before that dispatch
 is scheduled.
 
+#### Scenario: An applied start is replayed after the seller's contact changed
+
+- **WHEN** an introduction start completes its reveal and loses its answer, the operator
+  then changes the seller's configured contact, and the start's exact replay arrives
+- **THEN** the replay is answered from the stored reveal, dispatches nothing, and is not
+  refused for the changed contact
+
 #### Scenario: The reveal request is retried
 
-- **WHEN** a buyer retries an introduction start and the retry is served as an exact
-  replay
+- **WHEN** a buyer repeats a completed introduction start as an exact retry
 - **THEN** no additional delivery occurs on either side
 
 #### Scenario: A reveal's first completion failed
@@ -169,9 +182,11 @@ is scheduled.
 
 #### Scenario: A failed start is replayed exactly
 
-- **WHEN** a start whose completion failed and answered 503 is resent as an exact replay
-- **THEN** the replay answers the recorded 503
-- **AND** nothing is completed or delivered
+- **WHEN** a start whose completion failed and answered 503 is resent as an exact retry
+- **THEN** the retry runs the start again, completes the reveal and answers it
+- **AND** the seller's side is dispatched once, by that retry, and no later start
+  dispatches again
+- **AND** no copy of the revealed contact is held for replay
 
 #### Scenario: Two starts complete a reveal concurrently
 
@@ -369,7 +384,8 @@ agreement by shape, and the mechanism receives dispatch as an injected callable.
 A seller-side webhook instance MAY be configured to sign each request with the
 storefront's marketplace signer, so the receiving API can verify the sender against
 the storefront principal it already trusts rather than relying on the secrecy of its
-URL. Signing material MUST reach the sink from the storefront's composition, never
+URL. A signed delivery MUST cover the configured endpoint's target URI, so a delivery
+signed for one receiver fails verification at another. Signing material MUST reach the sink from the storefront's composition, never
 through sink settings, and a signing instance MUST be refused when constructed in a
 process that has no marketplace signer.
 
@@ -379,6 +395,11 @@ process that has no marketplace signer.
 - **THEN** the request carries a signature the receiver can verify against the
   storefront's public principal
 - **AND** the request body is the same delivery event an unsigned instance sends
+
+#### Scenario: A signed delivery is sent to another receiver
+
+- **WHEN** a signed delivery made for one endpoint is replayed to a different receiver
+- **THEN** that receiver's verification fails because the covered target URI is not its own
 
 #### Scenario: A buyer configures signing
 
@@ -405,3 +426,45 @@ configuration.
 
 - **WHEN** an instance named `webhook` states `sink = "file"`
 - **THEN** construction fails naming the instance
+
+### Requirement: A sink delivers any deliverable
+
+A sink MUST deliver what it is handed through `rendered`, `payload()` and `reference` alone, so that one installed sink serves both a revealed introduction and an event. A delivery event's `reference` MUST be its obligation reference, and an event's MUST be its subject as `<type>:<id>`. A sink failing on what it is handed MUST be reported as any sink failure is.
+
+#### Scenario: One sink serves an introduction and an event
+
+- **WHEN** the same configured mail sink is handed a revealed introduction and a `provisioning.lease_release_failed` event
+- **THEN** it sends each one's rendering, its subject naming each one's reference
+
+#### Scenario: An installed sink reads only the obligation reference
+
+- **WHEN** an installed sink that reads `obligation_ref` is handed an event
+- **THEN** that delivery fails, reported by the exception's class, and its deliveries of introductions are unaffected
+
+### Requirement: A signing webhook signs as its composition says
+
+A signing webhook MUST take the role and operation it signs as from the composition that builds it, not from constants, so that each service signs its deliveries as itself.
+
+#### Scenario: The provisioning service signs a webhook delivery
+
+- **WHEN** the provisioning service delivers an event through a webhook configured with `sign = true`
+- **THEN** the request is signed with the provisioning service's identity under the role and operation its composition names
+
+### Requirement: Configured sinks receive the events their routes select
+
+The delivery kit's event-sink consumer MUST hand each event its routes select to each selected sink, recording each sink's outcome as that destination's delivery state, and MUST hand an event whose delivery to a sink is abandoned to the configured finally sink. A sink no longer enabled, whose routes are no longer configured, MUST have every event its consumer had not read when it was retired handed to the finally sink for it.
+
+#### Scenario: A sink is replaced before the consumer reads an event
+
+- **WHEN** an event commits under a route naming one sink, and before the consumer reads it the service starts with that sink and its route replaced by another sink and a route naming it
+- **THEN** the event is abandoned to the finally sink for the replaced sink, and the new sink receives only events committed after it
+
+#### Scenario: An event matches a route
+
+- **WHEN** an event is recorded that a route selecting two sinks matches
+- **THEN** both sinks receive it once each, and each sink's outcome is that destination's delivery state
+
+#### Scenario: A sink is down past the maximum age
+
+- **WHEN** a selected sink fails every delivery of an event past the consumer's maximum age
+- **THEN** that delivery is abandoned and the event is written to the finally sink, the log unless configured otherwise

@@ -47,6 +47,8 @@ draws a scenario following this:
 |---|---|---|
 | Lease watchdog | `POST /api/v1/system/lease-watchdog/pause`, answering `paused` and `at_gate` (`WorkerPauseResponse`) | `POST /api/v1/system/check-leases` |
 | Fulfillment convergence | `POST /api/v1/system/fulfillment-convergence/pause`, answering `paused` and `at_gate` (`WorkerPauseResponse`) | `POST /api/v1/system/fulfillment-convergence/advance-cycle` |
+| Provisioning event delivery (`EventDeliveryWorker`: every event consumer's cycle, then pruning; the pause also holds the inline delivery a command or lease-watchdog cycle asks for) | `POST /api/v1/system/event-delivery/pause`, answering `paused` and `at_gate` (`WorkerPauseResponse`) | `POST /api/v1/system/event-delivery/run-cycle` |
+| Capacity-reservation watchdog (expires uncommitted holds) | `POST /api/v1/system/capacity-reservation-watchdog/pause`, answering `paused` and `at_gate` (`WorkerPauseResponse`) | `POST /api/v1/system/capacity-reservation-watchdog/run-cycle` |
 | VM storefront loops (`publication`, `capacity-events`, `site-projections`, `deal-servicing`, `delivery-recovery`, `payment-reconciliation`, `settlement-servicing`, `negotiation-watchdog`, `introduction-retention` while contact exchange is enabled, and `alkahest-chain-probe` while an Alkahest section is configured) | `POST /api/v1/admin/lifecycle/pause`, which holds them all | `POST /api/v1/admin/lifecycle/<loop>/run-cycle`, previewed by `.../<loop>/dry-run` for `publication`, `capacity-events`, and `introduction-retention` |
 | Bare-metal storefront loops (`publication`, `site-projections`, `deal-servicing`, `delivery-recovery`, `payment-reconciliation`, `settlement-servicing`, `negotiation-watchdog`, `introduction-retention` while contact exchange is enabled, and `alkahest-chain-probe` while Alkahest is composed) | `POST /api/v1/admin/lifecycle/pause`, which holds them all | `POST /api/v1/admin/lifecycle/<loop>/run-cycle`, previewed by `.../<loop>/dry-run` for `publication` and `introduction-retention`; the `bare-metal-storefront publish` command is a client of the `publication` step and its preview |
 | API-credit storefront loops (`capacity-events`, `settlement-servicing`, `negotiation-watchdog`, `payment-reconciliation` while Arkhai payments is composed, `alkahest-chain-probe` while Alkahest is composed, and `listing-seed` while a seed listing is configured) | `POST /api/v1/admin/lifecycle/pause`, which holds them all | `POST /api/v1/admin/lifecycle/<loop>/run-cycle`, previewed by `.../capacity-events/dry-run` |
@@ -83,8 +85,12 @@ refused between steps.
 
 Every scenario module a compute pipeline lane selects holds its lane's timers for the
 whole module: the storefront's lifecycle loops, provisioning's fulfillment convergence,
-and its lease watchdog, and in the VM lane also Alice's storefront loops, since her
-publication cycle writes to registries other modules read. Holding every timer the
+its lease watchdog, its event delivery and its capacity-reservation watchdog, the
+lifecycle loops of every registry the lane runs (its RFQ deadline worker, its
+introduction retention sweep and its introduction re-encryption), since lane time moves
+every registry's clock, and in
+the VM lane also Alice's storefront loops, since her publication cycle writes to
+registries other modules read, and Alice's provisioning timers. Holding every timer the
 lane's stages can meet, rather than those an author judges a module depends on, is
 what keeps a loop no one thought of from racing an observation. The module takes the
 lane's hold fixtures with `usefixtures`, listed first so they are released last. A hold
@@ -96,6 +102,21 @@ operator runs by hand, keeps the holds it has; and one under `scenarios/core/` r
 only the dev chain and messages no storefront or provisioning service, so it takes
 none.
 
+With event delivery held, a lease's signed end report and its capacity-released
+callback leave the site only by a step, as
+[`system-tests.md`, "A scenario is a sequence of state changes"](../engineering/system-tests.md#a-scenario-is-a-sequence-of-state-changes)
+asks; what the provisioning service records and sends is
+[`physical-provisioning`'s companion](../../../openspec/specs/physical-provisioning/architecture.md).
+A stage that needs a site's report or release to reach its storefront steps one
+event-delivery cycle (`deliver_site_events`) and reads the storefront once, never
+waiting for it. The VM lane's cleanup, which releases every reservation through the
+site's release route, steps one more cycle inside the hold, so the lease ends it
+records are sent within the module, never during the next. A stage reads a deal's
+site reports through a servicing step, whose recovery reads the site's lease, not
+through a pushed report: a storefront refuses a report for a reservation it holds no
+deal on, which parks the site's lease-end report destination until an operator
+resumes it.
+
 With convergence held, a stage makes each transition convergence would make. A buy
 scenario runs `market buy` in the background through `buy_to_ready`
 (`e2e-tests/tests/e2e/roles/helpers/buy.py`): it waits for the buy's escrow and
@@ -104,12 +125,21 @@ convergence to `active`, and waits for the buy to end `ready`. A foreground buy 
 block on a convergence cycle no one steps. On any failure the helper terminates and
 reaps the buy it started, so a failed stage leaves no buyer polling the stack.
 
-The hold helpers are `storefront_loops_held`, `fulfillment_convergence_held`, and
-`lease_watchdog_held` in `e2e-tests/tests/e2e/roles/helpers/compute_deal.py`; each
-compute lane's `conftest.py` builds its fixtures of the same names on them, and the VM
-lane adds `alice_loops_held` for Alice's storefront. A stage reads a hold back through
-live system status (`assert_storefront_loops_held`, `assert_lease_watchdog_held`), so a
-module that lost its hold fails rather than racing a timer. A lane's cleanup fixtures
+The hold helpers are `storefront_loops_held`, `fulfillment_convergence_held`,
+`lease_watchdog_held`, `event_delivery_held`, `capacity_reservation_watchdog_held` and
+`registry_loops_held` in `e2e-tests/tests/e2e/roles/helpers/compute_deal.py`; each
+compute lane's `conftest.py` builds its fixtures of the same names on them, its
+`registry_loops_held` holding every registry its run's `lane_time` section names
+(`registry_admins_from` in `helpers/lane_time.py`), and the VM lane adds
+`alice_loops_held` for Alice's storefront and `alice_provisioning_held`, which holds
+Alice's provisioning service's four timers through the same helpers. A stage reads a
+hold back through live system status (`assert_storefront_loops_held`,
+`assert_lease_watchdog_held`, `assert_event_delivery_held`), so a module that lost
+its hold fails rather than racing a timer. A stage shared with a module no lane selects, such as the
+canonical deal's teardown completion, which the real-host modules reuse without an
+event-delivery hold, steps event delivery without asserting its hold: a manual cycle
+waits for any timer cycle of the same consumer, so the read after it is current
+either way. A lane's cleanup fixtures
 are not autouse: pytest sets an autouse fixture up first and so finalises it after the
 holds, so each module lists its cleanup after its holds, and the holds keep the timers
 stopped while the cleanup runs. `e2e-tests/tests/unit/test_scenario_holds.py` refuses,

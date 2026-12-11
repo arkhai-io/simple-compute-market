@@ -6,12 +6,24 @@ import re
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    StrictBool,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
 
 _ED25519_IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
 _EIP191_IDENTIFIER = re.compile(r"0x[0-9a-f]{40}")
 _AUTHORITY_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_.:-]*")
 _SCHEMA_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+-]*")
+
+#: The most account issuers a descriptor states, and so a registry trusts.
+MAX_ACCOUNT_ISSUERS = 64
 
 
 class _StrictCarrier(BaseModel):
@@ -73,8 +85,53 @@ class RegistrySchemaDescriptor(_StrictCarrier):
     version: str = Field(min_length=1, max_length=64, pattern=_SCHEMA_TOKEN.pattern)
 
 
+class RegistryWriteAdmission(_StrictCarrier):
+    """Whether the registry's writes need a grant: an operator's write key, or an
+    account on a route that grants to accounts."""
+
+    gated: StrictBool
+
+
+class RegistryRfqRetention(_StrictCarrier):
+    """How long the registry keeps an introduction's contacts once revealed:
+    introduction custody's disclosure of its retention window, which every reveal
+    carries too. ``basis`` and ``scope`` are custody's enumerated terms, carried
+    here as tokens so the descriptor states the host's value without restating
+    custody's vocabulary."""
+
+    window_seconds: StrictInt = Field(ge=1)
+    basis: str = Field(min_length=1, max_length=64, pattern=_SCHEMA_TOKEN.pattern)
+    scope: str = Field(min_length=1, max_length=64, pattern=_SCHEMA_TOKEN.pattern)
+
+
+class RegistryRfqs(_StrictCarrier):
+    """Whether the registry offers RFQs; ``offered`` fixes which fields follow.
+
+    A registry offering RFQs states the retention of the introductions they
+    lead to, so a party learns the window before it signs a write; one that does
+    not states nothing else.
+    """
+
+    offered: StrictBool
+    retention: RegistryRfqRetention | None = None
+
+    @model_validator(mode="after")
+    def validate_retention_follows_offered(self) -> RegistryRfqs:
+        if self.offered and self.retention is None:
+            raise ValueError("a registry offering RFQs states their introductions' retention")
+        if not self.offered and "retention" in self.model_fields_set:
+            raise ValueError("a registry not offering RFQs states no retention")
+        return self
+
+
 class RegistryDescriptor(_StrictCarrier):
-    """One operator-authored registry description on the public wire."""
+    """One operator-authored registry description on the public wire.
+
+    ``accountIssuers``, ``writeAdmission`` and ``rfqs`` are each the registry's own
+    statement, always present and kept apart: the issuers it authenticates accounts
+    from, an empty list when it trusts none; whether its writes need a grant; and
+    whether it offers RFQs.
+    """
 
     access: RegistryAccess
     authority: RegistryAuthorityDescriptor
@@ -86,6 +143,9 @@ class RegistryDescriptor(_StrictCarrier):
         max_length=256,
     )
     schema_identity: RegistrySchemaDescriptor = Field(alias="schema")
+    account_issuers: tuple[str, ...] = Field(alias="accountIssuers", max_length=MAX_ACCOUNT_ISSUERS)
+    write_admission: RegistryWriteAdmission = Field(alias="writeAdmission")
+    rfqs: RegistryRfqs
     # Interface-owned public advertisement copies are opaque to core.
     recommended_dispute_authorities: list[dict[str, JsonValue]] | None = Field(
         default=None, alias="recommendedDisputeAuthorities"
@@ -97,6 +157,17 @@ class RegistryDescriptor(_StrictCarrier):
         cls, value: list[dict[str, JsonValue]] | None
     ) -> list[dict[str, JsonValue]] | None:
         return value or None
+
+    @field_validator("account_issuers")
+    @classmethod
+    def validate_account_issuers(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        for issuer in value:
+            parsed = urlsplit(issuer)
+            if parsed.scheme != "https" or not parsed.netloc or len(issuer) > 2_048:
+                raise ValueError("a registry account issuer must be an https URL")
+        if len(set(value)) != len(value):
+            raise ValueError("registry account issuers must be unique")
+        return value
 
     @field_validator("base_url")
     @classmethod

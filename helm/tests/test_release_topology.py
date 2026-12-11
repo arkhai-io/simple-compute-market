@@ -973,6 +973,7 @@ _REGISTRY_SETTINGS = {
     "REGISTRY_AUTHORITY_IDENTIFIER",
     "REGISTRY_AUTHORITY_CREDENTIAL_FILE",
     "REGISTRY_FILTER_SPEC_PATH",
+    "REGISTRY_ACCOUNT_ISSUERS",
     "REGISTRY_DESCRIPTOR_BASE_URL",
     "REGISTRY_DESCRIPTOR_DISPLAY_NAME",
     "REGISTRY_DESCRIPTOR_OPERATOR_IDENTITY",
@@ -983,6 +984,7 @@ _REGISTRY_SETTINGS = {
     "ROOT_PATH",
     "REGISTRY_REQUIRE_READ_API_KEY",
     "REGISTRY_REQUIRE_WRITE_API_KEY",
+    "REGISTRY_RFQS_ENABLED",
 }
 
 
@@ -993,8 +995,9 @@ def test_each_registry_renders_its_settings_as_a_profile_and_sets_only_the_resol
     specification into its own `config-production.env`, mounted under the
     configuration directory, and its pod environment holds only the two
     resolver variables. The settings nothing reads are not rendered. The local
-    release's own secret profile, its administrator key, is cleared here."""
-    manifest = _release_one({"api-credits-registry": {"enabled": True},
+    release's own secret profile, its administrator key and custody's keyset, is
+    cleared here."""
+    manifest = _release_one({"api-credits-registry": {"enabled": True, "secretProfile": {"secretName": "", "profile": ""}},
                              "registry": {"secretProfile": {"secretName": "", "profile": ""}}})
     expected = {
         "registry": {
@@ -1020,11 +1023,16 @@ def test_each_registry_renders_its_settings_as_a_profile_and_sets_only_the_resol
         assert profile["PORT"] == _service_url(manifest, name).rsplit(":", 1)[1]
         assert profile["REGISTRY_REQUIRE_READ_API_KEY"] == profile["REGISTRY_REQUIRE_WRITE_API_KEY"] == "false"
         assert profile["ROOT_PATH"] == "" and profile["HOST"] == "0.0.0.0" and profile["LOG_LEVEL"] == "info"
+        assert profile["REGISTRY_ACCOUNT_ISSUERS"] == "[]"
         # The credential file the profile names is the Secret key the pod mounts.
         mount = re.search(r'- name: registry-identity\n\s+mountPath: "?([^"\n]+)"?', deployment)
         item = re.search(r"- name: registry-identity\n\s+secret:\n.*?\n\s+path: \"?([^\"\n]+)\"?", deployment, re.DOTALL)
         assert mount and item, f"{chart} mounts no signer credential"
         assert profile["REGISTRY_AUTHORITY_CREDENTIAL_FILE"] == f"{mount.group(1)}/{item.group(1)}"
+        # RFQs on, the keyset arriving in the secret profile, so the pod mounts
+        # nothing for it.
+        assert profile["REGISTRY_RFQS_ENABLED"] == "true"
+        assert "custody" not in deployment, f"{chart} mounts something for introduction custody"
 
         assert _resolver_environment(deployment) == {"CONFIG_DIRECTORY": "/app/config", "ACTIVE_PROFILES": "production"}
         lines = {line.strip() for line in deployment.splitlines()}
@@ -1032,6 +1040,25 @@ def test_each_registry_renders_its_settings_as_a_profile_and_sets_only_the_resol
         assert f'name: "{name}-config"' in lines
         assert "secret-profile" not in deployment
         _named(manifest, "ConfigMap", f"{name}-config")
+
+
+def test_every_local_registry_offering_rfqs_layers_the_secret_profile_carrying_the_keyset() -> None:
+    """Each registry of the local release, the API-credit alias where enabled,
+    offers RFQs and layers the secret profile `topology-secrets` writes with
+    introduction custody's keyset line, so none starts without one."""
+    manifest = _release_one({"api-credits-registry": {"enabled": True}})
+    script = (UMBRELLA / "scripts" / "topology-secrets.sh").read_text()
+    assert "REGISTRY_INTRODUCTION_CUSTODY_KEYSET" in script
+    assert 'apply arkhai-registry-runtime "config-admin.env=' in script
+    for chart in ("registry", "api-credits-registry"):
+        assert _registry_profile(manifest, chart)["REGISTRY_RFQS_ENABLED"] == "true"
+        deployment = _source(manifest, f"charts/{chart}/templates/deployment.yaml")
+        assert _resolver_environment(deployment)["ACTIVE_PROFILES"] == "production,admin", chart
+        assert re.search(
+            r'- name: secret-profile\n\s+secret:\n\s+secretName: "arkhai-registry-runtime"\n\s+items:\n'
+            r'\s+- key: "config-admin\.env"',
+            deployment,
+        ), chart
 
 
 def test_a_values_file_stating_settings_nothing_reads_renders() -> None:
@@ -1137,15 +1164,39 @@ print(json.dumps(settings))
 """
 
 
+# The identity kit's development account issuer, as an operator pins it with a
+# bound of the minimum: a public development fixture, never for a public network.
+_ACCOUNT_ISSUER = {
+    "issuer": "https://accounts.example.net",
+    "audience": "urn:arkhai:market",
+    "keys": [{"kty": "OKP", "crv": "Ed25519", "kid": "development-2026-12-a",
+              "x": "KC3b4dm2N575QvchJOvTJlCX_RAwpMGXVXGsfKjsMcg"}],
+    "max_lifetime_seconds": 2100,
+}
+
+
+#: The registry's introduction custody keyset line, as the Compose stacks'
+#: development secret profile states it; a public value, never for a public network.
+_DEVELOPMENT_KEYSET_LINE = next(
+    line
+    for line in (Path(__file__).resolve().parents[2] / "dev-env/registry/config-introduction-custody.env")
+    .read_text(encoding="utf-8")
+    .splitlines()
+    if line.startswith("REGISTRY_INTRODUCTION_CUSTODY_KEYSET=")
+)
+
+
 def test_the_rendered_registry_profile_loads_with_the_registry_loader() -> None:
     """Release 1's rendered profile, and a secret profile after it, read by the
     registry's own loader. Every rendered setting differs from the registry's
     default, so a line it dropped would show; the display name holds a newline
     and the sequences a single-quoted dotenv value decodes, a backslash pair and
-    a backslashed quote. Each value arrives as given, the dispute authorities as
-    the list, and the secret profile both adds a key and overrides one the
-    rendered profile states. The migration's loader reads the same database URL
-    and log level from them."""
+    a backslashed quote. Each value arrives as given, the dispute authorities and
+    the account issuers each as the list, and the secret profile both adds a key and overrides one the
+    rendered profile states. RFQs render on, and the secret profile carries the
+    keyset they need, as the Compose stacks' development secret profile states
+    it. The migration's loader reads the same database URL and log level from
+    them."""
     python = os.environ.get("REGISTRY_PYTHON")
     if not python:
         print("skip: REGISTRY_PYTHON unset; the registry loader check did not run")
@@ -1155,16 +1206,22 @@ def test_the_rendered_registry_profile_loads_with_the_registry_loader() -> None:
         "registry": {
             "descriptor": {"displayName": awkward, "accessAcquisitionPointer": "https://registry.example/access"},
             "service": {"port": 8081},
-            "config": {"rootPath": "/registry", "logLevel": "debug", "requireReadApiKey": True, "requireWriteApiKey": True},
+            "config": {
+                "rootPath": "/registry", "logLevel": "debug", "requireReadApiKey": True, "requireWriteApiKey": True,
+                "accountIssuers": {
+                    _ACCOUNT_ISSUER["issuer"]: {key: value for key, value in _ACCOUNT_ISSUER.items() if key != "issuer"},
+                },
+            },
         }
     }
     manifest = _release_one(overlay)
     text = _block(_source(manifest, "charts/registry/templates/configmap.yaml"), "config-production.env")
     with tempfile.TemporaryDirectory() as directory:
         Path(directory, "config-production.env").write_text(text + "\n", encoding="utf-8")
-        # A placeholder key, never a real one.
+        # A placeholder key, never a real one, and the public development keyset.
         Path(directory, "config-keys.env").write_text(
-            "REGISTRY_ADMIN_API_KEY='placeholder-admin-key'\nLOG_LEVEL='warning'\n", encoding="utf-8"
+            f"REGISTRY_ADMIN_API_KEY='placeholder-admin-key'\nLOG_LEVEL='warning'\n{_DEVELOPMENT_KEYSET_LINE}\n",
+            encoding="utf-8",
         )
         loaded = subprocess.run(
             [python, "-c", _REGISTRY_PROBE, directory, "production,keys"],
@@ -1196,10 +1253,13 @@ def test_the_rendered_registry_profile_loads_with_the_registry_loader() -> None:
     assert settings["registry_descriptor_access_acquisition_pointer"] == "https://registry.example/access"
     assert settings["port"] == 8081 and settings["root_path"] == "/registry"
     assert settings["require_read_api_key"] is True and settings["require_write_api_key"] is True
+    assert settings["account_issuers"] == [_ACCOUNT_ISSUER]
     # The secret profile, layered after the rendered one, adds the key and wins
     # on the setting both state.
     assert profile["LOG_LEVEL"] == "debug" and settings["log_level"] == "warning"
     assert settings["admin_api_key"] == "placeholder-admin-key"
+    assert profile["REGISTRY_RFQS_ENABLED"] == "true" and settings["rfqs_enabled"] is True
+    assert settings["introduction_custody_keyset"] == _DEVELOPMENT_KEYSET_LINE.split("=", 1)[1][1:-1]
     # The migration init container reads the same profiles through its own
     # loader, and finds the database the application serves.
     assert settings["migration"] == {"database_url": profile["DATABASE_URL"], "log_level": "warning"}

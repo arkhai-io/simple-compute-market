@@ -263,7 +263,8 @@ class SellerServicing:
 
         A deal is open until the seller list's rule would call it ended: a
         recorded end, its resource proven released, nothing outstanding at
-        either authority in its saved views (``_outstanding``). With no adapter
+        either authority in its saved views and every filing of its own
+        answered (``_outstanding``). With no adapter
         nothing observes its payment again, so a released deal whose part last
         showed no stop stays reported until the adapter is restored; one whose
         dispute authority has no saved view stays reported until one is saved.
@@ -305,7 +306,10 @@ class SellerServicing:
             logger.exception("unserviceable deal %s: its authority views cannot be read", deal.negotiation_id)
             return False
         open_cases = [case.case_ref for case in authority.cases if case.state != "closed"]
-        return not self._outstanding(deal, authority, progress, open_cases, dispute_unobserved=unobserved)
+        return not self._outstanding(
+            deal, authority, progress, open_cases, dispute_unobserved=unobserved,
+            filings=self._filings(deal.negotiation_id),
+        )
 
     async def watch(self, negotiation_id: str):
         deal = await asyncio.to_thread(self._deal, negotiation_id)
@@ -352,13 +356,14 @@ class SellerServicing:
                 delivery = end.read(deal.negotiation_id)
                 selected = end.selected_end(deal.negotiation_id)
             open_cases = [case.case_ref for case in authority.cases if case.state != "closed"]
+            filings = self._filings(deal.negotiation_id)
             state: LifecycleState = authority.state or "unstarted"
             ending: list[EndingCode] = []
             if deal.once_only:
                 state = "running"
             if selected:
                 ending = self._outstanding(
-                    deal, authority, delivery.progress, open_cases, dispute_unobserved=unobserved,
+                    deal, authority, delivery.progress, open_cases, dispute_unobserved=unobserved, filings=filings,
                 )
                 state = "ending" if ending else "ended"
             if authority.state == "repair_required" or delivery.progress == "repair_required":
@@ -369,13 +374,14 @@ class SellerServicing:
                 state=state, ending=ending,
                 deadline=selected.ended_at if selected else authority.deadline or delivery.term_end,
                 parts=authority.parts, has_open_extension=bool(authority.extensions),
-                open_cases=open_cases, filings=self._filings(deal.negotiation_id),
+                open_cases=open_cases, filings=filings,
             ))
         return DealPage(deals=summaries, continuation=continuation)
 
     def _outstanding(
         self, deal: SellerDeal, authority: AuthorityView, progress: PhysicalProgress,
         open_cases: builtins.list[str], *, dispute_unobserved: bool,
+        filings: builtins.list[FilingProgress],
     ) -> builtins.list[EndingCode]:
         """What still keeps a deal with a recorded end from being ended.
 
@@ -393,6 +399,12 @@ class SellerServicing:
         A deal naming a dispute authority of which no view is saved
         (``dispute_unobserved``) has no case known closed, so it is not ended
         until a view of that authority is saved.
+
+        Every journaled filing is the deal's own ``delivery_end``. One the
+        authority has neither accepted nor rejected — unsent, waiting for the
+        Agreement's start, pending or of unknown outcome — may yet open a case
+        that no saved view shows, so the deal is not ended until it is
+        answered. A rejected filing shows repair required instead.
         """
         now = self.clock()
         ending: builtins.list[EndingCode] = []
@@ -407,12 +419,16 @@ class SellerServicing:
             ending.append("case_open")
         if dispute_unobserved:
             ending.append("case_unobserved")
+        if any(not isinstance(filing.outcome, (Accepted, Rejected)) for filing in filings):
+            ending.append("filing_unanswered")
         return ending
 
     async def submit(
         self, command: LifecycleCommand, *, actor: Identity, reason: str | None = None,
     ) -> LifecycleOutcome:
         deal = await asyncio.to_thread(self._deal, command.negotiation_id)
+        if command.kind != "delivery_end" and await asyncio.to_thread(self._recorded, command):
+            return await self._resubmit(deal, command)
         if command.kind == "notice" and "payee" not in deal.entitlements:
             return Rejected(reason="accepted option has no payee entitlement; actual seller non-delivery uses delivery_end")
         if command.kind == "delivery_end":
@@ -425,6 +441,39 @@ class SellerServicing:
                 return Rejected(reason=f"{deal.payment.mechanism} has no Agreement dispute authority")
             if not self.credential_available(binding.authority):
                 return Rejected(reason="repair required: Agreement authority credential is missing")
+            return await submit_dispute(command, binding, self.disputes, self.operations)
+        return await submit_payment(
+            command, PaymentBinding(deal.negotiation_id, deal.payment), self.payments, self.operations,
+        )
+
+    def _recorded(self, command: LifecycleCommand) -> bool:
+        """Whether this exact command is already recorded under its operation key."""
+        digest = hashlib.sha256(canonical_json(command)).hexdigest()
+        with transaction(self.path) as conn:
+            row = conn.execute(
+                "SELECT digest FROM servicing_operations WHERE negotiation_id=? AND operation_key=?",
+                (command.negotiation_id, command.operation_key),
+            ).fetchone()
+        return row is not None and row[0] == digest
+
+    async def _resubmit(self, deal: SellerDeal, command: LifecycleCommand) -> LifecycleOutcome:
+        """Answer a command already recorded under its operation key.
+
+        The checks that govern whether a new submission may be made -- the
+        payee entitlement, the Agreement authority's credential -- passed when it
+        was recorded, and none of them can undo it, so a repeat is answered as the
+        submission it repeats: through its adapter's same-key resolution, or, while
+        the authority's credential is missing and nothing can read its answer, as
+        recorded and pending.
+        """
+        if command.kind in {"dispute", "append"}:
+            binding = deal.dispute_binding
+            assert binding is not None
+            if not self.credential_available(binding.authority):
+                return Pending(reason=(
+                    "this operation key's submission is recorded; its outcome is read once the "
+                    "Agreement authority credential is restored"
+                ))
             return await submit_dispute(command, binding, self.disputes, self.operations)
         return await submit_payment(
             command, PaymentBinding(deal.negotiation_id, deal.payment), self.payments, self.operations,
@@ -566,9 +615,16 @@ class SellerServicing:
             intent for intent in EndSession(conn).intents(negotiation_id) if intent.kind == "filing"
         ])
         results = []
+        # A later filing is sent only once every earlier one is answered, so an
+        # authority reads a deal's claims in the order they were journaled. A
+        # dispute adapter's own ordering may rest on it: the mediation adapter's
+        # for an original whose reservation names no claim does.
+        unanswered = False
         for intent in filings:
             if intent.state != "pending" and intent.result is not None:
                 outcome = SubmitResponse.model_validate({"outcome": intent.result}).outcome
+            elif unanswered:
+                outcome = Pending(reason="an earlier delivery-end filing must be answered first")
             elif binding is None:
                 outcome = Rejected(reason=f"{deal.payment.mechanism} has no Agreement dispute authority")
             elif not self.credential_available(binding.authority):
@@ -577,6 +633,7 @@ class SellerServicing:
                 outcome = Pending(reason="delivery-end filing waits for Agreement start")
             else:
                 outcome = await self._dispatch_filing(intent, binding)
+            unanswered = unanswered or not isinstance(outcome, (Accepted, Rejected))
             results.append(FilingProgress(intent_ref=intent.intent_ref, outcome=outcome))
         return results
 

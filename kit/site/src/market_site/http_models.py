@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 
 from .declarations import CapacityDeclarationFields, DeclaredCapacity
 
@@ -74,17 +74,22 @@ class MatchResponse(BaseModel):
 
 
 class ReserveRequest(BaseModel):
+    placement_key: str = Field(
+        min_length=1,
+        description=(
+            "The one placement this reserve makes, e.g. "
+            "'<negotiation_id>:<placement>': a repeat under the same key "
+            "returns the reservation it recorded, in its current state, and "
+            "one asking for a different claim or lease window is refused."
+        ),
+    )
     claim: dict[str, Any] = Field(default_factory=dict)
     deal_ref: dict[str, Any] = Field(
         default_factory=dict,
         description=(
             "Opaque storefront bookkeeping keys (listing_id, escrow_uid, "
             "owner callback), recorded on the reservation so deal-scoped "
-            "events route back to the owning storefront. A placement_key, "
-            "'<negotiation_id>:<placement>', makes the reserve replayable: "
-            "a repeat under the same key returns the reservation it "
-            "recorded, in its current state, and one asking for a "
-            "different claim or lease window is refused."
+            "events route back to the owning storefront."
         ),
     )
     ttl_seconds: Optional[float] = Field(
@@ -141,17 +146,26 @@ class CommitRequest(BaseModel):
             "recorded where the reservation has none."
         ),
     )
+    delivery_deadline_seconds: Optional[StrictInt] = Field(
+        default=None,
+        gt=0,
+        description=(
+            "The deal's accepted delivery deadline, in seconds. A first commit "
+            "naming a lease end records the lease's activation deadline that "
+            "long after the later of the site's commit and the lease start, "
+            "and is refused as a conflict when it exceeds the deadline the "
+            "reservation's pool resolves. Omit it to leave the deadline to the "
+            "pool. The commit carries no commitment instant: the anchor is the "
+            "site's own commit or the lease start the commit records."
+        ),
+    )
 
 
 class ReleaseRequest(BaseModel):
-    """Body accepted by ``POST /api/v1/capacity/releases``.
+    """Body accepted by ``POST /api/v1/capacity/releases``, naming the
+    reservation it releases."""
 
-    Identify the reservation either directly or by the deal ref it was
-    reserved under (escrow_uid).
-    """
-
-    capacity_reservation_id: Optional[str] = None
-    deal_ref: dict[str, Any] = Field(default_factory=dict)
+    capacity_reservation_id: str = Field(min_length=1)
     failure_reason: Optional[str] = Field(
         default=None,
         description="Recorded on the reservation when releasing after a failure.",

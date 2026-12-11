@@ -144,3 +144,141 @@ def test_the_lease_watchdog_hold_reads_back_through_system_status():
 
     with pytest.raises(AssertionError, match="'running'"):
         compute_deal.assert_lease_watchdog_held(_Provisioning(lease_watchdog="running"))
+
+
+class _Worker:
+    """A provisioning client's pause and resume of one worker, and its status."""
+
+    def __init__(self, check: str, *, state: str = "paused") -> None:
+        self.check = check
+        self.state = state
+        self.pauses = 0
+        self.resumes = 0
+
+    def pause(self):
+        self.pauses += 1
+        return SimpleNamespace(paused=True, at_gate=True)
+
+    def resume(self):
+        self.resumes += 1
+
+    def get_system_status(self):
+        return SimpleNamespace(checks={self.check: self.state})
+
+
+def _provisioning(worker: _Worker, pause: str, resume: str) -> _Worker:
+    setattr(worker, pause, worker.pause)
+    setattr(worker, resume, worker.resume)
+    return worker
+
+
+@pytest.mark.parametrize(
+    ("helper", "check", "pause", "resume"),
+    [
+        (compute_deal.event_delivery_held, "event_delivery",
+         "pause_event_delivery", "resume_event_delivery"),
+        (compute_deal.capacity_reservation_watchdog_held, "capacity_reservation_watchdog",
+         "pause_capacity_reservation_watchdog", "resume_capacity_reservation_watchdog"),
+    ],
+)
+def test_a_provisioning_worker_hold_resumes_after_a_failing_module(
+    helper, check, pause, resume
+):
+    """Held through its own pause and resume; the wait for its gate is
+    `_until_held`'s, proven above."""
+    worker = _provisioning(_Worker(check), pause, resume)
+
+    with pytest.raises(RuntimeError, match="stage failed"):
+        with helper(worker) as held:
+            assert held.at_gate and worker.pauses == 1 and worker.resumes == 0
+            raise RuntimeError("stage failed")
+
+    assert worker.resumes == 1
+
+
+def test_the_event_delivery_hold_reads_back_through_system_status():
+    compute_deal.assert_event_delivery_held(_Worker("event_delivery"))
+
+    with pytest.raises(AssertionError, match="'running'"):
+        compute_deal.assert_event_delivery_held(_Worker("event_delivery", state="running"))
+
+
+class _RegistryClient:
+    """A registry's administrator calls: each loop's pause and resume, and the
+    status answering ``statuses`` in turn once every loop is paused."""
+
+    def __init__(self, *statuses: dict, pause_error: Exception | None = None) -> None:
+        self.statuses = list(statuses)
+        self.pause_error = pause_error
+        self.paused: list[str] = []
+        self.resumed: list[str] = []
+        self.keys: set[str] = set()
+
+    def get_admin_status(self, *, admin_key: str):
+        self.keys.add(admin_key)
+        loops = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+        return SimpleNamespace(loops=loops)
+
+    def pause_loop(self, loop: str, *, admin_key: str):
+        self.keys.add(admin_key)
+        if self.pause_error is not None:
+            raise self.pause_error
+        self.paused.append(loop)
+        return {"loop": loop, "paused": True}
+
+    def resume_loop(self, loop: str, *, admin_key: str):
+        self.keys.add(admin_key)
+        self.resumed.append(loop)
+        return {"loop": loop, "paused": False}
+
+
+def _registry(client: _RegistryClient) -> SimpleNamespace:
+    return SimpleNamespace(name="registry-b", client=client, admin_key="admin-key")
+
+
+_RUNNING = {name: {"paused": False, "at_gate": False}
+            for name in ("introduction_retention", "introduction_rekey", "rfq_deadline")}
+_REGISTRY_CYCLING = {**{name: {"paused": True, "at_gate": True} for name in _RUNNING},
+                     "rfq_deadline": {"paused": True, "at_gate": False}}
+_REGISTRY_HELD = {name: {"paused": True, "at_gate": True} for name in _RUNNING}
+
+
+def test_the_registry_hold_pauses_every_loop_its_status_reports_until_each_is_at_its_gate(
+    monkeypatch,
+):
+    monkeypatch.setattr(compute_deal, "_HOLD_POLL_SECONDS", 0)
+    client = _RegistryClient(_RUNNING, _REGISTRY_CYCLING, _REGISTRY_HELD)
+
+    with pytest.raises(RuntimeError, match="stage failed"):
+        with compute_deal.registry_loops_held(_registry(client)) as held:
+            assert held == _REGISTRY_HELD
+            assert client.resumed == []
+            raise RuntimeError("stage failed")
+
+    # Paused twice, once per reading until the deadline worker's cycle ended.
+    assert client.paused == [*_RUNNING, *_RUNNING]
+    assert client.resumed == list(_RUNNING)
+    assert client.keys == {"admin-key"}
+
+
+def test_a_registry_hold_whose_pause_fails_still_resumes_every_loop():
+    client = _RegistryClient(_RUNNING, pause_error=RuntimeError("loop not run"))
+
+    with pytest.raises(RuntimeError, match="loop not run"):
+        with compute_deal.registry_loops_held(_registry(client)):
+            pytest.fail("the module ran without its hold")
+
+    assert client.resumed == list(_RUNNING)
+
+
+def test_a_registry_reporting_a_loop_unpaused_or_none_fails_the_hold():
+    unpaused = _RegistryClient(_RUNNING, {**_REGISTRY_HELD, "rfq_deadline": {"paused": False}})
+
+    with pytest.raises(AssertionError, match=r"did not report these loops paused: \['rfq_deadline'\]"):
+        with compute_deal.registry_loops_held(_registry(unpaused)):
+            pytest.fail("the module ran without its hold")
+    assert unpaused.resumed == list(_RUNNING)
+
+    with pytest.raises(AssertionError, match="runs no lifecycle loop"):
+        with compute_deal.registry_loops_held(_registry(_RegistryClient({}))):
+            pytest.fail("the module ran without its hold")

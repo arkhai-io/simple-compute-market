@@ -60,6 +60,12 @@ None.
 - Do not migrate persisted data; the boundary is stated and code moves, tables stay.
 - Do not extract the shell or the lifecycles — sibling changes.
 
+## New paths
+
+The paths this change creates, each marked possible where its design decides whether it does:
+
+- `kit/storefront-contracts`
+
 ## Impact
 
 - Code: VM `middleware/{seller_auth,admin_identity,service_peer_auth,buyer_auth}.py`,

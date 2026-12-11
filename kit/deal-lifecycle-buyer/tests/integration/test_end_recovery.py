@@ -12,9 +12,11 @@ from market_deal_lifecycle.terms import DisputeAuthority
 from market_deal_lifecycle_contracts.models import (
     Accepted, EndDeliveryAcknowledgement, LifecycleCommand, SignedEndDeliveryReceipt, SubmitResponse, Unknown, PaymentEvent,
 )
+import pytest
 from market_identity import (
-    Ed25519Signer, RequestEnvelope, ResponseEnvelope, canonical_body_hash, canonical_json, sign_request, sign_response,
+    Ed25519Signer, MarketRequest, TrustedIdentitySet, canonical_json, sign_market_request, sign_market_response,
 )
+from market_identity.fixtures.messages import build_v2_request, build_v2_response
 from market_deal_lifecycle_buyer import BuyerDeal, BuyerLifecycle, FileEvidenceStore
 
 
@@ -54,9 +56,13 @@ class Dispute:
 
 
 class Peer:
-    def __init__(self, *, lose_first=False, earlier_failure=False):
+    """The seller's lifecycle peer; ``version`` is the profile its receipts are
+    signed under, 2 for a receipt kept before version 3."""
+
+    def __init__(self, *, lose_first=False, earlier_failure=False, version=3):
         self.lose_first = lose_first
         self.earlier_failure = earlier_failure
+        self.version = version
         self.keys = []
         self.receipt = None
 
@@ -76,15 +82,24 @@ class Peer:
                                         receipt_at=102, selected_end=end,
                                         delivery={"recorded_end": end, "progress": "end_recorded"},
                                         signed_delivery_end_claim=claim)
-        request = sign_request(signer=BUYER, envelope=RequestEnvelope(
-            role="buyer", principal=BUYER.identity, method="POST", operation="lifecycle_peer",
-            resource=negotiation_id, request_id="request", timestamp=102, body_hash=canonical_body_hash(request_body)))
-        response = sign_response(signer=SELLER, envelope=ResponseEnvelope(
-            role="seller", principal=SELLER.identity, method="POST", operation="lifecycle_peer",
-            resource=negotiation_id, request_id="request", timestamp=102, status=200, body_hash=canonical_body_hash(ack)))
+        request_bytes, response_bytes = canonical_json(request_body), canonical_json(ack)
+        if self.version == 2:
+            request = build_v2_request(
+                signer=BUYER, body=request_body, role="buyer", method="POST", operation="lifecycle_peer",
+                resource=negotiation_id, request_id="request", timestamp=102)
+            response = build_v2_response(
+                signer=SELLER, body=ack, role="seller", method="POST", operation="lifecycle_peer",
+                resource=negotiation_id, request_id="request", timestamp=102)
+        else:
+            sent = MarketRequest(method="POST", role="buyer", operation="lifecycle_peer", resource=negotiation_id,
+                                 request_id="request", origin=102)
+            request = sign_market_request(signer=BUYER, request=sent, body=request_bytes, created=102,
+                                          audience=TrustedIdentitySet(identities=(SELLER.identity,))).record
+            response = sign_market_response(signer=SELLER, status=200, body=response_bytes,
+                                            request=sent.binding, created=102).record
         self.receipt = SignedEndDeliveryReceipt(request=request, response=response,
-                                               request_body=base64.b64encode(canonical_json(request_body)),
-                                               response_body=base64.b64encode(canonical_json(ack)))
+                                               request_body=base64.b64encode(request_bytes),
+                                               response_body=base64.b64encode(response_bytes))
         if self.lose_first:
             self.lose_first = False
             raise OSError("response lost after durable receipt")
@@ -105,9 +120,10 @@ def half(root, peer, dispute, *, rate=False, payment=None):
                           end_journal=evidence.end_journal, clock=lambda: 100)
 
 
-def test_lost_surrender_response_restarts_before_fixing_a_contested_claim(tmp_path):
+@pytest.mark.parametrize("version", [3, 2])
+def test_lost_surrender_response_restarts_before_fixing_a_contested_claim(tmp_path, version):
     async def drive():
-        peer, dispute = Peer(lose_first=True), Dispute()
+        peer, dispute = Peer(lose_first=True, version=version), Dispute()
         first = await half(tmp_path, peer, dispute).end_delivery("deal")
         assert first.delivery.status == "unknown"
         assert first.case.status == "pending" and dispute.commands == []
@@ -153,7 +169,10 @@ class RateStop:
             plan = json.loads(db.execute("SELECT plan FROM buyer_delivery_ends").fetchone()[0])
         assert plan["stop"] == command.model_dump(mode="json")
         self.commands.append(command)
-        return self.outcomes.pop(0)
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
 
 
 def test_normal_rate_end_restarts_stop_then_hint_without_surrender_or_case(tmp_path):
@@ -198,4 +217,29 @@ def test_explicit_rate_surrender_reuses_the_stop_and_keeps_foundation_receipt_fi
         assert surrendered.acknowledgement.receipt_at == 102
         await half(tmp_path, peer, dispute, rate=True, payment=payment).end("deal")
         assert len(payment.commands) == len(peer.keys) == len(dispute.commands) == 1
+    asyncio.run(drive())
+
+
+def test_rate_surrender_resends_its_one_journaled_stop_until_payments_answers(tmp_path):
+    """The immediate surrender with the payment authority unreachable, then its
+    answer lost, keeps the seller's receipt and files the case at once, and
+    every run resends the same journaled stop until payments accepts it."""
+    async def drive():
+        peer, dispute = Peer(), Dispute()
+        payment = RateStop(tmp_path, [OSError("payment authority unreachable"),
+                                      Unknown(reason="answer lost after the stop committed"), Accepted()])
+        first = await half(tmp_path, peer, dispute, rate=True, payment=payment).end("deal", surrender=True)
+        assert first.mode == "immediate_surrender" and first.payment.status == "unknown"
+        assert first.delivery.status == first.case.status == "accepted"
+        second = await half(tmp_path, peer, dispute, rate=True, payment=payment).end("deal", surrender=True)
+        assert second.payment.status == "unknown"
+        third = await half(tmp_path, peer, dispute, rate=True, payment=payment).end("deal", surrender=True)
+        assert third.payment.status == "accepted"
+        assert len(payment.commands) == 3 and payment.commands[0] == payment.commands[1] == payment.commands[2]
+        assert payment.commands[0].kind == "stop"
+        # The receipt and the case were kept from the first run: neither is resent.
+        assert len(peer.keys) == len(dispute.commands) == 1
+        assert third.acknowledgement.receipt_at == 102
+        await half(tmp_path, peer, dispute, rate=True, payment=payment).end("deal", surrender=True)
+        assert len(payment.commands) == 3
     asyncio.run(drive())

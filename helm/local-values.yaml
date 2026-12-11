@@ -159,17 +159,26 @@ registry:
       secretName: arkhai-e2e-credentials
       profile: e2e-secret
   # The administrator key every /admin route takes, through which the end-to-end
-  # session reads the registry's time source (`/admin/status`). It is a secret
-  # setting, so it arrives in arkhai-registry-runtime's config-admin.env, which
-  # `make -C helm topology-secrets` writes with the lanes' development value
-  # (never for a public network) and repeats in config-e2e-secret.yml as
-  # registry.admin_key.
+  # session reads the registry's time source (`/admin/status`), and introduction
+  # custody's keyset, which the registry's RFQs need. Both are secret settings,
+  # so they arrive in arkhai-registry-runtime's config-admin.env, which
+  # `make -C helm topology-secrets` writes with the lanes' development values
+  # (never for a public network): the administrator key, repeated in
+  # config-e2e-secret.yml as registry.admin_key, and the keyset line of
+  # dev-env/registry/config-introduction-custody.env, the profile the Compose
+  # stacks' registries layer.
   secretProfile:
     secretName: arkhai-registry-runtime
     profile: admin
 api-credits-registry:
   persistence:
     retainOnUninstall: false
+  # Where the release enables it, the API-credit registry offers RFQs too, so it
+  # layers the same development secret profile as the registry above, carrying
+  # introduction custody's keyset and the administrator key.
+  secretProfile:
+    secretName: arkhai-registry-runtime
+    profile: admin
 bare-metal-storefront:
   persistence:
     retainOnUninstall: false

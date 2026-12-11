@@ -23,11 +23,10 @@ import injected_time
 from market_resource_pools import (
     HostRequirement,
     ResourcePoolService,
-    declaration_has_usable_host,
     pool_needs_host,
 )
 from market_resource_pools_contracts import pool_delivers_offering_mode
-from market_site import resource_satisfies_requirement
+from market_site import declaration_has_usable_host, resource_satisfies_requirement
 from market_site.ledger import CapacityLedgerService
 
 from .settlement_repository import SettlementRepository
@@ -84,11 +83,12 @@ class PhysicalSettlementScheduler:
         host_requirement: HostRequirement | None = None,
     ) -> None:
         """``host_requirement`` maps each provider identity to whether its
-        delivery needs a host; see
-        ``market_resource_pools.declaration_has_usable_host``. When supplied, a
-        candidate whose declaration has no usable host — naming none, or
-        naming one absent from the unit of work's report of hosts taking new
-        delivery — is never placed in a pool whose provider needs one.
+        delivery needs a host (``market_resource_pools.pool_needs_host``),
+        applied through ``market_site.declaration_has_usable_host``. When
+        supplied, a candidate whose declaration has no usable host — naming
+        none, or naming one absent from the unit of work's report of hosts
+        taking new delivery — is never placed in a pool whose provider needs
+        one.
         """
         self._pool_service = pool_service
         self._host_requirement = host_requirement
@@ -113,25 +113,23 @@ class PhysicalSettlementScheduler:
             )
             requirement = self._requirement(reservation, request)
             existing = tx.get_assignment(request.capacity_reservation_id)
-            enabled_pools = {pool.id: pool for pool in tx.list_enabled_pools()}
             if existing is not None:
-                pool = enabled_pools.get(existing.pool_id)
-                if pool is None or not pool_delivers_offering_mode(
-                    pool.policy_tags, requirement.offering_mode
-                ):
-                    raise NoEligibleSettlementResourceError(
-                        f"pool {existing.pool_id!r} does not declare offering mode "
-                        f"{requirement.offering_mode!r}"
-                    )
+                # The assignment is the record of a scheduling already applied,
+                # so it is answered whatever its pool has become since: a
+                # repeat that lost the first answer learns the placement it
+                # holds, which a pool disabled or withdrawn from the mode
+                # afterwards does not undo. Whether a pool still delivers
+                # governs only a new placement, below.
+                #
                 # An assignment carries the host it was placed on, and
                 # dispatching to it honours the agreement. One recorded with no
-                # host in a pool whose provider needs one can never be
-                # dispatched, so it is refused rather than returned: it can
-                # only have been placed before placement refused such
-                # candidates. It stays assigned until its reservation is
-                # released or expires, which abandons it.
+                # host by a provider that needs one can never be dispatched, so
+                # it is refused rather than returned: it can only have been
+                # placed before placement refused such candidates. It stays
+                # assigned until its reservation is released or expires, which
+                # abandons it.
                 if not existing.resource_host_id and pool_needs_host(
-                    pool.provider, self._host_requirement
+                    existing.provider, self._host_requirement
                 ):
                     raise NoEligibleSettlementResourceError(
                         f"capacity reservation {request.capacity_reservation_id!r} "
@@ -339,10 +337,9 @@ class PhysicalSettlementScheduler:
             # while the host cannot take it.
             if not declaration_has_usable_host(
                 getattr(payload, "host_id", None),
-                pool.provider,
-                True,
-                self._host_requirement,
-                deliverable,
+                needs_host=pool_needs_host(pool.provider, self._host_requirement),
+                backed=True,
+                deliverable=deliverable,
             ):
                 continue
             if not resource_satisfies_requirement(

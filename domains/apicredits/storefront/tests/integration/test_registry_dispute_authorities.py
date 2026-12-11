@@ -80,6 +80,9 @@ def _descriptor(url: str) -> RegistryDescriptor:
         "displayName": "Test Registry",
         "operatorIdentity": "Test Operator",
         "schema": {"id": "api_credits.market", "version": "1"},
+        "accountIssuers": [],
+        "writeAdmission": {"gated": False},
+        "rfqs": {"offered": False},
         "recommendedDisputeAuthorities": [payment_authority()],
     })
 

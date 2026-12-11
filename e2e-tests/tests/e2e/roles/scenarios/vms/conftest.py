@@ -31,22 +31,14 @@ Settings access uses the ``settings.SECTION.KEY`` attribute pattern
 from __future__ import annotations
 
 import logging
+from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import Any, Optional
 
 import pytest
 
-import uuid
-
-import injected_time
-from market_identity import (
-    Identity,
-    RequestEnvelope,
-    TrustedIdentitySet,
-    canonical_body_hash,
-    create_signer,
-    sign_request,
-)
+from market_identity import Identity, TrustedIdentitySet, create_signer
+from registry_client.auth import sign_registry_request
 from compute_provisioning_client import ComputeProvisioningError, SyncComputeProvisioningClient
 from compute_provisioning_contracts import ConnectionSubmission, HostCreate
 from market_resource_pools_client import SyncResourcePoolClient
@@ -58,6 +50,7 @@ from tests.e2e.roles.helpers import compute_deal
 from tests.e2e.roles.helpers.compute_deal import SiteCapacity
 from tests.e2e.roles.helpers.compute_deal_stages import ComputeDealState
 from tests.e2e.roles.helpers.domain_deal import require_state
+from tests.e2e.roles.helpers.lane_time import lane_time_settings, registry_admins_from
 from tests.e2e.roles.scenarios.vms.compute_deal_driver import VmComputeDealDriver
 from tests.e2e.roles.scenarios.vms.host_registry import resource_gpus
 
@@ -130,41 +123,24 @@ def _require_setting(value: Any, name: str) -> str:
 
 
 def signed_listing_read_headers(listing_id: str) -> dict[str, str]:
-    """v2 headers for a registry `GET /listings/{id}` as the buyer.
+    """Version 3 headers for a registry `GET /listings/{id}` as the buyer.
 
-    The route authenticates and admits `buyer`, `seller`, or `service`; an
-    unsigned read is refused with `context_mismatch` rather than answered. The
-    reads below stay raw rather than going through the typed client because
-    they assert on the status code itself — 200 against 404 is what
-    distinguishes "published here" from "not published here", and the client
-    raises instead of reporting it.
-
-    The signed body must match what the route hashes, which for a query-less
-    GET is an empty query list rather than an empty body.
+    The route authenticates and admits `buyer`, `seller`, or `service`. The reads
+    below stay raw rather than going through the typed client because they assert
+    on the status code itself — 200 against 404 is what distinguishes "published
+    here" from "not published here", and the client raises instead of reporting
+    it. The request is signed as the registry's typed client signs it, addressed
+    to the configured registry, with no query.
     """
-    signer = _buyer_signer()
-    authenticated = sign_request(
-        signer=signer,
-        envelope=RequestEnvelope(
-            role="buyer",
-            principal=signer.identity,
-            method="GET",
-            operation="listing.get",
-            resource=listing_id,
-            request_id=uuid.uuid4().hex,
-            timestamp=injected_time.now(),
-            body_hash=canonical_body_hash({"query": []}),
-        ),
-    )
-    return {
-        "X-Market-Signature-Version": authenticated.protocol,
-        "X-Market-Identity-Scheme": authenticated.principal.scheme.value,
-        "X-Market-Identity-Identifier": authenticated.principal.identifier,
-        "X-Market-Role": authenticated.role,
-        "X-Market-Request-ID": authenticated.request_id,
-        "X-Market-Timestamp": str(authenticated.timestamp),
-        "X-Market-Signature": authenticated.proof.value,
-    }
+    return sign_registry_request(
+        signer=_buyer_signer(),
+        role="buyer",
+        method="GET",
+        path=f"/listings/{listing_id}",
+        body=b"",
+        audience=_registry_trust(),
+    ).headers
+
 
 def capacity_site_id() -> str:
     """The site the storefront publishes capacity against.
@@ -841,6 +817,68 @@ def lease_watchdog_held(provisioning_client):
 
 
 @pytest.fixture(scope="module")
+def event_delivery_held(provisioning_client):
+    """Bob's provisioning service's event delivery, held for the module: its
+    lease-end reports and capacity-released callbacks reach Bob's storefront
+    only when a stage steps one delivery cycle."""
+    with compute_deal.event_delivery_held(provisioning_client) as held:
+        yield held
+
+
+@pytest.fixture(scope="module")
+def capacity_reservation_watchdog_held(provisioning_client):
+    """Bob's provisioning service's capacity-reservation watchdog, held for the
+    module."""
+    with compute_deal.capacity_reservation_watchdog_held(provisioning_client) as held:
+        yield held
+
+
+@pytest.fixture(scope="module")
+def registry_loops_held():
+    """The lifecycle loops of every registry the lane runs, held for the module:
+    each registry the run's ``lane_time`` section names, ``registry-a`` and
+    ``registry-b`` both, since lane time moves every registry's clock. Released
+    in the reverse order."""
+    with ExitStack() as stack:
+        yield [
+            stack.enter_context(compute_deal.registry_loops_held(registry))
+            for registry in registry_admins_from(lane_time_settings(settings))
+        ]
+
+
+@pytest.fixture(scope="module")
+def alice_provisioning_client():
+    """Admin-signed client for Alice's provisioning service, as
+    ``provisioning_client`` is Bob's."""
+    config = settings.ALICE_PROVISIONING
+    with SyncComputeProvisioningClient(
+        _require_setting(config.API_URL, "ALICE_PROVISIONING.API_URL"),
+        _signer(config.ADMIN_SCHEME, config.ADMIN_CREDENTIAL,
+                "ALICE_PROVISIONING.ADMIN_CREDENTIAL"),
+        "admin",
+        _trust(config.AUTHORITY_IDENTIFIER, scheme=config.AUTHORITY_SCHEME),
+    ) as client:
+        yield client
+
+
+@pytest.fixture(scope="module")
+def alice_provisioning_held(alice_provisioning_client):
+    """Alice's provisioning service's timers, held for the module: its
+    fulfillment convergence, lease watchdog, event delivery and
+    capacity-reservation watchdog, each through its hold helper and released
+    in the reverse order."""
+    with ExitStack() as stack:
+        yield [
+            stack.enter_context(compute_deal.fulfillment_convergence_held(alice_provisioning_client)),
+            stack.enter_context(compute_deal.lease_watchdog_held(alice_provisioning_client)),
+            stack.enter_context(compute_deal.event_delivery_held(alice_provisioning_client)),
+            stack.enter_context(
+                compute_deal.capacity_reservation_watchdog_held(alice_provisioning_client)
+            ),
+        ]
+
+
+@pytest.fixture(scope="module")
 def reap_buyer_settle_subprocess(deal_state):
     """Stop a buyer-CLI subprocess still polling its settlement after the test.
 
@@ -863,7 +901,7 @@ def reap_buyer_settle_subprocess(deal_state):
 
 
 @pytest.fixture(scope="module")
-def release_reserved_resources(storefront_admin_client):
+def release_reserved_resources(storefront_admin_client, provisioning_client):
     """Release every hold the module leaves behind once it has run.
 
     Not every scenario drives its deal through lease expiry and teardown, and
@@ -876,6 +914,11 @@ def release_reserved_resources(storefront_admin_client):
     ends through provisioning's lease lifecycle, which releases the
     reservation and sends the owning storefront a ``capacity_released``
     event.
+
+    A release through the site's route records a lease end the site sends its
+    storefront, which the module's event-delivery hold keeps back; one delivery
+    cycle, still inside the hold, sends it, so it never reaches the storefront
+    during the next module.
     """
     yield
     try:
@@ -885,5 +928,6 @@ def release_reserved_resources(storefront_admin_client):
                 "[teardown] Released %d reserved resource(s): %s",
                 result.released_count, result.resource_ids,
             )
+        compute_deal.deliver_site_events(provisioning_client)
     except Exception as exc:
         log.warning("[teardown] Could not release reserved resources: %s", exc)

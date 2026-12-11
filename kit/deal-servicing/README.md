@@ -148,7 +148,10 @@ and reuses the original key after lost responses. It returns each intent's outco
 not just the last one. An authority rejection is terminal and retained as repair
 required in `read` and `list`, whose `filings` carry the original refusal. Only
 pending/unknown attempts are retried, including a semantic owner that must resolve
-its original write before another caller can adopt it. Operator submit returns
+its original write before another caller can adopt it. A deal's filings are sent in
+the order they were journaled, a later one only once every earlier one is accepted
+or rejected; until then it is pending, unsent, so an operator's own filing can
+answer pending behind an earlier unanswered one. Operator submit returns
 only that operation's filing outcome, not unrelated filings' outcomes. Filing
 acknowledgement is not a ruling; physical end work never waits for it and sends
 no payment stop or reverse.

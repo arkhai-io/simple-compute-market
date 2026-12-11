@@ -34,8 +34,14 @@ membership is offered only on a resolved `PoolDeclarations`, never on raw
 tags where absence would read as empty.
 
 ``max_reservation_hold_seconds`` and ``sla`` have universally interpretable
-numeric values and are validated here. ``listing_cardinality_mode``, ``region``,
-and ``pricing`` remain domain-owned values exposed through raw readers.
+numeric values and are validated here, as is ``delivery_deadline_seconds``: a
+number of seconds, nothing (the pool's provider's default), or ``none``. What
+it resolves to is the pool authority's (``market_resource_pools``), which
+alone knows the providers' defaults. ``unconfirmed_funding_seconds`` is
+validated here too: a number of seconds or ``none``, with no provider default,
+so a pool stating nothing bounds nothing; a storefront reads it verbatim from
+the pool's projected tags. ``listing_cardinality_mode``, ``region``, and
+``pricing`` remain domain-owned values exposed through raw readers.
 
 ``listing_cardinality_mode`` carries how many listing candidates a pool yields
 and how each is independently identified -- not what is offered, how a deal
@@ -85,6 +91,15 @@ REGION_POLICY_TAG = "region"
 SLA_POLICY_TAG = "sla"
 PRICING_POLICY_TAG = "pricing"
 LISTING_SHAPES_POLICY_TAG = "listing_shapes"
+DELIVERY_DEADLINE_SECONDS_POLICY_TAG = "delivery_deadline_seconds"
+#: The stated `delivery_deadline_seconds` by which a pool resolves no delivery
+#: deadline, whatever its provider's default.
+NO_DELIVERY_DEADLINE = "none"
+UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG = "unconfirmed_funding_seconds"
+#: The stated `unconfirmed_funding_seconds` by which a pool bounds nothing: its
+#: deals serve on past a funded instant no read confirms, as a pool stating
+#: nothing does.
+NO_UNCONFIRMED_FUNDING_BOUND = "none"
 
 
 def _declared_mode_set(policy_tags: Mapping[str, Any], tag: str) -> frozenset[str]:
@@ -491,6 +506,67 @@ def validate_sla_preference(policy_tags: Mapping[str, Any]) -> list[str]:
     if raw < 0:
         return [f"{SLA_POLICY_TAG} must be a nonnegative number"]
     return []
+
+
+def _is_positive_whole_seconds(raw: Any) -> bool:
+    # `bool` is an `int` subtype and never a meaningful number of seconds.
+    return isinstance(raw, int) and not isinstance(raw, bool) and raw > 0
+
+
+def stated_delivery_deadline(policy_tags: Mapping[str, Any]) -> int | str | None:
+    """What a pool states of its delivery deadline.
+
+    A positive whole number of seconds, `NO_DELIVERY_DEADLINE`, or None when the
+    pool states nothing. A value `validate_delivery_deadline` refuses reads as
+    nothing stated: every pool write refuses one, so only a pool stored before
+    the tag was read can carry it, and it then resolves as a pool stating
+    nothing does rather than failing a decision.
+    """
+    raw = policy_tags.get(DELIVERY_DEADLINE_SECONDS_POLICY_TAG)
+    if raw == NO_DELIVERY_DEADLINE or _is_positive_whole_seconds(raw):
+        return raw
+    return None
+
+
+def validate_delivery_deadline(policy_tags: Mapping[str, Any]) -> list[str]:
+    """Return human-readable problems with a supplied delivery deadline.
+
+    Empty list means valid, including "not supplied at all": a pool stating
+    nothing resolves its provider's default. A present value must be a positive
+    whole number of seconds or the word `none`. Zero would read as "at once",
+    and an explicit null is hard to tell from absence, so both are refused, as
+    are fractions, booleans and any other string.
+    """
+    if DELIVERY_DEADLINE_SECONDS_POLICY_TAG not in policy_tags:
+        return []
+    raw = policy_tags[DELIVERY_DEADLINE_SECONDS_POLICY_TAG]
+    if raw == NO_DELIVERY_DEADLINE or _is_positive_whole_seconds(raw):
+        return []
+    return [
+        f"{DELIVERY_DEADLINE_SECONDS_POLICY_TAG} must be a positive whole number "
+        f"of seconds or '{NO_DELIVERY_DEADLINE}'"
+    ]
+
+
+def validate_unconfirmed_funding(policy_tags: Mapping[str, Any]) -> list[str]:
+    """Return human-readable problems with a supplied unconfirmed-funding bound.
+
+    Empty list means valid, including "not supplied at all": a pool stating
+    nothing bounds nothing, and no provider declares a default. A present value
+    must be a positive whole number of seconds or the word `none`. Zero would
+    end delivery the moment a funded instant passes, before any read could
+    confirm it, and an explicit null is hard to tell from absence, so both are
+    refused, as are fractions, booleans and any other string.
+    """
+    if UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG not in policy_tags:
+        return []
+    raw = policy_tags[UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG]
+    if raw == NO_UNCONFIRMED_FUNDING_BOUND or _is_positive_whole_seconds(raw):
+        return []
+    return [
+        f"{UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG} must be a positive whole number "
+        f"of seconds or '{NO_UNCONFIRMED_FUNDING_BOUND}'"
+    ]
 
 
 def validate_listing_shapes(policy_tags: Mapping[str, Any]) -> list[str]:

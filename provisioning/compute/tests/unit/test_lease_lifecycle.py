@@ -44,6 +44,8 @@ class FakeSiteAuthority:
         }
         self.permit_release = True
         self.due = []
+        #: The end context each transition was handed, in order.
+        self.end_contexts = []
 
     def get_reservation(self, capacity_reservation_id):
         return self.reservations.get(capacity_reservation_id)
@@ -60,8 +62,9 @@ class FakeSiteAuthority:
     # The ledger's conditional transitions: each write is refused, returning
     # None and writing nothing, from a state it may not leave.
 
-    def begin_release(self, capacity_reservation_id, *, release_job_id, end_context=None):
+    def begin_release(self, capacity_reservation_id, *, release_job_id, end_context=None, observed=None):
         """Entering ``releasing`` records when it began."""
+        self.end_contexts.append(end_context)
         reservation = self.reservations[capacity_reservation_id]
         if reservation["state"] == "releasing":
             if reservation.get("release_job_id") not in (None, release_job_id):
@@ -74,8 +77,10 @@ class FakeSiteAuthority:
         return reservation
 
     def record_release_failure(
-        self, capacity_reservation_id, *, reason, message=None, release_job_id=None, end_context=None
+        self, capacity_reservation_id, *, reason, message=None, release_job_id=None, end_context=None,
+        event=None, observed=None,
     ):
+        self.end_contexts.append(end_context)
         reservation = self.reservations[capacity_reservation_id]
         if reservation["state"] not in {"reserved", "leased", "releasing"}:
             return None
@@ -88,7 +93,11 @@ class FakeSiteAuthority:
         reservation.update(state="release_failed", failure_reason=reason, failure_message=message)
         return reservation
 
-    def record_release_success(self, capacity_reservation_id, *, forced=False, reason=None, message=None, end_context=None):
+    def record_release_success(
+        self, capacity_reservation_id, *, forced=False, reason=None, message=None, end_context=None,
+        observed=None,
+    ):
+        self.end_contexts.append(end_context)
         if not forced and (
             not self.permit_release
             or self.reservations[capacity_reservation_id]["state"] == "unmanaged"
@@ -156,22 +165,28 @@ class ScriptedStatus:
         return self.status
 
 
-class RecordingNotifier:
-    def __init__(self):
-        self.released: list[str] = []
+class RecordingDelivery:
+    """Stands in for the event delivery worker: records, at each call, the
+    state of every reservation, so a test sees what had committed when the
+    lifecycle asked for its events to be delivered."""
 
-    def __call__(self, reservation):
-        self.released.append(reservation["capacity_reservation_id"])
-        return True
+    def __init__(self, site):
+        self._site = site
+        self.calls: list[dict[str, str]] = []
+
+    async def __call__(self):
+        self.calls.append(
+            {rid: str(row["state"]) for rid, row in self._site.reservations.items()}
+        )
 
 
-def _lifecycle(site, executor, status=None, notifier=None, grace=300):
+def _lifecycle(site, executor, status=None, delivery=None, grace=300):
     return LeaseLifecycleService(
         SimpleNamespace(lease_watchdog_grace_period_seconds=grace),
         site,
         release_executor=executor,
         release_status=status or ScriptedStatus(),
-        capacity_released_notifier=notifier,
+        deliver_events=delivery,
     )
 
 
@@ -301,17 +316,49 @@ async def test_a_transient_failure_to_begin_in_the_releasing_pass_is_retried_wit
 
 
 @pytest.mark.asyncio
-async def test_a_lease_nothing_was_delivered_against_is_released_directly_and_notified():
+async def test_a_lease_nothing_was_delivered_against_is_released_directly_and_delivered():
+    """The cycle that released the lease asks for its events to be delivered
+    once, after the release committed."""
     site = FakeSiteAuthority()
-    notifier = RecordingNotifier()
-    lifecycle = _lifecycle(site, ScriptedExecutor(_decision(ReleaseAction.FREE)), notifier=notifier)
+    delivery = RecordingDelivery(site)
+    lifecycle = _lifecycle(site, ScriptedExecutor(_decision(ReleaseAction.FREE)), delivery=delivery)
     site.due = [site.reservations["alloc-1"]]
 
     result = await lifecycle.check_leases()
 
     assert result["released"] == 1
     assert site.reservations["alloc-1"]["state"] == "released"
-    assert notifier.released == ["alloc-1"]
+    assert delivery.calls == [{"alloc-1": "released"}]
+
+
+@pytest.mark.asyncio
+async def test_a_cycle_that_changes_nothing_delivers_nothing():
+    site = FakeSiteAuthority(lease_end=_FUTURE)
+    delivery = RecordingDelivery(site)
+    lifecycle = _lifecycle(site, ScriptedExecutor(_decision(ReleaseAction.FREE)), delivery=delivery)
+
+    result = await lifecycle.check_leases()
+
+    assert (result["checked"], result["released"], result["release_failed"]) == (0, 0, 0)
+    assert delivery.calls == []
+
+
+@pytest.mark.asyncio
+async def test_a_delivery_that_fails_leaves_the_committed_release():
+    """The release is committed before delivery is asked for; a failure to
+    deliver is the event delivery worker's to retry and fails nothing."""
+    site = FakeSiteAuthority()
+
+    async def failing():
+        raise ConnectionError("storefront down")
+
+    lifecycle = _lifecycle(site, ScriptedExecutor(_decision(ReleaseAction.FREE)), delivery=failing)
+    site.due = [site.reservations["alloc-1"]]
+
+    result = await lifecycle.check_leases()
+
+    assert result["released"] == 1
+    assert site.reservations["alloc-1"]["state"] == "released"
 
 
 @pytest.mark.asyncio
@@ -445,18 +492,18 @@ async def test_no_grace_timeout_runs_while_the_create_is_in_flight():
 async def test_a_torn_down_fulfillment_releases_the_lease():
     site = FakeSiteAuthority(state="releasing")
     site.reservations["alloc-1"]["release_job_id"] = "f-1"
-    notifier = RecordingNotifier()
+    delivery = RecordingDelivery(site)
     lifecycle = _lifecycle(
         site,
         ScriptedExecutor(_decision(ReleaseAction.TEARDOWN)),
         ScriptedStatus(ReleaseStatus(ReleaseProgress.TORN_DOWN)),
-        notifier,
+        delivery,
     )
 
     result = await lifecycle.check_leases()
 
     assert result["released"] == 1
-    assert notifier.released == ["alloc-1"]
+    assert delivery.calls == [{"alloc-1": "released"}]
 
 
 @pytest.mark.asyncio
@@ -499,6 +546,31 @@ async def test_force_release_is_the_operator_s_override_whatever_the_guard_says(
     )
 
     assert released["state"] == "force_released"
+
+
+@pytest.mark.asyncio
+async def test_each_command_delivers_after_its_transition_commits():
+    """Terminating, retrying and force-releasing each ask once for the events
+    their transitions recorded to be delivered, after those transitions."""
+    site = FakeSiteAuthority(lease_end=_FUTURE)
+    delivery = RecordingDelivery(site)
+    lifecycle = _lifecycle(site, ScriptedExecutor(_decision(ReleaseAction.TEARDOWN)), delivery=delivery)
+    await lifecycle.terminate_lease("alloc-1")
+    assert delivery.calls == [{"alloc-1": "releasing"}]
+
+    failed = FakeSiteAuthority(state="release_failed")
+    delivery = RecordingDelivery(failed)
+    lifecycle = _lifecycle(failed, ScriptedExecutor(_decision(ReleaseAction.FREE)), delivery=delivery)
+    await lifecycle.retry_release("alloc-1")
+    assert delivery.calls == [{"alloc-1": "released"}]
+
+    held = FakeSiteAuthority(state="release_failed")
+    delivery = RecordingDelivery(held)
+    lifecycle = _lifecycle(held, ScriptedExecutor(_decision(ReleaseAction.TEARDOWN)), delivery=delivery)
+    await lifecycle.force_release(
+        "alloc-1", SimpleNamespace(reason="host verified empty", evidence="console")
+    )
+    assert delivery.calls == [{"alloc-1": "force_released"}]
 
 
 class _OperatorActsDuring:
@@ -675,3 +747,61 @@ async def test_a_pause_straight_after_a_resume_holds_the_cycle_the_resume_woke()
     await asyncio.wait_for(executor.waiting.wait(), timeout=1)
     executor.release.set()
     await asyncio.wait_for(cycle, timeout=1)
+
+
+_NOW = datetime.now(timezone.utc)
+
+
+def _instant(seconds_from_now: int) -> str:
+    return (_NOW + timedelta(seconds=seconds_from_now)).isoformat()
+
+
+def _stamp(seconds_from_now: int) -> int:
+    return int((_NOW + timedelta(seconds=seconds_from_now)).timestamp())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        pytest.param(
+            {"lease_end_utc": _instant(3600), "activation_deadline_utc": _instant(-60)},
+            {"cause": "activation_lapsed", "effective_at": _stamp(-60),
+             "claimed_deadline": _stamp(-60), "deadline_phase": "activation"},
+            id="unactivated-past-its-deadline",
+        ),
+        pytest.param(
+            {"lease_end_utc": _instant(-60), "activation_deadline_utc": _instant(-600),
+             "activated_at_utc": _instant(-900)},
+            {"cause": "expiry", "effective_at": _stamp(-60),
+             "claimed_deadline": _stamp(-60), "deadline_phase": "lease"},
+            id="activated-past-its-end",
+        ),
+        pytest.param(
+            {"lease_end_utc": _instant(-600), "activation_deadline_utc": _instant(-60)},
+            {"cause": "expiry", "effective_at": _stamp(-600),
+             "claimed_deadline": _stamp(-600), "deadline_phase": "lease"},
+            id="deadline-after-its-end",
+        ),
+        pytest.param(
+            {"lease_end_utc": _instant(-60), "activation_deadline_utc": _instant(-60)},
+            {"cause": "expiry", "effective_at": _stamp(-60),
+             "claimed_deadline": _stamp(-60), "deadline_phase": "lease"},
+            id="deadline-at-its-end",
+        ),
+        pytest.param(
+            {"lease_end_utc": _instant(3600)},
+            {"cause": "release"},
+            id="neither-passed",
+        ),
+    ],
+)
+async def test_the_end_context_names_what_made_the_lease_due(fields, expected):
+    site = FakeSiteAuthority()
+    site.reservations["alloc-1"].update(fields)
+    site.due = [dict(site.reservations["alloc-1"])]
+    lifecycle = _lifecycle(site, ScriptedExecutor(_decision(ReleaseAction.FREE)))
+
+    await lifecycle.force_check_leases()
+
+    assert site.end_contexts == [expected]

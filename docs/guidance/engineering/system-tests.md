@@ -2,7 +2,7 @@
 tags: [engineering, testing]
 ---
 
-# System tests
+# System test scenarios
 
 How a system test — an end-to-end scenario across deployed services
 ([Test levels](test-levels.md), "System tests") — is written, and what its evidence
@@ -49,6 +49,17 @@ establish ordering even when it passes. So a scenario:
 - leaves a behaviour defined by a window or interval elapsing to a level that can
   drive the clock, rather than waiting for it.
 
+A request a scenario makes may carry its own effect into the service it addresses;
+any further delivery from that service to another is a step of its own, which the
+scenario holds and takes. An order service that records an order and notifies a
+warehouse while answering is two state changes: the scenario holds the
+notifications, places the order, asserts the order recorded and the warehouse not
+yet told, then steps one notification and asserts its arrival. Left inline, the
+second change happens inside the first request, or after it, or not at all if the
+warehouse was down, and the scenario observes whichever happened. The service
+half — a pause that holds such sends, and a step that sends what is due — is
+[Test seams](test-seams.md), "Pause the loop, then advance it explicitly".
+
 ## Time a test does not control
 
 A scenario run against a component whose time it cannot set — a hosted provider, a
@@ -92,7 +103,7 @@ stages, which wait for nothing, run.
 The process running a system test cannot import a service's internals. It uses typed
 clients, explicit test controls, and the services' stage and event interfaces, the
 same no-raw-calls discipline integration tests follow
-([Integration tests](integration-tests.md)); an observability seam a system test
+([Application integration tests](integration-tests.md)); an observability seam a system test
 needs is designed as such an interface.
 
 A command-line client a system test runs is controlled on the same principles as a
@@ -136,6 +147,16 @@ compares exactly, which by relation, and which it ignores, so the double and the
 live producer are held to one expectation. An output that differs fails the
 observation, never skips it. The live verification form complements the complete
 form; it does not replace it.
+
+An extending scenario takes the live verification form unless the complete form is
+cheaper. The locally verifiable twin already proves, on every pipeline run, the glue
+between the repository's own services, so a live run needs to prove only that the
+external parties behave as their doubles did, and re-proves none of that glue. The
+complete form is chosen where one run of it costs less than the several live runs that
+would cover the same external interactions. A scenario signing in through a hosted
+identity provider, for example, gives the provider the twin's sign-in request and
+compares the token it issues, while the twin's later stages, where the repository's
+own services accept that token, stay the twin's alone.
 
 A live scenario's modes follow what it proves. One proving a payment provider runs
 with its hosts mocked, since a real host adds cost and failure modes to a claim that

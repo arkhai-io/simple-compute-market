@@ -24,7 +24,7 @@ import yaml
 from sqlalchemy import event
 from compute_provisioning_ansible import ssh_connection
 from compute_provisioning_client import ComputeProvisioningAuthenticationError, ComputeProvisioningClient
-from compute_provisioning_contracts import SIGNATURE_HEADER, HostCreate, HostUpdate
+from compute_provisioning_contracts import HostCreate, HostUpdate
 from httpx import ASGITransport
 
 from compute_provisioning_service import container as _container_module
@@ -32,7 +32,7 @@ from compute_provisioning_service.db.models import DefinitionDocumentImport
 from compute_provisioning_service.main import app
 from compute_provisioning_service.services.definition_documents import DefinitionDocumentImporter
 
-from .conftest import ADMIN_SIGNER, SERVICE_AUTHORITIES, STOREFRONT_SIGNER
+from .conftest import ADMIN_SIGNER, SERVICE_AUTHORITIES, STOREFRONT_SIGNER, UNSIGNED_MARKER
 from .test_host_pool_moves_api import _PLAIN_POOL, _RELAY_POOL, _bind_tunnel, _relay_and_pools
 
 
@@ -329,10 +329,12 @@ async def test_neither_route_is_served_to_a_seller(client_and_queue):
     ],
 )
 async def test_an_unauthenticated_request_to_either_route_is_refused(client_and_queue, method, path, body):
-    """Rejection path: a request carrying no valid proof, built by hand since the
-    typed client always signs. The placeholder header makes the harness's
-    signing transport pass it through unsigned. Only the status is asserted."""
+    """Rejection path: a request carrying no proof, built by hand since the
+    typed client always signs, and marked so the harness's signing transport
+    sends it unsigned. It is refused as a protocol the service does not
+    accept, and, stating no request identity, unsigned."""
     async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as raw:
-        response = await raw.request(method, path, json=body, headers={SIGNATURE_HEADER: "placeholder"})
+        response = await raw.request(method, path, json=body, headers={UNSIGNED_MARKER: "1"})
 
-    assert response.status_code == 401
+    assert response.status_code == 400
+    assert "signature" not in response.headers

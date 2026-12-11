@@ -18,7 +18,7 @@ from typing import Any, Callable, Optional
 
 from market_identity import Identity, Signer
 from core_buyer.buyer_config import ResolvedBuyerIdentity
-from core_buyer.registry_config import RegistryAuthority
+from core_buyer.registry_config import RegistryAuthority, registry_account_certificates
 from registry_client import (
     CompiledResourceQuery,
     RegistryClientError,
@@ -97,7 +97,8 @@ class BuyConstraints:
     initial_price: Optional[float] = None
     # Opaque --policy-param key=value pairs for the configured
     # negotiation policy; delivered verbatim to the policy chain's
-    # context (ARCHITECTURE.md, "Buyer negotiation policy surface").
+    # context
+    # (openspec/specs/buyer-orchestration/architecture.md, "Ownership of buyer inputs").
     policy_params: dict[str, Any] = field(default_factory=dict)
 
 
@@ -180,6 +181,13 @@ def _query_registry_for_matches(
             registry_authority=registry_authority.authority,
             timeout=timeout,
             api_key=api_key,
+            certificates=registry_account_certificates(
+                normalized_url,
+                signer=signer,
+                registry_authority=registry_authority,
+                timeout=timeout,
+                api_key=api_key,
+            ),
         ) as client:
             bound_query = compiled_query
             if resource_query is not None and bound_query is None:
@@ -287,6 +295,13 @@ def _prepare_registry_resource_query(
             registry_authority=registry_authority.authority,
             timeout=timeout,
             api_key=api_key,
+            certificates=registry_account_certificates(
+                normalized_url,
+                signer=signer,
+                registry_authority=registry_authority,
+                timeout=timeout,
+                api_key=api_key,
+            ),
         ) as client:
             filter_spec = client.get_filter_spec()
             compiled = (
@@ -459,6 +474,13 @@ def fetch_listing_dict(
             registry_authority=registry_authority.authority,
             timeout=timeout,
             api_key=api_key,
+            certificates=registry_account_certificates(
+                registry_url,
+                signer=signer,
+                registry_authority=registry_authority,
+                timeout=timeout,
+                api_key=api_key,
+            ),
         ) as client:
             return client.get_listing(listing_id).to_dict()
     except RegistryClientError as exc:

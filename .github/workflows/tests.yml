@@ -16,7 +16,11 @@ permissions:
 
 # Runs `make test` as a change's validation runs it locally: one job per
 # target `make test` is made of, each the same command a developer runs, so a
-# suite passes here exactly when it passes there. Integration tests are mocked
+# suite passes here exactly when it passes there. `test-domains`, much the
+# longest, runs as one job per target of domains/Makefile's `test`, each through
+# the root Makefile's `domains-<target>`. No job installs the change
+# workflow: it is how this repository is changed, not part of its validation, and
+# no suite here needs it. Integration tests are mocked
 # at the boundary and reach no external service. A test asserts that the
 # matrix names every one of `make test`'s targets
 # (scripts/tests/test_tests_workflow.py).
@@ -39,7 +43,15 @@ jobs:
       fail-fast: false
       matrix:
         target:
-          - test-domains
+          - domains-test-storefront
+          - domains-test-bare-metal
+          - domains-test-compute
+          - domains-test-compute-delivery
+          - domains-test-vms-domain
+          - domains-test-vms-buyer
+          - domains-test-apicredits
+          - domains-test-provisioning-adapter
+          - domains-test-provisioning-iac
           - test-core
           - test-kits
           - test-compute-provisioning-contracts
@@ -49,14 +61,33 @@ jobs:
           - test-provisioning
           - test-provisioning-iac
           - test-registry
+          - test-registry-postgres
           - test-registry-client
           - test-e2e-unit
           - test-deployment-packaging
           - test-frp-grant-admission
           - test-injected-time
+          - test-keyset-aead
+          - test-request-replay
+          - test-eventing
           - test-lane-double-controls
           - test-payments-lane-double
           - test-mediation-lane-double
+          - test-account-lane-double
+    # The PostgreSQL gate's server, started for its job alone: a service whose
+    # image is empty is not started. Its job finds it in ARKHAI_TEST_POSTGRES_URL.
+    services:
+      postgres:
+        image: ${{ matrix.target == 'test-registry-postgres' && 'postgres:16-alpine' || '' }}
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --host 127.0.0.1 --username test --dbname test"
+          --health-interval 2s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@v4
       - name: Use the repository's declared Python version
@@ -65,13 +96,13 @@ jobs:
         with:
           version: "0.12.22"
       # The API-credits suite includes the TypeScript and Rust middleware.
-      - if: matrix.target == 'test-domains'
+      - if: matrix.target == 'domains-test-apicredits'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - if: matrix.target == 'test-domains'
+      - if: matrix.target == 'domains-test-apicredits'
         uses: dtolnay/rust-toolchain@stable
-      - if: matrix.target == 'test-domains'
+      - if: matrix.target == 'domains-test-apicredits'
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: domains/apicredits/middleware/rust
@@ -87,25 +118,20 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           make install-gitleaks GITLEAKS_INSTALL_DIR="$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      # bubblewrap for the change workflow's sandbox tests, with the runner's AppArmor
-      # restriction on unprivileged user namespaces lifted, so bubblewrap can make
-      # one; the engine's own probe then finds the sandbox runs.
-      - if: matrix.target == 'test-deployment-packaging'
-        name: Install bubblewrap and admit its user namespaces
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - name: Build the repository's wheels
         run: make dist-ci
-      # Where the script suites run, a real-gitleaks, real-Helm, real-Compose or
-      # real-bubblewrap case that would skip fails instead.
+      # Where the script suites run, a real-gitleaks, real-Helm, or real-Compose case
+      # that would skip fails instead, and pytest's summary names
+      # each skip and its reason beside the failures and errors it lists by default,
+      # whose lines the CI evidence reads failing tests from.
       - name: make ${{ matrix.target }}
         env:
+          PYTEST_ADDOPTS: ${{ matrix.target == 'test-deployment-packaging' && '-rfEs' || '' }}
           GITLEAKS_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}
           HELM_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}
           COMPOSE_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}
-          SANDBOX_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}
+          ARKHAI_TEST_POSTGRES_URL: ${{ matrix.target == 'test-registry-postgres' && 'postgresql://test:test@127.0.0.1:5432/test' || '' }}
+          POSTGRES_REQUIRED: ${{ matrix.target == 'test-registry-postgres' && '1' || '' }}
         run: make ${{ matrix.target }}
 
   # The frps admission plugin's gate, which needs the network: real frps and frpc,

@@ -109,6 +109,36 @@ authority pin in public config. Never put a seed or marketplace private key in
 TOML. The secret-file provider requires a current-user-owned regular file and
 refuses to overwrite an existing file during generation.
 
+Instead of generating a key, a person with an Arkhai account can sign in through the
+account service, which holds the account's key and writes it back into a profile.
+Name the account service in `[Account]`
+([marketplace identity configuration, "Account login"](../openspec/specs/marketplace-identity/configuration.md#account-login)):
+
+```toml
+[Account]
+issuer = "https://accounts.example.net"
+client_id = "arkhai-market-cli"
+```
+
+```bash
+# Sign in in the browser; the key and the session go to the OS keyring.
+market login
+# A machine with no browser: approve the printed code from another device.
+market login --device --credential-file "$buyer_secret_dir/account.key"
+```
+
+The first login creates a profile named `account` (or `--profile NAME`) bound to the
+account, holding its key, and selects it only if no profile is selected; otherwise it
+names `market profile select account`. Logging in again renews the session and changes
+nothing else. Login refuses a `--profile` that holds another key, and the environment
+provider, which cannot store. While a registry's descriptor lists your account
+service, every request to it carries your account certificate; when no fresh one can
+be had the request is sent without it and `market` warns, naming `market login`.
+`market logout` revokes the session at the account service and deletes it locally,
+keeping the profile and its key; if the account service cannot be reached it changes
+nothing, and `market logout --local` ends the session on this machine alone. An
+account-bound profile cannot be rotated.
+
 Settlement mechanisms are explicit and disabled by default.
 
 For Arkhai payments, configure `[Settlement.arkhai_payments]` and the separate
@@ -311,6 +341,81 @@ case for you: the surrender it makes, at the instant the seller's signed receipt
 records, where the Agreement names a dispute authority. `market` files no other case
 on a running deal: file it through the dispute authority's own interface.
 
+
+## 8. Request compute
+
+A registry may offer RFQs, requests for quote: you publish the compute you need, sellers
+who can supply it respond, and each response you select introduces you to that seller, each
+of you reading the other's contact. Nothing is bought through the market: you and the seller
+arrange the contract yourselves. Every `market rfq` command first reads the registry's
+descriptor and refuses, signing nothing, when the registry offers no RFQs, then checks that a
+buyer domain you have installed reads the registry's listing schema. On a registry whose
+writes need a grant, `market login` lets you post and respond without an operator's key.
+With several registries configured, name one with `--registry`.
+
+**Post an RFQ.** Every field is optional; state what you need in the registry's listing
+vocabulary (`--requirement name=value`, typed by its RFQ declaration) and the request's own
+terms, or give a JSON file with `--file`, the options replacing its fields:
+
+```bash
+market rfq create \
+  --requirement gpu_model=B300 --requirement gpu_count=8 \
+  --node-count 100 --region DE --region 150 \
+  --start-earliest 2027-01-15T00:00:00Z --start-latest 2027-02-01T00:00:00Z \
+  --term-seconds 15552000 \
+  --target-rate 20.00 --target-rate-asset USD --target-rate-period hour \
+  --note "30% deposit, balance monthly."
+```
+
+A requirement is a per-node minimum or one exact value; a region is a country (`DE`), a UN
+M49 area (`150`, Western Europe) or a provider's own region name, which matches only
+itself; the term is in seconds and the rate per node per hour. The deadline defaults to 30
+days and can be moved, never past the latest deadline the registry fixed at creation, with
+`market rfq extend <rfq_id> --respond-by <instant>`. Any other change is a close and a
+repost: `market rfq close <rfq_id> --replacement <new_rfq_id>` points your respondents at the
+new RFQ. The note is shown only in the RFQ's detail, never in a list. `create` reports the
+request's ID; if you cannot tell whether a create applied, `market rfq list`, your own RFQs
+in every state, shows each one's request ID.
+
+**Find and answer RFQs, as a seller.** Search in your own direction — `gpu_count=8` finds
+RFQs your eight-GPU nodes satisfy, `target_rate=18.00` buyers paying at least your floor
+(with `target_rate_asset` and `target_rate_period`), `start_from` RFQs whose latest start is
+on or after when you can start:
+
+```bash
+market rfq search --query 'region=DE start_from>=2027-01-20T00:00:00Z'
+market rfq show <rfq_id>
+market rfq respond <rfq_id> --node-count 40
+```
+
+An RFQ that does not state a field fails a search filtering on it, so browse without the
+filter to find open-ended RFQs. `respond` shows the RFQ's buyer reference, the introduction
+retention the registry discloses, the latest deadline and the contact you will share, and
+asks you to confirm; you may offer fewer nodes than asked, or, to an RFQ stating none, any
+count or none. `market rfq responses` lists your responses, and `market rfq withdraw <rfq_id>
+<reference>` withdraws a pending one, discarding its contact.
+
+**Select responses, as the buyer.** `market rfq show <rfq_id>` lists the responses to your
+RFQ, each by its respondent reference. `market rfq select <rfq_id> --counterparty
+<reference>` previews that reference, the retention and your contact, and asks to confirm;
+selecting completes the introduction, and you may select several respondents while the RFQ
+stays open. `market rfq dismiss <rfq_id> <reference>` turns a response down.
+
+**Read an introduction.** Each of the pair reads the other's contact, with the retention
+disclosure, until either ends it or the window passes; the buyer reads as `buyer`, the
+seller as `seller`:
+
+```bash
+market rfq introduction show <introduction_id> --role buyer
+market rfq introduction end <introduction_id> --role seller
+```
+
+**Without a terminal.** An agent, or a script, answers what the preview asks with explicit
+inputs: `--counterparty` (the buyer reference, or the respondent reference you select),
+`--contact-file` (a JSON file holding the contact), and `--consent`. A command missing one
+sends nothing and names it; `--json` answers in JSON, echoing the disclosure the command
+read. If the registry's retention, the RFQ's latest deadline or the counterparty changed
+since you read them, the registry refuses, and the command says which.
 
 ## Common pitfalls
 

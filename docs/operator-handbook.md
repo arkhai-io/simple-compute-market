@@ -125,6 +125,55 @@ The contract is
   the VM pool's configured defaults (`default_vm_ram`, `default_vm_vcpus`,
   `default_vm_disk_size`) supply it where set, and otherwise the provisioning
   playbook does. Keep capacity for every dimension a pool's shapes omit.
+- **A pool states its delivery deadline**, as `delivery_deadline_seconds` in
+  `policy_tags`: a positive whole number of seconds, or `none`. A pool stating
+  nothing takes its provider's default, 1800 seconds for `vm.ansible` and 7200 for
+  `bare_metal.ansible`; under a provider declaring none, as the API-credits
+  service's, it has none. The value a pool resolves is the longest delivery
+  deadline a deal committed to it may have accepted, a commit asking for more being
+  refused; the deadline of a commit that carries none; and the most a storefront
+  publishes for the pool's listings, capping its clause's deadline at it and
+  publishing it where the clause states none. `none` contributes none of these,
+  and the site still enforces a deadline a deal accepted ("Leases the storefront
+  has not delivered" below). Anything else is refused — zero, a negative, a number
+  not written as a whole integer (`1800.0` included), null, a boolean, another word —
+  through the pool API as in a document, whose validation reports
+  `invalid_delivery_deadline` at the tag. A change to the tag binds the commits
+  after it: a lease's recorded deadline does not move.
+- **A pool states how long a rate deal outlasts a funded instant no read
+  confirms**, as `unconfirmed_funding_seconds` in `policy_tags`: a positive whole
+  number of seconds, or `none`. With `unconfirmed_funding_seconds: 900`, a deal
+  whose payment authority last verified it funded through 12:00 has the end of
+  its delivery recorded at 12:15 when no verified read made since 12:00 has shown
+  it funded further or stopped ("A deal whose funding no read confirms" below). A pool
+  stating `none`, or nothing, serves on until a read succeeds; no provider
+  declares a default. Anything else is refused as the delivery deadline is —
+  zero, a negative, a fraction, null, a boolean, another word — through the pool
+  API as in a document, whose validation reports `invalid_unconfirmed_funding`
+  at the tag.
+  - **The bound is a deal's from its first registration** — a VM payments deal at
+    settlement, a bare-metal deal at acceptance — read from the pool its
+    listing's binding names. A listing the storefront derives from a pool is
+    bound to that pool; one created through the listing route is bound to the
+    pool its `capacity_source` names, and one naming only a resource is bound to
+    no pool and reads none. Where the storefront cannot read the pool's value —
+    it holds no projection yet, as just after it starts, or the value is one an
+    earlier site stored without validating it — the deal is delivered with its
+    bound unresolved, and each servicing cycle reads the pool again; the first
+    number or `none` it reads is the deal's bound. Once a deal's bound is
+    resolved, a later change to the tag leaves it as it was.
+  - **Choosing N.** The storefront decides on its own clock, and the end it
+    records falls at the funded instant plus N whenever the cycle that records
+    it runs; that cycle starts the lease's teardown. N, plus the servicing
+    interval and the teardown's own time, is therefore the longest the seller
+    serves unpaid once funds run out with the payment authority out of reach,
+    and N is how long past its last verified funded instant a deal that is in
+    fact funded survives an outage: an end the authority's later read shows was
+    funded is filed against the seller. Make N longer than the
+    payment-authority outages you would ride out, plus the difference between
+    the storefront's clock and the authority's, plus how long past a funded
+    instant the authority takes to reserve the next period, which its contract
+    does not state.
 
 #### The pool seed
 
@@ -375,6 +424,93 @@ original: configure the key the host's key was protected under, which recovers
 every host it protected, or configure a new one and submit each affected host's
 private key again.
 
+#### Rotating the key that protects stored secrets
+
+`ssh_decryption_key` protects three kinds of secret the provisioning service
+stores: a private key registered with a host, each relay's admission token, and
+each relay's grant-signing keys, active and staged. A stored value carries no key
+id, the service reads every one under the single configured key, and nothing
+re-encrypts a stored value. After the key changes, each secret stays unreadable
+until it is submitted again. Changing the key ends no session, since it touches
+no host and no relay, but every job that needs an unreadable secret fails.
+
+What stops under another key:
+
+- **A host registered with its own key** is refused as the section above says.
+  A host reached with the deployment's shared key file is unaffected.
+- **A relay's token** is read by every job of a delivery leased on that relay
+  before the job runs, its teardown and reclaim included. Each such job fails
+  unretried before any playbook starts, with the error `Internal error:` and
+  no text after it; with no key configured the error is `Internal error: No
+  at-rest encryption key is configured.` and the rest of that message. A
+  teardown that fails this way counts as never started: it runs again up to
+  `teardown_rerun_limit` times, failing each time, and its lease then reaches
+  `release_failed`. A new delivery on a pool whose relay is enabled fails at
+  fulfillment, where the pool's configuration is read for execution.
+- **A relay's grant keys** cannot sign, so a job adding a proxy fails the same
+  way. Grants signed earlier are unaffected: they are on the hosts, and the
+  relay's plugin checks them against public keys.
+- **No read reports a relay's secrets unreadable.** A relay's read answers
+  `token_configured: true` and lists each key's `kid` and public half under any
+  `ssh_decryption_key`, and system status reads no relay secret.
+
+How each is submitted again:
+
+- **A host's key**: as the section above says, at any time.
+- **A relay's grant key**: stage and activate a new key, at any time
+  ([`VALIDATION_RUNBOOK.md`, "Rotate keys and change admission policy"](development/VALIDATION_RUNBOOK.md#rotate-keys-and-change-admission-policy)).
+  A relay refuses to stage a key it holds or has held, so the key it cannot
+  read is replaced, not staged again. Once the new key is active the
+  unreadable one is listed as retired; keep its public key in the plugin until
+  its `grants_valid_until` has passed or reads null.
+- **A relay's token**: `POST /api/v1/relays/{relay_id}/token` with
+  `{"token": "<value>"}`. The route compares nothing with the stored value, so
+  the token frps already holds may be submitted again. It is refused while the
+  relay holds an unreleased lease, whatever the value.
+
+That refusal sets the order. A relay's lease is released by its delivery's
+teardown, and the teardown reads the token. A relay that holds a lease when the
+key changes therefore recovers in only two ways: the earlier key is restored, or
+each of its leases is force-released by hand. A deliberate rotation drains every
+relay first.
+
+To rotate the key:
+
+1. Gather what must be submitted again: the private key of every host
+   registered with its own key, and each relay's token.
+2. Under the current key, drain every relay: disable it with
+   `POST /api/v1/relays/{relay_id}/disable`, then let the deals holding its
+   leases end, or end them, until its read reports `drained: true`
+   ([`VALIDATION_RUNBOOK.md`, "Respond to a compromised relay credential"](development/VALIDATION_RUNBOOK.md#respond-to-a-compromised-relay-credential)
+   gives the routes and what ending a deal costs). Every delivery leased on a
+   relay ends before the key changes; a delivery reached without a relay keeps
+   running.
+3. Configure the new `ssh_decryption_key` and restart the provisioning service.
+4. Submit every such host's private key again, and read system status until the
+   `ansible` component names none of them. A job against one of these hosts
+   fails unretried until its key is submitted.
+5. For each relay, submit its token, stage a new grant key, add the staged
+   public key to the relay's issuer in the plugin's TOML and reload the plugin,
+   then activate the key. A drained relay's retired key reads
+   `grants_valid_until: null`, so remove its public key from the plugin.
+6. Run the admission check under the runbook's "Prove admission before enabling
+   a pool", then enable each relay.
+
+When the key has changed while a relay holds leases, restore the earlier key if
+it exists: every stored secret is readable again, and the rotation starts over
+from step 1. Otherwise end each deal that holds a lease, as the runbook section
+says. Its teardown cannot run, so once its lease reaches `release_failed`,
+remove from the host what the teardown would have removed and force-release the
+lease
+(["Teardowns that never started are run again"](#what-the-upgrade-from-v030-changes)
+gives the steps). Once the relay holds no unreleased lease, continue from step
+5.
+
+A key rotated because it leaked protects nothing it encrypted from whoever also
+holds the database. Submit new host keys, a new token and new grant keys in
+place of the earlier values; a new token is also set on frps and on every
+client baseline, as the runbook section says.
+
 #### Capturing and rotating a host key
 
 The Ansible executor reaches a host only when the key it presents matches the
@@ -553,6 +689,219 @@ redacted unless an operator configures otherwise".
   changes neither, and neither does the packaged configuration's own
   `host_key_checking = False`
   ([Capturing and rotating a host key](#capturing-and-rotating-a-host-key)).
+- **Your configuration's callbacks still load.** Every playbook runs with the
+  service's failure-records callback on Ansible's callback path, in front of the
+  `callback_plugins` your file names (or Ansible's defaults), and the service sets
+  no enabled callbacks and no stdout callback. A stdout callback or notification
+  callback your file names, from a directory it names, runs as it would without
+  the service, and the job's failure is classified the same whatever your output
+  looks like ([Reading a job's failure class](#reading-a-jobs-failure-class)).
+- **`additional_non_retryable_errors` marks failures not to retry.** List
+  substrings in the profile's `additional_non_retryable_errors` (default empty).
+  A failed attempt is not retried, whatever its class, when one of them occurs,
+  ignoring case, in the failed task's message (`msg`), its standard output or
+  standard error, as Ansible recorded them for the last failed or unreachable
+  task neither ignored nor rescued, or in the failure's classified message — the job view's
+  `failure.message`, which a timeout or a run that recorded no task also has.
+  Entries for the failures the service already refuses to retry change nothing;
+  use it for a failure that a retry meets again on your hosts, such as
+  `"disk quota exceeded"`
+  ([configuration](../openspec/specs/physical-provisioning/configuration.md#non-retryable-failure-messages)).
+
+## Operator events
+
+The provisioning service records, as events, the state changes an operator may
+want to know of: a lease whose release failed, a teardown attempt held for your
+repair, a job that finished, a lease that ended, capacity that was released. It
+delivers the ones your routes select to the sinks you configure, and serves every
+event and each destination's delivery state to its administrator. Events reach your
+sinks only through the routes you configure, with one exception: a sink you name as
+`finally` also receives each abandoned delivery, one a sink gave up on or one owed to
+a sink you removed, whatever your routes say. The signed lease-end reports and
+capacity-released callbacks to your storefront are delivered whatever your routes say
+too ([Lease-end report delivery](../openspec/specs/physical-provisioning/architecture.md#lease-end-report-delivery)).
+The settings are
+[`physical-provisioning`'s "Operator events"](../openspec/specs/physical-provisioning/configuration.md#operator-events),
+and the kinds, with what each carries, are
+[`operator-events.md`](guidance/repository/operator-events.md#the-provisioning-services-operator-events).
+Every route below needs the `admin` role, and each has a typed method on
+`SyncComputeProvisioningClient` (and `ComputeProvisioningClient`), named beside it.
+
+### Reading a job's failure class
+
+A failed job attempt is classified, and the job view (`GET /api/v1/jobs/{job_id}`,
+`get_job`) carries the latest failed attempt as `failure` beside `error`: its
+`code`, the class; a `message` naming the host, the task and what failed;
+`retryable`; and `details` — the host, task, play, role, module and `rc`, and for a
+domain's class its `domain_detail` — redacted as the job's logs are. The run's whole
+output is the job's logs (`GET /api/v1/jobs/{job_id}/logs`). A retryable failure is
+retried up to `default_max_retries` (3) times, after 60, 120 and 240 seconds at the
+default backoff; a failure that is not retryable fails the job at once.
+
+| Class | What failed | Retried | What to do |
+|---|---|---|---|
+| `cleanup_refused` | A bare-metal reclaim's working-data helper refused to clean, remove or verify, such as an entry another account owns; `details.domain_detail.message` says what | yes | Repair what it names on the host before the retries run out; the same job then completes. A `provisioning.teardown_attempt_held` event is recorded for each held attempt |
+| `unreachable` | The host stopped answering during the run | yes | If it persists, find why the host is down or cut off |
+| `timed_out` | The playbook ran past `ansible_timeout_seconds` | yes | If a playbook of expected length times out, raise the timeout |
+| `task_failed` | A task failed and no domain class applies | yes | Read the message and the logs |
+| `authentication_refused` | The host refused the SSH login | no | Fix the key or user the host's connection names |
+| `host_key_refused` | The host has no pinned key, or presented another, before anything started | no | Settle its pin ([Capturing and rotating a host key](#capturing-and-rotating-a-host-key)) |
+| `playbook_error` | The playbook exited non-zero having recorded no failed task | no | Read the logs: an unparseable playbook or inventory fails this way |
+| `not_dispatchable` | The job names no host, an unregistered host, or an action no executor serves | no | Register the host, or correct the request |
+| `configuration_refused` | The job's configuration was refused before it ran: its parameters, an undecryptable key, an unusable relay | no | Correct what the message names |
+| `internal_error` | Anything else; the service's log has the error | no | Read the service's log |
+| `cancelled` | The job was cancelled | no | — |
+| `vm_not_found`, `vm_image_locked`, `vm_address_unknown` | The VM's domain is missing, its image is locked, or its address cannot be found | no | Act on the VM host |
+
+`cleanup_refused` is the one class you repair while the job waits: at the defaults
+you have about seven minutes from the first refusal, which is why it is the class
+that raises `provisioning.teardown_attempt_held` (`action_required`). A teardown that
+fails after its retries sends its lease `release_failed` and records
+`provisioning.lease_release_failed`, naming the reason, the class and the teardown
+job ([A deal ending on a pending release](#a-deal-ending-on-a-pending-release) has
+what to do then).
+
+### Routing events to sinks
+
+Configure sinks under `[Events.sinks]`, shaped as a storefront's `[Delivery]`, and
+routes under `[Events.routes]`. A route's `where` is an SQL condition over the
+event's envelope fields and its kind's attributes, with the event's references as
+the table `related`; its `sinks` are the enabled instances that receive what it
+selects:
+
+```toml
+[Events.sinks]
+enabled = ["ops-push", "audit"]
+
+[Events.sinks.ops-push]
+sink = "apprise"                    # urls in the Secret overlay
+
+[Events.sinks.audit]
+sink = "file"
+path = "/var/log/provisioning-events.jsonl"
+
+[Events.routes.held-work]
+where = "severity = 'action_required'"
+sinks = ["ops-push", "audit"]
+
+[Events.routes.long-jobs]
+where = "kind = 'provisioning.job_finished' AND duration_seconds >= 1800"
+sinks = ["audit"]
+
+[Events.routes.host-bm-02]
+where = "id IN (SELECT event_id FROM related WHERE type = 'host' AND id = 'bm-02')"
+sinks = ["audit"]
+```
+
+`severity = 'action_required'` routes every event that needs you — a held repair and
+a failed release today, and any such kind declared later. Put a sink's secret settings
+— an Apprise URL, a webhook URL carrying a token, an SMTP password — in the
+provisioning service's Secret overlay (under the chart, the
+`config-provisioning-secrets.yml` profile of its runtime Secret), never in the public
+`config`: the chart passes `Events` through unchanged, and the service does not
+refuse a secret stated there. The service reads `[Events]` at startup and refuses to
+start on a route or sink it cannot use, naming it; validate a change on a rehearsal
+stack before the release. A sink that keeps failing an event is retried for
+`sink_max_age_seconds` (a day by default), then the event goes to `finally`, the
+service's log unless you name an enabled sink.
+
+### Reading events
+
+`GET /api/v1/events` (`list_events`) lists the recorded events in sequence order,
+filtered by `kind`, `severity` (matched exactly), `subject` and `reference`, the
+last two as `<type>:<id>`; `limit` (1 to 500, default 100) and `after`, a sequence,
+page through them, and a full page names the next `after` as `next_after`. Each
+event carries its kind, severity, subject, `related` references, attributes, a
+one-line `summary` and its `details`. For example:
+
+```text
+GET /api/v1/events?reference=lease:<reservation>
+GET /api/v1/events?kind=provisioning.teardown_attempt_held&subject=job:<job-id>
+GET /api/v1/events?severity=action_required
+```
+
+The first lists every event of a lease, whoever recorded it: its jobs' finishes, its
+end, a failed release, its capacity's release.
+
+### Reading delivery state
+
+`GET /api/v1/events/deliveries` (`get_event_deliveries`) lists each consumer's
+destinations: the consumer — `event-sinks` for your sinks, `lease-end-reports` and
+`capacity-released` for the storefront — the destination's name, its `state`
+(`active`, `parked` with its `state_reason`, or `retired`), how many deliveries are
+pending, delivered and abandoned, and its `head`, the next event it owes with its
+attempts, last error and next attempt. A destination delivers in order, so a head
+that keeps failing holds the events behind it until it is delivered, parked or
+abandoned; its `last_error` says why.
+
+### Resuming a parked destination
+
+A storefront that does not take lease-end reports — one answering 404, 405, 501 or
+`unsupported`, as an older storefront does — parks its `lease-end-reports`
+destination, and its reports wait. The destination is named for the storefront's URL:
+`storefront@` and its host, port and path, each `/` of the path written `~`, as
+`storefront@storefront.example:8443~seller` for `https://storefront.example:8443/seller`.
+Once the storefront takes reports, resume it:
+
+```text
+POST /api/v1/events/destinations/storefront@storefront.example:8443~seller/resume
+{}
+```
+
+(`resume_event_destination(name)`). A name two consumers share needs
+`{"consumer": "<consumer>"}` (`consumer=`); an unknown name is refused
+`404 unknown_destination`, a shared one without its consumer
+`409 ambiguous_destination`, a retired one `409 destination_retired`, and an active
+one is answered as it is. The resumed destination receives, in order, the reports it
+missed whose events are still retained; a report whose event was pruned meanwhile is
+not sent again, and the storefront recovers it by reading the lease, whose signed
+reports the service keeps by their own retention. A storefront configured beside or
+in place of another is a destination of its own that receives no report recorded
+before it; the former one's destination is retired and its undelivered reports go to
+the service's log, while staying readable through the lease read.
+
+### Pausing and stepping the delivery worker
+
+The event delivery worker runs every `delivery_interval_seconds` (10 by default):
+each consumer's deliveries, then pruning. `POST /api/v1/system/event-delivery/pause`
+(`pause_event_delivery`) holds its timer, `POST /api/v1/system/event-delivery/resume`
+(`resume_event_delivery`) releases it, and
+`POST /api/v1/system/event-delivery/run-cycle` (`run_event_delivery_cycle`) runs one
+cycle, paused or not, reporting what each consumer did and what was pruned. A failed
+delivery is retried once its backoff has passed — from 10 seconds, doubling to an
+hour — so a cycle run before then does not send it.
+
+A pause holds what a lease command would send too. While event delivery runs, a
+terminate, retry-release or force-release, or a lease-watchdog cycle, delivers the
+storefront's report and callback before it returns. While it is paused, the command or
+cycle records them and returns having sent nothing, and they reach the storefront only
+when you resume event delivery or run a cycle. A delivery already under way when you pause may still
+complete; pause before the commands you mean to hold. While paused,
+`GET /api/v1/system/status` reports `event_delivery: paused`, which does not degrade
+the service's status.
+
+### A callback the storefront refused
+
+The capacity-released callback goes to the storefront for each release the lease
+lifecycle makes, retried until the storefront acknowledges it. A storefront refusing
+one outright — 400, 404 or 409, for a reservation it does not hold — has that callback
+abandoned at once, and the callbacks after it follow. A signed 409 whose body code is
+`request_in_progress` is no refusal: the storefront's first attempt at the callback
+still holds its lease, so the callback stays pending, is retried at its next backoff,
+and never reaches the log. The abandoned callback is in the provisioning service's
+log, a warning on the `eventing.finally` logger:
+
+```text
+delivery abandoned: consumer=capacity-released destination=storefront event=<id> last_error=refused: HTTP 404: … envelope={…}
+```
+
+The envelope names the reservation in its `subject`. Check the storefront's binding
+for that reservation; the release itself stands.
+
+While no storefront URL is configured, the capacity-released callbacks stay pending:
+`get_event_deliveries` shows the `capacity-released` consumer's `storefront`
+destination with its head failing "no storefront is configured". They are delivered,
+in order, once a URL is configured and the service restarted.
 
 ## Payments access
 
@@ -678,28 +1027,92 @@ the storefront's `Identity.administrators`:
   authorities' views (`authority`), the recorded end and physical progress
   (`delivery`), and the filings the storefront sent (`filings`).
 
+### A deal whose funding no read confirms
+
+Where a deal's pool stated `unconfirmed_funding_seconds` when the deal was
+registered ("Pool definitions" above), the storefront ends its delivery at its
+funded instant plus that bound once no verified payment read made at or after
+the instant has shown it funded further or stopped: the payment authority is out
+of reach, its answer cannot be verified, or it shows neither. The funded instant
+is the deadline of the last verified view the storefront saved: the earliest of
+each part's funded instant and any stop the authority has scheduled. One at or
+after the Agreement's end leaves the deal to its term end. The end is recorded at
+that instant plus the bound, never at the cycle's own instant, with cause
+`funding_unconfirmed`, source `pool` and its classification pending, and the
+deal's lease is torn down by the cycle that records it, as for any recorded end:
+the site holds no deadline of its own for it. The seller's list shows the
+recorded end as the deal's `deadline`, and `payment_running` among its `ending`
+codes until a read shows the authority's stop.
+
+A later verified read that shows either of these resolves the end; a read showing
+neither, or a stop whose own classification is still pending, leaves it pending:
+
+- **The authority's stop at or before the recorded end.** The stop is recorded
+  and governs, classified as any stop is (funds running out, for a `terms` stop
+  before the Agreement's end), and the pending end is kept as its echo. Nothing
+  is filed.
+- **The deal funded past the recorded end.** The end is the seller's failure: the
+  storefront files `delivery_end` with cause `payee` with the deal's dispute
+  authority.
+
+A pool stating `none` or nothing ends nothing this way, and neither does a
+storefront that is not running: its leases run on until it returns or an operator
+ends them at the site, as "Leases the storefront has not delivered" below says.
+
 ### Leases the storefront has not delivered
 
-A deal's delivery deadline is the one its payments clause publishes, and the
-storefront enforces it: once a payment read made after the deadline shows no lawful
-end before it, the storefront records the deal's non-delivery, files it with the
-deal's dispute authority as the payee, and ends its lease at the site. The site does
-not enforce the deadline. A committed lease the storefront never delivers therefore
-keeps its capacity, as long as the deal's term, whenever the storefront stops
-servicing that deal: the storefront is down, its loops are held, its database is
-lost, or the payment authority is out of its reach, which leaves the deal waiting
-for a payment read made after the deadline (`deal-lifecycle`'s
+A deal's delivery deadline is the one its option publishes: its payments clause's,
+capped at the deadline its pool resolves, or the pool's where the clause states none
+("Pool definitions" above). The storefront enforces it: once a payment read made
+after the deadline shows no lawful end before it, the storefront records the deal's
+non-delivery, files it with the deal's dispute authority as the payee, and ends its
+lease at the site. A storefront that has stopped servicing the deal — it is down,
+its loops are held, its database is lost, or the payment authority is out of its
+reach, which leaves the deal waiting for a payment read made after the deadline
+(`deal-lifecycle`'s
 ["One end instant, transactional admission"](../openspec/specs/deal-lifecycle/architecture.md#one-end-instant-transactional-admission)
-describes that barrier).
+describes that barrier) — enforces nothing.
 
-**Watch for them at the site.** As the provisioning service's administrator, list
-the VM leases still active:
+**The site reclaims a lease with an activation deadline.** The site's first commit
+of a lease records its activation deadline, on the site's own clock: the later of
+that commit and the lease's agreed start, plus the delivery deadline the deal
+accepted, or plus the pool's where the commit carries none. A lease view shows it
+as `activation_deadline_utc`. A lease with no `activated_at_utc` recorded by then is
+claimed by the lease watchdog's next cycle, whatever its storefront is doing, and
+released through the ordinary guarded release: at once where nothing was
+dispatched, once its teardown is proven where a create ran, and `release_failed`,
+waiting for an operator as any lease does, where the release fails. The site signs a
+lease-end report with cause `activation_lapsed`, the deadline as its
+`claimed_deadline` and phase `activation`, delivered to the storefront by the cycle
+that claimed the lease, and retried by the event delivery worker where it could not
+be ([Operator events](#operator-events)). The storefront keeps the report as
+evidence and classifies it by the rules of
+[`deal-lifecycle`](../openspec/specs/deal-lifecycle/spec.md), which file one seller's
+failure for the deal, never two. An activation the site records before the claim
+wins, and the lease then runs to its end. The capacity stays held, and admission
+counts it, until the release.
+
+**Keep the site's clock and its storefront's together.** For a lease whose agreed
+start follows its commit, the site's deadline and the storefront's run from that
+same start read on two clocks, so a site clock ahead of the storefront's reclaims
+the lease that much before the storefront's own deadline. Keep the two clocks
+within the signing skew every exchange between them already requires, 300 seconds
+by default. A delivery the storefront records within that bound of its deadline,
+on a lease starting after its commit, is the seller's risk: the site allows no
+leeway of its own.
+
+**Watch for leases with no activation deadline at the site.** A lease an earlier
+release committed, or one whose deal accepted no delivery deadline in a pool
+resolving `none`, has a null `activation_deadline_utc`,
+and the site ends it only at its `lease_end_utc`. As the provisioning service's
+administrator, list the VM leases still active:
 
 ```text
 GET /api/v1/contract/leases?status=active&offering_mode=vm
 ```
 
-A lease with no `activated_at_utc` has no activation recorded, and the storefront
+A lease with neither `activated_at_utc` nor `activation_deadline_utc` has no
+activation recorded and nothing to reclaim it before its end, and the storefront
 activates every lease it delivers before the deal is available. It is overdue once
 its `lease_start_utc` plus the clause's `delivery_deadline_seconds` has passed — for
 a deal committed after its agreed start, the commitment plus the deadline, at most
@@ -737,6 +1150,46 @@ waits for an operator's `retry-release` or `force-release`. A storefront that la
 learns of the termination from the site's report classifies it as the seller's own
 withdrawal and files the payee's `delivery_end`, as its deadline would have.
 
+### A deal ending on a pending release
+
+A deal listed `ending` with `release_pending` has a recorded end whose resource the
+site has not yet reported released. For a delivered deal the storefront records the
+release when the site's provisioning service delivers its capacity-released event. The
+service sends that event once the lease's teardown is proven, or once an operator
+force-releases the lease, on the request or lease-watchdog cycle that released it,
+and its event delivery worker retries it with backoff until the storefront
+acknowledges it ([Operator events](#operator-events)). While the service's event
+delivery is paused, the request records the event and sends nothing: resume event
+delivery, or run a cycle, for it to leave
+([Pausing and stepping the delivery worker](#pausing-and-stepping-the-delivery-worker)).
+No storefront command clears the code, so clear it at the site, as the provisioning
+service's administrator. A site that has stopped serving listings
+clears its leases the same way: its provisioning service must be running to answer
+these requests and to deliver the event.
+
+Find the deal's lease among the site's leases; its `deal_ref.negotiation_id` names
+the storefront's deal:
+
+```text
+GET /api/v1/contract/leases
+```
+
+Then act on the lease's `status`:
+
+| Lease `status` | What it means | What to do |
+|---|---|---|
+| `active` | The recorded end is still ahead, or the storefront's termination has not reached the site | Once the end has passed, run a servicing cycle at the storefront, `POST /api/v1/admin/lifecycle/deal-servicing/run-cycle`, or terminate the lease at the site as under "End a lease its storefront cannot service" above |
+| `releasing` | The teardown is running, or is being run again | Wait: a lease still `releasing` past `lease_watchdog_grace_period_seconds` becomes `release_failed` |
+| `release_failed` | The teardown failed or timed out; `failure_reason` and `failure_message` say which | If the teardown has since finished, `POST /api/v1/contract/leases/<reservation>/retry-release` re-observes it and releases the lease. Otherwise verify the host holds nothing of the deal, removing what the teardown would have removed, then `POST /api/v1/contract/leases/<reservation>/force-release` with a `reason` and `evidence` saying what you checked ([What the upgrade from v0.3.0 changes](#what-the-upgrade-from-v030-changes) gives the steps for a teardown that never started) |
+| `released` or `force_released` | The site has released the lease and the storefront has not acknowledged the event | Read `GET /api/v1/events/deliveries`: the `capacity-released` consumer's `storefront` destination shows the callback it owes and its last error. Restore the route to the storefront, or configure its URL if none is; the event delivery worker sends it at its next retry, which `POST /api/v1/system/event-delivery/run-cycle` runs once its backoff has passed. A callback the storefront refused (400, 404 or 409) is not retried: it is in the service's log ([A callback the storefront refused](#a-callback-the-storefront-refused)); one answered a signed 409 with body code `request_in_progress` is no refusal, stays pending and is retried |
+
+A force-release returns the capacity on your word, without a teardown's proof, so make
+it only after checking the host. Once the storefront acknowledges the event, its next
+list shows the deal without `release_pending`. A deal still `ending` then names what
+else it waits for — a payment part still running, a case, an unread authority, or
+`filing_unanswered`, a filing of its own the dispute authority has not answered —
+each as [What each dispute outcome shows](#what-each-dispute-outcome-shows) says.
+
 ### Draining payment deals before a receipt key change
 
 Each environment's payments receipt identity is assumed stable for a deal's life. A
@@ -756,10 +1209,17 @@ change:
    `market-storefront deals preempt <negotiation-id> --operation-key <key>` once its
    notice has run. Let each open once-only payment deal reach delivery or issuance,
    or refund it, as "Changing the payments service mode" says.
-3. Wait until `GET /api/v1/admin/lifecycle` lists every payment deal `ended`. A case
-   can still be filed on an ended deal while its dispute window runs; after the
-   change the storefront cannot verify that deal's payments, and the case is followed
-   at the dispute authority.
+3. Wait until `GET /api/v1/admin/lifecycle` lists every payment deal `ended`. A deal
+   still `ending` names in `ending` what it waits for, and each code's remedy is in
+   [What each dispute outcome shows](#what-each-dispute-outcome-shows). One naming
+   `filing_unanswered` holds a `delivery_end` filing of its own that the dispute
+   authority has not answered; the filing may yet open a case, so wait for its answer
+   too. A deal `repair_required` for a filing the dispute authority rejected never
+   reaches `ended`: raise it with the dispute authority by hand, as that section says
+   for a changed claim a marketplace 0.4.0 storefront refused. A case can still be filed
+   on an ended deal while its dispute window runs; after the change the storefront
+   cannot verify that deal's payments, and the case is followed at the dispute
+   authority.
 4. Change the identity. For the moment of the switch, `receipt_identities` in
    `[Settlement.arkhai_payments]` may list the new identity, as `service_identity`
    names it, beside the old one marked `retiring = true`. A retiring entry must state
@@ -773,7 +1233,8 @@ change:
 The storefront learns of every decision by reading the payment and dispute
 authorities each servicing cycle; neither calls it. A deal with a recorded end is
 listed `ended` only once its resource is released, every payment part has stopped
-or reached its end, and the dispute authority's saved view shows no open case
+or reached its end, the dispute authority has accepted every `delivery_end` filing
+of the deal's own, and the authority's saved view shows no open case
 (`deal-lifecycle`'s
 ["One end instant, transactional admission"](../openspec/specs/deal-lifecycle/architecture.md#one-end-instant-transactional-admission),
 "When a deal is ended"). Until then it is `ending`, and `ending` names what is
@@ -781,10 +1242,11 @@ outstanding:
 
 | Code | What is outstanding | What the operator does |
 |---|---|---|
-| `release_pending` | The resource is not yet proven released | Follow the lease at the site |
+| `release_pending` | The resource is not yet proven released | Clear it at the site: [A deal ending on a pending release](#a-deal-ending-on-a-pending-release) |
 | `payment_running` | A payment part has no verified stop or end at the payment authority | See the ruled end with no stop below; otherwise wait for the stop the deal's terms give |
 | `case_open` | A case is open at the dispute authority | Nothing: the authority rules or dismisses it |
 | `case_unobserved` | The dispute authority has not yet been read | Wait for the next servicing cycle; if it persists, prove the storefront's reach of the authority with `check-mediation` ("Payments access" above) |
+| `filing_unanswered` | A filing of the deal's own has no answer from the dispute authority: a `delivery_end` the storefront journaled that is unsent, waiting for the Agreement's start, or of pending or unknown outcome. `filings` in `GET /api/v1/admin/lifecycle/{negotiation_id}` gives each filing's outcome and its reason | One waiting for the Agreement's start is sent once the start has passed, and a later filing waits while an earlier one is unanswered: wait. A servicing cycle sends a pending or unknown filing again each time it services the deal, under the filing's own operation key, so the authority records it once; run one with `POST /api/v1/admin/lifecycle/deal-servicing/run-cycle` and read the deal again. If it persists, prove the storefront's reach of the authority with `check-mediation` |
 
 What the read and the list show for each outcome:
 
@@ -793,6 +1255,8 @@ What the read and the list show for each outcome:
 | No case | `ended` once released and every part stopped |
 | A case filed by either party | `ending` with `case_open`, the case in `open_cases`, and `has_open_extension` while the authority holds the money it protects. A case filed after the deal is listed `ended` returns it to `ending` at the next read. The storefront answers a buyer's case itself, appending the seller's concurrence or contesting evidence |
 | The storefront's own filing — a missed deadline, an operator's failure end, a lease the site ended without it | The recorded end is the failure's, and `filings` lists the filing with its outcome. A payee's `delivery_end` is the claim the authority may rule without a person |
+| A changed claim — the storefront's `delivery_end` for an earlier end than a case already on the Agreement claims, such as a site's report of a lease it ended before the buyer's stop | The storefront files it at once as a case of its own: `ending` with `case_open` until the authority rules it, netted against what the earlier case applied, or, at an authority that does not rule such claims mechanically, its operator does ([`deal-lifecycle`'s "External authorities"](../openspec/specs/deal-lifecycle/architecture.md#external-authorities)). Until its own earlier filing is answered it waits, with `filing_unanswered` |
+| A changed claim a marketplace 0.4.0 storefront refused | `repair_required`, its filing in `filings` rejected with `repair required: delivery-end revision requires resolved prior rulings and effects`. The rejection stays terminal after the upgrade, and the storefront never sends the claim again, so raise it with the dispute authority by hand: give its people the Agreement, the earlier end in `delivery.recorded_end`, and the site's signed report of it in `delivery.site_reports`, and ask that the claim be ruled against the case already on the Agreement |
 | A ruling that ends delivery and stops the rate parts | `delivery.recorded_end` with cause `ruling` at the ruled instant, each part's `final_stop` with cause `authority`, and the teardown; `ended` once released and the case closed. No filing follows a ruled end |
 | A ruling that ends delivery with no stop | The recorded end with cause `ruling` and the teardown, but a part still billing: the deal stays `ending` with `payment_running`. The storefront sends no money operation of its own, so the correction is the dispute authority's: raise it with the authority |
 | A ruling of reversals only | Delivery goes on; the reversals show in the payment authority's view (`authority.events`) |
@@ -803,6 +1267,168 @@ publishes, and its continuity are its own published policy and procedures; read 
 where the authority publishes them. An `arkhai.mediation.v1` authority's description
 names the `contact` where its people are reached. This handbook restates none of
 them.
+
+## Introduction custody on a storefront
+
+A VM or bare-metal storefront composing `contact-exchange.v1` holds each revealed
+introduction's two contacts in introduction custody, encrypted under the keyset in
+its Secret overlay, `[introduction_custody] keyset`. It deletes them through one
+deletion operation, whether the retention sweep, an operator's deletion, a party's
+end or restore redaction deletes them, and each leaves the introduction as a
+tombstone: the deal and its settled obligation remain, and every later start or read
+of the introduction answers the deleted outcome, `410` with code
+`introduction_payloads_deleted` and `payloads_deleted_at`. The settings are
+[introduction custody's configuration](../openspec/specs/introduction-custody/configuration.md)
+and [contact exchange's](../openspec/specs/contact-exchange-settlement/configuration.md).
+Every route below is signed by a principal of the storefront's
+`Identity.administrators`.
+
+### Reading custody's status
+
+The storefront's signed `GET /api/v1/system/status`, read as its administrator,
+carries `introduction_custody`, read when asked, and `null` where the storefront
+composes no contact exchange:
+
+```json
+"introduction_custody": {
+  "retention": {"window_seconds": 2592000, "oldest_overdue_seconds": null},
+  "rekey": {
+    "primary_key_id": 1524756969,
+    "keys": [{"key_id": 1524756969, "introduction_contacts": 24, "held_contacts": 0}]
+  }
+}
+```
+
+- `oldest_overdue_seconds` is how far past the window the oldest introduction still
+  holding its contacts is: `null` when none has reached the window, or the window is
+  `indefinite`. A number that stays above the sweep's interval means the sweep is
+  held, failing or behind; the same status's `lifecycle` reports the
+  `introduction_retention` loop's state and its last cycle's outcome.
+- `keys` lists every key some stored contact names, with how many contacts of
+  unredacted introductions (two to an introduction) and held contacts it holds. A key
+  absent from it holds no contact.
+
+### The retention sweep
+
+The sweep is the lifecycle loop `introduction_retention`, run every
+`[Settlement.contact] retention_sweep_interval_seconds` while contact exchange is
+enabled, its first cycle one interval after the storefront starts. Each cycle deletes
+up to 1000 introductions past `retention_seconds`, the longest revealed first. Its
+controls use its route name, `introduction-retention`:
+
+- `POST /api/v1/admin/lifecycle/pause` holds every loop at a cycle boundary, the
+  sweep among them, while trading goes on; `POST /api/v1/admin/lifecycle/resume`
+  releases them.
+- `POST /api/v1/admin/lifecycle/introduction-retention/dry-run` previews the next
+  cycle, deleting nothing: `eligible`, the obligation references it would delete,
+  `eligible_count`, the window and `oldest_overdue_seconds`. The next cycle deletes
+  every previewed introduction not deleted meanwhile, and may delete others that
+  reached the window since.
+- `POST /api/v1/admin/lifecycle/introduction-retention/run-cycle` runs one cycle now,
+  held or not, answering `deleted` and the overdue figure after it.
+
+A storefront also sweeps as it starts: after custody's keyset checks and before it
+accepts requests, it runs cycles until no introduction past the window remains, so a
+storefront down past the window deletes what fell due before any of it can be read,
+and a storefront restarted with a shorter `retention_seconds` deletes what is past
+the new window. A startup sweep that fails stops the start. It logs how far past the
+window the oldest introduction was before it ran, `None` when none was:
+
+```text
+[STARTUP] Introduction retention drained: deleted payloads of 3 introduction(s); oldest_overdue_seconds=86400
+```
+
+### Ending one introduction
+
+`DELETE /api/v1/admin/introductions/{obligation_ref}/payloads` deletes one
+introduction's contacts now, whatever the window says, and answers
+`{"obligation_ref", "redacted", "payloads_deleted_at"}`: whether this request
+deleted them, and when they were deleted, by it or earlier, or `null` for an
+introduction never revealed. A repeat converges. A reference that is not 64
+lowercase hexadecimal characters is refused `422`, and a storefront with contact
+exchange disabled answers `404`. This is the seller's way to end an introduction; a
+buyer ends one with the `introduction end` command of the contact-exchange buyer
+commands, and after either both parties read the deleted outcome.
+
+### Rotating the keyset
+
+A storefront loads its keyset as it starts, so each step that changes the keyset
+ends with updating the Secret and restarting the storefront. Keys are edited with
+Tinkey, whose `AES256_GCM` template makes keys custody admits
+([`tools/keyset-aead`, "Editing a keyset with Tinkey"](../tools/keyset-aead/README.md#editing-a-keyset-with-tinkey)):
+
+1. **Add a key and make it primary.** Copy the keyset's JSON from the Secret
+   overlay into `keyset.json`, then:
+
+   ```text
+   tinkey add-key --key-template AES256_GCM --in keyset.json --in-format json --out-format json --out added.json
+   tinkey list-keyset --in added.json --in-format json
+   tinkey promote-key --key-id <new key id> --in added.json --in-format json --out-format json --out promoted.json
+   ```
+
+   `list-keyset` names the new key's id.
+2. **Deploy it.** State `promoted.json`'s text as the overlay's
+   `[introduction_custody] keyset`, a TOML multi-line literal string holding it as it
+   is (`keyset = '''<the JSON>'''`), update the Secret, and restart the storefront.
+   The former primary is still in the keyset, so every stored contact still
+   decrypts; new reveals are written under the new key.
+3. **Let the contacts move.** The lifecycle loop `introduction_rekey` re-encrypts,
+   every `[introduction_custody] rekey_interval_seconds` (3600 by default), up to
+   100 introductions and held contacts holding a contact not under the primary key,
+   oldest first, writing each only once it decrypts to the value it replaces. To
+   move them sooner, `POST /api/v1/admin/lifecycle/introduction-rekey/dry-run`
+   lists the next cycle's `introductions` and `held_contacts`, and
+   `POST /api/v1/admin/lifecycle/introduction-rekey/run-cycle` runs one now,
+   answering `reencrypted`, `held_reencrypted`, `primary_key_id` and `keys`. A cycle
+   that meets a contact it cannot decrypt fails naming where the contact is stored,
+   keeping what it re-encrypted before it.
+4. **Watch the former key empty.** Read `introduction_custody.rekey.keys` in status
+   until the former key's id is absent from it: it holds no contact.
+5. **Remove the former key.**
+
+   ```text
+   tinkey delete-key --key-id <former key id> --in promoted.json --in-format json --out-format json --out rotated.json
+   ```
+
+   State `rotated.json`'s text as the keyset, update the Secret, and restart.
+
+A storefront whose keyset lacks a key some stored contact names refuses to start,
+naming the key ids:
+
+```text
+stored introduction contacts are encrypted under keys the keyset lacks: <key ids>
+```
+
+Deploy the keyset that still holds the key, finish step 4, and remove it again. A
+disabled key that some stored contact names counts as missing, since only enabled
+keys decrypt. A key that
+leaked is answered by the same rotation; a copy of the database taken while it held
+contacts stays readable to whoever holds both the copy and the key.
+
+### Redacting a restored backup
+
+A restored database holds every contact its backup held, among them contacts the
+sweep, an operator's deletion or a party's end deleted after the backup was taken,
+and the evidence of those deletions was in the database that was lost. So redact
+every contact a restored database holds before the storefront serves it. With the
+storefront stopped, run its image's migration command, `market-storefront-migrate`
+on VM or `bare-metal-storefront-migrate` on bare metal, with the storefront's
+configuration:
+
+1. **Restore** the database from the backup.
+2. **Check it** with the command's `--check`. If it reports the database behind, run
+   the command with no option, which migrates it: the redaction runs only on a
+   database at the image's migrations, refusing any other and changing nothing.
+3. **Redact.** `--redact-restored-introductions --preview` prints how many
+   introductions it would redact and held contacts it would discard, changing
+   nothing; `--redact-restored-introductions` redacts and discards them in one
+   transaction and prints the counts, for example
+   `the VM storefront: restore redaction redacted 12 introduction(s) and discarded 0 held contact(s).`
+   It decrypts nothing, so it needs no keyset.
+4. **Start** the storefront. Every introduction it holds answers the deleted outcome,
+   and its startup sweep has nothing left to delete. A restored database whose
+   contacts were under a key since removed from the keyset starts too, since no
+   stored contact names that key any longer.
 
 ## Registry secret profile
 
@@ -848,6 +1474,154 @@ at render, naming `secretProfile`. To move off them:
 
 A bootstrap key seeds a key only into an empty table, so moving an existing
 registry changes no key it already holds.
+
+## Registry account issuers
+
+A registry authenticates the accounts of buyers who sign in through an account service
+only when its operator pins that service's keys: `config.accountIssuers` in the
+registry chart's values, or `REGISTRY_ACCOUNT_ISSUERS` in a Compose profile
+([registry discovery configuration, "Account issuers"](../openspec/specs/registry-discovery/configuration.md#account-issuers)).
+The keys are public, so they go in values, never in a Secret, and the registry lists
+the issuers in its descriptor's `accountIssuers`. A registry trusting an issuer still
+grants no listing or publisher write to an account: those need a write key whenever
+`REGISTRY_REQUIRE_WRITE_API_KEY` is on.
+
+1. **Pin an issuer.** Take the issuer's URL, its certificates' audience and its
+   current public key, as a JWK with its `kid`, from the account service's operator,
+   and state them keyed by the issuer's URL:
+
+   ```yaml
+   registry:
+     config:
+       accountIssuers:
+         "https://accounts.example.net":
+           audience: "urn:arkhai:market"
+           keys:
+             - {kty: OKP, crv: Ed25519, kid: "2026-12-a", x: "<the current public key>"}
+   ```
+
+   Upgrade the release. A refused entry — a plain-HTTP issuer, a key that is not
+   Ed25519, a repeated `kid`, a `max_lifetime_seconds` below 2100 — stops the registry
+   at startup naming the entry. The registry Deployment uses the `Recreate` strategy,
+   so that leaves no running pod: recover with `helm rollback` to the previous
+   release, then correct the values before upgrading again.
+2. **Rotate by overlap.** When the issuer announces its next key, add it beside the
+   current one and upgrade; certificates signed with either then verify. Once the
+   issuer signs with the next key and the longest certificate lifetime the entry
+   allows has passed — its `max_lifetime_seconds`, 3600 when unstated — remove the old
+   key and upgrade. An overlay that states one issuer changes only that issuer.
+3. **Remove a compromised key** by deleting it from the entry and upgrading at once:
+   certificates it signed are refused from then on, and nothing at the issuer is
+   needed. To stop trusting an issuer altogether, set its entry to `null` in an
+   overlay, or delete it.
+
+The registry verifies certificates against these keys alone, never against keys
+fetched from the issuer, so a key the issuer serves but the values do not list is
+refused until the operator adds it.
+
+## RFQs on a registry
+
+A registry offering RFQs holds buyers' requests for compute, sellers' responses and
+the contacts each introduction reveals, those contacts in introduction custody
+encrypted under the keyset in the registry's secret profile. What it does is
+[buyer compute RFQs](../openspec/specs/buyer-compute-rfqs/architecture.md), and its
+settings are [that capability's configuration](../openspec/specs/buyer-compute-rfqs/configuration.md).
+Every route below is behind the administrator key, `Authorization: Bearer
+<REGISTRY_ADMIN_API_KEY>` ("Registry secret profile" above).
+
+### Switching RFQs on and off
+
+The registry chart turns RFQs on by default (`config.rfqsEnabled: true`); the service
+itself, run from its defaults, does not. To run a registry with RFQs on:
+
+1. Generate a keyset with Tinkey's `AES256_GCM` template
+   ([`tools/keyset-aead`, "Editing a keyset with Tinkey"](../tools/keyset-aead/README.md#editing-a-keyset-with-tinkey)).
+2. Add it to the registry's secret profile as one dotenv line, its JSON in single
+   quotes:
+
+   ```
+   REGISTRY_INTRODUCTION_CUSTODY_KEYSET='<the keyset JSON on one line>'
+   ```
+
+3. Update the Secret and restart, or upgrade, the registry. It refuses to start with
+   RFQs on and no usable keyset, naming `REGISTRY_INTRODUCTION_CUSTODY_KEYSET` and
+   never the keyset's text, and refuses a keyset lacking a key a stored contact names,
+   naming the key ids. The descriptor then states `rfqs` `offered` with the
+   introduction retention it discloses.
+
+To switch RFQs off, set `config.rfqsEnabled: false` (`REGISTRY_RFQS_ENABLED=false`)
+and restart. The registry winds down rather than refusing anything: it starts
+whatever custody still holds, needs no keyset, and keeps running the retention sweep
+and the deadline worker with their controls, so held contacts are discarded at their
+deadlines and introductions redacted at their windows; re-encryption stops, and the
+RFQ routes answer `operation_not_served`. The keyset may stay in the profile, unread.
+Switching RFQs back on runs the retention sweep until nothing is eligible, then one
+deadline cycle, before any RFQ route answers.
+
+### Reading custody's status and stepping the workers
+
+`GET /admin/status` reports, beside the registry's time source, each loop the registry
+runs under its name — `introduction_retention`, `rfq_deadline` and, with RFQs on,
+`introduction_rekey` — each with whether it is paused (`paused`) and held at its gate
+(`at_gate`), and its last cycle; `rfq_deadline` adds `pending_past_deadline`, the
+pending responses past their RFQ's deadline not yet settled, which stays above zero
+only while the worker is held or behind. Each loop has its own controls under `/admin/lifecycle/<loop>/`:
+
+- `POST …/pause` holds it at its next cycle boundary, and `POST …/resume` releases it;
+- `POST …/preview` reports what its next cycle would do, changing nothing: for
+  `rfq_deadline` the responses it would expire and the RFQs it would purge;
+- `POST …/run-cycle` runs one cycle now, held or not.
+
+A loop the registry does not run answers `404` `loop_not_found`, naming those it runs.
+`introduction_retention` and `introduction_rekey` run every hour; `rfq_deadline`
+every `REGISTRY_RFQ_DEADLINE_INTERVAL_SECONDS`, five minutes by default. Rotating the
+keyset follows the storefront's steps ("Rotating the keyset" above), with the
+registry's secret profile carrying the edited keyset and `introduction_rekey`'s
+preview and run-cycle in place of the storefront's routes.
+
+### Taking an RFQ down
+
+`POST /admin/rfqs/{rfq_id}/takedown`, with no body, takes an RFQ down for good:
+its pending responses are closed, or `expired` once its deadline has passed, and
+their held contacts discarded; its introductions are left as they are; its owner
+and respondents then read `taken_down`, anyone else an unknown RFQ; and the owner's
+open-RFQ slot is freed. It answers the administrator's read of the RFQ. A repeat
+answers the same read and changes nothing. No reason is recorded or shown, and no
+restore exists. To end an introduction the RFQ already made as well, delete it
+("Ending one introduction" below).
+
+`GET /admin/rfqs/{rfq_id}` reads an RFQ in any state until it is purged: the RFQ, its
+stored body, its create's request record — against which the body verifies offline,
+so it shows who signed what was published — and each response's principal,
+reference, state and consent records, naming who consented to what and under which
+disclosure. It never carries a contact. Both routes are served whether or not RFQs
+are on, and an unknown RFQ answers `404`.
+
+### Ending one introduction
+
+`DELETE /admin/introductions/{introduction_id}` deletes one RFQ introduction's
+contacts now, whatever its window says, through custody's one deletion operation,
+and answers `{"introduction_id", "redacted", "redacted_at"}`: whether this request
+deleted them, and when they were deleted. A repeat converges. Either party ends its
+own introduction with `market rfq introduction end`; after either, both read the
+deleted outcome, `410` `introduction_payloads_deleted`.
+
+### Redacting a restored backup
+
+A restored registry database holds every contact its backup held, among them
+contacts deleted after the backup was taken, so redact them before the registry
+serves it. With the registry stopped, run its image's `registry-migrate` with its
+configuration:
+
+1. **Restore** the database and **check it** with `registry-migrate --check`,
+   migrating it with `registry-migrate` if it is behind: the redaction runs only on a
+   database at the image's head, refusing any other and changing nothing.
+2. **Preview.** `registry-migrate --redact-restored-introductions --preview` prints
+   what it would redact, discard and close, changing nothing.
+3. **Redact.** `registry-migrate --redact-restored-introductions` redacts every
+   introduction, discards every held contact and closes every pending response in one
+   transaction, printing the counts. It decrypts nothing, so it needs no keyset.
+4. **Start** the registry.
 
 ## Storefront configuration under Helm
 
@@ -916,12 +1690,22 @@ retires configuration settings is also cut over to a migrated configuration
 
 ### Supported databases
 
-A database the marketplace v0.3.0 release built, or one a later release
-migrated, is upgraded in place: compute provisioning's, the VM and bare-metal
-storefronts', and the registry's. A database from before v0.3.0 is refused as
-unsupported, and so is every existing API-credit storefront or service database:
-those services start from a fresh database, and the state in the old one is not
-carried. An image older than the database's last migration refuses it as ahead.
+A database the marketplace v0.3.0 release ran on, or one a later release
+migrated, is upgraded in place, whatever releases before v0.3.0 recorded in it.
+That covers the databases of compute provisioning, the VM, bare-metal and
+API-credit storefronts, the API-credit service, and the registry.
+
+A database from before v0.3.0 is refused as unsupported, naming marketplace 0.3.0
+and the migrations it lacks. The command cannot tell an older database of the
+service's own from another service's database sharing its history. So first
+confirm the database is that service's. Then upgrade it through marketplace 0.3.0,
+running that release's service on it, and then to this release.
+
+A database recording none of v0.3.0's migrations, or tables with no ledger, is
+refused as not the service's: check that the service is configured with its own
+database. Starting fresh is never the remedy for a database that can upgrade.
+
+An image older than the database's last migration refuses it as ahead.
 
 ### The procedure
 
@@ -934,13 +1718,18 @@ For each service, in its own deployment:
    `compute-provisioning-migrate --check`. It changes nothing, exits 0 only for a
    database already compatible, and lists what the upgrade will do: the pending
    migration IDs, a v0.3.0 baseline to be adopted, or why the database is refused.
-   A database it reports as unsupported will not start under the new release;
-   decide before deploying whether that service starts fresh.
+   For a baseline to be adopted, it also names the release whose records adoption
+   replaces, and lists each record an earlier release wrote that adoption sets
+   aside. A database it reports as unsupported will not start under the new
+   release. Confirm the database is the service's own, and upgrade it through the
+   release the refusal names before deploying, as "Supported databases" says. Back
+   up and preview both API-credit databases before deploying either, and deploy
+   neither if either is refused.
 3. **Deploy.** Under Helm the init container runs the command before the
    application; under Compose the service's command runs it before the
-   application. A v0.3.0 database is adopted — its v0.3.0 records are replaced by
-   the baseline's, without running the baselines — and the migrations after the
-   baseline are applied. If the migration fails, the application does not start;
+   application. A v0.3.0 database is adopted: its v0.3.0 records, and any an
+   earlier release wrote, are replaced by the baseline's without running the
+   baselines, and the migrations after the baseline are applied. If the migration fails, the application does not start;
    the init container's or the container's log names the migration that failed,
    and the migrations before it stay applied.
 4. **Verify** with `--check`, which now exits 0, and the service's health.
@@ -1039,6 +1828,15 @@ sequence:
 
 ### What the upgrade from v0.3.0 changes
 
+- **RFQs on the registry.** The registry chart's 0.4.0 and the umbrella chart's 0.8.0
+  turn RFQs on by default (`config.rfqsEnabled: true`), so an upgraded release's
+  registry needs introduction custody's keyset: add
+  `REGISTRY_INTRODUCTION_CUSTODY_KEYSET` to the registry's secret profile, and to the
+  API-credit alias's where that instance is enabled, or set
+  `config.rfqsEnabled: false` for each registry that is to offer none. A registry with
+  RFQs on and no keyset refuses to start, naming the setting ("Switching RFQs on and
+  off" above). The registry's database gains the RFQ and custody tables by its own
+  migrations.
 - **Host connections.** Compute provisioning rewrites every host's `ssh`
   connection stored at version 1 — which v0.3.0 itself wrote, and refuses, so that
   every job dispatched to such a host failed before any playbook ran — to version
@@ -1186,7 +1984,99 @@ sequence:
   hint states clauses for VM therefore publishes them on its bare-metal
   listings too; give the bare-metal storefront an override for that pool to
   keep its own.
+- **Delivery deadlines at the site.** The site reclaims a lease that has no
+  activation by its activation deadline ("Leases the storefront has not
+  delivered" above), and the upgrade changes what binds it:
+  - A lease committed before the upgrade carries no activation deadline and is
+    ended only at its end; the manual procedure in that section still covers it.
+  - A pool written before the upgrade states no `delivery_deadline_seconds`, so
+    from the upgrade it resolves its provider's default, 1800 seconds for a VM
+    pool and 7200 for a bare-metal pool, for every new commit ("Pool definitions"
+    above). A deal accepted with a longer deadline and committed after the upgrade
+    is refused at commit, and its storefront records the seller's failure before
+    anything is dispatched. Where a storefront's clauses state a longer deadline,
+    give those pools a `delivery_deadline_seconds` at least as long, or `none`,
+    before upgrading: an earlier release stores a pool's policy tags as given.
+  - Keep each site's clock and its storefront's within the signing skew between
+    them, 300 seconds by default, as that section says: a site clock ahead of the
+    storefront's reclaims a lease whose start follows its commit that much early.
+- **Rate deals whose funding no read confirms, and terminal settlement.** A
+  storefront ends a rate deal at its funded instant plus its pool's
+  `unconfirmed_funding_seconds` when no payment read confirms that instant ("A deal
+  whose funding no read confirms" above), and both compute storefronts end an
+  Alkahest deal on its settlement's terminal outcome by one rule:
+  - No storefront setting turns the bound on; only a pool states it ("Pool
+    definitions" above). A pool stating nothing serves on until a read succeeds,
+    as a 0.4.0 storefront does. A site of an earlier release stores and projects
+    the tag as given, without validating it.
+  - A deal registered before the upgrade carries no bound and serves on, whatever
+    its pool states afterwards.
+  - An Alkahest deal ends when its settlement worker reports `expired`,
+    `reclaimed` or `failed`, at the instant the storefront observes it, as its
+    term end at or after the Agreement's end and as funds running out before it,
+    both lawful. `collected` and `manual_required` end nothing. A VM storefront
+    therefore no longer ends a deal on `manual_required`, nor records a
+    terminal-settlement end with its classification pending. An obligation the
+    worker leaves `manual_required` waits for an operator, and its deal serves on
+    until its term end or until an operator ends its lease at the site ("End a
+    lease its storefront cannot service" above). The bare-metal storefront's
+    system status counts such obligations as `settlement_manual_required`; the
+    VM storefront reports no such count. A bare-metal storefront classifies a
+    `failed` before the Agreement's end as funds running out, not as the term
+    end.
+  - Ends a 0.4.0 storefront recorded on terminal settlement stay as recorded: a
+    VM storefront's, with their classification pending, since their cause is the
+    worker's reason, not its outcome, and no later evidence resolves them; a
+    bare-metal storefront's on an early `failed`, as the term end.
+  - A delivery record the upgraded storefront writes carries the deal's bound,
+    which an earlier storefront refuses to read, so roll a storefront back only
+    over the backup taken before the upgrade (step 1 of the procedure).
 - **Storefront tables.** A storefront creates the tables v0.3.0 created only when
   a store first opened, where they are absent, and drops the inventory tables
   v0.3.0 kept frozen, with their rows; inventory is declared at provisioning
   ([`seller-quickstart.md`, "Upgrading from CSV inventory"](seller-quickstart.md#upgrading-from-csv-inventory)).
+  A database a release before v0.3.0 built also loses tables nothing has read since
+  v0.3.0, with their rows:
+  - the bare-metal storefront's `bare_metal_hosted_lifecycle`, each hosted-card
+    deal's binding and states;
+  - the VM storefront's `derived_compute_listings`, its listing-to-site mappings.
+    A database never put through v0.3.0's conversion to the common binding loses
+    its only copy of those mappings, which no release since v0.3.0 has read.
+- **Introduction contacts are deleted.** The VM and bare-metal storefronts'
+  migration redacts every contact a 0.3.0 or 0.4.0 storefront held, which those
+  releases stored unencrypted: each introduction is kept as a tombstone under its
+  obligation reference, with its reveal time and agreed context, and the plaintext
+  table is dropped
+  ([`DEPLOYMENT_AND_CONFIG.md`, "Migrations at startup"](development/DEPLOYMENT_AND_CONFIG.md#migrations-at-startup)).
+  A start or read of a pre-upgrade introduction answers the deleted outcome, and
+  nothing is revealed or delivered again; its obligation stays settled. Both parties
+  keep the reveal they received and any copy their sinks delivered. The migration
+  compacts the database after its chain, which needs free disk of about the
+  database's size.
+- **A storefront holding introductions needs a keyset.** A VM storefront with
+  contact exchange enabled, or a bare-metal storefront with a `[Settlement.contact]`
+  section, enabled or not, refuses to start without `[introduction_custody] keyset`
+  in its Secret overlay, naming the setting:
+  `the introduction custody keyset [introduction_custody] keyset is not set`. Before
+  deploying, make a keyset with Tinkey,
+  `tinkey create-keyset --key-template AES256_GCM --out-format json --out keyset.json`,
+  state its text in the overlay as `keyset = '''<the JSON>'''` under
+  `[introduction_custody]`, and keep a copy where you keep the storefront's other
+  secrets: a contact encrypted under a lost keyset cannot be read again. The
+  migration needs no keyset, so a release deployed without one has migrated the
+  database and does not start; add the keyset to the Secret and restart. Rotating it
+  later is
+  ["Rotating the keyset"](#rotating-the-keyset).
+- **API-credit databases are adopted as a pair.** The API-credit storefront's and
+  service's v0.3.0 databases are adopted in place, keeping their keys, grants,
+  balances and issued credentials. Back up and preview both before deploying either.
+  Under Compose the service migrates first, and the storefront only once the service
+  is healthy:
+  - if the service's migration fails, the storefront does not start and its
+    database is untouched;
+  - if the storefront's migration fails after the service's succeeded, the
+    storefront does not start, so no credential is issued against a mixed pair.
+    Roll back by running v0.3.0 over both backups.
+
+  The service also gains the site ledger's unique index on a capacity bucket's
+  host, which its v0.3.0 release left out.

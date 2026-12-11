@@ -14,8 +14,9 @@ carries two things:
 
 The endpoint returns the spec verbatim plus an ``etag`` (sha256 over
 canonical-JSON-encoded ``{version, listing_shape, filters}``).  Buyers
-cache by URL+etag and send ``If-Match: <etag>`` on every query; a spec
-rotation surfaces as 412 instead of a silent shape change.
+cache by URL+etag and send it as the ``filter_spec_etag`` query parameter of
+every query, which the request's signature covers; a spec rotation surfaces as
+412 instead of a silent shape change.
 """
 
 from __future__ import annotations
@@ -29,28 +30,31 @@ from typing import Any, Literal
 
 import yaml
 from fastapi import APIRouter, Depends, Request, Response
+from fastapi.responses import JSONResponse
+from market_authenticated_requests import Admitted, RouteAdmission
+from market_identity import ExactRetry
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
+from core_registry.api.admission import READ_ROLES, registry_core
 from core_registry.api.api_key_auth import require_read_access
-from core_registry.api.publisher_auth import (
-    authenticate_publisher_request,
-    cached_response,
-    canonical_query_body,
-    complete_authenticated_request,
-    registry_authority_signer,
-    signed_response,
-)
 from core_registry.config import Settings
 from core_registry.config import settings as process_settings
 from core_registry.db.database import get_db
+
+#: A search's query parameter naming the declaration ETag its filters were
+#: compiled under, on the listing query and the RFQ search alike; the request's
+#: signature covers it, as it covers the whole query.
+FILTER_SPEC_ETAG_PARAM = "filter_spec_etag"
 
 
 # ---------------------------------------------------------------------------
 # Spec models
 # ---------------------------------------------------------------------------
 
-ValueType = Literal["string", "integer", "number", "boolean", "address", "decimal_text"]
+ValueType = Literal[
+    "string", "integer", "number", "boolean", "address", "decimal_text", "utc_instant", "region"
+]
 Op = Literal["in", "range", "not_in", "exists"]
 AliasKind = Literal["lower_bound", "upper_bound"]
 OnMissing = Literal["fail", "pass"]
@@ -149,7 +153,7 @@ def compute_etag(spec: FilterSpec) -> str:
     body: dict[str, Any] = {
         "version": spec.version,
         "listing_shape": spec.listing_shape,
-        "filters": [_dump_filter(f) for f in spec.filters],
+        "filters": [dump_filter(f) for f in spec.filters],
     }
     if spec.schema_identity is not None:
         body["schema"] = spec.schema_identity.model_dump()
@@ -168,13 +172,23 @@ def load_filter_spec(
 
     Raises ``FileNotFoundError`` if the file is missing, ``yaml.YAMLError``
     on parse failure, ``pydantic.ValidationError`` on shape problems, and
-    ``ValueError`` on duplicate filter names.
+    ``ValueError`` on filters :func:`check_filter_spec` refuses.
     """
     target = path or resolve_spec_path(settings)
     with open(target, encoding="utf-8") as fh:
         raw = yaml.safe_load(fh)
     spec = FilterSpec.model_validate(raw)
+    check_filter_spec(spec)
+    return spec
 
+
+def check_filter_spec(spec: FilterSpec) -> None:
+    """Refuse a specification whose filters cannot be served as declared.
+
+    Raises ``ValueError`` on a duplicate filter or query name, a query name
+    the URL grammar cannot carry, a region filter whose op is not ``in``, and
+    a co-requirement on itself, on an undeclared filter, or in a cycle.
+    """
     seen_filters: set[str] = set()
     seen_queries: set[str] = set()
     for declaration in spec.filters:
@@ -199,6 +213,13 @@ def load_filter_spec(
                 raise ValueError(f"duplicate query name in spec: {query_name!r}")
             seen_queries.add(query_name)
 
+    for declaration in spec.filters:
+        # A region matches by containment, which only set membership states.
+        if declaration.value_type == "region" and declaration.op != "in":
+            raise ValueError(
+                f"filter {declaration.name!r}: value_type 'region' admits only op 'in'"
+            )
+
     by_name = {declaration.name: declaration for declaration in spec.filters}
     for declaration in spec.filters:
         for target in declaration.requires:
@@ -211,7 +232,6 @@ def load_filter_spec(
                     f"{declaration.name!r} requires undeclared filter {target!r}"
                 )
     _check_requires_acyclic(by_name)
-    return spec
 
 
 def _check_requires_acyclic(by_name: dict[str, "FilterDecl"]) -> None:
@@ -234,7 +254,7 @@ def _check_requires_acyclic(by_name: dict[str, "FilterDecl"]) -> None:
             visit(name, [])
 
 
-def _dump_filter(declaration: FilterDecl) -> dict[str, Any]:
+def dump_filter(declaration: FilterDecl) -> dict[str, Any]:
     """Serialize one filter, omitting ``requires`` entirely when empty.
 
     Every other field keeps ``exclude_none=False`` semantics so an absent
@@ -281,7 +301,7 @@ def _spec_body(spec: FilterSpec) -> dict[str, Any]:
         "version": spec.version,
         "etag": compute_etag(spec),
         "listing_shape": spec.listing_shape,
-        "filters": [_dump_filter(f) for f in spec.filters],
+        "filters": [dump_filter(f) for f in spec.filters],
     }
     if spec.schema_identity is not None:
         body["schema"] = spec.schema_identity.model_dump()
@@ -295,42 +315,18 @@ def _spec_body(spec: FilterSpec) -> dict[str, Any]:
         "Returns the JSON Schema for publishable listings and the filter set "
         "the registry honours at GET /listings.  The `etag` is a stable hash of "
         "{version, listing_shape, filters}; buyers should cache by URL+etag and "
-        "send `If-Match: <etag>` on every /listings query so a spec rotation "
+        "send it as the `filter_spec_etag` query parameter of every /listings "
+        "query, which the request's signature covers, so a spec rotation "
         "surfaces as 412 Precondition Failed instead of a silent shape change."
     ),
 )
 async def get_filter_spec(
     request: Request,
+    admitted: Admitted = Depends(
+        RouteAdmission(registry_core, operation="filter.get", roles=READ_ROLES, exact_retry=ExactRetry.RERUN)
+    ),
     db: Session = Depends(get_db),
 ) -> Response:
-    authenticated = authenticate_publisher_request(
-        request=request,
-        db=db,
-        method="GET",
-        operation="filter.get",
-        resource="filter-spec",
-        body=canonical_query_body(request),
-        allowed_roles=frozenset({"buyer", "seller", "service"}),
-    )
     require_read_access(request, db)
-    signer = registry_authority_signer(request)
-    replay = cached_response(authenticated, signer=signer)
-    if replay is not None:
-        return replay
-    spec = get_loaded_spec()
-    body = _spec_body(spec)
-    complete_authenticated_request(
-        authenticated=authenticated,
-        db=db,
-        status=200,
-        body=body,
-    )
-    db.commit()
-    response = signed_response(
-        authenticated=authenticated,
-        signer=signer,
-        status=200,
-        body=body,
-    )
-    response.headers["ETag"] = f'"{body["etag"]}"'
-    return response
+    body = _spec_body(get_loaded_spec())
+    return JSONResponse(content=body, headers={"ETag": f'"{body["etag"]}"'})

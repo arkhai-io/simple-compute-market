@@ -102,3 +102,22 @@ def test_an_expired_row_fails_the_script_that_owns_its_rule(tmp_path):
 
     assert _run("layers", tmp_path).returncode == 1
     assert _run("scope", tmp_path).returncode == 0
+
+
+def test_a_mechanism_of_two_kits_holds_its_scope_in_both_and_no_third(tmp_path):
+    tree = _clean(tmp_path)
+    tree.write_rules('[[mechanisms]]\nname = "duo"\nkits = ["kit-duo", "kit-duo-runtime"]\n'
+                     'tokens = ["duo.v1"]\n')
+    tree.project("kit/duo", "kit-duo", modules={"a.py": 'MECHANISM = "duo.v1"\n'})
+    tree.project("kit/duo-runtime", "kit-duo-runtime", deps=["kit-duo"],
+                 modules={"a.py": 'import kit_duo\nMECHANISM = "duo.v1"\n'})
+
+    assert _run("layers", tmp_path).returncode == 0
+    assert _run("scope", tmp_path).returncode == 0
+
+    tree.project("kit/policy", "kit-policy", deps=["kit-duo-runtime"],
+                 modules={"a.py": "import kit_duo_runtime\n"})
+
+    result = _run("scope", tmp_path)
+    assert result.returncode == 1, result.stdout
+    assert "kit-policy" in result.stdout and "kit-duo-runtime" in result.stdout

@@ -7,7 +7,7 @@ tags: [engineering, versioning]
 How code that exists only for older deployments is added together with its end,
 recorded where releases are decided, and removed. Which deployments are owed
 compatibility at all is
-[Versioning, "Compatibility is owed to what has been deployed"](versioning.md#compatibility-is-owed-to-what-has-been-deployed);
+[Versioning, "Compatibility is owed to what has been released"](versioning.md#compatibility-is-owed-to-what-has-been-released);
 how a stored form stays readable while it is retained is
 [Persistence, "A retained record stays readable"](persistence.md#a-retained-record-stays-readable).
 

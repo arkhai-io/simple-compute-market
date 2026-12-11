@@ -1,7 +1,8 @@
 # Development identities for the local compose stack
 
-Every file in this directory is a **well-known deterministic development
-value**. None of it is secret, none of it was ever secret, and none of it may
+Every file in this directory is a **well-known development value**: derived
+deterministically, or, for the introduction custody keysets, generated once and
+committed. None of it is secret, none of it was ever secret, and none of it may
 ever be used on a public network or against a real chain, registry, or
 settlement authority.
 
@@ -55,9 +56,10 @@ in four places — that profile, `bob.storefront.secrets.toml`,
 `e2e-tests/config/config-docker.yml`. A mismatch shows up as a `401` during
 discovery or publication, well away from its cause.
 
-A storefront's secrets — its wallet key, and where it settles payments, its
-payments key and dispute credentials — are settings in its secret overlay,
-`storefront.secrets.toml`, never variables in its environment. The one secret
+A storefront's secrets — its wallet key, its introduction custody keyset, and
+where it settles payments, its payments key and dispute credentials — are
+settings in its secret overlay, `storefront.secrets.toml`, never variables in
+its environment. The one secret
 in the environment is the signing credential, `ARKHAI_IDENTITY_CREDENTIAL`,
 which each `*.identity.env` here carries and which the loader never reads.
 
@@ -125,6 +127,44 @@ Its public identifier `_NUDENxVX6u4cMd0xzoYyQAt10QDI47bfnYnu2lTVho` is pinned in
 and the buyers' pins (`api-credits-buyer.config.toml` and the e2e settings). The
 registry fails startup unless its credential derives the identifier its profile
 pins, and the storefront and buyers refuse a registry that answers as another.
+
+## The introduction custody keysets
+
+Each compute storefront's overlay holds `[introduction_custody] keyset`, the
+cleartext Tink keyset introduction custody encrypts the contacts it holds
+under: one AES256_GCM key with Tink's TINK output prefix, as Tink's JSON keyset
+format. A storefront composing contact exchange — Bob's VM storefront, whose
+configuration names `contact-exchange.v1`, and the bare-metal storefront, whose
+configuration has a `[Settlement.contact]` section — refuses to start without a
+usable keyset. Unlike the credentials above, a keyset is not derived from a
+published value: each was generated once with Tink's Python API
+(`tink.new_keyset_handle(tink.aead.aead_key_templates.AES256_GCM)`, serialized
+with `tink.json_proto_keyset_format`) and committed, which makes it as public
+as every other value here. Anyone can decrypt what it encrypts, so a stack
+holding a real contact never runs with one.
+
+| Overlay | Primary key id | Read by |
+|---|---|---|
+| `bob.storefront.secrets.toml` | `1524756969` | Bob's storefront in the VM lane and the full local stack, and, copied by `make -C helm topology-secrets` into `arkhai-bob-runtime`, release 1's storefront in the local cluster |
+| `bare-metal.storefront.secrets.toml` | `351657348` | the bare-metal storefront in the bare-metal lane, and, copied by the same target into `arkhai-bare-metal-storefront-runtime`, release 2's storefront in the local cluster |
+| `alice.storefront.secrets.toml` | `1368773507` | Alice's storefront in the VM lane and the full local stack, once her configuration composes contact exchange; it does not today |
+
+The registries hold the contacts of their RFQ introductions in custody too, under one
+shared keyset of the same kind (primary key id `951380458`), generated the same way and
+committed as the registries' secret profile
+`dev-env/registry/config-introduction-custody.env`, the setting
+`REGISTRY_INTRODUCTION_CUSTODY_KEYSET` holding its JSON on one single-quoted line. A
+registry with RFQs on refuses to start without a usable keyset, so every registry
+profile here turns RFQs on (`REGISTRY_RFQS_ENABLED=true`) and every stack's registry
+layers that secret profile after its own (`ACTIVE_PROFILES=<registry>,introduction-custody`);
+`make -C helm topology-secrets` copies its line into the registry's secret profile
+in the local cluster, `arkhai-registry-runtime`'s `config-admin.env`, beside the
+administrator key. It is as public as the storefronts'.
+
+The credits storefront composes no contact exchange, so
+`api-credits.storefront.secrets.toml` holds no keyset. Rotating a keyset —
+adding a key, promoting it, retiring the old one once the rekey loop reports no
+contact under it — is an edit with Tinkey or Tink's API, committed here.
 
 ## The API-credits site authority and its gated application
 
@@ -243,6 +283,7 @@ each restatement to its fixture:
 |---|---|---|
 | the seller's bearer token | `[Settlement.arkhai_payments].api_key` in `bob.storefront.secrets.toml`, `bare-metal.storefront.secrets.toml` and `api-credits.storefront.secrets.toml` | each lane storefront's payments key at the payments double |
 | the dispute authority | `dev-env/registry/config-payments-lane.env` | the lanes' registries' recommended dispute authorities, one JSON line, the mediation double's identity |
+| the account double's issuer and signing key | `dev-env/registry/config-account-lane.env` | the account issuer the VM lane's registries pin, one JSON line, from `tools/account-lane-double/fixtures/service.toml` |
 | the dispute authority's payments token | `[accounts.dispute_authority].token` in `tools/payments-lane-double/fixtures/accounts.toml` | the token the mediation double extends, stops, reverses and lifts with at the payments double |
 | the seller's mediation token | `[[DisputeCredential]]` in `bob.storefront.secrets.toml`, which `helm/scripts/topology-secrets.sh` copies into the local Helm release's `arkhai-bob-runtime`, rewriting its `ca_bundle_path` to the storefront chart's CA file, and in `bare-metal.storefront.secrets.toml` | each compute lane storefront's credential toward the mediation double, bound to its identity, with the lane CA's path as its `ca_bundle_path` |
 | the lane CA's path | `ca_bundle_path` in each lane storefront configuration and in each compute lane storefront's dispute credential | where each lane overlay binds `tools/lane-double-controls/tls/lane-ca.pem` |
@@ -253,10 +294,12 @@ profiles, which restate the doubles' values too:
 control token, the payments accounts and the buyer's payments token, and the
 dispute authority's account and record key and the buyer's mediation token; and
 each `config-<lane>-lane.yml` the seller credential of the lane's storefront, its
-key in `bob.identity.env` or `api-credits.identity.env`.
-`tools/payments-lane-double/tests/integration/test_lane_env.py` and
-`tools/mediation-lane-double/tests/unit/test_lane_profile.py` hold each to its
-source.
+key in `bob.identity.env` or `api-credits.identity.env`; `config-vms-lane.yml` also
+the account double's issuer, client and control token, from which the VM lane's
+buyer writes its `[Account]`.
+`tools/payments-lane-double/tests/integration/test_lane_env.py`,
+`tools/mediation-lane-double/tests/unit/test_lane_profile.py` and
+`scripts/tests/test_lane_compose.py` hold each to its source.
 
 The lane values that are not the double's:
 

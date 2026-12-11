@@ -24,8 +24,10 @@ The bare-metal buyer CLI
 (`domains/bare_metal/buyer/src/arkhai_bare_metal_buyer/cli.py`) has this shape:
 its tests replace `fresh_identity`, `recovery_identity`, `registry_client`,
 `payment_approval`, `end_target`, `watchdog_journal`, `watchdog_probe`,
-`wait_clock` and `_recovered_transports`, which builds a run's deal, identity and
-fulfillment transport. The other CLIs' tests, and one unit test in the bare-metal buyer
+`wait_clock`, `_recovered_deal`, which recovers a run's deal, identity and
+publisher trust, `_recovered_transports`, which builds a run's deal, identity and
+fulfillment transport, and `storefront_client`, which builds the storefront client
+an introduction command signs with. The other CLIs' tests, and one unit test in the bare-metal buyer
 package, do not follow the rule: they replace library names and names the module
 imports, an unowned gap in
 [`ROADMAP.md`](../../development/ROADMAP.md), and are no model for a new test.
@@ -53,7 +55,7 @@ that fails on a skip, as the native Ansible checks are
 ## Contract fixtures
 
 Contract fixtures follow [`contract-fixtures.md`](../engineering/contract-fixtures.md),
-placed as [`testing-python.md`, "Contract fixtures"](../engineering/testing-python.md#contract-fixtures)
+placed as [`testing-python.md`, "Contract fixture modules"](../engineering/testing-python.md#contract-fixture-modules)
 says. A same-package fixture here is
 `domains/vms/storefront/tests/fixtures/publication_cycle.py`; a cross-package one
 is `core/storefront-client/src/storefront_client/fixtures/escrow.py`, imported as
@@ -65,6 +67,9 @@ is `core/storefront-client/src/storefront_client/fixtures/escrow.py`, imported a
 A service's and a kit library's tests split into `unit/` and `integration/`
 ([`testing-python.md`, "Test layout"](../engineering/testing-python.md#test-layout)).
 System-level tests live in the separate `e2e-tests` package, itself
-split into `unit/` (its own helper logic), `smoke/`, and `e2e/`. A Helm
+split into `unit/` (its own helper logic), `integration/` (its own helpers across a
+real boundary, such as a loopback HTTP or TLS server, with no stack), `smoke/`, and
+`e2e/`. Its `integration/` runs wherever its `unit/` does, in `make test` and the
+Tests workflow's matrix. A Helm
 chart's render tests live in its own `tests/` directory
 ([`chart-render-tests.md`](chart-render-tests.md)).

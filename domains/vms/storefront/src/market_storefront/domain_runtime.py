@@ -227,6 +227,8 @@ def build_settlement_runtime(
     alkahest_clients,
     marketplace_signer,
     chain_probe=None,
+    delivery_deadline_for_pool=None,
+    pool_bound=None,
 ):
     """Compose VM policy and explicit settlement mechanisms."""
     from market_storefront.settlement_composition import (
@@ -239,4 +241,6 @@ def build_settlement_runtime(
         alkahest_clients=alkahest_clients,
         marketplace_signer=marketplace_signer,
         chain_probe=chain_probe,
+        delivery_deadline_for_pool=delivery_deadline_for_pool,
+        pool_bound=pool_bound,
     )

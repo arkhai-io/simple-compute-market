@@ -72,7 +72,7 @@ def test_bare_metal_compose_merges_bindings_and_preserves_mount_paths(
     environment = registry["environment"]
     assert environment["DATABASE_URL"] == "sqlite:////app/data/indexer.db"
     assert environment.get("ACTIVE_PROFILES") == (
-        "bare-metal-registry,payments-lane" if development else None
+        "bare-metal-registry,introduction-custody,payments-lane" if development else None
     )
     assert not {key for key in environment if key.startswith("REGISTRY_")}
     mounts = {v["target"]: v["source"] for v in registry["volumes"]}

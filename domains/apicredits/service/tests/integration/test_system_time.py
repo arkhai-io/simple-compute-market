@@ -1,7 +1,7 @@
 """The credits service's time: its setting, its signed time route and status.
 
 The real `main.app`, composed fresh from configuration written for each test,
-as `test_signed_authority` composes it, with ``time.source`` stated through the
+as `composition` composes it, with ``time.source`` stated through the
 loader's override layer: an injected composition mounts the time route, a wall
 one mounts none. Every request goes through the storefront's credits client,
 signed as the operator's `admin` or as another role. The client and the service
@@ -18,7 +18,6 @@ import logging
 import os
 import subprocess
 import sys
-import uuid
 from pathlib import Path
 from typing import Any
 
@@ -33,26 +32,18 @@ from arkhai_apicredits.settlement.credits_client import (
     CreditsServiceError,
 )
 from injected_time import InjectedTime
-from market_identity import (
-    EMPTY_BODY,
-    Ed25519Signer,
-    RequestEnvelope,
-    TrustedIdentitySet,
-    canonical_body_hash,
-    canonical_json,
-    sign_request,
-)
+from market_identity import MarketRequest, canonical_json, sign_market_request
 
-from .test_signed_authority import (
-    _MODULES,
-    AUTHORITY_SEED,
+from .composition import (
+    AUTHORITY,
+    BASE_URL,
     GATED_SIGNER,
     OPERATOR_SIGNER,
-    _load_app,
+    compose,
+    forget_modules,
 )
 
 T = 1794822300
-AUTHORITY = TrustedIdentitySet(identities=(Ed25519Signer(AUTHORITY_SEED).identity,))
 
 
 @pytest.fixture
@@ -60,22 +51,21 @@ def composed(tmp_path: Path, monkeypatch):
     """Compose the service under ``time.source``, restoring the process source."""
     before = injected_time.installed()
 
-    def compose(source: str | None) -> Any:
+    def composing(source: str | None) -> Any:
         if source is None:
             monkeypatch.delenv("APICREDITS_TIME__SOURCE", raising=False)
         else:
             monkeypatch.setenv("APICREDITS_TIME__SOURCE", source)
-        return _load_app(tmp_path, monkeypatch, with_identity=True)
+        return compose(tmp_path, monkeypatch)
 
-    yield compose
-    for name in _MODULES:
-        sys.modules.pop(name, None)
+    yield composing
+    forget_modules()
     injected_time.install(before)
 
 
 def _client(app, *, signer, role: str) -> CreditsServiceClient:
     return CreditsServiceClient(
-        "http://credits-service",
+        BASE_URL,
         transport=httpx.ASGITransport(app=app),
         signer=signer,
         expected_authorities=AUTHORITY,
@@ -125,32 +115,19 @@ async def test_a_gated_service_cannot_set_the_time(composed):
     assert injected_time.now() == T
 
 
-def _skewed_admin_request(operation: str, body: Any, at: int) -> dict[str, Any]:
+def _skewed_admin_request(operation: str, body: bytes, at: int) -> dict[str, str]:
     """A request signed by the operator at ``at``, as a harness that has moved
     its own source signs it: the canonical client signs at this process's
     instant, the service's own, and cannot sign at another."""
-    authenticated = sign_request(
-        signer=OPERATOR_SIGNER,
-        envelope=RequestEnvelope(
-            role=ADMIN_ROLE,
-            principal=OPERATOR_SIGNER.identity,
-            method="POST" if body is not EMPTY_BODY else "GET",
-            operation=operation,
-            resource="",
-            request_id=uuid.uuid4().hex,
-            timestamp=at,
-            body_hash=canonical_body_hash(body),
-        ),
+    request = MarketRequest(
+        method="POST" if body else "GET",
+        role=ADMIN_ROLE,
+        operation=operation,
+        request_id=f"skewed-{operation}",
+        origin=at,
     )
-    return {
-        "X-Market-Signature-Version": authenticated.protocol,
-        "X-Market-Identity-Scheme": authenticated.principal.scheme.value,
-        "X-Market-Identity-Identifier": authenticated.principal.identifier,
-        "X-Market-Role": authenticated.role,
-        "X-Market-Request-ID": authenticated.request_id,
-        "X-Market-Timestamp": str(authenticated.timestamp),
-        "X-Market-Signature": authenticated.proof.value,
-    }
+    signed = sign_market_request(signer=OPERATOR_SIGNER, request=request, body=body, created=at, audience=AUTHORITY)
+    return {**signed.headers, **({"Content-Type": "application/json"} if body else {})}
 
 
 async def test_the_composed_service_admits_the_time_setting_alone_outside_the_skew(
@@ -162,23 +139,19 @@ async def test_the_composed_service_admits_the_time_setting_alone_outside_the_sk
     Raw requests, as a rejection-path test's are, asserting statuses only."""
     main = composed("injected")
     injected_time.install(InjectedTime(start=T))
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=main.app), base_url="http://credits-service"
-    ) as raw:
+    setting_body = canonical_json({"now": T + 900})
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url=BASE_URL) as raw:
         status = await raw.get(
             "/api/v1/system/status",
-            headers=_skewed_admin_request(SYSTEM_STATUS_OPERATION, EMPTY_BODY, T + 900),
+            headers=_skewed_admin_request(SYSTEM_STATUS_OPERATION, b"", T + 900),
         )
         setting = await raw.post(
             "/api/v1/system/time",
-            content=canonical_json({"now": T + 900}),
-            headers={
-                "Content-Type": "application/json",
-                **_skewed_admin_request(SYSTEM_TIME_OPERATION, {"now": T + 900}, T + 900),
-            },
+            content=setting_body,
+            headers=_skewed_admin_request(SYSTEM_TIME_OPERATION, setting_body, T + 900),
         )
 
-    assert status.status_code == 403
+    assert status.status_code == 401
     assert setting.status_code == 200
     assert injected_time.now() == T + 900
 
@@ -198,7 +171,7 @@ async def test_a_wall_time_service_serves_no_time_route_and_reports_wall(compose
 async def test_an_injected_service_announces_its_time_at_startup(composed, caplog):
     main = composed("injected")
     with caplog.at_level(logging.INFO, logger=main.logger.name):
-        async with main.app.router.lifespan_context(main.app):
+        async with main.api.router.lifespan_context(main.api):
             pass
 
     assert any(

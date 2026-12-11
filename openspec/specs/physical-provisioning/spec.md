@@ -6,32 +6,36 @@ Define the implemented allocation-backed executor dispatch, asynchronous job, an
 
 ## Requirements
 
-### Requirement: Service calls use the shared version 2 identity contract
+### Requirement: Service calls use the shared version 3 identity contract
 
 A provisioning authority MUST authenticate each inbound service request with
-the shared `arkhai.market-request-signature.v2` contract and MUST sign each
-mutation response with the shared response contract. Verification MUST use the
-complete counterparty principal selected by route and authority state, bind the
-canonical request or response body, enforce bounded freshness, classify replay
-durably, and run locally without a chain or external identity call. Only the
-version 2 request and response contracts authenticate the service boundary;
-shared credentials, caller-selected expected identities, and unsigned mutation
-responses MUST NOT do so.
+the shared `arkhai.market-request-signature.v3` profile and MUST sign each response with
+the shared response profile. Verification MUST use the complete counterparty
+principal selected by route and authority state, bind the request or response
+body digest, require the authority's own principal in the request's audience,
+enforce bounded freshness, classify replay durably, and run locally without a
+chain or external identity call. Only the version 3 request and response
+profiles authenticate the service boundary; shared credentials, caller-selected
+expected identities, and unsigned mutation responses MUST NOT do so.
 
-The authority MUST durably reserve `(principal, request_id)` with the canonical
-request digest before dispatch. An exact completed retry MUST return the
-recorded status and body under a freshly signed response without repeating the
-operation. One caller MAY reclaim an exact unfinished request after its
-dispatch lease expires; an in-progress exact retry or reuse with changed signed
-content MUST NOT dispatch a second operation.
+The authority MUST durably reserve `(principal, request_id)` with the request's
+hash before dispatch, and resolve an exact retry as the route's declared
+exact-retry resolution says: a `RERUN` route runs again, and a `RECORDED` route
+returns the recorded status and body under a freshly signed response without
+repeating the operation. On a `RERUN` route one caller MAY reclaim an exact
+unfinished request after its dispatch lease expires; a `RECORDED` request is
+dispatched once, as `marketplace-identity` requires. An in-progress exact retry
+or reuse with changed signed content MUST NOT dispatch a second operation.
+Relay token rotation and grant-key staging MUST be declared `RECORDED`: each
+replaces the relay's value with the request's, and its response holds no secret.
 
 #### Scenario: An inbound request is authenticated
 
 - **WHEN** a storefront calls a provisioning authority with a correctly signed
-  version 2 request
+  version 3 request
 - **THEN** the authority verifies its role, exact registered principal, method,
-  semantic operation and resource, request identity, timestamp, and body before
-  dispatch
+  semantic operation and resource, audience, request identity, origin,
+  `created`, and body digest before dispatch
 
 #### Scenario: Request content is changed
 
@@ -41,16 +45,23 @@ content MUST NOT dispatch a second operation.
 #### Scenario: A mutation response is returned
 
 - **WHEN** the authority acknowledges a state-changing request
-- **THEN** it signs the status, request identity, authority principal,
-  timestamp, and canonical response body, and the caller verifies that exact
-  authority before accepting the acknowledgement
+- **THEN** it signs the status, the request binding, authority principal,
+  `created`, and body digest, and the caller verifies that exact authority
+  before accepting the acknowledgement
+
+#### Scenario: An exact completed request to a convergent route is retried
+
+- **WHEN** a caller repeats an exact `terminate` request for a lease after losing
+  the acknowledgement
+- **THEN** the route runs again, finds the lease already releasing or released,
+  and answers its current state under a fresh signed response
 
 #### Scenario: An exact completed request is retried
 
-- **WHEN** a caller repeats the same canonical request with the same principal
-  and request identity after losing the acknowledgement
+- **WHEN** a caller repeats an exact `POST relays` request that named no relay
+  ID, within the retention, after losing the acknowledgement
 - **THEN** the authority returns the recorded outcome under a fresh signed
-  response without dispatching the operation again
+  response and creates no second relay
 
 #### Scenario: An unfinished request is retried
 
@@ -59,10 +70,18 @@ content MUST NOT dispatch a second operation.
 - **THEN** the authority rejects it as still in progress without dispatching a
   second operation
 
+#### Scenario: A grant-key staging is retried after a later staging
+
+- **WHEN** an operator stages a relay grant key and loses the acknowledgement,
+  stages another, and the first staging's exact retry arrives within the
+  retention
+- **THEN** the authority answers the first staging's recorded outcome, its
+  public half, and the later staged key remains staged
+
 #### Scenario: A request identity is replayed
 
 - **WHEN** a previously reserved request identity is reused with changed
-  content, operation, role, or principal
+  content, operation, role, principal, or origin
 - **THEN** the authority rejects it as a replay conflict rather than dispatching
   the operation
 
@@ -839,7 +858,7 @@ callers that own no acceptance transaction.
 
 A port lease MUST be unique on the relay and the remote port. The host is recorded as an attribute of the lease and MUST NOT form part of its uniqueness, because the listening socket is bound on the relay rather than on the host, and two hosts sharing a relay share one port namespace.
 
-Only released lease rows may be reused, and a released port MUST NOT be reissued until the expiry of the grant signed for its last lease plus the configured reuse margin has passed, so that a copied grant cannot register a port another host now holds. The margin MUST be read when a port is selected, so that a changed margin applies to leases already released. A relay checks a grant's expiry on its own clock with no leeway, so the relay's and the provisioning service's clocks MUST be kept synchronised, with skew below the margin. The provisioning service MUST refuse to start with a reuse margin that is not positive, which no clock skew can stay below, or with a negative grant expiry grace, which would expire a grant before its lease's scheduled end. A stale free-port observation MUST NOT reassign an active lease; allocation MUST retry a conflicting claim without rolling back other writes in the caller's transaction.
+Only released lease rows may be reused, and a released port MUST NOT be reissued until the expiry of the grant signed for its last lease plus the configured reuse margin has passed, so that a copied grant cannot register a port another host now holds. The margin MUST be read when a port is selected, so that a changed margin applies to leases already released. A relay checks a grant's expiry on its own clock with no leeway, so the relay's and the provisioning service's clocks MUST be kept synchronised, with skew below the margin ([`adversarial-design.md`, "Where two clocks must agree, the party that depends on it covers the difference"](../../../docs/guidance/engineering/adversarial-design.md#where-two-clocks-must-agree-the-party-that-depends-on-it-covers-the-difference)). The provisioning service MUST refuse to start with a reuse margin that is not positive, which no clock skew can stay below, or with a negative grant expiry grace, which would expire a grant before its lease's scheduled end. A stale free-port observation MUST NOT reassign an active lease; allocation MUST retry a conflicting claim without rolling back other writes in the caller's transaction.
 
 A lease MUST be released with its reservation's capacity, in the transaction that releases it, whatever path releases it, and MUST NOT be released on a fulfillment state alone. A failed creation may leave a guest running with its tunnel bound, so its port is held with its capacity: until a compensating teardown reaches `torn_down` and the capacity is released, or until an operator verifies the host and forces the release. A periodic reconciliation MUST release leases whose reservation has been released beyond a grace period, as a backstop rather than as the primary mechanism.
 
@@ -2045,15 +2064,14 @@ The provisioning service MUST read the VM playbook from `vm_playbook_path` and t
 
 ### Requirement: A failure after authentication is answered signed
 
-A provisioning authority, and every service authenticating through the site kit's
-middleware, MUST answer a request that fails after it was authenticated — a route
-raising an unexpected error — with a signed 500 response carrying a fixed detail that
-reveals nothing of the error, and MUST log the error itself. A middleware whose replay
-store records outcomes, as the provisioning service's does, MUST record that response as
-the request's replay outcome, so an exact retry receives the same signed answer rather
-than an unsigned one or an in-progress refusal. The site kit's middleware, whose store
-keeps no outcomes, records nothing, and an exact retry is handled as its route's retry
-contract already says.
+A provisioning authority, and the services the site kit hosts, MUST answer a
+request that fails after it was authenticated — a route raising an unexpected
+error — as `marketplace-identity` requires of every authority: with a signed 500 response carrying a fixed
+detail that reveals nothing of the error, and MUST log the error itself. On a
+route declared `RECORDED`, that response MUST be recorded as the request's
+outcome, so an exact retry receives the same signed answer rather than an
+unsigned one or an in-progress refusal; on a route declared `RERUN`, nothing is
+recorded and an exact retry runs the route again.
 
 #### Scenario: A route raises after authentication
 
@@ -2064,9 +2082,15 @@ contract already says.
 
 #### Scenario: The failed request is retried exactly
 
-- **WHEN** the caller retries that request to the provisioning service with the same
-  request identity and body
+- **WHEN** the caller retries a failed request to a `RECORDED` provisioning route with
+  the same request identity and body, within the retention
 - **THEN** it receives the recorded signed 500 without the route running again
+
+#### Scenario: The failed request to a re-run route is retried exactly
+
+- **WHEN** the caller retries a failed request to a `RERUN` provisioning route with the
+  same request identity and body
+- **THEN** the route runs again and its answer is signed
 
 #### Scenario: A route behind the site kit's middleware raises
 
@@ -2376,7 +2400,7 @@ Host preparation MUST default to preparing a host for the image source VM creati
 
 ### Requirement: Intended lease ends are reported separately from capacity release
 
-Compute provisioning MUST deliver each stored `lease_ended` report to the owning storefront from a durable outbox keyed by event identity, signing the stored payload with the site's service identity. It MUST keep acknowledgements separate from the capacity-released callback and expose the same signed report through the authenticated lease read for recovery. The report MUST state intended end, not prove teardown or free capacity.
+Compute provisioning MUST deliver each `site.lease_ended` event's signed report to the owning storefront through a consumer of the eventing system, keyed by event identity, the report signed with the site's service identity in the transaction that records the event and kept in a table of its own, retained under its own setting, unlimited by default, and never pruned while its event is retained. The consumer MUST hold one destination per configured storefront peer: a destination is parked when its peer answers unsupported, until an administrator resumes it, and on resume receives the reports it missed whose events are still retained; a peer configured beside or in place of another is a new destination that receives no event recorded before it, a first peer receives what was recorded since the consumer's last read, and a peer no longer configured has its destination retired, its undelivered reports, those its consumer had not yet read included, going to the finally sink. A report no longer kept is abandoned to the finally sink rather than retried. Compute provisioning MUST keep acknowledgements separate from the capacity-released callback and expose the same signed report through the authenticated lease read for recovery. A report pending or parked when the service is upgraded MUST be delivered, or stay parked, after it under its original identity. The report MUST state intended end, not prove teardown or free capacity ([`adversarial-design.md`, "Intent and outcome are separate records"](../../../docs/guidance/engineering/adversarial-design.md#intent-and-outcome-are-separate-records); [`adversarial-design.md`, "A signed record is its signer's claim"](../../../docs/guidance/engineering/adversarial-design.md#a-signed-record-is-its-signers-claim)).
 
 #### Scenario: The site crashes after recording an end
 
@@ -2386,12 +2410,27 @@ Compute provisioning MUST deliver each stored `lease_ended` report to the owning
 #### Scenario: An acknowledgement is lost
 
 - **WHEN** the storefront receives a report but its acknowledgement is lost
-- **THEN** the outbox retries the same event identity and payload until acknowledged
+- **THEN** the consumer retries the same event identity and payload until acknowledged
 
 #### Scenario: An older receiver is unsupported
 
 - **WHEN** the owning storefront responds 404 or explicitly unsupported to a report push
-- **THEN** the outbox parks push for that peer and retains the signed event for authenticated pull recovery; transient failures instead retry
+- **THEN** the consumer parks that peer's destination and the signed report stays readable for authenticated pull recovery; transient failures instead retry
+
+#### Scenario: The owning storefront's peer is reconfigured
+
+- **WHEN** an operator configures another storefront peer while reports for the previous peer are pending, or recorded and not yet read by the consumer
+- **THEN** none of those reports is sent to the new peer, and the previous peer's destination is retired, its pending reports written to the finally sink and still readable through the authenticated lease read
+
+#### Scenario: A pending report outlives its retention
+
+- **WHEN** an operator sets a finite report retention and a report's delivery is still pending past it, its peer down
+- **THEN** the report is kept while its event is, and delivered when the peer returns
+
+#### Scenario: A report is pending at upgrade
+
+- **WHEN** a deployment holding an undelivered or parked lease-end report is upgraded
+- **THEN** after the upgrade the report is delivered, or stays parked, under its original event identity and signed payload
 
 #### Scenario: Teardown completes after the report
 
@@ -3893,6 +3932,293 @@ VM host preparation MUST isolate the bridge port of every running guest without 
 - **WHEN** VM host preparation runs on a host whose virt-install is older than 3.0 and which lacks `ebtables`
 - **THEN** it fails before installing the guest policy, naming both
 
+### Requirement: A real playbook failure is classified from Ansible's own result records
+
+The Ansible executor MUST enable, for every playbook it runs, a callback that records each failed or unreachable task — its host, play, role, task, task tags, module, return code, message and output, and whether the failure was ignored or rescued — to an owner-only file, whatever Ansible configuration an operator names. The runner MUST read the records once the process ends, hand them to the executor with the run's result or failure, and remove the file itself when the run ends, whether it succeeds, fails, times out or is cancelled; the executor MUST classify from the records it is handed, never from the file. It MUST classify a failed run, in order, as the runner's `timed_out` or `cancelled`; else from the last failure neither ignored nor rescued as `unreachable`, `authentication_refused` (an unreachable host refusing SSH authentication) or `task_failed`, a `task_failed` refined by its domain's codec; else, with no record, as `playbook_error`. The executor MUST report the class as the failure's `code`, a message naming the host, the task and the failure, and redacted `details`.
+
+#### Scenario: A real task fails
+
+- **WHEN** a real playbook run fails on a task that neither ignores nor rescues the failure
+- **THEN** the job's failure is classified from that task's record, naming its host and task, and the run's record file no longer exists
+
+#### Scenario: A host stops answering mid-run
+
+- **WHEN** a playbook's host becomes unreachable after the job's execution started
+- **THEN** the job fails with `unreachable` and is retried under the retry policy
+
+#### Scenario: A host refuses the login
+
+- **WHEN** a playbook's host refuses SSH authentication
+- **THEN** the job fails with `authentication_refused` and is not retried
+
+#### Scenario: An operator's Ansible configuration names another stdout callback
+
+- **WHEN** an operator's own Ansible configuration names another stdout callback and a task fails
+- **THEN** the failure is classified from the recorded task as it would be under the service's configuration
+
+#### Scenario: A playbook fails before any task
+
+- **WHEN** a playbook exits non-zero having recorded no failed task
+- **THEN** the job fails with `playbook_error`, its exit code in the details, and is not retried
+
+#### Scenario: A playbook times out
+
+- **WHEN** a playbook runs past `ansible_timeout_seconds`
+- **THEN** the job fails with `timed_out` and is retried under the retry policy
+
+### Requirement: A domain classifies its own failures from the failure record
+
+A domain's codec MUST classify a `task_failed` failure from its record, deciding its class and whether it is retryable, and a role MUST declare a domain class by tagging the task that can raise it. The bare-metal codec MUST classify a failure of the bounded-cleanup helper's tasks as `cleanup_refused`, retryable. The VM codec MUST classify `vm_not_found`, `vm_image_locked` and `vm_address_unknown` from the failing task's message, none retryable. A mock rule MUST be able to carry a failure record, classified through the same codec.
+
+#### Scenario: Bounded cleanup refuses a foreign descendant
+
+- **WHEN** a reclaim's bounded cleanup refuses a descendant owned by another UID
+- **THEN** the reclaim job's attempt fails with `cleanup_refused`, naming the host and task, and a retry is scheduled
+
+#### Scenario: A VM's domain is missing
+
+- **WHEN** a VM job's task fails reporting that the domain is not found
+- **THEN** the job fails with `vm_not_found` and is not retried
+
+#### Scenario: A mocked failure carries a record
+
+- **WHEN** a mock rule fails a bare-metal reclaim with a record naming a tagged helper task
+- **THEN** the job fails with `cleanup_refused` as a real run's would
+
+### Requirement: A job keeps its structured failure beside its error
+
+The job authority MUST keep the latest failed attempt's `code`, `message`, `retryable` and redacted `details` on the job, beside its `error` text, which MUST carry the classified message. A job the engine refuses before any executor runs MUST carry `not_dispatchable`; a job whose codec refuses its preparation, `configuration_refused`; an unanticipated failure, `internal_error`; none of them retried.
+
+#### Scenario: A reclaim exhausts its retries
+
+- **WHEN** a reclaim job fails with `cleanup_refused` on its last attempt
+- **THEN** the job is `failed`, its structured failure carries `cleanup_refused` and its details, and its `error` names the host, the task and the refusal
+
+#### Scenario: A job names an unregistered host
+
+- **WHEN** a job names a host with no record
+- **THEN** it fails with `not_dispatchable` and is not retried
+
+### Requirement: Operator-configured non-retryable substrings are matched against the failure record
+
+A failure whose recorded task message or output, or whose classified message, contains one of `additional_non_retryable_errors` MUST NOT be retried, whatever its class.
+
+#### Scenario: An operator marks a message non-retryable
+
+- **WHEN** `additional_non_retryable_errors` holds `"disk quota exceeded"` and a task fails with a message containing it
+- **THEN** the job fails without another attempt
+
+### Requirement: Compute provisioning records operator-relevant events
+
+Compute provisioning MUST declare and record these event kinds, each in the transaction of the change it reports:
+
+- `provisioning.lease_release_failed`, `action_required`, keyed on the lease and its release handle, when a lease enters `release_failed` for any reason, carrying the reason, the message and, when one exists, the latest teardown job and its failure class; it is recorded as a prepared event in the site's release-failure transition;
+- `provisioning.teardown_attempt_held`, `action_required`, keyed on the job and its retry count, when a teardown job's attempt fails with an operator-repairable class — `cleanup_refused` — and a retry is scheduled;
+- `provisioning.job_finished`, keyed on the job, when any job reaches a terminal status, `info` when it succeeded and `warning` otherwise, carrying its status, action, offering mode, duration, failure class and whether it is an operator's job.
+
+#### Scenario: A teardown fails with a refused cleanup
+
+- **WHEN** a lease's reclaim fails with `cleanup_refused` after its retries and the lease enters `release_failed` with `teardown_failed`
+- **THEN** one `provisioning.lease_release_failed` event names the lease, its reason and the class `cleanup_refused`
+
+#### Scenario: A lease's teardown times out
+
+- **WHEN** a lease is still `releasing` past `lease_watchdog_grace_period_seconds`
+- **THEN** the lease enters `release_failed` with `teardown_timeout` and one `provisioning.lease_release_failed` event is recorded with it
+
+#### Scenario: A stale release failure is refused
+
+- **WHEN** the lease lifecycle observes a failure for a lease an operator has since force-released
+- **THEN** the site refuses the transition and no `provisioning.lease_release_failed` event exists
+
+#### Scenario: A refused cleanup is retried
+
+- **WHEN** a reclaim attempt fails with `cleanup_refused` and a retry is scheduled
+- **THEN** one `provisioning.teardown_attempt_held` event names the job, the lease, the host, the retry time and the retries left
+
+#### Scenario: A teardown attempt fails with a class that is not repairable
+
+- **WHEN** a teardown attempt fails with `timed_out` and a retry is scheduled
+- **THEN** no `provisioning.teardown_attempt_held` event is recorded
+
+#### Scenario: A long job finishes
+
+- **WHEN** a VM create job succeeds after 2832 seconds
+- **THEN** one `provisioning.job_finished` event records it as `info` with `duration_seconds` 2832
+
+### Requirement: The provisioning service delivers events to the sinks its routes select
+
+The provisioning service MUST read an `[Events]` section of sinks, routes, per-table retention, the delivery interval, the operator sinks' maximum age and the finally sink, refuse at startup a route or sink the eventing component refuses, and deliver events on a delivery worker of its own with pause and run-cycle controls.
+
+#### Scenario: Held work is routed to a push sink
+
+- **WHEN** `[Events]` routes `severity = 'action_required'` to an Apprise sink and a lease enters `release_failed`
+- **THEN** the Apprise sink receives the `provisioning.lease_release_failed` event
+
+#### Scenario: A route names a sink that is not enabled
+
+- **WHEN** a route names a sink `[Events.sinks]` does not enable
+- **THEN** the service refuses to start, naming the route and the sink
+
+### Requirement: An administrator reads events and their delivery state
+
+The provisioning service MUST serve, to its administrator, the events it recorded, filtered by kind, severity, subject or related reference, and each consumer destination's delivery state, and MUST let the administrator resume a parked destination.
+
+#### Scenario: An administrator lists a lease's events
+
+- **WHEN** an administrator lists events related to a lease
+- **THEN** every recorded event naming that lease is returned in sequence order
+
+#### Scenario: An administrator resumes a parked peer
+
+- **WHEN** an administrator resumes the parked destination of the storefront peer
+- **THEN** the lease-end reports it missed whose events are still retained are delivered to it in order, and any older report stays readable through the authenticated lease read
+
+### Requirement: The capacity-released callback is a consumer of the release event
+
+The capacity-released callback MUST be delivered to the owning storefront, for each release the lease lifecycle makes, by a consumer of `site.capacity_released`, retrying with backoff until acknowledged. A release a caller of the site's own release route asks for MUST draw no callback. A callback the storefront refuses outright — answering 400, 404 or 409 — MUST be abandoned to the finally sink and MUST NOT hold back the callbacks after it. A 409 whose body code is `request_in_progress`, the storefront's first attempt at the callback still holding its lease, refuses nothing: the callback MUST stay pending and be retried. A callback recorded while no storefront is configured MUST stay pending until one is. A callback pending when the service is upgraded MUST be delivered after it.
+
+#### Scenario: A callback is pending at upgrade
+
+- **WHEN** a deployment holding an undelivered capacity-released callback is upgraded
+- **THEN** the callback is delivered after the upgrade under the same reservation, even when the upgraded service first starts with no storefront configured
+
+#### Scenario: The storefront refuses a callback
+
+- **WHEN** the storefront answers 404 to a capacity-released callback, for a reservation it does not hold, and later releases follow
+- **THEN** that callback is abandoned to the finally sink and the later callbacks are delivered
+
+#### Scenario: The storefront still holds the callback's first attempt
+
+- **WHEN** the storefront answers a capacity-released callback with a signed 409 whose body code is `request_in_progress`
+- **THEN** the callback stays pending and is delivered on a later cycle
+
+#### Scenario: A release is asked of the site directly
+
+- **WHEN** a caller of the site's release route releases a reservation
+- **THEN** the release is recorded and no capacity-released callback is sent
+
+#### Scenario: No storefront is configured
+
+- **WHEN** the lease lifecycle releases a reservation while no storefront URL is configured, and one is configured later
+- **THEN** the callback stays pending meanwhile and is delivered once the storefront is configured
+
+### Requirement: Provisioning operations are recognisable when repeated
+
+A relay create MUST name its `relay_id`, and a repeat under a recorded ID MUST be
+refused without creating a relay. A grant-key activation MUST name the staged key it
+activates, and MUST be refused, activating nothing, when that key is not the one
+staged. Host capacity and diagnostics reads MUST key the job they submit by the
+request, as the VM job routes do, so a repeat answers the job the first submitted. A
+principal rotation whose nonce is already recorded with the same intent MUST be
+answered with the applied rotation before the active-principal and intent-expiry
+checks. A fulfillment scheduling request whose reservation already holds an assignment
+MUST be answered with it before the pool's delivery is checked.
+
+#### Scenario: A relay create is retried after the relay moved
+
+- **WHEN** a relay create applies, its acknowledgement is lost, an operator then
+  changes the relay's endpoint, and the create's exact retry arrives
+- **THEN** the service refuses the retry under the recorded relay ID and creates no
+  second relay
+
+#### Scenario: An activation is retried after a later staging
+
+- **WHEN** an activation of staged key K1 applies, its acknowledgement is lost, the
+  operator stages key K2, and the activation's exact retry arrives
+- **THEN** K2 stays staged and is not activated
+
+#### Scenario: A provisioning rotation is retried after its intent expired
+
+- **WHEN** a provisioning principal rotation applies, its acknowledgement is lost,
+  and its exact retry arrives after the intent's expiry
+- **THEN** the service answers the applied rotation and does not refuse the retry
+
+#### Scenario: A host capacity check is retried
+
+- **WHEN** a host capacity check's exact retry arrives after the first submitted its
+  job
+- **THEN** the service answers that job and submits no second one
+
+### Requirement: A storefront hears from its site only through steps a pause holds
+
+Compute provisioning MUST send to a storefront only through its event delivery worker's consumers. A command or lease-watchdog cycle that records a lease-end or capacity-released event MUST, while event delivery is not paused, run the storefront consumers' delivery cycles for it before returning; a delivery that fails there MUST be logged, MUST NOT fail the command or cycle, and MUST be retried on the worker's timer. While event delivery is paused the event MUST stay recorded for the worker, and `POST /api/v1/system/event-delivery/run-cycle` MUST run its delivery attempt. A pause MUST hold every inline delivery that starts after the pause is acknowledged; an inline delivery already under way when the pause lands MAY still complete, and the worker's gate MAY count its timer cycles only. The capacity-reservation watchdog, which records a hold's expiry, MUST hold its timer at a gate while paused and MUST offer, through route contracts the provisioning client binds, a pause, a resume and one cycle that runs its production cycle, answering whether it is paused and at its gate, as the lease watchdog does.
+
+#### Scenario: A terminate while event delivery is paused
+
+- **GIVEN** event delivery paused, and the storefront reachable and accepting reports
+- **WHEN** the administrator terminates a lease
+- **THEN** the lease's end is recorded and its signed report is not sent to the storefront
+- **AND** one event-delivery cycle sends it, with its original identity and instant
+
+#### Scenario: A stepped watchdog cycle while event delivery is paused
+
+- **GIVEN** event delivery and the lease watchdog paused, a lease past its end, and the storefront reachable and accepting reports
+- **WHEN** one lease-watchdog cycle is stepped
+- **THEN** the lease's end and release are recorded and neither event reaches the storefront until event delivery is stepped
+
+#### Scenario: Unpaused delivery is unchanged
+
+- **GIVEN** the storefront reachable and accepting reports
+- **WHEN** event delivery is running and a command records a lease's end
+- **THEN** the report is delivered before the command returns, as before
+
+#### Scenario: The capacity-reservation watchdog is held
+
+- **GIVEN** the capacity-reservation watchdog paused and at its gate, and a hold past its expiry
+- **WHEN** no cycle is stepped
+- **THEN** the watchdog records no expiry
+- **AND** one stepped cycle expires the hold and records its event for delivery
+
+### Requirement: The lease watchdog releases a lease the site reports due
+
+The lease watchdog MUST act on the site's due read. Every transition the lease lifecycle makes out of `leased` for a lease it read as due — releasing it directly where nothing was dispatched, recording a release failure, or beginning to release it — MUST pass what the due read observed of the lease through the site authority port, and MUST be made before any provider effect of that transition. A lease whose transition the site refuses MUST be left untouched for a later cycle. A lease claimed at its activation deadline MUST follow the same release lifecycle and release guard as a lease claimed at its end, with provider calls outside the ledger's transactions. An activation deadline MUST NOT end a lease whose activation is recorded.
+
+#### Scenario: A storefront stops before delivery
+
+- **WHEN** an unactivated lease with nothing dispatched passes its activation deadline and the watchdog's release succeeds
+- **THEN** the lease is released through the ordinary guarded path, needing neither a storefront nor a payment service to do so
+
+#### Scenario: A storefront stops after activation
+
+- **WHEN** an activated lease passes its activation deadline with its lease end still ahead
+- **THEN** the watchdog does not release it
+
+#### Scenario: A create is in flight at the deadline
+
+- **WHEN** a lease is claimed at its activation deadline while its create operation is still in flight
+- **THEN** the lifecycle adopts the create's result and completes teardown, and capacity is not freed ahead of proven release
+
+#### Scenario: Activation lands between the due read and the release
+
+- **WHEN** the watchdog reads an unactivated lease as due at its deadline, and the lease is activated before the lifecycle releases it
+- **THEN** the site refuses the transition, no report or provider call is made, and the lease runs to its end
+
+### Requirement: An activation lapse is reported as an intended lease end
+
+The lease lifecycle MUST build the end context of a lease it claimed from what the due read observed: where the activation deadline made the lease due, the `lease_ended` report MUST state the activation-lapse cause, that deadline as its claimed deadline, and the phase naming the activation deadline; where the lease end made it due, it MUST state `expiry`, the end and phase `lease`. Where the deadline and the end are the same instant, the end MUST be reported. The report MUST state an intended end, as every `lease_ended` report does, and MUST NOT authorize a payment effect or be a prerequisite of the seller's `delivery_end` filing. A release failure recorded after a lapse claim MUST keep the lapse's phase under cause `release_failed`, and a failure recorded straight from `leased` MUST follow the lapse's own report, recorded in the same transaction, never stand in its place.
+
+#### Scenario: The watchdog claims an activation lapse
+
+- **WHEN** the watchdog's claim of an unactivated lease at its activation deadline succeeds
+- **THEN** the site records one `lease_ended` report carrying the lapse's cause, the deadline and its phase
+- **AND** capacity return is still reported separately, once release is proven
+
+#### Scenario: The release fails at the claim
+
+- **WHEN** the watchdog claims an unactivated lease at its activation deadline and the release decision is `UNRELEASABLE`
+- **THEN** the site records the lapse's report, then a report with the lapse's phase under cause `release_failed`, and the lease is `release_failed`
+
+#### Scenario: Deadline and end coincide
+
+- **WHEN** an unactivated lease's activation deadline and its lease end are the same instant and the watchdog claims it
+- **THEN** the report states `expiry` and phase `lease`
+
+#### Scenario: No report has reached the storefront
+
+- **WHEN** a deal misses its delivery deadline and no `lease_ended` report has reached its storefront
+- **THEN** nothing the site provides makes the seller's `delivery_end` filing wait for one
+
 ## Evidence
 
 - Bare-metal obligation servicing resolved from the accepted Agreement: `domains/bare_metal/storefront/tests/test_obligation_servicing.py` and `test_app_composition.py`.
@@ -3900,7 +4226,7 @@ VM host preparation MUST isolate the bridge port of every running guest without 
 - Multidimensional scheduling eligibility, including secondary-dimension rejection and GPU-only requests: `provisioning/compute/service/tests/integration/test_scheduling_composition.py`.
 - Persisted asynchronous job lifecycle and polling: `provisioning/compute/service/tests/integration/test_vms_api.py`.
 - Executor-specific release, failed-release capacity retention, retry, and force release: `provisioning/compute/service/tests/integration/test_bare_metal_leases_api.py`, `test_leases_api.py`, and `test_ledger_lease_lifecycle.py`.
-- Adapter composition and generic import boundaries: `provisioning/compute/service/tests/unit/test_composition.py` and `test_import_boundaries.py`.
+- Adapter composition and generic import boundaries: `provisioning/compute/service/tests/unit/test_authority_composition.py`, `test_route_table_composition.py`, and `test_import_boundaries.py`.
 - VM sizing precedence (committed reservation, pool default, unset), relay access-path selection, and teardown from the lease: `domains/vms/provisioning/adapter/tests/unit/test_vm_fulfillment_plan.py` (`TestSizingPrecedence`, `TestRelayAccessPath`, `TestTeardown`); the delivered credentials and endpoint: `provisioning/compute/service/tests/integration/test_fulfillment_api.py::TestStatusAndResultQueries`.
 - Relay administration, token confidentiality, rebinding, and definition-document reconciliation: `provisioning/compute/tests/integration/test_relay_administration.py`, `test_relay_port_allocator.py`, and `test_relay_port_leases.py`, over the family's own schema; VM's pool configuration's relay reference, `domains/vms/provisioning/adapter/tests/integration/test_relay_pool_configuration.py`; through the canonical client, `provisioning/compute/service/tests/integration/test_relays_api.py`; the service's importer, `provisioning/compute/service/tests/integration/test_definition_document_digest.py` and `test_definition_document_restart_safety.py`.
 - Relay ports held through fulfillment convergence, including a failed creation, and the reservation-released predicate reconciliation is given: `provisioning/compute/service/tests/integration/test_fulfillment_convergence.py`; their return with a reservation's capacity: `provisioning/compute/tests/integration/test_release.py` and `kit/site/tests/integration/test_ledger.py`.

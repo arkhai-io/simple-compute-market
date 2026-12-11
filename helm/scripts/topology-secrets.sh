@@ -12,9 +12,12 @@
 # lane doubles' lane CA, from the controls project that generates it, and the
 # payments lane double's seller token, from its fixtures, which the storefronts'
 # payments configuration in local-values.yaml and bare-metal-release-values.yaml
-# trusts and authenticates with; and Bob's credential toward the mediation lane
+# trusts and authenticates with; Bob's credential toward the mediation lane
 # double, the dispute authority release 1's registry recommends, from his
-# Compose secret overlay.
+# Compose secret overlay; and each storefront's introduction custody keyset, a
+# Tink keyset generated once and committed in its Compose secret overlay, and
+# the registries' one, committed as the secret profile their Compose stacks
+# layer.
 #
 # Inputs:
 #   NAMESPACE                          the namespace both releases run in, created
@@ -33,8 +36,17 @@
 #   PAYMENTS_LANE_ENV                  the double's lane_env.py, which prints its
 #                                      seller token (`seller-token`)
 #   BOB_COMPOSE_SECRETS_FILE           Bob's secret overlay in the Compose stacks,
-#                                      whose [[DisputeCredential]] entries Bob's
+#                                      whose [introduction_custody] keyset and
+#                                      [[DisputeCredential]] entries Bob's runtime
+#                                      overlay takes
+#   BARE_METAL_COMPOSE_SECRETS_FILE    the bare-metal storefront's secret overlay
+#                                      in the Compose stacks, whose
+#                                      [introduction_custody] keyset release 2's
 #                                      runtime overlay takes
+#   REGISTRY_CUSTODY_PROFILE_FILE      the registries' secret profile in the
+#                                      Compose stacks, whose
+#                                      REGISTRY_INTRODUCTION_CUSTODY_KEYSET line
+#                                      release 1's registry's secret profile takes
 #   STOREFRONT_CA_BUNDLE_FILE          the file the storefront chart mounts an
 #                                      agent's caBundle as, which each copied
 #                                      credential's ca_bundle_path is rewritten to
@@ -60,7 +72,8 @@ require NAMESPACE DEV_MNEMONIC DEV_ACCOUNT_PROVISIONING DEV_ACCOUNT_BUYER DEV_AC
     DEV_ACCOUNT_REGISTRY DEV_ACCOUNT_PROVISIONING_ADMIN DEV_ACCOUNT_REGISTRY_ADMIN \
     DEV_ACCOUNT_BARE_METAL_STOREFRONT \
     DEV_ACCOUNT_BARE_METAL_PROVISIONING PAYMENTS_LANE_CA_FILE \
-    PAYMENTS_LANE_ENV BOB_COMPOSE_SECRETS_FILE STOREFRONT_CA_BUNDLE_FILE TEST_VOLUMES TEST_VOLUME_SIZE
+    PAYMENTS_LANE_ENV BOB_COMPOSE_SECRETS_FILE BARE_METAL_COMPOSE_SECRETS_FILE \
+    REGISTRY_CUSTODY_PROFILE_FILE STOREFRONT_CA_BUNDLE_FILE TEST_VOLUMES TEST_VOLUME_SIZE
 
 for tool in cast kubectl python3; do
     if ! command -v "$tool" >/dev/null 2>&1; then
@@ -68,7 +81,8 @@ for tool in cast kubectl python3; do
         exit 1
     fi
 done
-for file in PAYMENTS_LANE_CA_FILE PAYMENTS_LANE_ENV BOB_COMPOSE_SECRETS_FILE; do
+for file in PAYMENTS_LANE_CA_FILE PAYMENTS_LANE_ENV BOB_COMPOSE_SECRETS_FILE \
+    BARE_METAL_COMPOSE_SECRETS_FILE REGISTRY_CUSTODY_PROFILE_FILE; do
     if [ ! -r "${!file}" ]; then
         echo "ERROR: $file (${!file}) is not a readable file" >&2
         exit 1
@@ -167,25 +181,85 @@ print(text)
 PY
 )"
 
+# custody_keyset <overlay>: the [introduction_custody] table holding the keyset
+# a storefront's Compose secret overlay states, so the local cluster's storefront
+# holds the keyset its Compose stacks do. A storefront composing contact exchange
+# refuses to start without a usable keyset, so an overlay stating none, or a
+# keyset that is not a string, is refused here first. The keyset is written as a
+# TOML multi-line literal string, as the overlay states it; one that does not
+# read back as the same keyset is refused.
+custody_keyset() {
+    python3 -I - "$1" <<'PY'
+import sys
+import tomllib
+
+path = sys.argv[1]
+with open(path, "rb") as handle:
+    keyset = tomllib.load(handle).get("introduction_custody", {}).get("keyset")
+if not isinstance(keyset, str) or not keyset.strip():
+    sys.exit(f"ERROR: {path} states no [introduction_custody] keyset string")
+text = f"[introduction_custody]\nkeyset = '''{keyset}'''"
+try:
+    rewritten = tomllib.loads(text)["introduction_custody"]["keyset"]
+except tomllib.TOMLDecodeError:
+    rewritten = None
+if rewritten != keyset:
+    sys.exit(f"ERROR: {path}: its [introduction_custody] keyset cannot be written as a TOML literal string")
+print(text)
+PY
+}
+bob_custody_keyset="$(custody_keyset "$BOB_COMPOSE_SECRETS_FILE")"
+bare_metal_custody_keyset="$(custody_keyset "$BARE_METAL_COMPOSE_SECRETS_FILE")"
+
+# The registries' introduction custody keyset, as the line of their Compose
+# secret profile states it: a registry offering RFQs refuses to start without a
+# usable keyset, so a profile stating none, or a value that is not a Tink JSON
+# keyset on one single-quoted line, is refused here, before any Secret is
+# written.
+registry_custody_keyset_line="$(python3 -I - "$REGISTRY_CUSTODY_PROFILE_FILE" <<'PY'
+import json
+import sys
+
+path = sys.argv[1]
+setting = "REGISTRY_INTRODUCTION_CUSTODY_KEYSET"
+with open(path, encoding="utf-8") as handle:
+    lines = [line.rstrip("\n") for line in handle if line.startswith(f"{setting}=")]
+if len(lines) != 1:
+    sys.exit(f"ERROR: {path} states no single {setting}")
+value = lines[0].split("=", 1)[1]
+quoted = len(value) >= 2 and value[0] == value[-1] == "'"
+if not quoted or "'" in value[1:-1] or "\\" in value:
+    sys.exit(f"ERROR: {path}: its {setting} is not one single-quoted line")
+try:
+    keyset = json.loads(value[1:-1])
+except ValueError:
+    keyset = None
+if not isinstance(keyset, dict) or not isinstance(keyset.get("primaryKeyId"), int) or not keyset.get("key"):
+    sys.exit(f"ERROR: {path}: its {setting} is not a Tink JSON keyset")
+print(lines[0])
+PY
+)"
+
 # Release 1: the registry, Bob, and the provisioning service.
 credential arkhai-registry-identity "$DEV_ACCOUNT_REGISTRY"
 
 # The registry's secret profile under local-values.yaml: the administrator key
 # every /admin route takes, through which the end-to-end session reads its time
-# source. It is a bearer string, any non-empty value serving, so it is derived
-# as every other key is; config-e2e-secret.yml below repeats it as
-# registry.admin_key.
+# source, and introduction custody's keyset, the Compose stacks' line. The key is
+# a bearer string, any non-empty value serving, so it is derived as every other
+# key is; config-e2e-secret.yml below repeats it as registry.admin_key.
 registry_admin_key="$(key "$DEV_ACCOUNT_REGISTRY_ADMIN")"
 cat >"$work/config-admin.env" <<EOF
 REGISTRY_ADMIN_API_KEY=$registry_admin_key
+$registry_custody_keyset_line
 EOF
 apply arkhai-registry-runtime "config-admin.env=$work/config-admin.env"
-echo "  arkhai-registry-runtime: config-admin.env, REGISTRY_ADMIN_API_KEY, Anvil account $DEV_ACCOUNT_REGISTRY_ADMIN"
+echo "  arkhai-registry-runtime: config-admin.env, REGISTRY_ADMIN_API_KEY (Anvil account $DEV_ACCOUNT_REGISTRY_ADMIN), REGISTRY_INTRODUCTION_CUSTODY_KEYSET from $REGISTRY_CUSTODY_PROFILE_FILE"
 credential arkhai-bob-identity "$DEV_ACCOUNT_BOB"
 credential arkhai-provisioning-identity "$DEV_ACCOUNT_PROVISIONING"
 
 # Bob's secrets overlay: the wallet key Alkahest settles with, the payments key,
-# and his dispute credential. The same Secret's config-seller-secret.yml is the storefront smoke test's
+# his introduction custody keyset, and his dispute credential. The same Secret's config-seller-secret.yml is the storefront smoke test's
 # seller profile, which signs as Bob and as his administrator (both Bob's
 # account). Values are quoted: TOML requires it, and YAML reads an unquoted
 # 0x-prefixed value as an integer.
@@ -195,6 +269,8 @@ private_key = "$(key "$DEV_ACCOUNT_BOB")"
 
 [Settlement.arkhai_payments]
 api_key = "$payments_token"
+
+$bob_custody_keyset
 $bob_dispute_credentials
 EOF
 cat >"$work/config-seller-secret.yml" <<EOF
@@ -205,7 +281,7 @@ EOF
 apply arkhai-bob-runtime \
     "storefront.secrets.toml=$work/bob.storefront.secrets.toml" \
     "config-seller-secret.yml=$work/config-seller-secret.yml"
-echo "  arkhai-bob-runtime: [Wallet].private_key, Anvil account $DEV_ACCOUNT_BOB, [Settlement.arkhai_payments].api_key, the double's seller token, [[DisputeCredential]] from $BOB_COMPOSE_SECRETS_FILE with ca_bundle_path $STOREFRONT_CA_BUNDLE_FILE, and the smoke seller profile"
+echo "  arkhai-bob-runtime: [Wallet].private_key, Anvil account $DEV_ACCOUNT_BOB, [Settlement.arkhai_payments].api_key, the double's seller token, [introduction_custody].keyset and [[DisputeCredential]] from $BOB_COMPOSE_SECRETS_FILE with ca_bundle_path $STOREFRONT_CA_BUNDLE_FILE, and the smoke seller profile"
 
 # Provisioning's secrets profile: mock provisioning needs nothing from it, so it
 # is an empty mapping. The chart mounts the profile whatever it holds, and the
@@ -257,9 +333,11 @@ private_key = "$(key "$DEV_ACCOUNT_BARE_METAL_STOREFRONT")"
 
 [Settlement.arkhai_payments]
 api_key = "$payments_token"
+
+$bare_metal_custody_keyset
 EOF
 apply arkhai-bare-metal-storefront-runtime "storefront.secrets.toml=$work/bare-metal.storefront.secrets.toml"
-echo "  arkhai-bare-metal-storefront-runtime: [Wallet].private_key, Anvil account $DEV_ACCOUNT_BARE_METAL_STOREFRONT, and [Settlement.arkhai_payments].api_key, the double's seller token"
+echo "  arkhai-bare-metal-storefront-runtime: [Wallet].private_key, Anvil account $DEV_ACCOUNT_BARE_METAL_STOREFRONT, [Settlement.arkhai_payments].api_key, the double's seller token, and [introduction_custody].keyset from $BARE_METAL_COMPOSE_SECRETS_FILE"
 credential arkhai-bare-metal-provisioning-identity "$DEV_ACCOUNT_BARE_METAL_PROVISIONING"
 
 # Release 1's deal test's buyer profile store, a volume no chart creates. The

@@ -52,12 +52,12 @@ The VM and API-credit plugins MUST run against the same selected-primary and ret
 
 ### Requirement: Multi-domain storefront selection has focused compatibility coverage
 
-Deterministic focused tests MUST cover frozen registry validation, immutable listing/thread binding, publication mode enforcement, domain-envelope matching, selected-site routing, settlement/fulfillment contexts, migration, restart recovery, result decoding, and teardown under both VM and bare-metal contracts. Duplicate, missing, unknown, unsupported, mismatched, and cross-swapped modes/identities/versions MUST fail before an unselected policy, persistence mutation, capacity call, provider call, or decoder runs.
+Deterministic focused tests MUST cover frozen registry validation, immutable listing/thread binding, publication mode enforcement, domain-envelope matching, selected-site routing, settlement/fulfillment contexts, restart recovery, result decoding, and teardown under both VM and bare-metal contracts. Duplicate, missing, unknown, unsupported, mismatched, and cross-swapped modes/identities/versions MUST fail before an unselected policy, persistence mutation, capacity call, provider call, or decoder runs.
 
 #### Scenario: One and two registrations use the same shell
 
-- **WHEN** focused composition runs with one explicit registration and with VM plus bare-metal registrations
-- **THEN** both use the same common routes, repository, publication runner, and lifecycle carriers without a singleton or domain-specific control-flow copy
+- **WHEN** focused composition builds the shared shell with one explicit registration and with VM plus bare-metal registrations
+- **THEN** both use the same registry, application builder, repository bindings, publication-source construction, and lifecycle carriers, with no default registration and no singleton
 
 #### Scenario: Unknown binding is injected at a lifecycle boundary
 
@@ -71,8 +71,9 @@ Deterministic focused tests MUST cover frozen registry validation, immutable lis
 
 #### Scenario: Full live proof is requested
 
-- **WHEN** the production bare-metal contribution or selected-site POOLS-7 lifecycle is unavailable
-- **THEN** the real multi-domain E2E remains explicitly blocked rather than recording fake publication, fulfillment, teardown, or capacity-restoration success
+- **WHEN** evidence is requested that one storefront process completes a VM deal and a bare-metal deal, while each storefront executable mounts its own routes and builds its services for one registration
+- **THEN** that evidence is reported as blocked on a storefront process that serves a second registration
+- **AND** a second registration held in the registry, deals completed by separate storefront processes, and a faked publication, fulfillment, teardown, or capacity restoration are none of them recorded as that proof
 
 ### Requirement: Per-domain end-to-end deal path
 
@@ -364,17 +365,28 @@ With a ready payments target configured, the bare-metal lane MUST qualify one fi
 
 Every end-to-end scenario module a compute pipeline lane selects MUST hold, for the whole
 module, its lane's storefront lifecycle loops, provisioning's fulfillment convergence,
-and its lease watchdog; a module the VM lane selects MUST also hold Alice's storefront
-loops. A lane's selection is its marker expression, not its directory; a module no lane
-selects is outside this rule, and so is a module under `scenarios/core/`, which reaches
+its lease watchdog, its event delivery, its capacity-reservation watchdog, and the
+lifecycle loops of every registry the lane runs — the RFQ deadline worker, the
+introduction retention sweep and introduction re-encryption; a module the VM lane selects
+MUST also hold Alice's storefront loops and Alice's provisioning timers. A lane's
+selection is its marker expression, not its directory; a module no lane selects is
+outside this rule, and so is a module under `scenarios/core/`, which reaches
 only the dev chain and messages no storefront or provisioning service. Each hold MUST be the
 lane's hold fixture, built on one shared helper per pause kind, taken before the module's
 first stage, waiting until each held loop reports itself paused at its gate, and released
 in a finaliser whatever the module's outcome, after the module's other cleanup. A stage
-MUST assert a hold and MUST NOT pause or resume a service itself. Source checks MUST refuse
-a scenario or stage that calls a pause route directly, and a module this rule covers whose
-resolved fixtures lack one of its lane's holds. Every lane that holds
-MUST use the same mechanism.
+MUST assert a hold and MUST NOT pause or resume a service itself. A stage that needs a
+site's report or release to reach its storefront MUST step event delivery, not wait for
+it. Source checks MUST refuse a scenario or stage that calls a pause route directly, and
+a module this rule covers whose resolved fixtures lack one of its lane's holds. Every
+lane that holds MUST use the same mechanism.
+
+#### Scenario: The lane's registries run their loops
+
+- **WHEN** a module a compute pipeline lane selects runs against a lane whose registries
+  run the RFQ deadline worker, the introduction retention sweep and re-encryption
+- **THEN** each registry's loops report themselves paused at their gate for the whole
+  module, and resumed when it ends
 
 #### Scenario: A deal scenario fails part-way
 
@@ -389,16 +401,22 @@ MUST use the same mechanism.
 
 #### Scenario: A stage pauses a service
 
-- **WHEN** a scenario module or stage calls a storefront or provisioning pause route
-  directly
+- **WHEN** a scenario module or stage calls a storefront, provisioning or registry pause
+  route directly
 - **THEN** the source check fails, naming the call
 
 #### Scenario: A compute-lane module omits a hold
 
 - **WHEN** the resolved fixtures of a scenario module a compute pipeline lane selects,
-  outside `scenarios/core/`, lack its lane's storefront, fulfillment-convergence, or lease-watchdog hold, or a module the
-  VM lane selects lacks Alice's storefront hold
+  outside `scenarios/core/`, lack its lane's storefront, fulfillment-convergence,
+  lease-watchdog, event-delivery, capacity-reservation-watchdog or registry-loops hold,
+  or a module the VM lane selects lacks Alice's storefront or provisioning holds
 - **THEN** the source check fails, naming the module and the missing hold
+
+#### Scenario: A release reaches the storefront by a step
+
+- **WHEN** a stage ends a lease at the site and then reads the storefront's release
+- **THEN** it steps one event-delivery cycle between the two, and the release is read once
 
 #### Scenario: A module no lane selects
 
@@ -957,7 +975,7 @@ rather than poll for it.
 
 ### Requirement: Lanes run a mediation double that answers from programmed rules
 
-Every lane MUST run a mediation double, recommended by the lane's registries, that reproduces the dispute authority's API mechanics — authentication, idempotency, the filing's admission checks, signed per-agreement records and cursors, the respondent listing, the closed-case refusal, extensions at the payments double, execution of a ruling's per-part `reverse`, `stop` and `penalty` effects and the record of its delivery end — and takes every ruling from a scenario-programmed rule or operator decision. A `stop` MUST be applied as one stop event from the double's own account through the part's `chosen` stop entry, carrying the partial-period treatment the ruling names; when its time has passed, payments stops the part now, and once the stop is accepted the double MUST reverse to the payer the earnings beyond what a stop at that time would have earned under that treatment, as far as the part still holds them, attributed to the stop, as the dispute authority documents a stop effect, and MUST send no such reversal when there is none. A `penalty` MUST be applied as reversals of earned amounts still held, across the transaction's parts in mandate order, up to the penalty and no further than what is held. It MUST NOT compute a ruling, and with no matching rule it MUST rule nothing. It MUST refuse at install, and install nothing for, a rule or decision whose ruling carries an `award`, which the contract makes unexecutable on `arkhai.payments.v1`.
+Every lane MUST run a mediation double, recommended by the lane's registries, that reproduces the dispute authority's API mechanics — authentication, idempotency, the filing's admission checks, signed per-agreement records and cursors, the respondent listing, the closed-case refusal, extensions at the payments double, execution of a ruling's per-part `reverse`, `stop` and `penalty` effects and the record of its delivery end — and takes every ruling from a scenario-programmed rule or operator decision. A `stop` MUST be applied as one stop event from the double's own account through the part's `chosen` stop entry, carrying the partial-period treatment the ruling names; when its time has passed, payments stops the part now, and once the stop is accepted the double MUST reverse to the payer the earnings beyond what a stop at that time would have earned under that treatment, less what earlier reversals of the part returned, a penalty's excepted, as far as the part still holds them, attributed to the stop, as the dispute authority documents a stop effect and nets a revision against earlier rulings, and MUST send no such reversal when there is none. A `penalty` MUST be applied as reversals of earned amounts still held, across the transaction's parts in mandate order, up to the penalty and no further than what is held. It MUST NOT compute a ruling, and with no matching rule it MUST rule nothing. It MUST refuse at install, and install nothing for, a rule or decision whose ruling carries an `award`, which the contract makes unexecutable on `arkhai.payments.v1`.
 
 #### Scenario: A case is filed with no rule installed
 
@@ -990,6 +1008,11 @@ Every lane MUST run a mediation double, recommended by the lane's registries, th
 - **WHEN** a rule or operator decision rules `stop` with `returned` at a time before the double's clock, on a rate part that has earned a period since that time
 - **THEN** the double sends the stop event with no time, and once payments accepts it sends one `reverse` of the earnings beyond what a stop at that time would have earned, as far as the part holds them, carrying the stop's effect id under a key beneath the stop's
 - **AND** a stop at a passed time with nothing earned since, or at a time not yet reached, is followed by no reversal
+
+#### Scenario: A later case's stop on a part an earlier ruling stopped
+
+- **WHEN** a ruling's `stop`, at a time before the part's stop, applies to a rate part an earlier case's ruling stopped, that ruling having reversed earnings past its own stop's time and taken a penalty
+- **THEN** payments answers the stop with the stop the part holds, and the double reverses what that stop settled beyond what a stop at the later ruling's time would have earned, less the earlier stop's reversal and not the penalty's, as far as the part holds it
 
 #### Scenario: A programmed penalty exceeds what is held
 
@@ -1033,7 +1056,7 @@ Every lane MUST run a mediation double, recommended by the lane's registries, th
 
 ### Requirement: Lane double controls are typed deterministic steps
 
-Both doubles MUST offer controls through one typed contract and client, shared with the end-to-end harness: when→then rules with refusals and transport faults, the mediation double's filing overrides, rulings, effects gate, operator decisions, closes and case listing, the payments double's funding, receipt-signer rotation and rate-part reservation, and rule listings. Controls MUST be lane-private, authenticated by a fixture token, and each MUST act only when the scenario advances it. The payments double MUST reserve a started rate part's further periods only when its reservation control is called, never on its own: the control reserves each of the transaction's running rate parts — started and not stopped — through the instant the scenario names, as far as the part's end and the payer's balance allow, and answers, for each such part, the instant it is then reserved through. The control MUST refuse a transaction with no running rate part with a typed code and change nothing. Transport faults MUST apply only to the contract's API routes, never to the control routes. Every rule MUST state its `match`, and an unavailable rule MUST state `match: {}` and covers every contract API route. A control MUST refuse an unknown or malformed target with a typed code and install nothing. Each control the VM controls scenarios do not exercise — funding, signer rotation, refusal with a published code, the filing-answer override, close without ruling and the rule listing — MUST be proven by its double's suite through the typed client over HTTP, and so MUST the reservation control.
+Every lane double — the payments, mediation and account doubles — MUST offer controls through one typed contract and client, shared with the end-to-end harness: when→then rules with refusals and transport faults, the mediation double's filing overrides, rulings, effects gate, operator decisions, closes and case listing, the payments double's funding, receipt-signer rotation and rate-part reservation, the account double's account programming, device-code approval and refresh-token expiry and revocation, and rule listings. Controls MUST be lane-private, authenticated by a fixture token, and each MUST act only when the scenario advances it. The payments double MUST reserve a started rate part's further periods only when its reservation control is called, never on its own: the control reserves each of the transaction's running rate parts — started and not stopped — through the instant the scenario names, as far as the part's end and the payer's balance allow, and answers, for each such part, the instant it is then reserved through. The control MUST refuse a transaction with no running rate part with a typed code and change nothing. Transport faults MUST apply only to the contract's API routes, never to the control routes. Every rule MUST state its `match`, and an unavailable rule MUST state `match: {}` and covers every contract API route. A control MUST refuse an unknown or malformed target with a typed code and install nothing. Each control the VM controls scenarios do not exercise — funding, signer rotation, refusal with a published code, the filing-answer override, close without ruling and the rule listing — MUST be proven by its double's suite through the typed client over HTTP, and so MUST the reservation control.
 
 #### Scenario: A response is lost after commit
 
@@ -1213,7 +1236,7 @@ binding to its resource outlives the listing.
   and the scenario does not read the filing as a ruling or refund
 
 ### Requirement: Rate mechanics qualification consumes the shared lane contract
-Rate mechanics qualification MUST follow "External payment qualification names its target" and label each result lane-double evidence or live evidence, as "The in-lane payments double mirrors the service and proves its engine's surface" does. It MUST retain kit/vector evidence production, while the rate lane rows consume the lane's shared lane time. It MUST NOT add an evidence label or claim live behavior from a double.
+Rate mechanics qualification MUST follow "External payment qualification names its target" and label each result lane-double evidence or live evidence, as "The in-lane payments double mirrors the service and proves its engine's surface" does. It MUST retain kit and vector evidence production, while the rate lane rows consume the lane's shared lane time. It MUST NOT add an evidence label or claim live behavior from a double.
 
 #### Scenario: Mechanics run against the lane double
 - **WHEN** rate adapter mechanics pass against contract fakes or the lane double
@@ -1235,7 +1258,7 @@ Rate mechanics qualification MUST follow "External payment qualification names i
 
 ### Requirement: Every party in a lane shares one lane time the scenario sets
 
-Each Compose lane MUST run every party on injected time: every storefront, provisioning service, registry, the API-credits service and the sample app where the lane runs them, both doubles, and the buyer, with the harness's own signing clients reading its process source. One harness fixture MUST set every party at the session's start to the wall instant at that moment, or to the latest instant a party already holds when that is later, so the start never sets a party back — a party whose instant the start cannot read holds none, and one that then refuses the instant set fails the setup naming it — and its set MUST move, in order, the harness's own source, each service, both doubles and the sample app, the chain and the buyer's lane-time file to one instant, then read every party's status and fail naming any that does not report it, a party whose status has no time section among them. Lane time MUST only move forward and MUST never be reset; a stage MAY set any forward instant, and a backward set MUST fail naming the party and both instants. A party the run's profile names but cannot reach MUST fail the setup rather than skip.
+Each Compose lane MUST run every party on injected time: every storefront, provisioning service, registry, the API-credits service, the sample app and each lane double where the lane runs them, and the buyer, with the harness's own signing clients reading its process source. One harness fixture MUST set every party at the session's start to the wall instant at that moment, or to the latest instant a party already holds when that is later, so the start never sets a party back — a party whose instant the start cannot read holds none, and one that then refuses the instant set fails the setup naming it — and its set MUST move, in order, the harness's own source, each service, the lane doubles and the sample app, the chain and the buyer's lane-time file to one instant, then read every party's status and fail naming any that does not report it, a party whose status has no time section among them. Lane time MUST only move forward and MUST never be reset; a stage MAY set any forward instant, and a backward set MUST fail naming the party and both instants. A party the run's profile names but cannot reach MUST fail the setup rather than skip.
 
 #### Scenario: Funds run out without waiting
 
@@ -1268,12 +1291,17 @@ At the session's start and at every lane-time set, the fixture MUST set the lane
 
 ### Requirement: A run uses one time source throughout
 
-A run MUST be injected or wall time throughout, and the session fixture MUST read the status of every party the run's profile names and fail naming a mix. Each Compose lane's profile MUST name every party the lane runs; the local Helm release's MUST name its storefront, provisioning service and registry, each credential named by the setting of the run's secrets profile that holds it. External-topology runs and runs against the local Helm release MUST run on wall time: there the lane-time helper MUST reach only an instant the Agreement fixes, by waiting for it, and a stage needing any other instant MUST be a blocked skip naming the wall-time target, or naming that the run has no lane time where its profile names none. Shared stages MUST reach instants only through that helper.
+A run MUST be injected or wall time throughout, and the session fixture MUST read the status of every party the run's profile names and fail naming a mix. Each Compose lane's profile MUST name every party the lane runs; the local Helm release's MUST name its storefront, provisioning service and registry, each credential named by the setting of the run's secrets profile that holds it. External-topology runs and runs against the local Helm release MUST run on wall time. There the lane-time helper MUST reach an instant only by waiting within a bound, and only when the Agreement fixes the instant or the scenario derives it from an authority's signed record of the effect of the scenario's own request. A stage needing any other instant MUST be a blocked skip naming the wall-time target, or naming that the run has no lane time where its profile names none. Shared stages MUST reach instants only through that helper.
 
 #### Scenario: A time-driven module against a hosted target
 
-- **WHEN** a module that sets lane time to a funding boundary runs against hosted authorities
+- **WHEN** a module that sets lane time to a funding boundary neither fixed by the Agreement nor derived from the authority's signed answer to its own request runs against hosted authorities
 - **THEN** its stage is a blocked skip naming the wall-time target, never a wait
+
+#### Scenario: The issuer records the instant from which the reuse grace runs
+
+- **WHEN** a hosted account service rotates a session's refresh token with a signed certificate and the scenario verifies its issue instant against the pinned issuer
+- **THEN** the wall-time helper can wait within a bound until the instant derived from that issue instant, the configured reuse grace, and the configured bound by which the issuer's clock may trail the runner's
 
 #### Scenario: A service in the local Helm release runs injected time
 
@@ -1429,9 +1457,23 @@ payments in test mode and, where they file, a hosted mediation authority:
   and the case closed;
 - a buyer's contested case: the buyer's filing is contested by the storefront, and the
   ruling the topology's declared policy makes — an authority stop with `returned`, with
-  its reversal of any earnings since the ruled end, and a reversal — is read.
+  its reversal of any earnings since the ruled end, and a reversal — is read;
+- a revision: after the seller's filing is ruled and closed, the storefront records an
+  earlier seller failure and files the payee's revision, and the authority's ruling is
+  read — basis `payee_filed`, a delivery end at the earlier instant, a stop whose
+  reversal covers only the earnings between the two ends, no penalty under an option
+  stating none, its extensions lifted and the case closed — compared with row 3's lane
+  twin through one shared assertion. That a premature-stop penalty is taken at most
+  once across two payee rulings is not observed live: it rests on the dispute
+  authority's `payee-revision-after-payee-ruling` trace and on the shared assertion's
+  unit cases with a penalty. Its topology MUST provide a dispute authority whose
+  advertisement, read through the mediation client, rules a payee's revision
+  mechanically; without it the observation is unproven, naming that requirement.
 
-Each MUST be labelled live evidence with public-safe provenance.
+Each MUST be labelled live evidence with public-safe provenance. The revision's evidence
+MUST be supplied by the coordinator that deploys the change and the dispute authority
+and runs the scenario, as a sanitized summary naming no host, project or path, each
+observation made, failed or unproven.
 
 #### Scenario: Funds run out on a live target
 
@@ -1448,9 +1490,25 @@ Each MUST be labelled live evidence with public-safe provenance.
   clients and compares the stop and its reversal, the penalty and the closed case with
   its lane twin's assertion
 
-### Requirement: A dispute on a running rate deal is qualified in the VM lane
+#### Scenario: A revision is ruled live
 
-The VM lane MUST run, each on its own rate deal under the lane's `[charged, returned]`
+- **WHEN** the revision scenario's storefront files the payee's revision against an
+  authority advertising mechanical revisions
+- **THEN** it reads the authority's ruled entry and the payment snapshot through the
+  public clients and compares the basis, the delivery end, the stop's reversal, the
+  absence of a penalty under an option stating none and the closed case with row 3's
+  lane twin's assertion
+
+#### Scenario: The authority does not rule revisions
+
+- **WHEN** the revision scenario runs against a dispute authority whose advertisement does
+  not name mechanical revisions
+- **THEN** the revision observation is unproven, naming the requirement, and is never
+  reported made
+
+### Requirement: A dispute on a running rate deal is qualified in both compute lanes
+
+Each compute lane MUST run, each on its own rate deal under the lane's `[charged, returned]`
 declaration and labelled lane-double evidence, a seller's `delivery_end` filing ruled as
 the dispute authority documents a mechanical ruling — a `stop` with `returned`, whose
 reversal of the earnings since the end follows it, and a penalty, with no reverse of its
@@ -1474,6 +1532,13 @@ reading the deal `ended` with no open extension.
   decision rules a stop with `returned` and a reverse
 - **THEN** the storefront records the ruled end, the payer is returned what the ruling
   reverses, and after the case closes the seller's list reads the deal `ended`
+
+#### Scenario: The bare-metal lane rules both
+
+- **WHEN** the bare-metal lane runs the seller's filing and the buyer's contested case on
+  whole-host rate deals
+- **THEN** each shows what the VM lane's shows, through the bare-metal storefront's
+  administrator end, the bare-metal buyer's commands and its teardown
 
 ### Requirement: VM guest isolation is proven on a real host
 
@@ -1518,3 +1583,143 @@ The module MUST report, as made, failed, or unproven, each observation: guest-to
 
 - **WHEN** a guest probes the `listed` destination, its accept counter rises, and no packet from the guest to that destination is seen leaving on the interface the host routes it through
 - **THEN** O5 fails rather than counting the destination as forwarded
+
+### Requirement: The remaining rate rows are qualified on lane time
+
+The compute lanes MUST run, each row on its own deal, under the shipped presets with a
+default buyer and the lane's `[charged, returned]` declaration, with every lane timer
+held, ruling programmed at the mediation double from the producer's published traces,
+and labelled lane-double evidence:
+
+- in both compute lanes: the buyer's end while the payment authority is unreachable,
+  its stop journaled and retried under one key, its `end_delivery` receipt kept and its
+  `delivery_end(cause=payer)` filed with it, billing running until the stop lands; the
+  site's end of a lease the storefront has not heard of, the site's report held by
+  event delivery while the buyer's `market end --end-now-regardless` files its case,
+  then event delivery and servicing stepped and the site's earlier end recorded by the
+  storefront, by the pushed report or its lease read, the
+  storefront's payee revision ruled mechanically and netted, and the release proven
+  apart; the buyer's earlier stop during a spot notice; the storefront's refusal of the
+  on-demand notice `deals preempt` sends, naming `delivery_end`; a seller that never
+  files, its storefront's loops held throughout, the buyer's stop and its case filed through the harness's
+  dispute adapter being the whole remedy; and a contested case in which the storefront's
+  `available` record and the buyer's watchdog observation both reach the case record;
+- in the VM lane: a lost filing answer and a held ruling's resend on a rate deal, and
+  earlier evidence after a filed end revised as the producer's trace rules it; an
+  undelivered rate deal past its delivery deadline, filed at the Agreement's start and
+  its return ruled; both orders of an activated deal never available; a late start and
+  an end inside a period at the maximum term; a spot seller's emergency filing and the
+  ends of the penalty's cap; and a case over a rate part already paid out, the filing
+  accepted with the part `not_held` and no money moved.
+
+A row that needs a setup part MUST run on a lane option whose clause prices a setup
+amount, its lane storefront declaring `setup = true` in its lane configuration only: the
+baseline's setup variant, the setup returned when a deal is never delivered or never
+available, and the cap's end where the setup charge alone is held.
+
+Where no published trace rules an effect in the state a row reaches it — the ruling's
+stop on a part the payer stopped first, and a penalty on a delivered deal's setup charge
+— the row's netted amounts are the mediation double's execution of the programmed effects
+over the payments engine, and the row's module docstring, its README row and its
+marker's description MUST describe them as unqualified against the dispute authority
+rather than as taken from a trace.
+
+#### Scenario: The site's report arrives after the buyer's case
+
+- **GIVEN** a delivered rate deal, its storefront's loops and event delivery held
+- **WHEN** the site terminates the lease, the buyer runs `market end
+  --end-now-regardless`, the scenario steps one event-delivery cycle and then
+  `deal-servicing`
+- **THEN** the buyer's `delivery_end(cause=payer)` case is filed with the storefront's
+  concurrence, the storefront records the site's earlier end, by the pushed report or
+  its lease read, and files the payee's `delivery_end` for it as a new case, and the
+  programmed revision ruling's stop returns what the payer's stop charged beyond the
+  site's end, the Agreement's premature-stop penalty, the first on the Agreement, takes
+  what the part still holds, and no second penalty is taken
+
+#### Scenario: The seller never files
+
+- **GIVEN** a delivered rate deal whose storefront's loops stay held until the remedy is shown
+- **WHEN** the buyer stops at the payments double and files its case through the
+  harness's dispute adapter, and an operator ruling is programmed
+- **THEN** the payer is returned what the ruling reverses, and neither double records any
+  event from the storefront after its billing start
+
+#### Scenario: A setup charge is returned for a deal never delivered
+
+- **GIVEN** an on-demand deal on the lane's setup-priced option whose delivery deadline
+  passes undelivered
+- **WHEN** the scenario sets lane time past the deadline, steps `deal-servicing` and the
+  programmed ruling is applied
+- **THEN** the storefront's filing says `delivered: false`, and the payer is returned the
+  setup charge with the rate's earnings
+
+### Requirement: Funds running out with the payment authority out of reach is qualified in both compute lanes
+
+Each compute lane MUST run, each on its own delivered on-demand deal under the shipped presets with a default buyer, funds running out while the payment authority is out of reach: on a deal from a pool stating an unconfirmed-funding bound, the storefront ends delivery at the funded instant plus that bound with its classification pending, and the end resolves once the authority is readable again, once as an echo of the authority's `terms` stop and once, on a deal whose further reservation the scenario programmed before the outage, as the seller's failure with its `delivery_end(cause=payee)` filing; and on a deal from a pool stating none, the storefront serves on until a read succeeds. The payment authority MUST be put out of reach by the payments double's unavailable rule. Each row MUST reach its instants by setting lane time, never by waiting, and MUST be labelled lane-double evidence.
+
+#### Scenario: The bound ends a deal whose funds ran out
+
+- **GIVEN** a delivered on-demand deal from a pool stating 900 seconds, whose payer balance funds no period beyond the part's first reservation
+- **WHEN** the scenario installs the payments double's unavailable rule, sets lane time 900 seconds past the funded boundary and steps `deal-servicing`, then removes the rule and steps `deal-servicing` again
+- **THEN** the storefront first records the end at the funded boundary plus 900 seconds with its classification pending and tears the deal down, and then records the authority's `terms` stop at the funded boundary, classified exhaustion, which governs, with nothing filed
+
+#### Scenario: The bound ends a deal that was funded
+
+- **GIVEN** a delivered on-demand deal from a pool stating 900 seconds, whose further reservation the scenario programmed through a later instant before the outage, the storefront not having read it
+- **WHEN** the scenario installs the unavailable rule, sets lane time 900 seconds past the funded boundary the storefront last read and steps `deal-servicing`, then removes the rule and steps `deal-servicing` again
+- **THEN** the storefront's pending end resolves as the seller's failure and its `delivery_end(cause=payee)` filing is journaled
+
+#### Scenario: A pool stating none serves on
+
+- **GIVEN** a delivered on-demand deal from a pool stating `none`
+- **WHEN** the scenario installs the unavailable rule, sets lane time well past the funded boundary and steps `deal-servicing`
+- **THEN** no end is recorded and the deal is still delivered
+
+### Requirement: The account login runs in the VM lane against the account double
+
+The VM lane MUST run `e2e_account_login` against the account double, whose refresh token grant MUST rotate the refresh token and refuse a superseded token with `invalid_grant` at any time, revoking nothing when it is presented within a reuse grace its configuration states, an instant at the grace's end included, and revoking the session's refresh token and writeback tokens when it is presented past that grace, as the hosted account service does. The scenario MUST log a buyer in by the authorization code grant, its browser step taken by a harness command the `BROWSER` environment variable names, which follows the authorization endpoint's redirects to the CLI's loopback listener. On that login's session it MUST refresh through the CLI's certificate source, show the new refresh token stored and the next refresh succeed, and, once lane time passes the `iat` of the certificate the rotating refresh issued plus the grace and the clock bound the lane's profile states, show the superseded token refused `invalid_grant` and then the session's current refresh token, read from the profile, refused `invalid_grant`, the session revoked; the superseded token MUST be presented first. It MUST then log the same account in again by the device grant, opening a fresh session, approving its user code through the double's control in a stage of the lane's alone. After each login it MUST hold the account-bound profile and the actual sign-in grant certificate, read from the owner-only cache that login populated, to the assertion it shares with the live verification of the account login: the profile bound to the issuer and the account, its key reconciling with the certificate's `sub` and `cnf.jkt`, the certificate's claims, and the certificate verifying against the issuer entry the lane's registries pin. It MUST make signed reads at the lane's registry carrying the certificate, one with the cached certificate's signature broken refused with `account_certificate_refused`. It MUST then run `market logout` on the device-grant login's session, which no superseded-token probe has touched, and show the revoked refresh token refused through the CLI's own client. The rotation, logout and login stages MUST be the stages the live verification runs, sharing their bodies.
+
+#### Scenario: The lane logs in by both grants
+
+- **WHEN** the VM lane runs `e2e_account_login`
+- **THEN** the code-grant login creates the account-bound profile, the device-grant login of the same account replaces the session's refresh token while preserving the profile metadata and key, and each passes the shared login assertion with its own sign-in grant certificate
+
+#### Scenario: The lane rotates on one session and logs out on another
+
+- **WHEN** the scenario refreshes on the code-grant login's session, refreshes again, passes the grace on lane time and presents the superseded token, then logs in by the device grant and logs out
+- **THEN** the second refresh succeeds with the rotated token, the superseded token is refused `invalid_grant` and so is the session's current token, and after logout the device-grant session's revoked token is refused
+
+#### Scenario: A second refresh presents the superseded token
+
+- **WHEN** the scenario's second refresh presents the token the first refresh superseded rather than the stored replacement
+- **THEN** the account double refuses it with `invalid_grant` and the rotation stage fails
+
+### Requirement: The account login is verified live against a prepared topology
+
+`e2e_account_login_live` MUST extend `e2e_account_login` in the live verification form against a hosted account service, on wall time, in no lane, run by a deployment through `make -C e2e-tests test-module`. It MUST make five observations. Four MUST run through the stages it shares with its lane twin, in the twin's order: the code-grant login and the device-grant login, each passing the shared login assertion with the actual sign-in grant certificate's `sub` the topology's test account and the buyer's `[Account]` naming no CA bundle; rotation on the code-grant login's session, a refresh storing a new token, the next refresh succeeding, and, once the reuse grace and the clock bound the topology states have passed after the `iat` of the certificate the rotating refresh issued, reached as an instant the issuer recorded, the superseded token refused `invalid_grant` and then the session's current token refused `invalid_grant`, the session revoked; and logout on the device-grant login's session, the revoked token refused. The fifth, the web client, has no lane twin and MUST be a stage of the live module alone: from a file the topology names holding a version 3 request the hosted web client signed for the test account and the market authority's signed answer, which the topology attests is the answer to that request, the request verifying offline under exactly the CLI's written-back principal with role `buyer` and no `account`, and the answer verifying under exactly the authority the run names, among the request's audience, with a 2xx status and the request's request ID. It MUST run no registry stage. It MUST NOT approve a login itself: a login the topology's approval policy does not approve within the run's bound MUST be a blocked skip naming that policy. A missing provenance setting or web-client evidence file MUST be a blocked skip naming it, and a missing required setting MUST fail the module naming it. Its topology requirements MUST be stated in prose beside its description in `e2e-tests/README.md`, naming no infrastructure: the approval policy for the test client by both grants, the issuer entry the deployment's registries pin, the test account, the reuse grace, how far the account service's clock may trail the runner's, the web client's evidence file, the authority it addresses and the pairing of its answer with its request, and one SCM revision across the deployed services, the CLI under test and the web client's corpus. Its evidence MUST be labelled live with the source revision, the target's alias and opaque labels of the account service's and the web client's builds.
+
+#### Scenario: The hosted service answers as the double did
+
+- **WHEN** the live module logs in by both grants, rotates, logs out and verifies the web client's records against a topology meeting its requirements, every account-service output agrees with the shared assertions, and the web client's records pass the live module's own checks
+- **THEN** each of the five observations is made, and no registry stage runs
+
+#### Scenario: The hosted certificate differs from the expectation
+
+- **WHEN** the hosted account service issues a certificate whose `exp` lies other than 1800 seconds after its `iat`, or that no key of the pinned issuer entry verifies
+- **THEN** the login observation fails naming the field and both values
+
+#### Scenario: The hosted service does not revoke on reuse
+
+- **WHEN** the live module presents the superseded refresh token past the reuse grace and the hosted account service then accepts the session's current token
+- **THEN** the rotation observation fails, naming the session as not revoked
+
+#### Scenario: The topology approves no login
+
+- **WHEN** no approval policy approves the test client's device authorization within the run's bound
+- **THEN** the device-grant login is a blocked skip naming the approval policy, and its observation is unproven
+
+#### Scenario: The web client's request was signed by another key
+
+- **WHEN** the web client's request record verifies only under a principal other than the CLI's written-back key, or carries an `account`
+- **THEN** the web client observation fails

@@ -8,14 +8,29 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "tests.yml"
 MAKEFILE = REPO_ROOT / "Makefile"
+DOMAINS_MAKEFILE = REPO_ROOT / "domains" / "Makefile"
+
+
+def _test_prerequisites(makefile: Path) -> list[str]:
+    """The prerequisites of a Makefile's `test` target, in order."""
+
+    match = re.search(r"^test:([^#\n]*)", makefile.read_text(encoding="utf-8"), re.MULTILINE)
+    assert match, f"{makefile} has no `test` target"
+    return match.group(1).split()
 
 
 def _make_test_targets() -> list[str]:
-    """The prerequisites of the root `test` target, in order."""
+    """The jobs `make test` is made of: the root `test` target's prerequisites in
+    order, with `test-domains` standing for one `domains-<target>` per prerequisite
+    of domains/Makefile's `test`, the root Makefile's way of running each."""
 
-    match = re.search(r"^test:([^#\n]*)", MAKEFILE.read_text(encoding="utf-8"), re.MULTILINE)
-    assert match, "the root Makefile has no `test` target"
-    return match.group(1).split()
+    targets = []
+    for target in _test_prerequisites(MAKEFILE):
+        if target == "test-domains":
+            targets.extend(f"domains-{name}" for name in _test_prerequisites(DOMAINS_MAKEFILE))
+        else:
+            targets.append(target)
+    return targets
 
 
 def _matrix_targets() -> list[str]:
@@ -45,3 +60,33 @@ def test_the_matrix_is_make_tests_targets() -> None:
     matrix would run in CI alone; either way the two stop agreeing."""
 
     assert _matrix_targets() == _make_test_targets()
+
+
+def test_no_step_installs_the_change_workflow() -> None:
+    """The workflow is how this repository is changed, not part of how it is
+    validated, so no job installs it: a suite that needed it would fail here rather
+    than pass where a developer has it installed."""
+
+    text = WORKFLOW.read_text(encoding="utf-8")
+
+    # The distribution, `arkhai-change-workflow`, and its command alike.
+    assert "change-workflow" not in text
+
+
+def test_the_scripts_job_names_each_skipped_test() -> None:
+    """The job running the scripts' suites reports every test that skips, with its
+    reason, so its log shows which test skipped rather than a bare count: a skip no
+    gate turns into a failure is then read, not inferred. `-r` replaces pytest's
+    default summary, so it keeps `fE`, the failures and errors whose lines the CI
+    evidence reads failing tests from."""
+
+    lines = WORKFLOW.read_text(encoding="utf-8").splitlines()
+    run = next(i for i, line in enumerate(lines)
+               if line.strip() == "run: make ${{ matrix.target }}")
+    step = max(i for i in range(run) if lines[i].startswith("      - "))
+    env = [line.strip() for line in lines[step:run]]
+
+    assert lines[step].strip() == "- name: make ${{ matrix.target }}"
+    assert ("PYTEST_ADDOPTS: ${{ matrix.target == 'test-deployment-packaging' "
+            "&& '-rfEs' || '' }}") in env
+    assert not any(line.startswith("SANDBOX_REQUIRED:") for line in env)

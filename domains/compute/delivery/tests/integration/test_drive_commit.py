@@ -42,10 +42,12 @@ def end_requests(rig):
 async def place_hold(rig, *, keyed=True, ttl=600):
     claim = dict(rig.domain.claim.claim)
     placement = HoldPlacement(claim=claim, ttl_seconds=ttl, lease_duration_seconds=7200)
-    deal_ref = {"negotiation_id": "deal"}
-    if keyed:
-        deal_ref["placement_key"] = "deal:hold"
-    held = await rig.site.reserve(claim=claim, deal_ref=deal_ref, ttl_seconds=ttl, lease_duration_seconds=7200)
+    # A hold recorded without its placement is placed under a key the path
+    # never learns, so only its recorded expiry can show it lapsed.
+    held = await rig.site.reserve(
+        placement_key="deal:hold" if keyed else "deal:unrecorded",
+        claim=claim, deal_ref={"negotiation_id": "deal"}, ttl_seconds=ttl, lease_duration_seconds=7200,
+    )
     rig.site.calls.clear()
     rig.domain.hold = AcceptedHold(
         capacity_reservation_id=held["capacity_reservation_id"],
@@ -118,7 +120,8 @@ async def test_a_lost_reserve_acknowledgement_replays_the_same_reservation(rig):
     recovered = await rig.drive()
     assert recovered.capacity_reservation_id == "res-1" and recovered.fulfillment_id == "ful-1"
     assert len(rig.site.rows) == 1
-    assert rig.site.rows["res-1"]["deal_ref"]["placement_key"] == "deal:settlement"
+    assert rig.site.rows["res-1"]["placement_key"] == "deal:settlement"
+    assert "placement_key" not in rig.site.rows["res-1"]["deal_ref"]
 
 
 async def test_a_recovered_reservation_that_was_released_is_never_replaced(rig):
@@ -158,7 +161,7 @@ async def test_a_hold_verified_lapsed_by_its_replay_is_replaced_under_settlement
     rig.site.expire(hold)
     outcome = await rig.drive()
     assert outcome.capacity_reservation_id == "res-2" and outcome.fulfillment_id == "ful-1"
-    assert rig.site.rows["res-2"]["deal_ref"]["placement_key"] == "deal:settlement"
+    assert rig.site.rows["res-2"]["placement_key"] == "deal:settlement"
     assert rig.site.rows[hold]["state"] == "released"
 
 
@@ -338,3 +341,61 @@ async def test_commit_is_authorized_before_any_reservation(rig):
     pending = await rig.drive()
     assert pending.kind is OutcomeKind.PENDING and rig.site.calls == []
     assert rig.adapter.authorized == [DeliveryPhase.COMMIT.value]
+
+
+def timed_deal(rig, *, deadline):
+    """Make the rig's deal ``timed``, whose delivery record holds ``deadline``."""
+    rig.another_deal("timed", delivery_deadline_seconds=deadline)
+
+
+async def test_a_deal_accepted_a_delivery_deadline_commits_it_on_the_first_attempt_and_every_retry(rig):
+    timed_deal(rig, deadline=1800)
+    rig.clock[0] = rig.start - 7200
+    rig.site.lose["commit"] = 1
+    lost = await rig.drive()
+    assert lost.kind is OutcomeKind.PENDING and lost.capacity_reservation_id == "res-1"
+    waiting = await rig.drive()
+    assert waiting.kind is OutcomeKind.WAITING
+    # The fake site's commit takes no commitment instant, so sending one would
+    # fail the call: only the accepted duration crosses.
+    assert rig.site.commit_deadlines == [1800, 1800]
+    assert [reservation for reservation, _, _ in rig.site.commits] == ["res-1", "res-1"]
+
+
+async def test_a_deal_accepted_no_delivery_deadline_commits_none(rig):
+    outcome = await rig.drive()
+    assert outcome.kind is OutcomeKind.CONVERGED
+    assert rig.site.commit_deadlines == [None]
+
+
+async def test_a_commit_refused_for_exceeding_its_pools_deadline_is_a_seller_failure_released_without_dispatch(rig):
+    # The site refuses a first commit whose accepted deadline exceeds what its
+    # pool resolves with a signed 409, which the fake answers as programmed:
+    # the ceiling itself is the site's to decide.
+    timed_deal(rig, deadline=3600)
+    rig.site.refuse_commit.add("res-1")
+    rig.clock[0] = rig.start - 7200
+    ended = await rig.drive()
+    assert ended.kind is OutcomeKind.ENDED and ended.capacity_reservation_id == "res-1"
+    assert ended.evidence_ref == "delivery:commit-refused:res-1"
+    assert rig.site.commit_deadlines == [3600]
+    with rig.session() as conn:
+        classification = conn.execute(
+            "SELECT classification FROM servicing_final_requests WHERE source_ref=?",
+            ("delivery:commit-refused:res-1",),
+        ).fetchone()[0]
+        [item] = [
+            item for item in EvidenceSession(conn).read("timed").items
+            if item.evidence_id == "delivery:commit-refused:res-1"
+        ]
+    assert Classification.model_validate_json(classification).kind == "start_failure"
+    assert json.loads(item.body)["status_code"] == 409
+    # Released through the end operation's no-dispatch path, nothing dispatched.
+    assert rig.site.rows["res-1"]["state"] == "released"
+    assert rig.fulfillment.begins == []
+    assert [intent.kind for intent in end_intents(rig, "timed") if intent.kind == "terminate"] == ["terminate"]
+
+
+def end_intents(rig, negotiation_id):
+    with rig.session() as conn:
+        return EndSession(conn).intents(negotiation_id)

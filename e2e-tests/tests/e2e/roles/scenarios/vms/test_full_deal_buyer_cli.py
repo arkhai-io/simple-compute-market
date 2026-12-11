@@ -115,9 +115,11 @@ from tests.e2e.roles.helpers.compute_deal import (
     DealLease,
     advance_fulfillment_to,
     advance_storefront,
+    assert_event_delivery_held,
     assert_lease_watchdog_held,
     assert_storefront_loops_held,
     delete_mock_rules_if_present,
+    deliver_site_events,
     dry_run_storefront,
     wait_for_stage_event,
 )
@@ -157,6 +159,8 @@ pytestmark = [
     pytest.mark.usefixtures(
         "storefront_loops_held", "alice_loops_held",
         "fulfillment_convergence_held", "lease_watchdog_held",
+        "event_delivery_held", "capacity_reservation_watchdog_held", "alice_provisioning_held",
+        "registry_loops_held",
         "ensure_storefront_resumed", "reap_buyer_settle_subprocess", "release_reserved_resources",
     ),
     pytest.mark.e2e_deal_buyer_cli,
@@ -1516,8 +1520,15 @@ class TestStage11b_TeardownCompletion:
         lease = deal_state.deal_lease.refresh()
         assert lease.get("status") == "released", lease
 
-        wait_for_stage_event(
-            storefront_admin_client, sync_stage, sync_event, since_id=since_id, timeout=10.0
+        assert_event_delivery_held(provisioning_client)
+        deliver_site_events(provisioning_client)
+        released = [
+            event for event in storefront_admin_client.get_events(limit=500, stage=sync_stage).events
+            if event.event == sync_event and event.id > since_id
+        ]
+        assert released, (
+            f"the storefront recorded no {sync_stage}/{sync_event} after the release was "
+            "delivered"
         )
         assert not deal_state.deal_lease.resource_consumed(
             storefront_admin_client, deal_state.reserved_resource_id

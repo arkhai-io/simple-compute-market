@@ -275,7 +275,7 @@ def test_the_compute_listing_resource_requires_only_its_region() -> None:
     listing vocabulary, which is unchanged."""
     spec = load_filter_spec()
 
-    assert spec.version == 9
+    assert spec.version == 10
     assert spec.schema_identity is not None
     assert (spec.schema_identity.id, spec.schema_identity.version) == (
         "compute.market",
@@ -382,7 +382,7 @@ def test_etag_unchanged_for_specs_without_schema_identity(tmp_path: Path) -> Non
     # written before the field existed. A raw `model_dump` therefore now
     # carries a `requires` key this test's "legacy payload" must not —
     # dropping it here mirrors what `compute_etag` itself does (see
-    # `_dump_filter`) so this test keeps proving the pre-`requires` etag
+    # `dump_filter`) so this test keeps proving the pre-`requires` etag
     # contract rather than silently re-deriving whatever the dump produces.
     dumped = spec.filters[0].model_dump(exclude_none=False)
     assert dumped.pop("requires") == []
@@ -397,7 +397,7 @@ def test_etag_unchanged_for_specs_without_schema_identity(tmp_path: Path) -> Non
     ).encode("utf-8")
     assert compute_etag(spec) == hashlib.sha256(legacy_payload).hexdigest()
     # Literal pin, independent of both sides' construction, so a future
-    # change to `_dump_filter` and this test's own expected-payload logic
+    # change to `dump_filter` and this test's own expected-payload logic
     # drifting together in the same wrong direction still gets caught.
     assert (
         compute_etag(spec)
@@ -472,165 +472,6 @@ def test_etag_changes_when_schema_identity_added(tmp_path: Path) -> None:
     assert compute_etag(load_filter_spec(_write(tmp_path, without))) != compute_etag(
         load_filter_spec(_write(tmp_path, with_schema))
     )
-
-
-def _authenticated_filter_client(app, db_session):
-    from fastapi.testclient import TestClient
-    from market_identity import (
-        Ed25519Signer,
-        RequestEnvelope,
-        TrustedIdentitySet,
-        canonical_body_hash,
-        sign_request,
-    )
-    from core_registry.db.database import get_db
-
-    caller = Ed25519Signer(bytes(range(32)))
-    registry = Ed25519Signer(bytes(range(1, 33)))
-    app.state.registry_authority_signer = registry
-
-    def override_db():
-        yield db_session
-
-    app.dependency_overrides[get_db] = override_db
-    request = sign_request(
-        signer=caller,
-        envelope=RequestEnvelope(
-            role="buyer",
-            principal=caller.identity,
-            method="GET",
-            operation="filter.get",
-            resource="filter-spec",
-            request_id="filter-spec-unit",
-            timestamp=int(time.time()),
-            body_hash=canonical_body_hash({"query": []}),
-        ),
-    )
-    headers = {
-        "X-Market-Signature-Version": request.protocol,
-        "X-Market-Identity-Scheme": request.principal.scheme.value,
-        "X-Market-Identity-Identifier": request.principal.identifier,
-        "X-Market-Role": request.role,
-        "X-Market-Request-ID": request.request_id,
-        "X-Market-Timestamp": str(request.timestamp),
-        "X-Market-Signature": request.proof.value,
-    }
-    return (
-        TestClient(app),
-        request,
-        headers,
-        TrustedIdentitySet(identities=(registry.identity,)),
-    )
-
-
-def _assert_signed_filter_response(response, request, registry_principals) -> None:
-    from market_identity import VerificationCode, canonical_body_hash, verify_response
-
-    scheme = response.headers["X-Market-Identity-Scheme"]
-    result = verify_response(
-        {
-            "protocol": response.headers["X-Market-Signature-Version"],
-            "role": response.headers["X-Market-Role"],
-            "principal": {
-                "scheme": scheme,
-                "identifier": response.headers["X-Market-Identity-Identifier"],
-            },
-            "method": request.method,
-            "operation": request.operation,
-            "resource": request.resource,
-            "request_id": response.headers["X-Market-Request-ID"],
-            "timestamp": int(response.headers["X-Market-Timestamp"]),
-            "status": response.status_code,
-            "body_hash": canonical_body_hash(response.json()),
-            "proof": {
-                "scheme": scheme,
-                "value": response.headers["X-Market-Signature"],
-            },
-        },
-        body=response.json(),
-        now=int(time.time()),
-        max_skew=300,
-        expected_role="registry",
-        expected_method=request.method,
-        expected_operation=request.operation,
-        expected_resource=request.resource,
-        expected_request_id=request.request_id,
-        expected_principals=registry_principals,
-    )
-    assert result.code == VerificationCode.VERIFIED
-
-
-def test_etag_present_on_endpoint(
-    tmp_path: Path,
-    db_session,
-) -> None:
-    """ETag header on GET /filter-spec mirrors the body etag."""
-
-    path = _write(
-        tmp_path,
-        """
-        version: 1
-        listing_shape:
-          type: object
-        filters:
-          - {name: region, path: $.listing_resource.region, op: in, value_type: string, on_missing: fail}
-        """,
-    )
-    from core_registry.api import filter_spec as fs_mod
-
-    fs_mod.reset_cache(_settings_naming(path))
-
-    from fastapi import FastAPI
-
-    app = FastAPI()
-    app.include_router(fs_mod.router)
-    client, request, headers, registry_principals = _authenticated_filter_client(
-        app,
-        db_session,
-    )
-    resp = client.get("/filter-spec", headers=headers)
-    assert resp.status_code == 200
-    _assert_signed_filter_response(resp, request, registry_principals)
-    body = resp.json()
-    assert resp.headers["etag"].strip('"') == body["etag"]
-    assert body["version"] == 1
-    assert body["filters"][0]["name"] == "region"
-    assert "schema" not in body  # spec declares none → key absent
-
-
-def test_endpoint_serves_schema_identity(
-    tmp_path: Path,
-    db_session,
-) -> None:
-    path = _write(
-        tmp_path,
-        """
-        version: 1
-        schema:
-          id: tokens.api
-          version: 2
-        listing_shape:
-          type: object
-        filters:
-          - {name: region, path: $.listing_resource.region, op: in, value_type: string}
-        """,
-    )
-    from core_registry.api import filter_spec as fs_mod
-
-    fs_mod.reset_cache(_settings_naming(path))
-
-    from fastapi import FastAPI
-
-    app = FastAPI()
-    app.include_router(fs_mod.router)
-    client, request, headers, registry_principals = _authenticated_filter_client(
-        app,
-        db_session,
-    )
-    response = client.get("/filter-spec", headers=headers)
-    _assert_signed_filter_response(response, request, registry_principals)
-    body = response.json()
-    assert body["schema"] == {"id": "tokens.api", "version": 2}
 
 
 def test_decimal_text_value_type_accepted(tmp_path: Path) -> None:
@@ -711,3 +552,34 @@ def test_requires_allows_one_directional_supply(tmp_path: Path) -> None:
     spec = load_filter_spec(path)
     assert spec.filters[1].requires == ["asking_rate_asset"]
     assert spec.filters[0].requires == []
+
+
+@pytest.mark.parametrize("op", ["range", "not_in", "exists"])
+def test_a_region_filter_admits_only_in(tmp_path: Path, op: str) -> None:
+    path = _write(
+        tmp_path,
+        f"""
+        version: 1
+        listing_shape:
+          type: object
+        filters:
+          - {{name: region, path: "$.regions[*]", op: {op}, value_type: region, alias_kind: lower_bound, on_missing: fail}}
+        """,
+    )
+    with pytest.raises(ValueError, match="admits only op 'in'"):
+        load_filter_spec(path)
+
+
+def test_the_demand_value_types_load(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        """
+        version: 1
+        listing_shape:
+          type: object
+        filters:
+          - {name: region, path: "$.regions[*]", op: in, value_type: region, on_missing: fail}
+          - {name: start_from, path: $.start_window.latest, op: range, value_type: utc_instant, alias_kind: lower_bound, on_missing: pass}
+        """,
+    )
+    assert [f.value_type for f in load_filter_spec(path).filters] == ["region", "utc_instant"]

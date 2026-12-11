@@ -60,7 +60,8 @@ ROOT_IMAGE_TARGETS = {
     "build-apicredits-storefront": ["arkhai:apicredits-storefront"],
     "build-apicredits-sample-app": ["arkhai:apicredits-sample-app"],
     # The lane doubles, built through tools/Makefile.
-    "build-tools": ["arkhai:payments-lane-double", "arkhai:mediation-lane-double"],
+    "build-tools": ["arkhai:payments-lane-double", "arkhai:mediation-lane-double",
+                    "arkhai:account-lane-double"],
 }
 # Each subproject's image target, and the root target that delegates to it.
 SUBPROJECT_IMAGE_TARGETS = {
@@ -573,6 +574,102 @@ def test_topology_secrets_writes_the_payments_key_into_each_storefronts_overlay(
     assert holding == {"arkhai-bob-runtime", "arkhai-bare-metal-storefront-runtime"}
 
 
+def _cast_answering_account_zero(tmp_path: Path) -> None:
+    # Development values only: cast answers every derivation with Anvil account 0's
+    # published key and address, never for a public network.
+    _executable(tmp_path, "cast", 'case "$2" in\n'
+                "  private-key) echo 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80;;\n"
+                "  address) echo 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266;;\n"
+                "esac\n")
+
+
+def test_topology_secrets_gives_each_storefront_its_compose_custody_keyset(
+        tmp_path: Path) -> None:
+    """Each storefront's runtime Secret's overlay states the introduction custody
+    keyset its committed Compose overlay states, so the local cluster's
+    storefronts hold what their Compose stacks do."""
+    stored = tmp_path / "secrets"
+    _fake_kubectl(tmp_path, tmp_path / "kubectl.log", namespaces=NAMESPACE, secrets=stored)
+    _cast_answering_account_zero(tmp_path)
+
+    created = _make("topology-secrets", "CHANGE=pilot", path=tmp_path)
+
+    assert created.returncode == 0, created.stderr
+    for secret, committed in (
+        ("arkhai-bob-runtime", "bob.storefront.secrets.toml"),
+        ("arkhai-bare-metal-storefront-runtime", "bare-metal.storefront.secrets.toml"),
+    ):
+        with (REPO_ROOT / "dev-env/identities" / committed).open("rb") as handle:
+            keyset = tomllib.load(handle)["introduction_custody"]["keyset"]
+        overlay = tomllib.loads((stored / secret / "storefront.secrets.toml").read_text())
+        assert overlay["introduction_custody"] == {"keyset": keyset}, secret
+
+
+def test_topology_secrets_refuses_an_overlay_stating_no_custody_keyset(
+        tmp_path: Path) -> None:
+    """A storefront composing contact exchange refuses to start without a keyset,
+    so an overlay stating none is refused before any Secret is written."""
+    stored = tmp_path / "secrets"
+    _fake_kubectl(tmp_path, tmp_path / "kubectl.log", namespaces=NAMESPACE, secrets=stored)
+    _cast_answering_account_zero(tmp_path)
+    overlay = tmp_path / "bare-metal.storefront.secrets.toml"
+    overlay.write_text("[Wallet]\nprivate_key = \"0x00\"\n")
+
+    refused = _make("topology-secrets", "CHANGE=pilot",
+                    f"BARE_METAL_COMPOSE_SECRETS_FILE={overlay}", path=tmp_path)
+
+    assert refused.returncode != 0
+    assert "states no [introduction_custody] keyset" in refused.stderr
+    assert not list(stored.glob("*/*"))
+
+
+def test_topology_secrets_gives_the_registry_its_compose_custody_keyset(
+        tmp_path: Path) -> None:
+    """Release 1's registry's secret profile states, beside its administrator
+    key, the introduction custody keyset line the Compose stacks' registries
+    layer, and no Secret of its own holds the keyset."""
+    stored = tmp_path / "secrets"
+    _fake_kubectl(tmp_path, tmp_path / "kubectl.log", namespaces=NAMESPACE, secrets=stored)
+    _cast_answering_account_zero(tmp_path)
+
+    created = _make("topology-secrets", "CHANGE=pilot", path=tmp_path)
+
+    assert created.returncode == 0, created.stderr
+    (committed,) = [
+        line for line in (REPO_ROOT / "dev-env/registry/config-introduction-custody.env").read_text().splitlines()
+        if line.startswith("REGISTRY_INTRODUCTION_CUSTODY_KEYSET=")
+    ]
+    profile = (stored / "arkhai-registry-runtime" / "config-admin.env").read_text().splitlines()
+    assert committed in profile
+    assert any(line.startswith("REGISTRY_ADMIN_API_KEY=") for line in profile)
+    holding = {path.parent.name for path in stored.glob("*/*") if committed in path.read_text()}
+    assert holding == {"arkhai-registry-runtime"}
+
+
+@pytest.mark.parametrize("profile", [
+    "# no keyset stated\n",
+    "REGISTRY_INTRODUCTION_CUSTODY_KEYSET='not a keyset'\n",
+    "REGISTRY_INTRODUCTION_CUSTODY_KEYSET={\"primaryKeyId\":1,\"key\":[{}]}\n",
+])
+def test_topology_secrets_refuses_a_registry_profile_stating_no_usable_keyset(
+        tmp_path: Path, profile: str) -> None:
+    """A registry offering RFQs refuses to start without a usable keyset, so a
+    profile stating none, one that is not a Tink JSON keyset, or one its dotenv
+    reader would not take literally, is refused before any Secret is written."""
+    stored = tmp_path / "secrets"
+    _fake_kubectl(tmp_path, tmp_path / "kubectl.log", namespaces=NAMESPACE, secrets=stored)
+    _cast_answering_account_zero(tmp_path)
+    path = tmp_path / "config-introduction-custody.env"
+    path.write_text(profile)
+
+    refused = _make("topology-secrets", "CHANGE=pilot",
+                    f"REGISTRY_CUSTODY_PROFILE_FILE={path}", path=tmp_path)
+
+    assert refused.returncode != 0
+    assert "REGISTRY_INTRODUCTION_CUSTODY_KEYSET" in refused.stderr
+    assert not list(stored.glob("*/*"))
+
+
 def test_topology_secrets_gives_bob_his_compose_dispute_credential(tmp_path: Path) -> None:
     """Bob's runtime overlay states the Compose overlay's dispute credential,
     bound to the mediation double release 1's registry recommends, its
@@ -653,7 +750,7 @@ def test_topology_secrets_holds_every_credential_the_helm_lane_time_parties_name
     assert all(_dotted(secret, path) for path in named), named
     profile = local["registry"]["secretProfile"]
     admin_env = (stored / profile["secretName"] / f"config-{profile['profile']}.env").read_text()
-    assert admin_env == f"REGISTRY_ADMIN_API_KEY={secret['registry']['admin_key']}\n"
+    assert admin_env.splitlines()[0] == f"REGISTRY_ADMIN_API_KEY={secret['registry']['admin_key']}"
 
 
 def test_topology_secrets_leaves_a_credential_stating_no_ca_bundle_without_one(
@@ -669,11 +766,16 @@ def test_topology_secrets_leaves_a_credential_stating_no_ca_bundle_without_one(
                 "  address) echo 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266;;\n"
                 "esac\n")
     with (REPO_ROOT / "dev-env/identities/bob.storefront.secrets.toml").open("rb") as handle:
-        (credential,) = tomllib.load(handle)["DisputeCredential"]
+        committed = tomllib.load(handle)
+    (credential,) = committed["DisputeCredential"]
     without_bundle = {key: value for key, value in credential.items() if key != "ca_bundle_path"}
     overlay = tmp_path / "bob.storefront.secrets.toml"
-    overlay.write_text("[[DisputeCredential]]\n" + "".join(
-        f'{key} = "{value}"\n' for key, value in without_bundle.items()))
+    # The committed keyset, which the topology refuses an overlay without.
+    keyset = committed["introduction_custody"]["keyset"]
+    overlay.write_text(
+        f"[introduction_custody]\nkeyset = '''{keyset}'''\n\n[[DisputeCredential]]\n"
+        + "".join(f'{key} = "{value}"\n' for key, value in without_bundle.items())
+    )
 
     created = _make("topology-secrets", "CHANGE=pilot", f"BOB_COMPOSE_SECRETS_FILE={overlay}",
                     path=tmp_path)

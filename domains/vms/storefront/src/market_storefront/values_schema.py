@@ -21,7 +21,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from core_storefront.admission import AUTHENTICATED_REQUESTS_SECTION
 from market_arkhai_payments import ARKHAI_PAYMENTS_CONFIG_KEY
+from market_authenticated_requests import AuthenticatedRequestsSettings
 from market_config.values_schema import (
     accepting_null,
     any_case,
@@ -39,6 +41,7 @@ from market_storefront.settlement_composition import (
 from market_storefront.retired_settings import RETIRED_KEYS
 from market_storefront.utils.config import (
     IdentityConfigDeclaration,
+    IntroductionCustodyConfigDeclaration,
     RegistryConfigDeclaration,
     TimeConfigDeclaration,
     WalletConfigDeclaration,
@@ -98,6 +101,7 @@ def storefront_config_definition(role: str = ROLE) -> dict[str, Any]:
     """
     sinks, _warnings = discover_sink_settings_models()
     sections: dict[str, Any] = {
+        AUTHENTICATED_REQUESTS_SECTION: model_fragment(AuthenticatedRequestsSettings, role=role),
         "delivery": sink_typed_section(
             sinks, sink_key=SINK_KEY, section_fields=_DELIVERY_SETTINGS, role=role
         ),
@@ -106,6 +110,9 @@ def storefront_config_definition(role: str = ROLE) -> dict[str, Any]:
         # secret overlay and none is accepted here.
         "disputecredential": False,
         "identity": model_fragment(IdentityConfigDeclaration, role=role),
+        "introduction_custody": model_fragment(
+            IntroductionCustodyConfigDeclaration, role=role
+        ),
         "registry": model_fragment(RegistryConfigDeclaration, role=role),
         "settlement": _settlement_section(role),
         "time": model_fragment(TimeConfigDeclaration, role=role),

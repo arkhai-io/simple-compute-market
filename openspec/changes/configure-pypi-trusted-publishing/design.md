@@ -1,6 +1,6 @@
 ## Context
 
-The release workflow lists 22 packages; only a subset has matching live PyPI projects and GitHub environments. Five additional consumable runtime distributions are absent from the matrix, path triggers omit provisioning/bare-metal areas, release documentation lags names/versions, and stale pre-rename environments remain. External setup cannot be completed safely until the package graph builds without source overrides and intended public interfaces stabilize.
+The release workflow lists 22 packages; only a subset has matching live PyPI projects and GitHub environments. Five additional consumable runtime distributions are absent from the matrix, path triggers omit the provisioning and bare-metal areas, release documentation lags names/versions, and stale pre-rename environments remain. External setup cannot be completed safely until the package graph builds without source overrides and intended public interfaces stabilize.
 
 ## Goals / Non-Goals
 

@@ -2,8 +2,8 @@
 
 Mirrors the VM storefront's shape: ``FastAPI(lifespan=lifespan)``
 resolves singletons and starts the background tasks; controllers mount
-after the module-level app exists; admin auth via Security() on
-individual routers.
+after the module-level app exists; every authenticated route admits through
+the storefront's admission core, which wraps the whole application.
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ from apicredits_storefront.domain_runtime import (
 )
 from apicredits_storefront.listing_binding import api_credit_registration
 from apicredits_storefront.listing_seed import configured_listing_seed
-from apicredits_storefront.middleware.response_auth import authenticate_response
+from apicredits_storefront.admission import UNAUTHENTICATED_PATHS, storefront_core
 from apicredits_storefront.negotiation_runtime import (
     build_api_credit_negotiation_runtime,
 )
@@ -434,8 +434,8 @@ def build_api_credits_storefront_app(
                 description=(
                     "Seller-side storefront for the Arkhai API-credits "
                     "marketplace.\n\n"
-                    "Admin and authenticated endpoints require the shared "
-                    "scheme-tagged marketplace request-signature version 2 headers."
+                    "Admin and authenticated endpoints require the marketplace "
+                    "request signature, version 3."
                 ),
                 version="1.0.0",
                 root_path=settings.gateway.root_path,
@@ -459,7 +459,8 @@ def build_api_credits_storefront_app(
                     trading_pause_router,
                     *((time_router,) if StorefrontTimeRouteService().mounted else ()),
                 ),
-                middleware=(authenticate_response,),
+                admission=storefront_core,
+                unauthenticated=UNAUTHENTICATED_PATHS,
             ),
         )
     )

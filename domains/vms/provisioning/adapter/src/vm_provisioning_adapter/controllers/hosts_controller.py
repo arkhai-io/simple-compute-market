@@ -13,10 +13,13 @@ from typing import Annotated
 
 from compute_provisioning.hosts.service import HostNotFoundError
 from compute_provisioning_contracts import JobSubmitResponse
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from vm_provisioning_operator.models import HostDiagnosticsRequest, VmActionRequest
 
-from vm_provisioning_adapter.controllers.route_binding import dependency
+from vm_provisioning_adapter.controllers.route_binding import (
+    dependency,
+    request_operation_id,
+)
 from vm_provisioning_adapter.services.host_operations_service import HostOperationsService
 
 
@@ -34,6 +37,7 @@ def make_host_operations_router(
         summary="Check host resource capacity",
     )
     async def check_capacity(
+        request: Request,
         host: str,
         body: VmActionRequest = Depends(),
         operations: HostOperationsService = Depends(resolve_operations),
@@ -42,10 +46,15 @@ def make_host_operations_router(
 
         Reports vCPU, RAM, and GPU inventory; ``result.resources`` carries the
         breakdown on success. Returns **404** if the host is not registered.
-        Poll ``GET /api/v1/jobs/{job_id}`` for the job's status.
+        Poll ``GET /api/v1/jobs/{job_id}`` for the job's status. A repeat of
+        the request answers the job the first submitted.
         """
         try:
-            return await operations.check_capacity(host=host, body=body)
+            return await operations.check_capacity(
+                host=host,
+                body=body,
+                operation_id=request_operation_id(request, action="check", host=host),
+            )
         except HostNotFoundError:
             raise HTTPException(status_code=404, detail=f"Host '{host}' not found")
 
@@ -56,6 +65,7 @@ def make_host_operations_router(
         summary="Read a host's boot, guest count and service generations",
     )
     async def diagnose_host(
+        request: Request,
         host: str,
         # A query model, so the request model's own refusal of a unit name is
         # answered as 422 like any malformed parameter.
@@ -71,9 +81,14 @@ def make_host_operations_router(
         service unit name and **404** for an unregistered host, queueing no
         job. Poll ``GET /api/v1/jobs/{job_id}`` for the job's status; the
         operator client's ``HostDiagnostics.from_job_result`` reads its result.
+        A repeat of the request answers the job the first submitted.
         """
         try:
-            return await operations.diagnose(host=host, body=body)
+            return await operations.diagnose(
+                host=host,
+                body=body,
+                operation_id=request_operation_id(request, action="diagnose", host=host),
+            )
         except HostNotFoundError:
             raise HTTPException(status_code=404, detail=f"Host '{host}' not found")
 

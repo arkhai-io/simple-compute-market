@@ -2,25 +2,30 @@
 
 The buyer's first introduction start persists the introduction, then its
 completion fails at the settlement runtime and the start answers 503. The
-buyer's next start, a new request, completes the reveal and is the one start
-that claims the seller-side delivery; every later start answers the durable
-reveal and sends nothing. The operator's explicit re-delivery still sends.
-Requests go through the production buyer's ``IntroductionTransport`` over
-loopback HTTP, and the seller's delivery is the delivery kit's own, over one
+buyer's next start, a new request or the same request resent exactly, completes
+the reveal and is the one start that claims the seller-side delivery; every
+later start answers the durable reveal and sends nothing. The operator's
+explicit re-delivery still sends. Requests go through the contact-exchange
+kit's buyer client over the sync storefront client the buyer's commands sign
+with, over loopback HTTP, a start resent exactly repeating its request identity
+on one instance, and the seller's delivery is the delivery kit's own, over one
 recording sink.
 """
 
 from __future__ import annotations
 
+import contextlib
 import threading
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from core_buyer.negotiation_client import AuthenticatedHTTPError
-from market_contact_exchange import INTRODUCTION_COMPLETION_UNAVAILABLE
+from market_contact_exchange import IntroductionReveal
+from market_contact_exchange_storefront import INTRODUCTION_COMPLETION_UNAVAILABLE
 from market_delivery import ConfiguredSink, DeliveryEvent, SellerIntroductionDelivery
+from storefront_client import StorefrontClientError
 
 import market_storefront.container as container
 from market_storefront.contact_exchange import build_vm_contact_exchange
@@ -28,7 +33,7 @@ from tests.introduction_deals import (
     BUYER_CONTACT,
     CONTACT_PUBLISHABLE,
     accept_introduction,
-    introduction_transport,
+    buyer_introductions,
     offer_introduction,
     publish,
 )
@@ -94,7 +99,21 @@ class CollectFailingOnce:
         return await self._runtime.collect(**kwargs)
 
 
-async def test_an_interrupted_reveal_is_delivered_to_the_seller_once(tmp_path) -> None:
+@dataclass
+class InterruptedReveal:
+    """An accepted introduction whose first start's completion will fail."""
+
+    world: Any
+    contact_exchange: Any
+    runtime: CollectFailingOnce
+    delivery: CountingDelivery
+    sink: RecordingSink
+    negotiation_id: str
+    obligation_ref: str
+
+
+@contextlib.asynccontextmanager
+async def interrupted_reveal(tmp_path) -> AsyncIterator[InterruptedReveal]:
     async with publication_app(
         tmp_path,
         mechanism_fulfillment=CONTACT_PUBLISHABLE,
@@ -122,31 +141,39 @@ async def test_an_interrupted_reveal_is_delivered_to_the_seller_once(tmp_path) -
         await offer_introduction(world, SITE, "broker-a")
         listing = (await publish(world))["broker-a"]
         negotiation_id, obligation_ref = await accept_introduction(world, listing)
+        yield InterruptedReveal(
+            world, contact_exchange, runtime, delivery, sink, negotiation_id, obligation_ref
+        )
 
-        def start() -> dict[str, Any]:
-            return introduction_transport(base_url).start(
-                negotiation_id=negotiation_id,
-                obligation_ref=obligation_ref,
-                contact_payload=dict(BUYER_CONTACT),
+
+async def test_an_interrupted_reveal_is_delivered_to_the_seller_once(tmp_path) -> None:
+    async with interrupted_reveal(tmp_path) as reveal:
+        world, contact_exchange = reveal.world, reveal.contact_exchange
+        runtime, delivery, sink = reveal.runtime, reveal.delivery, reveal.sink
+        negotiation_id, obligation_ref = reveal.negotiation_id, reveal.obligation_ref
+
+        def start() -> IntroductionReveal:
+            return buyer_introductions(base_url).start_introduction(
+                obligation_ref, negotiation_id=negotiation_id, contact_payload=BUYER_CONTACT
             )
 
         with serving(world.app) as base_url:
-            with pytest.raises(AuthenticatedHTTPError) as interrupted:
+            with pytest.raises(StorefrontClientError) as interrupted:
                 start()
-            assert "503" in str(interrupted.value)
-            assert INTRODUCTION_COMPLETION_UNAVAILABLE in str(interrupted.value)
+            assert interrupted.value.status_code == 503
+            assert interrupted.value.body["detail"] == INTRODUCTION_COMPLETION_UNAVAILABLE
             assert runtime.failures == [obligation_ref]
-            assert await contact_exchange.store.load(obligation_ref) is not None
+            assert await contact_exchange.custody.read(obligation_ref, agreement_ref="") is not None
             assert delivery.dispatches == []
 
             revealed = start()
-            assert revealed["revealed"] is True
-            assert revealed["counterparty_contact"] == SITE_CONTACTS[SITE]
+            assert revealed.revealed is True
+            assert revealed.counterparty_contact == SITE_CONTACTS[SITE]
             assert delivery.dispatches == [obligation_ref]
             assert sink.received.wait(_SINK_WAIT_SECONDS)
 
             for _ in range(2):
-                assert start()["revealed"] is True
+                assert start().revealed is True
             assert delivery.dispatches == [obligation_ref]
 
         (event,) = sink.events
@@ -165,3 +192,43 @@ async def test_an_interrupted_reveal_is_delivered_to_the_seller_once(tmp_path) -
             obligation_ref,
         ]
         assert delivery.dispatches == [obligation_ref]
+
+
+async def test_an_exact_retry_of_an_interrupted_start_completes_the_reveal_once(
+    tmp_path,
+) -> None:
+    """The start that answered 503 is resent with its own request identity:
+    the retry runs the start again, completes the reveal and dispatches to the
+    seller once; a further exact retry and a new start dispatch nothing."""
+    async with interrupted_reveal(tmp_path) as reveal:
+
+        def start(**retry: str) -> IntroductionReveal:
+            return buyer.start_introduction(
+                reveal.obligation_ref,
+                negotiation_id=reveal.negotiation_id,
+                contact_payload=BUYER_CONTACT,
+                **retry,
+            )
+
+        with serving(reveal.world.app) as base_url:
+            buyer = buyer_introductions(base_url)
+            with pytest.raises(StorefrontClientError) as interrupted:
+                start(request_id="start-1")
+            assert interrupted.value.status_code == 503
+            assert reveal.delivery.dispatches == []
+
+            retried = start(request_id="start-1")
+            assert retried.counterparty_contact == SITE_CONTACTS[SITE]
+            assert reveal.delivery.dispatches == [reveal.obligation_ref]
+            assert reveal.sink.received.wait(_SINK_WAIT_SECONDS)
+
+            assert start(request_id="start-1") == retried
+            assert start() == retried
+            assert reveal.delivery.dispatches == [reveal.obligation_ref]
+
+        status = await reveal.runtime.get_status(reveal.negotiation_id)
+
+    assert reveal.runtime.failures == [reveal.obligation_ref]
+    assert status.status == "complete"
+    (event,) = reveal.sink.events
+    assert (event.obligation_ref, event.contact) == (reveal.obligation_ref, BUYER_CONTACT)

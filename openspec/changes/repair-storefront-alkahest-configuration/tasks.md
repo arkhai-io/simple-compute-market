@@ -1856,7 +1856,7 @@ failures.
       what failed: every other `fields["amount"]` assertion is either a
       fixture input, an obligation built by a kit that already serialized
       uint256 amounts, or a seller artifact written through
-      `kit/alkahest.proposals` -- none of them written by the scalar policy.
+      `kit/alkahest/src/market_alkahest/proposals.py` -- none of them written by the scalar policy.
       The one live hit outside the reported set was the credits buyer's,
       fixed above.
 
@@ -2138,7 +2138,7 @@ failures.
       holding it. It is for manual operation, debugging and intervention, held
       by an operator and the e2e suite; neither service component holds it.
 
-- [x] 3av.2 `kit/site/auth.py`: the route-contract table with roles beside the
+- [x] 3av.2 `kit/site/src/market_site/auth.py`: the route-contract table with roles beside the
       router that defines the paths, a signed-auth middleware parameterised by
       a signer provider, a per-role expected-principal resolver, a replay-store
       port with an in-memory default, and a max skew. Every response signed,
@@ -2587,7 +2587,7 @@ branch started from.
 
 ## 4. Closeout
 
-Per `docs/guidance/workflow/closeout.md`, with this repository's parts in `openspec/README.md#this-repositorys-closeout-parts`.
+Per `arkhai-change-workflow`'s guidance, "Closeout", with this repository's parts in `openspec/README.md#this-repositorys-closeout-parts`.
 
 - [ ] 4.1 **Comment hygiene — confirm.** Run `make check-comment-hygiene`, and read
       the comments this change added for any that narrate the review or migration that

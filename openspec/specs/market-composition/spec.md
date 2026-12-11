@@ -98,6 +98,17 @@ A domain MUST declare optional capabilities and supply the typed hook set requir
 - **WHEN** a domain declares a capability but omits a required hook
 - **THEN** composition rejects the plugin with an actionable capability validation error
 
+### Requirement: A buyer capability names the listing schemas it reads
+A domain declaring the buyer capability MUST state `listing_schema_ids`, the non-empty set of listing schema identities its commands read, and composition MUST reject a buyer capability that omits it or states it empty, naming the field. The buyer's RFQ commands MUST accept a registry only when its RFQ declaration's `derived_from.id` is among the identities the installed buyer capabilities state.
+
+#### Scenario: A buyer capability states no listing schema
+- **WHEN** a domain declares the buyer capability without `listing_schema_ids`, or with an empty set
+- **THEN** composition rejects the plugin, naming `listing_schema_ids`
+
+#### Scenario: A registry's RFQs derive from a schema no buyer domain reads
+- **WHEN** the installed buyer capabilities state only the compute listing schema and a registry's RFQ declaration names another schema in `derived_from.id`
+- **THEN** the RFQ commands refuse that registry before signing
+
 ### Requirement: Kit-owned synchronous negotiation runtime
 The signed synchronous negotiation lifecycle MUST live in a foundation kit and MUST be
 composed by storefront domain roots. The kit MUST own round ordering, canonical-principal
@@ -268,8 +279,8 @@ A storefront composition root MUST discover and validate a non-empty configured 
 
 #### Scenario: VM and bare-metal contributions start together
 
-- **WHEN** the common compute-family storefront starts with installed `vms`/`vm`/`compute.v1`/`1.0` and `bare_metal`/`bare_metal`/`bare_metal.v1`/`1.0` contributions
-- **THEN** one frozen registry retains the exact validated objects and the common application, persistence, publication, negotiation, settlement, fulfillment, recovery, and teardown boundaries receive that same registry
+- **WHEN** the VM storefront executable starts with installed `vms`/`vm`/`compute.v1`/`1.0` and `bare_metal`/`bare_metal`/`bare_metal.v1`/`1.0` contributions selected
+- **THEN** one frozen registry retains the exact validated objects, the executable builds its application, persistence, publication, negotiation, settlement, fulfillment, recovery, and teardown boundaries for its own `vm` registration from that registry, and the `bare_metal` registration is reported in system status and serves nothing
 
 #### Scenario: One explicit contribution starts
 
@@ -1098,11 +1109,12 @@ its administrative acceptance; neither may record negotiation state through any 
 path. Evaluate-settle MUST call a per-domain fulfillment-preview hook. Evaluate-negotiate,
 evaluate-settle, and settle verify MUST make no durable write. Wire paths and canonical
 client methods MUST be the same for every domain that binds a control. A storefront MUST NOT carry a domain-local
-implementation of a control it binds. The stage-event read's route service MUST rebuild
-the resource the canonical client signs and refuse a query parameter that resource does
-not bind, a repeated one, or a stream request. Force-accept MUST answer a listing-source
-refusal as every negotiation route does: 409 for a declared mismatch or taken capacity,
-503 for a source that cannot be confirmed.
+implementation of a control it binds. The stage-event read's route service MUST answer
+one page of the log and MUST NOT serve an event stream: it MUST refuse, with 400 after
+admission and before reading the log, a request whose `stream` parameter is other than
+`false`, and MUST choose the page from the signed query alone, reading no request header.
+Force-accept MUST answer a listing-source refusal as every negotiation route does: 409
+for a declared mismatch or taken capacity, 503 for a source that cannot be confirmed.
 
 #### Scenario: A storefront previews settlement
 
@@ -1119,9 +1131,20 @@ refusal as every negotiation route does: 409 for a declared mismatch or taken ca
 
 #### Scenario: An event read carries a parameter the signature does not bind
 
-- **WHEN** an administrator's stage-event read carries an unknown or repeated query
-  parameter, or asks for a stream
-- **THEN** every storefront refuses it with 400 before reading the log
+- **WHEN** an intermediary adds, removes or changes a query parameter of an
+  administrator's signed stage-event read
+- **THEN** every storefront refuses it as an invalid proof, 401, before reading the log
+
+#### Scenario: An event read asks for a stream
+
+- **WHEN** an administrator's signed stage-event read carries `stream=true`
+- **THEN** every storefront refuses it with a signed 400 before reading the log
+
+#### Scenario: An event read carries a Last-Event-ID header
+
+- **WHEN** an administrator's signed stage-event read carries `since_id=40` and a
+  `Last-Event-ID: 90` header
+- **THEN** every storefront answers the page of events after event 40
 
 ### Requirement: The trading pause is one process-local kit mechanism
 

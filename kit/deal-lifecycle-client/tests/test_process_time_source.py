@@ -10,10 +10,9 @@ import pytest
 from injected_time import InjectedTime
 from market_deal_lifecycle_client import LifecycleClient
 from market_deal_lifecycle_client.client import LifecycleClientError
-from market_identity import (
-    Ed25519Signer, ResponseEnvelope, TrustedIdentitySet, canonical_body_hash, canonical_json,
-    sign_response,
-)
+from market_identity import Ed25519Signer, TrustedIdentitySet, verify_market_request
+
+from storefront_answer import signed_answer
 
 #: An instant the wall clock has left behind by far more than the signing skew,
 #: so a read of the wall clock anywhere on the path fails the response's skew.
@@ -42,17 +41,7 @@ def _respond_at(timestamp: int, seen: list[httpx.Request]):
                    "receipt_at": INSTANT, "selected_end": end,
                    "delivery": {"recorded_end": end, "progress": "end_recorded"},
                    "signed_delivery_end_claim": None}
-        signed = sign_response(signer=_SELLER, envelope=ResponseEnvelope(
-            role="seller", principal=_SELLER.identity, method="POST", operation="lifecycle_peer",
-            resource="deal", request_id=request.headers["X-Market-Request-ID"],
-            timestamp=timestamp, status=200, body_hash=canonical_body_hash(payload)))
-        return httpx.Response(200, content=canonical_json(payload), headers={
-            "X-Market-Signature-Version": signed.protocol,
-            "X-Market-Identity-Scheme": signed.principal.scheme.value,
-            "X-Market-Identity-Identifier": signed.principal.identifier,
-            "X-Market-Role": signed.role, "X-Market-Request-ID": signed.request_id,
-            "X-Market-Timestamp": str(signed.timestamp), "X-Market-Signature": signed.proof.value,
-        })
+        return signed_answer(request, _SELLER, payload, created=timestamp)
     return respond
 
 
@@ -70,7 +59,9 @@ def test_a_signed_request_carries_the_source_s_instant_and_its_answer_verifies()
     asyncio.run(_end(_respond_at(INSTANT, seen)))
 
     (request,) = seen
-    assert request.headers["X-Market-Timestamp"] == str(INSTANT)
+    verified = verify_market_request(method=request.method, headers=request.headers, body=request.content)
+    assert verified.verified
+    assert (verified.request.record.timestamp, verified.request.origin) == (INSTANT, INSTANT)
 
 
 def test_an_answer_past_the_skew_from_the_source_is_refused(source: InjectedTime) -> None:

@@ -46,7 +46,7 @@ directory = "domains/solo"
 tokens = []
 [[mechanisms]]
 name = "mech"
-kit = "kit-mech"
+kits = ["kit-mech"]
 tokens = ["mech.v1"]
 [[plugin_groups]]
 name = "host.plugins"
@@ -289,6 +289,39 @@ def test_scope_fails_when_a_neutral_kit_imports_a_mechanism_kit(tmp_path):
     tree.project("kit/policy", "kit-policy", deps=["kit-mech"], modules={"a.py": "import kit_mech\n"})
 
     assert ("scope", "kit-policy", "kit-mech") in tree.keys()
+
+
+def _two_kit_mechanism(tmp_path: Path) -> Tree:
+    """A mechanism of two kits: a light half and a runtime depending on it."""
+    tree = Tree(tmp_path, '[[mechanisms]]\nname = "duo"\nkits = ["kit-duo", "kit-duo-runtime"]\n'
+                          'tokens = ["duo.v1"]\n')
+    tree.project("core", "core-carrier")
+    tree.project("kit/duo", "kit-duo", modules={"a.py": 'MECHANISM = "duo.v1"\n'})
+    tree.project("kit/duo-runtime", "kit-duo-runtime", deps=["kit-duo"],
+                 modules={"a.py": 'import kit_duo\nMECHANISM = "duo.v1"\n'})
+    return tree
+
+
+def test_a_mechanism_row_listing_two_kits_grants_its_scope_to_both(tmp_path):
+    tree = _two_kit_mechanism(tmp_path)
+
+    model = tree.model()
+    assert model.projects["kit-duo"].scope == {"duo"}
+    assert model.projects["kit-duo-runtime"].scope == {"duo"}
+    assert tree.findings() == []
+
+
+def test_a_kit_the_mechanism_row_does_not_list_holds_none_of_its_scope(tmp_path):
+    tree = _two_kit_mechanism(tmp_path)
+    tree.project("kit/duo-extra", "kit-duo-extra", modules={"a.py": 'MECHANISM = "duo.v1"\n'})
+    tree.project("kit/policy", "kit-policy", deps=["kit-duo", "kit-duo-runtime"],
+                 modules={"a.py": "import kit_duo\nimport kit_duo_runtime\n"})
+
+    keys = tree.keys()
+    assert tree.model().projects["kit-duo-extra"].scope == frozenset()
+    assert ("vocabulary", "kit-duo-extra", "duo.v1") in keys
+    assert ("scope", "kit-policy", "kit-duo") in keys
+    assert ("scope", "kit-policy", "kit-duo-runtime") in keys
 
 
 def test_a_composition_composes_the_mechanisms_it_depends_on(tmp_path):
@@ -721,3 +754,57 @@ def test_configuration_refuses_an_exception_for_an_unknown_rule(tmp_path):
     tree.write_rules('[[exceptions]]\nrule = "layr"\nproject = "kit-base"\ntarget = "x"\nowner = "fix-it"\n')
 
     assert ("configuration", "kit-base", "rule:layr") in _configuration(tree)
+
+
+def test_configuration_fails_on_a_listed_kit_that_is_not_a_project(tmp_path):
+    tree = _configured(tmp_path)
+    tree.write_rules('[[mechanisms]]\nname = "duo"\nkits = ["kit-mech-runtime", "kit-absent"]\n'
+                     'tokens = ["duo.v1"]\n')
+    tree.project("kit/mech-runtime", "kit-mech-runtime")
+
+    found = {f.key: f.message for f in tree.findings(rules=("configuration",))}
+
+    assert "kit-absent, which is not a project" in found[("configuration", "mechanism", "duo")]
+    assert "kit-mech-runtime" not in found[("configuration", "mechanism", "duo")]
+
+
+def test_configuration_names_every_listed_kit_that_is_not_a_project(tmp_path):
+    tree = _configured(tmp_path)
+    tree.write_rules('[[mechanisms]]\nname = "duo"\nkits = ["kit-one", "kit-two"]\ntokens = ["duo.v1"]\n')
+
+    found = {f.key: f.message for f in tree.findings(rules=("configuration",))}
+
+    assert "kits kit-one, kit-two, which are not projects" in found[("configuration", "mechanism", "duo")]
+
+
+def test_configuration_fails_on_two_mechanism_rows_of_one_name(tmp_path):
+    tree = _configured(tmp_path)
+    tree.project("kit/mech-other", "kit-mech-other")
+    tree.write_rules('[[mechanisms]]\nname = "mech"\nkits = ["kit-mech-other"]\ntokens = ["other.v1"]\n')
+
+    assert ("configuration", "mechanism", "mech") in _configuration(tree)
+
+
+def test_a_kit_repeated_within_one_row_is_not_listed_twice(tmp_path):
+    tree = _configured(tmp_path)
+    tree.project("kit/duo", "kit-duo")
+    tree.write_rules('[[mechanisms]]\nname = "duo"\nkits = ["kit-duo", "Kit_Duo"]\ntokens = ["duo.v1"]\n')
+
+    assert _configuration(tree) == set()
+
+
+def test_configuration_fails_on_a_kit_listed_by_two_mechanism_rows(tmp_path):
+    tree = _configured(tmp_path)
+    tree.write_rules('[[mechanisms]]\nname = "other"\nkits = ["Kit_Mech"]\ntokens = ["other.v1"]\n')
+
+    assert ("configuration", "mechanism-kit", "kit-mech") in _configuration(tree)
+
+
+def test_configuration_fails_on_a_mechanism_row_without_its_kits_list(tmp_path):
+    tree = _configured(tmp_path)
+    tree.write_rules('[[mechanisms]]\nname = "single"\nkit = "kit-mech"\ntokens = ["single.v1"]\n'
+                     '[[mechanisms]]\nname = "empty"\nkits = []\ntokens = ["empty.v1"]\n')
+
+    keys = _configuration(tree)
+    assert ("configuration", "mechanism", "single") in keys
+    assert ("configuration", "mechanism", "empty") in keys

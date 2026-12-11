@@ -12,7 +12,7 @@
 # registries whose declared id matches; registries without the header match
 # any domain for compatibility with pre-identity deployments.
 
-version: 9
+version: 10
 
 schema:
   id: compute.market
@@ -53,6 +53,18 @@ listing_shape:
   # rate there would publish, store, and match no rate bound. Each
   # prohibition's `description` names its replacement, which the publication
   # refusal quotes.
+  #
+  # v10: the asking-rate asset, the one asset a buyer compares across
+  # listings, matches `^[A-Za-z0-9:._-]{1,66}$`, which admits a currency code,
+  # a ticker or a `0x` address and no free text. A rate-structure entry's asset
+  # and a settlement option's price asset are a settlement mechanism's -- a
+  # shape-priced clause composes its rate from family rates in its own asset,
+  # such as the scaled code `USD/6` -- so they keep any non-empty string, and
+  # what such an asset may be is its mechanism's to say. A listing stored
+  # under an earlier version is served as stored; its next publication must
+  # fit. The storefronts
+  # check the asking-rate asset against the same pattern before they publish
+  # (`market_resource_pools_contracts.ASSET_PATTERN`).
   required: [listing_id, listing_resource, storefront_url]
   not:
     anyOf:
@@ -87,6 +99,7 @@ listing_shape:
           # a curated indexer can shrink it.
           enum:
             # Datacenter — Blackwell
+            - B300
             - B200
             - B100
             # Grace Blackwell — DGX Spark
@@ -98,6 +111,7 @@ listing_shape:
             - A100
             - A40
             - A10
+            - A30
             # Datacenter — Ada Lovelace
             - L40S
             - L40
@@ -105,6 +119,8 @@ listing_shape:
             # Datacenter — Turing/Volta
             - V100
             - T4
+            # Workstation — Blackwell
+            - RTX PRO 6000 Blackwell
             # Workstation — Ada Lovelace
             - RTX 6000 Ada
             - RTX 5000 Ada
@@ -191,7 +207,13 @@ listing_shape:
           required: [amount, asset, period]
           properties:
             amount: {type: string, pattern: '^(0|[1-9][0-9]*)(\.[0-9]+)?$'}
-            asset: {type: string, minLength: 1}
+            asset:
+              type: string
+              pattern: '^[A-Za-z0-9:._-]{1,66}$'
+              # The registry's validator searches a pattern with Python's `re`,
+              # whose `$` also matches before a final newline, so a newline is
+              # refused on its own.
+              not: {pattern: "\n"}
             period: {type: string, enum: [hour]}
         # The resolved per-family rates the seller prices shapes from, keyed
         # by family. The schema names no family: which families a listing's
@@ -310,6 +332,8 @@ filters:
   - {name: internet_download_mbps_min, query_name: internet_download_mbps, query_aliases: [internet_download_mbps_min], path: $.listing_resource.internet_download_mbps, op: range, value_type: integer, alias_kind: lower_bound, on_missing: fail}
   - {name: internet_upload_mbps_min,   query_name: internet_upload_mbps,   query_aliases: [internet_upload_mbps_min],   path: $.listing_resource.internet_upload_mbps,   op: range, value_type: integer, alias_kind: lower_bound, on_missing: fail}
   - {name: open_ports_count_min,       query_name: open_ports_count,       query_aliases: [open_ports_count_min],       path: $.listing_resource.open_ports_count,       op: range, value_type: integer, alias_kind: lower_bound, on_missing: fail}
+  # `sla` matches an exact value; `sla_min` is a buyer's lower bound beside it.
+  - {name: sla_min,                                                                                          path: $.listing_resource.sla,                    op: range, value_type: number,  alias_kind: lower_bound, on_missing: fail}
 
   # Asking-rate filters. The amount is decimal text compared exactly, and a
   # bound is meaningless without the asset and period it is quoted in, so

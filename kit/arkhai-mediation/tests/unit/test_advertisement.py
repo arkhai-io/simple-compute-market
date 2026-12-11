@@ -27,3 +27,18 @@ def test_published_default_description_is_unchanged():
     description = vectors()["description"]
     assert description["minimum_dispute_window_seconds"] == 14 * 86400
     assert validate("Description", description) == description
+
+
+@pytest.mark.parametrize("change", [
+    lambda body: body.update(automatic_rulings="every_claim"),
+    lambda body: body.update(automatic_rulings="payee_endorsed_delivery_end_once_per_agreement"),
+    lambda body: body["automatic_rulings"]["delivery_end"]["revisions"].update(cause="payer"),
+    lambda body: body["automatic_rulings"]["delivery_end"].pop("first_claim"),
+    lambda body: body.update(unknown=True),
+], ids=["unpublished-automatic-rulings", "single-string-automatic-rulings",
+        "payer-revisions", "no-first-claim", "extra-field"])
+def test_a_description_outside_the_published_schema_is_refused(change):
+    description = deepcopy(vectors()["description"])
+    change(description)
+    with pytest.raises(ValidationError):
+        validate("Description", description)

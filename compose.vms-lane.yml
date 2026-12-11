@@ -1,7 +1,8 @@
 # The VM end-to-end lane's own bindings, beyond the development overlay the full
 # local stack shares: Bob's storefront configured to settle against the payments
-# lane double, and the dispute authority both VM registries recommend, the
-# mediation lane double.
+# lane double, the dispute authority both VM registries recommend, the
+# mediation lane double, and the account lane double, a stand-in for the account
+# service.
 #
 # Layered after compose.vms.yml, compose.vms-local.yml and
 # compose.payments-double.yml:
@@ -25,13 +26,16 @@
 services:
   # Bob publishes to both registries, and a listing offers only the dispute
   # authorities every one of its destinations recommends, so both layer the
-  # lane's profile recommending its mediation double over their own.
+  # lane's profile recommending its mediation double over their own. Both also
+  # trust the account lane double as an account issuer
+  # (dev-env/registry/config-account-lane.env), so a buyer logged in through it
+  # authenticates its account at either.
   registry:
     environment:
-      - ACTIVE_PROFILES=registry-a,payments-lane
+      - ACTIVE_PROFILES=registry-a,introduction-custody,account-lane,payments-lane
   registry-b:
     environment:
-      - ACTIVE_PROFILES=registry-b,payments-lane
+      - ACTIVE_PROFILES=registry-b,introduction-custody,account-lane,payments-lane
   provisioning:
     environment:
       - ACTIVE_PROFILES=docker,vms-bob-site,lane-time,${PROVISIONING_MODE:-mock}
@@ -62,3 +66,26 @@ services:
       # dispute credential both name: the only authority his payments and
       # mediation clients trust for the doubles.
       - ./tools/lane-double-controls/tls/lane-ca.pem:/run/lane-doubles/lane-ca.pem:ro
+
+  # The account service's double, at https://account-double:8443 under the lane
+  # CA, the name its certificate is issued for. Its image carries its committed
+  # fixture and TLS files, public development values never to be used on a
+  # public network (tools/account-lane-double/README.md), so it needs no mounts;
+  # it publishes no host port. It reads injected time, as every party of the
+  # lane does.
+  account-double:
+    image: arkhai:account-lane-double
+    restart: unless-stopped
+    environment:
+      - ACCOUNT_LANE_DOUBLE_TIME_SOURCE=injected
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    healthcheck:
+      # Trusting the lane CA alone, as every caller of the double does.
+      test: ["CMD", "curl", "--fail", "--silent", "--cacert", "/opt/account-lane-double/tls/lane-ca.pem", "https://localhost:8443/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s

@@ -1,9 +1,8 @@
 """The seller's quota-backed publish route: its contract, models, and typed clients.
 
 ``POST /api/v1/listings/publish-from-quota`` creates and publishes a listing
-backed by a quota resource. It is seller-signed, binding the seller's own
-principal as its resource, which ``seller_resource`` renders for both the
-route's authentication and these clients. The core storefront client carries no
+backed by a quota resource. It is seller-signed, and acts on no existing object,
+so its request names no resource. The core storefront client carries no
 market's vocabulary, so ``ApiCreditListingClient`` and its sync twin
 ``SyncApiCreditListingClient`` wrap its market-neutral ``authenticated_request``
 with identical method signatures, and list the storefront's listings through
@@ -14,17 +13,11 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-from market_identity import Identity
 from pydantic import BaseModel, Field
 from storefront_client.models import ListingListResponse
 
 PUBLISH_FROM_QUOTA_PATH = "/api/v1/listings/publish-from-quota"
 PUBLISH_FROM_QUOTA_OPERATION = "create_listing"
-
-
-def seller_resource(seller: Identity) -> str:
-    """The resource a seller-signed request binds when its path names none."""
-    return f"{seller.scheme.value}:{seller.identifier}"
 
 
 class PublishFromQuotaRequest(BaseModel):
@@ -56,14 +49,12 @@ class _Transport(Protocol):
     ) -> Any: ...
 
 
-def _publish(
-    request: PublishFromQuotaRequest | dict[str, Any], seller: Identity
-) -> tuple[tuple, dict[str, Any]]:
+def _publish(request: PublishFromQuotaRequest | dict[str, Any]) -> tuple[tuple, dict[str, Any]]:
     body = PublishFromQuotaRequest.model_validate(request).model_dump(mode="json")
     return ("POST", PUBLISH_FROM_QUOTA_PATH), {
         "role": "seller",
         "operation": PUBLISH_FROM_QUOTA_OPERATION,
-        "resource": seller_resource(seller),
+        "resource": None,
         "body": body,
     }
 
@@ -71,9 +62,8 @@ def _publish(
 class ApiCreditListingClient:
     """Seller listing methods over an async storefront client signing as ``seller``."""
 
-    def __init__(self, client: _Transport, *, seller: Identity) -> None:
+    def __init__(self, client: _Transport) -> None:
         self._client = client
-        self._seller = seller
 
     async def publish_from_quota(
         self,
@@ -89,7 +79,7 @@ class ApiCreditListingClient:
         reason is that a mechanism it uses has not been reached yet, which the
         same request may retry.
         """
-        args, kwargs = _publish(request, self._seller)
+        args, kwargs = _publish(request)
         return PublishFromQuotaResponse.model_validate(
             await self._client.authenticated_request(*args, **kwargs, request_id=request_id)
         )
@@ -104,9 +94,8 @@ class ApiCreditListingClient:
 class SyncApiCreditListingClient:
     """Seller listing methods over a sync storefront client signing as ``seller``."""
 
-    def __init__(self, client: _Transport, *, seller: Identity) -> None:
+    def __init__(self, client: _Transport) -> None:
         self._client = client
-        self._seller = seller
 
     def publish_from_quota(
         self,
@@ -115,7 +104,7 @@ class SyncApiCreditListingClient:
         request_id: str | None = None,
     ) -> PublishFromQuotaResponse:
         """See ``ApiCreditListingClient.publish_from_quota``."""
-        args, kwargs = _publish(request, self._seller)
+        args, kwargs = _publish(request)
         return PublishFromQuotaResponse.model_validate(
             self._client.authenticated_request(*args, **kwargs, request_id=request_id)
         )

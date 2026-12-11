@@ -5,12 +5,12 @@ import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from threading import Thread
-import time
 from types import SimpleNamespace
 
 from core_buyer.negotiation_client import negotiate_with_seller
 from market_core.schemas import Agreement
-from market_identity import Ed25519Signer, ResponseEnvelope, TrustedIdentitySet, canonical_body_hash, sign_response
+import injected_time
+from market_identity import Ed25519Signer, TrustedIdentitySet, sign_market_response, stated_request_binding
 from market_deal_lifecycle_buyer import FileEvidenceStore
 
 
@@ -34,18 +34,13 @@ def test_acceptance_is_durable_before_payment(tmp_path, monkeypatch):
     class Seller(BaseHTTPRequestHandler):
         def do_POST(self):
             self.rfile.read(int(self.headers["Content-Length"]))
-            signed = sign_response(signer=seller, envelope=ResponseEnvelope(
-                role="seller", principal=seller.identity, method="POST", operation="negotiate_new",
-                resource="listing-1", request_id=self.headers["X-Market-Request-ID"],
-                timestamp=int(time.time()), status=200, body_hash=canonical_body_hash(payload),
-            ))
+            binding = stated_request_binding(method="POST", headers=dict(self.headers.items()))
+            signature = sign_market_response(
+                signer=seller, status=200, body=raw, request=binding, created=injected_time.now(),
+            )
             self.send_response(200)
-            for name, value in {
-                "Signature-Version": signed.protocol, "Identity-Scheme": signed.principal.scheme.value,
-                "Identity-Identifier": signed.principal.identifier, "Role": signed.role,
-                "Request-ID": signed.request_id, "Timestamp": str(signed.timestamp), "Signature": signed.proof.value,
-            }.items():
-                self.send_header("X-Market-" + name, value)
+            for name, value in signature.headers.items():
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(raw)
         def log_message(self, *_):
@@ -61,7 +56,8 @@ def test_acceptance_is_durable_before_payment(tmp_path, monkeypatch):
     def before_payment(_outcome):
         record = asyncio.run(FileEvidenceStore(store.root).read("neg-1"))
         assert record.items[0].body == raw
-        assert record.items[0].headers["X-Market-Signature"]
+        assert record.items[0].headers == {}
+        assert record.items[0].context["response"]["request_id"]
         assert record.items[1].kind == "signed_request"
     try:
         outcome = negotiate_with_seller(

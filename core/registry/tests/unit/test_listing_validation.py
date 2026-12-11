@@ -48,12 +48,14 @@ def test_a_complete_listing_has_no_errors() -> None:
     assert listing_validation_errors(_listing()) == []
 
 
-def test_the_reserved_names_are_exactly_the_registry_owned_response_fields() -> None:
+def test_the_reserved_names_are_the_registry_owned_response_fields_and_the_evidence_s_old_names() -> None:
     assert RESERVED_LISTING_FIELDS == {
         "publisher_id",
         "publisher_principals",
         "created_at",
         "updated_at",
+        "publication",
+        "updates",
         "publisher_publication",
         "publisher_updates",
     }
@@ -200,3 +202,28 @@ def test_publication_refuses_with_every_error() -> None:
     assert caught.value.detail["error"] == "invalid_listing"
     assert caught.value.detail["errors"][0] == "publisher_id: reserved registry metadata"
     assert len(caught.value.detail["errors"]) == 4
+
+
+@pytest.mark.parametrize("asset", ["USD", "usd", "0x" + "22" * 20, "a" * 66, "eth:mainnet"])
+def test_an_asking_rate_asset_that_is_a_code_is_admitted(asset) -> None:
+    assert listing_validation_errors(_listing(pricing={"asking_rate": {**_RATE, "asset": asset}})) == []
+
+
+@pytest.mark.parametrize("asset", ["US dollars, negotiable", "USD/6", "usd\n", "a" * 67, ""])
+def test_an_asking_rate_asset_that_is_not_a_code_is_refused_naming_it(asset) -> None:
+    errors = listing_validation_errors(_listing(pricing={"asking_rate": {**_RATE, "asset": asset}}))
+
+    assert errors and all("pricing.asking_rate.asset" in error for error in errors)
+
+
+def test_mechanism_assets_keep_any_non_empty_form() -> None:
+    family = {"gpu": [{"asset": "USD/6", "rate": "2000000", "per": "hour"}]}
+    option = {
+        "option_id": "b" * 64,
+        "price": {"asset": "USD/6", "rates": [{"field": "amount", "per": "hour", "value": "1"}]},
+        "settlement": {"schema": "example.payment.v1"},
+    }
+
+    assert listing_validation_errors(
+        _listing(pricing={"asking_rate": _RATE, "rate_structure": family}, settlement_options=[option])
+    ) == []

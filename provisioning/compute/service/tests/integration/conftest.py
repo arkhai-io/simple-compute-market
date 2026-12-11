@@ -5,6 +5,7 @@ Starts the full FastAPI application with:
   - A real file-backed SQLite database (fresh per test)
   - A real AsyncJobQueue (fresh per test, with on_job_started seam)
   - Signed Ed25519 storefront/admin transports with authority-pinned responses
+  - The admission core's replay store over the test's own database
 
 Pattern for exercising the background job loop without sleeps
 -------------------------------------------------------------
@@ -25,7 +26,6 @@ rationale.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import re
 import uuid
@@ -45,13 +45,15 @@ from arkhai_bare_metal import (
 from cryptography.fernet import Fernet
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.orm import Session, sessionmaker
+from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
 from market_identity import (
-    EMPTY_BODY,
     Ed25519Signer,
-    RequestEnvelope,
+    MarketRequest,
+    RequestBinding,
+    Signer,
     TrustedIdentitySet,
-    canonical_body_hash,
-    sign_request,
+    sign_market_request,
+    verify_market_response,
 )
 
 from compute_provisioning_service import container as _container_module
@@ -98,17 +100,14 @@ from compute_provisioning_service.db.database import (
 
 from compute_provisioning_ansible.host_import import AnsibleHostImportClient
 from compute_provisioning_client import ComputeProvisioningClient, MockRuleClient
+from market_resource_pools import ResourcePoolFacts
 from market_resource_pools_client import ResourcePoolClient
 from market_site_client import SiteCapacityAdminClient, SiteCapacityClient
 from compute_provisioning_contracts import (
-    IDENTITY_IDENTIFIER_HEADER,
-    IDENTITY_SCHEME_HEADER,
-    REQUEST_ID_HEADER,
-    ROLE_HEADER,
-    SIGNATURE_HEADER,
-    SIGNATURE_VERSION_HEADER,
-    TIMESTAMP_HEADER,
     ConnectivityResult,
+    ProvisioningRouteMethodNotAllowed,
+    ProvisioningRouteNotFound,
+    ProvisioningRouteResourceUnbound,
     MockJobEvaluation,
     MockRouteMount,
     MockRuleAdded,
@@ -117,24 +116,27 @@ from compute_provisioning_contracts import (
     MockRuleResumed,
     MockRuleView,
 )
-from compute_provisioning_service.route_table import canonical_request_body
 from compute_provisioning_service.identity import ProvisioningIdentityContext
-from compute_provisioning_service.middleware.auth import (
-    SqlAlchemyProvisioningReplayStore,
-)
 from compute_provisioning_service.services.lease_end_reports import LeaseEndReports
 from compute_provisioning_service.services.capacity_reservation_watchdog import (
     CapacityReservationWatchdog,
 )
-from compute_provisioning_service.services.deal_event_sink import (
-    SqlAlchemyCapacityReleaseOutbox,
-)
+from compute_provisioning_service.services.deal_event_sink import StorefrontPeer
 from compute_provisioning_service.services.fulfillment_convergence import (
     FulfillmentConvergenceWatchdog,
 )
 from compute_provisioning_service.services.principal_authority import (
     SqlAlchemyProvisioningPrincipalAuthority,
 )
+from compute_provisioning_service.services.operator_events import (
+    EventsSettings,
+    event_catalogue,
+    event_pruner,
+    event_recorder,
+    event_sink_consumer,
+)
+
+from .storefront_peer_double import StorefrontPeerDouble
 
 
 # A deterministic development Fernet key (32 zero bytes) for this test suite
@@ -189,70 +191,128 @@ def provisioning_clients(transport) -> ProvisioningClients:
         ),
     )
 
+# The requests the harness's signing transport sends as they are.
+_UNAUTHENTICATED_PATHS = frozenset({"/health", "/docs", "/openapi.json", "/redoc"})
+# A raw request carrying this header is sent unsigned, the header removed: a
+# rejection-path test of a request with no request identity.
+UNSIGNED_MARKER = "X-Test-Unsigned"
+
+
 def _install_signed_asgi_transport(monkeypatch) -> None:
+    """Sign a test's raw request under the version 3 profile, as its route requires.
+
+    Each raw request is signed as the role its route requires -- the
+    administrator, or the storefront for a route admitting the seller first --
+    over the exact query and body bytes sent, naming the service as its
+    audience, with the operation and target its route binds. A request already
+    carrying a ``Signature`` field (one a typed client signed, or a test's own),
+    one to an unauthenticated path, one marked ``X-Test-Unsigned``, and one no
+    route serves are sent as they are.
+    """
+
     original = ASGITransport.handle_async_request
 
     async def signed(self, request):
-        if (
-            request.url.path in {"/health", "/docs", "/openapi.json", "/redoc"}
-            or SIGNATURE_HEADER in request.headers
-            or "X-Admin-Key" in request.headers
-        ):
+        if request.headers.pop(UNSIGNED_MARKER, None) is not None:
+            return await original(self, request)
+        if request.url.path in _UNAUTHENTICATED_PATHS or "signature" in request.headers:
             return await original(self, request)
         raw = await request.aread()
         content_type = request.headers.get("content-type", "").split(";", 1)[0]
+        document = None
         if raw and (content_type == "application/json" or content_type.endswith("+json")):
-            body = json.loads(raw)
-        elif raw:
-            body = {
-                "content_type": content_type or "application/octet-stream",
-                "sha256": hashlib.sha256(raw).hexdigest(),
-            }
-        else:
-            body = EMPTY_BODY
-        query: dict[str, object] = {}
-        for key in sorted(set(request.url.params.keys())):
-            values = request.url.params.get_list(key)
-            query[key] = values[0] if len(values) == 1 else values
-        body = canonical_request_body(
-            request.method,
-            request.url.path,
-            body,
-            query=query,
-        )
-        route, resource = provisioning_route_table.resolve(
-            request.method, request.url.path, body
-        )
+            document = json.loads(raw)
+        try:
+            route, resource = provisioning_route_table.resolve(
+                request.method, request.url.path, document
+            )
+        except (
+            ProvisioningRouteNotFound,
+            ProvisioningRouteMethodNotAllowed,
+            ProvisioningRouteResourceUnbound,
+        ):
+            return await original(self, request)
         signer = ADMIN_SIGNER if route.required_role == "admin" else STOREFRONT_SIGNER
-        authenticated = sign_request(
+        # The process time source the service checks it against, so a test
+        # that moves that source signs at the instant it set.
+        now = injected_time.now()
+        query = request.url.query
+        authenticated = sign_market_request(
             signer=signer,
-            envelope=RequestEnvelope(
-                role=route.required_role,
-                principal=signer.identity,
+            request=MarketRequest(
                 method=request.method,
+                role=route.required_role,
                 operation=route.operation,
                 resource=resource,
                 request_id=uuid.uuid4().hex,
-                # The process time source the service checks it against, so a
-                # test that moves that source signs at the instant it set.
-                timestamp=injected_time.now(),
-                body_hash=canonical_body_hash(body),
+                origin=now,
             ),
+            body=raw,
+            created=now,
+            query="?" + query.decode("ascii") if query else "",
+            audience=SERVICE_AUTHORITIES,
         )
-        request.headers.update(
-            {
-                SIGNATURE_VERSION_HEADER: authenticated.protocol,
-                IDENTITY_SCHEME_HEADER: authenticated.principal.scheme.value,
-                IDENTITY_IDENTIFIER_HEADER: authenticated.principal.identifier,
-                ROLE_HEADER: authenticated.role,
-                REQUEST_ID_HEADER: authenticated.request_id,
-                TIMESTAMP_HEADER: str(authenticated.timestamp),
-                SIGNATURE_HEADER: authenticated.proof.value,
-            }
-        )
+        request.headers.update(authenticated.headers)
         return await original(self, request)
 
     monkeypatch.setattr(ASGITransport, "handle_async_request", signed)
+
+def sign_raw(
+    method: str,
+    path: str,
+    *,
+    operation: str,
+    resource: str | None = None,
+    body: bytes = b"",
+    role: str = "admin",
+    signer: Signer = ADMIN_SIGNER,
+    request_id: str | None = None,
+    query: str = "",
+    created: int | None = None,
+) -> tuple[dict[str, str], RequestBinding]:
+    """A rejection-path request's signed headers, stating what the test says.
+
+    For a request no typed client would send: a role, principal, operation or
+    instant its route refuses. Returns the headers and the binding its answer
+    is verified against.
+    """
+
+    now = injected_time.now() if created is None else created
+    request = MarketRequest(
+        method=method,
+        role=role,
+        operation=operation,
+        resource=resource,
+        request_id=request_id or uuid.uuid4().hex,
+        origin=now,
+    )
+    signed = sign_market_request(
+        signer=signer,
+        request=request,
+        body=body,
+        created=now,
+        query=query,
+        audience=SERVICE_AUTHORITIES,
+    )
+    headers = dict(signed.headers)
+    if body:
+        headers["Content-Type"] = "application/json"
+    return headers, request.binding
+
+
+def signed_by_the_service(response, binding: RequestBinding) -> bool:
+    """Whether ``response`` is the service's signed answer to ``binding``."""
+
+    return verify_market_response(
+        status=response.status_code,
+        headers=response.headers,
+        body=response.content,
+        request=binding,
+        expected_principals=SERVICE_AUTHORITIES,
+        now=injected_time.now(),
+        max_skew=300,
+    ).verified
+
 
 # ---------------------------------------------------------------------------
 # Async test client for /test/* endpoints (shared across integration tests)
@@ -373,6 +433,7 @@ class AsyncProvisioningTestClient:
 from compute_provisioning_service.main import (
     _bare_metal_mock_router,
     _vm_mock_router,
+    api,
     app,
     provisioning_route_table,
 )
@@ -383,8 +444,6 @@ from compute_provisioning.hosts import ConnectionCodecs
 from compute_provisioning.hosts.service import HostAuthority
 from compute_provisioning_ansible import AnsibleJobExecutor, SshConnectionCodec
 from vm_provisioning_adapter.codec import VmAnsibleCodec
-from compute_provisioning.jobs.engine import JobEngine
-from compute_provisioning_service.services.job_retry import retry_policy_from
 from compute_provisioning_ansible import MockAnsibleRunner
 from vm_provisioning_adapter.services.mock_output import vm_mock_output
 from compute_provisioning_service.services.system_status import SystemStatusService
@@ -395,8 +454,10 @@ from starlette.routing import Match
 def mount_unless_served(app: FastAPI, router: APIRouter) -> None:
     """Include ``router`` in ``app`` unless the app already serves every route it declares.
 
-    The suite's fixtures share one module-level app, and ``main.py`` mounts the
-    test routers itself when the mock profile is active at import. Whether a
+    The suite's fixtures share the one module-level FastAPI application the
+    admission core wraps, and ``main.py`` mounts the test routers itself when
+    the mock profile is active at import. The core reads the application's
+    routes per request, so a router mounted here is served through it. Whether a
     route is served is asked of the app's own routing, by matching a request for
     each path and method the router declares: an included router is not listed
     by its routes' paths in ``app.routes``, and every inclusion wraps the app's
@@ -626,6 +687,21 @@ def connectivity_probe_runner(fake_ansible):
     return fake_ansible
 
 
+@pytest.fixture
+def storefront_peer_double() -> StorefrontPeerDouble:
+    """The owning storefront's callback routes, at the storefront client's
+    transport: every lease-end report and capacity-released callback the
+    service delivers reaches it, acknowledged unless a test scripts otherwise."""
+    return StorefrontPeerDouble(STOREFRONT_SIGNER)
+
+
+@pytest.fixture
+def events_config() -> dict:
+    """The ``[Events]`` section the app runs under: no sinks, no routes. A module
+    overrides it to route events to sinks of its own."""
+    return {}
+
+
 @pytest_asyncio.fixture
 async def client_and_queue(
     session_factory,
@@ -635,6 +711,8 @@ async def client_and_queue(
     bare_metal_plan_options,
     job_retry_options,
     teardown_rerun_limit,
+    events_config,
+    storefront_peer_double,
     monkeypatch,
 ) -> AsyncIterator[tuple[ProvisioningClients, AsyncJobQueue]]:
     """Yield an authenticated provisioning client and fresh async job queue."""
@@ -659,7 +737,8 @@ async def client_and_queue(
         lease_watchdog_enabled=False,
         relay_grant_expiry_grace_seconds=3600,
         relay_port_reuse_margin_seconds=300,
-        # A closed loopback port keeps this refusal boundary off ambient proxies.
+        # The storefront peer is the double at its client's transport; the
+        # closed loopback port keeps any other client off ambient proxies.
         storefront_url="http://127.0.0.1:0",
         storefront_site_id="default",
         resolved_bare_metal_playbook_path=Path(
@@ -677,7 +756,15 @@ async def client_and_queue(
         session_factory,
         identity_context,
     )
-    replay_store = SqlAlchemyProvisioningReplayStore(session_factory)
+    replay_store = sqlalchemy_replay_store(session_factory.kw["bind"])
+    # The service's eventing system as the container composes it: one recorder
+    # the ledger, the job engine and the lease lifecycle share, a lease end's
+    # report signed as it is recorded, and the delivery worker over the
+    # event-sink consumer the [Events] section names and the storefront peer's
+    # consumers, whose peer is the double.
+    events_settings = EventsSettings.model_validate(events_config)
+    catalogue = event_catalogue(identity_context.signer)
+    recorder = event_recorder(catalogue, instance=identity_context.storefront_site_id)
 
     from market_site.ledger import CapacityLedgerService
     # The providers' host requirement exactly as the production container
@@ -687,9 +774,7 @@ async def client_and_queue(
     # it, filled and frozen by composing the bundles below and run by the
     # ledger whenever it releases capacity.
     release_effects = _container_module._make_release_effects()
-    lease_end_reports = LeaseEndReports(
-        session_factory, signer=identity_context.signer, peer=str(mock_settings.storefront_url),
-    )
+    lease_end_reports = LeaseEndReports(session_factory)
     connection_codecs = ConnectionCodecs([SshConnectionCodec(TEST_CONNECTION_KEY)])
     host_authority = HostAuthority(
         session_factory,
@@ -709,9 +794,13 @@ async def client_and_queue(
     capacity_ledger_service = CapacityLedgerService(
         session_factory=session_factory,
         site_id=identity_context.storefront_site_id,
-        lease_end_effect=lease_end_reports.record,
         unit_claim_keys=("units", "gpu_count"), mirror_dimension="gpu_count",
-        host_requirement=host_requirement,
+        # Each pool's need for a host and its delivery deadline resolved from
+        # the merged requirement and provider defaults, as the production
+        # container's reader resolves them.
+        pool_facts=ResourcePoolFacts(
+            host_requirement, _container_module.Container.delivery_deadlines()
+        ),
         # So a declaration naming a disabled or unregistered host, or a host
         # on a disabled relay, is refused and not offered here as it is there.
         deliverable_hosts=deliverable_hosts,
@@ -719,6 +808,7 @@ async def client_and_queue(
         # so capacity is freed here only on the proof it needs there.
         release_guard=FulfillmentReleaseGuard(SettlementRepository()),
         release_effect=release_effects,
+        event_recorder=recorder,
     )
 
     from market_resource_pools import ResourcePoolService
@@ -744,11 +834,8 @@ async def client_and_queue(
     # The executor table starts empty, as there: composing the adapter bundles
     # below fills and freezes it.
     job_executor_table = JobExecutorTable()
-    job_engine = JobEngine(
-        session_factory,
-        executors=job_executor_table,
-        host_lookup=host_authority.lookup,
-        retry_policy=retry_policy_from(mock_settings),
+    job_engine = _container_module._make_job_engine(
+        session_factory, job_executor_table, host_authority, mock_settings, recorder
     )
     # Every job's submission, as the container builds it; the queue is read
     # when a job is submitted, after it is created below.
@@ -876,25 +963,44 @@ async def client_and_queue(
 
     teardown_port = FulfillmentServiceTeardownPort(lambda: fulfillment_service)
 
-    from compute_provisioning.lease_lifecycle import LeaseLifecycleService
-
-    capacity_release_outbox = SqlAlchemyCapacityReleaseOutbox(session_factory)
-    lease_lifecycle_service = LeaseLifecycleService(
-        settings=mock_settings,
-        site_authority=site_authority,
-        release_executor=FulfillmentReleaseExecutor(
+    storefront_peers = tuple(
+        StorefrontPeer(
+            str(mock_settings.storefront_url),
+            identity_context,
+            principal_authority,
+            transport=storefront_peer_double.transport,
+        )
+        for _ in range(2)
+    )
+    event_delivery_worker = _container_module._make_event_delivery_worker(
+        (
+            event_sink_consumer(
+                session_factory, catalogue, events_settings,
+                signer=identity_context.signer, instance=identity_context.storefront_site_id,
+            ),
+            *_container_module._make_storefront_consumers(
+                session_factory, storefront_peers, identity_context
+            ),
+        ),
+        event_pruner(session_factory, catalogue, events_settings),
+        events_settings,
+    )
+    lease_lifecycle_service = _container_module._make_lease_lifecycle(
+        mock_settings,
+        site_authority,
+        FulfillmentReleaseExecutor(
             settlement_repository=SettlementRepository(),
             session_factory=session_factory,
             teardown_port=teardown_port,
         ),
-        release_status=FulfillmentReleaseStatusPort(
+        FulfillmentReleaseStatusPort(
             settlement_repository=SettlementRepository(),
             session_factory=session_factory,
             rerun_policy=teardown_rerun_policy,
             jobs=job_engine,
         ),
-        capacity_released_notifier=AsyncMock(return_value=True),
-        capacity_release_outbox=capacity_release_outbox,
+        event_delivery_worker,
+        job_engine,
     )
     from vm_provisioning_adapter.runtime import VmProvisioningRuntime
     from vm_provisioning_adapter.services.host_operations_service import (
@@ -938,29 +1044,30 @@ async def client_and_queue(
             job_executor_table, host_authority, connection_codecs
         ),
         identity_resolver=lambda: identity_context,
+        event_delivery=event_delivery_worker,
+        capacity_reservation_watchdog=capacity_reservation_watchdog,
     )
 
     # Override container providers
-    app.container.vm_runtime.override(vm_runtime)
-    app.container.ansible_service.override(fake_ansible)
-    app.container.job_engine.override(job_engine)
-    app.container.system_status_service.override(system_status_service)
-    app.container.session_factory.override(session_factory)
-    app.container.host_authority.override(host_authority)
-    app.container.connectivity_probes.override(connectivity_probes)
-    app.container.site_authority.override(site_authority)
-    app.container.job_submission.override(job_submission)
-    app.container.lease_lifecycle_service.override(lease_lifecycle_service)
-    app.container.capacity_ledger_service.override(capacity_ledger_service)
-    app.container.resource_pool_service.override(resource_pool_service)
-    app.container.physical_settlement_scheduler.override(physical_settlement_scheduler)
-    app.container.capacity_reservation_watchdog.override(capacity_reservation_watchdog)
-    app.container.fulfillment_service.override(fulfillment_service)
+    api.container.vm_runtime.override(vm_runtime)
+    api.container.ansible_service.override(fake_ansible)
+    api.container.job_engine.override(job_engine)
+    api.container.system_status_service.override(system_status_service)
+    api.container.session_factory.override(session_factory)
+    api.container.host_authority.override(host_authority)
+    api.container.connectivity_probes.override(connectivity_probes)
+    api.container.site_authority.override(site_authority)
+    api.container.job_submission.override(job_submission)
+    api.container.lease_lifecycle_service.override(lease_lifecycle_service)
+    api.container.capacity_ledger_service.override(capacity_ledger_service)
+    api.container.resource_pool_service.override(resource_pool_service)
+    api.container.physical_settlement_scheduler.override(physical_settlement_scheduler)
+    api.container.capacity_reservation_watchdog.override(capacity_reservation_watchdog)
+    api.container.fulfillment_service.override(fulfillment_service)
 
-    app.container.identity_context.override(identity_context)
-    app.container.principal_authority.override(principal_authority)
-    app.container.provisioning_replay_store.override(replay_store)
-    app.container.capacity_release_outbox.override(capacity_release_outbox)
+    api.container.identity_context.override(identity_context)
+    api.container.principal_authority.override(principal_authority)
+    api.container.authenticated_request_replay_store.override(replay_store)
     # Wire resolved module-level variables
     _container_module.resolved_job_engine = job_engine
     _container_module.resolved_session_factory = session_factory
@@ -991,15 +1098,19 @@ async def client_and_queue(
         capacity_reservation_watchdog
     )
     _container_module.resolved_fulfillment_service = fulfillment_service
+    _container_module.resolved_event_delivery_worker = event_delivery_worker
+    _container_module.resolved_event_service = _container_module._make_event_service(
+        session_factory
+    )
 
     _container_module.resolved_job_queue = job_queue
-    _container_module.resolved_vm_operations_service = app.container.vm_operations_service()
+    _container_module.resolved_vm_operations_service = api.container.vm_operations_service()
     executor_lease_service = ExecutorLeaseService(site_authority)
     _container_module.resolved_executor_lease_service = executor_lease_service
     _container_module.resolved_lease_route_service = LeaseRouteService(
         executor_lease_service, lease_lifecycle_service, reports=lease_end_reports.read
     )
-    _container_module.resolved_host_operations_service = app.container.host_operations_service()
+    _container_module.resolved_host_operations_service = api.container.host_operations_service()
 
     processing_task = asyncio.create_task(
         job_queue.start(job_engine.process_job),
@@ -1012,13 +1123,15 @@ async def client_and_queue(
     # mounts them only when the mock profile is active at import, and the suite
     # must behave the same however pytest is invoked.
     for _test_router in (_vm_mock_router(), _bare_metal_mock_router()):
-        mount_unless_served(app, _test_router)
+        mount_unless_served(api, _test_router)
 
     clients = provisioning_clients(transport)
     try:
         yield clients, job_queue
     finally:
         await clients.family.close()
+        for peer in storefront_peers:
+            peer.close()
 
     processing_task.cancel()
     try:
@@ -1026,23 +1139,22 @@ async def client_and_queue(
     except asyncio.CancelledError:
         pass
 
-    app.container.identity_context.reset_override()
-    app.container.principal_authority.reset_override()
-    app.container.provisioning_replay_store.reset_override()
-    app.container.capacity_release_outbox.reset_override()
+    api.container.identity_context.reset_override()
+    api.container.principal_authority.reset_override()
+    api.container.authenticated_request_replay_store.reset_override()
     # Reset container overrides
-    app.container.vm_runtime.reset_override()
-    app.container.ansible_service.reset_override()
-    app.container.job_engine.reset_override()
-    app.container.system_status_service.reset_override()
-    app.container.session_factory.reset_override()
-    app.container.host_authority.reset_override()
-    app.container.connectivity_probes.reset_override()
-    app.container.site_authority.reset_override()
-    app.container.job_submission.reset_override()
-    app.container.lease_lifecycle_service.reset_override()
-    app.container.capacity_ledger_service.reset_override()
-    app.container.fulfillment_service.reset_override()
+    api.container.vm_runtime.reset_override()
+    api.container.ansible_service.reset_override()
+    api.container.job_engine.reset_override()
+    api.container.system_status_service.reset_override()
+    api.container.session_factory.reset_override()
+    api.container.host_authority.reset_override()
+    api.container.connectivity_probes.reset_override()
+    api.container.site_authority.reset_override()
+    api.container.job_submission.reset_override()
+    api.container.lease_lifecycle_service.reset_override()
+    api.container.capacity_ledger_service.reset_override()
+    api.container.fulfillment_service.reset_override()
 
 
 @pytest_asyncio.fixture

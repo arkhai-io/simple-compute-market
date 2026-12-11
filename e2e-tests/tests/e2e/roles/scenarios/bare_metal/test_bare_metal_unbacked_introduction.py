@@ -51,6 +51,8 @@ pytestmark = [
     # stack.
     pytest.mark.usefixtures(
         "storefront_loops_held", "fulfillment_convergence_held", "lease_watchdog_held",
+        "event_delivery_held", "capacity_reservation_watchdog_held",
+        "registry_loops_held",
     ),
     pytest.mark.e2e_bare_metal_unbacked_introduction,
 ]

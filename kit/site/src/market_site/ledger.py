@@ -1,7 +1,7 @@
 """Site-authority capacity ledger.
 
 The authoritative resource ledger for this site
-(docs/development/ARCHITECTURE.md, "Capacity and the Site Authority"):
+(docs/development/ARCHITECTURE.md, "Site authority"):
 unit-counted resources, reservation holds with their lease tail, and the
 anonymous versioned capacity-event feed. Storefronts reach it through
 the ``/api/v1/capacity`` HTTP surface, which mirrors the
@@ -51,19 +51,19 @@ from types import MappingProxyType
 from typing import Any, Mapping, Optional, Protocol, Sequence
 
 import injected_time
+from eventing import EventDraft
 from sqlalchemy.orm import Session, sessionmaker
-from market_resource_pools import (
-    DeliverableHosts,
-    HostRequirement,
-    ResourcePool,
-    declaration_has_usable_host,
-)
-from market_resource_pools_contracts import (
-    declared_deliverable_modes,
-    pool_delivers_offering_mode,
-)
 
 from .declarations import CapacityDeclaration
+from .deliverable_hosts import DeliverableHosts, declaration_has_usable_host
+from .events import (
+    CapacityReleasedDetails,
+    EventRecorder,
+    capacity_released_draft,
+    lease_ended_draft,
+)
+from .lease_observation import LeaseObservation
+from .pool_facts import PoolFacts, PoolFactsReader
 from .db import (
     HELD_RESERVATION_STATES,
     ReservationState,
@@ -138,6 +138,16 @@ def _log_poolless_declaration(resource: CapacityBucket, effect: str) -> None:
 
 class CapacityConflictError(Exception):
     """Raised when a mutation references a row in an incompatible state."""
+
+
+def _pool_delivers_mode(facts: PoolFacts, requested_mode: str) -> bool:
+    """Whether a pool admits ``requested_mode``: it is enabled and declares it
+    deliverable. A pool whose declaration cannot be read admits nothing."""
+    return (
+        facts.enabled
+        and facts.deliverable_modes is not None
+        and requested_mode in facts.deliverable_modes
+    )
 
 
 class UnknownPoolError(ValueError):
@@ -238,18 +248,14 @@ def _requested_offering_mode(
     return raw
 
 
-def _placement_key(deal_ref: Mapping[str, Any]) -> str | None:
-    """The placement key a reserve's ``deal_ref`` carries, if any.
+def _placement_key(raw: Any) -> str:
+    """A reserve's placement key, refused unless a non-empty string.
 
-    The key is opaque to the site: it names a deal and the purpose of one
-    placement for it, and the site uses it only to find the reservation that
-    placement recorded.
+    The key is opaque to the site: it names one placement, and the site uses
+    it only to find the reservation that placement recorded.
     """
-    raw = deal_ref.get("placement_key")
-    if raw is None:
-        return None
     if not isinstance(raw, str) or not raw.strip():
-        raise ValueError("deal_ref.placement_key must be a non-empty string")
+        raise ValueError("placement_key must be a non-empty string")
     return raw
 
 
@@ -709,17 +715,25 @@ class CapacityLedgerService:
         self,
         session_factory: sessionmaker[Session],
         *,
+        pool_facts: PoolFactsReader,
         required_attributes: Sequence[str] = (),
         unit_claim_keys: Sequence[str] = _DEFAULT_UNIT_CLAIM_KEYS,
         mirror_dimension: str = _DEFAULT_MIRROR_DIMENSION,
         release_guard: CapacityReleaseGuard | None = None,
         release_effect: Callable[[Any, str, str], None] | None = None,
         site_id: str = "local-site",
-        lease_end_effect: Callable[[Session, dict[str, Any]], None] | None = None,
-        host_requirement: HostRequirement | None = None,
         deliverable_hosts: DeliverableHosts | None = None,
+        event_recorder: EventRecorder | None = None,
     ) -> None:
-        """``required_attributes`` is an optional coarse local eligibility
+        """``pool_facts`` is the composition's reader of Resource Pool facts,
+        the only way the ledger learns of a pool: whether it exists, whether it
+        is enabled, the offering modes it delivers, and whether its
+        declarations need a host. Each decision reads each pool it touches
+        once, in the decision's own session (``market_site.pool_facts``). It
+        has no default, so no composition can leave it out and no permissive
+        reader exists to fall back on.
+
+        ``required_attributes`` is an optional coarse local eligibility
         invariant: a resource matches only when its attributes give each
         named key a non-empty string. Multi-domain provisioners should pass
         none and put domain-specific eligibility in reservation claims.
@@ -754,18 +768,14 @@ class CapacityLedgerService:
         writes in the session and never commits; raising aborts the reclaim.
 
         ``site_id`` is the configured logical site identity in immutable lease-end
-        events. ``lease_end_effect`` borrows the ending transaction to sign and
-        reserve an independent event-keyed outbox; it never commits, and raising
-        rolls back the transition. Intended-end evidence does not free capacity.
+        events. Intended-end evidence does not free capacity.
 
-        ``host_requirement`` maps each fulfillment provider identity to whether
-        its delivery needs a host. When supplied, a declaration with no usable
-        host is not an admission candidate in a pool whose provider needs one,
-        or whose provider the requirement does not name, and is not offered by
+        A declaration with no usable host is not an admission candidate in a
+        pool whose facts say it needs a host, and is not offered by
         :meth:`list_offered_resources`; see
-        ``market_resource_pools.declaration_has_usable_host``. A composition
-        that executes nothing against hosts supplies none, and admission is
-        then host-agnostic.
+        ``market_site.deliverable_hosts.declaration_has_usable_host``. A
+        composition that executes nothing against hosts supplies a reader under
+        which no pool needs one, and admission is then host-agnostic.
 
         ``deliverable_hosts`` reports the hosts taking new delivery, the
         registered and enabled ones, and is read in the session each decision
@@ -773,9 +783,18 @@ class CapacityLedgerService:
         from it has no usable host. The ledger learns only host identifiers
         from it and owns no host record. With a requirement but no report,
         every named host is usable.
+
+        ``event_recorder``, if supplied, records the site's events in the
+        transaction of the transition each reports (``market_site.events``):
+        ``site.lease_ended`` with every immutable ``lease_ended`` record,
+        ``site.capacity_released`` with every release that frees capacity,
+        and a caller's prepared event with an accepted release failure. A
+        recorder that raises rolls the transition back. A ledger composed
+        with none records no events, a caller's prepared event included.
         """
         self._session_factory = session_factory
-        self._host_requirement = host_requirement
+        self._event_recorder = event_recorder
+        self._pool_facts = pool_facts
         self._deliverable_hosts = deliverable_hosts
         self._required_attributes = tuple(required_attributes)
         self._unit_claim_keys = tuple(unit_claim_keys)
@@ -783,7 +802,6 @@ class CapacityLedgerService:
         self._release_guard = release_guard
         self._release_effect = release_effect
         self._site_id = site_id
-        self._lease_end_effect = lease_end_effect
         # Re-entrant and held across READS too: the service's SQLite
         # engine is a StaticPool — every session shares one connection,
         # so an unserialized read interleaving with a write transaction
@@ -957,7 +975,7 @@ class CapacityLedgerService:
         :meth:`register_resource_in_session` for the event it emits.
         """
         self._require_serialized("register_declaration_in_session")
-        if db.get(ResourcePool, declaration.pool_id) is None:
+        if not self._pool_facts.pool_facts(db, declaration.pool_id).exists:
             raise UnknownPoolError(
                 f"resource pool {declaration.pool_id!r} does not exist"
             )
@@ -1136,9 +1154,11 @@ class CapacityLedgerService:
         replaced by whether the site offers it.
 
         A declaration is offered when it is itself enabled and has a usable
-        host, judged with its pool's provider and deliverable offering modes
-        against the host requirement and the hosts taking new delivery, all
-        read in this one transaction. Every projection and the snapshot are
+        host, judged with its pool's facts — whether it needs a host and the
+        offering modes it delivers — and the hosts taking new delivery, all
+        read in this one transaction. A declaration recording no pool is in
+        none and admitted against by nothing, so it is not offered. Every
+        projection and the snapshot are
         built from this read, so a storefront is never shown as sellable what
         admission refuses. Nothing here records a capacity event or advances
         the capacity version: a change of host state reaches storefronts when
@@ -1151,32 +1171,46 @@ class CapacityLedgerService:
                 db.query(CapacityBucket).order_by(CapacityBucket.updated_at.asc()).all()
             )
             payloads = [self._resource_payload(db, row) for row in rows]
-            if self._host_requirement is None:
-                return payloads
-            deliverable = self._deliverable_host_ids(db)
-            pools: dict[str, tuple[str | None, bool]] = {}
+            pools: dict[str, PoolFacts] = {}
+            # The report is read at most once, and only once a pool needs a
+            # host, so a composition under which no pool needs one never
+            # reads it.
+            deliverable: frozenset[str] | None = None
+            report_read = False
             for row, payload in zip(rows, payloads):
                 if not payload["enabled"]:
                     continue
-                pool_id = row.pool_id or ""
+                pool_id = row.pool_id
+                if not pool_id:
+                    _log_poolless_declaration(row, "not offered")
+                    payload["enabled"] = False
+                    continue
                 if pool_id not in pools:
-                    pools[pool_id] = (
-                        self._pool_provider(db, pool_id),
-                        self._pool_delivers(db, pool_id),
-                    )
-                provider, delivers = pools[pool_id]
+                    pools[pool_id] = self._pool_facts.pool_facts(db, pool_id)
+                facts = pools[pool_id]
                 # The host rule bounds only supply an admission authority
                 # stands behind. The site reads no pool's backing: an unbacked
                 # pool must deliver nothing, as its declarations' resolution
                 # enforces, so a pool delivering no offering mode is judged
                 # unbacked, as admission judges it, and its declarations keep
-                # their own ``enabled`` whatever host they name.
+                # their own ``enabled`` whatever host they name. A pool whose
+                # modes cannot be read, a missing pool among them, is judged
+                # to deliver, so wherever it needs a host the host rule
+                # applies rather than being skipped: its declarations are
+                # offered enabled only with a usable host. Admission refuses them whatever their host,
+                # since such a pool delivers no mode it can read, so this
+                # read can show enabled a declaration admission refuses.
+                backed = facts.deliverable_modes is None or bool(
+                    facts.deliverable_modes
+                )
+                if facts.needs_host and backed and not report_read:
+                    deliverable = self._deliverable_host_ids(db)
+                    report_read = True
                 payload["enabled"] = declaration_has_usable_host(
                     row.host_id,
-                    provider,
-                    delivers,
-                    self._host_requirement,
-                    deliverable,
+                    needs_host=facts.needs_host,
+                    backed=backed,
+                    deliverable=deliverable,
                 )
             return payloads
 
@@ -1218,6 +1252,7 @@ class CapacityLedgerService:
     def reserve(
         self,
         *,
+        placement_key: str,
         claim: Mapping[str, Any] | None = None,
         deal_ref: Mapping[str, Any] | None = None,
         ttl_seconds: float | None = None,
@@ -1226,32 +1261,20 @@ class CapacityLedgerService:
     ) -> dict[str, Any] | None:
         """Atomically check-and-reserve capacity matching ``claim``.
 
-        Idempotent by ``deal_ref["placement_key"]`` when present: a replay
+        Idempotent by ``placement_key``, which names one placement: a replay
         under a recorded key returns that reservation in whatever state it
         has reached -- held, committed, released, or lapsed -- and admits
         nothing, and a replay that asks for anything the recorded
         reservation was not admitted for is refused with
-        :class:`CapacityConflictError` and nothing written. Unlike the
-        escrow lookup below, a released reservation still answers its key:
-        a caller whose acknowledgement was lost must learn that its own
-        placement lapsed, not receive a fresh hold in its place, and a new
-        placement for the same deal names a new key. A keyed reserve whose
-        escrow already holds a reservation placed without a key adopts that
-        reservation under its key; one held under another key is refused.
-
-        Otherwise idempotent by ``deal_ref["escrow_uid"]`` when present: a repeat
-        call for the same escrow_uid returns the existing held reservation
-        (``reserved``/``provisioning``/``leased``/etc. -- anything in
-        ``HELD_RESERVATION_STATES``) rather than minting a second one. This
-        closes the gap a caller retrying ``reserve()`` after a crash would
-        otherwise hit -- without it, a retry before the first reservation's
-        identity was durably recorded elsewhere would reserve a second,
-        orphaned unit of capacity for the same deal. An escrow_uid whose
-        prior reservation already expired or was released is not found
-        here (``_expire_stale_holds`` above already moved it out of
-        ``HELD_RESERVATION_STATES``), so a genuinely new attempt after
-        expiry still reserves fresh, correctly.
+        :class:`CapacityConflictError` and nothing written. A released
+        reservation still answers its key: a caller whose acknowledgement was
+        lost must learn that its own placement lapsed, not receive a fresh
+        hold in its place, and a new placement for the same deal names a new
+        key. ``deal_ref`` is bookkeeping recorded on the reservation; a
+        reserve whose ``escrow_uid`` another held reservation already holds
+        is refused.
         """
+        placement_key = _placement_key(placement_key)
         requested = _requested_dimensions(
             claim,
             unit_claim_keys=self._unit_claim_keys,
@@ -1273,18 +1296,13 @@ class CapacityLedgerService:
         )
         deal = dict(deal_ref or {})
         escrow_uid = deal.get("escrow_uid")
-        placement_key = _placement_key(deal)
-        placement_request = (
-            _placement_request(
-                resource_kind=resource_kind,
-                claim_attributes=claim_attributes,
-                requested=requested,
-                requested_mode=requested_mode,
-                lease_start_utc=lease_start_utc,
-                lease_duration_seconds=lease_duration_seconds,
-            )
-            if placement_key is not None
-            else None
+        placement_request = _placement_request(
+            resource_kind=resource_kind,
+            claim_attributes=claim_attributes,
+            requested=requested,
+            requested_mode=requested_mode,
+            lease_start_utc=lease_start_utc,
+            lease_duration_seconds=lease_duration_seconds,
         )
         window_start, window_end = _lease_window(
             lease_start_utc=lease_start_utc,
@@ -1293,41 +1311,28 @@ class CapacityLedgerService:
         with self.serialized(), self._session_factory() as db:
             self._expire_stale_holds(db)
             _begin_decision_transaction(db)
-            if placement_key is not None:
-                recorded = (
-                    db.query(CapacityReservation)
-                    .filter(CapacityReservation.placement_key == placement_key)
-                    .one_or_none()
-                )
-                if recorded is not None:
-                    if recorded.placement_request != placement_request:
-                        raise CapacityConflictError(
-                            f"placement {placement_key!r} was reserved for a "
-                            "different claim, offering mode or lease window"
-                        )
-                    return self._reservation_payload_for_reserve(db, recorded)
+            recorded = (
+                db.query(CapacityReservation)
+                .filter(CapacityReservation.placement_key == placement_key)
+                .one_or_none()
+            )
+            if recorded is not None:
+                if recorded.placement_request != placement_request:
+                    raise CapacityConflictError(
+                        f"placement {placement_key!r} was reserved for a "
+                        "different claim, offering mode or lease window"
+                    )
+                return self._reservation_payload_for_reserve(db, recorded)
             if escrow_uid:
+                # The escrow's held reservation belongs to another placement:
+                # it is not this one's to answer with, nor to hold beside.
                 existing = self._find_reservation(db, escrow_uid=escrow_uid)
                 if existing is not None:
-                    if existing.offering_mode != requested_mode:
-                        raise CapacityConflictError(
-                            "offering_mode does not match the existing reservation"
-                        )
-                    if placement_key is not None:
-                        # The escrow's held reservation belongs to another
-                        # placement, or to none. Another placement's row is not
-                        # this one's to answer with; a row placed without a key
-                        # is adopted under this one, so its replay finds the row
-                        # once it is released rather than admitting a fresh one.
-                        if existing.placement_key is not None:
-                            raise CapacityConflictError(
-                                f"escrow {escrow_uid!r} is held by placement "
-                                f"{existing.placement_key!r}, not {placement_key!r}"
-                            )
-                        existing.placement_key = placement_key
-                        existing.placement_request = placement_request
-                        db.commit()
-                    return self._reservation_payload_for_reserve(db, existing)
+                    raise CapacityConflictError(
+                        f"escrow {escrow_uid!r} is held by reservation "
+                        f"{existing.capacity_reservation_id!r}, not by "
+                        f"placement {placement_key!r}"
+                    )
             match = self._find_candidate(db, claim, requested, window_start, window_end)
             if match is None:
                 return None
@@ -1448,7 +1453,8 @@ class CapacityLedgerService:
             raise CapacityConflictError(
                 f"reservation {capacity_reservation_id} has no executor identity"
             )
-        if not self._pool_declares_mode(db, destination, requested_mode):
+        facts = self._pool_facts.pool_facts(db, destination.pool_id)
+        if not _pool_delivers_mode(facts, requested_mode):
             raise UndeclaredOfferingModeError(
                 f"offering mode {requested_mode!r} is not declared by pool "
                 f"{destination.pool_id!r}"
@@ -1459,10 +1465,9 @@ class CapacityLedgerService:
         # whatever its caller checked first.
         if not declaration_has_usable_host(
             destination.host_id,
-            self._pool_provider(db, destination.pool_id),
-            True,
-            self._host_requirement,
-            self._deliverable_host_ids(db),
+            needs_host=facts.needs_host,
+            backed=True,
+            deliverable=self._deliverable_host_ids(db),
         ):
             if not destination.host_id:
                 reason = "names no host"
@@ -1654,6 +1659,7 @@ class CapacityLedgerService:
         lease_end_utc: str | None = None,
         idempotency_ref: str | None = None,
         deal_ref: Mapping[str, Any] | None = None,
+        delivery_deadline_seconds: int | None = None,
     ) -> dict[str, Any] | None:
         """Confirm a reservation into an active lease, once.
 
@@ -1668,6 +1674,24 @@ class CapacityLedgerService:
         failed to release, or has handed to an operator is refused, so a commit
         cannot undo what the lifecycle recorded. ``lease_end_utc=None`` commits
         an open-ended hold (no lease tail — the watchdog never sees it).
+
+        The first commit of a lease, one naming a lease end, records its
+        activation deadline on the site's own clock: the later of the commit's
+        instant and the lease start, plus ``delivery_deadline_seconds``, the
+        deal's accepted deadline, where the commit carries one, else plus the
+        delivery deadline the reservation's pool resolves. The committer
+        supplies no commitment instant: the anchor is the site's own commit or
+        the lease start the commit records, so a storefront can only shorten
+        its own deal's deadline, never move the site's. The pool
+        read is that of the bucket the reservation is bound to, in this
+        decision's transaction; an accepted deadline above what the pool
+        resolves is refused as a conflict with nothing written, and a pool
+        that resolves none bounds nothing. A commit naming no lease end records
+        no deadline, since a deadline is a lease's. A repeat returns the
+        recorded deadline, judged against nothing: refusing it would answer a
+        deal already dispatched as though its commit had failed. See
+        openspec/specs/site-capacity/spec.md, "Commit records an activation
+        deadline on the site's own clock".
 
         ``deal_ref`` correlates the reservation with the deal it now serves:
         an escrow it names is recorded where the reservation has none, as
@@ -1691,6 +1715,7 @@ class CapacityLedgerService:
             lease_end_utc=lease_end_utc,
         )
         with self.serialized(), self._session_factory() as db:
+            _begin_decision_transaction(db)
             reservation = self._find_reservation(
                 db,
                 capacity_reservation_id=capacity_reservation_id,
@@ -1712,6 +1737,21 @@ class CapacityLedgerService:
             if reservation.state == ReservationState.leased.value:
                 db.commit()
                 return self._reservation_payload(reservation)
+            committed_at = injected_time.now_datetime()
+            if window_start is not None:
+                lease_start = window_start
+            else:
+                lease_start = parse_utc(reservation.lease_start_utc) or committed_at
+            activation_deadline = (
+                self._activation_deadline(
+                    db,
+                    reservation,
+                    anchor=max(committed_at, lease_start),
+                    accepted_seconds=delivery_deadline_seconds,
+                )
+                if window_end is not None
+                else None
+            )
             reservation.state = ReservationState.leased.value
             if window_end is not None:
                 reservation.lease_end_utc = str(lease_end_utc)
@@ -1719,7 +1759,11 @@ class CapacityLedgerService:
             if window_start is not None:
                 reservation.lease_start_utc = window_start.isoformat()
             elif not reservation.lease_start_utc:
-                reservation.lease_start_utc = injected_time.now_datetime().isoformat()
+                reservation.lease_start_utc = committed_at.isoformat()
+            if activation_deadline is not None:
+                reservation.activation_deadline_utc = activation_deadline.astimezone(
+                    timezone.utc
+                ).isoformat()
             db.add(
                 CapacityEvent(
                     kind="committed",
@@ -1731,15 +1775,65 @@ class CapacityLedgerService:
             db.commit()
             return self._reservation_payload(reservation)
 
+    def _observation_differs(
+        self, reservation: CapacityReservation, observed: LeaseObservation | None
+    ) -> bool:
+        """Whether ``observed`` is given and the lease differs from it."""
+        return observed is not None and observed != LeaseObservation.of(
+            self._reservation_payload(reservation)
+        )
+
+    def _activation_deadline(
+        self,
+        db: Session,
+        reservation: CapacityReservation,
+        *,
+        anchor: datetime,
+        accepted_seconds: int | None,
+    ) -> datetime | None:
+        """The activation deadline a first commit records, or None for none.
+
+        Raises :class:`CapacityConflictError` before anything is written when
+        the accepted deadline exceeds the one the reservation's pool resolves,
+        or when the deadline lies past any instant the site can record.
+        """
+        bucket = self._bucket_for_reservation(db, reservation.capacity_reservation_id)
+        pool_seconds = (
+            self._pool_facts.pool_facts(db, bucket.pool_id).delivery_deadline_seconds
+            if bucket is not None and bucket.pool_id is not None
+            else None
+        )
+        if (
+            accepted_seconds is not None
+            and pool_seconds is not None
+            and accepted_seconds > pool_seconds
+        ):
+            raise CapacityConflictError(
+                f"reservation {reservation.capacity_reservation_id}: accepted "
+                f"delivery deadline {accepted_seconds}s exceeds the "
+                f"{pool_seconds}s its pool resolves"
+            )
+        seconds = accepted_seconds if accepted_seconds is not None else pool_seconds
+        if seconds is None:
+            return None
+        try:
+            return anchor + timedelta(seconds=seconds)
+        except OverflowError:
+            raise CapacityConflictError(
+                f"reservation {reservation.capacity_reservation_id}: a delivery "
+                f"deadline of {seconds}s ends past any instant the site records"
+            ) from None
+
     def release(
         self,
         *,
-        capacity_reservation_id: str | None = None,
-        deal_ref: Mapping[str, Any] | None = None,
+        capacity_reservation_id: str,
         forced: bool = False,
         failure_reason: str | None = None,
         failure_message: str | None = None,
         end_context: Mapping[str, Any] | None = None,
+        lease_lifecycle: bool = False,
+        observed: LeaseObservation | None = None,
     ) -> dict[str, Any] | None:
         """Return a held reservation's capacity to the pool, if the guard permits.
 
@@ -1747,22 +1841,21 @@ class CapacityLedgerService:
         ``forced``: an operator's override, which is not guarded and alone frees
         an ``unmanaged`` reservation, one an operator has taken over from the
         lease lifecycle. Returns ``None`` when no reservation matches, when it
-        is not held, and when the release guard refuses; a refusal changes
-        nothing.
+        is not held, when the release guard refuses, and when ``observed`` is
+        given and the lease differs from it; a refusal changes nothing.
+        ``lease_lifecycle`` marks the release's ``site.capacity_released`` as
+        the lease lifecycle's, made through the site authority port.
         """
         state = (
             ReservationState.force_released.value
             if forced
             else ReservationState.released.value
         )
-        escrow_uid = dict(deal_ref or {}).get("escrow_uid")
         with self.serialized(), self._session_factory() as db:
             reservation = self._find_reservation(
-                db,
-                capacity_reservation_id=capacity_reservation_id,
-                escrow_uid=None if capacity_reservation_id else escrow_uid,
+                db, capacity_reservation_id=capacity_reservation_id
             )
-            if reservation is None:
+            if reservation is None or self._observation_differs(reservation, observed):
                 return None
             if reservation.state in {
                 ReservationState.released.value,
@@ -1790,11 +1883,26 @@ class CapacityLedgerService:
                 context=end_context, cause="force_release" if forced else "release",
                 reason=failure_message or failure_reason,
             )
+            after_release_failure = (
+                reservation.state == ReservationState.release_failed.value
+            )
             reservation.state = state
             reservation.released_at = injected_time.now_datetime().isoformat()
             reservation.failure_reason = failure_reason
             reservation.failure_message = failure_message
             self._run_release_effect(db, reservation.capacity_reservation_id, state)
+            self._record_event(db, capacity_released_draft(
+                CapacityReleasedDetails(
+                    capacity_reservation_id=reservation.capacity_reservation_id,
+                    site_id=self._site_id,
+                    state=state,
+                    released_at=reservation.released_at,
+                    failure_reason=failure_reason,
+                ),
+                forced=forced,
+                after_release_failure=after_release_failure,
+                lease_lifecycle=lease_lifecycle,
+            ))
             db.add(
                 CapacityEvent(
                     kind="released",
@@ -2054,7 +2162,18 @@ class CapacityLedgerService:
     # ------------------------------------------------------------------
 
     def list_lease_due(self, now: datetime) -> list[dict[str, Any]]:
-        """Leased reservations whose lease_end_utc has passed."""
+        """Leased reservations due at ``now``, as views stating what made each due.
+
+        A lease is due once its lease end has passed, or, with an activation
+        deadline and no recorded activation, once the earlier of the two has; an
+        instant equal to ``now`` counts. A lease with a recorded activation, or
+        with no deadline, is due only at its end, so a null ``activated_at_utc``
+        alone never makes a lease due. Each view carries the lease's end, its
+        deadline and its activation, which a caller may pass back, as a
+        :class:`LeaseObservation`, with the transition it makes, so the ledger
+        refuses it where the lease changed. Admission still accounts a due
+        lease's whole window until its release succeeds.
+        """
         if now.tzinfo is None:
             now = now.replace(tzinfo=timezone.utc)
         due: list[dict[str, Any]] = []
@@ -2068,8 +2187,15 @@ class CapacityLedgerService:
                 .all()
             )
             for reservation in rows:
-                lease_end = parse_utc(reservation.lease_end_utc)
-                if lease_end is not None and lease_end <= now:
+                due_at = parse_utc(reservation.lease_end_utc)
+                deadline = parse_utc(reservation.activation_deadline_utc)
+                if (
+                    due_at is not None
+                    and deadline is not None
+                    and reservation.activated_at_utc is None
+                ):
+                    due_at = min(due_at, deadline)
+                if due_at is not None and due_at <= now:
                     due.append(self._reservation_payload(reservation))
         return due
 
@@ -2079,6 +2205,7 @@ class CapacityLedgerService:
         *,
         release_job_id: str | None = None,
         end_context: Mapping[str, Any] | None = None,
+        observed: LeaseObservation | None = None,
     ) -> dict[str, Any] | None:
         """Move a reservation into ``releasing``, if its state still allows it.
 
@@ -2087,8 +2214,9 @@ class CapacityLedgerService:
         from ``reserved``, ``leased``, and ``release_failed`` (a retry); a
         reservation already ``releasing`` under the same handle is
         returned unchanged. ``None`` means the transition was refused (an
-        ``unmanaged`` or released reservation, or one releasing under another
-        handle) and nothing was written; the caller re-reads it.
+        ``unmanaged`` or released reservation, one releasing under another
+        handle, or a lease that differs from ``observed``) and nothing was
+        written; the caller re-reads it.
 
         Entering ``releasing`` records when this release attempt began. No
         capacity event: releasing still holds the units — the workload may not
@@ -2096,7 +2224,7 @@ class CapacityLedgerService:
         """
         with self.serialized(), self._session_factory() as db:
             reservation = db.get(CapacityReservation, capacity_reservation_id)
-            if reservation is None:
+            if reservation is None or self._observation_differs(reservation, observed):
                 return None
             if reservation.state == ReservationState.releasing.value:
                 if release_job_id is not None and reservation.release_job_id not in (
@@ -2124,6 +2252,8 @@ class CapacityLedgerService:
         message: str | None = None,
         release_job_id: str | None = None,
         end_context: Mapping[str, Any] | None = None,
+        event: EventDraft | None = None,
+        observed: LeaseObservation | None = None,
     ) -> dict[str, Any] | None:
         """Record that a release failed, if the reservation is still releasable.
 
@@ -2131,12 +2261,28 @@ class CapacityLedgerService:
         ``releasing``; a ``releasing`` reservation must still be
         releasing under ``release_job_id`` when one is given. A stale failure
         cannot reach a reservation an operator took over or force-released, nor
-        one already released. ``None`` means refused, and nothing was written.
-        No capacity event: a failed release still holds the units.
+        one already released, nor a lease that differs from ``observed``.
+        ``None`` means refused, and nothing was written. No capacity event: a
+        failed release still holds the units.
+
+        ``end_context`` describes the end the failed release followed. Its
+        failure report states cause ``release_failed`` with that end's claimed
+        deadline and phase. A failure taking a lease straight out of ``leased``
+        first records, in this transaction, the end's own report under the key
+        a release and ``begin_releasing`` record it under, as entering
+        ``releasing`` would have: a failure never stands as the only report of
+        the end it follows, so a storefront reading the failure as an echo
+        always has the end it echoes.
+
+        ``event`` is the caller's prepared event, recorded in this transaction
+        when the transition is accepted, without the site reading its kind; a
+        refused transition records nothing.
         """
         with self.serialized(), self._session_factory() as db:
             reservation = db.get(CapacityReservation, capacity_reservation_id)
             if reservation is None or reservation.state not in _RECORD_RELEASE_FAILED_FROM:
+                return None
+            if self._observation_differs(reservation, observed):
                 return None
             if (
                 reservation.state == ReservationState.releasing.value
@@ -2144,13 +2290,21 @@ class CapacityLedgerService:
                 and reservation.release_job_id != release_job_id
             ):
                 return None
+            if end_context is not None and reservation.state == ReservationState.leased.value:
+                self._record_lease_end(db, reservation, context=end_context)
             self._record_lease_end(
-                db, reservation, transition_key="release_failure", context=end_context,
-                cause="release_failed", reason=message or reason,
+                db, reservation, transition_key="release_failure",
+                context={
+                    **(end_context or {}),
+                    "cause": "release_failed",
+                    "reason": message or reason,
+                },
             )
             reservation.state = ReservationState.release_failed.value
             reservation.failure_reason = reason
             reservation.failure_message = message
+            if event is not None:
+                self._record_event(db, event)
             db.commit()
             return self._reservation_payload(reservation)
 
@@ -2369,12 +2523,16 @@ class CapacityLedgerService:
             event_id=event_id, capacity_reservation_id=reservation.capacity_reservation_id,
             transition_key=transition_key, payload=payload,
         ))
-        # Flush before the effect so duplicate transition checks in this session
-        # see the immutable event. The effect may sign and reserve its outbox,
-        # but never commits: a failed reservation must roll back the end too.
+        # Flush before recording the event so duplicate transition checks in
+        # this session see the immutable record. The recorder, and any
+        # record-time hook of its kind, writes in this session and never
+        # commits: its failure rolls the end back too.
         db.flush()
-        if self._lease_end_effect is not None:
-            self._lease_end_effect(db, dict(payload))
+        self._record_event(db, lease_ended_draft(dict(payload), transition_key=transition_key))
+
+    def _record_event(self, db: Session, draft: EventDraft) -> None:
+        if self._event_recorder is not None:
+            self._event_recorder.record(db, draft)
 
     def lease_end_events(self, capacity_reservation_id: str) -> list[dict[str, Any]]:
         with self.serialized(), self._session_factory() as db:
@@ -2527,49 +2685,6 @@ class CapacityLedgerService:
         """Legacy single-dimension accessor, kept for the primary mirror."""
         held = self._held_dimensions(db, resource_id, lease_start, lease_end)
         return int(held.get(self._mirror_dimension, Decimal(0)))
-    @staticmethod
-    def _pool_declares_mode(
-        db: Session,
-        resource: CapacityBucket,
-        requested_mode: str,
-    ) -> bool:
-        pool = db.get(ResourcePool, resource.pool_id)
-        return (
-            pool is not None
-            and pool.enabled
-            and pool_delivers_offering_mode(
-                pool.policy_tags or {},
-                requested_mode,
-            )
-        )
-
-
-    @staticmethod
-    def _pool_provider(db: Session, pool_id: str | None) -> str | None:
-        """A pool's provider; ``None`` for a missing pool.
-
-        A supplied host requirement reads a missing provider as needing a host.
-        """
-        pool = db.get(ResourcePool, pool_id) if pool_id else None
-        return pool.provider if pool is not None else None
-
-    @staticmethod
-    def _pool_delivers(db: Session, pool_id: str | None) -> bool:
-        """Whether a pool declares an offering mode it delivers.
-
-        A missing pool, or one whose deliverable modes do not parse (which
-        startup and every write refuse), is judged to deliver, so the host
-        rule fails closed for it rather than offering what admission would
-        refuse.
-        """
-        pool = db.get(ResourcePool, pool_id) if pool_id else None
-        if pool is None:
-            return True
-        try:
-            return bool(declared_deliverable_modes(pool.policy_tags or {}))
-        except ValueError:
-            return True
-
     def _deliverable_host_ids(self, db: Session) -> frozenset[str] | None:
         """The hosts taking new delivery, read in ``db``; ``None`` with no report."""
         if self._deliverable_hosts is None:
@@ -2595,8 +2710,7 @@ class CapacityLedgerService:
         )
         requested_mode = _requested_offering_mode(claim, required=False)
         undeclared_pools: set[str] = set()
-        pool_mode_decisions: dict[str, bool] = {}
-        pool_providers: dict[str, str | None] = {}
+        pools: dict[str, PoolFacts] = {}
         deliverable = self._deliverable_host_ids(db)
         for resource in rows:
             pool_id = resource.pool_id
@@ -2619,16 +2733,14 @@ class CapacityLedgerService:
                 required_attributes=required_attributes,
             ):
                 continue
-            if requested_mode is not None:
-                if pool_id not in pool_mode_decisions:
-                    pool_mode_decisions[pool_id] = self._pool_declares_mode(
-                        db,
-                        resource,
-                        requested_mode,
-                    )
-                if not pool_mode_decisions[pool_id]:
-                    undeclared_pools.add(pool_id)
-                    continue
+            if pool_id not in pools:
+                pools[pool_id] = self._pool_facts.pool_facts(db, pool_id)
+            facts = pools[pool_id]
+            if requested_mode is not None and not _pool_delivers_mode(
+                facts, requested_mode
+            ):
+                undeclared_pools.add(pool_id)
+                continue
             # A declaration with no usable host — naming none, or naming one
             # that is disabled or unregistered — cannot be delivered in a pool
             # whose provider delivers through a host, so it is not a candidate
@@ -2637,14 +2749,11 @@ class CapacityLedgerService:
             # dispatch would then have to refuse. A candidate is judged as
             # backed: an unbacked pool delivers nothing, so its declarations
             # never pass the deliverable-mode check above.
-            if pool_id not in pool_providers:
-                pool_providers[pool_id] = self._pool_provider(db, pool_id)
             if not declaration_has_usable_host(
                 resource.host_id,
-                pool_providers[pool_id],
-                True,
-                self._host_requirement,
-                deliverable,
+                needs_host=facts.needs_host,
+                backed=True,
+                deliverable=deliverable,
             ):
                 continue
             held = self._held_dimensions(
@@ -2919,6 +3028,7 @@ class CapacityLedgerService:
             "released_at": reservation.released_at,
             "release_requested_at": reservation.release_requested_at,
             "activated_at_utc": reservation.activated_at_utc,
+            "activation_deadline_utc": reservation.activation_deadline_utc,
         }
 
     def _reservation_payload_for_reserve(

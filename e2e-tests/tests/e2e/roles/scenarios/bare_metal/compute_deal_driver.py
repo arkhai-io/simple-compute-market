@@ -27,6 +27,7 @@ from compute_provisioning_contracts import (
     MockRuleCreate,
 )
 from market_resource_pools_contracts import PoolCreate
+from market_resource_pools_contracts.hints import UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG
 
 from tests.e2e.roles.helpers.compute_deal import (
     DealLease,
@@ -168,6 +169,9 @@ class BareMetalComputeDealDriver(BareMetalDealDriverBase):
 
     provisioning_test_client: Any
     run: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
+    #: The pool's ``unconfirmed_funding_seconds`` tag: a whole number of
+    #: seconds or ``none``; the pool states nothing when unset.
+    unconfirmed_funding: int | str | None = None
 
 
     def __post_init__(self) -> None:
@@ -200,6 +204,11 @@ class BareMetalComputeDealDriver(BareMetalDealDriverBase):
                     "advertisable_modes": [BARE_METAL],
                     "capacity_backing": "backed",
                     "region": REGION,
+                    **(
+                        {UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG: self.unconfirmed_funding}
+                        if self.unconfirmed_funding is not None
+                        else {}
+                    ),
                 },
                 provider_config={},
             )

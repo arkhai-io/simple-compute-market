@@ -14,7 +14,9 @@ that write nothing. The service's migration is the pod's one init container,
 over the application's image, data volume, and profile. The SSH key mounts,
 from the Secret `sshKey.secretName` names, only when provisioning is real, which
 then refuses a missing name; mock provisioning opens no connection, so it mounts
-no key and needs no name.
+no key and needs no name. The admission core's retention and sweep interval
+render into the profile only where a release states them, and both the chart's
+schema and the umbrella's refuse anything but a positive integer.
 Standard library only: values are written as JSON, which is YAML.
 """
 
@@ -28,6 +30,7 @@ import textwrap
 from pathlib import Path
 
 CHART = Path(__file__).resolve().parents[1]
+UMBRELLA = CHART.parents[1]
 
 _POOLS = {
     "pools": [
@@ -395,6 +398,66 @@ def test_real_provisioning_refuses_a_missing_ssh_key_secret_name() -> None:
             assert refusal in rendered.stderr, (values, rendered.stderr)
 
 
+_ADMISSION_KEYS = ("recorded_outcome_retention_seconds", "replay_prune_interval_seconds")
+_REFUSED_ADMISSION_VALUES = (0, -1, "a-day", 1.5)
+
+
+def _profile(manifest: str) -> dict:
+    """The ``config-production.yml`` document the chart's ConfigMap renders."""
+    body = manifest.split("  config-production.yml: |\n", 1)[1]
+    lines = []
+    for line in body.splitlines():
+        if line and not line.startswith("    "):
+            break
+        lines.append(line)
+    return json.loads("\n".join(lines))
+
+
+def test_the_admission_settings_render_into_the_profile_only_where_stated() -> None:
+    stated = _render({"config": {"authenticated_requests": {
+        "recorded_outcome_retention_seconds": 3600, "replay_prune_interval_seconds": 600,
+    }}})
+    one = _render({"config": {"authenticated_requests": {"replay_prune_interval_seconds": 600}}})
+    unstated = _render({})
+    for rendered in (stated, one, unstated):
+        assert rendered.returncode == 0, rendered.stderr
+
+    assert _profile(stated.stdout)["authenticated_requests"] == {
+        "recorded_outcome_retention_seconds": 3600, "replay_prune_interval_seconds": 600,
+    }
+    assert _profile(one.stdout)["authenticated_requests"] == {"replay_prune_interval_seconds": 600}
+    assert "authenticated_requests" not in _profile(unstated.stdout)
+
+
+def test_an_admission_setting_that_is_not_a_positive_integer_is_refused_by_the_schema() -> None:
+    for key in _ADMISSION_KEYS:
+        for value in _REFUSED_ADMISSION_VALUES:
+            rendered = _render({"config": {"authenticated_requests": {key: value}}})
+            assert rendered.returncode != 0, f"{key}={value!r} was accepted"
+            assert key in rendered.stderr, rendered.stderr
+    rendered = _render({"config": {"authenticated_requests": {"retention_seconds": 3600}}})
+    assert rendered.returncode != 0, "an unknown admission key was accepted"
+    assert "retention_seconds" in rendered.stderr, rendered.stderr
+
+
+def test_the_umbrella_schema_refuses_an_admission_setting_that_is_not_a_positive_integer() -> None:
+    values = UMBRELLA / "values.yaml"
+    for key in _ADMISSION_KEYS:
+        for value in _REFUSED_ADMISSION_VALUES:
+            with tempfile.NamedTemporaryFile("w", suffix=".json") as handle:
+                json.dump({"provisioning": {"config": {"authenticated_requests": {key: value}}}}, handle)
+                handle.flush()
+                refused = subprocess.run(
+                    ["helm", "template", "umbrella", str(UMBRELLA), "--values", str(values),
+                     "--values", handle.name],
+                    check=False, capture_output=True, text=True,
+                )
+            assert refused.returncode != 0, f"{key}={value!r} was accepted"
+            assert f"at '/provisioning/config/authenticated_requests/{key}'" in refused.stderr, (
+                refused.stderr
+            )
+
+
 if __name__ == "__main__":
     test_empty_definitions_render_no_document_mount_or_path()
     test_each_definition_renders_its_document_mount_and_path_alone()
@@ -413,4 +476,7 @@ if __name__ == "__main__":
     test_mock_provisioning_mounts_no_ssh_key_and_needs_no_secret_name()
     test_real_provisioning_mounts_the_ssh_key_from_its_secret()
     test_real_provisioning_refuses_a_missing_ssh_key_secret_name()
+    test_the_admission_settings_render_into_the_profile_only_where_stated()
+    test_an_admission_setting_that_is_not_a_positive_integer_is_refused_by_the_schema()
+    test_the_umbrella_schema_refuses_an_admission_setting_that_is_not_a_positive_integer()
     print("provisioning chart render checks passed")

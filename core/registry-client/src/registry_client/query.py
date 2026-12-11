@@ -18,7 +18,9 @@ from market_core import (
 
 from registry_client.models import FilterSpecResponse
 
-_RESERVED_PARAMETERS = frozenset({"etag", "limit", "offset", "publisher", "status"})
+# Names the client's listing read takes for itself, the filter-spec ETag's query
+# parameter among them: a filter declared under one could not be sent.
+_RESERVED_PARAMETERS = frozenset({"etag", "filter_spec_etag", "limit", "offset", "publisher", "status"})
 
 
 class FilterVocabularyError(ValueError):
@@ -212,6 +214,8 @@ def _value_type(value: Any, index: int) -> QueryValueType:
         "number": QueryValueType.DECIMAL,
         "decimal_text": QueryValueType.DECIMAL,
         "boolean": QueryValueType.BOOLEAN,
+        "utc_instant": QueryValueType.UTC_INSTANT,
+        "region": QueryValueType.REGION,
     }
     try:
         return mapping[value]

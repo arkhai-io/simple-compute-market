@@ -57,8 +57,9 @@ from tests.e2e.roles.helpers.cleanup import run_cleanup
 from tests.e2e.roles.helpers.compute_deal import (
     advance_fulfillment_to,
     advance_storefront,
+    assert_event_delivery_held,
+    deliver_site_events,
     dry_run_storefront,
-    wait_for_stage_event,
 )
 from tests.e2e.roles.helpers.compute_deal_stages import (
     Stage00_LifecycleHeld,
@@ -77,6 +78,7 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
     Stage09c_LeaseRecorded,
     Stage11a2_ReleaseTeardownGateAndDrain,
     Stage11b_TeardownCompletion,
+    Stage11c_LeaseEventsRecorded,
 )
 from tests.e2e.roles.helpers.domain_deal import ordered_events, require_state
 from tests.e2e.roles.helpers.payment_compensation import (
@@ -109,6 +111,8 @@ pytestmark = [
     # other fixture of the module; the purchase's cleanup is listed after them.
     pytest.mark.usefixtures(
         "storefront_loops_held", "fulfillment_convergence_held", "lease_watchdog_held",
+        "event_delivery_held", "capacity_reservation_watchdog_held",
+        "registry_loops_held",
         "purchase_cleanup", "lane_doubles_evidence",
     ),
     pytest.mark.e2e_bare_metal_payment_deal,
@@ -201,11 +205,13 @@ def _release(transport, negotiation_id, fulfillment_id, provisioning_client, adm
     assert teardown["delivery"]["progress"] in {"tearing_down", "released"}, teardown
     assert transport.status(negotiation_id)["fulfillment_id"] == fulfillment_id
     advance_fulfillment_to(provisioning_client, fulfillment_id, "torn_down", max_advances=8)
+    assert_event_delivery_held(provisioning_client)
     provisioning_client.check_leases()
-    wait_for_stage_event(
-        admin, "fulfillment", "capacity_released",
-        negotiation_id=negotiation_id, timeout=15.0,
-    )
+    deliver_site_events(provisioning_client)
+    assert [
+        event for event in admin.get_events(stage="fulfillment", negotiation_id=negotiation_id).events
+        if event.event == "capacity_released"
+    ], "the storefront recorded no capacity_released after the release was delivered"
     released = transport.status(negotiation_id)
     assert released["state"] == "released"
     return released
@@ -458,6 +464,10 @@ class TestStage11_SellerRefundsTheHeldPayment:
 
 
 class TestStage11b_TeardownCompletion(Stage11b_TeardownCompletion):
+    pass
+
+
+class TestStage11c_LeaseEventsRecorded(Stage11c_LeaseEventsRecorded):
     pass
 
 

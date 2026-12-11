@@ -5,31 +5,18 @@ import json
 
 import httpx
 import pytest
-from market_identity import (
-    Ed25519Signer,
-    ResponseEnvelope,
-    TrustedIdentitySet,
-    canonical_body_hash,
-    sign_response,
-)
+from market_identity import Ed25519Signer, TrustedIdentitySet
 
-from storefront_client.auth import (
-    IDENTITY_IDENTIFIER_HEADER,
-    IDENTITY_SCHEME_HEADER,
-    REQUEST_ID_HEADER,
-    ROLE_HEADER,
-    SIGNATURE_HEADER,
-    SIGNATURE_VERSION_HEADER,
-    TIMESTAMP_HEADER,
-)
 from storefront_client.client import StorefrontClient, SyncStorefrontClient
+from storefront_double import signed_response, verify
 
 _BUYER = Ed25519Signer(bytes(range(32)))
 _SELLER = Ed25519Signer(bytes(range(1, 33)))
 
 
 class _Responder:
-    """Answers every request with one body, signed by the seller for that request."""
+    """Answers every request it verifies with one body, signed by the seller for
+    that request, checking it names the operation and resource expected."""
 
     def __init__(self, operation: str, resource: str, body: dict) -> None:
         self.operation = operation
@@ -39,30 +26,9 @@ class _Responder:
 
     def respond(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        signed = sign_response(
-            signer=_SELLER,
-            envelope=ResponseEnvelope(
-                role="seller",
-                principal=_SELLER.identity,
-                method=request.method,
-                operation=self.operation,
-                resource=self.resource,
-                request_id=request.headers[REQUEST_ID_HEADER],
-                timestamp=int(request.headers[TIMESTAMP_HEADER]),
-                status=200,
-                body_hash=canonical_body_hash(self.body),
-            ),
-        )
-        headers = {
-            SIGNATURE_VERSION_HEADER: signed.protocol,
-            IDENTITY_SCHEME_HEADER: signed.principal.scheme.value,
-            IDENTITY_IDENTIFIER_HEADER: signed.principal.identifier,
-            ROLE_HEADER: signed.role,
-            REQUEST_ID_HEADER: signed.request_id,
-            TIMESTAMP_HEADER: str(signed.timestamp),
-            SIGNATURE_HEADER: signed.proof.value,
-        }
-        return httpx.Response(200, json=self.body, headers=headers, request=request)
+        verified = verify(request)
+        assert (verified.operation, verified.resource) == (self.operation, self.resource)
+        return signed_response(request, _SELLER, body=self.body)
 
 
 class _Async(httpx.AsyncBaseTransport):
@@ -141,7 +107,7 @@ def test_settle_agreement_sends_only_the_negotiation_and_buyer():
     for request in responder.requests:
         assert request.method == "POST"
         assert request.url.path == "/api/v1/settle/neg-1"
-        assert request.headers[ROLE_HEADER] == "buyer"
+        assert verify(request).role == "buyer"
         assert json.loads(request.content) == {
             "negotiation_id": "neg-1",
             "buyer_principal": _BUYER.identity.model_dump(mode="json"),
@@ -191,7 +157,7 @@ def test_refund_settlement_is_a_seller_request_with_no_body():
     for request in responder.requests:
         assert request.method == "POST"
         assert request.url.path == "/api/v1/settlements/neg-1/refund"
-        assert request.headers[ROLE_HEADER] == "seller"
+        assert verify(request).role == "seller"
         assert request.content in (b"", b"{}")
     assert [result.status for result in results] == ["refunded", "refunded"]
 

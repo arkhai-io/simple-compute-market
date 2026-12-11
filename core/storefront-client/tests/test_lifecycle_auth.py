@@ -1,30 +1,10 @@
 import asyncio
 import json
 
-import httpx
-from market_identity import (
-    AuthenticatedRequest,
-    Ed25519Signer,
-    Identity,
-    ResponseEnvelope,
-    SignatureProof,
-    TrustedIdentitySet,
-    canonical_body_hash,
-    sign_response,
-    verify_request,
-)
+from market_identity import Ed25519Signer, TrustedIdentitySet
 
-from storefront_client.auth import (
-    AUTH_HEADERS,
-    IDENTITY_IDENTIFIER_HEADER,
-    IDENTITY_SCHEME_HEADER,
-    REQUEST_ID_HEADER,
-    ROLE_HEADER,
-    SIGNATURE_HEADER,
-    SIGNATURE_VERSION_HEADER,
-    TIMESTAMP_HEADER,
-)
 from storefront_client.client import StorefrontClient, SyncStorefrontClient
+from storefront_double import SIGNED_HEADERS, AsyncStorefront, SyncStorefront, verify
 
 _SIGNER = Ed25519Signer(bytes(range(32)))
 _PUBLISHER = Ed25519Signer(bytes(range(1, 33)))
@@ -34,122 +14,9 @@ _RESPONSE = {
 }
 
 
-def _signed_response(request):
-    authenticated = sign_response(
-        signer=_PUBLISHER,
-        envelope=ResponseEnvelope(
-            role="seller",
-            principal=_PUBLISHER.identity,
-            method="POST",
-            operation="fulfillment_capacity_released",
-            resource="reservation-1",
-            request_id=request.headers[REQUEST_ID_HEADER],
-            timestamp=int(request.headers[TIMESTAMP_HEADER]),
-            status=200,
-            body_hash=canonical_body_hash(_RESPONSE),
-        ),
-    )
-    headers = {
-        SIGNATURE_VERSION_HEADER: authenticated.protocol,
-        IDENTITY_SCHEME_HEADER: authenticated.principal.scheme.value,
-        IDENTITY_IDENTIFIER_HEADER: authenticated.principal.identifier,
-        ROLE_HEADER: authenticated.role,
-        REQUEST_ID_HEADER: authenticated.request_id,
-        TIMESTAMP_HEADER: str(authenticated.timestamp),
-        SIGNATURE_HEADER: authenticated.proof.value,
-    }
-    return httpx.Response(200, json=_RESPONSE, headers=headers, request=request)
-
-
-def _signed_create_response(request):
-    body = {"status": "created", "listing_id": "listing-1"}
-    authenticated = sign_response(
-        signer=_PUBLISHER,
-        envelope=ResponseEnvelope(
-            role="seller",
-            principal=_PUBLISHER.identity,
-            method="POST",
-            operation="create_listing",
-            resource="",
-            request_id=request.headers[REQUEST_ID_HEADER],
-            timestamp=int(request.headers[TIMESTAMP_HEADER]),
-            status=200,
-            body_hash=canonical_body_hash(body),
-        ),
-    )
-    headers = {
-        SIGNATURE_VERSION_HEADER: authenticated.protocol,
-        IDENTITY_SCHEME_HEADER: authenticated.principal.scheme.value,
-        IDENTITY_IDENTIFIER_HEADER: authenticated.principal.identifier,
-        ROLE_HEADER: authenticated.role,
-        REQUEST_ID_HEADER: authenticated.request_id,
-        TIMESTAMP_HEADER: str(authenticated.timestamp),
-        SIGNATURE_HEADER: authenticated.proof.value,
-    }
-    return httpx.Response(200, json=body, headers=headers, request=request)
-
-
-class _AsyncTransport(httpx.AsyncBaseTransport):
-    def __init__(self) -> None:
-        self.requests = []
-
-    async def handle_async_request(self, request):
-        self.requests.append(request)
-        return _signed_response(request)
-
-
-class _SyncTransport(httpx.BaseTransport):
-    def __init__(self) -> None:
-        self.requests = []
-
-    def handle_request(self, request):
-        self.requests.append(request)
-        return _signed_response(request)
-
-
-class _AsyncCreateTransport(httpx.AsyncBaseTransport):
-    def __init__(self) -> None:
-        self.requests = []
-
-    async def handle_async_request(self, request):
-        self.requests.append(request)
-        return _signed_create_response(request)
-
-
-class _SyncCreateTransport(httpx.BaseTransport):
-    def __init__(self) -> None:
-        self.requests = []
-
-    def handle_request(self, request):
-        self.requests.append(request)
-        return _signed_create_response(request)
-
-
-def _envelope(request, body):
-    scheme = request.headers[IDENTITY_SCHEME_HEADER]
-    return AuthenticatedRequest(
-        protocol=request.headers[SIGNATURE_VERSION_HEADER],
-        role=request.headers[ROLE_HEADER],
-        principal=Identity(
-            scheme=scheme,
-            identifier=request.headers[IDENTITY_IDENTIFIER_HEADER],
-        ),
-        method=request.method,
-        operation="fulfillment_capacity_released",
-        resource="reservation-1",
-        request_id=request.headers[REQUEST_ID_HEADER],
-        timestamp=int(request.headers[TIMESTAMP_HEADER]),
-        body_hash=canonical_body_hash(body),
-        proof=SignatureProof(
-            scheme=scheme,
-            value=request.headers[SIGNATURE_HEADER],
-        ),
-    )
-
-
 def test_capacity_release_sync_async_contract_is_byte_equivalent(held_time):
-    async_transport = _AsyncTransport()
-    sync_transport = _SyncTransport()
+    async_transport = AsyncStorefront(_PUBLISHER, _RESPONSE)
+    sync_transport = SyncStorefront(_PUBLISHER, _RESPONSE)
     kwargs = {
         "site_id": "site-1",
         "resource_id": "resource-1",
@@ -188,30 +55,39 @@ def test_capacity_release_sync_async_contract_is_byte_equivalent(held_time):
         "resource_id": "resource-1",
     }
     assert async_request.content == sync_request.content
-    assert async_request.headers[ROLE_HEADER] == "service"
-    assert async_request.headers[REQUEST_ID_HEADER] == "callback-1"
-    for name in AUTH_HEADERS:
-        assert async_request.headers[name] == sync_request.headers[name]
-
-    result = verify_request(
-        _envelope(async_request, body),
-        body=body,
-        now=1_000,
-        max_skew=0,
-        expected_role="service",
-        expected_method="POST",
-        expected_operation="fulfillment_capacity_released",
-        expected_resource="reservation-1",
-        expected_principals=TrustedIdentitySet(identities=(_SIGNER.identity,)),
+    for name in SIGNED_HEADERS:
+        assert async_request.headers.get(name) == sync_request.headers.get(name)
+    verified = verify(async_request)
+    assert verified.principal == _SIGNER.identity
+    assert (verified.role, verified.operation, verified.resource, verified.request_id) == (
+        "service", "fulfillment_capacity_released", "reservation-1", "callback-1",
     )
-    assert result.verified
+
+
+def test_a_resent_capacity_release_carries_its_recorded_origin(held_time):
+    transport = SyncStorefront(_PUBLISHER, _RESPONSE)
+    with SyncStorefrontClient(
+        "http://test",
+        signer=_SIGNER,
+        caller_role="service",
+        expected_publishers=TrustedIdentitySet(identities=(_PUBLISHER.identity,)),
+        transport=transport,
+    ) as client:
+        client.notify_capacity_released(
+            "reservation-1", site_id="site-1", request_id="callback-1", origin=400,
+        )
+
+    verified = verify(transport.requests[0])
+    assert verified.origin == 400
+    assert verified.record.timestamp == 1_000
 
 
 def test_create_listing_settlement_config_sync_async_contract_is_byte_equivalent(
     held_time,
 ):
-    async_transport = _AsyncCreateTransport()
-    sync_transport = _SyncCreateTransport()
+    created = {"status": "created", "listing_id": "listing-1"}
+    async_transport = AsyncStorefront(_PUBLISHER, created)
+    sync_transport = SyncStorefront(_PUBLISHER, created)
     settlement_config = {"mechanism_payload": {"opaque": ["shape"]}}
     kwargs = {
         "listing_resource": {"gpu_model": "H200", "gpu_count": 1},
@@ -267,21 +143,61 @@ def test_create_listing_settlement_config_sync_async_contract_is_byte_equivalent
         "settlements": [],
     }
     assert async_request.content == sync_request.content
-    for name in AUTH_HEADERS:
-        assert async_request.headers[name] == sync_request.headers[name]
+    for name in SIGNED_HEADERS:
+        assert async_request.headers.get(name) == sync_request.headers.get(name)
+    verified = verify(async_request)
+    assert (verified.role, verified.operation, verified.resource) == ("seller", "create_listing", None)
+    assert "Market-Resource" not in async_request.headers
 
-    envelope = _envelope(async_request, body).model_copy(
-        update={"operation": "create_listing", "resource": ""}
+
+def test_lease_end_report_sync_async_contract_sends_the_report_as_signed(held_time):
+    """The lease-ended callback carries the site's signed report exactly as
+    given, under the reservation it names, as the service's ``lease_ended``
+    operation on that reservation."""
+    answer = {"status": "no_deal"}
+    async_transport = AsyncStorefront(_PUBLISHER, answer)
+    sync_transport = SyncStorefront(_PUBLISHER, answer)
+    report = {
+        "payload": '{"event_id":"end-1","capacity_reservation_id":"reservation-1"}',
+        "signer": {"scheme": "ed25519", "identifier": "site-key"},
+        "proof": {"scheme": "ed25519", "value": "c2lnbmF0dXJl"},
+    }
+
+    async def _run():
+        async with StorefrontClient(
+            "http://test",
+            signer=_SIGNER,
+            caller_role="service",
+            expected_publishers=TrustedIdentitySet(identities=(_PUBLISHER.identity,)),
+            transport=async_transport,
+        ) as client:
+            return await client.report_lease_ended(
+                "reservation-1", report, request_id="lease-end-1", origin=400,
+            )
+
+    assert asyncio.run(_run()) == answer
+    with SyncStorefrontClient(
+        "http://test",
+        signer=_SIGNER,
+        caller_role="service",
+        expected_publishers=TrustedIdentitySet(identities=(_PUBLISHER.identity,)),
+        transport=sync_transport,
+    ) as client:
+        assert client.report_lease_ended(
+            "reservation-1", report, request_id="lease-end-1", origin=400,
+        ) == answer
+
+    async_request = async_transport.requests[0]
+    sync_request = sync_transport.requests[0]
+    assert async_request.method == "POST"
+    assert async_request.url.path == "/api/v1/capacity/reservations/reservation-1/lease-ended"
+    assert json.loads(async_request.content) == report
+    assert async_request.content == sync_request.content
+    for name in SIGNED_HEADERS:
+        assert async_request.headers.get(name) == sync_request.headers.get(name)
+    verified = verify(async_request)
+    assert verified.principal == _SIGNER.identity
+    assert verified.origin == 400
+    assert (verified.role, verified.operation, verified.resource, verified.request_id) == (
+        "service", "lease_ended", "reservation-1", "lease-end-1",
     )
-    result = verify_request(
-        envelope,
-        body=body,
-        now=1_000,
-        max_skew=0,
-        expected_role="seller",
-        expected_method="POST",
-        expected_operation="create_listing",
-        expected_resource="",
-        expected_principals=TrustedIdentitySet(identities=(_SIGNER.identity,)),
-    )
-    assert result.verified

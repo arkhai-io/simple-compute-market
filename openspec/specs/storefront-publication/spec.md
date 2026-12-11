@@ -96,7 +96,7 @@ A storefront MUST represent listing ownership, negotiation parties and message s
 - **THEN** the storefront uses that address only for the selected chain effect and authorizes the request with the complete marketplace principal
 
 ### Requirement: Commercial mapping identity
-A VM or bare-metal listing's commercial mapping between an authoritative capacity identity and the published listing MUST be its immutable common listing binding. VM and bare-metal publication, reconciliation, close, and reopen MUST NOT read or write a domain-owned mapping table (`derived_compute_listings`, `derived_bare_metal_listings`); a closed listing is found again by its candidate's derivation key in the common binding. A bare-metal listing's derivation key MUST include its pool, so a Physical Resource moved to another pool derives a new listing and its old listing closes as a withdrawn source. Pricing, settlement terms, and seller policy MUST continue to live on the generic `listings` table, addressed by `listing_id` — no mapping carries commercial fields of its own. Each derivation key MUST include the owning `site_id`, since a pool or resource identifier is only unique within one site, never globally. A derivation key MUST be collision-resistant by construction against any values its constituent fields (`site_id`, `pool_id`, `resource_id`) may take — these are operator-chosen strings with no character restrictions, so a naive delimiter-joined encoding is not sufficient.
+A VM or bare-metal listing's commercial mapping between an authoritative capacity identity and the published listing MUST be its immutable common listing binding. VM and bare-metal publication, reconciliation, close, and reopen MUST NOT read or write a domain-owned mapping table (`derived_compute_listings`, `derived_bare_metal_listings`); a closed listing is found again by its candidate's derivation key in the common binding. A bare-metal listing's derivation key MUST include its pool, so a Physical Resource moved to another pool derives a new listing and its old listing closes as a withdrawn source. Pricing, settlement terms, and seller policy MUST continue to live on the generic `listings` table, addressed by `listing_id` — no mapping carries commercial fields of its own. Each derivation key MUST include the owning `site_id`, since a pool or resource identifier is only unique within one site, never globally, and MUST include the offering mode and the exact domain identity and contract version, since one pool may be published under more than one offering mode. A derivation key MUST be collision-resistant by construction against any values its constituent fields (`site_id`, `pool_id`, `resource_id`) may take — these are operator-chosen strings with no character restrictions, so a naive delimiter-joined encoding is not sufficient.
 
 #### Scenario: Two sites name a pool identically
 - **WHEN** two different sites each have a pool sharing the same operator-chosen `pool_id`
@@ -407,7 +407,7 @@ Projection-backed candidate derivation SHALL be a storefront's only listing-cand
 
 ### Requirement: Scheme-neutral storefront authorization
 
-A storefront MUST authenticate publisher, buyer, administrator, and configured service-peer requests through `arkhai.market-request-signature.v2` and MUST authorize complete principals against explicit roles and durable subject bindings selected by route, subject, and site context. Each state-changing proof MUST bind the caller role and principal, method, semantic operation, resource, request ID, timestamp, and canonical body hash. The storefront MUST reserve `(principal, request_id)` durably and atomically before route dispatch, reject changed reuse, and return or resume the recorded outcome for an exact retry without executing a conflicting mutation. It MUST NOT fall back from missing or invalid principal headers to an address in the body, configuration, query, listing, negotiation record, administrator key, or private-key field.
+A storefront MUST authenticate publisher, buyer, administrator, and configured service-peer requests through the `arkhai.market-request-signature.v3` profile and MUST authorize complete principals against explicit roles and durable subject bindings selected by route, subject, and site context. Each proof MUST bind the caller role and principal, method, semantic operation, resource, audience, request ID, origin, signing instant, and body digest. The storefront MUST reserve `(principal, request_id)` durably and atomically before route dispatch, reject changed reuse, and resolve an exact retry as the route's declared exact-retry resolution says, never executing a conflicting mutation. It MUST NOT fall back from missing or invalid principal headers to an address in the body, configuration, query, listing, negotiation record, administrator key, or private-key field.
 
 #### Scenario: Body claims the expected buyer address
 
@@ -421,18 +421,23 @@ A storefront MUST authenticate publisher, buyer, administrator, and configured s
 
 #### Scenario: Exact administrator retry follows a lost acknowledgement
 
-- **WHEN** an administrator re-signs the same semantic mutation with the same principal and request ID after losing the response
-- **THEN** the storefront returns or resumes the reserved operation outcome without dispatching a conflicting mutation
+- **WHEN** an administrator re-signs the same `admin_force_accept_negotiation` request with the same principal, request ID and origin after losing the response, within the retention
+- **THEN** the storefront returns the recorded outcome without dispatching a conflicting mutation
+
+#### Scenario: Exact retry of an administrator setter
+
+- **WHEN** an administrator re-signs the same `admin_pause_listing` request after losing the response, the listing has been resumed since, and the retry arrives within the retention
+- **THEN** the storefront answers the pause's recorded outcome under a fresh signed response without running it again, and the listing stays resumed
 
 #### Scenario: A request ID is reused with changed content
 
-- **WHEN** an authenticated caller reuses its request ID with a different body, role, operation, or resource
+- **WHEN** an authenticated caller reuses its request ID with a different body, role, operation, resource, or origin
 - **THEN** the storefront rejects the request before handler dispatch and preserves the first reservation
 
 #### Scenario: Storefront acknowledges an authenticated mutation
 
 - **WHEN** an administrator or configured service peer completes an authenticated mutation
-- **THEN** the storefront signs the response over its status, originating request identity, storefront principal, timestamp, and canonical body
+- **THEN** the storefront signs the response over its status, the request binding, storefront principal, signing instant, and body digest
 
 ### Requirement: Storefront authorization bindings are durable
 
@@ -2053,8 +2058,9 @@ asking rate. An entry naming a shape the pool does not publish has no effect and
 be reported in the storefront's system status.
 
 A storefront MUST publish only a complete rate: all three fields present, `amount`
-exact positive decimal text without an exponent, `asset` a trimmed non-empty opaque
-identifier, and `period` a unit this version accepts, which is `hour` alone.
+exact positive decimal text without an exponent, `asset` an opaque identifier matching
+the asset pattern the asking-rate contract declares ("A storefront publishes only asking-rate assets
+the registry admits"), and `period` a unit this version accepts, which is `hour` alone.
 
 The asking rate MUST NOT participate in any shape digest or derivation identity.
 
@@ -2095,7 +2101,7 @@ price the same shape, or when any entry's amount, asset, or period is invalid.
 
 An unreadable declaration MUST NOT fall through to a lower tier or to no rate. An
 absent declaration and a malformed one are different: falling through would silently
-drop a price the seller believes they advertised. A declaration stated as `null`,
+drop a price the seller believes they advertised ([`adversarial-design.md`, "Omission states no commitment"](../../../docs/guidance/engineering/adversarial-design.md#omission-states-no-commitment)). A declaration stated as `null`,
 for the whole `asking_rates` key or for one offering mode, is malformed, not absent.
 
 #### Scenario: A declaration names an unknown shape field
@@ -3439,31 +3445,69 @@ support for setup delivery end and the composition's declaration sets `setup` fo
 - **WHEN** a recurring clause states a setup amount and the composition's declaration for its mechanism has `setup = false`
 - **THEN** that option is omitted with a diagnostic and the listing's other options publish
 
-### Requirement: A compute option's delivery deadline is its pool's, else its clause's
+### Requirement: A compute option's delivery deadline is its clause's, capped at its pool's
 
 A compute option whose mechanism has a lifecycle adapter MUST publish
-`lifecycle.delivery_deadline_seconds`: the value the composition's pool port gives for the
-candidate's site and pool when it gives one, else the payments clause's configured
-`delivery_deadline_seconds`, which the clause's mechanism reads. A compute
-option with neither MUST publish without the term and with the diagnostic "a default buyer
-refuses this option: no delivery deadline". On such an option the adjudication's
-`dispute_window_seconds` MUST be at least the delivery deadline plus the authority's advertised
-minimum window, and derivation MUST refuse an option whose window is shorter.
+`lifecycle.delivery_deadline_seconds`: the payments clause's configured
+`delivery_deadline_seconds`, however the clause was resolved, never above the value the
+composition's pool port gives for the candidate's site and pool; where the clause configures
+none, the pool port's value. Both compute compositions MUST supply the port with the
+delivery deadline the site projects for the pool, and MUST apply this rule through one shared
+function on the once and the recurring path. The projected deadline's reader MUST distinguish
+a positive whole number of seconds, absence, and a present value it cannot read — zero, a
+negative, a string, a boolean or any other kind — which is not an omission: it MUST make the
+pool unresolvable as an unreadable pool declaration does, so the storefront holds what it
+derived for that pool, neither withdrawing nor refreshing it, and reports the problem through
+publication's diagnostics, while the site's other pools publish. Where a clause's value is lowered to the pool's,
+publication MUST report it through its diagnostics, naming the site, the pool, the mechanism,
+the configured value and the value published. A compute option with neither MUST publish
+without the term and with the diagnostic "a default buyer refuses this option: no delivery
+deadline". On an option that publishes a delivery deadline, the adjudication's
+`dispute_window_seconds` MUST be at least that deadline plus the authority's advertised
+minimum window, and derivation MUST refuse such an option whose window is shorter, on either
+path, by omitting that option alone, with a diagnostic, while the candidate's other options
+publish.
 
 #### Scenario: A clause states a deadline and the pool port gives none
 
 - **WHEN** a payments clause configures `delivery_deadline_seconds` 1200 and the composition's pool port returns none
 - **THEN** the published compute option carries `lifecycle.delivery_deadline_seconds` 1200
 
+#### Scenario: The pool's value is above the clause's
+
+- **WHEN** the pool port returns 1800 and the clause configures 1200
+- **THEN** the published option carries 1200 and nothing is reported
+
 #### Scenario: The pool port gives a deadline
 
 - **WHEN** the pool port returns 900 and the clause configures 1200
-- **THEN** the published option carries 900, so the site and the published term agree
+- **THEN** the published option carries 900, so no commit is refused for asking more than the pool gives, and publication reports that the clause's 1200 was lowered to 900
+
+#### Scenario: The clause states no deadline
+
+- **WHEN** the pool port returns 1800 and the clause configures no deadline
+- **THEN** the published option carries 1800
+
+#### Scenario: The projected deadline cannot be read
+
+- **WHEN** a site's projection carries `delivery_deadline_seconds` `"1800"`, a string, for one pool, and valid metadata for another
+- **THEN** the first pool is unresolvable: its listing is held as last derived, and the cycle's diagnostics name the pool and its unreadable deadline, never publishing the clause's deadline uncapped
+- **AND** the other pool's listing publishes
 
 #### Scenario: The dispute window ends before the deadline can be filed on
 
 - **WHEN** a compute option's deadline is 1200 seconds, the authority's minimum window 3600 and its `dispute_window_seconds` 4000
 - **THEN** derivation refuses the option with "the dispute window ends before the delivery deadline can be filed on"
+
+#### Scenario: A once-only option's window cannot cover the pool's deadline
+
+- **WHEN** a candidate's once-only payments clause configures no deadline, the pool port returns 7200 and the clause's dispute window is shorter than 7200 seconds plus the authority's minimum
+- **THEN** that option is omitted with `dispute_window_before_delivery_deadline` in the cycle's report, and the candidate's options under its other mechanisms still publish
+
+#### Scenario: A once option with no deadline and a window short of the authority's minimum
+
+- **WHEN** a candidate's once-only payments clause configures no deadline, the pool port returns none and the clause's dispute window is shorter than the authority's minimum
+- **THEN** the whole candidate is refused as `payload_unbuildable`, since the per-option refusal covers only a window short of a published deadline
 
 ### Requirement: Compute settlement clauses resolve from one shared source
 
@@ -3567,32 +3611,51 @@ A storefront — VM, bare metal, or API credits — MUST refuse a request signed
 - **WHEN** the administrator reads a listing's negotiations on any storefront through the canonical storefront client
 - **THEN** the signed response lists them
 
+### Requirement: A storefront publishes only asking-rate assets the registry admits
+
+A storefront MUST check each asking rate it would publish against the asset pattern the asking-rate contract declares, `^[A-Za-z0-9:._-]{1,66}$`, the registry's own, before publishing. An asking-rate declaration or override naming an asset outside it MUST be unreadable and hold its pool, and no listing carrying such an asking rate may be published. A family rate's asset and a settlement option's price asset are its settlement mechanism's, such as `USD/6`, and the pattern MUST NOT be applied to them.
+
+#### Scenario: A declared asset carries a space
+
+- **WHEN** a pool's asking-rate entry names the asset `US dollar`
+- **THEN** that pool's listings are held and the storefront reports the declaration unreadable
+
+#### Scenario: A declared asset is a currency code
+
+- **WHEN** a pool's asking-rate entry names the asset `USD`
+- **THEN** the storefront publishes the listing with that rate
+
+#### Scenario: Family rates are in a mechanism's scaled asset
+
+- **WHEN** a shape-priced pool settled through the Arkhai payments mechanism states its family rates in `USD/6`
+- **THEN** the storefront publishes the listing with its rate structure and option prices in `USD/6`
+
 ## Evidence
 
 - Canonical listing, negotiation, settlement, fulfillment, and stage-log principals: `core/storefront/tests/unit/test_settle_identity_models.py`, `test_sqlite_client_escrow_fulfillment_identity.py`, and `test_stage_log_identity.py`.
-- Version 2 body binding, durable replay classification, exact-retry outcome recovery, and signed responses: `core/storefront/tests/unit/test_auth.py`, `domains/vms/storefront/tests/unit/test_service_peer_identity.py`, and `domains/vms/storefront/tests/integration/test_admin_api.py`.
-- Durable administrator/service-peer ownership and two-proof rotation lifecycle: `core/storefront/tests/integration/test_identity_authority.py`, `test_identity_lifecycle.py`, and `domains/vms/storefront/tests/unit/test_identity_dispatch.py`.
+- Body binding, durable replay classification, exact-retry outcome recovery, and signed responses: `kit/authenticated-requests/tests/integration/test_admission.py`, `core/storefront/tests/integration/test_admission.py`, and `domains/vms/storefront/tests/integration/test_admin_api.py`.
+- Durable administrator/service-peer ownership and two-proof rotation lifecycle: `core/storefront/tests/integration/test_identity_authority.py`, `test_identity_lifecycle.py`, and `core/storefront/tests/integration/test_service_peers.py`.
 - Projection-backed candidate derivation is the only path, with no setting that selects another: `domains/vms/storefront/tests/unit/test_config_loader.py::test_settings_toml_provides_baseline_defaults`, `domains/vms/storefront/tests/integration/test_reconciler_projection.py`, and `test_reconciler_derivation.py`.
 - The storefront holds no physical-resource authority — no physical-resource route, no local inventory read by status or publication, and the retired inventory tables dropped by the chain: `domains/vms/storefront/tests/unit/test_server_app_composition.py::test_the_storefront_mounts_no_physical_resource_route` and `domains/vms/storefront/tests/integration/test_migration_chain.py`; retired settings refused at render and edit: `helm/charts/storefront/tests/test_render.py` and `domains/vms/storefront/tests/unit/cli/test_config.py`.
 - Generic publication source, runner, and plugin discovery: `core/storefront/tests/unit/test_publication_sources.py`, `test_publication_runner.py`, and `test_publication_plugins.py`.
 - Registry fan-out and publication persistence: `core/storefront/tests/unit/test_registry_publication.py` and `domains/vms/storefront/tests/unit/test_publications_wiring.py`.
-- Domain-runtime bundle and VM wiring: `core/storefront/tests/unit/test_domain_runtime.py` and `domains/vms/storefront/tests/unit/test_domain_runtime_wiring.py`.
+- Domain-runtime bundle and VM wiring: `domains/vms/storefront/tests/unit/test_domain_runtime_wiring.py`.
 - Global pause state: `domains/vms/storefront/tests/unit/test_order_pause_state.py` and `tests/integration/test_admin_api.py`.
 - Status reports per-site projection state and no resource count: `domains/vms/storefront/tests/unit/services/test_system_service.py`, `domains/vms/storefront/tests/integration/test_admin_api.py`, `domains/bare_metal/storefront/tests/test_http_system.py`, and `e2e-tests/tests/smoke/test_storefront_smoke.py`.
 - Site-scoped derivation keys and collision resistance (VM and bare-metal): `domains/vms/storefront/tests/unit/test_reconciler.py`; a bare-metal listing is keyed by the common binding's derivation key, whose source identity includes the pool: `domains/bare_metal/tests/test_storefront_publication.py` and `domains/bare_metal/storefront/tests/test_publication_cycle.py`.
-- Site-pinned claim routing, including the collision case placement policy would otherwise choose wrongly: `core/storefront/tests/unit/test_aggregation.py`. Mapped-listing routing reached through the real admin, negotiation-hold, and settlement/fulfillment entry points: `domains/vms/storefront/tests/integration/test_admin_api.py`, `domains/vms/storefront/tests/integration/test_negotiate_controller.py`, `domains/vms/storefront/tests/integration/test_vm_delivery_path.py`, and `domains/vms/storefront/tests/unit/test_settlement_jobs.py`.
+- Site-pinned claim routing, including the collision case placement policy would otherwise choose wrongly: `core/storefront/tests/unit/test_aggregation.py`. Mapped-listing routing reached through the real admin, negotiation-hold, and settlement/fulfillment entry points: `domains/vms/storefront/tests/integration/test_admin_api.py`, `domains/vms/storefront/tests/integration/test_negotiate_controller.py`, and `domains/vms/storefront/tests/integration/test_vm_delivery_path.py`.
 - Domain-owned listing-cardinality resolution, bucket-sourced fungible candidates, multi-member specific-resource derivation, the resource-keyed derivation-key collision fix, and the live (never persisted) hold-preference cap: `domains/vms/storefront/tests/unit/test_reconciler.py`, `domains/vms/storefront/tests/unit/test_listing_cardinality_mode.py`, `domains/vms/storefront/tests/unit/test_sync_negotiation_hold_cap.py`, `domains/vms/storefront/tests/unit/test_remote_capacity_client.py`, and `domains/bare_metal/storefront/tests/test_publication_cycle.py`.
-- Region/SLA hint resolution (including SLA's storefront-wide trust gate) and negotiation-floor pricing-policy precedence: `domains/vms/storefront/tests/unit/test_pool_descriptors.py`, `domains/vms/storefront/tests/unit/test_pricing_resolution.py`, `domains/vms/storefront/tests/unit/test_reconciler.py`, and `domains/vms/storefront/tests/unit/test_cli_publish_helpers.py::TestPoolHintResolutionSettings`.
+- Region/SLA hint resolution (including SLA's storefront-wide trust gate) and negotiation-floor pricing-policy precedence: `domains/vms/storefront/tests/unit/test_pool_descriptors.py`, `domains/vms/storefront/tests/unit/test_pricing_resolution.py`, and `domains/vms/storefront/tests/unit/test_reconciler.py`.
 - Structured publication defaults and preview-first, typed, backed-up atomic migration with ambiguity refusal: `domains/vms/storefront/tests/unit/test_config_loader.py` and `test_publication_migration.py`.
 - Complete bare-metal seller composition, immutable listing/thread binding, selected-site lifecycle, result redaction, restart, and contribution wiring: `domains/bare_metal/storefront/tests/test_http_negotiation.py`, `test_persistence.py`, `integration/test_delivery_path.py`, `test_site_clients.py`, `test_domain_runtime.py`, and `test_app_composition.py`.
 - Every VM listing is a listing shape — the override, hint, and default-generator sources, per-model default shapes, and publishing exactly the declared quantities: `domains/vms/storefront/tests/unit/test_reconciler.py` (`TestListingShapes`, `TestStorefrontOverrideTier`), `domains/vms/domain/tests/test_shape_generation.py`, `test_storefront_adapter.py`, and `domains/vms/storefront/tests/integration/test_publication_loop.py`. A shape's declared quantities, not pool defaults, size the VM: `domains/vms/provisioning/adapter/tests/unit/test_vm_fulfillment_plan.py` (`TestSizingPrecedence`).
 - Shape feasibility agrees with the site ledger on declared and available capacity, members, and buckets: `domains/vms/storefront/tests/integration/test_shape_feasibility.py`.
 - Shape-bearing derivation identity and the seller-state carry-over across it, reported through system status: `domains/vms/storefront/tests/integration/test_listing_identity_carryover.py` and `test_publication_loop.py`.
-- Storefront pool overrides — the kit's store, reader, write check, status, and signed-resource contract: `kit/pool-overrides/tests/unit/` and `kit/pool-overrides/tests/integration/`; through the storefront app and its typed clients, including a non-home site, refused writes, and commercial terms reaching a listing: `domains/vms/storefront/tests/integration/test_pool_overrides_api.py`; a home-site pool ignoring a retained legacy record: `domains/vms/storefront/tests/integration/test_reconciler_derivation.py`; the VM vocabulary: `domains/vms/storefront/tests/unit/test_vm_pool_override_contribution.py`; the administrator contract: `domains/vms/storefront/tests/unit/test_identity_dispatch.py`.
+- Storefront pool overrides — the kit's store, reader, write check, status, and signed-resource contract: `kit/pool-overrides/tests/unit/` and `kit/pool-overrides/tests/integration/`; through the storefront app and its typed clients, including a non-home site, refused writes, and commercial terms reaching a listing: `domains/vms/storefront/tests/integration/test_pool_overrides_api.py`; a home-site pool ignoring a retained legacy record: `domains/vms/storefront/tests/integration/test_reconciler_derivation.py`; the VM vocabulary: `domains/vms/storefront/tests/unit/test_vm_pool_override_contribution.py`; the administrator contract: `domains/vms/storefront/tests/integration/test_administrator_reach.py`.
 - A site whose projection is not held holds its listings, and an empty projection derives nothing: `domains/vms/storefront/tests/integration/test_reconciler_projection.py` and `test_pool_overrides_api.py`.
 - A VM pool that states no region is held by publication and reported, its published listings stay open, and availability reconciliation still closes a sold-out one: `domains/vms/storefront/tests/integration/test_publication_loop.py` and `test_reconciler_projection.py`.
 - An operation that changes a site's capacity refreshes that site before reconciling inline: `domains/vms/storefront/tests/integration/test_pool_overrides_api.py` and `e2e-tests/tests/e2e/roles/scenarios/vms/test_compute_dynamic_listings.py`.
-- Asking rates through each storefront app and its typed clients — declared and override rates reaching the listing a buyer reads, an empty override withholding a rate, in-place refresh, independence from settlement rates, each seller site's rate reaching only its own listing, and holds on an unreadable declaration or a bound conflict: `domains/vms/storefront/tests/integration/test_pool_overrides_api.py` and `domains/bare_metal/storefront/tests/test_http_publication_rates.py`; resolution and the edge matrix: `kit/resource-pools/tests/unit/test_asking_rates.py`, `domains/vms/storefront/tests/integration/test_reconciler_projection.py`, and `domains/bare_metal/storefront/tests/test_publication_cycle.py`; across running services: `e2e-tests/tests/e2e/roles/scenarios/bare_metal/test_bare_metal_publication.py` (stages 05b–05d).
+- Asking rates through each storefront app and its typed clients — declared and override rates reaching the listing a buyer reads, an empty override withholding a rate, in-place refresh, independence from settlement rates, each seller site's rate reaching only its own listing, and holds on an unreadable declaration or a bound conflict: `domains/vms/storefront/tests/integration/test_pool_overrides_api.py` and `domains/bare_metal/storefront/tests/test_http_publication_rates.py`; resolution and the edge matrix: `kit/resource-pools-contracts/tests/unit/test_asking_rate_resolution.py`, `domains/vms/storefront/tests/integration/test_reconciler_projection.py`, and `domains/bare_metal/storefront/tests/test_publication_cycle.py`; across running services: `e2e-tests/tests/e2e/roles/scenarios/bare_metal/test_bare_metal_publication.py` (stages 05b–05d).
 - Bare metal's pool overrides — the route service, the administrator routes and their refusals, override status read from the site's held resource-pool projection (unknown until a poll holds the site), effective lease bounds, and the command: `kit/pool-overrides/tests/unit/test_route_service.py`; `domains/bare_metal/storefront/tests/test_pool_overrides_api.py`, whose `test_status_follows_the_held_projection_of_the_overrides_site` and `test_status_is_unknown_until_a_poll_holds_the_site` prove the status; `test_pool_override_terms.py` and `test_publication_cycle.py` for the lease bounds; and `test_pool_override_cli.py`.
 - Listing shapes end to end — a stated shape discovered by a memory query, reserved at its declared quantities, and replaced through a storefront override; and a pool stating a constrained shape publishing its base shape, with no constraint reaching the storefront's or the registry's listing: `e2e-tests/tests/e2e/roles/scenarios/vms/test_listing_shapes.py` (stage 08 for constraints).
 - A VM listing's admissibility per listing — splitting stated shapes, resolving each against the configured default with labelled tiers, an override not inheriting the hint's constraints, and identity over the base shape: `domains/vms/storefront/tests/unit/test_listing_shape_resolution.py`; the generator bounded by the configured default: `domains/vms/domain/tests/test_shape_generation.py`. Withholding an inadmissible offer, closing a listing whose policy cannot be computed while the pool's others publish, holding an unreadable base shape, the reports, and rate holds not reopening an excluded listing: `domains/vms/storefront/tests/integration/test_reconciler_derivation.py` (`TestShapeAdmissibility`, cases in `tests/_reconciler_cases.py`) and `test_reconciler_projection.py`.
@@ -3602,7 +3665,7 @@ A storefront — VM, bare metal, or API credits — MUST refuse a request signed
 - Common multi-domain listing bindings, collision-safe derivation, frozen publication sources, and exact public mode: `core/storefront/tests/integration/test_domain_bindings.py`, `core/storefront/tests/unit/test_publication_runner.py`, `test_publication_plugins.py`, and `domains/vms/storefront/tests/unit/test_publication_wiring.py`.
 - Retiring registry listings a storefront does not hold open — the cross-registry client's paged per-registry read and its per-registry failure: `core/storefront/tests/unit/test_multi_registry_publisher_listings.py`; the held set: `core/storefront/tests/integration/test_open_listing_ids.py`; the sweep's decisions, preview, unreachable registry, and refused close: `kit/capacity-publication/tests/unit/test_registry_sweep.py`; each storefront's pass, a held listing and another offering mode's left open: `domains/vms/storefront/tests/integration/test_publication_loop.py` (`test_a_cycle_closes_registry_listings_the_storefront_does_not_hold`, `test_a_listing_held_through_a_site_outage_stays_open_at_the_registry`), `domains/bare_metal/storefront/tests/test_publication_cycle.py`, and `domains/apicredits/storefront/tests/integration/test_publish_reconcile.py`; the registry paging a publisher's open listings by offset, each stating its offering mode: `core/registry/tests/integration/test_listings.py::TestListPublisherListings::test_open_listings_page_by_offset_to_the_end`.
 - Publication through the storefront app — the loop's cycle, dry run, and pause; unbacked and backed derivation; refresh, close, hold, and reopen; the two-domain registry; backed-only capacity events; publish-then-negotiate; round zero's inventory guard; and each registry's outcome and convergence: `domains/vms/storefront/tests/integration/test_publication_loop.py`, with the app in `domains/vms/storefront/tests/publication_app.py`.
-- Joint per-generation reading of pool declarations, including the older-producer rule and an empty generation: `kit/resource-pools/tests/unit/test_site_declarations.py`. The projection's shape on both sides of the site boundary: `kit/site-client/src/market_site_client/fixtures/resource_pools.py`, validated in `provisioning/compute/service/tests/integration/test_capacity_api.py` and built by the storefront's publication tests.
+- Joint per-generation reading of pool declarations, including the older-producer rule and an empty generation: `kit/resource-pools-contracts/tests/unit/test_site_declarations.py`. The projection's shape on both sides of the site boundary: `kit/site-client/src/market_site_client/fixtures/resource_pools.py`, validated in `provisioning/compute/service/tests/integration/test_capacity_api.py` and built by the storefront's publication tests.
 - Listing identity, the reconciliation comparison, and availability reconciliation of backed listings only: `domains/vms/storefront/tests/unit/test_listing_comparison.py` and `test_reconciler.py`.
 - Unbacked listings publish only options their domain does not fulfil through capacity: `domains/vms/storefront/tests/unit/test_unbacked_settlement_options.py` and `test_settlement_composition.py`.
 - Each publisher builds only its named contributions: `core/storefront/tests/unit/test_publication_plugins.py` and `domains/vms/storefront/tests/unit/test_publication_wiring.py`.

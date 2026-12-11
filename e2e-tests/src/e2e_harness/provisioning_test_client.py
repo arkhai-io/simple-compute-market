@@ -8,8 +8,9 @@ which each domain mounts under its own prefix: ``vm_rules`` and
 ``bare_metal_rules`` are the family's ``SyncMockRuleClient`` over VM's and
 bare metal's mounts, signing from the declarations each mount yields and
 answering the family's models. The shared ``/test/jobs/*`` observation routes
-are the family's too, and this client signs them itself: their long polls each
-need a timeout of their own, longer than the server's wait.
+are the family's too, and this client signs them itself, under ``kit/identity``'s
+version 3 profile, and verifies each answer against its request: their long
+polls each need a timeout of their own, longer than the server's wait.
 
 Usage::
 
@@ -53,30 +54,18 @@ from arkhai_bare_metal.provisioning_routes import (
 from compute_provisioning_client import SyncComputeProvisioningClient, SyncMockRuleClient
 from compute_provisioning_contracts import (
     MockRouteMount,
-    canonical_provisioning_request_body,
     resolve_provisioning_route_contract,
 )
 from vm_provisioning_operator import VM_MOCK_ROUTE_MOUNT
 from market_identity import (
-    EMPTY_BODY,
-    AuthenticatedResponse,
-    Identity,
-    RequestEnvelope,
-    SignatureProof,
+    MarketRequest,
+    RequestBinding,
     Signer,
     TrustedIdentitySet,
-    canonical_body_hash,
-    sign_request,
-    verify_response,
+    encode_query,
+    sign_market_request,
+    verify_market_response,
 )
-
-SIGNATURE_VERSION_HEADER = "X-Market-Signature-Version"
-IDENTITY_SCHEME_HEADER = "X-Market-Identity-Scheme"
-IDENTITY_IDENTIFIER_HEADER = "X-Market-Identity-Identifier"
-ROLE_HEADER = "X-Market-Role"
-REQUEST_ID_HEADER = "X-Market-Request-ID"
-TIMESTAMP_HEADER = "X-Market-Timestamp"
-SIGNATURE_HEADER = "X-Market-Signature"
 
 log = logging.getLogger(__name__)
 
@@ -161,47 +150,38 @@ class ProvisioningTestClient:
         path: str,
         *,
         query: dict[str, Any] | None = None,
-    ) -> tuple[dict[str, str], str, str, str]:
-        """Build v2 authentication headers for one bodiless request.
+    ) -> tuple[dict[str, str], str, RequestBinding]:
+        """Sign one bodiless request: its headers, the query suffix it is sent
+        with, and the binding its answer is verified against.
 
         The operation, resource, and required role all come from the family's
         route contract rather than being restated here, so this client cannot
-        drift from the table the service authorizes against. Query values are
-        stringified because that is how they reach the service, and the signed
-        body must match what the service recomputes.
+        drift from the table the service authorizes against. The query is
+        encoded once, by the profile's encoding, and sent exactly as signed;
+        the request is addressed to the service's expected principals.
         """
-        contract, resource = resolve_provisioning_route_contract(
-            method, path, EMPTY_BODY
+        contract, resource = resolve_provisioning_route_contract(method, path)
+        suffix = encode_query(
+            (key, str(value)) for key, value in (query or {}).items() if value is not None
         )
-        canonical_query = {
-            key: str(value) for key, value in (query or {}).items() if value is not None
-        }
-        canonical = canonical_provisioning_request_body(
-            method, path, EMPTY_BODY, query=canonical_query
+        now = injected_time.now()
+        request = MarketRequest(
+            method=method,
+            role=contract.required_role,
+            operation=contract.operation,
+            resource=resource,
+            request_id=uuid.uuid4().hex,
+            origin=now,
         )
-        request_id = uuid.uuid4().hex
-        authenticated = sign_request(
+        signed = sign_market_request(
             signer=self._signer,
-            envelope=RequestEnvelope(
-                role=contract.required_role,
-                principal=self._signer.identity,
-                method=method.upper(),
-                operation=contract.operation,
-                resource=resource,
-                request_id=request_id,
-                timestamp=injected_time.now(),
-                body_hash=canonical_body_hash(canonical),
-            ),
+            request=request,
+            body=b"",
+            created=now,
+            query=suffix,
+            audience=self._expected_authorities,
         )
-        return {
-            SIGNATURE_VERSION_HEADER: authenticated.protocol,
-            IDENTITY_SCHEME_HEADER: authenticated.principal.scheme.value,
-            IDENTITY_IDENTIFIER_HEADER: authenticated.principal.identifier,
-            ROLE_HEADER: authenticated.role,
-            REQUEST_ID_HEADER: authenticated.request_id,
-            TIMESTAMP_HEADER: str(authenticated.timestamp),
-            SIGNATURE_HEADER: authenticated.proof.value,
-        }, request_id, contract.operation, resource
+        return signed.headers, suffix, request.binding
 
     def close(self) -> None:
         self._family.close()
@@ -218,84 +198,45 @@ class ProvisioningTestClient:
     # ------------------------------------------------------------------
 
     def _get(self, path: str, *, params: dict | None = None, timeout: float | None = None) -> dict:
-        headers, request_id, operation, resource = self._signed(
-            "GET", path, query=params
-        )
+        headers, suffix, binding = self._signed("GET", path, query=params)
         resp = self._client.get(
-            path,
-            params={k: str(v) for k, v in (params or {}).items()},
+            path + suffix,
             timeout=timeout or self._timeout,
             headers=headers,
         )
-        body = self._verify(
-            resp, method="GET", operation=operation,
-            resource=resource, request_id=request_id,
-        )
+        body = self._verify(resp, binding)
         if resp.status_code >= 400:
             raise ProvisioningTestClientError(
                 f"GET {self._base}{path} returned {resp.status_code}: {resp.text[:200]}"
             )
         return body
 
-    def _verify(
-        self,
-        resp: httpx.Response,
-        *,
-        method: str,
-        operation: str,
-        resource: str,
-        request_id: str,
-    ) -> Any:
+    def _verify(self, resp: httpx.Response, binding: RequestBinding) -> Any:
         """Verify the service's response proof before reading the body.
 
         A refusal is authenticated too, so this runs before the status check:
         an unverified 4xx is not trustworthy evidence about why the call failed.
         """
-        body = resp.json() if resp.content else EMPTY_BODY
-        try:
-            principal = Identity(
-                scheme=resp.headers[IDENTITY_SCHEME_HEADER],
-                identifier=resp.headers[IDENTITY_IDENTIFIER_HEADER],
-            )
-            authenticated = AuthenticatedResponse(
-                protocol=resp.headers[SIGNATURE_VERSION_HEADER],
-                role=resp.headers[ROLE_HEADER],
-                principal=principal,
-                method=method,
-                operation=operation,
-                resource=resource,
-                request_id=resp.headers[REQUEST_ID_HEADER],
-                timestamp=int(resp.headers[TIMESTAMP_HEADER]),
-                status=resp.status_code,
-                body_hash=canonical_body_hash(body),
-                proof=SignatureProof(
-                    scheme=principal.scheme,
-                    value=resp.headers[SIGNATURE_HEADER],
-                ),
-            )
-        except (KeyError, TypeError, ValueError) as exc:
+        if "signature" not in resp.headers:
             raise ProvisioningTestClientError(
-                f"{method} {self._base}{resp.request.url.path} returned "
-                f"{resp.status_code} without usable response authentication"
-            ) from exc
-        result = verify_response(
-            authenticated,
-            body=body,
+                f"{binding.method} {self._base}{resp.request.url.path} returned "
+                f"{resp.status_code} without response authentication"
+            )
+        result = verify_market_response(
+            status=resp.status_code,
+            headers=resp.headers,
+            body=resp.content,
+            request=binding,
+            expected_principals=self._expected_authorities,
             now=injected_time.now(),
             max_skew=self._max_timestamp_skew,
-            expected_role="service",
-            expected_principals=self._expected_authorities,
-            expected_method=method,
-            expected_operation=operation,
-            expected_resource=resource,
-            expected_request_id=request_id,
         )
         if not result.verified:
             raise ProvisioningTestClientError(
-                f"{method} {self._base}{resp.request.url.path} response failed "
-                f"verification: {getattr(result, 'reason', 'unverified')}"
+                f"{binding.method} {self._base}{resp.request.url.path} response failed "
+                f"verification: {result.code.value}"
             )
-        return body
+        return resp.json() if resp.content else None
 
     # ------------------------------------------------------------------
     # Job observation

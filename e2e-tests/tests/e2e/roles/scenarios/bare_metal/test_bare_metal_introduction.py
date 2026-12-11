@@ -3,14 +3,16 @@
 Against a mock-profile site, the bare-metal storefront, and its registry: the
 site's operator declares one pool with two whole hosts, and a storefront pool
 override offers that pool by introduction alone. A buyer discovers each
-listing, negotiates it, and reveals the introduction through the production
-buyer's own transport, reading the retention window on the storefront's
-public readiness before committing a contact and again in the reveal. The
-scenario ends with an operator deleting the first introduction's payloads. The
-held retention sweep is defined by its window passing, which no stage waits
-for: the storefronts' integration tests prove it, back-dating a reveal and
-stepping the held sweep
-(`domains/bare_metal/storefront/tests/test_http_introductions.py`).
+listing, negotiates it, and reveals the introduction through the
+contact-exchange kit's buyer client over the buyer's storefront client, the
+pair the production buyer's commands use, reading the retention window on the
+storefront's public readiness before committing a contact and again in the
+reveal. An operator then deletes the first introduction's payloads, and the
+scenario ends with the buyer ending the second: the storefront deletes both
+parties' contacts and a further read answers the deleted outcome. The held
+retention sweep is defined by its window passing, which no stage waits for: the
+storefronts' integration tests prove it, back-dating a reveal and stepping the
+held sweep (`domains/bare_metal/storefront/tests/test_http_introductions.py`).
 
 Two hosts rather than one listing taken twice: each whole host is one exclusive
 unit, so each introduction gets a listing of its own. Re-delivery is a command
@@ -27,8 +29,12 @@ from typing import Any
 
 import injected_time
 import pytest
-from core_buyer.introductions import IntroductionPayloadsDeleted, IntroductionTransport
-from market_contact_exchange import SyncIntroductionAdminClient
+from market_contact_exchange import (
+    INTRODUCTION_PAYLOADS_DELETED,
+    IntroductionPayloadsDeleted,
+    SyncIntroductionAdminClient,
+    SyncIntroductionBuyerClient,
+)
 from market_identity import Identity, TrustedIdentitySet, create_signer
 from market_pool_overrides import SyncPoolOverrideClient
 from market_settlement_runtime import derive_obligation_ref
@@ -47,6 +53,8 @@ pytestmark = [
     # stack.
     pytest.mark.usefixtures(
         "storefront_loops_held", "fulfillment_convergence_held", "lease_watchdog_held",
+        "event_delivery_held", "capacity_reservation_watchdog_held",
+        "registry_loops_held",
     ),
     pytest.mark.e2e_bare_metal_introduction,
 ]
@@ -95,15 +103,9 @@ def buyer_storefront():
 
 
 @pytest.fixture(scope="module")
-def introductions() -> IntroductionTransport:
-    """The production buyer's introduction transport."""
-    signer = create_signer(lane_setting("buyer_scheme"), lane_setting("buyer_credential"))
-    return IntroductionTransport(
-        seller_url=lane_setting("storefront_url"),
-        principal=signer.identity,
-        signer=signer,
-        resolve_seller_principals=_storefront_principals,
-    )
+def introductions(buyer_storefront) -> SyncIntroductionBuyerClient:
+    """The buyer's introduction client, over the buyer's storefront client."""
+    return SyncIntroductionBuyerClient(buyer_storefront)
 
 
 def _storefront_principals() -> TrustedIdentitySet:
@@ -243,7 +245,7 @@ class TestStage02_Reveal:
         self,
         bare_metal_registry,
         buyer_storefront,
-        introductions: IntroductionTransport,
+        introductions: SyncIntroductionBuyerClient,
         state: IntroductionState,
     ):
         require_state(state, "listing_ids")
@@ -271,15 +273,13 @@ class TestStage02_Reveal:
             obligation_ref = derive_obligation_ref(
                 negotiation_id, 0, accepted["settlement_plan"]["obligations"][0]
             )
-            revealed = introductions.start(
-                negotiation_id=negotiation_id,
-                obligation_ref=obligation_ref,
-                contact_payload=dict(BUYER_CONTACT),
+            revealed = introductions.start_introduction(
+                obligation_ref, negotiation_id=negotiation_id, contact_payload=BUYER_CONTACT
             )
-            assert revealed["revealed"] is True
-            assert revealed["counterparty_contact"] == _seller_contact()
+            assert revealed.revealed is True
+            assert revealed.counterparty_contact == _seller_contact()
             # The reveal discloses the same window readiness did.
-            assert revealed["retention"] == state.disclosure
+            assert revealed.retention == state.disclosure
             state.negotiations.append(negotiation_id)
             state.obligation_refs.append(obligation_ref)
         state.revealed = True
@@ -289,7 +289,7 @@ class TestStage03_OperatorDeletion:
     def test_03_an_operator_deletes_one_introduction(
         self,
         bare_metal_storefront_admin,
-        introductions: IntroductionTransport,
+        introductions: SyncIntroductionBuyerClient,
         state: IntroductionState,
     ):
         require_state(state, "revealed")
@@ -303,13 +303,38 @@ class TestStage03_OperatorDeletion:
         assert deleted.redacted is True
         assert deleted.payloads_deleted_at
         with pytest.raises(IntroductionPayloadsDeleted) as on_read:
-            introductions.read(obligation_ref=first)
+            introductions.read_introduction(first)
         assert on_read.value.payloads_deleted_at == deleted.payloads_deleted_at
         # A fresh start, not an exact replay, reveals nothing either.
         with pytest.raises(IntroductionPayloadsDeleted):
-            introductions.start(
-                negotiation_id=state.negotiations[0],
-                obligation_ref=first,
-                contact_payload=dict(BUYER_CONTACT),
+            introductions.start_introduction(
+                first, negotiation_id=state.negotiations[0], contact_payload=BUYER_CONTACT
             )
         state.operator_deleted = True
+
+
+class TestStage04_BuyerEnd:
+    def test_04_the_buyer_ends_the_other_introduction_for_both_parties(
+        self,
+        introductions: SyncIntroductionBuyerClient,
+        state: IntroductionState,
+    ):
+        """The buyer ends contact access to the introduction the operator left
+        revealed: the storefront deletes both parties' contacts, a further read
+        answers the deleted outcome, and ending again converges on the same
+        deletion."""
+        require_state(state, "operator_deleted")
+        negotiation_id, obligation_ref = state.negotiations[1], state.obligation_refs[1]
+        # Deleting the first introduction left this one revealed.
+        assert introductions.read_introduction(obligation_ref).revealed is True
+
+        ended = introductions.end_introduction(obligation_ref, negotiation_id=negotiation_id)
+
+        assert ended.code == INTRODUCTION_PAYLOADS_DELETED, ended
+        assert ended.payloads_deleted_at, ended
+        with pytest.raises(IntroductionPayloadsDeleted) as on_read:
+            introductions.read_introduction(obligation_ref)
+        assert on_read.value.obligation_ref == obligation_ref
+        assert on_read.value.payloads_deleted_at == ended.payloads_deleted_at
+        again = introductions.end_introduction(obligation_ref, negotiation_id=negotiation_id)
+        assert again.payloads_deleted_at == ended.payloads_deleted_at, again
