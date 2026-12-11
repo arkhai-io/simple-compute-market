@@ -1,8 +1,34 @@
 # Design
 
+*Archived 2026-12-11 as delivered in part, with `--skip-specs`, in a documentation pass
+with no closeout review; `proposal.md`'s note says what was built, what other changes
+delivered, what `unify-vm-and-bare-metal-storefronts` makes moot, and where each unbuilt
+item went. This design was written on 2026-08-06 and amended until 2026-11-27, before the
+workflow's design form, and is kept as it stood. The dated lines below correct the
+statements that no longer describe the code. Of its decisions, a full deal per domain,
+fixtures that generalize, and domain-defined teardown are carried out and permanent
+(`test-compatibility`'s "Per-domain end-to-end deal path";
+`docs/guidance/repository/deal-scenarios.md`); the recomposition of API credits was
+carried out by the extraction changes; and the two decisions about bare metal's own
+storefront were overtaken, as their amendments record.*
+
 ## Context
 
 Verified against the tree at planning time; re-verify before implementing.
+
+*2026-12-11:* five of the bullets below no longer hold. **Stacks:** the bare-metal lane
+runs complete deals, among them a mock-provisioned deal, a payment purchase and rate
+servicing (`E2E_BARE_METAL_MODULE` in `e2e-tests/Makefile`), not publication alone.
+**Buyer:** the commands are `list`, `show`, `buy`, `result`, `access`, `end` (with
+`teardown` its deprecated alias), `delivery`, `request-introduction` and the
+`settlement contact` group; there is no `start`, `complete`, `status` or `reclaim`.
+**What bare metal still copies:** nothing of the negotiation lifecycle. The service and
+its four methods are gone, `BareMetalSellerRoundHook` is the policy hook's protocol, and
+the negotiate routes in `api.py` serve the kit negotiation runtime; those routes and the
+listing routes are deleted by `unify-vm-and-bare-metal-storefronts`. **Scenarios:** the
+pipeline also runs `test_bare_metal_mock_deal.py` and `test_bare_metal_payment_deal.py`,
+and the real-provisioning modules run against a real host outside every lane. **API
+credits** carries no local implementation of a concern extracted so far.
 
 - **Stacks.** `domains/vms/compose.yml`, `domains/apicredits/compose.yml`, and
   `domains/bare_metal/compose.yml` exist; `compose.bare-metal.yml`,
@@ -81,6 +107,10 @@ That is exactly why recomposition is in scope: the goal is not "API credits has 
 it is "API credits is a composition of kit." A passing e2e over a parallel implementation
 would satisfy the letter of the completion test and none of its value.
 
+*2026-12-11:* the recomposition happened in the extraction changes, each of which removed
+the API-credit copy of the concern it extracted, and this change removed nothing. The
+API-credit lane's deal (`e2e_credits_deal`) runs through the composed storefront.
+
 ### Whether bare metal stands alone or composes into a shared storefront is deferred
 
 The shared shell can host bare metal as a second contract in the VM storefront
@@ -104,6 +134,10 @@ new concern is extracted; the non-goal against further extraction stands.
 Bare metal carries no legacy listing population to migrate: it is not deployed and
 its common binding is the only listing mapping, so no `legacy_migration` adapter is
 owed.
+
+*2026-12-11:* "it is not deployed" is no longer true. The release tags
+`marketplace-v0.3.0` and `marketplace-v0.4.0` carry the bare-metal storefront's chart and
+image, and `unify-vm-and-bare-metal-storefronts` owes those deployments a path (its D7).
 
 `bare-metal-listing-shapes`, which lands first, adds a seller inventory guard to bare
 metal's current opening path. Its substance is a pure domain function in
@@ -149,6 +183,10 @@ returned capacity, and the SSH proof stays the protected lane's.
 - **[API-credits recomposition is treated as optional because it already works]** → Named
   above; it is the difference between satisfying the test and delivering the goal.
 
+*2026-12-11:* the second and third risks describe a state that has passed. The end-to-end
+pipeline runs the VM, bare-metal and API-credit lanes nightly and on demand
+(`.github/workflows/e2e.yml`), and bare metal completes a deal on each run.
+
 ## Migration Plan
 
 1. Generalize e2e fixtures away from VM assumptions.
@@ -161,12 +199,21 @@ scenario there is a recomposition defect rather than an unknown.
 
 Rollback is per step; nothing here changes persisted state or wire contracts.
 
+*2026-12-11:* steps 1, 3 and 4 and step 2's scenario landed on 2026-08-15; step 2's
+recomposition was the extraction changes'.
+
 ## Open Questions
 
 - **Should the per-domain deal path become a shared conformance scenario rather than
   three separate suites?** Attractive — it would make "can this domain trade" a fixture a
   new domain runs. Deferrable: it is better designed against two real domains than
   predicted from one.
+
+*2026-12-11:* answered for the two compute domains by `bare-metal-mock-provisioned-deal`:
+their deal's shared stages are declared once
+(`e2e-tests/tests/e2e/roles/helpers/compute_deal_stages.py`; `test-compatibility`'s "The
+canonical compute deal's shared stages are defined once"), each domain supplying a driver.
+API credits keeps a scenario of its own over the shared deal state.
 
 ## Requirement ownership
 
@@ -181,3 +228,8 @@ storefront integration tests rebuild the application. The command's requirements
 moved here from that change on 2026-10-01. Requirements already stated generically for
 every buyer domain — plugin composition, the shared conformance suite, profile-bound
 recovery, secret-free configuration — are not restated per domain.
+
+*2026-12-11:* this change verified none of the requirements this section assigns to it:
+no test it added exercises the installed buyer against them. Which are met by what other
+changes built, which are owed and by whom, and which is dropped, is in `tasks.md`,
+section 4b.

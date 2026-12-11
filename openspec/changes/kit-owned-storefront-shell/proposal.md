@@ -56,6 +56,20 @@ domain; and a fourth compute domain would begin by copying a shell.
     importers. Make `test_migrated_storefront_wheels_require_negotiation_runtime`
     (`domains/apicredits/tests/test_distribution.py`) cover bare metal's storefront
     wheel, which requires the kit too.
+- Take the API-credit storefront's module getter from
+  `bare-metal-and-credits-domain-stacks`, archived 2026-12-11 (its `tasks.md`, section
+  4a). The API-credit storefront's `ListingService.publish_from_quota` reads its domain
+  contract from the module getter `get_market_domain_contract()` three times on each call
+  (`domains/apicredits/storefront/src/apicredits_storefront/services/listing_service.py`;
+  the getter is in `domain_runtime.py` beside it), and its constructor takes no contract.
+  `market-composition`'s "Cross-cutting storefront runtime is kit-owned" says a runtime
+  does not discover a contract through module-global state, and the VM storefront has no
+  such getter, which `test_vm_storefront_constructs_contract_only_in_domain_contribution`
+  (`domains/vms/storefront/tests/unit/test_architecture_imports.py`) holds. Bare metal's
+  two fallbacks to its own getter are `unify-vm-and-bare-metal-storefronts`'s, which
+  deletes them (its D11). Owed here: the service takes the contract its composition root
+  builds (`domains/apicredits/storefront/src/apicredits_storefront/server.py`), and the
+  getter has no caller below that root.
 
 ## Capabilities
 
@@ -118,14 +132,15 @@ The paths this change creates, each marked possible where its design decides whe
   kit loop controller and lifecycle route service.
 - Took three small code leftovers from `kit-owned-negotiation-runtime` when it was
   archived as delivered on 2026-12-11; "What Changes" lists them.
+- Took the API-credit storefront's module getter from
+  `bare-metal-and-credits-domain-stacks` when it was archived as delivered in part on
+  2026-12-11; "What Changes" states it.
 - Sequenced first of the three follow-on extractions:
   `kit-owned-listing-and-fulfillment-lifecycles` and
   `kit-owned-storefront-auth-and-persistence` land as contributions to this shell.
-- `bare-metal-and-credits-domain-stacks` reduces bare metal's `runtime.py` and
-  `server.py` to contribution adapters over the existing shell; this change replaces
-  those adapters, and either order works.
-- `unify-vm-and-bare-metal-storefronts` took that reduction from
-  `bare-metal-and-credits-domain-stacks` on 2026-11-27. It makes one compute storefront
+- `unify-vm-and-bare-metal-storefronts` took the reduction of bare metal's `runtime.py`
+  and `server.py` from `bare-metal-and-credits-domain-stacks` (archived 2026-12-11) on
+  2026-11-27. It makes one compute storefront
   serve VM and bare metal and deletes bare metal's own routes, runtime and server, and
   it is recorded as waiting on this change. Whether it lands after this change, before
   it, or between this change's route set and its executable assembly is settled in

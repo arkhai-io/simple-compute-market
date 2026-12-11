@@ -327,8 +327,8 @@ Rejected:
 
 ### D11 — Bare metal's own routes, runtime and server are deleted here
 
-`bare-metal-and-credits-domain-stacks` planned to route bare metal's negotiation and
-listings through shared routes and to reduce its runtime and server to contribution
+`bare-metal-and-credits-domain-stacks` (archived 2026-12-11) planned to route bare
+metal's negotiation and listings through shared routes and to reduce its runtime and server to contribution
 adapters (its tasks 4a.3 to 4a.6). Under D10 they are neither moved nor reduced: they
 are deleted when the compute storefront serves bare metal. That work is this change's,
 and those tasks move here. What they asked to be shown, that bare metal's negotiation

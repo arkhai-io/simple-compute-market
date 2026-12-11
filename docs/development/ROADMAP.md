@@ -169,7 +169,8 @@ selected-site fulfillment, result, and teardown, and has a deployable stack with
 its own end-to-end lane, which runs a mock-provisioned deal stage for stage with
 VM's. It negotiates through the kit negotiation runtime, as VM and API credits do,
 serving its own negotiate and listing routes over it from a storefront program of its
-own, which Goal 3's `unify-vm-and-bare-metal-storefronts` removes. `kit/policy`,
+own, which Goal 3's `unify-vm-and-bare-metal-storefronts` removes. API credits runs a
+complete deal in a lane of its own on every pipeline run. `kit/policy`,
 `kit/identity`, `kit/fulfillment`, `kit/config`, and `kit/alkahest` likewise
 carry no domain vocabulary.
 
