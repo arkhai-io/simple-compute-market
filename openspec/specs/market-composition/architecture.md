@@ -217,10 +217,11 @@ accepted artifacts are always recorded. `kit/storefront`'s evaluate-negotiate
 and force-accept route services call them, and no storefront records negotiation
 state any other way.
 
-Each domain contributes the check of a listing against the declaration it was
-published from, and a domain whose listings derive from no declaration, such as
-API credits, contributes none. The runtime applies the verdict after the policy
-chain, so the chain's guards still refuse a malformed request for its own reason
+Each storefront contributes the check of a listing against the declaration it
+was published from: VM, bare metal and API credits each supply one. The check is
+optional in the hook set, and a domain whose listings derive from no declaration
+would contribute none. The runtime applies the verdict after the policy chain,
+so the chain's guards still refuse a malformed request for its own reason
 first.
 
 ## Settlement configuration registration
@@ -272,10 +273,12 @@ role-composition layer between the common schema-opaque storefront executable
 and the lower core storefront shell. A composition supplies the frozen
 `StorefrontDomainRegistry`, one selected durable binding, the exact registered
 `MarketDomainContract`, immutable service/container lifecycle callbacks, and
-an ordered route and middleware contribution. The kit places the registry in
-application state, builds the lifespan-owned container against the selected
-contract, and rejects even an equal contract reconstructed outside the
-registry. Domain codecs, negotiation policy, settlement, fulfillment, and
+an ordered route contribution with the admission core its routes admit
+through. The core storefront shell places the registry's projection in
+application state. The kit places the selected binding and the lifespan-owned
+container there, has the domain's build hook construct that container against
+the selected contract, and rejects even an equal contract reconstructed outside
+the registry. Domain codecs, negotiation policy, settlement, fulfillment, and
 publication semantics remain behind registered hooks; the kit never looks them
 up globally or interprets their payloads.
 

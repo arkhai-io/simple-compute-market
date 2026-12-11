@@ -131,25 +131,26 @@ the site refuse the cross-mode conflict. That scenario is the acceptance of
 
 ## Goal 4 — Make a domain a composition of kit
 
-**Value.** The architecture's layering is core for what applies to every domain, kit for composable functionality many domains share, and the domain layer for instantiating and configuring kit. The storefront role does not follow it, so the marginal cost of a market domain is roughly three thousand lines of negotiation, settlement, capacity, publication, and failure-handling machinery that is identical in every domain but its codecs.
+**Value.** The architecture's layering is core for what applies to every domain, kit for composable functionality many domains share, and the domain layer for instantiating and configuring kit. A storefront follows it for its runtimes and not for the program around them. Negotiation, settlement, capacity, publication, the timer loops and request admission are kit's; the VM and API-credit storefronts each bind the same routes in controllers of their own, assemble themselves around the kit's application, carry their own status service, record settlement evidence in tables of their own, and write the Alkahest seller's fulfillment step their own way.
 
-That cost is why bare metal has been a storefront skeleton and why API credits carries a full parallel copy of eight VM services. It compounds: every defect fixed in one copy stays live in the other, and every new cross-cutting capability — billable holds, shape-aware pricing, feasibility verification — must be built once per domain or silently skip the domains that lack it. A capability that reads as "the market does X" is often really "the VM market does X."
+That remainder is what a market domain costs beyond its codecs, and it compounds. A defect fixed in one copy stays live in the other, the two copies answer some of the same requests differently, and a cross-cutting capability is built once per storefront or silently skips the one that lacks it. A capability that reads as "the market does X" can be "the VM market does X."
 
-Extracting that machinery into kit changes what adding a domain means. A Kubernetes-pod domain, an inference-token domain, or a model-training domain becomes codecs, a contract, and configuration rather than a fork of the VM storefront. The two domains delivered here are both the beneficiaries and the proof: bare metal because it has none of the machinery, API credits because it has a complete parallel copy, so composing them exercises both directions.
+With that program in kit, a Kubernetes-pod domain, an inference-token domain, or a model-training domain is codecs, a contract, and configuration rather than a fork of a storefront. The compute storefront and API credits are both the beneficiaries and the proof: one sells machines a site provisions and the other credits a storefront issues, so what the two compose from one kit is what a third domain gets without writing it.
 
-**Current state.** Kit's layering discipline now includes `kit/storefront`,
+**Current state.** Kit's layering discipline includes `kit/storefront`,
 `kit/negotiation-runtime`, `kit/settlement-runtime`, and
-`kit/capacity-publication`. The storefront kit owns application/lifespan
-assembly, container construction, route and middleware contribution, Alkahest
-client construction, and the stale-negotiation watchdog; VM and API-credit
-storefronts contribute their domain routes and timing, while bare metal
-composes the shared watchdog and chain factory.
+`kit/capacity-publication`. The storefront kit owns application and lifespan
+assembly around one exact registered contract, Alkahest client construction,
+and the stale-negotiation sweep. The VM, API-credit and bare-metal storefronts
+each contribute the hooks that build, start and stop their service container,
+their ordered routes with the admission core those routes admit through, and
+their timing, and each composes the shared sweep and chain-client construction.
 
 The negotiation kit owns signed round ordering, canonical-principal and
 terminal-state guards, durable transcript recovery, and the acceptance
-chokepoint. VM and API-credit storefronts inject their listing resolution,
-codecs, seller policy, configuration, accepted-artifact construction, and
-persistence/effect hooks, so neither retains a lifecycle copy. The settlement
+chokepoint. VM, bare-metal and API-credit storefronts inject their listing
+resolution, codecs, seller policy, configuration, accepted-artifact construction,
+and persistence/effect hooks, so none retains a lifecycle copy. The settlement
 kit owns one stable per-obligation operation journal, conditional-escrow client
 port, servicing worker, and failure dispatcher. It also owns how the
 administrator's settle wait resolves a reference — by settlement reference, then
@@ -170,7 +171,8 @@ selected-site fulfillment, result, and teardown, and has a deployable stack with
 its own end-to-end lane, which runs a mock-provisioned deal stage for stage with
 VM's. It negotiates through the kit negotiation runtime, as VM and API credits do,
 serving its own negotiate and listing routes over it from a storefront program of its
-own, which Goal 3's `unify-vm-and-bare-metal-storefronts` removes. `kit/policy`,
+own, which Goal 3's `unify-vm-and-bare-metal-storefronts` removes. API credits runs a
+complete deal in a lane of its own on every pipeline run. `kit/policy`,
 `kit/identity`, `kit/fulfillment`, `kit/config`, and `kit/alkahest` likewise
 carry no domain vocabulary.
 
@@ -195,19 +197,27 @@ composability is scoped to prepaid bearer access, and its selling and buying
 libraries still depend on the core storefront and the buyer role under owned
 exception rows.
 
-Beneath the extracted runtimes each storefront still duplicates its shell — a
-route set over the same core models, executable assembly, and health — its
-seller listing lifecycle and restart-safe fulfillment convergence,
-its authentication middleware, and a persistence client beside core's. Those are
-the next wave of extraction; each follows the rule that an extracted concern
-leaves no domain-local copy.
+Beneath the extracted runtimes the VM and API-credit storefronts each carry the
+rest of a storefront's program. Each binds the same routes over the same core
+models in controllers of its own, a listing's close, pause and resume among
+them: 26 of the API-credit storefront's 27 routes are on paths the VM storefront
+also serves. Each assembles itself around the kit's application and carries its
+own system status service, and the kits that would hold shared routes import the
+storefront role's composition under recorded exceptions to the layer rule. Each
+domain records settlement evidence in a table of its own, and two domains each
+add the same columns to a table every storefront shares. The Alkahest seller's
+fulfillment step is written three ways: bare metal starts, journals and
+publishes it through kit code, and the VM and API-credit storefronts each keep
+their own. Those are the next wave of extraction; each follows the rule that an
+extracted concern leaves no domain-local copy.
 
 Settlement assigns stable identity to every accepted-plan obligation, journals
 materialize/status/check/collect/reclaim attempts, persists opaque mechanism
 state across retry, preserves partial outcomes, and supports directional
-interval payments and seller penalty bonds. VM and API-credit roots use this
+interval payments and seller penalty bonds. All three storefronts use this
 runtime for exact verified-obligation adoption, fulfillment binding, and
-collection. Their connection details, credentials, capacity repair, refund,
+collection; bare metal alone uses its journaled fulfillment submission. Their
+connection details, credentials, capacity repair, refund,
 and issuance rollback remain at their real domain boundaries rather than
 becoming generic settlement state.
 
@@ -219,31 +229,14 @@ The domain layer's own structure is better than the duplication suggests. All th
 
 | Open gap | Owned by |
 |---|---|
-| Production buyers build storefront requests by hand instead of using the storefront's typed client, so the route contract has two independent implementations | [`buyers-use-the-storefront-client`](../../openspec/changes/buyers-use-the-storefront-client/) |
-| The API-credit lane does not hold and step its storefront's loops, and the storefront has no test that runs the production application | [`apicredits-end-to-end-lane`](../../openspec/changes/apicredits-end-to-end-lane/) |
-| Every storefront carries its own route set, executable assembly, and health service | [`kit-owned-storefront-shell`](../../openspec/changes/kit-owned-storefront-shell/) |
-| Every storefront reimplements the seller listing lifecycle and restart-safe fulfillment convergence | [`kit-owned-listing-and-fulfillment-lifecycles`](../../openspec/changes/kit-owned-listing-and-fulfillment-lifecycles/) |
-| Every storefront carries its own authentication middleware and a persistence client whose boundary with core's is unstated | [`kit-owned-storefront-auth-and-persistence`](../../openspec/changes/kit-owned-storefront-auth-and-persistence/) |
+| The VM and API-credit storefronts each bind the same routes in controllers of their own, assemble themselves around the kit's application, and carry their own status service; the buyer-facing settle status route resolves a reference its own way in each; the API-credit storefront answers a listing's resume and close differently from the compute storefronts; and the kits that would hold shared routes import the storefront role's composition | [`kit-owned-storefront-shell`](../../openspec/changes/kit-owned-storefront-shell/) |
+| The Alkahest seller's fulfillment step is written three ways. Bare metal starts it from the settlement worker and journals and publishes it through kit code; the VM and API-credit storefronts start it from an in-process task and keep submission code of their own, and API credits records no submission intent | [`compose-one-alkahest-fulfillment-step`](../../openspec/changes/compose-one-alkahest-fulfillment-step/) |
+| Each domain records settlement evidence in a table of its own (`vm_settlement_evidence`, `bare_metal_settlement_records`, `api_credit_settlement_evidence`) of one shape under differing status names, with its own copy of the refund transitions. Two domains each add the obligation columns to the shared `escrows` table and carry the same accessor for them, the API-credit storefront records no binding on a negotiation thread, and what a domain may do to a table every storefront shares is unstated | [`own-settlement-evidence-in-kit`](../../openspec/changes/own-settlement-evidence-in-kit/) |
 | The api family's buying libraries depend on the buyer role, a composition, rather than on a kit | [`kit-owned-buyer-orchestration`](../../openspec/changes/kit-owned-buyer-orchestration/) |
 | VM and bare metal commit a negotiation's opening thread, message, and binding in separate writes, where API credits commits them in one transaction through the negotiation runtime's opening hook | — (unowned; see the change index) |
 | A negotiation's continuation is resolved against the listing as currently stored in VM and against the opening's in bare metal, so a repriced option ends a VM negotiation that bare metal would continue | Unowned — needs a new change |
-| Each storefront's buyer-facing settle status route still resolves a reference its own way rather than through the settlement-runtime kit's resolver, as the administrator's settle wait does. Those routes carry their own authentication and replay semantics; with the resolver public, the move is a call-site change | Unowned — needs a new change |
-| Each domain records settlement evidence in a table of its own (`vm_settlement_evidence`, `bare_metal_settlement_records`, `api_credit_settlement_evidence`) of the same shape, rather than one store a kit owns. Moving them is a data migration across two status vocabularies | Unowned — needs a new change with a design of its own |
-| The typed lifecycle clients name no seller command but a notice and take no request ID, so the storefronts' and `kit/deal-servicing`'s exact-retry tests send those requests through the storefront client's generic transport or sign them raw | Unowned — needs a new change |
-| CLI tests replace library names, names a command module imports, or names inside core, rather than the module's own factories | Unowned — needs a new change. A command module's factory functions are its one test seam ([`testing-python.md`](../guidance/engineering/testing-python.md#a-command-modules-factories-are-its-seam)); the bare-metal buyer CLI has that shape, and every other CLI's tests, and the bare-metal buyer package's older unit test, still patch around it |
+| The storefronts' operator command tests replace library names or names a command module imports, rather than the module's own factories: the VM storefront's shared fixture replaces `sqlite3.connect` on a command module and `CHAINS` in the configuration module (`domains/vms/storefront/tests/unit/cli/conftest.py`) | Unowned — needs a new change. A command module's factory functions are its one test seam ([`testing-python.md`](../guidance/engineering/testing-python.md#a-command-modules-factories-are-its-seam)). The buyer commands' half is [`buyers-use-the-storefront-client`](../../openspec/changes/buyers-use-the-storefront-client/)'s |
 | API credits classifies an unknown mechanism with its own predicate rather than the kit's `MechanismReadiness.unknown`; VM's text `settlement status` prints each blocker's code and message but not its kind, which only its JSON carries; API-credit tests leak dotted `settings_overrides` keys; and no test covers a typed-client VM settle after a listing change, contact exchange's blockers beside `disabled`, or API credits' `negotiate` run-log recording and `--from` carry-forward | Unowned — needs a new change |
-
-**Design promotion (2026-08-15).** `kit-storefront-composition-seam`,
-`kit-owned-negotiation-runtime`, and `kit-owned-capacity-and-publication` are now
-implemented by `kit/storefront`, `kit/negotiation-runtime`, and
-`kit/capacity-publication` and recorded permanently in the market composition,
-negotiation, and storefront-publication specifications and architecture. VM and
-API credits preserve their one-domain route and timing behavior through
-explicit storefront contributions, inject domain hooks into the shared
-negotiation lifecycle, and use the shared durable capacity/publication binding;
-bare metal composes the previously missing watchdog and chain factory and the
-same capacity seams. The remaining multi-domain, domain-stack, and live
-settlement qualification gaps build on these seams rather than reopening them.
 
 API-credit issuance uses canonical principal ownership, deterministic fulfillment/grant identities, request digests, unknown-outcome retrieval, and a private credential result channel. Arkhai payment receipts gate issuance; Alkahest retains its own condition and collection path.
 

@@ -32,8 +32,9 @@ compute contributions. What the goal names is not built.
   validates and reports the second registration and serves nothing of it.
 
 No other change makes one process serve both. `kit-owned-storefront-shell` extracts
-what every storefront duplicates and merges none of them, and
-`bare-metal-and-credits-domain-stacks` works on bare metal's own storefront.
+what every storefront duplicates and merges none of them. No open change works on bare
+metal's own storefront: `bare-metal-and-credits-domain-stacks`, which did, was archived
+on 2026-12-11.
 
 ## What Changes
 
@@ -45,10 +46,14 @@ what every storefront duplicates and merges none of them, and
   configuration, and a bare-metal-only deployment is that program with one
   registration. The dedicated bare-metal storefront, its commands, image and chart go
   (D10).
+- **The compute storefront's composition moves to the compute family's directory and
+  is renamed.** The VM contribution stays under `domains/vms/storefront`, and the two
+  scope exceptions that excuse one domain's storefront installing its sibling are
+  deleted (D12).
 - **Bare metal's own routes, runtime and server are deleted.** Tasks 4a.3 to 4a.6 of
-  `bare-metal-and-credits-domain-stacks`, which would have moved those routes onto
-  shared routes and reduced the runtime and server to adapters, move to this change
-  and are met by deleting them (D11).
+  `bare-metal-and-credits-domain-stacks` (archived 2026-12-11), which would have moved
+  those routes onto shared routes and reduced the runtime and server to adapters, moved
+  to this change and are met by deleting them (D11).
 - **One site's hardware is sold in both form factors by one storefront.** A machine
   declared at a site as VM slices and as a whole host is listed both ways, and the
   site refuses whichever claim conflicts with what is held (D1, D2).
@@ -62,7 +67,7 @@ what every storefront duplicates and merges none of them, and
 
 How a 0.4.0 bare-metal deployment upgrades, how one process holds two registrations,
 how publication, persistence, configuration and the charts are composed, which lanes
-run what, and the order against Goal 4's remaining extractions are open in the
+run what, and the order against Goal 4's shell extraction are open in the
 design's "Open Questions".
 
 ## Capabilities
@@ -101,21 +106,34 @@ None.
   unavailable. Those behaviours are proven at integration level (D5).
 - Evidence from a real host or a GPU (D6).
 
+## New paths
+
+The paths this change creates, each marked possible where its design decides whether it does:
+
+- `domains/compute/storefront`
+
 ## Dependencies and Related Changes
 
 - **Recorded as depending on `kit-owned-storefront-shell`**, gating implementation.
-  That is the default order; the order against that change and the two extractions
-  that follow it, `kit-owned-listing-and-fulfillment-lifecycles` and
-  `kit-owned-storefront-auth-and-persistence`, is settled in this change's design
-  session (D4, Q1).
-- **Takes tasks 4a.3 to 4a.6 from `bare-metal-and-credits-domain-stacks`** (D11): the
-  bare-metal negotiate and listing routes, the reduction of its runtime and server,
-  and the proof that its negotiation stages pass through shared routes. That change
-  keeps its API-credit recomposition, its stack work and its buyer verification, and
-  this change does not depend on it. Its deferred deployment shape is settled here:
-  one process (D1, D10).
-- `align-package-paths-with-layers` moves the compute storefront's composition to the
-  home decided for it.
+  That is the default order; the order against that change is settled in this
+  change's design session (D4, Q1).
+- **`own-settlement-evidence-in-kit`** (Goal 4) moves each domain's settlement-evidence
+  table into one kit-owned store. Neither change waits for the other; the migration
+  shape that holds in either order is settled with this change's persistence question
+  (Q5) and that change's Q6.
+- **`compose-one-alkahest-fulfillment-step`** (Goal 4) gives both compute registrations
+  one Alkahest ready step on the settlement worker, if its Q1 settles as recommended.
+  Neither change waits for the other (Q3).
+- **Took tasks 4a.3 to 4a.6 from `bare-metal-and-credits-domain-stacks`** (archived
+  2026-12-11) (D11): the bare-metal negotiate and listing routes, the reduction of its
+  runtime and server, and the proof that its negotiation stages pass through shared
+  routes. Its bare-metal stack, quickstart and chart tests were written for a storefront
+  program this change removes, and this change rewrites or deletes them. Its unbuilt
+  buyer items went to `buyers-use-the-storefront-client`. Its deferred deployment shape
+  is settled here: one process (D1, D10).
+- **Took the compute storefront's move, its rename and two scope exception rows from
+  `kit-owned-storefront-shell`** on 2026-12-11 (D12). That change extracts the VM
+  storefront where it stands; `align-package-paths-with-layers` does not move it.
 - **Builds on**, all archived: `storefront-domain-parameterization` and
   `multi-domain-storefront-composition` (the frozen registry, the bindings and
   record-bound resolution), `pool-declared-offering-modes` (the offering mode on every
@@ -129,9 +147,10 @@ None.
 
 ## Impact
 
-The compute storefront's composition root; `kit/storefront` (what a composition is
-given); `core/storefront` (publication source construction); the VM contribution
-(`domains/vms/storefront`); `domains/bare_metal/storefront`, which keeps its
+The compute storefront's composition root, which moves to
+`domains/compute/storefront`; `docs/development/ARCHITECTURE.toml`; `kit/storefront`
+(what a composition is given); `core/storefront` (publication source construction);
+the VM contribution (`domains/vms/storefront`); `domains/bare_metal/storefront`, which keeps its
 contribution and loses its routes, runtime, server and commands; both migration
 chains; `helm/charts/storefront` and the umbrella chart;
 `helm/charts/bare-metal-storefront` and the `bare-metal-storefront` image, which go;
@@ -204,3 +223,7 @@ Compatibility is owed to `marketplace-v0.4.0`, the newest release tag (D7).
   "Deployment topology";
   `docs/development/DEPLOYMENT_AND_CONFIG.md`.
 - D11: `docs/development/ROADMAP.md`, Goals 3 and 4.
+- D12: `docs/development/ARCHITECTURE.md`, "Repository layers" and "Capacity
+  publication and multi-domain storefront composition";
+  `openspec/specs/market-composition/architecture.md`, "Package ownership";
+  `docs/development/ARCHITECTURE.toml`, which loses the two rows.

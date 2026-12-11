@@ -15,7 +15,7 @@ buyer-side libraries, `arkhai-api-buying`, `arkhai-api-buying-alkahest`, and
 depends upward on the buyer composition. `compose-api-family-kit` records the
 three edges as `layer` exception rows in `docs/development/ARCHITECTURE.toml`
 owned by this change, as the selling side's edge into the core storefront is
-owned by `kit-owned-storefront-auth-and-persistence`.
+owned by `kit-owned-storefront-shell`.
 
 ## What Changes
 
