@@ -60,6 +60,9 @@ None expected.
   other: landed after it, this change hands the admission core the table that
   exists; landed before it, that change declares its table in the form this one
   serves.
+- Related to `buyers-use-the-storefront-client`, the calling side of a route's
+  contract: production buyers reach a storefront through typed clients alone. This
+  change is the serving side, and the two share no code.
 
 ## Impact
 
