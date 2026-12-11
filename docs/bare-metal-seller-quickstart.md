@@ -704,7 +704,7 @@ closes as leased, and it is never reserved, scheduled, or fulfilled. It publishe
 only settlement options bare metal does not fulfil through capacity, which today
 means contact exchange: enable `[Settlement.contact]` with a contact for the site
 and a profile, here `[Settlement.contact.profiles.default]` (see
-`openspec/specs/contact-exchange-settlement/configuration.md`'s "Contact-exchange contacts"), and offer it to
+[Contact-exchange contacts](../openspec/specs/contact-exchange-settlement/configuration.md#contact-exchange-contacts)), and offer it to
 the pool through a `contact-exchange.v1` clause, in `[pricing].settlements` or, to
 keep it to this pool, save this pool override to `override.json`:
 
@@ -727,7 +727,14 @@ resource.
 ```bash
 bare_metal_storefront pool-override set --file /dev/stdin \
   --storefront-url http://127.0.0.1:8000 < override.json
+bare_metal_storefront pool-override get --site california-1 \
+  --pool whole-host-direct --mode bare_metal --storefront-url http://127.0.0.1:8000
 ```
+
+If you configured this through `[pricing].settlements`, check the effective
+site default and confirm whether a pool override replaces it. Use the
+verified `california-1/whole-host-direct` scope in the refresh and preview
+steps below.
 
 While still paused, [enable the resource and refresh the projection](#enable-the-physical-resource-and-refresh)
 for this unbacked pool, then [preview and publish the offer](#preview-and-publish-the-offer).
@@ -806,7 +813,12 @@ required family for this bare-metal path. If a relevant family is absent,
 paused and resolve the source problem. Do not interpret an unloaded projection
 as an empty pool.
 
-With the lifecycle loops held, apply and read the exact scoped override.
+With the lifecycle loops held, verify the terms for the pool you are
+refreshing. The following example uses the backed `whole-host-california`
+pool. For the optional unbacked pool, retain the previously verified
+`california-1/whole-host-direct` scope and follow its override read-back above.
+If the effective terms come from the site default, verify them without
+applying a pool override.
 
 ```bash
 bare_metal_storefront pool-override set --file /dev/stdin \
