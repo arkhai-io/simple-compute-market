@@ -1,5 +1,7 @@
 # Design
 
+Archived 2026-12-11 as delivered, in a documentation pass with no closeout review. "Context" through "Open Questions" below are the design as written on 2026-08-06. Its requirement is `negotiation-protocol`'s "Acceptance holds no capacity under shipped configuration", the corrective delta the archive merged in place of the ADDED one this design was written beside. `proposal.md`, "Disposition", gives what was delivered, what was lost, and what passes to `billable-capacity-reservations`. Notes dated 2026-12-11 say where a statement below does not hold.
+
 ## Context
 
 Verified by inspection 2026-08-06.
@@ -18,6 +20,13 @@ Verified by inspection 2026-08-06.
   racing other deals for the capacity" — a contention trade-off, with no mention of the
   exposure a non-zero value creates.
 
+*2026-12-11:* the facts stand; the code they name has moved.
+
+- The kit negotiation runtime calls an optional hold hook after it commits agreed terms (`kit/negotiation-runtime/src/market_negotiation_runtime/runtime.py`). The VM storefront's hook is `_place_capacity_hold` in `domains/vms/storefront/src/market_storefront/negotiation_runtime.py`. The API-credit storefront's is its Arkhai payments stage's `place_hold` (`domains/apicredits/storefront/src/apicredits_storefront/settlement_stages.py`); its Alkahest stage places none, whatever the value. The bare-metal storefront composes no hook.
+- A buyer's request carries the body-bound request signature of `marketplace-identity`'s "Body-bound authenticated request and response version", under any registered scheme, not an EIP-191 signature over operation, resource id and timestamp. A storefront admits any principal that signs, so a fresh buyer identity is still free.
+- `_commit_or_reserve_fresh` is gone. Compute delivery adopts a live hold or reserves under the deal's settlement placement (`domains/compute/delivery/src/compute_delivery/path.py`, `_place`), and API-credit issuance commits a live quota hold or reserves fresh quota (`domains/apicredits/storefront/src/apicredits_storefront/services/fulfillment_service.py`). Since this design, a refused commit of a live hold is a seller failure, an unanswered commit is retried, and only a hold verified lapsed is replaced.
+- The comment quoted last is the one this change replaced. The VM `settings.toml` carries the security text; the API-credit `settings.toml` carries none (the note under "The reasoning belongs in the settings file, not only here").
+
 ### Provenance (established from history, 2026-08-06)
 
 Pre-settlement holds are not part of the POOLS work and did not exist for most of the
@@ -35,6 +44,8 @@ system's life. The history is specific:
   design" `_place_capacity_hold`'s docstring still cites and which no longer exists in
   the repository — it predates the migration of planning into OpenSpec. That is why the
   two-phase reserve has no owning change here.
+
+  *2026-12-11:* `_place_capacity_hold`'s docstring no longer cites that document. One comment still does, `kit/site/src/market_site/db.py` ("the capacity design doc calls for").
 - The POOLS campaign, a month later, moved the ledger from `compute_allocations` into
   `kit/site` and preserved the behavior. It inherited this exposure; it did not create
   it.
@@ -87,6 +98,8 @@ recoverable failure for the removal of an unbounded one is the right direction.
 `negotiation-capacity-feasibility-probe` reduces the residual further by telling a buyer
 during negotiation whether the capacity is there, though it cannot remove the race.
 
+*2026-12-11:* "the buyer is refunded" names no actor. A compute deal whose settlement placement finds no capacity ends as the seller's failure before anything is dispatched, recorded through the end operation (`compute-delivery`, "An undelivered deal is handed to the end operation with classified evidence", scenario "A placement finds no capacity"); what the buyer recovers, and by whose act, is the selected mechanism's. `negotiation-capacity-feasibility-probe` is not built: only a seller's round checks feasibility today, and whether a buyer can ask is that change's open question.
+
 ### The reasoning belongs in the settings file, not only here
 
 The vulnerable default survived because the comment beside it framed 0 as a performance
@@ -98,6 +111,8 @@ default is a security posture and naming the condition under which it may be rai
 once held capacity is billed. This change's own documents will be archived; the comment
 will not.
 
+*2026-12-11:* true of the VM `settings.toml` only. The comment this change wrote in the API-credit `settings.toml` was removed by `47a383a78` on 2026-08-12, before any release tag; `billable-capacity-reservations` takes it (`proposal.md`, "Disposition"). The cookbook names a different condition from the VM comment: "Only raise this on a deployment whose buyers you trust", against "only once held capacity is billed". Which is right is that change's question, and the cookbook is left as it is. The key is described for an operator in `openspec/specs/storefront-publication/configuration.md`, "The acceptance hold".
+
 ### Local profiles keep holds on, deliberately
 
 `storefront.bob.toml` and `storefront.credits.toml` are local compose and e2e profiles
@@ -107,6 +122,8 @@ remove test coverage from code that is intended to return.
 
 Both overrides are annotated with why, so a future reader does not "correct" them to
 match the default.
+
+*2026-12-11:* four profiles carry 900 with the annotation: the two named, and the lane profiles `storefront.bob.lane.toml` and `storefront.credits.lane.toml`, added since. The end-to-end coverage is the VM lane's, whose delivery-timing stages assert the hold's adoption. In the API-credit lane the payment deal is the one kind that holds, and its scenario asserts nothing about a hold; that path is held by integration tests (`tasks.md`, 2.2 and 2.3).
 
 ## Risks / Trade-offs
 
@@ -121,6 +138,8 @@ match the default.
   implementation stays, and `billable-capacity-reservations` restores a non-zero default
   once holding costs the holder something.
 
+*2026-12-11:* on the third risk, the annotations are all that keeps the overrides in place: no test holds the packaged value at 0 or the profiles' at 900, and the API-credit lane would pass with its override removed. A static check is among what passes to `billable-capacity-reservations`. On the fourth, this change settles no restoration: whether and where a hold is enabled once it is charged is that change's to decide.
+
 ## Migration Plan
 
 Configuration only. Deployments carrying their own value are unaffected until they adopt
@@ -130,6 +149,8 @@ change it, which the cookbook edit does for new readers.
 Rollback is setting the value back, which is exactly what the vulnerability is — so
 rollback should not be treated as a routine option.
 
+*2026-12-11:* there was nothing to migrate. Marketplace 0.2.0, the first release, already carried the packaged 0 and the corrected cookbook, and no chart value sets the key, so no released default and no released document said 900.
+
 ## Open Questions
 
 - **Should a non-zero value be rejected outright rather than merely defaulted off, until
@@ -137,3 +158,5 @@ rollback should not be treated as a routine option.
   operator's ability to make an informed trade for a trusted deployment, and would break
   the local e2e profiles. Deferrable: the default plus justification addresses the
   shipped-configuration risk, which is the immediate exposure.
+
+*2026-12-11:* not answered here. The question passes, still open, to `billable-capacity-reservations`, which carries it together with the fate of `capacity.hold_ttl_seconds`, the static check that committed configuration outside the test stacks never sets it, and the API-credit `settings.toml` comment (`proposal.md`, "Disposition"). The requirement the archive merged takes no side: it forbids a hold under shipped configuration and permits one an operator configures.

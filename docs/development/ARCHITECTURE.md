@@ -452,7 +452,7 @@ Negotiation-time availability is advisory. Authoritative reservation occurs at a
 ([`adversarial-design.md`, "A copy of another party's rule only avoids a refusal"](../guidance/engineering/adversarial-design.md#a-copy-of-another-partys-rule-only-avoids-a-refusal)).
 
 1. The storefront reads snapshots for listing and policy decisions.
-2. Accepted terms create a TTL soft hold where required.
+2. Accepted terms place a TTL hold only where a storefront's operator configures one; none ships configured, and the bare-metal storefront places none.
 3. Settlement commits the deal's hold, or reserves and commits a settlement placement, for the Agreement's window before physical execution.
 4. Fulfillment runs against the committed reservation.
 5. Lease expiry or early termination invokes physical teardown before capacity release.
