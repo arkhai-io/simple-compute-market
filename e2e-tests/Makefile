@@ -20,7 +20,7 @@ MODULE ?= contracts
 # CLI instead; this variable is for local development only.
 DIST_DIR ?= ../.dist
 
-.PHONY: build venv test test-e2e test-e2e-vm test-e2e-bare-metal test-e2e-apicredits \
+.PHONY: build venv test test-unit test-integration test-e2e test-e2e-vm test-e2e-bare-metal test-e2e-apicredits \
 	pull-release-images e2e-vm-down e2e-vm-logs e2e-bare-metal-down e2e-bare-metal-logs e2e-apicredits-down e2e-apicredits-logs
 
 # -----------------------------------------------------------------------
@@ -66,6 +66,9 @@ test:
 test-unit: reinit ## Unit tests only; no stack or external services
 	.venv/bin/pytest tests/unit $(PYTEST_ARGS)
 
+test-integration: reinit ## Integration tests of the harness's own helpers across a real boundary, such as a loopback server; no stack
+	.venv/bin/pytest tests/integration $(PYTEST_ARGS)
+
 # MODULE is a pytest marker expression, so it may be `a or b`.
 test-module:
 	ACTIVE_PROFILES=$(ACTIVE_PROFILES) \
@@ -108,7 +111,10 @@ BUYER_MODULE ?= e2e_deal_buyer_cli or e2e_buy
 # `e2e_vm_live_rate_servicing` and `e2e_vm_live_dispute` are in no lane either:
 # they need external payments and, for the disputes, mediation targets, refuse
 # the lane's own doubles, and a deployment runs them through `test-module`
-# against a topology it prepared. The six
+# against a topology it prepared; so is `e2e_account_login_live`, which needs a
+# hosted account service and the hosted web client's evidence, and which no
+# lane's `e2e_account_login` selects, a marker expression naming whole markers.
+# The six
 # `e2e_vm_dispute_*` scenarios each run on a deal of their own, and each removes
 # its rules from the lane's doubles when it ends, so they need no order among
 # themselves; lane time only moves forward, and a module after the hold-passed
@@ -132,7 +138,8 @@ BUYER_MODULE ?= e2e_deal_buyer_cli or e2e_buy
 # a few minutes ahead, and releases the lease it leaves; every module after it
 # starts from that instant. `e2e_pool_declared_modes` stops at the reservation
 # boundary: its reserve is refused before a reservation exists, so it leaves
-# none for a later module.
+# none for a later module. `e2e_buyer_rfq` signs in three accounts of its own
+# at registry-b and closes the RFQ it posts; it reserves nothing.
 E2E_MODULE ?= e2e_vm_payment_deal or e2e_vm_payment_purchase or e2e_vm_recurring_purchase \
               or e2e_vm_activation_lapse \
               or e2e_vm_rate_servicing or e2e_vm_rate_watchdog or e2e_vm_rate_dispute \
@@ -144,7 +151,7 @@ E2E_MODULE ?= e2e_vm_payment_deal or e2e_vm_payment_purchase or e2e_vm_recurring
               or e2e_alkahest_trusted_oracle \
               or e2e_listing_shapes or e2e_vm_introduction \
               or e2e_non_erc20_settlement or e2e_pool_declared_modes \
-              or e2e_account_login
+              or e2e_account_login or e2e_buyer_rfq
 # The API-credit lane's scenarios. The payment deal runs against the lane's
 # payments double.
 E2E_APICREDITS_MODULE ?= e2e_credits_deal or e2e_credits_payment_deal

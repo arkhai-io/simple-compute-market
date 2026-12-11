@@ -10,6 +10,7 @@ from arkhai_compute.end_classification import (
     SiteClassification,
     classify_payment_stop,
     classify_site_end,
+    classify_terminal_settlement,
     site_classification,
 )
 
@@ -211,3 +212,26 @@ def test_an_unknown_payment_stop_cause_is_pending():
 ])
 def test_a_terms_payment_stop_is_split_by_the_agreement_end(at, kind):
     assert classify_payment_stop(stop("terms", at), entitlements={}, term_end=TERM_END) == kind
+
+
+@pytest.mark.parametrize("outcome", ["expired", "reclaimed", "failed"])
+@pytest.mark.parametrize(("at", "kind"), [
+    (TERM_END - 1, "exhaustion"), (TERM_END, "terms"), (TERM_END + 1, "terms"),
+])
+def test_an_uncollected_settlement_is_classified_as_a_terms_stop(outcome, at, kind):
+    assert classify_terminal_settlement(outcome, at=at, term_end=TERM_END) == kind
+
+
+@pytest.mark.parametrize("outcome", ["collected", "manual_required"])
+@pytest.mark.parametrize("at", [TERM_END - 1, TERM_END, TERM_END + 1])
+def test_a_collection_or_an_unreadable_escrow_ends_nothing(outcome, at):
+    assert classify_terminal_settlement(outcome, at=at, term_end=TERM_END) is None
+
+
+@pytest.mark.parametrize("outcome", ["terminal", "ready", "Failed", "", "worker error text"])
+def test_any_other_outcome_ends_nothing(outcome):
+    assert classify_terminal_settlement(outcome, at=TERM_END - 1, term_end=TERM_END) is None
+
+
+def test_an_early_failure_is_exhaustion_never_the_term_end():
+    assert classify_terminal_settlement("failed", at=1, term_end=TERM_END) == "exhaustion"

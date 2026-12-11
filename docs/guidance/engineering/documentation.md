@@ -43,9 +43,15 @@ procedure, kept in the operator's handbook.
 
 ## Provenance lives in version control
 
-The history of a change — who made it, why, the alternatives considered, and the
-review discussion — is the version control history's and its pull requests', not a
-permanent document's.
+The history of a change — who made it and why it was made, the alternatives
+considered, and the review discussion — is the version control history's and its
+pull requests', not a permanent document's.
+
+A permanent document may still say why the system is as it is, naming an option the
+system does not take where that explains a property it keeps. It states this as a
+fact about the system as it stands — "a lock inside the directory would be deleted
+with it, so the lock sits beside it" — never as a record of the decision: not "X was
+rejected", "X was considered", or "we chose".
 
 ## Specifications, guidance, the architecture description and handbooks name no change
 
@@ -67,3 +73,7 @@ permanent document describing behaviour its branch does not implement is not a
 harmless forward reference: it is how work from another branch, or from an earlier
 plan, gets treated as inherited without anyone deciding to inherit it. Treat an
 unresolvable citation as a blocking defect rather than a stale link to fix later.
+
+A record of one piece of work, such as a tracker item, an attachment, or a change's
+own documents, is not held to this. It describes the system as it stood when it was
+written, and is never reworded to follow a later removal.

@@ -53,7 +53,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-identity"
-version = "0.7.0"
+version = "0.8.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -67,7 +67,7 @@ dependencies = [
     { name = "rfc8785" },
 ]
 wheels = [
-    { path = "arkhai_kit_identity-0.7.0-py3-none-any.whl" },
+    { path = "arkhai_kit_identity-0.8.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -91,7 +91,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
-    { name = "arkhai-kit-identity", specifier = "==0.7.0" },
+    { name = "arkhai-kit-identity", specifier = "==0.8.0" },
     { name = "arkhai-kit-schema-migrations", specifier = ">=0.1.0" },
     { name = "arkhai-kit-site-client" },
     { name = "pydantic", specifier = ">=2.7" },
@@ -105,7 +105,7 @@ dev = [
 
 [[package]]
 name = "arkhai-kit-resource-pools-contracts"
-version = "0.5.0"
+version = "0.7.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-kit-capability-admissibility" },
@@ -113,7 +113,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_resource_pools_contracts-0.5.0-py3-none-any.whl" },
+    { path = "arkhai_kit_resource_pools_contracts-0.7.0-py3-none-any.whl" },
 ]
 
 [[package]]

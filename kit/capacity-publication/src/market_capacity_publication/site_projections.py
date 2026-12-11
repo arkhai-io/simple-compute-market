@@ -40,7 +40,11 @@ from core_storefront.site_projections import (
     ProjectionIdentity,
     ProjectionState,
 )
-from market_resource_pools_contracts import projected_delivery_deadline
+from market_resource_pools_contracts import (
+    UnreadableUnconfirmedFunding,
+    projected_delivery_deadline,
+    projected_unconfirmed_funding,
+)
 
 from .capacity import CapacityBindingError, CapacityConfigurationError
 
@@ -52,6 +56,12 @@ FAMILIES: tuple[str, ...] = (RESOURCE_POOL, CAPACITY_BUCKET)
 _ROWS_KEY = {RESOURCE_POOL: "resource_pools", CAPACITY_BUCKET: "capacity_buckets"}
 
 Rows = list[dict[str, Any]]
+
+
+class PoolBoundUnavailable(CapacityBindingError):
+    """A pool's unconfirmed-funding bound cannot be read from the held
+    projection: the site holds no generation, or the pool's value is
+    unreadable."""
 
 
 class _RemoteProjectionClient:
@@ -162,6 +172,41 @@ class SiteProjectionState:
         for pool in pools:
             if str(pool.get("pool_id") or "").strip() == pool_id:
                 return projected_delivery_deadline(pool)
+        return None
+
+    def pool_unconfirmed_funding(self, site_id: str, pool_id: str) -> int | None:
+        """The unconfirmed-funding bound ``site_id`` projects for ``pool_id``,
+        from its held generation: a number of seconds, or ``None`` where the
+        pool states ``none`` or nothing, or the held generation does not carry
+        it.
+
+        A deal's bound is captured from this read when the deal is first
+        registered, and read again each servicing cycle while it could not be,
+        both inside a transaction on the storefront's own database, so it reads
+        memory alone. A site holding no generation, or a site this state does
+        not hold, is unknown rather than stating none, and a value present but
+        unreadable states nothing the deal may be held to: both raise
+        :class:`PoolBoundUnavailable`, which the caller records as unresolved
+        and reads again, never as none, which would drop a configured bound for
+        the deal's whole life on a projection that had not loaded.
+        """
+        try:
+            pools = self.view(site_id, RESOURCE_POOL).value
+        except CapacityBindingError as exc:
+            raise PoolBoundUnavailable(str(exc)) from exc
+        if pools is None:
+            raise PoolBoundUnavailable(
+                f"site {site_id!r} holds no resource-pool generation to read an "
+                "unconfirmed-funding bound from"
+            )
+        for pool in pools:
+            if str(pool.get("pool_id") or "").strip() == pool_id:
+                try:
+                    return projected_unconfirmed_funding(pool)
+                except UnreadableUnconfirmedFunding as exc:
+                    raise PoolBoundUnavailable(
+                        f"pool {pool_id!r} of site {site_id!r}: {exc}"
+                    ) from exc
         return None
 
     def view(self, site_id: str, family: str) -> ProjectionCacheView[Rows]:

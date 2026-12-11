@@ -505,21 +505,6 @@ class BareMetalFulfillmentService:
         await self.db.update_bare_metal_fulfillment_lifecycle(negotiation_id=negotiation_id, state=TERMINATING)
         return PhysicalResult(progress="tearing_down", done=True)
 
-    async def end_lease(
-        self,
-        *,
-        negotiation_id: str,
-        capacity_reservation_id: str,
-        reason: str,
-    ) -> dict[str, Any]:
-        """Record the deal's end through end service, which ends the lease at its site.
-
-        The site converges teardown through the lease's fulfillment and releases
-        the capacity once; ending a lease already ending leaves it as it is.
-        """
-        await self.lifecycle.local_end(negotiation_id, cause=reason)
-        return await self.db.load_bare_metal_fulfillment_lifecycle(negotiation_id=negotiation_id)
-
 
 async def fulfill_bare_metal(
     *,

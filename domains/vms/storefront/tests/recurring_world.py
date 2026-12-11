@@ -43,7 +43,7 @@ import market_storefront.admission as admission
 import market_storefront.container as container
 from market_storefront.controllers.settle_controller import router as settle_router
 from market_storefront.controllers.settle_controller import settlements_router
-from market_storefront.deal_lifecycle import VmDealLifecycle
+from market_storefront.deal_lifecycle import VmDealLifecycle, pool_bound_reader
 from market_storefront.domain_runtime import build_vm_storefront_domain
 from market_storefront.payment_settlement import VmPaymentsCoordinator
 from market_storefront.settlement_composition import (
@@ -275,7 +275,8 @@ async def settlement(
     payments = payments or FakePaymentsClient(signer=PAYMENTS_SERVICE)
     composition = replace(world.app.composition, domain=domain, payments_client_for_owner=payments)
     stage = composition.arkhai_payments_stage
-    site = DeliverySite(SITE)
+    # The site stamps its activations at the lifecycle's clock.
+    site = DeliverySite(SITE, clock=clock)
     capacity = delivery_capacity(site)
     provisioning = DeliveryProvisioning(site)
     coordinator = VmPaymentsCoordinator(
@@ -288,6 +289,9 @@ async def settlement(
     lifecycle = VmDealLifecycle(
         world.app.db, TEST_MARKETPLACE_SIGNER, coordinator, composition.disputes, fulfillment=provisioning,
         capacity=capacity, **({"clock": clock} if clock is not None else {}),
+        # A deal's unconfirmed-funding bound is read from the app's site
+        # projection state, as the storefront's runtime wires it.
+        pool_bound=pool_bound_reader(world.app.site_projections),
     )
     coordinator.lifecycle = lifecycle
     previous = container.resolved_settlement_composition
@@ -324,6 +328,7 @@ async def recurring_world(
     default_penalty_periods: int = DEFAULT_PREMATURE_STOP_PENALTY_PERIODS,
     pool_deadline: int | None = DELIVERY_DEADLINE_SECONDS,
     projected: Mapping[str, Any] | None = None,
+    unconfirmed_funding_seconds: int | str | None = None,
 ) -> AsyncIterator[RecurringWorld]:
     """The VM storefront with one bounded pool publishing ``published``, by
     default the four clauses of ``clauses``.
@@ -339,6 +344,8 @@ async def recurring_world(
     each pool the site projects to the ``delivery_deadline_seconds`` its
     metadata carries, ``None`` for none and any other value as written: the
     world's pool is the first, and each other is a copy of it.
+    ``unconfirmed_funding_seconds`` is the bound every pool's policy tags
+    state, a number or ``none``; ``None`` states nothing.
     """
     # The port reads the projection state the app builds after the composition.
     built: list[Any] = []
@@ -393,6 +400,8 @@ async def recurring_world(
                 row = pool(
                     pool_id, backing="backed",
                     **({"pricing": dict(pricing)} if pricing is not None else {}),
+                    **({"unconfirmed_funding_seconds": unconfirmed_funding_seconds}
+                       if unconfirmed_funding_seconds is not None else {}),
                     capacity_bounds={"vm": {
                         "max_duration_seconds": MAX_DURATION_SECONDS,
                         "available_until_utc": AVAILABLE_UNTIL,

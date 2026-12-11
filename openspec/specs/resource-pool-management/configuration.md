@@ -50,3 +50,21 @@ off ([architecture](architecture.md#capacity-bounds-and-listing-terms)). What th
 resolved value bounds, and what a change to the tag does to leases already committed,
 are the operator handbook's
 ["Pool definitions"](../../../docs/operator-handbook.md#pool-definitions).
+
+A pool's `policy_tags` may also state `unconfirmed_funding_seconds`, how long a rate
+deal served from the pool outlasts a funded instant no verified payment read confirms:
+a positive whole number of seconds, or the word `none`. It is validated through the
+same shared check on every write surface, `validate_unconfirmed_funding` in
+`kit/resource-pools-contracts`, refusing zero, negatives, fractions, null, booleans and
+any other string with the stored pool unchanged, a document entry reporting
+`invalid_unconfirmed_funding` at the tag's path. A pool stating nothing, or `none`,
+projects no bound: no provider declares a default, since a pool written before the tag
+existed would otherwise gain an end on its running deals, and no service-level or
+site-wide setting turns a pool's bound on or off. The site projects the tag verbatim in
+the pool's `policy_tags`. A storefront reads it from its projection when it first
+registers a deal, from the pool the deal's listing binding names, and keeps it for the
+deal's life; a projection it cannot yet read leaves the deal's bound unresolved and read
+again each servicing cycle
+([deal lifecycle, "One end instant, transactional admission"](../deal-lifecycle/architecture.md#one-end-instant-transactional-admission)).
+How an operator chooses the value is the operator handbook's
+["Pool definitions"](../../../docs/operator-handbook.md#pool-definitions).

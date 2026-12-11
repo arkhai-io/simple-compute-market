@@ -960,6 +960,103 @@ pools:
         assert svc.get_pool("deadline").policy_tags == self.STORED
 
 
+class TestUnconfirmedFundingOnEveryWriteSurface:
+    """The bound shares one check on every surface, and a refusal changes nothing."""
+
+    STORED = _declared({"unconfirmed_funding_seconds": 900})
+
+    def _document(self, line: str) -> str:
+        return f"""
+pools:
+  - id: funded
+    label: Funded
+    provider: ansible
+    policy_tags:
+      advertisable_modes: []
+      capacity_backing: backed
+      {line}
+    provider_config:
+      playbook_path: playbooks/vm-operations.yaml
+      inventory_group: kvm_hosts
+"""
+
+    def _stored(self, svc) -> None:
+        svc.create_pool(
+            PoolCreate(
+                id="funded",
+                label="Funded",
+                provider="ansible",
+                policy_tags=self.STORED,
+                provider_config=_ANSIBLE_CONFIG,
+            )
+        )
+
+    def _replace(self, tags: dict[str, Any]) -> PoolReplace:
+        return PoolReplace(
+            label="Funded",
+            provider="ansible",
+            enabled=True,
+            policy_tags=tags,
+            provider_config=_ANSIBLE_CONFIG,
+        )
+
+    @pytest.mark.parametrize("value", [3600, "none"])
+    def test_a_stated_value_is_stored_as_written_through_every_surface(self, svc, value):
+        self._stored(svc)
+        tags = _declared({"unconfirmed_funding_seconds": value})
+
+        svc.update_pool("funded", PoolUpdate(policy_tags=tags))
+        assert svc.get_pool("funded").policy_tags == tags
+
+        svc.replace_pool("funded", self._replace(self.STORED))
+        svc.replace_pool("funded", self._replace(tags))
+        assert svc.get_pool("funded").policy_tags == tags
+
+        svc.import_pools(self._document("unconfirmed_funding_seconds: 1200"))
+        svc.import_pools(self._document(f"unconfirmed_funding_seconds: {value}"))
+        assert svc.get_pool("funded").policy_tags["unconfirmed_funding_seconds"] == value
+
+    def test_a_pool_stating_nothing_is_stored_with_nothing(self, svc):
+        self._stored(svc)
+
+        svc.update_pool("funded", PoolUpdate(policy_tags=_declared({})))
+        assert "unconfirmed_funding_seconds" not in svc.get_pool("funded").policy_tags
+
+        svc.import_pools(self._document("unconfirmed_funding_seconds: 900"))
+        svc.import_pools(self._document("region: anywhere"))
+        assert "unconfirmed_funding_seconds" not in svc.get_pool("funded").policy_tags
+
+    def test_the_patch_and_replace_models_refuse_before_any_write(self, svc):
+        # The models refuse as they are built (the contracts' unit tests sweep
+        # every refused form), so no write reaches the service or the pool.
+        self._stored(svc)
+        tags = _declared({"unconfirmed_funding_seconds": 0})
+
+        with pytest.raises(ValueError, match="unconfirmed_funding_seconds"):
+            PoolUpdate(policy_tags=tags)
+        with pytest.raises(ValueError, match="unconfirmed_funding_seconds"):
+            self._replace(tags)
+
+        assert svc.get_pool("funded").policy_tags == self.STORED
+
+    def test_a_refused_value_through_document_import_leaves_the_pool(self, svc):
+        # One representative refused value: document import applies the same
+        # check the contracts' unit tests sweep.
+        self._stored(svc)
+        document = self._document("unconfirmed_funding_seconds: '900'")
+
+        with pytest.raises(PoolValidationError):
+            svc.import_pools(document)
+        response = svc.validate_pools(document)
+
+        assert response.valid is False
+        assert {p.code for p in response.problems} == {"invalid_unconfirmed_funding"}
+        assert {p.path for p in response.problems} == {
+            "pools[0].policy_tags.unconfirmed_funding_seconds"
+        }
+        assert svc.get_pool("funded").policy_tags == self.STORED
+
+
 class TestListingShapesPersistenceAndDocuments:
     """Shapes persist verbatim and raw documents retain structured refusals."""
 
@@ -1106,6 +1203,12 @@ pools:
         assert response.diff is None
         refused = [p for p in response.problems if p.code == "invalid_asking_rates"]
         assert refused and refused[0].path.endswith(".policy_tags.asking_rates")
+
+    def test_create_refuses_an_asset_that_is_not_a_code(self, svc):
+        entry = {**self.VALID["asking_rates"]["vm"][0], "asset": "US dollar"}
+
+        with pytest.raises(ValueError, match="asset"):
+            self._create(svc, {"asking_rates": {"vm": [entry]}})
 
 
 class TestPricingRatesPersistenceAndDocuments:

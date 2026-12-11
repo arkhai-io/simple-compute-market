@@ -11,7 +11,11 @@ admission core's retention and sweep interval render into the registry's profile
 only where a release states them, and the values schema refuses anything but a
 positive integer. The account issuers, keyed by issuer so an overlay changes one,
 always render into the profile, the ConfigMap, as public configuration: an empty
-list by default, and in no other document. Standard library only: values are written as JSON, which is YAML.
+list by default, and in no other document. RFQs render on by default as a
+setting of the profile, off where ``config.rfqsEnabled`` says so; the chart
+mounts nothing for them, introduction custody's keyset reaching the registry in
+its secret profile, which the registry refuses to start without. Standard
+library only: values are written as JSON, which is YAML.
 """
 
 from __future__ import annotations
@@ -284,6 +288,31 @@ def test_an_overlay_changes_one_issuer_and_null_removes_one() -> None:
     ]
 
 
+def _volume_names(deployment: str) -> list[str]:
+    """The names of the pod's volumes, in order."""
+    volumes = deployment.split("\n      volumes:\n", 1)[1]
+    return [entry.split("\n", 1)[0] for entry in volumes.split("\n        - name: ")[1:]]
+
+
+def test_rfqs_render_on_by_default_and_the_chart_mounts_nothing_for_them() -> None:
+    manifest = _helm_template("registry-test", CHART, {})
+    deployment = _deployment(manifest, "registry")
+
+    assert "REGISTRY_RFQS_ENABLED='true'" in _profile(manifest)
+    # The keyset is the secret profile's to carry: no document names it, and the
+    # pod mounts nothing beyond what it mounted before RFQs.
+    assert "INTRODUCTION_CUSTODY_KEYSET" not in manifest
+    assert "custody" not in deployment
+    assert not any("custody" in name for name in _volume_names(deployment))
+
+
+def test_rfqs_off_render_through_the_config_value() -> None:
+    manifest = _helm_template("registry-test", CHART, {"config": {"rfqsEnabled": False}})
+
+    assert "REGISTRY_RFQS_ENABLED='false'" in _profile(manifest)
+    assert "custody" not in _deployment(manifest, "registry")
+
+
 if __name__ == "__main__":
     test_the_migration_runs_first_from_the_application_image_over_its_database()
     test_the_migration_reads_the_secret_profile_the_application_reads()
@@ -294,4 +323,6 @@ if __name__ == "__main__":
     test_no_account_issuer_renders_an_empty_list_by_default()
     test_account_issuers_render_as_given_in_the_registry_configmap_alone()
     test_an_overlay_changes_one_issuer_and_null_removes_one()
+    test_rfqs_render_on_by_default_and_the_chart_mounts_nothing_for_them()
+    test_rfqs_off_render_through_the_config_value()
     print("registry chart render checks passed")

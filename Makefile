@@ -25,7 +25,7 @@ DIST_DIR := ${CURDIR}/.dist
 
 .PHONY: helm-values-schema review-wheelhouse review-wheelhouse-scope build build-dev build-seller build-apicredits-service build-apicredits-storefront build-apicredits-sample-app test test-core test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-kits dist dist-release dist-ci dist-ci-kits dist-storefront-client dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-service dist-compute-provisioning-ansible dist-compute-provisioning-service dist-kits dist-registry-client dist-registry dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-alkahest dist-config dist-clean init init-prerequisites init-submodules init-zero-tier init-buyer init-storefront init-bare-metal-storefront init-arkhai-core-registry push-runtime-artifacts push-images push-dev-image check-packaging check-release-components check-workflow-credentials check-market-binary check-release-versions check-release-record check-uv-setup check-locks check-uv-version check-python-version check-build-requirements check-project-layout lock
 .PHONY: check-architecture check-architecture-layers check-architecture-scope check-architecture-dependencies check-architecture-kinds check-architecture-change architecture-report
-.PHONY: test-release-tooling test-deployment-packaging test-registry-client test-e2e-unit
+.PHONY: test-release-tooling test-deployment-packaging test-registry-client test-registry-postgres test-e2e-unit
 .PHONY: test-frp-grant-admission test-frp-grant-admission-frp test-frp-grant-admission-floor build-frp-grant-admission
 .PHONY: test-injected-time dist-injected-time
 .PHONY: test-keyset-aead dist-keyset-aead
@@ -219,10 +219,15 @@ test-deployment-packaging: test-release-tooling ## Run release tooling plus Helm
 dist-clean: ## Remove .dist/ directory
 	rm -rf $(DIST_DIR)
 
-test: test-domains test-core test-kits test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-registry-client test-e2e-unit test-deployment-packaging test-frp-grant-admission test-injected-time test-keyset-aead test-request-replay test-eventing test-lane-double-controls test-payments-lane-double test-mediation-lane-double test-account-lane-double ## Run every unit and integration suite; the docker-compose e2e scenarios and cluster `helm test` are separate
+test: test-domains test-core test-kits test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-registry-postgres test-registry-client test-e2e-unit test-deployment-packaging test-frp-grant-admission test-injected-time test-keyset-aead test-request-replay test-eventing test-lane-double-controls test-payments-lane-double test-mediation-lane-double test-account-lane-double ## Run every unit and integration suite; the docker-compose e2e scenarios and cluster `helm test` are separate
 
 test-domains:
 	$(MAKE) -C domains test
+
+# One of domains/Makefile's targets, run with this Makefile's environment: CI runs
+# each target of the domains' `test` as its own job, `make domains-test-storefront`.
+domains-%:
+	$(MAKE) -C domains $*
 
 test-core:
 	cd core && make test
@@ -247,6 +252,28 @@ test-provisioning-iac:
 
 test-registry:
 	cd core/registry && make reinit && make test
+
+# The PostgreSQL gate: custody's store tests and the registry's integration suite,
+# their PostgreSQL variants alone, under POSTGRES_REQUIRED=1, so a variant fails
+# rather than skips. CI names its service container's server in
+# ARKHAI_TEST_POSTGRES_URL; without one, the gate starts a disposable server of its
+# own and removes it. Where neither a URL nor a running Docker is at hand, as in a
+# default `make test` on such a machine, it is skipped, saying so, unless
+# POSTGRES_REQUIRED=1 makes the skip a failure.
+test-registry-postgres:
+ifeq ($(strip $(ARKHAI_TEST_POSTGRES_URL)),)
+	@if docker info >/dev/null 2>&1; then \
+		bash scripts/with-disposable-postgres.sh $(MAKE) test-registry-postgres; \
+	elif [ "$(POSTGRES_REQUIRED)" = "1" ]; then \
+		echo "test-registry-postgres: no ARKHAI_TEST_POSTGRES_URL and no running Docker, and POSTGRES_REQUIRED=1 refuses to skip" >&2; \
+		exit 1; \
+	else \
+		echo "test-registry-postgres: skipped; no ARKHAI_TEST_POSTGRES_URL and no running Docker"; \
+	fi
+else
+	cd kit/introduction-custody && POSTGRES_REQUIRED=1 $(MAKE) test-postgres
+	cd core/registry && $(MAKE) reinit && POSTGRES_REQUIRED=1 $(MAKE) test-integration-postgres
+endif
 
 test-registry-client:
 	cd core/registry-client && $(MAKE) test
@@ -305,9 +332,11 @@ test-mediation-lane-double:
 test-account-lane-double:
 	$(MAKE) -C tools/account-lane-double test
 
-# The e2e project's unit tests; its scenarios need the docker-compose stack.
+# The e2e project's own helper tests, unit and integration (across a real boundary
+# such as a loopback server, with no stack); its scenarios need the docker-compose
+# stack.
 test-e2e-unit:
-	cd e2e-tests && $(MAKE) test-unit
+	cd e2e-tests && $(MAKE) test-unit test-integration
 
 test-kits:
 	cd kit && make test

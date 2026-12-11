@@ -4,7 +4,7 @@ requires-python = ">=3.12, <3.14"
 
 [[package]]
 name = "account-lane-double"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -121,7 +121,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-identity"
-version = "0.7.0"
+version = "0.8.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -135,7 +135,7 @@ dependencies = [
     { name = "rfc8785" },
 ]
 wheels = [
-    { path = "arkhai_kit_identity-0.7.0-py3-none-any.whl" },
+    { path = "arkhai_kit_identity-0.8.0-py3-none-any.whl" },
 ]
 
 [[package]]

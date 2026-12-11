@@ -1,7 +1,8 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 import injected_time
 from sqlalchemy import (
+    Boolean,
     Column,
     String,
     Integer,
@@ -16,10 +17,37 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import relationship
+from sqlalchemy.types import TypeDecorator
 import enum
 
 
 Base = declarative_base()
+
+
+class UtcDateTime(TypeDecorator):
+    """A UTC instant, written with its zone and read back with none on every database.
+
+    SQLite keeps no zone, so it reads a stored instant back naive; PostgreSQL's
+    ``timestamp with time zone`` reads it back aware. Read naive on both, the
+    registry compares and serves its times alike whichever database it runs on.
+    A naive value is UTC, and is written as such, so PostgreSQL never reads it in
+    its session's zone.
+    """
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    def process_result_value(self, value: datetime | None, dialect) -> datetime | None:
+        if value is None or value.tzinfo is None:
+            return value
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 def utcnow() -> datetime:
@@ -40,10 +68,10 @@ class Publisher(Base):
     # the publish payload on first sighting.
     storefront_url = Column(Text, nullable=True)
     created_at = Column(
-        DateTime(timezone=True), nullable=False, default=utcnow
+        UtcDateTime(), nullable=False, default=utcnow
     )
     updated_at = Column(
-        DateTime(timezone=True),
+        UtcDateTime(),
         nullable=False,
         default=utcnow,
         onupdate=utcnow,
@@ -76,11 +104,11 @@ class PublisherIdentity(Base):
     scheme = Column(String, nullable=False)
     identifier = Column(String, nullable=False)
     status = Column(String, nullable=False, default="primary", server_default="primary")
-    active_until = Column(DateTime(timezone=True), nullable=True)
-    retired_at = Column(DateTime(timezone=True), nullable=True)
-    disabled_at = Column(DateTime(timezone=True), nullable=True)
+    active_until = Column(UtcDateTime(), nullable=True)
+    retired_at = Column(UtcDateTime(), nullable=True)
+    disabled_at = Column(UtcDateTime(), nullable=True)
     created_at = Column(
-        DateTime(timezone=True), nullable=False, default=utcnow
+        UtcDateTime(), nullable=False, default=utcnow
     )
 
     publisher = relationship("Publisher", back_populates="identities")
@@ -119,10 +147,10 @@ class PublisherIdentityRotation(Base):
     expires_at = Column(Integer, nullable=False)
     status = Column(String, nullable=False)
     applied_at = Column(
-        DateTime(timezone=True), nullable=False, default=utcnow
+        UtcDateTime(), nullable=False, default=utcnow
     )
-    retire_at = Column(DateTime(timezone=True), nullable=True)
-    retired_at = Column(DateTime(timezone=True), nullable=True)
+    retire_at = Column(UtcDateTime(), nullable=True)
+    retired_at = Column(UtcDateTime(), nullable=True)
 
     publisher = relationship("Publisher", back_populates="rotations")
 
@@ -180,10 +208,10 @@ class Listing(Base):
         default=OrderStatusEnum.open,
     )
     created_at = Column(
-        DateTime(timezone=True), nullable=False, default=utcnow
+        UtcDateTime(), nullable=False, default=utcnow
     )
     updated_at = Column(
-        DateTime(timezone=True),
+        UtcDateTime(),
         nullable=False,
         default=utcnow,
         onupdate=utcnow,
@@ -196,6 +224,111 @@ class Listing(Base):
         Index("idx_listings_status", "status"),
         Index("idx_listings_created_at", "created_at"),
     )
+
+
+class Rfq(Base):
+    """A buyer's request for compute.
+
+    ``body`` is the create's body exactly as signed, the RFQ's only copy: it is
+    text because a JSON column may reformat the bytes the owner's signature
+    covers, and it is parsed when served, the registry's own fields laid over it
+    from the columns. Its state is derived from the columns and the registry's
+    clock: taken down, closed, expired once ``respond_by`` has passed, or open.
+    Times are naive UTC.
+    """
+
+    __tablename__ = "rfqs"
+
+    rfq_id = Column(String(64), primary_key=True)
+    owner_principal = Column(String(256), nullable=False)
+    buyer_reference = Column(String(64), nullable=False, unique=True)
+    body = Column(Text, nullable=False)
+    respond_by = Column(DateTime, nullable=False)
+    latest_respond_by = Column(DateTime, nullable=False)
+    version = Column(Integer, nullable=False)
+    closed_at = Column(DateTime, nullable=True)
+    taken_down_at = Column(DateTime, nullable=True)
+    replacement_rfq_id = Column(String(64), nullable=True)
+    ended_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, nullable=False)
+
+    __table_args__ = (
+        Index("idx_rfqs_owner_principal", "owner_principal", "created_at"),
+        Index("idx_rfqs_created_at", "created_at", "rfq_id"),
+    )
+
+
+class RfqPrincipalLock(Base):
+    """One of a fixed set of lock stripes, seeded by the RFQ revision: a write
+    locks the stripe its principal hashes to before counting what the principal
+    holds, so a per-principal cap holds when two of its writes race. No row names
+    a principal."""
+
+    __tablename__ = "rfq_principal_locks"
+
+    stripe = Column(Integer, primary_key=True, autoincrement=False)
+
+
+class RfqResponse(Base):
+    """A respondent's response to an RFQ; one is pending per respondent and RFQ,
+    held by a partial unique index rather than a check before an insert."""
+
+    __tablename__ = "rfq_responses"
+
+    response_id = Column(String(64), primary_key=True)
+    rfq_id = Column(String(64), ForeignKey("rfqs.rfq_id", ondelete="CASCADE"), nullable=False)
+    respondent_principal = Column(String(256), nullable=False)
+    respondent_reference = Column(String(64), nullable=False, unique=True)
+    node_count = Column(Integer, nullable=True)
+    state = Column(String(16), nullable=False)
+    introduction_id = Column(String(64), nullable=True)
+    settled_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, nullable=False)
+
+    __table_args__ = (
+        Index("idx_rfq_responses_rfq_id", "rfq_id", "created_at"),
+        Index("idx_rfq_responses_respondent", "respondent_principal", "created_at"),
+        Index(
+            "ux_rfq_responses_one_pending",
+            "rfq_id",
+            "respondent_principal",
+            unique=True,
+            sqlite_where=text("state = 'pending'"),
+            postgresql_where=text("state = 'pending'"),
+        ),
+    )
+
+
+class RfqWriteRecord(Base):
+    """The request record of an RFQ's create, every value the owner's signature
+    covered, against which the stored body verifies offline."""
+
+    __tablename__ = "rfq_write_records"
+
+    rfq_id = Column(String(64), ForeignKey("rfqs.rfq_id", ondelete="CASCADE"), primary_key=True)
+    request = Column(JSON, nullable=False)
+
+
+class RfqConsentRecord(Base):
+    """The registry's record of a consenting response or selection: who signed,
+    the request, the counterparty named and the disclosure echoed. It holds no
+    body, and so no contact, which makes it the registry's attestation rather
+    than an offline-verifiable proof."""
+
+    __tablename__ = "rfq_consent_records"
+
+    response_id = Column(
+        String(64), ForeignKey("rfq_responses.response_id", ondelete="CASCADE"), primary_key=True
+    )
+    kind = Column(String(16), primary_key=True)
+    principal = Column(String(256), nullable=False)
+    account_issuer = Column(String(512), nullable=True)
+    account_subject = Column(String(512), nullable=True)
+    request_id = Column(String(128), nullable=False)
+    signed_at = Column(Integer, nullable=False)
+    counterparty = Column(String(64), nullable=False)
+    disclosed = Column(JSON, nullable=False)
+    consent = Column(Boolean, nullable=False)
 
 
 class ApiKey(Base):
@@ -227,8 +360,8 @@ class ApiKey(Base):
     key_hash = Column(String, nullable=False, unique=True)  # sha256(raw_key)
     scope = Column(String, nullable=False, server_default="read")  # "read" | "write"
     created_at = Column(
-        DateTime(timezone=True), nullable=False, default=utcnow
+        UtcDateTime(), nullable=False, default=utcnow
     )
-    revoked_at = Column(DateTime(timezone=True), nullable=True)
+    revoked_at = Column(UtcDateTime(), nullable=True)
 
     __table_args__ = (Index("idx_api_keys_revoked_at", "revoked_at"),)

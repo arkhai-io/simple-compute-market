@@ -7,7 +7,9 @@ tags: [engineering, implementation]
 How production code is written: what it guards against, what it builds rather than
 reuses, how shared behaviour is composed and classes are related, how a service's
 layers divide the work, which operations are safe to repeat, where a process reads
-the time, and how a long-running worker is driven by hand.
+the time, and how a long-running worker is driven by hand. What an operational
+command does when run with no arguments is
+[Operational commands](operational-commands.md).
 
 ## No speculative guard code
 
@@ -17,8 +19,10 @@ a guard is code no test defends.
 
 ## Prefer an existing library
 
-Use an existing open-source library wherever one meets the requirements, and build
-your own only when none does.
+Use an existing open-source library or tool wherever one meets the requirements, and
+build your own only when none does. Before building something to get a property from
+a tool the system already uses, such as reproducible output, check whether that
+tool's current version provides it.
 
 ## Generic infrastructure is a standalone component
 
@@ -191,3 +195,13 @@ never implements alternate lifecycle transitions. Diagnostic responses are bound
 and may expose aggregate state counts, claim ages, and failure counts, but not
 credentials or unbounded provider payloads. A test drives such a worker through these
 controls ([Test seams](test-seams.md#pause-the-loop-then-advance-it-explicitly)).
+
+A subsystem an operator switches off winds down rather than stopping: it stops
+serving and stops whatever needs what the operator may then withdraw, such as a
+secret, and keeps running the cleanup that needs neither, with its controls, so state
+it holds is still removed when its time comes. It never refuses to start over state
+it left behind, which would leave the operator needing a procedure, and functions to
+carry it out, only to wind it down. A service whose messaging feature is switched off,
+for example, stops accepting messages and stops re-encrypting stored ones under a new
+key, and keeps deleting stored messages as their retention ends; switched on again,
+it first deletes whatever fell due while it was off.

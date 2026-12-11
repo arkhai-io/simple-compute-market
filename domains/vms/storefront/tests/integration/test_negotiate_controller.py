@@ -17,6 +17,7 @@ from market_storefront.deal_lifecycle import VmDealLifecycle
 from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
 
 import httpx
+import injected_time
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
@@ -494,6 +495,7 @@ class TestNegotiateNew:
             chain_name="anvil",
             escrow_address="0x" + "11" * 20,
             demands=_AUTHORIZED,
+            escrow_expiration_unix=injected_time.now() + 3600,
             request_id="opening-once",
         )
         first = await c.negotiate_new(**opening)

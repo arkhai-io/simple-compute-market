@@ -398,6 +398,48 @@ async def test_an_end_a_deal_s_own_read_discovers_is_torn_down_after_its_steps(r
     assert [request.cause for request in _requests(rig).values()] == ["payer"]
 
 
+async def test_an_unconfirmed_funding_end_is_recorded_after_the_failed_read_and_torn_down_in_the_deal_s_steps(rig):
+    """A rate deal whose funded instant has passed its pool's bound with the
+    payment authority out of reach: its local reconciliation, after that
+    cycle's failed authorities read, records the end, and its own second
+    physical end tears it down before the later deal's authorities are read."""
+    order = []
+    _rate_deal(rig)
+    _update_record(rig, available_at=120, progress="active", unconfirmed_funding_seconds=60)
+    _add_deal(rig, "deal-b")
+    with transaction(rig["path"]) as conn:
+        conn.execute(
+            "INSERT INTO servicing_watch VALUES (?,?,?,?)",
+            ("deal", "payment:commitment", -1, AuthorityView(outcome=Accepted(), deadline=300, parts=[
+                PaymentPartObservation(part="1", funded_through=300, evidence_ref="snapshot"),
+            ]).model_dump_json()),
+        )
+
+    async def out_of_reach():
+        order.append(("authority read", "deal"))
+        raise ConnectionError("payment authority out of reach")
+
+    async def unanswered():
+        order.append(("authority read", "deal-b"))
+        raise TimeoutError("dispute authority did not answer")
+
+    failing = AsyncMock(read=AsyncMock(side_effect=out_of_reach))
+    later = AsyncMock(read=AsyncMock(side_effect=unanswered))
+    rig["clock"][0] = 361
+    cycle = ServicingCycle(
+        rig["path"], domain="fixture", loop="deal-servicing",
+        seller=_seller(rig, {"deal": failing, "deal-b": later}, {"deal": failing, "deal-b": later}),
+        end=EndService(rig["path"], OrderedSite(order), clock=lambda: rig["clock"][0]), respondents=NoDiscovery(),
+        signer=rig["seller"], clock=lambda: rig["clock"][0], resolve_site_corrections=lambda *_: None,
+    )
+    assert await cycle.cycle() == 2
+    # Nothing was pending in the leading pass; the end reconciliation recorded
+    # after the failed read is driven by the deal's second physical end.
+    assert order == [("authority read", "deal"), ("physical end", "deal"), ("authority read", "deal-b")]
+    [request] = _requests(rig).values()
+    assert (request.source_ref, request.ended_at) == ("funding-unconfirmed:300", 360)
+
+
 async def test_a_failed_physical_end_in_the_leading_pass_skips_no_other_deal_s(rig, caplog):
     order = []
     _add_deal(rig, "deal-b")

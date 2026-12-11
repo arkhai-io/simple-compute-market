@@ -51,6 +51,7 @@ from market_resource_pools_contracts.hints import (
     ADVERTISABLE_MODES_POLICY_TAG,
     CAPACITY_BACKING_POLICY_TAG,
     DELIVERABLE_MODES_POLICY_TAG,
+    UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG,
 )
 from market_resource_pools_contracts import PoolCreate, PoolUpdate
 from compute_provisioning_client import ComputeProvisioningError
@@ -92,6 +93,9 @@ E2E_RATE_LATE_START_HOST = "kvm-rate-late-start"
 E2E_RATE_UNDELIVERED_HOST = "kvm-rate-undelivered"
 E2E_RATE_UNSTARTED_HOST = "kvm-rate-unstarted"
 E2E_RATE_UNAVAILABLE_HOST = "kvm-rate-unavailable"
+E2E_RATE_UNCONFIRMED_EXHAUSTED_HOST = "kvm-rate-unconfirmed-exhausted"
+E2E_RATE_UNCONFIRMED_FUNDED_HOST = "kvm-rate-unconfirmed-funded"
+E2E_RATE_UNCONFIRMED_NONE_HOST = "kvm-rate-unconfirmed-none"
 #: The VM buyer watchdog's delivered-deal cases, on a deal of their own.
 E2E_RATE_WATCHDOG_HOST = "kvm-rate-watchdog"
 #: The VM rate-deal dispute rows, each on its own deal and so its own executor.
@@ -149,6 +153,9 @@ E2E_RATE_LATE_START_POOL_ID = "compute-e2e-rate-late-start-pool"
 E2E_RATE_UNDELIVERED_POOL_ID = "compute-e2e-rate-undelivered-pool"
 E2E_RATE_UNSTARTED_POOL_ID = "compute-e2e-rate-unstarted-pool"
 E2E_RATE_UNAVAILABLE_POOL_ID = "compute-e2e-rate-unavailable-pool"
+E2E_RATE_UNCONFIRMED_EXHAUSTED_POOL_ID = "compute-e2e-rate-unconfirmed-exhausted-pool"
+E2E_RATE_UNCONFIRMED_FUNDED_POOL_ID = "compute-e2e-rate-unconfirmed-funded-pool"
+E2E_RATE_UNCONFIRMED_NONE_POOL_ID = "compute-e2e-rate-unconfirmed-none-pool"
 E2E_RATE_WATCHDOG_POOL_ID = "compute-e2e-rate-watchdog-pool"
 E2E_RATE_SELLER_FILING_POOL_ID = "compute-e2e-rate-seller-filing-pool"
 E2E_RATE_CONTESTED_CASE_POOL_ID = "compute-e2e-rate-contested-case-pool"
@@ -233,6 +240,12 @@ E2E_RATE_EARLIER_EVIDENCE_RESOURCE_ID = "compute-e2e-rate-earlier-evidence-001"
 E2E_RATE_EARLIER_EVIDENCE_GPU_MODEL = "GB10"
 E2E_RATE_SITE_END_UNHEARD_RESOURCE_ID = "compute-e2e-rate-site-end-unheard-001"
 E2E_RATE_SITE_END_UNHEARD_GPU_MODEL = "RTX 4000 Ada"
+E2E_RATE_UNCONFIRMED_EXHAUSTED_RESOURCE_ID = "compute-e2e-rate-unconfirmed-exhausted-001"
+E2E_RATE_UNCONFIRMED_EXHAUSTED_GPU_MODEL = "A30"
+E2E_RATE_UNCONFIRMED_FUNDED_RESOURCE_ID = "compute-e2e-rate-unconfirmed-funded-001"
+E2E_RATE_UNCONFIRMED_FUNDED_GPU_MODEL = "B300"
+E2E_RATE_UNCONFIRMED_NONE_RESOURCE_ID = "compute-e2e-rate-unconfirmed-none-001"
+E2E_RATE_UNCONFIRMED_NONE_GPU_MODEL = "RTX 4500 Ada"
 E2E_LIVE_BUYER_STOP_RESOURCE_ID = "compute-e2e-live-buyer-stop-001"
 E2E_LIVE_BUYER_STOP_GPU_MODEL = "RTX 3090 Ti"
 E2E_LIVE_FUNDS_EXHAUSTED_RESOURCE_ID = "compute-e2e-live-funds-exhausted-001"
@@ -289,6 +302,7 @@ def register_e2e_pool(
     pricing: dict[str, Any] | None = None,
     region: str | None = None,
     provider_config: dict[str, Any] | None = None,
+    unconfirmed_funding: int | str | None = None,
 ) -> Any:
     """Create the resource pool, idempotently, and return the pool row.
 
@@ -299,7 +313,10 @@ def register_e2e_pool(
     ahead of the storefront's configured defaults. `region`, when given, is the
     pool's `region` hint: the region its listings advertise, which a storefront
     takes from the pool rather than from its members, while a reservation matches
-    it against each member's declared `region` attribute.
+    it against each member's declared `region` attribute. `unconfirmed_funding`,
+    when given, is the pool's `unconfirmed_funding_seconds` tag: a whole number
+    of seconds, or `none`, which a storefront captures for a deal when it first
+    registers it. Omitted, the pool states nothing.
 
     `listing_mode` is a pool policy tag the storefront's publication resolves. It is
     passed explicitly rather than defaulted because the structural fallback —
@@ -333,6 +350,8 @@ def register_e2e_pool(
             **({"listing_shapes": listing_shapes} if listing_shapes is not None else {}),
             **({"pricing": pricing} if pricing is not None else {}),
             **({"region": region} if region is not None else {}),
+            **({UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG: unconfirmed_funding}
+               if unconfirmed_funding is not None else {}),
         }
         config_changed = provider_config is not None and existing.provider_config != provider_config
         if config_changed or any(tags.get(k) != v for k, v in wanted.items()):
@@ -358,6 +377,8 @@ def register_e2e_pool(
             **({"listing_shapes": listing_shapes} if listing_shapes is not None else {}),
             **({"pricing": pricing} if pricing is not None else {}),
             **({"region": region} if region is not None else {}),
+            **({UNCONFIRMED_FUNDING_SECONDS_POLICY_TAG: unconfirmed_funding}
+               if unconfirmed_funding is not None else {}),
         },
         provider_config=provider_config or {},
     ))
@@ -461,12 +482,14 @@ def provision_e2e_executor(
     region: str | None = None,
     connection: ConnectionSubmission | None = None,
     provider_config: dict[str, Any] | None = None,
+    unconfirmed_funding: int | str | None = None,
     before_declare: Callable[[Any], Any] | None = None,
 ) -> Any:
     """Pool, executor host, and its one capacity declaration, in dependency order.
 
-    `listing_shapes`, `pricing`, `region`, and `capacity` are passed to the pool
-    and the declaration; see `register_e2e_pool` and `declare_e2e_capacity`.
+    `listing_shapes`, `pricing`, `region`, `unconfirmed_funding`, and `capacity`
+    are passed to the pool and the declaration; see `register_e2e_pool` and
+    `declare_e2e_capacity`.
     `connection` is the host's; see `register_e2e_host`.
 
     `sellable_units` is what the declaration offers and must match the scenario's
@@ -487,6 +510,7 @@ def provision_e2e_executor(
         pricing=pricing,
         region=region,
         provider_config=provider_config,
+        unconfirmed_funding=unconfirmed_funding,
     )
     host_row = register_e2e_host(
         provisioning_client, name=host, pool_id=pool_id, connection=connection

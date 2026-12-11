@@ -98,6 +98,17 @@ A domain MUST declare optional capabilities and supply the typed hook set requir
 - **WHEN** a domain declares a capability but omits a required hook
 - **THEN** composition rejects the plugin with an actionable capability validation error
 
+### Requirement: A buyer capability names the listing schemas it reads
+A domain declaring the buyer capability MUST state `listing_schema_ids`, the non-empty set of listing schema identities its commands read, and composition MUST reject a buyer capability that omits it or states it empty, naming the field. The buyer's RFQ commands MUST accept a registry only when its RFQ declaration's `derived_from.id` is among the identities the installed buyer capabilities state.
+
+#### Scenario: A buyer capability states no listing schema
+- **WHEN** a domain declares the buyer capability without `listing_schema_ids`, or with an empty set
+- **THEN** composition rejects the plugin, naming `listing_schema_ids`
+
+#### Scenario: A registry's RFQs derive from a schema no buyer domain reads
+- **WHEN** the installed buyer capabilities state only the compute listing schema and a registry's RFQ declaration names another schema in `derived_from.id`
+- **THEN** the RFQ commands refuse that registry before signing
+
 ### Requirement: Kit-owned synchronous negotiation runtime
 The signed synchronous negotiation lifecycle MUST live in a foundation kit and MUST be
 composed by storefront domain roots. The kit MUST own round ordering, canonical-principal

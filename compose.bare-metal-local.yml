@@ -35,7 +35,7 @@ services:
   bare-metal-registry:
     environment:
       - CONFIG_DIRECTORY=/etc/arkhai/registry
-      - ACTIVE_PROFILES=bare-metal-registry,payments-lane
+      - ACTIVE_PROFILES=bare-metal-registry,introduction-custody,payments-lane
     volumes:
       - ./dev-env/registry:/etc/arkhai/registry:ro
       - ./dev-env/identities/registry-a.eip191:/run/secrets/arkhai/registry-identity/credential:ro

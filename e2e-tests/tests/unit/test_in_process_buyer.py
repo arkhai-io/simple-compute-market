@@ -116,6 +116,7 @@ def test_one_release_advances_the_clock_one_interval_and_lets_one_wait_return(tm
 
         buyer.release()
 
+        buyer.wait_ended()
         assert run.exited and run.returncode == 0
         assert run.stdout().splitlines() == ["woke at 1.5", "woke at 3.0"]
 

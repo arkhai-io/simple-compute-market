@@ -1,6 +1,7 @@
 """The migration command.
 
     registry-migrate [--check]
+    registry-migrate --redact-restored-introductions [--preview]
 
 Adopts a v0.3.0 database and upgrades the registry's database to its Alembic
 script head, which the application refuses to start without (see
@@ -18,6 +19,15 @@ Rerunning it changes nothing. ``--check`` reports what a run would find -- the
 database's state and the revisions that differ -- changes nothing, and exits
 successfully only for a compatible database. Either form exits unsuccessfully
 naming the reason when the database is refused or the upgrade fails.
+
+``--redact-restored-introductions`` is run on a restored database before the
+registry starts on it: it redacts every introduction still holding contacts,
+discards every held contact, and closes every pending response, in one
+transaction, through custody's deletion and with no keyset, since a restore
+undid every redaction made after the backup and the evidence of each was in
+the database that was lost. It refuses a database not at the script head, so
+it runs after the upgrade; with ``--preview`` it reports what it would change
+and changes nothing.
 """
 
 from __future__ import annotations
@@ -36,6 +46,7 @@ from market_schema_migrations import (
 )
 from sqlalchemy.engine import make_url
 
+from core_registry.custody import redact_restored_introductions
 from core_registry.db.migrations import (
     COMMAND,
     SERVICE,
@@ -57,7 +68,39 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         action="store_true",
         help="report the database's state and the revisions that differ; change nothing",
     )
-    return parser.parse_args(argv)
+    parser.add_argument(
+        "--redact-restored-introductions",
+        action="store_true",
+        help=(
+            "on a restored database: redact every introduction, discard every held "
+            "contact and close every pending response"
+        ),
+    )
+    parser.add_argument(
+        "--preview",
+        action="store_true",
+        help="with --redact-restored-introductions: report what it would change; change nothing",
+    )
+    arguments = parser.parse_args(argv)
+    if arguments.check and arguments.redact_restored_introductions:
+        parser.error("--check and --redact-restored-introductions are separate runs")
+    if arguments.preview and not arguments.redact_restored_introductions:
+        parser.error("--preview applies only to --redact-restored-introductions")
+    return arguments
+
+
+def _redact_restored(database_url: str, *, preview: bool) -> None:
+    result = check_database(database_url)
+    if not result.compatible:
+        print(refusal_message(result, service=SERVICE, command=COMMAND), file=sys.stderr)
+        raise SystemExit(1)
+    counts = redact_restored_introductions(database_url, preview=preview)
+    print(
+        f"{SERVICE}: {'would redact' if preview else 'redacted'} {counts['introductions']} "
+        f"introduction(s), {'would discard' if preview else 'discarded'} "
+        f"{counts['held_contacts']} held contact(s) and "
+        f"{'would close' if preview else 'closed'} {counts['responses_closed']} pending response(s)"
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -67,6 +110,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         level=getattr(logging, settings.log_level.upper(), logging.INFO),
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     )
+    if arguments.redact_restored_introductions:
+        _redact_restored(settings.database_url, preview=arguments.preview)
+        return
     if arguments.check:
         result = check_database(settings.database_url)
         print(f"{SERVICE}: {describe(result)}")

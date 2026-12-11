@@ -65,7 +65,8 @@ def _vectors_issuer() -> ServiceFixture:
     return parse_fixture({
         "issuer": published["issuer"], "client_id": "arkhai-market-cli",
         "signing_kid": key["kid"], "signing_seed": _unb64(key["d"]).hex(),
-        "signing_key_x": key["x"], "control_token": "control-token-for-tests"})
+        "signing_key_x": key["x"], "control_token": "control-token-for-tests",
+        "refresh_reuse_grace_seconds": 10})
 
 
 def _vectors_account(now: int) -> Double:

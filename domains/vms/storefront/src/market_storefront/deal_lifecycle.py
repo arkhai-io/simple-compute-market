@@ -10,16 +10,19 @@ import logging
 import sqlite3
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 import injected_time
 from arkhai_compute.end_classification import classify_payment_stop, payment_actor
 from compute_provisioning_contracts import LeaseEndedEvent, SignedLeaseEndedReport, verify_lease_end
+from core_storefront.sqlite_client import read_listing_binding
 from market_alkahest import ALKAHEST_MECHANISM_ID
 from market_alkahest.payment_adapter import AlkahestOnceAdapter
 from market_arkhai_mediation.adapter import MediationAdapter
 from market_arkhai_mediation.client import MediationClient, MediationCredential
 from market_arkhai_mediation.contract import INTERFACE
 from market_arkhai_payments import PaymentSettlementData
+from market_capacity_publication import PoolBoundUnavailable, SiteProjectionState
 from market_core.schemas import Agreement
 from market_deal_lifecycle.adapters import (
     DeliveryEndIntent, DisputeAdapterTable, PaymentAdapterTable, PaymentBinding, PaymentSelector,
@@ -33,8 +36,8 @@ from market_deal_lifecycle_contracts.models import (
 )
 from market_deal_servicing import (
     Classification, DealWatch, DeliveryIngress, DeliveryRecord, EndSession, LifecycleRouteBinding,
-    LifecycleRouteServices, SellerDeal, SellerServicing, SellerSession, ServicingCycle,
-    SQLiteEvidenceStore, seller_retention,
+    LifecycleRouteServices, PoolBound, PoolBoundReader, SellerDeal, SellerServicing, SellerSession,
+    ServicingCycle, SQLiteEvidenceStore, registration_funding_bound, seller_retention,
 )
 from market_deal_servicing.end import EndService
 from market_deal_servicing.evidence import EvidenceSession, in_transaction, transaction
@@ -64,17 +67,38 @@ def instant(value: str) -> int:
     return int(datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp())
 
 
+def pool_bound_reader(site_projections: SiteProjectionState) -> PoolBoundReader:
+    """The pool-bound reader over the storefront's site projection state.
+
+    A pool the held projection cannot answer for -- no generation held yet, or
+    a value it cannot read -- is unavailable, so registration records the pool
+    unresolved and each servicing cycle reads it again.
+    """
+
+    def read(site_id: str, pool_id: str) -> int | None | Literal[PoolBound.UNAVAILABLE]:
+        try:
+            return site_projections.pool_unconfirmed_funding(site_id, pool_id)
+        except PoolBoundUnavailable:
+            return PoolBound.UNAVAILABLE
+
+    return read
+
+
 class VmDealLifecycle:
     def __init__(
         self, db, signer, payments, disputes, *, clock=injected_time.now, fulfillment=None,
-        capacity=None, physical=None, mediation_transport=None,
+        capacity=None, physical=None, mediation_transport=None, pool_bound: PoolBoundReader | None = None,
     ):
         """``capacity`` is the storefront's capacity runtime and ``fulfillment``
         its per-site fulfillment client, which the end service's physical end,
         site-report recovery, the delivery path and the release failure action
         use; when not given, each is built from the configured sites' runtime.
-        ``physical`` replaces the end service's physical end built over them."""
+        ``physical`` replaces the end service's physical end built over them.
+        ``pool_bound`` reads a pool's unconfirmed-funding bound, at a deal's
+        first registration and each servicing cycle while it is unresolved;
+        with none, every deal's pool stays unresolved."""
         self.db = db
+        self.pool_bound = pool_bound
         self.path = Path(db.db_path)
         self.signer = signer
         self.payments_coordinator = payments
@@ -130,16 +154,31 @@ class VmDealLifecycle:
         )
 
     def register(self, agreement, data, receipt):
+        """Register a committed payments deal for delivery and servicing.
+
+        A repeated registration keeps the first one's unconfirmed-funding
+        bound, so only the first resolves the deal's pool: a repeat neither
+        reads the pool nor needs the listing's binding again.
+        """
         terms = decode_terms(agreement["settlement"].get("lifecycle"))
         start = instant(agreement["start_utc"])
         with transaction(self.path) as conn, atomic(conn):
-            EndSession(conn).register(DeliveryRecord(
+            end = EndSession(conn)
+            try:
+                bound = end.read(agreement["negotiation_id"]).unconfirmed_funding_seconds
+            except KeyError:
+                bound = registration_funding_bound(
+                    agreement["listing_id"], read_listing_binding(conn, agreement["listing_id"]),
+                    self.pool_bound,
+                )
+            end.register(DeliveryRecord(
                 negotiation_id=agreement["negotiation_id"],
                 seller=Identity.model_validate(agreement["seller"]),
                 commitment_ref=data.transaction_id, start_at=start,
                 term_end=start + agreement["duration_seconds"],
                 committed_at=receipt.receipt.approvedAt,
                 delivery_deadline_seconds=terms.delivery_deadline_seconds if terms else None,
+                unconfirmed_funding_seconds=bound,
             ))
             SellerSession(conn).register(SellerDeal(
                 negotiation_id=agreement["negotiation_id"], commitment_ref=data.transaction_id,
@@ -297,6 +336,7 @@ class VmDealLifecycle:
             resolve_site_corrections=lambda session, negotiation_id, now: resolve_site_corrections(
                 session, negotiation_id, now=now,
             ),
+            **({"pool_bound": self.pool_bound} if self.pool_bound is not None else {}),
         )
 
     async def cycle(self, *, limit=100):

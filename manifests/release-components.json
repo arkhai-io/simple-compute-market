@@ -141,11 +141,6 @@
       "dist": "arkhai-core-storefront-client"
     },
     {
-      "key": "core-registry",
-      "path": "core/registry",
-      "dist": "arkhai-core-registry"
-    },
-    {
       "key": "kit-resource-pools",
       "path": "kit/resource-pools",
       "dist": "arkhai-kit-resource-pools"
@@ -174,6 +169,11 @@
       "key": "kit-introduction-custody",
       "path": "kit/introduction-custody",
       "dist": "arkhai-kit-introduction-custody"
+    },
+    {
+      "key": "core-registry",
+      "path": "core/registry",
+      "dist": "arkhai-core-registry"
     },
     {
       "key": "kit-contact-exchange",

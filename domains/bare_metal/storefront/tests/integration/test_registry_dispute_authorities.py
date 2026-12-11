@@ -39,6 +39,7 @@ def _descriptor() -> RegistryDescriptor:
         "schema": {"id": "compute.market", "version": "1"},
         "accountIssuers": [],
         "writeAdmission": {"gated": False},
+        "rfqs": {"offered": False},
         "recommendedDisputeAuthorities": [DISPUTE_ENTRY.model_dump(mode="json")],
     })
 
