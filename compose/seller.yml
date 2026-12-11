@@ -18,8 +18,8 @@
 #                              document: one entry per KVM host, naming the key
 #                              below by its in-container path
 #                              /home/appuser/.ssh/id_ed25519, never carrying it.
-#   ./keys/id_ed25519        — private key authorized on every KVM host the
-#                              host definitions document declares.
+#   SELLER_SSH_PRIVKEY       — absolute path outside the checkout to the
+#                              private key authorized on each declared KVM host.
 #
 # Required images (run `make build-seller` from the repo root):
 #   arkhai:storefront
