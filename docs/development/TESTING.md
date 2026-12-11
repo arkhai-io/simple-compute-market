@@ -42,6 +42,19 @@ The `e2e-tests` package's own helpers have an integration level too,
 account browser's exchanges with real loopback HTTP and TLS servers, with no stack
 ([`test-placement.md`, "Test file layout"](../guidance/repository/test-placement.md#test-file-layout)).
 
+The registry's integration suite and introduction custody's store tests run on SQLite and
+on PostgreSQL: each test reaching a database is parametrized over both, its PostgreSQL
+variant marked `postgresql` and run against the server `ARKHAI_TEST_POSTGRES_URL` names,
+skipped when the URL is unset and failing instead under `POSTGRES_REQUIRED=1`, and a case
+reading what only SQLite has is marked `sqlite_only` with its reason. `make
+test-registry-postgres` runs every PostgreSQL variant of both under `POSTGRES_REQUIRED=1`,
+against the URL when it is set and otherwise against a disposable `postgres:16-alpine`
+container it starts on a loopback port and removes
+(`scripts/with-disposable-postgres.sh`), saying it skipped, or failing under the flag, when
+neither a URL nor Docker is available; `make test` runs it, and the `tests.yml` matrix's
+`test-registry-postgres` job runs it against a PostgreSQL service container
+([buyer compute RFQs' testing, "Races on both databases"](../../openspec/specs/buyer-compute-rfqs/testing.md#races-on-both-databases)).
+
 ### 3. Smoke Tests (Deployment Validation)
 
 **Current location:** `e2e-tests/tests/smoke/`, run as Helm test hooks
@@ -1183,6 +1196,20 @@ again — the proof that the CLI's reads reach the real registry carrying a cert
 the registry verifies. Last, `market logout` on the device-grant session leaves the key
 and binding and its revoked token refused. The Helm release runs no account
 double, so the scenario runs in the pipeline's VM lane alone.
+
+`e2e_buyer_rfq` signs three parties in through the same double: a buyer and two
+respondents, each programmed in turn and signing in with `market login` by the code
+grant, each its own principal, the key its account login wrote. Against `registry-b`,
+whose read gate is on and which pins the double's issuer, the buyer posts an RFQ from
+the CLI, a respondent finds it by `region` and `start_from`, both respond — one with a
+partial count — the buyer selects both, each pair reads the other's contact, and the
+buyer closes the RFQ. Every party presents the stack's write-scoped bootstrap key, so
+the lane's RFQ writes are granted by that key, each party's account certificate carried
+beside it: a registry gating reads makes every request send a key, and a read-scoped key
+is refused a write rather than falling back to the account. An account-granted write is
+proven in the registry's integration suite instead
+([buyer compute RFQs' testing](../../openspec/specs/buyer-compute-rfqs/testing.md)). The
+Helm release does not serve the scenario either.
 
 A payment scenario run against both lane-owned doubles logs the label *lane
 doubles* with each double's installed contract hashes, read from its status

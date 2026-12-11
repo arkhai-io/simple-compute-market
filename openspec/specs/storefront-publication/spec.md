@@ -2078,8 +2078,9 @@ asking rate. An entry naming a shape the pool does not publish has no effect and
 be reported in the storefront's system status.
 
 A storefront MUST publish only a complete rate: all three fields present, `amount`
-exact positive decimal text without an exponent, `asset` a trimmed non-empty opaque
-identifier, and `period` a unit this version accepts, which is `hour` alone.
+exact positive decimal text without an exponent, `asset` an opaque identifier matching
+the asset pattern the asking-rate contract declares ("A storefront publishes only asking-rate assets
+the registry admits"), and `period` a unit this version accepts, which is `hour` alone.
 
 The asking rate MUST NOT participate in any shape digest or derivation identity.
 
@@ -3642,6 +3643,25 @@ A storefront — VM, bare metal, API credits, or inference — MUST refuse a req
 
 - **WHEN** the administrator reads a listing's negotiations on any storefront through the canonical storefront client
 - **THEN** the signed response lists them
+
+### Requirement: A storefront publishes only asking-rate assets the registry admits
+
+A storefront MUST check each asking rate it would publish against the asset pattern the asking-rate contract declares, `^[A-Za-z0-9:._-]{1,66}$`, the registry's own, before publishing. An asking-rate declaration or override naming an asset outside it MUST be unreadable and hold its pool, and no listing carrying such an asking rate may be published. A family rate's asset and a settlement option's price asset are its settlement mechanism's, such as `USD/6`, and the pattern MUST NOT be applied to them.
+
+#### Scenario: A declared asset carries a space
+
+- **WHEN** a pool's asking-rate entry names the asset `US dollar`
+- **THEN** that pool's listings are held and the storefront reports the declaration unreadable
+
+#### Scenario: A declared asset is a currency code
+
+- **WHEN** a pool's asking-rate entry names the asset `USD`
+- **THEN** the storefront publishes the listing with that rate
+
+#### Scenario: Family rates are in a mechanism's scaled asset
+
+- **WHEN** a shape-priced pool settled through the Arkhai payments mechanism states its family rates in `USD/6`
+- **THEN** the storefront publishes the listing with its rate structure and option prices in `USD/6`
 
 ## Evidence
 

@@ -139,7 +139,8 @@ BUYER_MODULE ?= e2e_deal_buyer_cli or e2e_buy
 # a few minutes ahead, and releases the lease it leaves; every module after it
 # starts from that instant. `e2e_pool_declared_modes` stops at the reservation
 # boundary: its reserve is refused before a reservation exists, so it leaves
-# none for a later module.
+# none for a later module. `e2e_buyer_rfq` signs in three accounts of its own
+# at registry-b and closes the RFQ it posts; it reserves nothing.
 E2E_MODULE ?= e2e_vm_payment_deal or e2e_vm_payment_purchase or e2e_vm_recurring_purchase \
               or e2e_vm_activation_lapse \
               or e2e_vm_rate_servicing or e2e_vm_rate_watchdog or e2e_vm_rate_dispute \
@@ -151,7 +152,7 @@ E2E_MODULE ?= e2e_vm_payment_deal or e2e_vm_payment_purchase or e2e_vm_recurring
               or e2e_alkahest_trusted_oracle \
               or e2e_listing_shapes or e2e_vm_introduction \
               or e2e_non_erc20_settlement or e2e_pool_declared_modes \
-              or e2e_account_login
+              or e2e_account_login or e2e_buyer_rfq
 # The API-credit lane's scenarios. The payment deal runs against the lane's
 # payments double.
 E2E_APICREDITS_MODULE ?= e2e_credits_deal or e2e_credits_payment_deal

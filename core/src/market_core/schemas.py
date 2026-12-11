@@ -29,7 +29,6 @@ import hashlib
 import json
 import re
 from collections.abc import Callable, Mapping
-from datetime import datetime, timezone
 
 from typing import Annotated, Any, Literal, cast
 
@@ -45,6 +44,8 @@ from pydantic import (
     model_serializer,
     model_validator,
 )
+
+from .utc_instants import format_utc_instant, parse_utc_instant
 
 
 class ERC20TokenMetadata(BaseModel):
@@ -752,14 +753,10 @@ class Agreement(BaseModel):
     def _require_utc_timestamp(cls, value: str) -> str:
         if not isinstance(value, str) or not value.strip():
             raise ValueError("Agreement timestamps must be non-empty UTC strings")
-        text = value.strip()
-        try:
-            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
-        except ValueError as exc:
-            raise ValueError("Agreement timestamps must be ISO-8601") from exc
-        if parsed.tzinfo is None or parsed.utcoffset() != timezone.utc.utcoffset(parsed):
-            raise ValueError("Agreement timestamps must include a UTC offset")
-        return parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        parsed = parse_utc_instant(value.strip())
+        if parsed is None:
+            raise ValueError("Agreement timestamps must be ISO-8601 with a UTC offset")
+        return format_utc_instant(parsed)
 
     @model_validator(mode="after")
     def _settlement_asset_matches(self) -> "Agreement":

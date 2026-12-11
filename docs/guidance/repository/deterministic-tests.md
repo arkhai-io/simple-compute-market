@@ -86,7 +86,10 @@ refused between steps.
 
 Every scenario module a compute pipeline lane selects holds its lane's timers for the
 whole module: the storefront's lifecycle loops, provisioning's fulfillment convergence,
-its lease watchdog, its event delivery and its capacity-reservation watchdog, and in
+its lease watchdog, its event delivery and its capacity-reservation watchdog, the
+lifecycle loops of every registry the lane runs (its RFQ deadline worker, its
+introduction retention sweep and its introduction re-encryption), since lane time moves
+every registry's clock, and in
 the VM lane also Alice's storefront loops, since her publication cycle writes to
 registries other modules read, and Alice's provisioning timers. Holding every timer the
 lane's stages can meet, rather than those an author judges a module depends on, is
@@ -124,9 +127,11 @@ block on a convergence cycle no one steps. On any failure the helper terminates 
 reaps the buy it started, so a failed stage leaves no buyer polling the stack.
 
 The hold helpers are `storefront_loops_held`, `fulfillment_convergence_held`,
-`lease_watchdog_held`, `event_delivery_held` and `capacity_reservation_watchdog_held`
-in `e2e-tests/tests/e2e/roles/helpers/compute_deal.py`; each compute lane's
-`conftest.py` builds its fixtures of the same names on them, and the VM lane adds
+`lease_watchdog_held`, `event_delivery_held`, `capacity_reservation_watchdog_held` and
+`registry_loops_held` in `e2e-tests/tests/e2e/roles/helpers/compute_deal.py`; each
+compute lane's `conftest.py` builds its fixtures of the same names on them, its
+`registry_loops_held` holding every registry its run's `lane_time` section names
+(`registry_admins_from` in `helpers/lane_time.py`), and the VM lane adds
 `alice_loops_held` for Alice's storefront and `alice_provisioning_held`, which holds
 Alice's provisioning service's four timers through the same helpers. A stage reads a
 hold back through live system status (`assert_storefront_loops_held`,

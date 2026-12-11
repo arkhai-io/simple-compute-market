@@ -318,3 +318,63 @@ def test_field_reference_names_co_requirements_only_when_declared() -> None:
     assert "requires=asking_rate_asset,asking_rate_period" in render_field_reference(
         _rate_descriptors()
     )
+
+
+def _demand_descriptors() -> tuple[FieldDescriptor, ...]:
+    return (
+        FieldDescriptor(
+            name="region",
+            value_type=QueryValueType.REGION,
+            operators=frozenset({ComparisonOperator.EQUAL, ComparisonOperator.IN}),
+        ),
+        FieldDescriptor(
+            name="start_from",
+            value_type=QueryValueType.UTC_INSTANT,
+            operators=frozenset({ComparisonOperator.GREATER_THAN_OR_EQUAL}),
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "value"),
+    [
+        ('region="Northern Virginia"', "Northern Virginia"),
+        ("region=DE", "DE"),
+        # Three digits are an area, kept as written rather than read as a number.
+        ("region=001", "001"),
+        ("region=eu-central-1", "eu-central-1"),
+    ],
+)
+def test_a_region_is_kept_as_written(source, value) -> None:
+    (comparison,) = compile_query(source, _demand_descriptors()).comparisons
+
+    assert comparison.value == value
+
+
+def test_a_region_list_keeps_each_value_as_written() -> None:
+    (comparison,) = compile_query("region in [150,DE,\"us east\"]", _demand_descriptors()).comparisons
+
+    assert comparison.value == ("150", "DE", "us east")
+
+
+@pytest.mark.parametrize("source", ['region="eu\\tcentral"', 'region="' + "x" * 65 + '"', 'region=" DE"'])
+def test_a_value_without_a_regions_form_is_refused(source) -> None:
+    with pytest.raises(QueryValidationError) as caught:
+        compile_query(source, _demand_descriptors())
+
+    assert caught.value.code == "invalid_value_type" and "region" in str(caught.value)
+
+
+def test_a_utc_instant_is_sent_in_its_canonical_form() -> None:
+    query = compile_query("start_from>=2027-01-15T00:00:00+00:00", _demand_descriptors())
+
+    assert query.comparisons[0].value == "2027-01-15T00:00:00Z"
+    assert query.render() == 'start_from>="2027-01-15T00:00:00Z"'
+
+
+@pytest.mark.parametrize("source", ['start_from>="next tuesday"', "start_from>=2027-01-15T00:00:00", "start_from>=2027"])
+def test_a_bound_that_is_not_a_utc_instant_is_refused(source) -> None:
+    with pytest.raises(QueryValidationError) as caught:
+        compile_query(source, _demand_descriptors())
+
+    assert caught.value.code == "invalid_value_type" and "UTC instant" in str(caught.value)

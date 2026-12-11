@@ -694,8 +694,9 @@ it: a registry serving the earlier specification refuses a card with no
 - Not verified: how Compose recreates the pair during an upgrade; whether an
   escrow purchase interrupted at a stop is stored pending or failed by the
   earlier release.
-- API credits is treated as deployed because `marketplace-v0.4.0` carries its
-  wheels; that release promoted no API-credits image or chart.
+- API credits is released: `marketplace-v0.4.0` carries its wheels, which
+  is a release under `package-versions.md` though that release promoted no
+  API-credits image or chart.
 
 ## Open Questions
 

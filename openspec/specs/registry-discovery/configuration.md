@@ -40,6 +40,12 @@ operator assertions, not credentials and not an instruction to override a role's
 local policy. Roles verify the descriptor under that registry URL's configured
 identity pins before using it.
 
+The descriptor's `rfqs` is built from configuration the registry already reads, so no
+descriptor setting states it: `REGISTRY_RFQS_ENABLED` fixes `offered`, and with RFQs
+on `retention` is introduction custody's disclosure of
+`REGISTRY_INTRODUCTION_RETENTION_SECONDS`. Those settings, and the rest of the RFQ
+settings, are [buyer compute RFQs' configuration](../buyer-compute-rfqs/configuration.md).
+
 The umbrella chart enables the compute registry by default and keeps the
 `api-credits-registry` alias disabled. Enabling the alias instantiates the same
 schema-opaque registry chart a second time. The compute instance selects

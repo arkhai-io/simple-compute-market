@@ -37,6 +37,12 @@ RECOMMENDED_KEYS = ("interface", "origin", "account", "record_key", "params", "a
 IDENTITY_KEYS = ("interface", "origin", "account", "record_key")
 IDENTITIES = REPO_ROOT / "dev-env/identities"
 REGISTRY_PROFILES = REPO_ROOT / "dev-env/registry"
+# The secret profile carrying introduction custody's public development keyset,
+# which each stack's registries layer.
+CUSTODY_PROFILE = "introduction-custody"
+# The registries offering no RFQs: the inference schema's listing resource
+# declares a property the RFQ declaration cannot read, which refuses startup.
+RFQ_LESS_REGISTRIES = frozenset({"inference-registry"})
 RUNNER_PINS = REPO_ROOT / "e2e-tests/config/config-docker.yml"
 LANE_CA = REPO_ROOT / "tools/lane-double-controls/tls/lane-ca.pem"
 
@@ -150,6 +156,35 @@ def test_each_registry_profile_pins_the_credential_its_registry_mounts(stack: st
         }
         derived = _identity(stated["scheme"], credential)
         assert _same_identity(stated, derived), (name, files[0].name, stated, derived)
+
+
+@pytest.mark.parametrize("stack", sorted(STACKS))
+def test_each_registry_offers_rfqs_over_the_development_keyset_its_profiles_carry(stack: str) -> None:
+    """Every registry of every stack but those offering no RFQs loads profiles
+    turning RFQs on, among them the committed secret profile carrying
+    introduction custody's keyset, a Tink JSON keyset; the stack mounts nothing
+    for it."""
+    rendered = _render(stack)
+    for name in RFQ_LESS_REGISTRIES & set(rendered):
+        settings: dict[str, str] = {}
+        for profile in rendered[name]["environment"]["ACTIVE_PROFILES"].split(","):
+            settings |= _dotenv(REGISTRY_PROFILES / f"config-{profile}.env")
+        assert settings.get("REGISTRY_RFQS_ENABLED", "false") != "true", name
+    registries = {
+        name: service for name, service in rendered.items()
+        if service["image"] == "arkhai:registry" and name not in RFQ_LESS_REGISTRIES
+    }
+    assert registries
+    for name, service in registries.items():
+        profiles = service["environment"]["ACTIVE_PROFILES"].split(",")
+        assert CUSTODY_PROFILE in profiles, name
+        assert not any("custody" in target for target in _mounts(service)), name
+        settings: dict[str, str] = {}
+        for profile in profiles:
+            settings |= _dotenv(REGISTRY_PROFILES / f"config-{profile}.env")
+        assert settings["REGISTRY_RFQS_ENABLED"] == "true", name
+        keyset = json.loads(settings["REGISTRY_INTRODUCTION_CUSTODY_KEYSET"])
+        assert isinstance(keyset["primaryKeyId"], int) and keyset["key"], name
 
 
 def test_the_private_registry_bootstrap_key_is_the_one_its_clients_hold() -> None:

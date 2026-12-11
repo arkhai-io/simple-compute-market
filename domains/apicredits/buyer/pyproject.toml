@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-apicredits-buyer"
-version = "0.9.2"
+version = "0.11.0"
 license = "MIT"
 description = "API-credits buyer schema plugin for the core `market` CLI: discover credit listings, negotiate quantity x rate, settle into issued keys."
 requires-python = ">=3.12,<3.14"
@@ -11,7 +11,7 @@ dependencies = [
   "arkhai-api-buying-arkhai-payments>=0.1.2",
   "arkhai-apicredits-domain>=0.11.0",
   "arkhai-core-buyer>=0.9.0",
-  "arkhai-core>=0.5.0",
+  "arkhai-core>=0.8.0",
   "arkhai-kit-arkhai-mediation>=0.1.0",
 ]
 
@@ -31,7 +31,7 @@ dev = [
   # The configuration, identity, mechanism, and policy types the CLI tests build. Test-only.
   "arkhai-kit-alkahest>=0.8.0",
   "arkhai-kit-config>=0.4.0",
-  "arkhai-kit-identity==0.7.0",
+  "arkhai-kit-identity==0.8.0",
   "arkhai-kit-policy>=0.5.0",
 ]
 

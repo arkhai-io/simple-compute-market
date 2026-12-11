@@ -32,10 +32,10 @@ services:
   # authenticates its account at either.
   registry:
     environment:
-      - ACTIVE_PROFILES=registry-a,account-lane,payments-lane
+      - ACTIVE_PROFILES=registry-a,introduction-custody,account-lane,payments-lane
   registry-b:
     environment:
-      - ACTIVE_PROFILES=registry-b,account-lane,payments-lane
+      - ACTIVE_PROFILES=registry-b,introduction-custody,account-lane,payments-lane
   provisioning:
     environment:
       - ACTIVE_PROFILES=docker,vms-bob-site,lane-time,${PROVISIONING_MODE:-mock}

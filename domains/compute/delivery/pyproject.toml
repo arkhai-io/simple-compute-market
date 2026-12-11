@@ -25,7 +25,7 @@ dependencies = [
     # Fulfillment request, acceptance, status and lease wire models.
     "arkhai-compute-provisioning-contracts>=0.18.0",
     # Canonical JSON for the evidence bodies the end hand-off retains.
-    "arkhai-kit-identity==0.7.0",
+    "arkhai-kit-identity==0.8.0",
     "pydantic>=2.7",
 ]
 

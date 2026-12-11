@@ -266,6 +266,32 @@ async def test_an_unreadable_rate_holds_the_listing_a_buyer_reads(tmp_path):
     assert held.listing_resource["asking_rate"]["amount"] == "12.50"
 
 
+async def test_an_asking_rate_asset_the_registry_refuses_holds_the_pool(tmp_path):
+    """An asset outside the registry's pattern is held before publication, so
+    no listing carrying it is sent."""
+    registries = RecordingRegistries()
+    site = Site(_priced({**_rate("12.50"), "asset": "US dollar"}))
+    async with _storefront(tmp_path, site, registries=registries) as (admin, _):
+        report = await admin.admin_run_lifecycle_cycle("publication")
+
+    assert _holds(report) == {"asking_rates_unreadable"}
+    (hold,) = [item for item in report["actions"] if item["action"] == "hold"]
+    assert any("asset" in problem for problem in hold["problems"])
+    assert not [body for operation, _, _, body in registries.sent if operation == "publish"]
+
+
+async def test_a_currency_code_asking_rate_asset_publishes_with_its_rate(tmp_path):
+    registries = RecordingRegistries()
+    site = Site(_priced({**_rate("12.50"), "asset": "USD"}))
+    async with _storefront(tmp_path, site, registries=registries) as (admin, public):
+        listing_id = _listing_id(await admin.admin_run_lifecycle_cycle("publication"))
+        published = await public.get_listing(listing_id)
+
+    (body,) = [body for operation, _, _, body in registries.sent if operation == "publish"]
+    assert body["pricing"]["asking_rate"] == {"amount": "12.50", "asset": "USD", "period": "hour"}
+    assert published.listing_resource["asking_rate"]["asset"] == "USD"
+
+
 async def test_a_bound_conflict_after_the_write_holds_rather_than_fails(tmp_path):
     """An override minimum accepted under one configured maximum; the storefront
     then restarts with a configured maximum below it. The next step holds the

@@ -128,13 +128,13 @@ wheels = [
 
 [[package]]
 name = "arkhai-core"
-version = "0.7.0"
+version = "0.8.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_core-0.7.0-py3-none-any.whl" },
+    { path = "arkhai_core-0.8.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -226,7 +226,7 @@ dev = [
     { name = "arkhai-api-authority", specifier = ">=0.3.0" },
     { name = "arkhai-api-client", specifier = ">=0.1.0" },
     { name = "arkhai-inference-service", specifier = ">=0.1.0" },
-    { name = "arkhai-kit-identity", specifier = "==0.7.0" },
+    { name = "arkhai-kit-identity", specifier = "==0.8.0" },
     { name = "arkhai-kit-site-client" },
     { name = "lane-double-controls", specifier = ">=0.2.0" },
     { name = "pytest", specifier = ">=8.3.4,<9.0.0" },
@@ -353,7 +353,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-identity"
-version = "0.7.0"
+version = "0.8.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -367,12 +367,12 @@ dependencies = [
     { name = "rfc8785" },
 ]
 wheels = [
-    { path = "arkhai_kit_identity-0.7.0-py3-none-any.whl" },
+    { path = "arkhai_kit_identity-0.8.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-resource-pools"
-version = "0.12.0"
+version = "0.13.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -383,12 +383,12 @@ dependencies = [
     { name = "sqlalchemy" },
 ]
 wheels = [
-    { path = "arkhai_kit_resource_pools-0.12.0-py3-none-any.whl" },
+    { path = "arkhai_kit_resource_pools-0.13.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-resource-pools-contracts"
-version = "0.6.0"
+version = "0.7.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-kit-capability-admissibility" },
@@ -396,7 +396,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_resource_pools_contracts-0.6.0-py3-none-any.whl" },
+    { path = "arkhai_kit_resource_pools_contracts-0.7.0-py3-none-any.whl" },
 ]
 
 [[package]]

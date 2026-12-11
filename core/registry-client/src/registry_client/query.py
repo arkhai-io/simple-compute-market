@@ -214,6 +214,8 @@ def _value_type(value: Any, index: int) -> QueryValueType:
         "number": QueryValueType.DECIMAL,
         "decimal_text": QueryValueType.DECIMAL,
         "boolean": QueryValueType.BOOLEAN,
+        "utc_instant": QueryValueType.UTC_INSTANT,
+        "region": QueryValueType.REGION,
     }
     try:
         return mapping[value]

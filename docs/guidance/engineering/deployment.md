@@ -58,7 +58,7 @@ into is reachable, that the images it deploys are built, that its configuration
 renders. It never waits on the deployed service's dependencies
 ([A deployment does not wait on a service's dependencies](#a-deployment-does-not-wait-on-a-services-dependencies)).
 The check is the harmless bare run an operational command owes
-([Implementation](implementation.md#an-operational-command-changes-nothing-when-run-bare)),
+([Operational commands](operational-commands.md#an-operational-command-changes-nothing-when-run-bare)),
 and a deployment another repository runs is that repository's to check.
 
 ## A local release configures a service through the values a deployment uses

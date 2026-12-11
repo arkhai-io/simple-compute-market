@@ -1204,6 +1204,12 @@ pools:
         refused = [p for p in response.problems if p.code == "invalid_asking_rates"]
         assert refused and refused[0].path.endswith(".policy_tags.asking_rates")
 
+    def test_create_refuses_an_asset_that_is_not_a_code(self, svc):
+        entry = {**self.VALID["asking_rates"]["vm"][0], "asset": "US dollar"}
+
+        with pytest.raises(ValueError, match="asset"):
+            self._create(svc, {"asking_rates": {"vm": [entry]}})
+
 
 class TestPricingRatesPersistenceAndDocuments:
     """Pricing persists verbatim and raw documents retain structured refusals."""

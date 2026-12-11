@@ -25,7 +25,7 @@ services:
   api-credits-registry:
     environment:
       - CONFIG_DIRECTORY=/etc/arkhai/registry
-      - ACTIVE_PROFILES=api-credits-registry
+      - ACTIVE_PROFILES=api-credits-registry,introduction-custody
     volumes:
       - ./dev-env/registry:/etc/arkhai/registry:ro
       - ./dev-env/identities/api-credits-registry.ed25519:/run/secrets/arkhai/registry-identity/credential:ro

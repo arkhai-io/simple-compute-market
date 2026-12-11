@@ -104,7 +104,6 @@ uninstallable. Each package's version is the one its `pyproject.toml` declares.
 | `arkhai-core-storefront` | `core/storefront/` | `arkhai-core`, `arkhai-core-registry-client`, `arkhai-injected-time`, `arkhai-kit-authenticated-requests`, `arkhai-kit-config`, `arkhai-kit-identity`, `arkhai-kit-resource-pools-contracts`, `arkhai-kit-schema-migrations` |
 | `arkhai-core-storefront-client` | `core/storefront-client/` | `arkhai-injected-time`, `arkhai-kit-identity` |
 | `arkhai-core-registry-client` | `core/registry-client/` | `arkhai-core`, `arkhai-injected-time`, `arkhai-kit-identity` |
-| `arkhai-core-registry` | `core/registry/` | `arkhai-core`, `arkhai-injected-time`, `arkhai-kit-authenticated-requests`, `arkhai-kit-deal-lifecycle`, `arkhai-kit-identity`, `arkhai-kit-schema-migrations`, `arkhai-request-replay` |
 | `arkhai-kit-site` | `kit/site/` | `arkhai-eventing`, `arkhai-injected-time`, `arkhai-kit-authenticated-requests`, `arkhai-kit-identity`, `arkhai-kit-schema-migrations` |
 | `arkhai-kit-site-client` | `kit/site-client/` | `arkhai-injected-time`, `arkhai-kit-identity`, `arkhai-kit-resource-pools-contracts` |
 | `arkhai-kit-capability-shape` | `kit/capability-shape/` | none |
@@ -114,6 +113,7 @@ uninstallable. Each package's version is the one its `pyproject.toml` declares.
 | `arkhai-kit-capacity-publication` | `kit/capacity-publication/` | `arkhai-core-storefront`, `arkhai-kit-resource-pools-contracts`, `arkhai-kit-site-client` |
 | `arkhai-kit-introduction-custody-contracts` | `kit/introduction-custody-contracts/` | none |
 | `arkhai-kit-introduction-custody` | `kit/introduction-custody/` | `arkhai-injected-time`, `arkhai-keyset-aead`, `arkhai-kit-introduction-custody-contracts` |
+| `arkhai-core-registry` | `core/registry/` | `arkhai-core`, `arkhai-injected-time`, `arkhai-kit-authenticated-requests`, `arkhai-kit-deal-lifecycle`, `arkhai-kit-identity`, `arkhai-kit-introduction-custody`, `arkhai-kit-introduction-custody-contracts`, `arkhai-kit-schema-migrations`, `arkhai-request-replay` |
 | `arkhai-kit-contact-exchange` | `kit/contact-exchange/` | `arkhai-core`, `arkhai-core-storefront-client`, `arkhai-kit-introduction-custody-contracts`, `arkhai-kit-settlement-runtime` |
 | `arkhai-kit-contact-exchange-storefront` | `kit/contact-exchange-storefront/` | `arkhai-core`, `arkhai-injected-time`, `arkhai-kit-contact-exchange`, `arkhai-kit-identity`, `arkhai-kit-introduction-custody`, `arkhai-kit-introduction-custody-contracts`, `arkhai-kit-schema-migrations`, `arkhai-kit-settlement-runtime` |
 | `arkhai-kit-delivery` | `kit/delivery/` | `arkhai-injected-time`, `arkhai-kit-identity` (`events` extra: `arkhai-eventing`) |
@@ -195,8 +195,8 @@ deployment's bill of materials as `manifests/release-bom.cdx.json`, tagged
 `make check-release-record` (`scripts/check_release_record.py`) needs no wheelhouse and
 no Helm. It refuses unless:
 
-1. the tag's commit is the tip of `releases/<semver>`, locally and as every
-   remote-tracking branch of that name as of the last fetch, and its parent is
+1. every branch named `releases/<semver>`, local or remote-tracking as of the last
+   fetch, is at the tag's commit, and at least one exists; the commit's parent is
    reachable from the default branch;
 2. the commit changes exactly one path, adding `manifests/release-bom.cdx.json`;
 3. the document is layout 1, carries only layout 1's fields, and has no URL but the

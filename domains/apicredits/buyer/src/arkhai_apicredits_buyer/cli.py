@@ -95,6 +95,7 @@ def _buyer_market_domain() -> MarketDomainContract:
             build_provision_terms=make_api_credits_provision_terms,
             select_policy=configured_buyer_policy,
             decode_result=base.codecs.result,
+            listing_schema_ids=frozenset({CONTRIBUTIONS.schema_id}),
         ),
     )
 

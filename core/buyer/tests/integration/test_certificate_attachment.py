@@ -126,6 +126,7 @@ class StandInRegistry:
             "schema": {"id": "compute.market", "version": "1"},
             "accountIssuers": self.issuers,
             "writeAdmission": {"gated": False},
+            "rfqs": {"offered": False},
         }
 
 

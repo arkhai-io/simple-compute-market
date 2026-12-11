@@ -277,7 +277,7 @@ def test_the_compute_listing_resource_requires_only_its_region() -> None:
     listing vocabulary, which is unchanged."""
     spec = load_filter_spec()
 
-    assert spec.version == 9
+    assert spec.version == 10
     assert spec.schema_identity is not None
     assert (spec.schema_identity.id, spec.schema_identity.version) == (
         "compute.market",
@@ -443,7 +443,7 @@ def test_etag_unchanged_for_specs_without_schema_identity(tmp_path: Path) -> Non
     # written before the field existed. A raw `model_dump` therefore now
     # carries a `requires` key this test's "legacy payload" must not —
     # dropping it here mirrors what `compute_etag` itself does (see
-    # `_dump_filter`) so this test keeps proving the pre-`requires` etag
+    # `dump_filter`) so this test keeps proving the pre-`requires` etag
     # contract rather than silently re-deriving whatever the dump produces.
     dumped = spec.filters[0].model_dump(exclude_none=False)
     assert dumped.pop("requires") == []
@@ -458,7 +458,7 @@ def test_etag_unchanged_for_specs_without_schema_identity(tmp_path: Path) -> Non
     ).encode("utf-8")
     assert compute_etag(spec) == hashlib.sha256(legacy_payload).hexdigest()
     # Literal pin, independent of both sides' construction, so a future
-    # change to `_dump_filter` and this test's own expected-payload logic
+    # change to `dump_filter` and this test's own expected-payload logic
     # drifting together in the same wrong direction still gets caught.
     assert (
         compute_etag(spec)
@@ -631,3 +631,34 @@ def test_image_carries_each_repo_spec_in_both_stages(source: str, packaged: str)
     assert (repo_root / source).is_file()
     assert f"COPY {source} {target}" in dockerfile
     assert f"COPY --from=builder --chown=appuser:appuser /app/{packaged} ./" in dockerfile
+
+
+@pytest.mark.parametrize("op", ["range", "not_in", "exists"])
+def test_a_region_filter_admits_only_in(tmp_path: Path, op: str) -> None:
+    path = _write(
+        tmp_path,
+        f"""
+        version: 1
+        listing_shape:
+          type: object
+        filters:
+          - {{name: region, path: "$.regions[*]", op: {op}, value_type: region, alias_kind: lower_bound, on_missing: fail}}
+        """,
+    )
+    with pytest.raises(ValueError, match="admits only op 'in'"):
+        load_filter_spec(path)
+
+
+def test_the_demand_value_types_load(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        """
+        version: 1
+        listing_shape:
+          type: object
+        filters:
+          - {name: region, path: "$.regions[*]", op: in, value_type: region, on_missing: fail}
+          - {name: start_from, path: $.start_window.latest, op: range, value_type: utc_instant, alias_kind: lower_bound, on_missing: pass}
+        """,
+    )
+    assert [f.value_type for f in load_filter_spec(path).filters] == ["region", "utc_instant"]
