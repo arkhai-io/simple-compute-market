@@ -14,7 +14,7 @@ The API-credits domain MUST validate listings, round-zero provision intent, nego
 - **THEN** the domain rejects it before policy or settlement processing
 
 ### Requirement: Quota-backed publication
-An API-credits listing MUST identify a named service and an authoritative quota resource. Publication from quota MUST require that resource to exist with available capacity, and MUST resolve the backing the resource's pool declares from the credits service's resource-pool projection, which carries each pool's declarations. Listing creation MUST record the listing's immutable durable binding — site, offering mode, quota resource, pool, domain identity and version, and backing — and every capacity effect, reconciliation, and recheck MUST build the listing's binding from that record, never from the published listing. Listing creation MUST resolve the listing's settlement options from the settlement clauses the operator submits, or from the storefront's configured defaults when none are submitted, and a pool whose backing leaves none of them for the domain to publish MUST yield no listing. Reconciliation MUST close an open capacity-backed listing when authoritative availability reaches zero and MAY reopen it when availability later becomes positive, but only while its quota resource is still in its bound pool and that pool declares the listing's bound backing; an unavailable authority MUST preserve the last complete listing state rather than be interpreted as zero. Every reconciliation pass, whatever capacity event triggered it, MUST also close any open listing, backed or not, whose quota resource is no longer in its bound pool, or whose bound pool is unresolvable, disabled, no longer advertises `api_credits`, or declares a backing other than the listing's bound backing; a site whose pools cannot be read MUST close nothing. A pool declaration changed without a capacity event closes its listings on the next reconciliation pass, and the listing-source check refuses them until then. The storefront MUST refuse to start against a database holding a listing with no durable binding, naming the listing and that no binding can be derived for it.
+An API-credits listing MUST identify a named service and an authoritative quota resource, and MUST be derived from a route registered at the credits service, whose identity is that quota resource and whose registered service is the listing's, joined with the offer the storefront's configuration states for that service. An API-credits listing MUST NOT state an address; the interface description a route registers MAY be published with it. Derivation MUST require the route to be enabled with available capacity, and MUST resolve the backing the route's pool declares from the credits service's resource-pool projection, which carries each pool's declarations. Listing derivation MUST record the listing's immutable durable binding — site, offering mode, quota resource, pool, domain identity and version, and backing — and every capacity effect, reconciliation, and recheck MUST build the listing's binding from that record, never from the published listing. Listing derivation MUST resolve the listing's settlement options from the settlement clauses its offer states, or from the storefront's configured defaults when it states none, and a pool whose backing leaves none of them for the domain to publish MUST yield no listing. Reconciliation MUST close an open capacity-backed listing when authoritative availability reaches zero and MAY reopen it when availability later becomes positive, but only while its quota resource is still in its bound pool and that pool declares the listing's bound backing; an unavailable authority MUST preserve the last complete listing state rather than be interpreted as zero. Every reconciliation pass, whatever capacity event triggered it, MUST also close any open listing, backed or not, whose route is not enabled, whose quota resource is no longer in its bound pool, or whose bound pool is disabled, no longer advertises `api_credits`, or declares a backing other than the listing's bound backing; a site whose pools cannot be read MUST close nothing. A listing whose bound pool's declarations do not resolve MUST be held, neither closed nor refreshed, until they resolve, unless its route is not enabled, which closes it, and an acceptance against it MUST be refused as a declared mismatch. A pool declaration changed without a capacity event closes its listings on the next reconciliation pass, and the listing-source check refuses them until then. The storefront MUST refuse to start against a database holding a listing with no durable binding, naming the listing and that no binding can be derived for it.
 
 #### Scenario: Quota is exhausted and later replenished
 - **WHEN** reconciliation observes zero available units for an open capacity-backed listing and later observes at least one available unit
@@ -29,15 +29,27 @@ An API-credits listing MUST identify a named service and an authoritative quota 
 - **THEN** the listing closes, and it is not reopened while that mismatch holds
 
 #### Scenario: A listing is created
-- **WHEN** an operator creates a listing for a quota resource in a backed pool
+- **WHEN** the credits service holds an enabled route in a backed pool and the storefront's configuration states an offer for its service
 - **THEN** the listing and its durable binding, recording the pool's declared backing, are stored together before registry publication
 
+#### Scenario: A route is withdrawn
+- **WHEN** the operator registers an open listing's route as not enabled
+- **THEN** the listing closes, whether or not its backing bounds availability
+
+#### Scenario: A pool's declarations do not resolve
+- **WHEN** a reconciliation pass finds an open listing whose bound pool's declarations are absent, malformed, or contradictory, its quota exhausted or not
+- **THEN** the listing is neither closed nor refreshed until the pool resolves, and an acceptance against it is refused as a declared mismatch
+
 #### Scenario: Two listings share a quota resource
-- **WHEN** an operator creates a second listing over a quota resource that already has an open listing
-- **THEN** each listing records its own durable binding, both naming that quota resource as their source
+- **WHEN** the storefront's configuration states two offers for the service of one route
+- **THEN** no two listings share the route's quota resource: one listing is derived, and the second offer is refused naming the route
+
+#### Scenario: A listing states an address
+- **WHEN** a listing candidate carries a base URL
+- **THEN** it is refused before it is published
 
 #### Scenario: A listing is created with settlement clauses
-- **WHEN** an operator creates a listing and names its settlement clauses
+- **WHEN** an offer names its settlement clauses
 - **THEN** the listing's settlement options are resolved from those clauses rather than the configured defaults
 
 #### Scenario: A database predates listing bindings
@@ -212,7 +224,7 @@ The storefront MUST persist accepted-Agreement-bound SettlementEvidence and nego
 Before every seller decision in a negotiation round, and before a buyer's or an
 administrator's acceptance, the API-credit storefront MUST recheck the listing
 against its source: that its quota resource is still declared in the pool its
-durable binding records, that the pool is enabled and advertises `api_credits`, and that the pool's backing equals the
+durable binding records, that its route is enabled, that the pool is enabled and advertises `api_credits`, and that the pool's backing equals the
 listing's bound backing. For a capacity-backed listing it MUST also require at least
 one available unit. A source it cannot confirm MUST be refused as retryable. A
 buyer's exit MUST NOT be rechecked.
@@ -220,6 +232,11 @@ buyer's exit MUST NOT be rechecked.
 #### Scenario: The pool stops advertising API credits
 
 - **WHEN** a buyer negotiates against a listing whose pool no longer advertises `api_credits`
+- **THEN** the seller rejects with a declared-match reason
+
+#### Scenario: The route is withdrawn
+
+- **WHEN** a buyer negotiates against a listing whose route is registered as not enabled
 - **THEN** the seller rejects with a declared-match reason
 
 #### Scenario: The quota resource moves to another pool

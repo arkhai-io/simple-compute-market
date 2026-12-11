@@ -1242,9 +1242,13 @@ the seller as its reason.
 No reconciliation path — a capacity event, the publication loop, or any other — MUST
 reopen a listing its seller closed, and publication MUST NOT bind a replacement listing
 under that listing's derivation identity. A seller MUST be able to reopen a listing
-they closed, after which it is reconciled like any open listing. A seller request to
-reopen a listing reconciliation closed MUST be refused with a conflict naming the
-reason, because its source does not currently support it.
+they closed whose source supports it, after which it is reconciled like any open
+listing. A storefront that checks the source on a seller's request to reopen MUST
+check it before writing anything, and MUST refuse a listing whose source it cannot
+confirm as retryable, and one whose source does not support it with a conflict naming
+the reason, leaving the listing unchanged. A seller request to reopen a listing
+reconciliation closed MUST be refused with a conflict naming the reason, because its
+source does not currently support it.
 
 #### Scenario: A seller closes a listing
 
@@ -1253,8 +1257,13 @@ reason, because its source does not currently support it.
 
 #### Scenario: A seller reopens a listing they closed
 
-- **WHEN** a seller resumes a listing they closed
+- **WHEN** a seller resumes a listing they closed whose source supports it
 - **THEN** it reopens, its closure reason is cleared, and it is published and reconciled like any open listing
+
+#### Scenario: A seller reopens a listing their source no longer supports
+
+- **WHEN** a seller resumes a listing they closed whose source a storefront checks and finds withdrawn or exhausted
+- **THEN** the request is refused with a conflict naming the reason and the listing stays closed by its seller
 
 #### Scenario: A seller tries to reopen a reconciliation close
 
@@ -2748,9 +2757,10 @@ refuse to start, naming the model.
 
 #### Scenario: An API-credit listing request supplies its escrows
 
-- **WHEN** an API-credit listing is created with accepted escrows supplied and no clauses
+- **WHEN** an API-credit offer supplies accepted escrows and no clauses
   while Alkahest is unready
-- **THEN** no release condition is derived for them and no Alkahest option is published
+- **THEN** no release condition is derived for them and no Alkahest option is published;
+  no request supplies a listing's escrows
 
 #### Scenario: A VM listing request supplies its escrows
 
@@ -3021,51 +3031,6 @@ again.
 - **WHEN** an administrator reads the system status of a VM and of a bare-metal storefront
   each with a pool that states no region
 - **THEN** both report it under the site's `holds` with the reason `pool_region_missing`
-
-### Requirement: API-credit listing creation waits for or names an unreachable mechanism
-
-An API-credit storefront's configured seed listing, and an inference storefront's, MUST
-be created by a lifecycle loop step, never during startup: the step MUST wait while the
-storefront's authority — the credits service, or the inference service — cannot be
-reached or a mechanism the seed's clauses use is unknown, MUST stop after logging once on
-a configuration failure, and MUST stop once the listing exists. A create request refused
-only because a mechanism's readiness is unknown MUST answer 503 naming the unreached
-mechanism, and a create refused for configuration MUST answer 400 with its blocker codes.
-The storefront CLI's listing commands MUST act through the running storefront's routes and
-MUST NOT build the storefront's services or open its database in their own process.
-
-#### Scenario: A storefront starts with its dependencies up
-
-- **WHEN** an API-credit storefront with a configured seed starts while its chain and its
-  credits service answer
-- **THEN** the seed listing is published once its chain's first probe succeeds
-
-#### Scenario: A storefront starts with its chain down
-
-- **WHEN** an API-credit storefront with a configured seed starts while its chain cannot
-  be reached, and the chain later answers
-- **THEN** no seed listing is created while the chain is unreachable, and it is published
-  after a probe reaches the chain, without a restart
-
-#### Scenario: An operator creates a listing before the chain is reached
-
-- **WHEN** an operator creates an API-credit listing whose only mechanism is Alkahest
-  before any probe has reached its chain
-- **THEN** the storefront answers 503 naming Alkahest's unreached chain, and the same
-  request succeeds once a probe reaches it
-
-#### Scenario: An operator publishes through the CLI
-
-- **WHEN** an operator runs the storefront CLI's publish command
-- **THEN** the listing is created by the running storefront through its create route, and
-  the command fails naming the storefront when it cannot be reached
-
-#### Scenario: An inference storefront starts before its authority answers
-
-- **WHEN** an inference storefront with a configured seed starts while the inference
-  service cannot be reached, and the service later answers
-- **THEN** the storefront starts, no seed listing is created while the service is
-  unreachable, and it is published once the service answers, without a restart
 
 ### Requirement: A bare-metal delivery that conflicts with its recorded result is refused
 
@@ -3662,6 +3627,48 @@ A storefront MUST check each asking rate it would publish against the asset patt
 
 - **WHEN** a shape-priced pool settled through the Arkhai payments mechanism states its family rates in `USD/6`
 - **THEN** the storefront publishes the listing with its rate structure and option prices in `USD/6`
+
+### Requirement: Api-family listing derivation waits for an unreachable authority or mechanism
+
+An API-credit storefront's derived listings, and an inference storefront's, MUST
+be created by a lifecycle loop step, never during startup: the step MUST wait while the
+storefront's authority — the credits service, or the inference service — cannot be
+reached or a mechanism an offer's clauses use is unknown, and MUST log once and derive
+nothing for an offer whose configuration fails. Neither storefront may serve such a route: each MUST NOT
+create a listing from a request's arguments.
+The storefront CLI's listing commands MUST act through the running storefront's routes and
+MUST NOT build the storefront's services or open its database in their own process.
+
+#### Scenario: A storefront starts with its dependencies up
+
+- **WHEN** an API-credit storefront with a configured offer starts while its chain and its
+  credits service answer, and the credits service holds the offer's route
+- **THEN** the listing is published once its chain's first probe succeeds
+
+#### Scenario: A storefront starts with its chain down
+
+- **WHEN** an API-credit storefront with a configured offer starts while its chain cannot
+  be reached, and the chain later answers
+- **THEN** no listing is created while the chain is unreachable, and it is published
+  after a probe reaches the chain, without a restart
+
+#### Scenario: An offer's configuration fails
+
+- **WHEN** an offer names a settlement asset the storefront's configuration cannot resolve
+- **THEN** the step logs the failure once and derives no listing for that offer
+
+#### Scenario: An operator lists through the CLI
+
+- **WHEN** an operator runs the storefront CLI's listings command
+- **THEN** the listings are read from the running storefront through its routes, and
+  the command fails naming the storefront when it cannot be reached
+
+#### Scenario: An inference storefront starts before its authority answers
+
+- **WHEN** an inference storefront with a configured offer starts while the inference
+  service cannot be reached, and the service later answers
+- **THEN** the storefront starts, no listing is created while the service is
+  unreachable, and it is published once the service answers, without a restart
 
 ## Evidence
 

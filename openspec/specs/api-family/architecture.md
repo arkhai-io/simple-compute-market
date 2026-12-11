@@ -6,11 +6,47 @@ access composes them, and why the family is cut where it is.
 
 ## Conceptual model
 
-A domain of the api family sells access to a named service: a listing over a
-quota resource, a negotiated quantity, a settled Agreement, and an issued or
-topped-up bearer key that a gate admits requests against. Everything in that
-flow that does not depend on what the service is lives once, in the family; a
-domain contributes its listing schema, its label, and a handful of values.
+A domain of the api family sells access to a named service: a route the
+provider registers at the domain's authority, a listing derived from it, a
+negotiated quantity, a settled Agreement, and an issued or topped-up bearer key
+that a gate admits requests against. Everything in that flow that does not
+depend on what the service is lives once, in the family; a domain contributes
+its listing schema, its route's resource block, its label, and a handful of
+values.
+
+The domain's authority holds the provider's routes. It is already the
+provider's site: it serializes admission for the quota a route caps, and
+[`ARCHITECTURE.md`, "Authority boundaries"](../../../docs/development/ARCHITECTURE.md#authority-boundaries)
+gives sellable capacity to the site authority, so a route is a resource of
+that site, and resolving one at issuance is a local read. No separate
+inventory service exists, which would put a route and the quota it caps in two
+sites, and the compute provisioning service holds none of it.
+
+A route is one document written as two records in one transaction
+(`arkhai_api_authority.routes`). Its capacity declaration, in the site ledger,
+takes the route id as the resource, the domain's offering mode as the type, its
+`units`, pool and `enabled`, and the domain's resource block — the served
+facts, validated by `kind` — as the single attribute `api_resource`, which
+`site-capacity` makes the declaration's domain view configuration. The served
+facts therefore have one authoritative record. Its endpoint record, in the
+authority's `route_endpoints`, holds the `base_url` buyers call, which
+`site-capacity` keeps out of every projection. The authority's resource-inventory
+hook (`arkhai_api_authority.resource_inventory`) publishes the block as the
+row's publication view under its `kind`, and only for a declaration that has an
+endpoint record: a resource registered some other way projects with no view and
+yields no listing. A claim names no `api_resource`, so the served facts
+constrain no admission, and `kit/site` is unchanged.
+
+The operator registers routes, by a route-definitions document the service
+root applies at startup, once per document digest, and by operator-only routes
+(`PUT /api/v1/routes/{route_id}`, `POST /api/v1/routes/definitions/import` with
+a validate-only mode, and an export that imports unchanged). A document is
+authoritative when it is submitted, as
+[`definition-documents.md`](../../../docs/guidance/engineering/definition-documents.md)
+holds: it replaces every route it names whose stored form differs, keeps a route
+it does not name, and is refused whole for one refused entry. A route is
+withdrawn by registering it `enabled: false` and is never deleted, since grants
+name its resource. The storefront registers nothing.
 
 `domains/api` (`arkhai_api`) is the vocabulary: the purchase shape and key
 disposition, the issuance request and result, the fulfillment identity and
@@ -29,8 +65,8 @@ for tidiness. The family is named among the repository's family kits in
 |---|---|---|---|
 | `domains/api/contracts` | the authority's wire models, its route declarations as plain data, and the negotiation and delivery carriers each domain binds | every side: the authority, the storefront, and the buyer through its domain's codecs | the route-contract pattern, and the carriers below |
 | `domains/api/client` | the typed authority client, signing from the declarations | the storefront, to call the authority | a thin client, so the server never depends on its own client |
-| `domains/api/authority` | the key service, the prepaid ledger, quota as capacity over the site and pool kits, migrations, route services, the admission core a service root installs, and the adapter from the declarations to the site kit's contracts | a domain's service root | dependency weight: SQLAlchemy and the site kits |
-| `domains/api/selling` | issuance and settlement composition, negotiation, publication, lifecycle, route services, the storefront's route admission and persistence, and `SellingContributions` | a domain's storefront | dependency weight: the storefront runtimes |
+| `domains/api/authority` | the key service, the prepaid ledger, quota as capacity over the site and pool kits, the provider's routes and their publication views, migrations, route services, the admission core a service root installs, and the adapter from the declarations to the site kit's contracts | a domain's service root | dependency weight: SQLAlchemy and the site kits |
+| `domains/api/selling` | issuance and settlement composition, negotiation, listing derivation from routes and offers, lifecycle, route services, the storefront's route admission and persistence, and `SellingContributions` | a domain's storefront | dependency weight: the storefront runtimes |
 | `domains/api/selling-alkahest`, `selling-arkhai-payments` | each mechanism's seller stage | a storefront whose seller table composes that mechanism | a specialization that knows a mechanism carries it in its name, split by side so a buyer installs no selling code |
 | `domains/api/buying` | the buy, negotiate, settle, and listing flows and `BuyingContributions` | a domain's buyer plugin | dependency weight: the buyer's orchestration |
 | `domains/api/buying-alkahest`, `buying-arkhai-payments` | each mechanism's buyer stage | a buyer plugin whose stage table composes that mechanism | the same, for the buyer side |
@@ -65,13 +101,13 @@ valid, so a domain supplies no placeholder.
 | `label` | `api-credits`, with the grant prefix `api-credit-fulfillment.v1` | `inference`, with the grant prefix `inference-fulfillment.v1` |
 | `kind` | `api_credits.v1` | `inference.v1` |
 | `offering_mode`, `contribution_id`, `table_prefix` | `api_credits`, `apicredits`, `api_credit` | `inference`, `inference`, `inference` |
-| `listing_schema`, `publication_mapping` | the named-service listing over its quota resource | the model-card listing, its resource, site, and offering mode filled from the quota resource the publish request names |
-| `issuance_projection` | service from `service_name`, resource from `resource_id`, endpoint from `base_url` | service from the card's `served_model_name`, resource from `resource_id`, endpoint from the card's `endpoint.base_url`, with the accepted terms, their digest, and the request charge |
-| `publication_guards`, `acceptance_hook`, `public_result_extension` | none | one guard refusing a card that is not request-priced; no acceptance hook; an extension placing the contract's materialization in the public result |
+| `listing_schema`, `route_publication` | the named-service listing; its route's view is `api_credits.route.v1`, keyed by `service`, whose served fact `openapi_url` it carries beside the offer's description | the model-card listing; its route's view is `inference.route.v1`, keyed by `served_model_name`, whose served facts fill the card beside the offer's display name and rate card |
+| `issuance_projection` | service from `service_name`, resource from `resource_id` | service from the card's `served_model_name`, resource from `resource_id`, with the accepted terms, their digest, and the request charge |
+| `publication_guards`, `acceptance_hook`, `public_result_extension` | one guard refusing a listing that states `base_url`; no acceptance hook; no extension | one guard refusing a card that is not request-priced; no acceptance hook; an extension placing the contract's materialization in the public result |
 | `consumption_rule` | a fixed amount per request, configured at the gate | the accepted card's `request_credits` per request, charged by the gateway |
 | `refusal_noun` | `API-credit` | `inference` |
 | buying `schema_id`, `command`, `noun` | `api_credits`, `credits`, `API-credit` | `inference`, `inference`, `inference` |
-| buying `rendering` | the service name, description, and OpenAPI and base URLs | the model identity, with quantization, context length, provenance, and the request charge |
+| buying `rendering` | the service name, description, and OpenAPI URL | the model identity, with quantization, context length, provenance, and the request charge |
 
 The envelope kinds, the opening guard's name, and the private-credentials
 reference are spelled from the kind's stem and the table prefix, which
@@ -79,10 +115,19 @@ reproduces the names API credits' recorded tables and envelopes carry. The
 buyer's resource filters are the registry schema's, so the buying bundle
 carries no filter vocabulary of its own.
 
-Another domain supplies the same fields: its label and kind, a listing schema
-and mapping from a quota resource, a projection naming the service and
-resource it issues, and any publication guard, acceptance hook, or public
-extension its product needs. Its values are its own design's.
+`route_publication` (`RoutePublication` in `arkhai_api_selling.contributions`)
+names the view kind a route's served facts are published under, the field that
+is the service identity in the view and in an offer, the view's other fields as
+the served facts an offer may not state, and the mapping that fills a listing
+resource from the route's view, the offer's terms, and the route's site, pool,
+resource and offering mode. A listing is a route publication: the served facts
+are the route's, the commercial terms the storefront's offer, and no field of
+it is taken from a request.
+
+Another domain supplies the same fields: its label and kind, a listing schema,
+its route publication, a projection naming the service and resource it issues,
+and any publication guard, acceptance hook, or public extension its product
+needs. Its values are its own design's.
 
 The public-result extension takes a third argument, a frozen delivery context
 naming the agreed settlement mechanism and the stage's settlement reference,
@@ -93,8 +138,8 @@ such record.
 ## The accepted listing and the issuance projection
 
 The projection maps a listing's resource to an `IssuanceSubject` — the
-service identity and quota resource the authority's issuance command digests,
-and an endpoint returned beside the key and never digested. `selling` adds the
+service identity and quota resource the authority's issuance command digests.
+Neither domain's projection states an address. `selling` adds the
 quantity and key target from the accepted terms, which are the vocabulary's
 purchase shape and the same for every domain. Publication uses the same
 projection without terms, so `selling` reads a listing only through it and
@@ -106,12 +151,40 @@ binding to the thread and writes the listing, narrowed to the listing schema,
 to core's per-negotiation artifact table under the `listing` slot
 (`record_accepted_listing` in `arkhai_api_selling.quota_listing`). Settlement
 verifies and issues from that record, so a listing republished or edited in
-place after acceptance still issues the service and endpoint the buyer
+place after acceptance still issues the service and resource the buyer
 accepted. A bound thread with no record, or one asked for another listing, is
 refused. The record uses the existing artifact table because a new table would
 change the schema baseline, and the Agreement's listing hash cannot stand in
 for it: it covers the stored row's status and timestamps, which change after
 acceptance.
+
+The address a buyer calls is resolved at issuance. A key is scoped by its first
+grant, which names a service and a resource; with the route id as the resource
+and the route's service identity as the service, that grant binds the key to
+the route, and no field is added to a key. Issuance judges the route after it
+has answered a repeat from a recorded fulfillment and before it judges the key,
+so a storefront's mistake is never named as a fault of the buyer's key:
+`route_not_registered` (503, retried, the hold kept) for a declaration with no
+endpoint record, which a resource declared before routes awaits;
+`route_unavailable` (409, final) for no declaration, or a route not enabled with
+no live hold for the purchase, since a hold placed while the route was enabled
+commits; and `route_service_mismatch` (409, final) for a service other than the
+route's. The result carrying the address is `issuance-result.v2`; a caller names
+the versions it accepts outside the request digest, and the authority answers
+the highest it supports among them, from the names alone, or refuses
+`result_version_unsupported` before writing anything.
+
+The authority records the address it returned beside the grant, in
+`grant_addresses`, and a repeat answers from that record whatever the route
+says now. A repeat is never judged as a route, since its grant stands; one of a
+grant with no recorded address records and returns the address of the
+resource's endpoint record, or is refused `route_not_registered`, nothing
+written, while there is none. The storefront stores the address its issuance
+result carried in the delivery's public record and serves it from there, as a
+VM storefront records a delivery's SSH endpoint, so the record is what was
+issued: a key outliving an address change holds the old address and still
+admits. Its own signed issuance evidence does not state the address, which is
+the authority's fact.
 
 ## Negotiation, publication, and lifecycle
 
@@ -132,8 +205,50 @@ reads every domain-specific choice from the bundle:
   canonicalization at opening, the `EscrowAcceptance` that offers and accepts
   an escrow, and the mechanism a listing's accepted escrows publish under are
   injected by the escrow stage.
+- **Derivation.** A storefront holds its authority's site projections in the
+  publication kit's per-process state and runs the family's own reconcile cycle
+  (`ListingDerivation` in `arkhai_api_selling.derivation`) over the kit's
+  candidate, binding and reconcile types. For each enabled route the
+  resource-pool projection carries, it joins the route's publication view with
+  the storefront's offer for the route's service identity (`[[offers]]`,
+  `arkhai_api_selling.offers`) into one listing candidate. A route with no
+  offer, and an offer with no route, publish nothing; a second offer naming one
+  service identity is refused and derives nothing; an offer that cannot be read
+  holds its listing, and one that cannot be attributed to a service holds every
+  listing. The library reads only an offer's service identity and settlement
+  terms; the settlement builder comes from the storefront's settlement
+  composition. A site never loaded decides nothing, and one whose refresh fails
+  keeps deriving from its last complete generation.
+- **Withdrawn source.** Where a storefront derives its listings, the cycle
+  alone closes and reopens them; quota publication's reconciliation passes
+  decide nothing there. A route not enabled, or no longer projected, closes its
+  listing as a withdrawn source, backed or not, read from the route's own
+  `enabled` apart from its pool's declarations; enabled again, it reopens under
+  the same identity unless its seller closed it. The cycle judges exhaustion
+  before the reasons it holds a listing for, so a held listing whose route has
+  no unit left closes, except one whose pool's declarations do not resolve,
+  which is held, since an unknown declaration is not a withdrawn one. An
+  authority that cannot be reached closes and reopens nothing. A storefront runs
+  one derivation pass at a time, under an event-loop lock not held across the
+  poll; a seller's resume first runs the source check an acceptance runs, and
+  is refused `listing_source_unavailable` (503) or `listing_source_unsupported`
+  (409) with nothing written where the source does not support the listing.
+- **Earlier listings.** A listing bound before routes is never adopted, since a
+  binding is immutable, and a new listing source envelope version marks a
+  derived one. At the head of every cycle, `arkhai_api_selling.carryover`
+  carries seller state to each route's derived listing from the earlier
+  listings on its resource and service, only as that successor is first bound:
+  closed by its seller only when every predecessor was, paused when an open
+  predecessor — or, with none open, one its seller did not close — was paused.
+  An earlier listing with no successor closes, one whose pool does not resolve
+  is held, and each cycle that reads the authority reports every earlier
+  listing whose successor it does not find, as `successor_unknown` or
+  `no_successor`, under `publication_derivation`. While a site is held, the
+  entries of its previous derivation stand beside the hold, so one listing can
+  show a `successor_unknown` from the held cycle beside a `no_successor`
+  reported before the hold.
 - **Publication.** Publication guards run wherever a listing publishes:
-  creation, resume, a reconciliation reopen, and a registry divergence repair.
+  derivation, resume, a reopen, and a registry divergence repair.
   Reconciliation pages every listing by the core store's keyset cursor,
   `(created_at, listing_id)`, over an order no write changes — `created_at`,
   then the order listings were first written — so a pass visits each listing
@@ -178,7 +293,24 @@ states. The root's migration command applies the authority's chain, named for
 that root, before the application starts. At startup the root only checks the
 database against the chain, refusing one the command has not migrated, then
 `initialize` seeds the profile's pool when absent and refuses any stored pool
-without valid declarations.
+without valid declarations, and the route registry applies the configured
+route-definitions document; a document that cannot be applied stops startup, and
+the root reports healthy only once it has run. The profile carries the domain's
+route resource model, which the registry validates a block against.
+
+The root admits the operator alone on the site's capacity resource declaration,
+in the family's own route table (`capacity_route_contracts` in
+`arkhai_api_authority.admission`), so a storefront holding the seller role
+cannot declare capacity at its provider's site; `kit/site`'s contracts, which
+the compute provisioning service shares, are unchanged. The site's declaration
+replaces a declaration whole, so the ledger a root composes
+(`arkhai_api_authority.route_ledger`) refuses it, as a conflict, for a resource
+that has an endpoint record, under the lock a registration holds. Registration
+holds one enabled route per service identity in a pool, judged of the routes
+as a whole document leaves them, and a route's service identity does not change
+under its id: where a declaration written before routes states none, it must
+be one an issuance grant on that resource records. `GET /api/v1/routes` answers
+the `seller` and `service` roles.
 
 ## Mechanism stages
 
@@ -339,7 +471,20 @@ place a proof format attaches.
   subscription, invoice, or rate limit alone; that domain's proposal is the
   trigger.
 - A domain's issuance projection values — which identity enters the digested
-  service and whether an endpoint is delivered — are that domain's design's.
+  service — are that domain's design's; the address delivered is always the
+  route's.
+- One enabled route serves a service identity in a pool. A provider with
+  several model servers for one served name puts them behind one address with
+  its own ingress; several routes may share an address. Several routes per
+  service identity, with the authority choosing one at issuance, are declined: a
+  prepaid key is bound to its route at purchase, not per request, so placement
+  at issuance would balance nothing a provider's ingress does not.
+- A buyer has no record by which to check that a delivered address is the
+  authority's: the storefront keeps no copy of the authority's signed answer,
+  and its own signed evidence does not state the address.
+- A key whose route is withdrawn, or replaced under a new route identity, keeps
+  its balance with nowhere to be served, and a top-up from the successor listing
+  is refused as out of scope.
 - A grant's accepted terms, their digest, and its request charge are kept in
   `grant_terms`, a table beside `credit_grants` that the authority chain's
   `20261109_001_grant_terms` creates. A key's pinned values are its first

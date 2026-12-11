@@ -39,21 +39,29 @@ quantity, and select either a new key or an existing key identified by `key_id`.
 ### Requirement: One listing is one served model
 
 An inference listing MUST describe exactly one served model at one seller. Its
-`listing_resource` MUST carry a non-empty seller-asserted `model_id`, an
-`artifact_ref` naming the weights served under any scheme, the seller's
+`listing_resource` MUST carry a non-empty `model_id`, an
+`artifact_ref` naming the weights served under any scheme, the
 `served_model_name`, `context_length`, an enumerated `quantization`, an
-architecture block naming modality, `supported_parameters`, an endpoint block
-whose `api_style` is `openai.v1`, a complete rate card, a `provenance` of
+architecture block naming modality, `supported_parameters`, an `api_style` of
+`openai.v1`, a complete rate card, a `provenance` of
 `self-hosted` or `resold`, and `offering_mode` equal to `inference`; it MAY
 carry an `artifact_digest`, a mutable `display_name`, a `model_owner` principal
-distinct from the seller, and an `attestation` envelope. A listing omitting any
+distinct from the seller, and an `attestation` envelope. It MUST NOT carry an
+address. Every field describing what is served — `model_id`, `artifact_ref`,
+`artifact_digest`, `served_model_name`, `api_style`, the context and completion
+limits, `quantization`, the architecture block, `supported_parameters`, and
+`provenance` — MUST be the value the listing's route registers at the inference
+authority; the storefront's offer states the display name and the rate card. A
+listing omitting any
 required field MUST be refused before it is published: the domain's listing
 codec refuses it on the storefront's publication path, and a registry serving
 the inference specification refuses it against the served shape at publication
 and in its dry-run validation. The codec also holds what the served shape
-cannot express, the unit rate and the one-asset rule.
+cannot express, the unit rate and the one-asset rule. The inference filter
+specification that requires no address is its specification version `2`; the
+schema identity and its version are unchanged.
 
-A listing SHOULD derive `model_id` by the domain's derivation rule — the
+A route SHOULD derive `model_id` by the domain's derivation rule — the
 upstream owner and repository name, lowercased, with revision and quantization
 suffixes stripped; the owner's namespace for private weights; the fine-tuner's
 for a fine-tune — so that independent sellers of the same weights converge on
@@ -66,15 +74,17 @@ listing is a legitimate listing.
 
 #### Scenario: Seller serves several models
 
-- **WHEN** a seller serves three models from one endpoint
-- **THEN** it publishes three listings, each with its own `listing_id` and one
-  model card, and a filter on one model's rate matches only that model's listing
+- **WHEN** a provider registers three routes for three models at one address
+  and the seller's storefront states an offer for each
+- **THEN** the storefront publishes three listings, each with its own
+  `listing_id` and one model card, and a filter on one model's rate matches
+  only that model's listing
 
 #### Scenario: Two sellers serve the same weights
 
-- **WHEN** two sellers independently derive `model_id` for the same upstream
-  weights and publish with different `quantization`, `artifact_ref`, and rate
-  cards
+- **WHEN** two sellers' routes independently derive `model_id` for the same
+  upstream weights and their listings publish with different `quantization`,
+  `artifact_ref`, and rate cards
 - **THEN** both listings carry the same `model_id`, a filter on it returns both,
   and filters on quantization and rate distinguish them
 
@@ -82,6 +92,11 @@ listing is a legitimate listing.
 
 - **WHEN** a listing candidate lacks `context_length`, `provenance`, or a rate
   card entry
+- **THEN** publication is rejected before the registry stores it
+
+#### Scenario: Listing states an address
+
+- **WHEN** a listing candidate carries an endpoint or base URL
 - **THEN** publication is rejected before the registry stores it
 
 #### Scenario: Registry operator narrows the vocabulary
@@ -93,7 +108,7 @@ listing is a legitimate listing.
 
 #### Scenario: Listing is resold
 
-- **WHEN** a seller publishes a listing with `provenance: resold` fronting a
+- **WHEN** a listing is published with `provenance: resold` fronting a
   model hosted elsewhere
 - **THEN** the listing is accepted and discoverable, and a buyer may filter on
   provenance
@@ -391,11 +406,15 @@ outside its grant.
 
 ### Requirement: Quota-backed publication
 
-An inference listing MUST identify an authoritative quota resource at a
-configured site, and publication MUST require that resource to exist with
-available credits. Reconciliation MUST close an open listing when authoritative
+An inference listing MUST be derived from a route registered at the inference
+authority of a configured site, whose identity is the listing's quota
+resource, and from the offer the storefront's configuration states for the
+route's `served_model_name`; publication MUST require that route to be enabled
+with available credits. Reconciliation MUST close an open listing when
+authoritative
 availability reaches zero and MAY reopen it when availability later becomes
-positive; an unavailable authority MUST preserve the last complete listing state
+positive, MUST close it when its route is withdrawn, and an unavailable
+authority MUST preserve the last complete listing state
 rather than be read as zero.
 
 The declared quota is a sales cap, not capacity. An inference listing MUST carry
@@ -405,10 +424,9 @@ version change.
 
 #### Scenario: Seller declares no sellable quantity
 
-- **WHEN** a seller submits an inference listing candidate with no quota resource
-  or a zero declared quantity
-- **THEN** publication is refused, because version 1 admits only the backed
-  value, and the seller declares a cap instead
+- **WHEN** a route is registered with a zero declared quantity
+- **THEN** no listing is published for it, because the filter specification
+  admits only the backed value, and the provider declares a cap instead
 
 #### Scenario: Declared credits are sold out and later replenished
 
@@ -417,23 +435,29 @@ version change.
 - **THEN** it closes the listing and subsequently republishes it from the new
   authoritative view
 
+#### Scenario: A route is withdrawn
+
+- **WHEN** the operator registers an open listing's route as not enabled
+- **THEN** the listing closes
+
 ### Requirement: The issuance projection names the served model and pins the accepted terms
 
 The inference storefront's issuance projection MUST digest the accepted
 listing's `served_model_name` as the service identity and its `resource_id`
 as the resource, MUST fill the subject's accepted terms with the canonical
 JSON of the accepted card's `rate_card` and `attestation`, their digest, and
-its request charge with the card's `request_credits`, and MUST deliver the listing's
-`endpoint.base_url` as the connection payload's base URL, so a grant is bound
+its request charge with the card's `request_credits`, and MUST NOT name an
+address, so a grant is bound
 to the model name the gateway admits and to the price and attestation the
-buyer accepted.
+buyer accepted. The connection payload's base URL is the address the inference
+authority resolves from the route at issuance.
 
 #### Scenario: Two listings of one model are purchased
 
 - **WHEN** a buyer purchases from two sellers whose cards share a `model_id`
   but serve under different names
 - **THEN** the two grants' digested service identities differ, and each
-  credential's base URL is its own seller's gateway
+  credential's base URL is the address its own seller's route registers
 
 ### Requirement: The delivery's public result carries the accepted card
 
@@ -603,7 +627,7 @@ minimum context length, and the rate bounds, compiled from the registry's
 served filter specification, and MUST resolve the rate-bound co-requirement
 from that specification rather than from code, refusing an unpaired bound
 before sending it. A completed purchase MUST give the buyer the key, the
-gateway base URL, and the served model name.
+base URL issued with it, and the served model name.
 
 #### Scenario: A buyer searches by model
 

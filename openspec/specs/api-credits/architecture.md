@@ -23,11 +23,15 @@ Credits are not a replenishing liability limit. Issuance commits finite quota th
 API credits is a composition of the [api family](../api-family/architecture.md).
 The domain owns its versioned listing schema, its kind bindings of the family's
 provision intent, terms, and result carriers, the meaning of `service_name`, and
-the values it contributes to the family's bundles. Pricing, the negotiation
-guards, and the code that registers a seeded quota and publishes a listing over
-it are the family's, in `selling`; API credits keeps its `[seed]` values. The
-storefront composes publication, seller policy, settlement verification, and
-fulfillment jobs. The credits service is authoritative for API keys, hashed
+the values it contributes to the family's bundles, among them its route
+resource block, `api_credits.route.v1` (`arkhai_apicredits.routes`): the
+`service` that is the route's service identity, and an optional `openapi_url`
+describing the interface, a served fact the listing publishes. Pricing, the
+negotiation guards, and listing derivation are the family's, in `selling`; the
+operator registers each route at the credits service, no quota is seeded, and
+a storefront configuration stating `[seed]` is refused at startup, naming its
+replacements. The storefront composes derivation, seller
+policy, settlement verification, and fulfillment jobs. The credits service is authoritative for API keys, hashed
 secrets, balances, grants, consumption idempotency, and quota-ledger mutations.
 
 Only the storefront's selected seller stage verifies settlement sources and
@@ -118,15 +122,20 @@ Each API-credits composition root composes the api family's libraries:
   composes `arkhai_api_authority` with the `api-credits` label and its capacity
   profile (`apicredits_service.config`): offering mode, pool provider, and
   deliverable and advertisable modes all `api_credits`, the default pool, and
-  the backed label. It installs the site kit's authentication over the
+  the backed label, and `ApiCreditsRouteResource` as the route resource it
+  validates a block against. It installs the site kit's authentication over the
   library's adapted route declarations and binds the library's route services
   in its own controllers. Its distribution, image, entry point, and version
   response are the service's own.
 - The storefront composes `arkhai_api_selling` and the two selling-side
   mechanism libraries through its `SellingContributions` bundle in
   `domains/apicredits/storefront/src/apicredits_storefront/container.py`,
-  which also builds the seller stage table, the loops, authentication,
-  persistence, and the route services once.
+  which also builds the seller stage table, the listing derivation, the loops,
+  authentication, persistence, and the route services once. Its route
+  publication derives a listing's `service_name` and `openapi_url` from the
+  route and its `description` from the offer, and its publication guard
+  refuses a listing that states `base_url`: the address is the route's,
+  delivered at issuance.
   Its controllers are class-based bindings over `selling`'s route services,
   because the recorded OpenAPI document carries the class in each route's name.
   It talks to the credits service through the family's `AuthorityClient`
@@ -158,16 +167,17 @@ not repository-relative editable paths or `pythonpath` fallbacks — see
 
 ### Listing bindings and the bound pool
 
-An operator creates each API-credit listing over a quota resource, and several
-may sell one resource, so nothing derives a credit listing from its source. Its
-durable listing binding is written with the listing, through the same core write
-the compute storefronts use, and records the site, the `api_credits` mode, the
-quota resource as source, the pool holding it, the domain identity and version,
-and the backing label that pool declares. The derivation identity is the listing
-itself: keying it on the quota resource would refuse a second listing over one
-resource, turning a storage constraint into a product rule nobody decided. Every
-capacity effect, reconciliation, and recheck builds the listing's capacity
-binding from this record, never from the published `listing_resource`.
+Each API-credit listing is derived from its route: one listing per route,
+whose quota resource is the route's identity, joined with the offer the
+storefront's configuration states for the route's `service`. A resource is sold
+by one listing, its route's, and that listing carries several settlement
+options where a buyer is to choose a mechanism. Its durable listing binding is
+written with the listing, through the same core write the compute storefronts
+use, and records the site, the `api_credits` mode, the quota resource as
+source, the pool holding it, the domain identity and version, and the backing
+label that pool declares. Every capacity effect, reconciliation, and recheck
+builds the listing's capacity binding from this record, never from the
+published `listing_resource`.
 
 The pool is read from the credits service's resource-pool projection, which
 carries each pool's declarations because the service hands its pool directory
@@ -189,18 +199,16 @@ source the listing was bound to, even when that pool declares the same backing
 and advertises API credits; a disabled, unresolvable, or no-longer-advertising
 pool, or one now declaring another backing, fails the same way.
 
-API credits has no publication loop: its listings are reconciled when the
-capacity runtime reconciles, on each capacity event and on the full reconcile a
-poller runs when it starts or finds a gap in its feed. Every such pass first
-closes each open listing its bound pool no longer supports, then runs the
-availability close and reopen. The source pass cannot live inside the
-availability close, because a resource moved between pools with its capacity
-unchanged is fed as a release, which only the reopen sees. A site whose pools
-cannot be read closes nothing, so an unreachable authority is never read as a
-withdrawn source. A pool's declarations edited in place emit no capacity event,
-so its listings close on the next pass rather than at once; the listing-source
-check refuses them meanwhile, and closing them sooner would need a periodic loop
-this domain otherwise has no use for.
+Its listings are derived and reconciled by the family's derivation cycle
+alone: the `listing_derivation` loop polls the credits service's projections and
+runs a cycle at the capacity poll interval, and each capacity event, and the
+full reconcile a poller runs when it starts or finds a gap in its feed, runs a
+cycle on the event's availability. A cycle closes each open listing whose route
+is withdrawn or whose bound pool no longer supports it, then judges
+availability. A site whose pools cannot be read closes nothing, so an
+unreachable authority is never read as a withdrawn source. A pool's
+declarations edited in place emit no capacity event, so its listings close at
+the next cycle; the listing-source check refuses them meanwhile.
 
 Negotiation's quota snapshot is read from the bound site alone, through the
 aggregate's `site(site_id)`, because the quota guard matches rows by resource and

@@ -180,4 +180,4 @@ creates each listing from a request's arguments.
 
 ## Status
 
-Implemented in sections 1–9 and validated; section 10 closes it out.
+Implemented, validated, closed out and archived.

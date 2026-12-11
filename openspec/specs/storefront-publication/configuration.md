@@ -58,9 +58,11 @@ cycle still completes, each listing it could not publish recording
 `registry_not_converged` until a later cycle publishes it. One started with its site
 unreachable holds no projection of that site, so its cycle holds the site's listings
 and closes none, and its fulfillment and settlement calls to the site fail
-retryably. API credits' configured seed listing is created by its `listing-seed`
-loop step, which waits while the credits service cannot be reached or a mechanism
-its clauses use is unknown, and gives up, logging once, on a configuration failure.
+retryably. An API-credit or inference storefront's listings are derived by its
+`listing-derivation` loop step, from its authority's routes and the `[[offers]]`
+its configuration states, never at startup: the step waits while the authority
+cannot be reached or a mechanism an offer's clauses use is unknown, and derives
+nothing for an offer whose configuration fails, logging once.
 
 ## Durations are positive seconds
 

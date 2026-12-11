@@ -419,7 +419,13 @@ filter specification, which the registry image carries. A storefront, an
 authority service, a gateway in front of a model server, and a buyer plugin
 compose the `api` family kit; a local stack runs them with a deterministic
 model stub; and the inference end-to-end lane buys credits, calls the model
-through the gateway, and consumes the balance. Nothing meters a request: a
+through the gateway, and consumes the balance. The provider's operator
+registers each route — a served model's facts and the address buyers call — at
+the domain's authority, by a mounted document or an operator-only route; the
+storefront derives one listing per enabled route from the route's served facts
+and its own offer, so a card's served facts are the provider's registered ones
+and no listing states an address; issuance returns the route's address and
+the delivery records it. Nothing meters a request: a
 listing publishes only at a flat charge per request, as API credits consumes
 one configured fixed amount per admitted request; that domain's architecture
 companion records that variable-cost metering is not established.
@@ -444,7 +450,6 @@ goal's changes and their readiness.
 
 | Open gap | Owned by |
 |---|---|
-| A listing's address and served facts are the seller's hand-typed assertions, which nothing checks; no authority holds the provider's routes, and a listing is created from a request's arguments | [`inventory-api-family-routes`](../../openspec/changes/inventory-api-family-routes/) |
 | A price is stated twice, in the option and in an integer rate card with its own asset, and integers cannot carry a fraction of a base unit or a fiat price | [`price-api-family-options-in-shared-envelope`](../../openspec/changes/price-api-family-options-in-shared-envelope/) |
 | An api-family storefront keeps every delivered key's secret in plain text | [`deliver-api-family-keys-without-storing`](../../openspec/changes/deliver-api-family-keys-without-storing/) |
 | A buyer learns its balance only from a refusal | [`report-api-family-balances-to-buyers`](../../openspec/changes/report-api-family-balances-to-buyers/) |

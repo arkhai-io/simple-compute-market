@@ -337,8 +337,7 @@ does not disable local entries or resolve any authority credential.
 A storefront reads again, each time it composes listing options, every registry
 whose last descriptor read failed, and only those, until a read succeeds: at
 each publication cycle's `compose` stage in the VM and bare-metal storefronts,
-and in API credits, which runs no publication cycle, when a listing is created
-or seeded. So a storefront that started before its registry offers the
+and at each derivation pass in the API-credit and inference storefronts. So a storefront that started before its registry offers the
 authorities it recommends on the first options composed after it answers,
 without a restart. A successful read is kept until the storefront restarts, so
 a healthy registry is not read again. The re-read goes through the core

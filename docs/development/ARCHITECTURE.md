@@ -198,7 +198,7 @@ their own, outside the eventing system.
                                       └────────────────────┘
 ```
 
-The buyer is normally a pure HTTP client. The registry is a shared discovery service. A storefront is seller-owned market state. The compute provisioner hosts the site capacity authority and shared physical-provisioning service, with concrete domain adapters registered at composition time; it also runs the timer-driven recovery workers described in "Recovery workers" below. An api-family seller stack, which API credits is, instead composes a storefront over the family's `selling` library and its own service root over the family's `authority` library, which owns keys, balances, grants, quota as capacity, and online consumption; the seller's own application checks each request through the family's bearer gate. An inference seller stack is the same shape with a gateway in place of the seller's application: a domain executable over the family's `gateway` library sits in front of a model server, admits only the model its listing serves, verifies and charges each request through the gate, and forwards it under the deployment's own upstream credential.
+The buyer is normally a pure HTTP client. The registry is a shared discovery service. A storefront is seller-owned market state. The compute provisioner hosts the site capacity authority and shared physical-provisioning service, with concrete domain adapters registered at composition time; it also runs the timer-driven recovery workers described in "Recovery workers" below. An api-family seller stack, which API credits is, instead composes a storefront over the family's `selling` library and its own service root over the family's `authority` library, which owns keys, balances, grants, quota as capacity, the provider's routes, and online consumption; the operator registers each route there by a mounted document or an operator-only route, the storefront derives one listing per enabled route from the route's served facts and its own offer, and issuance returns the route's address; the seller's own application checks each request through the family's bearer gate. An inference seller stack is the same shape with a gateway in place of the seller's application: a domain executable over the family's `gateway` library sits in front of a model server, admits only the model its listing serves, verifies and charges each request through the gate, and forwards it under the deployment's own upstream credential.
 
 ## Authority boundaries
 
@@ -223,7 +223,8 @@ The buyer is normally a pure HTTP client. The registry is a shared discovery ser
 | Cases, rulings and their payment effects | Agreement's independent dispute authority | SCM files, appends, and observes through the authority's public client; it never decides or applies a case ([deal lifecycle, "External authorities"](../../openspec/specs/deal-lifecycle/architecture.md#external-authorities)) |
 | Attributed delivery ends and admission | Storefront end service | One earliest final request and transactional revision/CAS; not a financial-end ledger |
 | Seller delivery authorization | Selected domain settlement stage | Revalidates authoritative source evidence; local materialization and buyer progress are not authority |
-| API keys, credit balances, grants, and consumption | Each api-family domain's service root, composing the family's authority library | Receives operator-authenticated neutral issuance intent, not raw settlement evidence or a mechanism allowlist |
+| API keys, credit balances, grants, consumption, and the provider's routes | Each api-family domain's service root, composing the family's authority library | Receives operator-authenticated neutral issuance intent, not raw settlement evidence or a mechanism allowlist; a route is a capacity declaration carrying the served facts and an endpoint record ([api family](../../openspec/specs/api-family/architecture.md#conceptual-model)) |
+| An api-family route's served facts and the address buyers call | The domain's authority, from the operator's registration | Registered by the operator alone; a listing is derived from the route, states no address, and receives the route's address at issuance, which the delivery records |
 
 ### Post-commitment counterparts
 
@@ -389,11 +390,21 @@ else: not the offering mode, not the machine, not the delivery handler.
 ([physical provisioning](../../openspec/specs/physical-provisioning/spec.md)).
 
 A **publication candidate** is what a storefront's publication pass derives from a
-source declaration — a site's projected pool, Physical Resource, or quota resource —
+source declaration — a site's projected pool, Physical Resource, or an api-family
+route, the quota resource its authority registers it as —
 before deciding anything: a candidate with no listing is published, one matching an
 existing listing refreshes or reopens it, and an open listing no candidate matches
 closes. It is not a scheduling candidate, a Physical Resource considered for placement
 of an admitted reservation, which is chosen after a deal and never becomes a listing.
+
+An api-family **route** is what a provider's operator registers at the domain's
+authority: a capacity declaration whose resource id is the route's identity and
+whose `api_resource` carries the served facts, and an endpoint record whose
+`base_url` is the address buyers call. The route is the publication source an
+api-family listing is derived from, beside the **quota resource** that is the
+same declaration seen as capacity. Its address is its `endpoint`, the name the
+`inference` specification gives it
+([api family, "Conceptual model"](../../openspec/specs/api-family/architecture.md#conceptual-model)).
 
 Where compute is has one name, **region**, never `locations` or a second field beside
 it: a listing states one `region`, still free text, and an RFQ states `regions`, the
