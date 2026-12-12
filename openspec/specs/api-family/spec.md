@@ -1245,10 +1245,10 @@ before judging the route, and MUST judge the route before the key. For a
 fulfillment it has not recorded it MUST refuse, naming the refusal:
 
 - as a route not registered, with a status its callers retry, a resource that
-  has a declaration and no endpoint record, keeping any quota hold placed for
+  has a declaration and no endpoint record, keeping any capacity hold placed for
   the purchase;
 - as an unavailable route, finally, a resource with no declaration, and a
-  route that is not enabled unless a live quota hold exists for the purchase;
+  route that is not enabled unless a live capacity hold exists for the purchase;
 - as a service mismatch, finally, a request whose service identity differs
   from the route's.
 
@@ -1285,13 +1285,13 @@ result with its request MUST NOT compare the address.
 #### Scenario: A withdrawn route has no hold
 
 - **WHEN** issuance is requested over a route that is not enabled, with no
-  live quota hold for the purchase
+  live capacity hold for the purchase
 - **THEN** it is refused finally as an unavailable route and nothing is
   granted
 
 #### Scenario: A route is withdrawn after acceptance
 
-- **WHEN** a route is registered as not enabled after a purchase's quota hold
+- **WHEN** a route is registered as not enabled after a purchase's capacity hold
   was placed, and that purchase's issuance is requested
 - **THEN** the hold commits and the key is issued with the route's address
 

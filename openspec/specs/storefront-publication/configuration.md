@@ -94,10 +94,10 @@ an hour, a development value.
 
 `[capacity].hold_ttl_seconds` is how long a storefront asks its site to hold the
 agreed capacity for a negotiation whose terms are accepted, until the deal settles.
-The VM and API-credit storefronts carry the key, and each is packaged with 0, which
-places no hold; the bare-metal storefront has no such key and places none, and
-the inference storefront, whose settings carry the key at 0, settles through
-Alkahest alone and composes no hold, so it holds nothing whatever the value. No chart
+The VM, API-credit and inference storefronts carry the key, and each is packaged
+with 0, which places no hold; the inference storefront settles through Alkahest
+alone and composes no hold, so it holds nothing whatever the value, and the
+bare-metal storefront has no such key and places none. No chart
 value sets it, so a storefront deployed from its chart runs at 0. It is not among
 the typed durations: it is read when terms are accepted, and a value that is not
 positive places no hold. With no hold, capacity is reserved once a deal's settlement

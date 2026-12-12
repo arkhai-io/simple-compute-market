@@ -64,7 +64,7 @@ guesses until then.
   `inventory-api-family-routes` and `chart-api-family-domains` are designed:
   it keeps the Compose generation and drops the gateway, which
   `meter-inference-usage` removes. After `inventory-api-family-routes` a model
-  is added by registering a route at the authority and stating an offer, not
+  is added by registering a route at the authority and stating a configured offer, not
   by publishing a listing, and no address goes in the storefront's
   configuration.
 - `configure-pypi-trusted-publishing` governs whether the new distribution can
