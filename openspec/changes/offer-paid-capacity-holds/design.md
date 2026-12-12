@@ -19,7 +19,7 @@ are accepted, on every acceptance path, through one optional hook
 | Storefront | The setting | What it holds |
 |---|---|---|
 | VM | `capacity.hold_ttl_seconds`, packaged at 0 with the reason beside it | The agreed shape over the Agreement's window, under the placement key `<negotiation_id>:hold`, for a deal on any mechanism, on a capacity-backed listing; for no longer than the pool's `max_reservation_hold_seconds`, where the pool states a valid one (`domains/vms/storefront/src/market_storefront/negotiation_runtime.py`, `_place_capacity_hold`) |
-| API credits | The same key, packaged at 0 with no reason beside it | A quota hold under the same key form, for a deal on Arkhai payments alone, for the configured duration whatever the pool states (`domains/apicredits/storefront/src/apicredits_storefront/settlement_stages.py`) |
+| API credits | The same key, packaged at 0 with no reason beside it | A quota hold under the same key form, for a deal on Arkhai payments alone, for the configured duration whatever the pool states (`domains/api/selling-arkhai-payments/src/arkhai_api_selling_arkhai_payments/stage.py`, `place_hold`) |
 | Bare metal | None | Nothing: it composes no hold hook, and answers the delivery path's hold port with none (`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/delivery_ports.py`) |
 
 Four committed profiles set 900, two local and two lane profiles of the VM and
