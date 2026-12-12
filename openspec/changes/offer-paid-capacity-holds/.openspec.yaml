@@ -1,0 +1,6 @@
+schema: spec-driven
+created: 2026-08-06
+# No delta is written until the design session settles the open questions; the
+# proposal's "Capabilities" names the requirements this change modifies and the one
+# it adds.
+skip_specs: true

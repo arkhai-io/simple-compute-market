@@ -6,8 +6,9 @@ tags: [repository, configuration, deployment]
 
 What a storefront's configuration does to its publication: what it refuses at
 startup, how it starts while its dependencies are unreachable, what its system
-status reports, the terms, shapes, and per-pool overrides its listings publish, and
-how its retired publication configuration migrates.
+status reports, whether it holds capacity when terms are accepted, the terms, shapes,
+and per-pool overrides its listings publish, and how its retired publication
+configuration migrates.
 The rules these apply are
 [`configuration.md`](../../../docs/guidance/engineering/configuration.md) and
 [`deployment.md`](../../../docs/guidance/engineering/deployment.md); a storefront's
@@ -88,6 +89,41 @@ not be represented is refused by the interval's key. A storefront whose loops ar
 while it trades refuses sources older than the window as retryable, until an operator
 steps `site-projections`; the end-to-end lanes and the local Helm release widen it to
 an hour, a development value.
+
+## The acceptance hold
+
+`[capacity].hold_ttl_seconds` is how long a storefront asks its site to hold the
+agreed capacity for a negotiation whose terms are accepted, until the deal settles.
+The VM and API-credit storefronts carry the key, and each is packaged with 0, which
+places no hold; the bare-metal storefront has no such key and places none. No chart
+value sets it, so a storefront deployed from its chart runs at 0. It is not among
+the typed durations: it is read when terms are accepted, and a value that is not
+positive places no hold. With no hold, capacity is reserved once a deal's settlement
+is verified
+([negotiation protocol, "Acceptance holds no capacity under shipped configuration"](../negotiation-protocol/spec.md#requirement-acceptance-holds-no-capacity-under-shipped-configuration)).
+
+With a positive value a storefront asks for one hold for each accepted negotiation,
+on a capacity-backed listing only: the VM storefront for a deal on any settlement
+mechanism, the API-credit storefront for a deal on Arkhai payments alone, so its
+Alkahest deals hold nothing whatever the value. The VM storefront asks for no longer
+than the pool's `max_reservation_hold_seconds` policy tag, where the pool carries a
+valid one; the API-credit storefront asks for the configured value. The site decides
+the hold's expiry on its own clock. Settlement commits a live hold, and a hold it
+does not commit lapses at its expiry; nothing releases it earlier when its
+negotiation is abandoned.
+
+The hold is unpriced. It charges its holder nothing, no funds and no settlement gate
+its placement, and a storefront admits any buyer whose requests are signed. A
+positive value therefore lets a buyer take a capacity-backed listing's capacity out
+of sale for the hold's duration with one or two signed requests, and keep it out, at
+no cost, by repeating them under new identities; a shorter duration raises the
+request rate that takes and bounds nothing
+([`adversarial-design.md`, "A move that is cheap to make and costly to suffer is priced, or its abuse is bounded"](../../../docs/guidance/engineering/adversarial-design.md#a-move-that-is-cheap-to-make-and-costly-to-suffer-is-priced-or-its-abuse-is-bounded)).
+Four committed profiles set 900, a development value: `storefront.bob.toml` and
+`storefront.bob.lane.toml` for the VM storefront, and `storefront.credits.toml` and
+`storefront.credits.lane.toml` for the API-credit storefront. Their buyers are the
+stacks' own, and the value keeps the adoption of a hold at settlement exercised by
+the end-to-end lanes.
 
 ## The settlement servicing interval
 

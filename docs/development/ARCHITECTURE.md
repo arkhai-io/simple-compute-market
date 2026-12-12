@@ -350,7 +350,7 @@ take.
 
 ### One name per concept
 
-Six concepts sit close enough together to have been conflated, and each has
+Eight concepts sit close enough together to have been conflated, and each has
 exactly one name.
 
 | Concept | Name |
@@ -361,6 +361,8 @@ exactly one name.
 | The component that validates, submits, and polls an execution action | `executor` |
 | One listing a publication pass could publish, derived from a source declaration before anything is decided about it | `publication candidate` |
 | Where compute is: a country, an area, or a provider's region | `region` |
+| A reservation at a site that excludes other buyers from capacity and is not yet committed to a lease | `capacity hold` |
+| How long the payment authority keeps what a deal has earned reversible and uncollectable by the seller, which the payments contract calls a part's `hold` | `payout hold` |
 
 The offering mode carries one name on every surface that names it: the capacity
 claim, the Resource Pool's deliverable and advertisable declarations, the durable
@@ -368,6 +370,10 @@ listing binding, and the published listing. So does the pool's identifier,
 `pool_id`, including in the site's resource-pool and capacity-bucket projections. It is a separate axis from the
 site-inventory `resource_kind`/`resource_type` discriminator, and naming it
 consistently does not merge the two.
+
+A capacity hold is the site's, over capacity; a payout hold is the payment
+authority's, over money a deal has earned. Neither is shortened to "hold" where the
+other could be meant.
 
 The host is named `host_id` on every interface that names it ([physical provisioning](../../openspec/specs/physical-provisioning/spec.md)). `physical_host_id` is a different concept and keeps its own name: the
 stable identity of a physical machine across hosts. A host belongs to at most one
@@ -462,7 +468,7 @@ Negotiation-time availability is advisory. Authoritative reservation occurs at a
 ([`adversarial-design.md`, "A copy of another party's rule only avoids a refusal"](../guidance/engineering/adversarial-design.md#a-copy-of-another-partys-rule-only-avoids-a-refusal)).
 
 1. The storefront reads snapshots for listing and policy decisions.
-2. Accepted terms create a TTL soft hold where required.
+2. Accepted terms place a TTL hold only where a storefront's operator configures one; none ships configured, and the bare-metal storefront places none.
 3. Settlement commits the deal's hold, or reserves and commits a settlement placement, for the Agreement's window before physical execution.
 4. Fulfillment runs against the committed reservation.
 5. Lease expiry or early termination invokes physical teardown before capacity release.

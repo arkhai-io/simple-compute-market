@@ -141,8 +141,8 @@ Rejected:
 
 The seller asks and reserves nothing. Holding capacity during negotiation would exclude
 other buyers at no cost to the holder, which is the denial the storefronts' default of
-no hold before settlement closes. Charging for held time is Goal 5's work, and
-`negotiation-time-capacity-hold` moves the hold earlier once it is charged.
+no hold before settlement closes. Charging for held time is Goal 5's work:
+`offer-paid-capacity-holds` lets a buyer pay to hold capacity before settlement.
 
 Rejected: a short hold in place of the probe. Shortening the window does not remove the
 denial; it raises only the request rate an attacker needs to keep the capacity held.
@@ -215,9 +215,9 @@ Goal 2 is negotiating a full shape. A buyer who cannot ask above the advertised 
 and a seller who must publish every size, is the part of that still missing, so the
 change is listed in Goal 2's campaign and owns that gap.
 
-It is no prerequisite of Goal 5. `billable-capacity-reservations` requires only that an
-operation reserving nothing is never charged, which is true of the probe route today,
-and no Goal 5 change needs anything this change lands.
+It is no prerequisite of Goal 5. `offer-paid-capacity-holds` puts no price on the site
+at all (its D5), so a probe is charged nothing, and no Goal 5 change needs anything
+this change lands.
 
 Rejected: listing it as a shared prerequisite of both goals. A dependency is a
 technical gate, and there is none.
@@ -288,8 +288,9 @@ retired.
 ### Q2 — A buyer asking about feasibility without opening a negotiation
 
 Under D2 a buyer learns whether a seller's site would serve a shape by opening a
-negotiation, which holds nothing and funds nothing. The Goal 5 documents speak of a
-buyer who "verifies its feasibility without proposing".
+negotiation, which holds nothing and funds nothing. No other change asks for more:
+`offer-paid-capacity-holds` sells a buyer a capacity hold and names a buyer's
+feasibility question as this change's.
 
 - (a) No buyer-facing route. The opening is the inquiry.
 - (b) A storefront route that answers for a listing and a shape with no thread.
@@ -418,8 +419,10 @@ moved in the design session.
 - **The administrator's settle dry-run** uses the same pinned probe in place of the
   aggregate's ranked one. It is a small related fix this change absorbs.
 - **A thread that holds a reservation.** Its own hold would count against its probe.
-  No thread holds one before acceptance today. `negotiation-time-capacity-hold` judges
-  such a thread by resizing its reservation, and states so in its own design.
+  No thread holds one before acceptance today. A thread that names a capacity hold is
+  judged against its hold and not by a probe; how a thread names its hold, and whether
+  a held reservation is superseded when the shape changes, are
+  `offer-paid-capacity-holds`' to decide (its Q1 and Q10).
 - **No retry within a round.** A refusal is reported at once; a buyer retries.
 - **A counter-offer naming what the site could serve** is deferred. The probe returns
   one match, not a range. It is revisited when `publish-shape-bounds` gives a buyer a
