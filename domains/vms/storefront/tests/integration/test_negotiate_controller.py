@@ -482,7 +482,9 @@ class TestNegotiateNew:
 
     async def test_an_exact_retry_is_answered_from_the_recorded_round(self, client, db):
         """An opening is recorded: its exact retry is answered with the
-        recorded outcome and opens no second negotiation."""
+        recorded outcome and opens no second negotiation. The opening states its
+        expiry, as an exact retry must: the client's default, an hour from each
+        call, would differ between the two."""
         c, db = client
         await _seed_listing(db, "neg-listing-retried", demand_amount=5000)
         opening = dict(
@@ -493,6 +495,7 @@ class TestNegotiateNew:
             token=_TOKEN,
             chain_name="anvil",
             escrow_address="0x" + "11" * 20,
+            escrow_expiration_unix=1_800_000_000,
             demands=_AUTHORIZED,
             request_id="opening-once",
         )

@@ -702,22 +702,35 @@ class ListingService:
             self._capacity_runtime.require_binding(binding)
 
         backing.judge(lambda: None, site_admits)
-        (
-            accepted_escrows,
-            settlement_options,
-            canonical_clauses,
-            demands,
-        ) = self._admissible_settlement_terms(
-            backing=backing,
-            accepted_escrows=accepted_escrows,
-            settlement_options=settlement_options,
-            clauses=canonical_clauses,
-            demands=demands,
-            composition=composition,
-            source=f"{capacity_source['site_id']}/{source_id}",
-            readiness=readiness,
-            escrows_supplied=bool(request.accepted_escrows),
-        )
+        try:
+            (
+                accepted_escrows,
+                settlement_options,
+                canonical_clauses,
+                demands,
+            ) = self._admissible_settlement_terms(
+                backing=backing,
+                accepted_escrows=accepted_escrows,
+                settlement_options=settlement_options,
+                clauses=canonical_clauses,
+                demands=demands,
+                composition=composition,
+                source=f"{capacity_source['site_id']}/{source_id}",
+                readiness=readiness,
+                escrows_supplied=bool(request.accepted_escrows),
+            )
+        except NoSettlementOption as exc:
+            # A refused listing names what publication refused of its clauses,
+            # so its seller learns why, not only that nothing remained.
+            if not diagnostics:
+                raise
+            raise NoSettlementOption(
+                f"{exc}; publication refused: " + "; ".join(
+                    f"{entry['code']}: {entry['detail']}" for entry in diagnostics
+                ),
+                mechanisms=exc.mechanisms,
+                unknown=exc.unknown,
+            ) from exc
         listing_resource.capacity_backing = backing.label
 
         listing = Listing(

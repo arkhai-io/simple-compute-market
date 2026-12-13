@@ -92,6 +92,26 @@ and spot" (`deployment-state`, added) and its three scenarios. Touches the examp
   dropped, `chart-render-tests.md` updated, the notes' test level corrected to the chart
   render tests. `chart-render-tests.md` is repository guidance, so closeout's guidance
   placement (11.10) reads that edit too.
+  Triage of round 1 (23 O1, the owner's choice (b)): 1.1's reason for the bump, "since
+  examples ship with the chart", was the packaging as it stood, not a requirement.
+  Sellers read a chart's examples from the repository, and no deployment reads them
+  from a package, so `helm/.helmignore` leaves `charts/*/examples/` out of every
+  package beside the render tests, and `package-versions.md`'s list of the files the
+  ignore file keeps out names them; an example's edit takes no chart version. Leaving
+  the examples out changes the packaged files of both storefront charts and of the
+  umbrella, so the bumps stand, 0.5.1 for the bare-metal storefront chart and 0.7.1 for
+  the umbrella, and the VM storefront chart, whose `production-values.yaml` its
+  package held at 0.5.1 in `marketplace-v0.5.0`, takes 0.5.2, with the umbrella's
+  dependency entry. `scripts/tests/test_release_bom.py`'s
+  `test_the_chart_package_stores_the_chart_and_none_of_its_tooling_or_tests` (unit)
+  holds no `charts/*/examples/` file in the package: 36 passed (`make
+  test-release-tooling TESTS=scripts/tests/test_release_bom.py`), and it fails at the
+  round's head (`change-workflow run test-before … --at b8364920f`, 1 failed, 35
+  passed). `make check-version-bumps CHANGE_BASE=dev`: every version moved one step. The `deployment-state` delta's ADDED
+  requirement says the example is in the chart directory's `examples/`, which the
+  repository publishes and the package leaves out, and a MODIFIED copy of the VM
+  chart's requirement, "The VM storefront chart ships a production example offering
+  on-demand and spot", says the same of the VM example.
 
 ## 2. The bare-metal setup baseline lane row
 
@@ -250,6 +270,12 @@ verification".
   stage asserting the deal's report delivered — that the answer does not settle; whether
   a lane still parks the destination is a lane run's observation, which this session did
   not make, so the rows are left as they stand for the round's triage to settle.
+  Triage of round 1 (32 O1, the owner agreeing): `report-provisioning-failures-to-operators`'s
+  row, describing the 404 that parks the whole destination, is removed from
+  `openspec/changes/README.md`, since both storefronts answer `no_deal` since
+  `faa0c1b3d`; converge's row keeps only its follow-up, the revision stages of
+  `test_site_end_unheard.py` asserting the deal's own lease-end report delivered, and
+  names this triage as its origin. `change-workflow check index` passed.
 - [x] 3.4 Verify the section: `make test-e2e-unit` (unit), every module under
   `e2e_vm_live_rate_servicing` and `e2e_vm_live_dispute` collecting and skipping blocked
   with no external target, and `change-workflow run pre-commit
@@ -451,6 +477,37 @@ its scenario "A never-delivered deal's setup charge is returned live". Touches
   run; the two live readings that differ from the lane twins on wall time are the
   delivery deadline counted from the receipt's `approvedAt` and the setup charge
   alone's stop inside the first period, each failing naming what to change.
+  Triage of round 1 (21 F1, the owner's choice (a)): a topology whose VM storefront does
+  not declare rate servicing for the module's option left 5.1's requirement a failure
+  at stage 03, not the blocked skip `test-compatibility` asks of an unmet requirement.
+  A VM module's option comes with its `create_listing` call, so the storefront refuses
+  the creation itself, with a 400 that named no cause. Two fixes, outside the plan's
+  file list. The VM storefront's `derive_listing` (`listing_service.py`) now names the
+  publication diagnostics in the `NoSettlementOption` it raises when any were recorded,
+  `…; publication refused: rate_servicing_undeclared: <detail>`, so a seller learns
+  why; `arkhai-vms-storefront` 0.32.0 → 0.33.0, the one step from the change's start
+  that no release holds (0.32.1 is released in `marketplace-v0.5.0` with other
+  content). And `VmRateListingCreated.test_03`
+  (`vms/rate_servicing/stages.py`) creates the listing through the deal driver's new
+  `create_listing`: the lane driver calls the seller's client as the stage did, and
+  `VmLiveRatePurchaseDriver`'s turns a 400 whose detail names
+  `rate_servicing_undeclared` into a blocked skip naming the README's requirement and
+  the storefront's detail (read from the signed body, since the client's message cuts
+  the body at 200 characters), any other refusal still failing the stage. The README's
+  "Live verification" states the skip. The evidence table's rows keep their minimum
+  commits: no module file changed, and the stage behaves differently only on a
+  topology that leaves the requirement unmet.
+  Evidence: `domains/vms/storefront/tests/integration/test_publication_loop.py`
+  (integration), `test_a_listing_refused_for_its_undeclared_setup_charge_names_the_refusal`,
+  publishing a setup-priced clause the lane's declaration does not admit and holding the
+  refusal's error to the cause and the diagnostic; with the module's other refusal
+  tests, 9 passed, and it fails at the round's head (`change-workflow run test-before
+  … --at b8364920f`, 1 failed, 91 passed). `e2e-tests/tests/unit/test_live_verification.py`
+  (unit) holds the live driver returning the created listing, skipping blocked on the
+  refusal read from the signed detail or from the message alone, and failing on another
+  400 or a 500; at the round's head the five cases fail, the driver having no
+  `create_listing` (`AttributeError`), so they show the method missing rather than its
+  behaviour.
 
 ## 6. The VM live dispute twins
 
@@ -626,6 +683,12 @@ conftest), `live_stages.py` in `e2e-tests/tests/e2e/roles/helpers/`,
   subagents, each checked by another; the two observations of the contested evidence
   against design.md's one row are for triage or closeout to reconcile; the contest's
   `available_at` is read from the record live, so only the lane proves its value.
+  Triage of round 1 (32 O2 / 32 O6, the owner agreeing): design.md's "Evidence
+  requirements" table has a row for each observation a module logs, headed
+  "Observation, as logged", so `test_contested_evidence.py` has two rows (both parties'
+  evidence; the policy's ruling on a payer-stopped part) and `test_buyer_contested_case.py`
+  three (the buyer's filing, the storefront's contest, the operator's ruling of D6), each
+  with its module's minimum commit unchanged; 9.2 records an outcome for every row.
 
 ## 7. The bare-metal live twins
 
@@ -693,6 +756,9 @@ the live modules, and `e2e-tests/README.md`, "Live verification".
   Stage 03, whose lane form is unchanged. That the preview carries that diagnostic rests
   on reading the storefront's publication cycle (`publication_composition.py`, its
   `run(dry_run=True)` building each candidate's payload), not on a run.
+  Triage of round 1 (32 O3, the owner agreeing): the reading is confirmed, and D10 now
+  says it — the kind of offer the payments example ships, priced at the run's period
+  and amounts, the example's own clause not run live.
   The cleanup is the bare-metal lane row's steps — the deal's closed gates opened, a
   purchase command still running stopped, an unended approved deal ended by the buyer's
   stop, the grant and reclaim rules removed, provisioning drained, the pool override
@@ -748,7 +814,11 @@ the live modules, and `e2e-tests/README.md`, "Live verification".
   stages, bare metal's listing stages in their place, and this one more for its
   setup-priced option. The spec scenario "The live stages serve both domains" says each
   module adds only its domain's listing and purchase stages, wording that does not admit
-  it: flagged for the change's triage. The lane twin's check is a shared producer
+  it: flagged for the change's triage. Triage of round 1 (32 O4, the owner agreeing):
+  the scenario's THEN in the `test-compatibility` delta now admits it — a module whose
+  option prices a setup charge the seller keeps adds the shared stage holding it kept,
+  which VM's setup modules, whose charge is returned or taken by the penalty, do not.
+  The lane twin's check is a shared producer
   assertion, `producer_assertions.assert_setup_charge_kept`, which `SetupBaseline11`
   and the live stage call (`SetupBaseline11` keeping its two-part count beside it). It
   compares the setup part's gross exactly with the setup charge, its `reversed` and
@@ -846,6 +916,27 @@ the live modules, and `e2e-tests/README.md`, "Live verification".
   fresh-context subagents, each checked by another; for triage, 7.1's reading of D10's
   offer, 7.2's added shared stage against the spec scenario's wording, and the
   topology's leftovers the README gives the caller.
+  Triage of round 1 (32 O5; the owner asked for the cause to be found before deciding,
+  then chose (b), fixing it here): the intermittent test is understood. The storefront
+  client's `negotiate_new` defaults an escrow opening's expiry to the injected clock's
+  now plus an hour, so two calls a second apart send different content under one
+  `request_id`, which the storefront's exact-retry check refuses (`request_id was
+  reused with changed request content`). The test relied on both calls falling in the
+  same second: run alone it failed 0 times in 40, under CPU load 4 in 40, each with that
+  error. The client could therefore never make an exact retry of an escrow opening under
+  its default. Fixed outside the plan: `negotiate_new`, both clients, refuses an escrow
+  opening that names a `request_id` and states no `escrow_expiration_unix` (or `0`,
+  which the default replaces), before sending anything, its docstrings saying why; `arkhai-core-storefront-client` 0.31.1 →
+  0.32.0, a minor step for the narrowed call; the compute provisioning service, the one
+  project pinning it exactly, takes the pin and 0.30.1 → 0.30.2, and no production code
+  outside the client calls `negotiate_new`. The VM storefront's test states its expiry. Under load, the fix in a scratch copy of
+  the test failed 0 times in 40. Evidence: `core/storefront-client/tests/test_negotiate_new_payload.py`
+  (unit), the refusal on both clients with no request sent, for an absent and a zero
+  expiry, and an exact retry stating its expiry, a clock moved between the calls,
+  carrying the same content; the client's suite, 123 passed; the refusal's case fails at
+  the round's head (`change-workflow run
+  test-before … --at b8364920f`, 1 failed, 17 passed); the retry's case passes there,
+  holding behaviour the client already had.
 
 ## 8. The evidence requirements recorded
 
@@ -886,6 +977,54 @@ requirements".
   section records the requirements the coordinator's run reads.
   Done: `change-workflow run pre-commit qualify-per-period-bare-metal-and-setup-charges`
   passed (the inert paths' checks alone). End-to-end scenarios confirmed: none.
+  Triage of round 1, outside the plan (26 V1, the owner's choice (a)): validation 26's
+  reinit of `e2e-tests` drifted internal packages to PyPI's newer
+  `marketplace-v0.5.0` releases, `scripts/uv_project.py` naming each internal package
+  to `--upgrade-package` bare, so the highest version of any index won over the
+  checkout's wheelhouse. This change touches neither that script nor
+  `provisioning/compute`, so the drift was the index's, not the round's. `reinit` and
+  `lock` now hold each internal package the repository declares to its declared
+  version (`--upgrade-package <name>==<version>`, `held_upgrade`), and
+  `wheelhouse.md` says so. Evidence: `scripts/tests/test_uv_project.py` (unit), both
+  commands holding each declared package to its version, 24 passed; the two new cases
+  and the updated one fail at the round's head (`change-workflow run test-before …
+  --at b8364920f`, 3 failed, 21 passed). A scratch reproduction gave the drift with the
+  bare flag (`arkhai-core` 0.7.0 → 0.8.0) and a byte-identical lock with the held one.
+  `make lock`, run twice, exit 0: 13 locks changed, each only for the storefront
+  client's and the VM storefront's versions (`provisioning/compute/service`'s for its
+  own version and its pin too), none drifting to the index.
+  Triage of round 1 (23 O2, the owner's choice (1), widened to every scenario section
+  whatever change wrote it): `e2e-tests/README.md`'s scenario sections are cut to what
+  each module's stages and the requirements say, 1,380 lines to 1,082, every heading
+  and anchor kept; the "Live verification" bullets name each VM module's own option,
+  not pools; "Rate servicing rows" gains its funding-unconfirmed row; and the
+  "Resolution order" table's priority-2 row gains its missing example cell.
+  `make check-doc-citations` and `change-workflow check citations` passed.
+  Triage of round 1, the fresh-context check of the fixes' diff against `b8364920f`
+  (a subagent, read-only): eleven findings, ten taken — the trim had dropped
+  "unqualified against the dispute authority" from four "Rate-deal disputes" rows,
+  which `test-compatibility` asks of each row, restored; the chart package test made
+  to hold the examples out (section 1's note); the VM storefront chart's bump (section
+  1); 11.10 reading the triage's guidance edits; the `test-compatibility` scenario's
+  setup stage named for a setup charge the seller keeps (7.2); this note's lock
+  sentence; the change index row's history wording; the evidence table's cell for
+  `test_buyer_contested_case.py`'s ruling given its logged name, the operator's ruling
+  moved to its closeout cell; the client's guard treating a zero expiry as unstated,
+  as the default does (7.5); the unit case for a refusal read from the message alone
+  built as the client cuts its body text, holding the code named and the cut detail
+  absent. Declined: sharing `RATE_SERVICING_UNDECLARED` between the VM and bare-metal
+  drivers, each naming the diagnostic its own storefront records, since sharing it
+  would change the bare-metal driver for no behaviour. It ran the four touched suites
+  (24, 18, 128 and 87 passed) and found no other caller of `negotiate_new` naming a
+  `request_id` without an expiry.
+  `change-workflow run pre-commit qualify-per-period-bare-metal-and-setup-charges`,
+  after those fixes: "[change-workflow] pre-commit at b8364920f…: passed, exit 0", its
+  local evidence for the tree passed (`check-packaging`, and `make test`, every
+  project's suite, the e2e unit suite among them), the change's strict validation and
+  `make check-repository`'s checks, the version bumps among them. Its first run had
+  failed `check-version-bumps` on the VM storefront's 0.32.2, two steps from the
+  change's start, now 0.33.0. End-to-end: none ran; the fix commit's validation
+  gathers the lanes and Helm, which validation 26 left missing.
 
 ## 9. The coordinator's live evidence
 
@@ -911,7 +1050,7 @@ coordinator writes, and the design's evidence requirements table.
   naming its requirement; a failure on the site's end before the buyer's case or the
   setup charge alone held goes to section 10; any other failure goes to the round's
   triage, returning to the change that owns the code (D9). Verify: the table names an
-  outcome for every row.
+  outcome for every row, one row for each observation a module logs.
 - [ ] 9.3 Verify the section: `make check-public-content` on the staged summary and
   `change-workflow run pre-commit qualify-per-period-bare-metal-and-setup-charges`
   passing. End-to-end: the modules of the evidence requirements table, run by the
@@ -1006,6 +1145,11 @@ whatever the outputs, the descriptions that call these rows unqualified:
 - [ ] 11.10 Guidance placement: read the guidance 11.9 wrote in
   `docs/guidance/repository/qualification-evidence.md` against the layer test — a rule
   of this repository, not engineering guidance — and run `make check-guidance`.
+  Read too, against the same test, round 1's triage edits (1.4, 8.2):
+  `chart-render-tests.md`'s paragraph on the bare-metal render test,
+  `package-versions.md`'s chart examples left out of the package, and
+  `wheelhouse.md`'s upgrade held to the declared version, which may belong beside
+  `packaging-uv.md`, "Refreshing a same-version wheel", as engineering guidance.
 - [ ] 11.11 Documentation citations: run `make check-doc-citations
   CHANGE=qualify-per-period-bare-metal-and-setup-charges` and `change-workflow check
   citations qualify-per-period-bare-metal-and-setup-charges` and resolve every match,

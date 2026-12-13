@@ -152,7 +152,9 @@ it gates on and, for each, the minimum commit holding the scenario in the form i
 #### Scenario: The live stages serve both domains
 
 - **WHEN** a VM and a bare-metal live module are collected
-- **THEN** both declare the same shared live stages from the harness's helpers, each
-  adding only its domain's listing and purchase stages, and those stages identify the
-  rate part by the deal's terms, after a setup part where the option prices one, failing
-  a snapshot with a missing, extra or wrong-kind part
+- **THEN** both declare shared live stages from the harness's helpers — the same stages
+  where their options agree, a module whose option prices a setup charge the seller
+  keeps adding the shared stage holding it kept — each adding only its domain's listing
+  and purchase
+  stages, and those stages identify the rate part by the deal's terms, after a setup part
+  where the option prices one, failing a snapshot with a missing, extra or wrong-kind part

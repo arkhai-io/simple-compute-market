@@ -129,8 +129,9 @@ ignores under `helm/`: `helm package` reads whatever the directory holds, and
 `helm/.helmignore` names those files. It also names every tracked file under `helm/`
 that is not the chart, so none reaches the package: the Makefiles and scripts that
 deploy and test it, the release values a deployment layers on it
-(`local-values.yaml`, `bare-metal-release-values.yaml`), the validation's capacity
-record, and the render tests and their fixtures. An edit to one of those takes no chart
+(`local-values.yaml`, `bare-metal-release-values.yaml`), each chart's example values
+(`charts/*/examples/`), which sellers read from the repository, the validation's
+capacity record, and the render tests and their fixtures. An edit to one of those takes no chart
 version bump; an edit to anything the package stores — a template, a Helm test pod's
 template under `templates/tests/`, a values or schema file, a subchart's files — does. A
 file added under `helm/` is packaged unless `.helmignore` names it, and so is an untracked

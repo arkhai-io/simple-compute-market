@@ -209,6 +209,20 @@ def _build_listings_params(
     return params
 
 
+def _require_a_retryable_expiry(
+    *, request_id: str | None, selection_only: bool, escrow_expiration_unix: int | None,
+) -> None:
+    """An escrow opening naming a ``request_id`` states its expiry: the default,
+    an hour from the call, which also replaces an expiry of ``0``, would differ
+    in an exact retry, which the client refuses for changed content."""
+    if request_id is not None and not selection_only and not escrow_expiration_unix:
+        raise ValueError(
+            "an escrow opening naming a request_id states escrow_expiration_unix, "
+            "since its default expiry differs from call to call and an exact retry "
+            "must carry the first call's content"
+        )
+
+
 def _negotiate_new_proposal(
     *,
     initial_amount: int | None,
@@ -1602,7 +1616,18 @@ class StorefrontClient(_StorefrontClientBase):
         An escrow opening must name its ``escrow_address``; ``ValueError``
         otherwise. ``selection_only=True`` opens with a ``settlement_selection``
         and no escrow carrier, as a payments or introduction buyer does.
+
+        A ``request_id`` makes a repeated call an exact retry, which must carry
+        the first call's content. An escrow opening's expiry defaults to an
+        hour from the call, which differs from call to call, so an escrow
+        opening naming a ``request_id`` must state ``escrow_expiration_unix``;
+        ``ValueError`` otherwise.
         """
+        _require_a_retryable_expiry(
+            request_id=request_id,
+            selection_only=selection_only,
+            escrow_expiration_unix=escrow_expiration_unix,
+        )
         proposal = _negotiate_new_proposal(
             initial_amount=initial_amount,
             proposal_fields=proposal_fields,
@@ -2930,7 +2955,18 @@ class SyncStorefrontClient(_StorefrontClientBase):
         An escrow opening must name its ``escrow_address``; ``ValueError``
         otherwise. ``selection_only=True`` opens with a ``settlement_selection``
         and no escrow carrier, as a payments or introduction buyer does.
+
+        A ``request_id`` makes a repeated call an exact retry, which must carry
+        the first call's content. An escrow opening's expiry defaults to an
+        hour from the call, which differs from call to call, so an escrow
+        opening naming a ``request_id`` must state ``escrow_expiration_unix``;
+        ``ValueError`` otherwise.
         """
+        _require_a_retryable_expiry(
+            request_id=request_id,
+            selection_only=selection_only,
+            escrow_expiration_unix=escrow_expiration_unix,
+        )
         proposal = _negotiate_new_proposal(
             initial_amount=initial_amount,
             proposal_fields=proposal_fields,

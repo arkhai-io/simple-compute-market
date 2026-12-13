@@ -25,9 +25,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+import pytest
 from market_core.schemas import SettlementOption, compute_rate_total
 from market_deal_lifecycle_client import LifecycleClient
 from market_deal_lifecycle_contracts.models import LifecycleRead
+from storefront_client import StorefrontClientError
 
 from e2e_harness.settings import settings
 from tests.e2e.roles.buyer_cli import BuyerCli, _toml_quote, create_profiled_buyer_cli
@@ -68,6 +70,15 @@ HOURLY_GROSS = 1_000_000
 SETTLEMENT_TIMEOUT_SECONDS = 300
 #: How often it reads its settlement meanwhile.
 SETTLEMENT_POLL_SECONDS = 1.0
+#: The topology requirement a live module's storefront meets for its option,
+#: as ``e2e-tests/README.md``'s "Live verification" states it.
+LIVE_SERVICING_REQUIREMENT = (
+    "the topology's VM storefront declares rate servicing for charged and returned "
+    "with setup = true (e2e-tests/README.md, \"Live verification\")"
+)
+#: The publication diagnostic a storefront names when a recurring option's
+#: treatments or setup charge are missing from its rate servicing declaration.
+RATE_SERVICING_UNDECLARED = "rate_servicing_undeclared"
 
 
 def vm_purchase_cli(payments_config: Any, binary: Any, base: Path, *,
@@ -296,6 +307,11 @@ class VmRecurringPurchaseDriver(VmPurchaseDriver):
             terms=self.rate_terms,
         )
 
+    def create_listing(self, storefront_seller_client: Any, **listing: Any) -> Any:
+        """Create the module's listing through the seller's client, as the
+        rate listing stage asks; the lanes' storefront declares what it needs."""
+        return storefront_seller_client.create_listing(**listing)
+
     def check_purchase_option(self, listing: Any, option: SettlementOption) -> None:
         assert listing.listing_resource["gpu_model"] == self.gpu_model, listing
         # The listing states the recurring payments settlement alone.
@@ -330,6 +346,31 @@ class VmLiveRatePurchaseDriver(VmRecurringPurchaseDriver):
         at = arguments.index("--duration-hours")
         arguments[at:at + 2] = ["--duration-seconds", str(self.term_seconds)]
         return arguments
+
+    def create_listing(self, storefront_seller_client: Any, **listing: Any) -> Any:
+        """The module's listing, created on the topology's storefront. A
+        storefront whose rate servicing declaration omits a treatment or the
+        setup charge the module's option names refuses the listing, naming
+        ``rate_servicing_undeclared`` in its refusal: that is the topology's
+        unmet requirement, a blocked skip naming it, so the observation is left
+        unproven rather than failed. Any other refusal fails the stage."""
+        try:
+            return super().create_listing(storefront_seller_client, **listing)
+        except StorefrontClientError as error:
+            detail = _refusal_detail(error)
+            if error.status_code == 400 and RATE_SERVICING_UNDECLARED in detail:
+                pytest.skip(f"blocked: {LIVE_SERVICING_REQUIREMENT}; the storefront "
+                            f"refuses the module's listing: {detail}")
+            raise
+
+
+def _refusal_detail(error: StorefrontClientError) -> str:
+    """A refusal's detail: the storefront's signed answer where the client
+    verified it, its message otherwise."""
+    body = error.body
+    if isinstance(body, dict) and isinstance(body.get("detail"), str):
+        return body["detail"]
+    return str(error)
 
 
 def _ssh_endpoint(connection_details: Any) -> tuple[str, int]:

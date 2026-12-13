@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-compute-provisioning-service"
-version = "0.30.1"
+version = "0.30.2"
 license = "MIT"
 description = "Deployable cross-domain compute provisioning service"
 requires-python = ">=3.12"
@@ -40,7 +40,7 @@ dependencies = [
     "arkhai-request-replay>=0.1.0",
     # The executor classifying a failed run through the codec's classify.
     "arkhai-compute-provisioning-ansible>=0.10.0",
-    "arkhai-core-storefront-client==0.31.1",
+    "arkhai-core-storefront-client==0.32.0",
     "arkhai-kit-identity==0.7.0",
     "dynaconf>=3.0.0",
     "fastapi>=0.115.0",

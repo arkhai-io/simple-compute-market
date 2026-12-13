@@ -9,12 +9,15 @@ charts/*.tgz
 # The files under helm/ that are not the chart, kept out of every package so a
 # change to one changes no packaged file and takes no chart version: the
 # tooling that deploys and tests the chart, the release values a deployment
-# layers on it, and its render tests and their fixtures.
+# layers on it, each chart's example values, which sellers read from the
+# repository and no deployment reads from a package, and its render tests and
+# their fixtures.
 /Makefile
 charts/*/Makefile
 /scripts/
 /tests/
 charts/*/tests/
+charts/*/examples/
 /fixtures/
 /local-values.yaml
 /bare-metal-release-values.yaml

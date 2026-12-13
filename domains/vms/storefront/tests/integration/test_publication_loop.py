@@ -2451,6 +2451,27 @@ async def test_publication_omits_recurring_options_whose_treatments_are_undeclar
     assert all("does not declare returned" in item["detail"] for item in refusals)
 
 
+async def test_a_listing_refused_for_its_undeclared_setup_charge_names_the_refusal(
+    tmp_path,
+):
+    """A candidate whose one clause prices a setup charge its declaration omits
+    has no option left to publish; its refusal names what publication refused,
+    as a seller's refused create does, so the cause is not only "no settlement
+    option"."""
+    setup_priced = recurring_payment_clause(
+        recurring={"period": "PT15M", "reserve_ahead_seconds": 1800, "setup_amount": "100000"},
+    )
+    async with recurring_world(tmp_path, published=[setup_priced]) as world:
+        report = await world.publish()
+        validate_cycle_report(report)
+
+    (refusal,) = [item for item in report["actions"] if item.get("action") == "refuse"]
+    assert refusal["reason"] == "no_settlement_option"
+    assert "has no settlement option it may publish" in refusal["error"]
+    assert "publication refused: rate_servicing_undeclared:" in refusal["error"]
+    assert "does not declare a setup charge" in refusal["error"]
+
+
 async def test_an_on_demand_option_stating_no_penalty_publishes_the_configured_multiple(
     tmp_path,
 ):

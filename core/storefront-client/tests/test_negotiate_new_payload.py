@@ -26,6 +26,7 @@ def _negotiate_kwargs(envelope):
         "initial_amount": 7,
         "provision_terms": envelope,
         "escrow_address": "0x" + "11" * 20,
+        "escrow_expiration_unix": 4_600,
         "literal_fields": {},
         "request_id": "request-1",
     }
@@ -243,6 +244,7 @@ def test_an_escrow_opening_with_a_selection_is_unchanged():
                 selection_only=False,
                 chain_name="",
                 escrow_address="0x" + "11" * 20,
+                escrow_expiration_unix=4_600,
                 literal_fields={},
             )
         )
@@ -250,6 +252,58 @@ def test_an_escrow_opening_with_a_selection_is_unchanged():
     body = json.loads(transport.requests[0].content)
     assert body["proposal"]["chain_name"] == "anvil"
     assert body["settlement_selection"] == _SELECTION
+
+
+@pytest.mark.parametrize("expiry", [None, 0], ids=["absent", "zero"])
+def test_an_escrow_opening_naming_a_request_id_states_its_expiry(expiry):
+    """The default expiry, an hour from the call, differs between a call and its
+    exact retry, which the client refuses for changed content; so an escrow
+    opening naming a ``request_id`` without an expiry, or with ``0``, which the
+    default replaces, is refused before HTTP in both clients."""
+    kwargs = {**_negotiate_kwargs(_ENVELOPE)}
+    kwargs.pop("escrow_expiration_unix")
+    if expiry is not None:
+        kwargs["escrow_expiration_unix"] = expiry
+    publishers = TrustedIdentitySet(identities=(_PUBLISHER.identity,))
+    async_transport = _CapturingAsyncTransport()
+    sync_transport = _CapturingSyncTransport()
+
+    async def _run() -> None:
+        async with StorefrontClient(
+            "http://test", signer=_SIGNER, caller_role="buyer",
+            expected_publishers=publishers, transport=async_transport,
+        ) as client:
+            with pytest.raises(ValueError, match="escrow_expiration_unix"):
+                await client.negotiate_new(**kwargs)
+
+    asyncio.run(_run())
+    with SyncStorefrontClient(
+        "http://test", signer=_SIGNER, caller_role="buyer",
+        expected_publishers=publishers, transport=sync_transport,
+    ) as client:
+        with pytest.raises(ValueError, match="escrow_expiration_unix"):
+            client.negotiate_new(**kwargs)
+
+    assert async_transport.requests == [] and sync_transport.requests == []
+
+
+def test_an_exact_retry_of_an_escrow_opening_stating_its_expiry_carries_the_same_content(
+    held_time,
+):
+    """A retry made after the clock has moved, as one after a timeout is, sends
+    the first call's content."""
+    transport = _CapturingSyncTransport()
+    with SyncStorefrontClient(
+        "http://test", signer=_SIGNER, caller_role="buyer",
+        expected_publishers=TrustedIdentitySet(identities=(_PUBLISHER.identity,)),
+        transport=transport,
+    ) as client:
+        client.negotiate_new(**_negotiate_kwargs(_ENVELOPE))
+        held_time.set(held_time.now() + 5)
+        client.negotiate_new(**_negotiate_kwargs(_ENVELOPE))
+
+    first, retried = transport.requests
+    assert first.content == retried.content
 
 
 def test_settle_restates_no_negotiated_term_and_is_identical_in_both_clients(held_time):

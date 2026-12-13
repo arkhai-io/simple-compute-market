@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import base64
 import dataclasses
+import json
 from datetime import timedelta
 from typing import Any
 from unittest.mock import MagicMock
@@ -45,6 +46,7 @@ from market_arkhai_mediation.contract import vectors
 from market_arkhai_mediation.fixtures.authority import MediationContractFake
 from market_deal_lifecycle.terms import DisputeAuthority
 from market_deal_lifecycle_contracts.models import LifecycleRead
+from storefront_client import StorefrontClientError
 
 from e2e_harness.provisioning_test_client import ProvisioningTestClient
 from tests.e2e.roles.helpers.compute_deal_stages import DURATION_HOURS
@@ -729,6 +731,73 @@ def test_a_live_purchase_asks_for_the_runs_term_in_seconds() -> None:
     at = arguments.index("--duration-seconds")
     assert arguments[at + 1] == "600"
     assert "--duration-hours" not in arguments
+
+
+def _vm_creating(error: Exception | None = None) -> MagicMock:
+    """The seller's client, its ``create_listing`` refusing with ``error``."""
+    seller = MagicMock()
+    if error is not None:
+        seller.create_listing.side_effect = error
+    else:
+        seller.create_listing.return_value = MagicMock(listing_id="listing-run")
+    return seller
+
+
+#: The refusal a VM storefront answers a listing whose one recurring option
+#: prices a setup charge its declaration omits.
+UNDECLARED_REFUSAL = (
+    "VM source site-a/resource-run has no settlement option it may publish (dropped: none); "
+    "publication refused: rate_servicing_undeclared: settlement_option_withdrawn_refetch: "
+    "rate servicing for 'arkhai.payments.v1' does not declare a setup charge"
+)
+
+
+def test_a_vm_storefront_creating_the_live_modules_listing_returns_it() -> None:
+    seller = _vm_creating()
+    driver = VmLiveRatePurchaseDriver.__new__(VmLiveRatePurchaseDriver)
+
+    created = driver.create_listing(seller, listing_resource={"resource_id": "r"})
+
+    assert created.listing_id == "listing-run"
+    seller.create_listing.assert_called_once_with(listing_resource={"resource_id": "r"})
+
+
+@pytest.mark.parametrize("signed", [True, False], ids=["signed detail", "message only"])
+def test_a_vm_storefront_refusing_the_option_as_undeclared_is_a_blocked_skip_naming_it(
+    signed: bool,
+) -> None:
+    """The storefront's refusal names ``rate_servicing_undeclared``: the
+    README's VM requirement is named in a blocked skip, with the refusal — the
+    signed detail whole, or the message as the client cuts its body text."""
+    text = json.dumps({"detail": UNDECLARED_REFUSAL})
+    error = StorefrontClientError(
+        f"POST /api/v1/listings/create returned 400: {text[:200]}",
+        status_code=400, body={"detail": UNDECLARED_REFUSAL} if signed else None,
+    )
+    driver = VmLiveRatePurchaseDriver.__new__(VmLiveRatePurchaseDriver)
+
+    with pytest.raises(Skipped) as skipped:
+        driver.create_listing(_vm_creating(error))
+
+    message = str(skipped.value)
+    assert message.startswith("blocked: the topology's VM storefront declares rate "
+                              "servicing"), message
+    assert "setup = true" in message and "Live verification" in message, message
+    assert "rate_servicing_undeclared" in message, message
+    assert ("does not declare a setup charge" in message) is signed, message
+
+
+@pytest.mark.parametrize("status, detail", [
+    (400, "VM source site-a/resource-run has no settlement option it may publish (dropped: none)"),
+    (500, UNDECLARED_REFUSAL),
+], ids=["another refusal", "not a refusal of the request"])
+def test_any_other_vm_listing_refusal_fails_the_stage(status: int, detail: str) -> None:
+    error = StorefrontClientError(f"returned {status}", status_code=status,
+                                  body={"detail": detail})
+    driver = VmLiveRatePurchaseDriver.__new__(VmLiveRatePurchaseDriver)
+
+    with pytest.raises(StorefrontClientError):
+        driver.create_listing(_vm_creating(error))
 
 
 def _bare_metal_live_driver(
