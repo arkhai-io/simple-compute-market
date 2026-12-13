@@ -308,7 +308,10 @@ class RateDisputeState(RateServicingState):
     #: the wall clock's in a live run: the seller's recorded end, or the
     #: buyer's claimed one.
     delivery_end_at: Optional[int] = None
-    #: The lane instant the buyer's retried stop landed at payments.
+    #: The instant the buyer's stop landed at payments, lane time's in a lane
+    #: and the payments authority's in a live run: the retried stop's in the
+    #: unreachable-payments case, the watchdog's in the contested-evidence
+    #: case.
     stop_landed_at: Optional[int] = None
     #: The buyer's first end, made while the payment authority was unreachable,
     #: kept its signed receipt and left its stop and filing to a retry.
@@ -1493,7 +1496,7 @@ def _operator_reverses_over_the_payers_stop(
     assert_payer_stopped_case_ruled(
         record, snapshot, case_ref=deal_state.case_ref, payer=str(deal_state.payer_account),
         claimed_end=deal_state.delivery_end_at, authority=mediation_target.account,
-        reverse_amount=PERIOD_GROSS, answers=answers,
+        answers=answers, ruled_end=deal_state.delivery_end_at, reverse_amount=PERIOD_GROSS,
     )
     return snapshot
 
@@ -1628,17 +1631,39 @@ class NeverFiles12_StorefrontReturns:
 # A contested case carrying both parties' evidence
 # ===========================================================================
 
-#: How long after the watchdog's first failed probe lane time moves before its
-#: second, the threshold's: within the first period, so its stop charges that
-#: period alone.
+#: How far apart the watchdog's first failed probe and its second, the
+#: threshold's, are placed: within the first period, so its stop charges that
+#: period alone. On lane time it is how far lane time moves after the first
+#: failure; on wall time, where the first fails whenever the stage releases
+#: the watchdog, the second waits for the Agreement's start plus it and
+#: ``STOP_INTO_PERIOD_SECONDS``, an instant the scenario's own data fixes, so
+#: the two are at most this far apart.
 SECOND_PROBE_AFTER_SECONDS = 60
 
 
-def _kept_observation(store: FileEvidenceStore, negotiation_id: str) -> EvidenceItem:
+def kept_observation(store: FileEvidenceStore, negotiation_id: str) -> EvidenceItem:
     """The one observation the buyer's watchdog kept for the deal in its store."""
     record = asyncio.run(store.read(negotiation_id))
     (item,) = [item for item in record.items if item.kind == "watchdog_probe_failures"]
     return item
+
+
+def contest_over_the_payers_end(storefront_admin_client: Any,
+                                deal_driver: RecurringPurchaseDriver,
+                                deal_state: RateDisputeState) -> None:
+    """One servicing step: the buyer claims an end earlier than the payer's
+    end the storefront recorded at ``stop_landed_at``, so respondent discovery
+    contests the case, one append by the seller's account carrying the
+    storefront's contest beside the evidence it kept; the recorded end stays
+    the payer's."""
+    advance_storefront(storefront_admin_client, deal_driver.servicing_loop)
+    read = deal_driver.lifecycle_read(deal_state.negotiation_id)
+    answers = [event.actor for event in read.authority.disputes
+               if event.kind == "appended" and event.case_ref == deal_state.case_ref]
+    assert answers == [str(payment_setting("SELLER_ACCOUNT"))], read.authority.disputes
+    end = read.delivery.recorded_end
+    assert end is not None and (end.cause, end.ended_at) == (
+        "payer", deal_state.stop_landed_at), read.delivery
 
 
 class ContestedEvidence08_WatchdogStops:
@@ -1686,7 +1711,7 @@ class ContestedEvidence08_WatchdogStops:
         assert int(snapshot["parts"][0]["stop"]["effectiveAt"]) == second, snapshot["parts"]
         kinds = [entry["event"]["kind"] for entry in snapshot["events"]]
         assert kinds == ["start", "stop"], snapshot["events"]
-        observation = _kept_observation(buyer_evidence_store, deal_state.negotiation_id)
+        observation = kept_observation(buyer_evidence_store, deal_state.negotiation_id)
         assert observation.classification == "buyer_observation", observation
         kept = json.loads(observation.body)
         assert [failed["at"] for failed in kept["probes"]] == [first, second], kept
@@ -1734,14 +1759,7 @@ class ContestedEvidence10_StorefrontContests:
         contest beside the evidence it kept, which ``ContestedEvidence11``
         reads. The recorded end stays the payer's."""
         require_state(deal_state, "case_ref", "stop_landed_at", "negotiation_id")
-        advance_storefront(storefront_admin_client, deal_driver.servicing_loop)
-        read = deal_driver.lifecycle_read(deal_state.negotiation_id)
-        answers = [event.actor for event in read.authority.disputes
-                   if event.kind == "appended" and event.case_ref == deal_state.case_ref]
-        assert answers == [str(payment_setting("SELLER_ACCOUNT"))], read.authority.disputes
-        end = read.delivery.recorded_end
-        assert end is not None and (end.cause, end.ended_at) == (
-            "payer", deal_state.stop_landed_at), read.delivery
+        contest_over_the_payers_end(storefront_admin_client, deal_driver, deal_state)
         log.info("[ce10] The storefront contested case %s", deal_state.case_ref)
 
 

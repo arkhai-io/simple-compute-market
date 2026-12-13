@@ -12,8 +12,9 @@ records as it ends. ``VmPurchaseDriver`` is the lane's, over
 which finds a VM hold by its negotiation whatever the settlement mechanism.
 ``VmRecurringPurchaseDriver`` is the lane's recurring purchase, whose listing's
 one settlement is a recurring option, on-demand or spot,
-``VmLiveRatePurchaseDriver`` that purchase under a live run's own terms, and
-``VmRateWatchdogDriver`` that purchase opting into the buyer's watchdog.
+``VmLiveRatePurchaseDriver`` that purchase under a live run's own terms,
+``VmRateWatchdogDriver`` that purchase opting into the buyer's watchdog, and
+``VmLiveRateWatchdogDriver`` the live purchase opting into it.
 """
 
 from __future__ import annotations
@@ -363,3 +364,10 @@ class VmRateWatchdogDriver(VmRecurringPurchaseDriver):
 
     def probed_endpoint(self, built_for: Any) -> tuple[str, int]:
         return _ssh_endpoint(built_for)
+
+
+@dataclass(kw_only=True)
+class VmLiveRateWatchdogDriver(VmRateWatchdogDriver, VmLiveRatePurchaseDriver):
+    """VM's ``RateWatchdogDriver`` for a live verification scenario: the live
+    purchase under the run's own terms and term, its ``market buy`` opting
+    into the watchdog."""

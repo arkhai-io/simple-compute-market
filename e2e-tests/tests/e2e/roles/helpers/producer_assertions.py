@@ -944,7 +944,8 @@ def assert_paid_out_case_dismissed(
 
 def assert_payer_stopped_case_ruled(
     record: list[Mapping[str, Any]], snapshot: Mapping[str, Any], *, case_ref: str, payer: str,
-    claimed_end: int, authority: str, reverse_amount: int, answers: list[str], part: int = 0,
+    claimed_end: int, authority: str, answers: list[str], ruled_end: int | None = None,
+    reverse_amount: int | None = None, part: int = 0,
 ) -> None:
     """A buyer's ``delivery_end`` filing on a rate deal whose payer had already
     stopped its part, ruled by an operator with a delivery end and a reverse.
@@ -953,17 +954,21 @@ def assert_payer_stopped_case_ruled(
     ``claimed_end``, the end the buyer filed, ``part`` held; the answers on the
     record before the ruling, by account, ``answers`` — none where the seller
     never answered, the payee's where it contested; the ruling's basis
-    ``operator``, its delivery end the claimed one, its effects a delivery end
-    and a ``reverse`` of ``reverse_amount`` from ``part``, in that order, every
-    one applied; the case closed as ruled; the part stopped by the payer's own
-    stop, ``charged``, the stopping event's account the payer's, nothing
-    reserved; no stop of the authority's recorded at payments; the case's
-    extension lifted. By relation: the extension the filing reports is the one
-    the authority opened and lifted at payments; the ruled entry's effects are
-    the closed entry's; the authority's reversals attributed to the reverse
-    effect summing to its amount; no other reversal; the refund the rest of what
-    was paid. Each reversal is the effect's whose id its payload names.
-    Everything else is ignored (module docstring).
+    ``operator``, its effects a delivery end and a ``reverse``, in that order,
+    every one applied, the reverse effect ``{kind: reverse, part: part,
+    amount: reverse_amount}`` and no other field; the case closed as ruled;
+    the part stopped by the payer's own stop, ``charged``, the stopping
+    event's account the payer's, nothing reserved; no stop of the authority's
+    recorded at payments; the case's extension lifted; the ruling's delivery
+    end ``ruled_end``. ``ruled_end`` and ``reverse_amount`` are compared where
+    the caller's own ruling fixed them, and each ignored where a policy the
+    caller does not see chose it: the reverse effect is then exact on its
+    other fields. By relation: the extension the filing reports is the one the
+    authority opened and lifted at payments; the ruled entry's effects are the
+    closed entry's; the authority's reversals attributed to the reverse effect
+    summing to its amount; no other reversal; the refund the rest of what was
+    paid. Each reversal is the effect's whose id its payload names. Everything
+    else is ignored (module docstring).
     """
     ruling, effects = _ruling_checks(record, case_ref=case_ref, basis="operator",
                                      kinds=["end_delivery", "reverse"])
@@ -981,15 +986,24 @@ def assert_payer_stopped_case_ruled(
     reversals = _reversals_by_effect(snapshot, authority=authority, part=part)
     reverse_id = effects.get("reverse", {}).get("id", ABSENT)
     taken = 0 if reverse_id is ABSENT else sum(reversals.pop(reverse_id, []))
+    reverse = field(effects.get("reverse", {}), "effect")
+    effect_amount = amount(field(reverse, "amount"))
     case = f"case {case_ref}"
-    require(f"the ruling of {case} on the payer's filing over its own stop", [
+    if reverse_amount is None:
+        reverse_check = Check(
+            f"{case}: the reverse effect, its amount the policy's",
+            ({key: value for key, value in reverse.items() if key != "amount"}
+             if isinstance(reverse, Mapping) else reverse),
+            {"kind": "reverse", "part": part})
+    else:
+        reverse_check = Check(f"{case}: the reverse effect", reverse,
+                              {"kind": "reverse", "part": part, "amount": str(reverse_amount)})
+    checks = [
         *_protection_checks(record, snapshot, case_ref=case_ref, filer=payer,
                             claimed_end=claimed_end, authority=authority, part=part),
         Check(f"{case}: the answers before the ruling", answered, answers),
         *ruling,
-        _ruled_end_check(effects, case_ref=case_ref, ruled_end=claimed_end),
-        Check(f"{case}: the reverse effect", field(effects.get("reverse", {}), "effect"),
-              {"kind": "reverse", "part": part, "amount": str(reverse_amount)}),
+        reverse_check,
         Check(f"{prefix}.stop.cause", field(snapshot, f"{prefix}.stop.cause"), "payer"),
         Check(f"{prefix}.stop.partialPeriod", field(snapshot, f"{prefix}.stop.partialPeriod"),
               "charged"),
@@ -1000,10 +1014,13 @@ def assert_payer_stopped_case_ruled(
         Check(f"{prefix}.refunded", amount(field(snapshot, f"{prefix}.refunded")), remainder,
               f"{prefix}.gross less the held, released and reversed amounts"),
         Check(f"the authority's reversals of part {part} for {case}'s reverse effect", taken,
-              reverse_amount, "the reverse effect's amount"),
+              effect_amount, "the reverse effect's amount"),
         Check(f"the authority's reversals of part {part} for no effect of {case}'s ruling",
               reversals, {}),
-    ])
+    ]
+    if ruled_end is not None:
+        checks.append(_ruled_end_check(effects, case_ref=case_ref, ruled_end=ruled_end))
+    require(f"the ruling of {case} on the payer's filing over its own stop", checks)
 
 
 def _case_events(snapshot: Mapping[str, Any], kind: str, authority: str, part: int,
@@ -1166,6 +1183,43 @@ def _producer(identity: Mapping[str, Any]) -> str:
     return f"{identity.get('scheme')}:{identity.get('identifier')}"
 
 
+def _contests(record: list[Mapping[str, Any]], *, case_ref: str,
+              payee: str) -> list[tuple[tuple[bool, Any, Any], Any, Any]]:
+    """The storefront's contests of the case: each ``respondent_contest`` item
+    the payee's answers before any ruling append, opened, with its envelope's
+    producer and kind."""
+    ruled = _case_entries(record, case_ref, "ruled")
+    ruled_at = ruled[0].get("sequence", math.inf) if ruled else math.inf
+    return [
+        (_opened(envelope), envelope.get("producer", ABSENT), envelope.get("kind", ABSENT))
+        for answer in _case_entries(record, case_ref, "appended")
+        if answer.get("actor") == payee and answer.get("sequence", 0) < ruled_at
+        for envelope in answer.get("items", [])
+        if field(_opened(envelope)[1], "kind") == "respondent_contest"
+    ]
+
+
+def contest_count(record: list[Mapping[str, Any]], *, case_ref: str, payee: str) -> int:
+    """How many contests of the case the payee's answers before any ruling
+    carry, the storefront's ``respondent_contest`` items, whatever they
+    state."""
+    return len(_contests(record, case_ref=case_ref, payee=payee))
+
+
+def contested_available_at(record: list[Mapping[str, Any]], *, case_ref: str,
+                           payee: str) -> int | None:
+    """The instant the storefront's one contest of the case states it recorded
+    the deal available, or None where the record holds no single contest
+    stating one. A run on wall time reads it here, since the storefront's clock
+    stamped it and no other output states it; ``assert_contested_evidence``
+    then holds the contest to it, beside the bounds the caller observed."""
+    contests = _contests(record, case_ref=case_ref, payee=payee)
+    if len(contests) != 1:
+        return None
+    available = field(contests[0][0][2], "available_at")
+    return None if available is ABSENT or available is None else int(available)
+
+
 def assert_contested_evidence(
     record: list[Mapping[str, Any]], *, case_ref: str, payee: str, buyer: Mapping[str, Any],
     seller: Mapping[str, Any], observation: Mapping[str, Any], claimed_end: int,
@@ -1177,7 +1231,10 @@ def assert_contested_evidence(
 
     ``observation`` is the evidence item the buyer's watchdog kept, as JSON;
     ``buyer`` and ``seller`` the Agreement's parties; ``delivered_at`` the
-    instant the deal became available, as the scenario observed it.
+    instant the deal became available as the caller supplies it, which a lane
+    observes on its own lane time and a run on wall time reads from the
+    contest itself (``contested_available_at``), so there the comparison
+    holds by construction and the caller bounds the instant.
 
     Exact: the case's one filed entry carries one evidence item, in the
     market's evidence envelope, its bytes hashing to the digest it states,
@@ -1188,10 +1245,10 @@ def assert_contested_evidence(
     digest, produced by
     ``seller``, of class ``seller_assertion`` and kind ``respondent_contest``,
     its body naming the case. By relation: the filed item is ``observation``,
-    the buyer's own, as JSON equal to the item it kept; the contest's body
-    states the instant the storefront recorded the deal available,
-    ``delivered_at``, and that instant is no later than ``claimed_end``, the
-    end the buyer claims. The storefront's other appended
+    the buyer's own, as JSON equal to the item it kept; the contest's body's
+    ``available_at``, the instant the storefront recorded the deal available,
+    equal to ``delivered_at`` and no later than ``claimed_end``, the end the
+    buyer claims. The storefront's other appended
     items, which it keeps of every exchange, and every envelope's own instant
     are ignored (module docstring).
     """
@@ -1200,15 +1257,7 @@ def assert_contested_evidence(
     envelopes = field(entry, "filing.items")
     envelopes = envelopes if isinstance(envelopes, list) else []
     opened = [(_opened(envelope), envelope.get("producer", ABSENT)) for envelope in envelopes]
-    ruled = _case_entries(record, case_ref, "ruled")
-    ruled_at = ruled[0].get("sequence", math.inf) if ruled else math.inf
-    contests = [
-        (_opened(envelope), envelope.get("producer", ABSENT), envelope.get("kind", ABSENT))
-        for answer in _case_entries(record, case_ref, "appended")
-        if answer.get("actor") == payee and answer.get("sequence", 0) < ruled_at
-        for envelope in answer.get("items", [])
-        if field(_opened(envelope)[1], "kind") == "respondent_contest"
-    ]
+    contests = _contests(record, case_ref=case_ref, payee=payee)
     kinds = [envelope.get("kind", ABSENT) for envelope in envelopes]
     (matches, item, _), producer = opened[0] if len(opened) == 1 else (_UNOPENED, ABSENT)
     (contest_matches, contest, body), contest_producer, contest_kind = (

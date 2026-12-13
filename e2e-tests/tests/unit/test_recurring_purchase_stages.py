@@ -339,6 +339,15 @@ LIVE_UNDELIVERED_ORDER = [
     *(name for name in [*READINESS, *PURCHASE] if name != "Stage08b2_ReleaseCreateGateAndDrain"),
     "Stage09c2_ArmTeardownGate",
 ]
+#: The live contested case carrying the buyer's watchdog's observation:
+#: delivered while the in-process ``buy`` waits at the harness's gate, so with
+#: neither the purchase command's end nor its accepted money, and the teardown
+#: gate armed after its own watchdog stages and before the rest of them.
+LIVE_CONTESTED_EVIDENCE_ORDER = [
+    *READINESS, *PURCHASE,
+    *(name for name in DELIVERY
+      if name not in ("Purchase09_PurchaseRunEnded", "Recurring07_AcceptedMoneyShown")),
+]
 #: Each stage, shared or a domain's own, that sets lane time past the part's
 #: first reservation, which the reservation must precede in its module.
 SETS_PAST_THE_FIRST_RESERVATION = (
@@ -404,9 +413,11 @@ ORDERS = {
                        "test_term_end.py", "test_notice_buyer_stop.py",
                        "test_maximum_term_late_start.py", "test_seller_filing.py",
                        "test_buyer_contested_case.py", "test_earlier_evidence.py",
-                       "test_setup_alone_held.py")
+                       "test_setup_alone_held.py", "test_site_end_unheard.py",
+                       "test_paid_out_case.py")
     },
     SCENARIOS / "vms" / "live" / "test_undelivered.py": LIVE_UNDELIVERED_ORDER,
+    SCENARIOS / "vms" / "live" / "test_contested_evidence.py": LIVE_CONTESTED_EVIDENCE_ORDER,
 }
 
 

@@ -125,6 +125,9 @@ E2E_LIVE_NOTICE_BUYER_STOP_HOST = "kvm-live-notice-buyer-stop"
 E2E_LIVE_LATE_START_HOST = "kvm-live-late-start"
 E2E_LIVE_UNDELIVERED_HOST = "kvm-live-undelivered"
 E2E_LIVE_SETUP_ALONE_HELD_HOST = "kvm-live-setup-alone-held"
+E2E_LIVE_SITE_END_UNHEARD_HOST = "kvm-live-site-end-unheard"
+E2E_LIVE_CONTESTED_EVIDENCE_HOST = "kvm-live-contested-evidence"
+E2E_LIVE_PAID_OUT_HOST = "kvm-live-paid-out"
 
 #: One pool per scenario, for the same reason as one executor per scenario: a
 #: pool's `listing_mode` is resolved per pool, and its structural default flips to
@@ -185,6 +188,9 @@ E2E_LIVE_NOTICE_BUYER_STOP_POOL_ID = "compute-e2e-live-notice-buyer-stop-pool"
 E2E_LIVE_LATE_START_POOL_ID = "compute-e2e-live-late-start-pool"
 E2E_LIVE_UNDELIVERED_POOL_ID = "compute-e2e-live-undelivered-pool"
 E2E_LIVE_SETUP_ALONE_HELD_POOL_ID = "compute-e2e-live-setup-alone-held-pool"
+E2E_LIVE_SITE_END_UNHEARD_POOL_ID = "compute-e2e-live-site-end-unheard-pool"
+E2E_LIVE_CONTESTED_EVIDENCE_POOL_ID = "compute-e2e-live-contested-evidence-pool"
+E2E_LIVE_PAID_OUT_POOL_ID = "compute-e2e-live-paid-out-pool"
 
 #: The resource each VM dispute scenario lists. A listing's binding to its
 #: resource outlives the listing, so no two scenarios on one stack list the same.
@@ -283,6 +289,12 @@ E2E_LIVE_UNDELIVERED_RESOURCE_ID = "compute-e2e-live-undelivered-001"
 E2E_LIVE_UNDELIVERED_GPU_MODEL = E2E_RATE_UNDELIVERED_GPU_MODEL
 E2E_LIVE_SETUP_ALONE_HELD_RESOURCE_ID = "compute-e2e-live-setup-alone-held-001"
 E2E_LIVE_SETUP_ALONE_HELD_GPU_MODEL = E2E_RATE_SETUP_ALONE_HELD_GPU_MODEL
+E2E_LIVE_SITE_END_UNHEARD_RESOURCE_ID = "compute-e2e-live-site-end-unheard-001"
+E2E_LIVE_SITE_END_UNHEARD_GPU_MODEL = E2E_RATE_SITE_END_UNHEARD_GPU_MODEL
+E2E_LIVE_CONTESTED_EVIDENCE_RESOURCE_ID = "compute-e2e-live-contested-evidence-001"
+E2E_LIVE_CONTESTED_EVIDENCE_GPU_MODEL = E2E_RATE_CONTESTED_EVIDENCE_GPU_MODEL
+E2E_LIVE_PAID_OUT_RESOURCE_ID = "compute-e2e-live-paid-out-001"
+E2E_LIVE_PAID_OUT_GPU_MODEL = E2E_RATE_PAID_OUT_GPU_MODEL
 
 
 def resource_gpus(resource: dict[str, Any]) -> tuple[int, str] | None:

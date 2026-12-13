@@ -465,7 +465,7 @@ conftest), `live_stages.py` in `e2e-tests/tests/e2e/roles/helpers/`,
 `e2e-tests/tests/unit/test_live_verification.py`, `e2e-tests/pyproject.toml` and
 `e2e-tests/README.md`, "Live verification".
 
-- [ ] 6.1 Add `vms/live/test_site_end_unheard.py` under `e2e_vm_live_dispute`, the twin of
+- [x] 6.1 Add `vms/live/test_site_end_unheard.py` under `e2e_vm_live_dispute`, the twin of
   `vms/rate_dispute/test_site_end_unheard.py`: with event delivery and the storefront's
   loops held, the site's operator terminates the lease through the provisioning
   service's administrator API once the first period's earnings are held; the buyer's
@@ -476,7 +476,32 @@ conftest), `live_stages.py` in `e2e-tests/tests/e2e/roles/helpers/`,
   `revisions`, read as the revision module reads it, unproven naming the requirement
   without it. Verify: it collects, and with no external target it is a blocked skip
   naming what is missing.
-- [ ] 6.2 Add `vms/live/test_contested_evidence.py` under `e2e_vm_live_dispute`, the twin
+  Done: the module on an on-demand deal of its own host (`host_registry.py`), with
+  `mechanical_revisions` and the event-delivery hold, running the seller's filing's
+  stages through `LiveDispute07`, then `LiveSiteEnd08` (before the termination, the
+  surrender's earliest instant, the runner's clock plus a minute, checked inside the
+  second period and before the Agreement's end, failing naming `LIVE.PERIOD_SECONDS` and
+  `LIVE.POLL_BOUND_SECONDS`, or `LIVE.MAXIMUM_TERM_SECONDS`; the lease terminated unheard
+  through `terminate_the_lease_unheard`; the site's end the `effective_at` of the lease's
+  one `termination` report, its signature and its reservation and site verified through
+  the contracts' `verify_lease_end` by the VM live conftest's `verify_site_report`
+  fixture, against `PROVISIONING.AUTHORITY_IDENTIFIER` and the capacity site),
+  `LiveSiteEnd09` (that instant, which the site, the provisioning service, recorded in
+  its report, plus a minute, waited for on the runner's clock;
+  `surrender_by_the_buyers_end`; the receipt between the site's end and the second
+  period's end, and before the Agreement's end, failing naming
+  `LIVE.MAXIMUM_TERM_SECONDS`; the storefront's end recorded as the buyer's surrender at
+  the receipt with no filing), `LiveSiteEnd10` (polled ruling held
+  to `assert_payer_stop` and `assert_payer_surrender_ruled`), `LiveSiteEnd11` (the event
+  step and servicing step through the revision helper the revision module shares,
+  `_the_storefront_files_the_revision`, and the storefront's recorded end equal to the
+  site's report) and `LiveSiteEnd12` (`assert_payee_revision_ruled` with the
+  Agreement's premature-stop penalty, through `_the_revision_ruled`). The revision's
+  two stages call the same two helpers. One observation, unproven with the revision's
+  requirement as the revision's is. Evidence: it collects 32 tests and skips with no
+  external target as 3.1 records — a plain skip naming `PROVISIONING.API_URL`, not the
+  blocked skip the plan names.
+- [x] 6.2 Add `vms/live/test_contested_evidence.py` under `e2e_vm_live_dispute`, the twin
   of `vms/rate_dispute/test_contested_evidence.py`: the buyer's watchdog in the
   harness's process, its probe programmed, stopping the part; the buyer's filing
   carrying the watchdog's observation in the `market_evidence` envelope; the
@@ -487,7 +512,61 @@ conftest), `live_stages.py` in `e2e-tests/tests/e2e/roles/helpers/`,
   `reverse`; on a part its payer stopped, a delivery end and a `reverse` with no `stop`
   (D6). With no ruling at the bound, the ruling is unproven naming the policy
   requirement, as the contested case's is. Verify: as 6.1.
-- [ ] 6.3 Add `vms/live/test_paid_out_case.py` under `e2e_vm_live_dispute`, the twin of
+  Done: the module buys through `market buy --watchdog` in the harness's process
+  (`vm_purchase_cli` and `in_process_buyer`, as the lane twin), on a
+  `VmLiveRateWatchdogDriver` (`purchase_driver.py`; the conftest's new
+  `purchase_driver_type` fixture selects it) and its own host; its order is the live
+  order without `Purchase09`/`Recurring07`, the watchdog's own stages
+  `LiveWatchdog01` (entry through `enter_the_watchdog_from_available`, factored from the
+  lane's `Watchdog01`) and `LiveWatchdog02` before `Stage09c2_ArmTeardownGate`, the
+  teardown gate, then
+  `LiveContestedEvidence08` (two failed probes: the first as the stage releases the
+  watchdog, at or after the Agreement's start plus a minute, the second once the
+  Agreement's start plus two minutes is reached, at most a minute after the first; that
+  instant checked inside the first period, failing naming `LIVE.PERIOD_SECONDS`, and
+  before the Agreement's end, failing naming `LIVE.MAXIMUM_TERM_SECONDS`, and the
+  runner's clock checked at least `FIRST_PROBE_LEAD_SECONDS` before it when the first
+  probe is released, failing naming `LIVE.POLL_BOUND_SECONDS` and how long after the
+  Agreement's start the stage must be reached (`first_probe_too_late`), so the buyer's
+  claimed end precedes the payer's end respondent discovery contests; the watchdog's
+  exit; its kept observation, the first probe stamped while the stage released it and the
+  second no earlier than the instant reached; the snapshot's events exactly `start` and
+  `stop`, as the lane twin's, which holds live since the vendored payments contract's
+  event kinds are `start`, `stop`, `reverse`, `extend` and `lift` and no case is filed
+  yet; its one stop, the payments authority's instant, no earlier than the second failed
+  probe, the runner's, less `STOP_CLOCK_ALLOWANCE_SECONDS`, later than the first and
+  inside the first period; the storefront's recorded payer end), `09` (the buyer's filing
+  carrying the observation),
+  `10` (the storefront's contest through
+  `contest_over_the_payers_end`, factored from the lane's `ContestedEvidence10`; no
+  credential a blocked skip), `11` (the record polled until it holds the storefront's
+  contest, `contest_count`; its available instant read, `contested_available_at`, a
+  contest stating none failing naming `available_at`; then `assert_contested_evidence`) and
+  `12` (the policy's ruling, unruled at the bound a blocked skip naming
+  `PAYER_STOPPED_POLICY_REQUIREMENT`, held to `assert_payer_stopped_case_ruled`). The
+  README's "Ruling policy" states both behaviours. Differences from the plan: the
+  module logs two observations, `CONTESTED_EVIDENCE` (both parties' evidence) and
+  `PAYER_STOPPED_RULING` (the policy's ruling), so a topology with no policy leaves only
+  the ruling unproven, where design.md's "Evidence requirements" table has one row for
+  the module, a difference the change's triage or closeout reconciles; `assert_payer_stopped_case_ruled` takes the ruled end and the reverse
+  amount as optional, compared only when given, since the policy chooses them live, the
+  reverse effect exact on its kind and part, and its amount where given, with no other
+  field, and checks the reverse effect's own amount reversed; on wall time the probe
+  instants and the stop are held to bounds, not the lane's equalities, and the contest's
+  available instant, the storefront's clock, is read from the record and bounded below
+  by the Agreement's start, so its equality in `assert_contested_evidence` holds by
+  construction live. Evidence: it collects 31 tests and skips as 6.1;
+  `tests/unit/test_producer_dispute_assertions.py` (unit) holds the optional ruled
+  values, the reverse amount's check, a reverse effect with an extra field failing with
+  and without its amount given, `contested_available_at`, and `contest_count` counting a
+  contest stating no available instant;
+  `tests/unit/test_live_verification.py` (unit) holds `first_probe_too_late` passing at
+  and before the lead and failing inside it with its message, `LiveContestedEvidence10`'s
+  blocked skip on a missing credential, and the module's observation outcomes computed by
+  `observation_outcomes` from constructed stage results — no policy's ruling, a failed
+  evidence stage, the credential's skip; no unit test runs `LiveContestedEvidence08`,
+  `11` or `12`, which run only in a live run.
+- [x] 6.3 Add `vms/live/test_paid_out_case.py` under `e2e_vm_live_dispute`, the twin of
   `vms/rate_dispute/test_paid_out_case.py`: the buyer's own stop a minute into the first
   period, the snapshot polled until the stopped part pays out at its `releaseAt`, then
   the buyer's filing held to `assert_paid_out_case_dismissed` (D5). Before its holds and
@@ -498,14 +577,55 @@ conftest), `live_stages.py` in `e2e-tests/tests/e2e/roles/helpers/`,
   a production-shaped window"). State the requirement in the README. Verify (unit):
   `tests/unit/test_live_verification.py` holds the window check unmet and met; the module
   collects and skips blocked with no external target.
-- [ ] 6.4 Update `e2e_vm_live_dispute`'s description in `e2e-tests/pyproject.toml` and the
+  Done: the buyer's stop's stages on a host of its own, then `LivePaidOut08` (the stopped
+  part's `releaseAt`, which the payments authority recorded, waited for on the runner's
+  clock, the snapshot polled until it
+  released the started period, nothing held) and `LivePaidOut09` (the buyer's filing at
+  the stop, accepted `not_held`/`paid_out`, held to `assert_paid_out_case_dismissed`).
+  The fixture `short_filing_window`, before the holds, reads the recommended authority's
+  advertisement through the helper `mechanical_revisions` shares and is a blocked skip
+  naming `FILING_WINDOW_REQUIREMENT` when `filing_window_requirement_unmet` finds the
+  advertised minimum plus the delivery deadline longer than the term, or the
+  description refused; a run whose `PAYMENTS.DISPUTE_WINDOW_SECONDS` exceeds
+  `LIVE.MAXIMUM_TERM_SECONDS` fails naming both (`dispute_window_past_the_term`).
+  Difference from the plan: the bound is
+  the term, the wait for an instant of the deal; the poll bound is the payout poll's,
+  after it. Evidence: it collects 29 tests and skips as 6.1;
+  `tests/unit/test_live_verification.py` (unit) holds the window met, unmet with its
+  message, unmet on the production default and on a refused description, an error
+  answer to the description's read (HTTP 503) raising, the message
+  `dispute_window_past_the_term` returns, none for a run's dispute window within the term
+  and one naming both settings past it, and the module's observation unproven when every
+  declared stage is given the requirement's skip; the fixture itself, its `pytest.fail`
+  on that message and its ordering of the skip before the holds, runs only in a live
+  run.
+- [x] 6.4 Update `e2e_vm_live_dispute`'s description in `e2e-tests/pyproject.toml` and the
   README's table for the three modules, and what the caller owes between runs: a case
   a module left open closed, the paid-out module's part left to pay out.
-- [ ] 6.5 Verify the section: `make test-e2e-unit` (unit), the three modules
+  Done: the description names the three and when each files; the README's table gains
+  the three rows, its intro when each files, each module's observations, the
+  short-filing-window requirement, the run settings each needs and what the caller owes
+  between runs. The unit suite's live lists gain the three (`LIVE_GATES`; the site's end
+  and the paid-out case under the live order, the contested evidence under its own).
+- [x] 6.5 Verify the section: `make test-e2e-unit` (unit), the three modules
   collecting and skipping blocked with no external target, and `change-workflow run
   pre-commit qualify-per-period-bare-metal-and-setup-charges` passing. End-to-end:
   `e2e_vm_live_dispute`'s three new modules, run only by the coordinator; no pipeline
   lane runs them.
+  End-to-end scenarios confirmed: `e2e_vm_live_dispute`'s `test_site_end_unheard.py`,
+  `test_contested_evidence.py` and `test_paid_out_case.py`, the coordinator's.
+  Unit: `make test-e2e-unit`, 1725 passed, 1 skipped. The three modules collect 32, 31
+  and 29 tests and each skips with no external target as 3.1 records, a plain skip
+  naming `PROVISIONING.API_URL`. `change-workflow run pre-commit
+  qualify-per-period-bare-metal-and-setup-charges` passed, every check and suite.
+  Outside the plan's file list: `producer_assertions.py` (`assert_payer_stopped_case_ruled`
+  takes the ruled end and reverse amount as optional, exact when given; `contest_count`),
+  `rate_watchdog_stages.py` and `rate_dispute_stages.py` (helpers factored from lane
+  stages, behaviour kept) and `vms/purchase_driver.py` (`VmLiveRateWatchdogDriver`).
+  Handoff: the section was implemented and its two fix rounds made by fresh-context
+  subagents, each checked by another; the two observations of the contested evidence
+  against design.md's one row are for triage or closeout to reconcile; the contest's
+  `available_at` is read from the record live, so only the lane proves its value.
 
 ## 7. The bare-metal live twins
 

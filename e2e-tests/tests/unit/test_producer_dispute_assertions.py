@@ -57,6 +57,8 @@ from tests.e2e.roles.helpers.producer_assertions import (
     assert_payee_revision_ruled,
     assert_payer_stopped_case_ruled,
     assert_payer_surrender_ruled,
+    contest_count,
+    contested_available_at,
 )
 from tests.unit.payments_engine import (
     AUTHORITY,
@@ -1013,20 +1015,22 @@ def test_the_paid_out_assertion_ignores_references_payloads_signatures_and_obser
 # A buyer's case over its own stop, ruled by an operator
 # ===========================================================================
 
-def payer_stopped_output(*, contested: bool) -> Output:
+def payer_stopped_output(*, contested: bool, reverse_amount: int = PRICE,
+                         ruled_end: int = DELIVERY_END) -> Output:
     """The payer's own stop at the delivery end, a minute into the second
     period, charging the period it falls in; the buyer's filing claiming that
     end; with ``contested``, the payee's answer; then an operator's delivery
-    end and reverse of one period, applied at once; the lift."""
+    end at ``ruled_end`` and reverse of ``reverse_amount``, one period unless
+    given, applied at once; the lift."""
     engine = Engine(funds=10 * PRICE)
     transaction = engine.approve_and_start(payee_notice_seconds=None)
     engine.now = DELIVERY_END
     engine.stop(transaction, PAYER)
     extension = _extend(engine, transaction)
-    _send(engine, transaction, 1, {"kind": "reverse", "part": 0, "amount": str(PRICE)})
+    _send(engine, transaction, 1, {"kind": "reverse", "part": 0, "amount": str(reverse_amount)})
     _lift(engine, transaction, extension)
-    effects = [{"kind": "end_delivery", "at": DELIVERY_END},
-               {"kind": "reverse", "part": 0, "amount": str(PRICE)}]
+    effects = [{"kind": "end_delivery", "at": ruled_end},
+               {"kind": "reverse", "part": 0, "amount": str(reverse_amount)}]
     answer = ([_entry(transaction, "appended", 2, PAYEE, DELIVERY_END, extension, items=[])]
               if contested else [])
     ruled = 2 + len(answer)
@@ -1040,11 +1044,13 @@ def payer_stopped_output(*, contested: bool) -> Output:
     return record, engine.snapshot(transaction)
 
 
-def _payer_stopped(output: Output, *, answers: list[str]) -> None:
+def _payer_stopped(output: Output, *, answers: list[str], reverse_amount: int | None = PRICE,
+                   ruled_end: int | None = DELIVERY_END) -> None:
     record, snapshot = output
     assert_payer_stopped_case_ruled(record, snapshot, case_ref=CASE, payer=PAYER,
                                     claimed_end=DELIVERY_END, authority=AUTHORITY,
-                                    reverse_amount=PRICE, answers=answers)
+                                    answers=answers, ruled_end=ruled_end,
+                                    reverse_amount=reverse_amount)
 
 
 @pytest.mark.parametrize("contested", [False, True])
@@ -1054,6 +1060,52 @@ def test_the_payer_stopped_case_assertion_holds_on_its_output(contested):
     part = output[1]["parts"][0]
     # The payer's stop charged two periods; the operator reversed one of them.
     assert (int(part["held"]), int(part["reversed"])) == (PRICE, PRICE), part
+
+
+def test_a_ruled_end_and_reverse_amount_a_policy_chose_are_not_compared():
+    """A policy's ruling of the payer-stopped part, its delivery end before
+    the claimed one and its reverse of half a period, holds where the caller
+    fixes neither; where it fixes them, each differing one fails naming both
+    values."""
+    output = payer_stopped_output(contested=True, reverse_amount=PRICE // 2,
+                                  ruled_end=DELIVERY_END - 30)
+    _payer_stopped(output, answers=[PAYEE], reverse_amount=None, ruled_end=None)
+    message = _message(lambda value: _payer_stopped(value, answers=[PAYEE]), output)
+    assert (f"case {CASE}: the reverse effect: expected "
+            f"{ {'kind': 'reverse', 'part': 0, 'amount': str(PRICE)}!r}, got "
+            f"{ {'kind': 'reverse', 'part': 0, 'amount': str(PRICE // 2)}!r}") in message, message
+    assert f"expected {DELIVERY_END!r}, got {DELIVERY_END - 30!r}" in message, message
+
+
+@pytest.mark.parametrize("reverse_amount", [PRICE, None])
+def test_a_reverse_effect_with_another_field_fails_whether_or_not_its_amount_is_given(
+        reverse_amount):
+    """The reverse effect is exact: a field beyond its kind, part and amount
+    fails, with the amount compared or the policy's."""
+    record, snapshot = payer_stopped_output(contested=False)
+    for entry in record:
+        for effect in entry.get("outcome") or []:
+            if effect["effect"]["kind"] == "reverse":
+                effect["effect"]["note"] = "extra"
+    message = _message(lambda output: _payer_stopped(output, answers=[],
+                                                     reverse_amount=reverse_amount),
+                       (record, snapshot))
+    label = ("the reverse effect" if reverse_amount is not None
+             else "the reverse effect, its amount the policy's")
+    assert f"case {CASE}: {label}: expected " in message, message
+    assert "'note': 'extra'" in message, message
+
+
+def test_a_policys_reverse_payments_did_not_take_whole_fails_naming_the_effects_amount():
+    """With the amount the policy's, the reversals are still held to the
+    reverse effect's own amount."""
+    record, snapshot = payer_stopped_output(contested=False)
+    halved = _reversal_altered(snapshot, _effect_id(1), amount=str(PRICE // 2))
+    message = _message(
+        lambda output: _payer_stopped(output, answers=[], reverse_amount=None, ruled_end=None),
+        (record, halved))
+    assert (f"the authority's reversals of part 0 for case {CASE}'s reverse effect: expected "
+            f"{PRICE} (the reverse effect's amount), got {PRICE // 2}") in message, message
 
 
 def test_an_answer_from_a_seller_that_never_files_fails_naming_the_answers():
@@ -1240,6 +1292,42 @@ def test_an_envelope_of_another_kind_fails_naming_it():
     message = _message(_evidence, contested_evidence_record(filed_items=[envelope]))
     assert (f"case {CASE}: the filed envelopes' kinds: expected ['arkhai.market-evidence.v1'], "
             "got ['another.evidence.v1']") in message, message
+
+
+def test_the_contests_available_instant_is_read_from_the_record():
+    """A wall-time run reads the storefront's available instant from its one
+    contest, as the assertion compares it."""
+    later = AVAILABLE_AT + 7
+    record = contested_evidence_record(contest=_contest(later))
+    assert contested_available_at(record, case_ref=CASE, payee=PAYEE) == later
+
+
+def test_no_available_instant_is_read_without_one_contest_stating_it():
+    """No contest, a contest stating none, the answers of another account
+    than the payee's, or a case the record holds no entry of gives none."""
+    none_stated = contested_evidence_record(contest=_contest(None))
+    uncontested = contested_evidence_record()
+    uncontested[1]["items"] = uncontested[1]["items"][:1]
+    other_case = contested_evidence_record(contest=_contest(case_ref="other"))
+    for record in (none_stated, uncontested):
+        assert contested_available_at(record, case_ref=CASE, payee=PAYEE) is None
+    assert contested_available_at(contested_evidence_record(), case_ref=CASE,
+                                  payee=PAYER) is None
+    assert contested_available_at(other_case, case_ref="other", payee=PAYEE) is None
+
+
+def test_a_contest_stating_no_available_instant_is_counted():
+    """A wall-time run polls until the record holds the payee's contest,
+    whatever it states, so a contest stating no available instant is counted
+    and fails on the field rather than the poll's bound; no contest, or
+    another account's answers, counts none."""
+    uncontested = contested_evidence_record()
+    uncontested[1]["items"] = uncontested[1]["items"][:1]
+    assert contest_count(contested_evidence_record(contest=_contest(None)), case_ref=CASE,
+                         payee=PAYEE) == 1
+    assert contest_count(contested_evidence_record(), case_ref=CASE, payee=PAYEE) == 1
+    assert contest_count(uncontested, case_ref=CASE, payee=PAYEE) == 0
+    assert contest_count(contested_evidence_record(), case_ref=CASE, payee=PAYER) == 0
 
 
 # ===========================================================================

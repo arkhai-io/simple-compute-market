@@ -11,7 +11,10 @@ lane's own double never is (``payments.live_payments``).
 
 The prerequisites every live module takes first among its fixtures are the
 shared live stages' (``helpers/live_stages.py``), re-exported here; this
-conftest adds only VM's purchase driver, buyer and cleanup. Only the session's
+conftest adds only VM's purchase driver, which a module whose buyer watches its
+deal replaces through ``purchase_driver_type``, the delivery deadline its
+option states, the verification of its site's lease-ended reports, its buyer
+and its cleanup. Only the session's
 fixtures (lane time, the buyer binary) and the VM lane's autouse, idempotent
 host registration set up before the prerequisites.
 """
@@ -21,12 +24,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import pytest
+from compute_provisioning_contracts import LeaseEndedEvent, SignedLeaseEndedReport, verify_lease_end
 
 from e2e_harness.settings import settings
 from tests.e2e.roles.buyer_cli import BuyerCli
 from tests.e2e.roles.helpers.cleanup import run_cleanup
 from tests.e2e.roles.helpers.live_stages import (  # noqa: F401
     LiveRateState,
+    SiteReportVerifier,
     buyer_evidence,
     funded_buyer,
     funded_rate_payer,
@@ -37,11 +42,13 @@ from tests.e2e.roles.helpers.live_stages import (  # noqa: F401
     mediation_target,
     mock_provisioning,
     payments_config,
+    short_filing_window,
 )
 from tests.e2e.roles.helpers.live_verification import LiveSettings
 from tests.e2e.roles.helpers.payments import payment_setting
 from tests.e2e.roles.helpers.recurring_purchase_stages import RateTerms, recurring_purchase_cleanup
-from tests.e2e.roles.scenarios.vms.conftest import capacity_site_id
+from tests.e2e.roles.scenarios.vms.composed_listing import delivery_deadline_seconds
+from tests.e2e.roles.scenarios.vms.conftest import _provisioning_authority_trust, capacity_site_id
 from tests.e2e.roles.scenarios.vms.purchase_driver import VmLiveRatePurchaseDriver, vm_purchase_cli
 from tests.e2e.roles.scenarios.vms.rate_servicing.conftest import RateRow
 
@@ -71,22 +78,58 @@ def deal_state() -> VmLiveRateState:
 
 
 @pytest.fixture(scope="module")
+def purchase_driver_type() -> type[VmLiveRatePurchaseDriver]:
+    """The live purchase's driver; a module whose buyer watches its deal
+    names the one opting into the watchdog."""
+    return VmLiveRatePurchaseDriver
+
+
+@pytest.fixture(scope="module")
+def live_delivery_deadline_seconds() -> int:
+    """The delivery deadline the VM live purchase's option states, the run's
+    declared VM allowance."""
+    return delivery_deadline_seconds()
+
+
+@pytest.fixture(scope="module")
+def verify_site_report() -> SiteReportVerifier:
+    """The verification of a lease-ended report the VM site signed, through
+    the provisioning contracts' ``verify_lease_end``: its proof by the
+    provisioning service's identity the run pins
+    (``PROVISIONING.AUTHORITY_IDENTIFIER``), the one identity it trusts for
+    the site, and its event naming the reservation given and the storefront's
+    capacity site. The storefront calls the same verification on the reports
+    it ingests, trusting the identities its capacity client holds for the
+    site (``site_authorities``); the run's pin is the scenario's own, so a
+    site signing as another identity than the run pins fails here whatever
+    the storefront trusts."""
+    trust = _provisioning_authority_trust()
+    site_id = capacity_site_id()
+
+    def verify(report: SignedLeaseEndedReport, reservation: str) -> LeaseEndedEvent:
+        return verify_lease_end(report, capacity_reservation_id=reservation, site_id=site_id,
+                                expected_sites=trust)
+
+    return verify
+
+
+@pytest.fixture(scope="module")
 def deal_driver(
     payments_config, provisioning_client, provisioning_test_client, storefront_client,
     storefront_admin_client, storefront_service_client, site_capacity_admin_client,
     site_capacity, registry_client, rate_row: RateRow, live_settings: LiveSettings,
-    live_rate_terms: RateTerms,
+    live_rate_terms: RateTerms, purchase_driver_type: type[VmLiveRatePurchaseDriver],
 ) -> VmLiveRatePurchaseDriver:
     """VM's part of the row's purchase, over the row's own resource, host, pool
     and GPU model, under the run's period, notice and term, and the setup
-    charge the row prices, if any. The buyer has no
+    charge the row prices, if any, through the module's driver type. The buyer has no
     wallet, so of the run buyer's configuration it takes only the SSH public
     key its provision terms carry."""
     ssh_public_key = str(
         getattr(settings.BUYER, "SSH_PUBLIC_KEY", None)
         or "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKeyForE2E test@e2e"
     )
-    return VmLiveRatePurchaseDriver(
+    return purchase_driver_type(
         provisioning_client=provisioning_client,
         provisioning_test_client=provisioning_test_client,
         storefront_client=storefront_client,

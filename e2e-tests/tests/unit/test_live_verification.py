@@ -14,7 +14,12 @@ skip naming that requirement, leaving the contest and ruling unproven and the
 filing made. A dispute authority whose advertisement names no mechanical
 revisions, or which the vendored contract's schema refuses, leaves the
 revision unproven naming that requirement, never made, while any other
-failure to read it fails. A recurring option's
+failure to read it fails; one whose advertised minimum filing window, beside
+the delivery deadline, a run cannot wait out within its term leaves the case
+over a paid-out part unproven the same way. The contested evidence module
+leaves only its ruling unproven where no policy rules the payer-stopped part,
+and both its observations where the storefront holds no credential. A
+recurring option's
 terms at a run's period are what the lanes' are at theirs, and a live purchase
 asks for the run's term. Every value below is a development fixture, never used
 on any network.
@@ -37,9 +42,14 @@ from market_deal_lifecycle_contracts.models import LifecycleRead
 from tests.e2e.roles.helpers.compute_deal_stages import DURATION_HOURS
 from tests.e2e.roles.helpers.live_stages import (
     BUYERS_FILING,
+    CONTESTED_EVIDENCE,
     CREDENTIAL_REQUIREMENT,
+    FILING_WINDOW_REQUIREMENT,
+    FIRST_PROBE_LEAD_SECONDS,
     LATE_START_LATENCY_SECONDS,
     MISSING_CREDENTIAL_REPAIR,
+    PAYER_STOPPED_POLICY_REQUIREMENT,
+    PAYER_STOPPED_RULING,
     POLICY_RULING,
     REVISION,
     REVISION_REQUIREMENT,
@@ -47,7 +57,11 @@ from tests.e2e.roles.helpers.live_stages import (
     STOREFRONTS_CONTEST,
     LiveContestedCase09_StorefrontContests,
     LiveContestedCase10_PolicyRuling,
+    LiveContestedEvidence10_StorefrontContests,
     LiveRateState,
+    dispute_window_past_the_term,
+    filing_window_requirement_unmet,
+    first_probe_too_late,
     late_start_offset,
     live_delivery_deadline,
     live_rate_part,
@@ -80,7 +94,9 @@ from tests.e2e.roles.helpers.recurring_purchase_stages import (
     recurring_settlement,
 )
 from tests.e2e.roles.scenarios.vms.live import test_buyer_contested_case as contested_case
+from tests.e2e.roles.scenarios.vms.live import test_contested_evidence as contested_evidence
 from tests.e2e.roles.scenarios.vms.live import test_earlier_evidence as earlier_evidence
+from tests.e2e.roles.scenarios.vms.live import test_paid_out_case as paid_out_case
 from tests.e2e.roles.scenarios.vms.purchase_driver import VmLiveRatePurchaseDriver
 from tests.unit.payments_engine import PRICE, Engine
 
@@ -465,6 +481,172 @@ def test_the_revision_is_made_only_when_every_stage_passed() -> None:
         ("failed", "") if stage == "TestLiveRevision12_RevisionRulingRead" else ("passed", "")))
 
     assert (made[REVISION].outcome, failed[REVISION].outcome) == ("made", "failed")
+
+
+# ---------------------------------------------------------------------------
+# The paid-out case's short filing window
+# ---------------------------------------------------------------------------
+
+def _with_minimum(minimum: Any) -> dict[str, Any]:
+    description = vectors()["description"]
+    description["minimum_dispute_window_seconds"] = minimum
+    return description
+
+
+def _window_unmet(description: Any, *, status: int = 200, term_seconds: int = 900) -> str | None:
+    return filing_window_requirement_unmet(_served(description, status=status),
+                                           delivery_deadline_seconds=300,
+                                           term_seconds=term_seconds)
+
+
+@pytest.mark.parametrize("minimum", [0, 600])
+def test_a_minimum_window_a_run_waits_out_within_its_term_meets_the_requirement(minimum) -> None:
+    """The shortest window, the advertised minimum beside the deadline, no
+    longer than the term."""
+    assert _window_unmet(_with_minimum(minimum)) is None
+
+
+def test_a_minimum_window_past_the_term_is_the_unmet_requirement() -> None:
+    """A second past the term is unmet, naming the advertised minimum, the
+    deadline and the term."""
+    assert _window_unmet(_with_minimum(601)) == (
+        f"{FILING_WINDOW_REQUIREMENT}; it advertises 601 seconds, which with the 300-second "
+        "delivery deadline is 901, longer than the 900-second term")
+
+
+def test_a_production_shaped_minimum_window_is_the_unmet_requirement() -> None:
+    """The published default, fourteen days, is past any term a run buys."""
+    unmet = _window_unmet(vectors()["description"], term_seconds=3600)
+
+    assert unmet is not None and unmet.startswith(f"{FILING_WINDOW_REQUIREMENT}; it advertises "
+                                                  f"{14 * 86400} seconds"), unmet
+
+
+def test_a_description_the_vendored_contract_refuses_leaves_the_window_unmet() -> None:
+    unmet = _window_unmet(_with_minimum(-1))
+
+    assert unmet is not None and unmet.startswith(
+        f"{FILING_WINDOW_REQUIREMENT}; the vendored contract refuses its description: "), unmet
+
+
+def test_an_error_answer_to_the_window_read_is_raised_rather_than_unproven() -> None:
+    """An authority answering the description's read with an error status
+    fails the read, as any failure but the contract's refusal does."""
+    with pytest.raises(MediationError):
+        _window_unmet(_with_minimum(0), status=503)
+
+
+@pytest.mark.parametrize("window", [600, 900])
+def test_a_run_dispute_window_within_the_term_passes(window) -> None:
+    assert dispute_window_past_the_term(window, 900) is None
+
+
+def test_a_run_dispute_window_past_the_term_fails_naming_both_settings() -> None:
+    """A second past the term fails, naming the run's window and its term."""
+    assert dispute_window_past_the_term(901, 900) == (
+        "PAYMENTS.DISPUTE_WINDOW_SECONDS is 901, longer than LIVE.MAXIMUM_TERM_SECONDS, 900, "
+        "within which the paid-out case waits for the stopped part's release; the authority's "
+        "advertised minimum filing window admits a shorter one")
+
+
+def test_a_first_probe_released_the_lead_before_the_second_passes() -> None:
+    """The first failed probe released at least the lead before the
+    second's instant leaves the buyer's claim before the payer's end."""
+    second_at = 1_000_120
+    for now in (1_000_000, second_at - FIRST_PROBE_LEAD_SECONDS):
+        assert first_probe_too_late(now, second_at=second_at, agreement_start=1_000_000) is None
+
+
+def test_a_first_probe_inside_the_lead_fails_naming_the_poll_bound() -> None:
+    """A second inside the lead fails, naming the poll bound and how long
+    after the Agreement's start the stage must be reached."""
+    second_at = 1_000_120
+    now = second_at - FIRST_PROBE_LEAD_SECONDS + 1
+    assert first_probe_too_late(now, second_at=second_at, agreement_start=1_000_000) == (
+        f"the runner's clock is at {now}, less than {FIRST_PROBE_LEAD_SECONDS} seconds before "
+        f"the watchdog's second probe at {second_at}, so the end the buyer claims, its first "
+        "failed probe, would not precede the payer's end the storefront records at the stop: "
+        "the stages before it, each poll of them bounded by LIVE.POLL_BOUND_SECONDS, must "
+        f"reach it within {120 - FIRST_PROBE_LEAD_SECONDS} seconds of the Agreement's start")
+
+
+def _module_outcomes(module: Any, outcome_of) -> dict[str, Any]:
+    results = [StageResult(cls.__name__, frozenset(stage_observations(module, cls)),
+                           *outcome_of(cls.__name__))
+               for cls, _ in declared_stages(module)]
+    return {outcome.observation: outcome
+            for outcome in observation_outcomes(module.OBSERVATIONS, results)}
+
+
+def test_a_production_shaped_window_leaves_the_paid_out_case_unproven() -> None:
+    """Every stage skipped at setup with the requirement's reason, as the
+    module's ``short_filing_window`` fixture skips them before its holds,
+    leaves the case unproven by it, never made."""
+    reason = f"blocked: {_window_unmet(vectors()['description'], term_seconds=3600)}"
+
+    outcomes = _module_outcomes(paid_out_case, lambda stage: ("skipped", reason))
+
+    (observation,) = paid_out_case.OBSERVATIONS
+    assert outcomes[observation].outcome == "unproven"
+    assert set(outcomes[observation].reasons) == {reason}
+
+
+# ---------------------------------------------------------------------------
+# The contested evidence module's observations
+# ---------------------------------------------------------------------------
+
+def test_no_policy_ruling_the_payer_stopped_part_leaves_only_its_ruling_unproven() -> None:
+    """The record poll's skip for a case no policy ruled, as the ruling stage
+    polls it, leaves the ruling unproven by it and the evidence made."""
+    skipped = _raised(_reads([_entry("filed"), _entry("appended")]),
+                      ruling_requirement=PAYER_STOPPED_POLICY_REQUIREMENT)
+    assert isinstance(skipped, Skipped)
+    reason = str(skipped)
+
+    outcomes = _module_outcomes(contested_evidence, lambda stage: (
+        ("skipped", reason) if stage == "TestLiveContestedEvidence12_PolicyRuling"
+        else ("passed", "")))
+
+    assert contested_evidence.OBSERVATIONS == (CONTESTED_EVIDENCE, PAYER_STOPPED_RULING)
+    assert {name: outcome.outcome for name, outcome in outcomes.items()} == {
+        CONTESTED_EVIDENCE: "made", PAYER_STOPPED_RULING: "unproven"}
+    assert outcomes[PAYER_STOPPED_RULING].reasons == (reason,)
+
+
+def test_a_failed_evidence_record_leaves_the_policys_ruling_to_its_own_stage() -> None:
+    outcomes = _module_outcomes(contested_evidence, lambda stage: (
+        ("failed", "") if stage == "TestLiveContestedEvidence11_BothClassesRecorded"
+        else ("passed", "")))
+
+    assert {name: outcome.outcome for name, outcome in outcomes.items()} == {
+        CONTESTED_EVIDENCE: "failed", PAYER_STOPPED_RULING: "made"}
+
+
+def test_a_storefront_without_a_credential_leaves_both_contested_observations_unproven() -> None:
+    """The contest stage reads the storefront's lifecycle read before its
+    servicing step, as the contested case's does: a read naming the missing
+    credential is a blocked skip naming the requirement, and the stages after
+    it skip at their prerequisite, so both observations are unproven."""
+    state = LiveRateState(domain_identity="vms.compute")
+    state.case_ref, state.negotiation_id, state.stop_landed_at = "case-1", "negotiation-1", 1
+    driver = _ReadOnlyDriver(_lifecycle_read(
+        {"status": "rejected", "reason": MISSING_CREDENTIAL_REPAIR}))
+    with pytest.raises(Skipped) as skipped:
+        LiveContestedEvidence10_StorefrontContests(
+        ).test_lce10_a_servicing_step_contests_the_case_with_the_available_record(
+            storefront_admin_client=None, deal_driver=driver, deal_state=state)
+    reason = str(skipped.value)
+    assert reason == f"blocked: {CREDENTIAL_REQUIREMENT}"
+    assert not state._case_contested
+
+    outcomes = _module_outcomes(contested_evidence, lambda stage: (
+        ("skipped", reason) if stage in (
+            "TestLiveContestedEvidence10_StorefrontContests",
+            "TestLiveContestedEvidence11_BothClassesRecorded",
+            "TestLiveContestedEvidence12_PolicyRuling") else ("passed", "")))
+
+    assert {name: outcome.outcome for name, outcome in outcomes.items()} == {
+        CONTESTED_EVIDENCE: "unproven", PAYER_STOPPED_RULING: "unproven"}
 
 
 def test_a_live_modules_state_carries_a_rate_dispute_rows_fields() -> None:

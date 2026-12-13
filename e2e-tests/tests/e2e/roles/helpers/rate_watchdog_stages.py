@@ -34,10 +34,13 @@ The probe answers as the stage programs it and the watchdog's waits move only
 as the stage releases them, so no probe leaves the harness and no case waits
 on real time; staleness is reached by setting lane time, which the buyer's
 probes are stamped with and its read compares against. No instant passes the
-part's first reservation, so the modules reserve nothing further. The cases
-need injected lane time and the lane's own payments double, so anywhere else
-the in-process buyer is a blocked skip, and every stage reading what it ran.
-Each module is lane-double evidence.
+part's first reservation, so the modules reserve nothing further. These cases
+need injected lane time and the lane's own payments double, so on any other
+run their stages are a blocked skip (``require_watchdog_lane``), and every
+stage reading what they ran. Each module is lane-double evidence. The live
+contested-evidence module runs the in-process buyer on wall time through
+stages of its own (``live_stages``), entering the watchdog through
+``enter_the_watchdog_from_available`` as ``Watchdog01`` does.
 
 What differs between domains reaches a stage through the ``deal_driver``
 fixture, a ``RateWatchdogDriver``: how the domain's ``buy`` resumes, the
@@ -98,7 +101,8 @@ class RateWatchdogState(RecurringPurchaseState):
 
     #: The endpoint the storefront disclosed for the deal, as (host, port).
     disclosed_endpoint: Optional[tuple[str, int]] = None
-    #: The lane instant the buyer's read last showed the watchdog's last probe at.
+    #: The instant the buyer's read last showed the watchdog's last probe at,
+    #: lane time's in a lane and the wall clock's in a live run.
     last_probe_at: Optional[int] = None
     #: The resumed ``buy --from`` run.
     resumed_run: Optional[Any] = None
@@ -168,6 +172,40 @@ def _monitored_at(purchase_cli: Any, deal_driver: RateWatchdogDriver,
 # Monitored from available
 # ===========================================================================
 
+def enter_the_watchdog_from_available(purchase_cli: Any, deal_driver: RateWatchdogDriver,
+                                      deal_state: RateWatchdogState) -> tuple[str, int]:
+    """The fresh ``buy``, parked at the gate while it waited for its deal,
+    released: it reads the deal available, probes once at once and parks at
+    its watchdog's first interval, with the settings it opted into; that probe
+    was built for the endpoint the storefront disclosed for the deal, which
+    this returns. One interval is then released with the probe reachable, so
+    the watchdog has probed twice."""
+    probe = purchase_cli.probe
+    purchase_cli.wait_parked()
+    assert probe.built_for == [], (
+        f"a probe was built before the deal was available: {probe.built_for}"
+    )
+    purchase_cli.release()
+    run = deal_state.purchase_run
+    assert not run.exited, (
+        f"the buy ended (exit {run.returncode}) instead of watching its deal: "
+        f"{run.stderr()[-1500:]}"
+    )
+    assert len(probe.built_for) == 1 and probe.answered == [True], probe
+    disclosed = deal_driver.disclosed_endpoint(deal_state.negotiation_id)
+    probed = deal_driver.probed_endpoint(probe.built_for[0])
+    assert probed == disclosed, (
+        f"the watchdog's probe was built for {probed}; the deal disclosed {disclosed}"
+    )
+    (started,) = _events(run, "watchdog_started")
+    settings = {key: started.get(key) for key in WATCHDOG_SETTINGS}
+    assert settings == WATCHDOG_SETTINGS, started
+
+    purchase_cli.release()
+    assert probe.answered == [True, True], probe
+    return disclosed
+
+
 class Watchdog01_MonitoredFromAvailable:
     def test_w01_the_waiting_buy_enters_its_watchdog_from_available(
         self, purchase_cli, lane_time, deal_driver: RateWatchdogDriver,
@@ -180,34 +218,14 @@ class Watchdog01_MonitoredFromAvailable:
         ``Recurring06``), and nothing was probed while it did. Released, the
         same command reads the deal available, probes once at once and parks
         at its watchdog's first interval; that probe was built for the
-        endpoint the storefront disclosed for the deal. One interval released
+        endpoint the storefront disclosed for the deal
+        (``enter_the_watchdog_from_available``). One interval released
         with the probe reachable, the buyer's read shows ``monitored``, resting
         on a probe stamped at the lane's instant.
         """
         require_state(deal_state, "purchase_run", "negotiation_id", "_rate_started")
-        probe = purchase_cli.probe
-        purchase_cli.wait_parked()
-        assert probe.built_for == [], (
-            f"a probe was built before the deal was available: {probe.built_for}"
-        )
-        purchase_cli.release()
+        disclosed = enter_the_watchdog_from_available(purchase_cli, deal_driver, deal_state)
         run = deal_state.purchase_run
-        assert not run.exited, (
-            f"the buy ended (exit {run.returncode}) instead of watching its deal: "
-            f"{run.stderr()[-1500:]}"
-        )
-        assert len(probe.built_for) == 1 and probe.answered == [True], probe
-        disclosed = deal_driver.disclosed_endpoint(deal_state.negotiation_id)
-        probed = deal_driver.probed_endpoint(probe.built_for[0])
-        assert probed == disclosed, (
-            f"the watchdog's probe was built for {probed}; the deal disclosed {disclosed}"
-        )
-        (started,) = _events(run, "watchdog_started")
-        settings = {key: started.get(key) for key in WATCHDOG_SETTINGS}
-        assert settings == WATCHDOG_SETTINGS, started
-
-        purchase_cli.release()
-        assert probe.answered == [True, True], probe
         deal_state.last_probe_at = _monitored_at(purchase_cli, deal_driver, deal_state, lane_time)
         deal_state.disclosed_endpoint = disclosed
         deal_state._watchdog_monitored = True
