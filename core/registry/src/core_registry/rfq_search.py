@@ -22,7 +22,10 @@ index on each column by path for it.
 Every value is written in the transaction that creates its RFQ, which never
 changes what a filter reads afterwards. ``rfq_search_state`` names the
 declaration the values were built under, and :meth:`RfqSearch.rebuild_if_stale`
-rebuilds every stored RFQ's values in one transaction when it names another.
+rebuilds every stored RFQ's values in one transaction when it names another. A
+registry offering RFQs runs it at startup, under the declaration it derives and
+before any route is served, so every search narrows by values built under the
+declaration it serves, for every stored RFQ.
 """
 
 from __future__ import annotations

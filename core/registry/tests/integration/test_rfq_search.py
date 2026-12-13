@@ -9,6 +9,10 @@ generated corpus, whose bodies include values no current declaration admits and
 are stored as rows for the rebuild to project; what it checks it reads back from
 the database or the service, since no route serves the search values.
 
+The rebuild at startup is application integration: the registry started through
+its own lifespan over the case's database, with RFQs on or off, and searched
+through the typed client.
+
 The narrowing's one property is the superset: every open RFQ the filter
 evaluator passes is a candidate. It is proven over a corpus of RFQ bodies and
 searches generated under a fixed seed, against the evaluator itself. What the
@@ -20,29 +24,37 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import math
 import random
 from datetime import datetime, timedelta
 
+import httpx
 import injected_time
 import pytest
+import yaml
 from injected_time import InjectedTime
 from market_identity import Ed25519Signer, TrustedIdentitySet, principal_text
-from registry_client import sign_registry_request
+from registry_client import RegistryClient, sign_registry_request
 from sqlalchemy import inspect, select, text, update
 from sqlalchemy.orm import Session
 
+from core_registry.api import filter_spec
 from core_registry.api.filter_eval import FilterParamError, build_criteria, evaluate_all
 from core_registry.api.filter_spec import get_loaded_spec
+from core_registry.config import Settings
 from core_registry.db.models import Rfq, RfqSearchState, RfqSearchValue, utcnow
+from core_registry.main import api, app, lifespan
 from core_registry.rfq_administration import RfqAdministration
 from core_registry.rfq_declaration import RfqDeclaration, current_rfq_declaration, derive_rfq_declaration
 from core_registry.rfq_search import RfqSearch, search_rows
 from core_registry.rfqs import RfqLimits, Rfqs
+from tests.integration.conftest import configure_startup, new_keyset_text
 
 T = 1_794_822_300
 DAY = 86_400
 OWNER = Ed25519Signer(bytes(range(40, 72)))
+RESPONDENT = Ed25519Signer(bytes(range(80, 112)))
 #: An integer listing property no shipped filter specification declares.
 ADDED_REQUIREMENT = "cooling_kw"
 
@@ -482,3 +494,151 @@ def test_a_search_without_filters_evaluates_nothing(registry_authority, db_sessi
 
         assert found["count"] == 5 and len(found["items"]) == 2
         assert spy.evaluated == []
+
+
+# -- At startup -------------------------------------------------------------------
+
+
+@pytest.fixture
+def start(tmp_path, monkeypatch, registry_database, registry_authority):
+    """Configure the registry's startup, RFQs on with a keyset of the case's own
+    unless it says otherwise."""
+
+    def configure(*, rfqs_enabled: bool = True) -> None:
+        configure_startup(
+            tmp_path,
+            monkeypatch,
+            registry_database,
+            registry_authority,
+            rfqs_enabled=rfqs_enabled,
+            introduction_custody_keyset=new_keyset_text() if rfqs_enabled else None,
+        )
+
+    return configure
+
+
+@pytest.fixture
+def served_spec(tmp_path):
+    """Serve the shipped filter specification with the integer listing property
+    ``cooling_kw`` added, as an operator's replacement file names it, restoring
+    the configured one after."""
+
+    def serve() -> None:
+        raw = yaml.safe_load(filter_spec.resolve_spec_path().read_text(encoding="utf-8"))
+        raw["listing_shape"]["properties"]["listing_resource"]["properties"][ADDED_REQUIREMENT] = {
+            "type": "integer",
+            "minimum": 0,
+        }
+        path = tmp_path / "extended-spec.yaml"
+        path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+        filter_spec.reset_cache(Settings(_env_file=None, REGISTRY_FILTER_SPEC_PATH=str(path)))
+
+    yield serve
+    filter_spec.reset_cache()
+
+
+def _respondent(registry_authority) -> RegistryClient:
+    return RegistryClient(
+        "http://test",
+        transport=httpx.ASGITransport(app=app),
+        signer=RESPONDENT,
+        caller_role="buyer",
+        expected_registries=TrustedIdentitySet(identities=(registry_authority.identity,)),
+        registry_authority="test-registry",
+    )
+
+
+async def _search_ids(registry_authority, **filters) -> set[str]:
+    """A search as a typed client makes one: under the ETag of the declaration it
+    has just read."""
+    async with _respondent(registry_authority) as client:
+        declaration = await client.get_rfq_filter_spec()
+        found = await client.search_rfqs(etag=declaration.etag, **filters)
+    return {item.rfq_id for item in found.items}
+
+
+async def test_a_registry_upgraded_with_rfqs_stored_builds_their_values_before_its_first_search(
+    start, registry_authority, db_sessions, rfqs_offered, caplog
+) -> None:
+    """The revision leaves an upgraded database's RFQs with no search value and
+    a marker naming no declaration (as ``test_migrations.py`` shows); startup
+    builds them before serving, so the first filtered search finds each RFQ it
+    matches, and a second start finds them current."""
+    with db_sessions() as session:
+        eight = _create(session, registry_authority, {"requirements": {"gpu_count": 8}, "regions": ["JP"]})
+        four = _create(session, registry_authority, {"requirements": {"gpu_count": 4}, "regions": ["JP"]})
+        sixteen = _create(session, registry_authority, {"requirements": {"gpu_count": 16}, "regions": ["JP"]})
+        in_europe = _create(session, registry_authority, {"regions": ["FR"]})
+        expected = {rfq_id: _rows(session, rfq_id) for rfq_id in (eight, four, sixteen, in_europe)}
+        session.execute(_values.delete())
+        _mark(session, None)
+    start()
+    etag = current_rfq_declaration().etag
+
+    with caplog.at_level(logging.INFO, logger="core_registry.main"):
+        async with lifespan(api):
+            # Nothing has been requested yet: startup did this before serving.
+            with db_sessions() as session:
+                marker = _marker(session)
+                built = {rfq_id: _rows(session, rfq_id) for rfq_id in expected}
+            by_count = await _search_ids(registry_authority, gpu_count=8)
+            by_region = await _search_ids(registry_authority, region="150")
+        async with lifespan(api):
+            pass
+
+    assert marker == etag
+    assert built == expected and all(built.values())
+    # A seller offering eight GPUs meets each RFQ asking for at most eight.
+    assert by_count == {eight, four}
+    assert by_region == {in_europe}
+    assert f"[STARTUP] RFQ search values rebuilt for 4 RFQ(s) under declaration {etag}" in caplog.messages
+    assert f"[STARTUP] RFQ search values current under declaration {etag}" in caplog.messages
+
+
+async def test_a_registry_restarted_under_a_replaced_specification_rebuilds_before_any_rfq_route_answers(
+    start, registry_authority, db_sessions, rfqs_offered, served_spec
+) -> None:
+    """Values built under the shipped declaration read no ``cooling_kw``; a
+    restart under a specification adding it records the new declaration before
+    serving, and a search by that requirement finds the RFQ stating it."""
+    extended = _with_added_requirement()
+    path = f"$.requirements.{ADDED_REQUIREMENT}"
+    with db_sessions() as session:
+        cooled = _create(session, registry_authority, {"requirements": {ADDED_REQUIREMENT: 40}}, extended)
+        _create(session, registry_authority, {"requirements": {ADDED_REQUIREMENT: 5}}, extended)
+        _mark(session, None)
+    start()
+    async with lifespan(api):
+        pass
+    with db_sessions() as session:
+        assert _marker(session) == current_rfq_declaration().etag != extended.etag
+        assert not any(row[0] == path for row in _rows(session, cooled))
+    served_spec()
+
+    async with lifespan(api):
+        # Nothing has been requested yet: startup did this before serving.
+        with db_sessions() as session:
+            marker = _marker(session)
+            rows = _rows(session, cooled)
+        found = await _search_ids(registry_authority, **{f"{ADDED_REQUIREMENT}_min": 40})
+
+    assert marker == current_rfq_declaration().etag == extended.etag
+    assert (path, None, 40.0, None) in rows
+    assert found == {cooled}
+
+
+async def test_a_registry_started_with_rfqs_off_leaves_the_search_values_as_they_were(
+    start, registry_authority, db_sessions
+) -> None:
+    with db_sessions() as session:
+        _create(session, registry_authority, EXAMPLE_RFQ)
+        session.execute(_values.delete())
+        _mark(session, "0" * 64)
+    start(rfqs_enabled=False)
+
+    async with lifespan(api):
+        with db_sessions() as session:
+            marker, rows = _marker(session), _rows(session)
+
+    assert marker == "0" * 64
+    assert rows == set()
