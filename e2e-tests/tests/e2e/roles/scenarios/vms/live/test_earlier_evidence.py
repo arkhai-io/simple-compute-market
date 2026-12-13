@@ -63,6 +63,17 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
     Stage09c2_ArmTeardownGate,
     Stage09c_LeaseRecorded,
 )
+from tests.e2e.roles.helpers.live_stages import (
+    REVISION,
+    Live00_LabelledLiveEvidence,
+    LiveDispute07_FirstPeriodHeld,
+    LiveRevision07_SiteEndsTheLeaseUnheard,
+    LiveRevision08_SecondPeriodHeld,
+    LiveRevision09_StorefrontFilesAsPayee,
+    LiveRevision10_EarlierRulingRead,
+    LiveRevision11_StorefrontFilesTheRevision,
+    LiveRevision12_RevisionRulingRead,
+)
 from tests.e2e.roles.helpers.live_verification import Provenance
 from tests.e2e.roles.helpers.rate_servicing_stages import SPOT_NOTICE_SECONDS
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
@@ -76,17 +87,6 @@ from tests.e2e.roles.scenarios.vms.host_registry import (
     E2E_LIVE_EARLIER_EVIDENCE_HOST,
     E2E_LIVE_EARLIER_EVIDENCE_POOL_ID,
     E2E_LIVE_EARLIER_EVIDENCE_RESOURCE_ID,
-)
-from tests.e2e.roles.scenarios.vms.live.stages import (
-    REVISION,
-    Live00_LabelledLiveEvidence,
-    LiveDispute07_FirstPeriodHeld,
-    LiveRevision07_SiteEndsTheLeaseUnheard,
-    LiveRevision08_SecondPeriodHeld,
-    LiveRevision09_StorefrontFilesAsPayee,
-    LiveRevision10_EarlierRulingRead,
-    LiveRevision11_StorefrontFilesTheRevision,
-    LiveRevision12_RevisionRulingRead,
 )
 from tests.e2e.roles.scenarios.vms.rate_servicing.conftest import RateRow
 from tests.e2e.roles.scenarios.vms.rate_servicing.stages import (

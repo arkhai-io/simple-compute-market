@@ -666,3 +666,10 @@ are the evidence of the changes that required them, and Goal 8's record of them.
   whether that release takes this path; where it does, the README's "What the caller
   owes between runs" gains resuming the storefront's destination, or the cleanup
   releases through a route the storefront answers. Revisited in the first round.
+
+  Closed in the first round: the release does not park it. Both storefronts acknowledge
+  a lease-end report for a reservation outside any of their deals with `200 {"status":
+  "no_deal"}`, never 404 (`domains/vms/storefront/src/market_storefront/controllers/lease_reports.py`,
+  `lease_ended` in `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/api.py`),
+  and a reservation a live module's deal committed is the storefront's own, its report
+  recorded. "What the caller owes between runs" gains nothing.

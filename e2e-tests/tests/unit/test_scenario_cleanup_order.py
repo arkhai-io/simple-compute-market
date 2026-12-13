@@ -24,6 +24,7 @@ from tests.unit.test_scenario_holds import HOLD_FIXTURE_NAMES
 TESTS = Path(__file__).resolve().parents[1]
 PROJECT = TESTS.parent
 SCENARIOS = TESTS / "e2e" / "roles" / "scenarios"
+HELPERS = TESTS / "e2e" / "roles" / "helpers"
 LANES = ("vms", "bare_metal")
 
 #: The VM lane's module cleanup, which every mock-provisioned VM scenario module
@@ -150,7 +151,9 @@ def fixtures_with_finalisers(paths: list[Path]) -> dict[str, bool]:
                 continue
             if not any("fixture" in ast.unparse(d) for d in node.decorator_list):
                 continue
-            found[node.name] = _cleans_up(node)
+            # A name defined in several files, a helper's fixture and a
+            # conftest's of the same name, cleans up if any definition does.
+            found[node.name] = found.get(node.name, False) or _cleans_up(node)
     return found
 
 
@@ -197,7 +200,9 @@ def plans() -> dict[str, dict]:
 
 @pytest.fixture(scope="module")
 def finalisers() -> dict[str, bool]:
-    return fixtures_with_finalisers([*TESTS.rglob("conftest.py"), *_scenario_modules()])
+    # A conftest may re-export fixtures a helper module defines.
+    return fixtures_with_finalisers([*TESTS.rglob("conftest.py"), *HELPERS.glob("*.py"),
+                                     *_scenario_modules()])
 
 
 @pytest.mark.parametrize("path", _scenario_modules(), ids=lambda path: str(path.relative_to(SCENARIOS)))

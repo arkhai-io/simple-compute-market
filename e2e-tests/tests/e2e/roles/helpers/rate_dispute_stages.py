@@ -199,7 +199,7 @@ storefront's contest (``contest_as_respondent``), the site's end the storefront
 has not heard of and the storefront's revision filed for it
 (``terminate_the_lease_unheard``, ``file_the_revision``) — are functions apart
 from the stages, which the live verification modules give a hosted authority
-the same way (``scenarios/vms/live/stages.py``); so is the buyer's surrender
+the same way (``live_stages.py``); so is the buyer's surrender
 through its own command (``surrender_by_the_buyers_end``). These stages are not named
 ``Test*``: a module collects each by subclassing it with an empty body, in its
 run order.

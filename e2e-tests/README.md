@@ -639,6 +639,14 @@ double's control, the live scenario waits for the instant the authority recorded
 (a pending stop's, a funded boundary) or the Agreement fixes, bounded by the
 term, and leaves reserving to the authority's own scheduler.
 
+The live stages and the prerequisites every module checks are shared across the
+compute domains, in `tests/e2e/roles/helpers/live_stages.py`; a domain's live
+conftest adds only its purchase driver, its buyer and its cleanup, and
+re-exports the prerequisites. A stage identifies the deal's parts by its terms,
+as the lanes' shared stages do: the rate part after a setup `once` part where the
+option prices one, and a snapshot holding another number of parts, or a part of
+another kind where one is expected, fails the observation.
+
 The modules are in no lane. A deployment prepares a topology meeting the
 requirements below, runs them through `test-module`, and records its own
 sanitized summary of the outcome; raw logs and records stay in its storage.
@@ -675,10 +683,12 @@ make test-module MODULE=e2e_vm_live_rate_servicing ACTIVE_PROFILES=<the topology
 | `test_preemption.py` | a spot seller's preemption, twin of the rate servicing row | the seller's notice through the typed seller lifecycle client, as `deals preempt` sends it | a pending `payee` stop due the notice after its receipt (`assert_payee_stop_pending`), then the final stop then, `returned`, the unstarted remainder refunded (`assert_payee_stop`) |
 | `test_term_end.py` | the term end, twin of the maximum-term row | none beyond the purchase: the Agreement's end | a `terms` stop at the Agreement's end, `returned` (`assert_term_end`) |
 
-What a topology provides for them, naming no deployment:
+What a topology provides for them, for each compute domain a module buys in,
+naming no deployment:
 
-- **Provisioning: mock.** They prove the payments authority, not delivery, so
-  this repository's VM storefront, provisioning service and registry run with
+- **A storefront serving the VM domain, on mock provisioning.** They prove the
+  payments authority, not delivery, so a storefront serving the VM domain, its
+  provisioning service and the registry run with
   provisioning in its mock mode, its test controls, fulfillment convergence and
   lease watchdog reachable as in a lane, and the storefront's loops pausable
   through its administrator. The storefront settles in `arkhai.payments.v1`
@@ -787,7 +797,8 @@ terminating the lease and again on the storefront's record of it.
 What a topology provides for them, beside what the rate servicing modules need
 above, naming no deployment:
 
-- **Provisioning: mock**, as above. The storefront also holds a dispute
+- **A storefront serving the VM domain, on mock provisioning**, as above. The
+  storefront also holds a dispute
   credential for the dispute authority, which it files as the payee and answers
   the respondent listing with; a deployment proves it before a run with the
   storefront's own `check-mediation --origin <the authority's origin>` in the

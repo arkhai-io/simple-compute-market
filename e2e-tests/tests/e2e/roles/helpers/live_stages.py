@@ -1,4 +1,7 @@
-"""The live verification scenarios' own stages, which each live module subclasses.
+"""The live verification scenarios' own stages and prerequisites, shared across
+the compute domains: each live module subclasses the stages, and each domain's
+live conftest re-exports the prerequisite fixtures beside its own purchase
+driver and listing wiring.
 
 A live module runs its lane twin's shared stages against the run's external
 payments target, on wall time, until the input its lane twin gave the payments
@@ -9,6 +12,14 @@ bounded (``lane_time.poll_until``), and asserts on it through the lane twin's
 shared assertion (``producer_assertions.py``). No stage runs after that
 assertion: the storefront's handling of the output is the lane twin's
 evidence.
+
+A stage identifies the deal's parts as the lanes' shared stages do, by the
+deal's ``RateTerms`` (``live_rate_part``): the rate part at its ``rate_part``,
+after a setup ``once`` part where the option prices one, and a snapshot holding
+exactly ``rate_part + 1`` parts, the rate part carrying ``rate`` and a setup
+part grossing the option's setup amount. A missing, extra or wrong-kind part
+fails the stage's assertion, so the same stages serve one-part and two-part
+deals.
 
 Where the lane twin moves lane time or calls a double's control, the live
 stage takes the input as the producer sees it: the instant a stop or a funded
@@ -75,8 +86,10 @@ import injected_time
 import pytest
 from jsonschema.exceptions import ValidationError as SchemaValidationError
 from market_arkhai_mediation.client import MediationProtocolError
+from market_arkhai_payments import ArkhaiPaymentsConfig
 from market_deal_lifecycle_contracts.models import LifecycleRead
 
+from tests.e2e.roles.helpers import live_verification
 from tests.e2e.roles.helpers.domain_deal import require_state
 from tests.e2e.roles.helpers.lane_time import poll_until
 from tests.e2e.roles.helpers.live_verification import (
@@ -87,10 +100,13 @@ from tests.e2e.roles.helpers.live_verification import (
 )
 from tests.e2e.roles.helpers.mediation import (
     MediationTarget,
+    describe_authority,
+    live_mediation,
     pinned_authority_difference,
     read_record,
+    recommended_authority,
 )
-from tests.e2e.roles.helpers.payments import payment_setting
+from tests.e2e.roles.helpers.payments import live_payments, payment_setting
 from tests.e2e.roles.helpers.producer_assertions import (
     assert_contested_case_ruled,
     assert_funds_exhausted,
@@ -118,8 +134,10 @@ from tests.e2e.roles.helpers.rate_servicing_stages import (
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
     ASSET,
     STOP_INTO_PERIOD_SECONDS,
+    RateTerms,
     RecurringPurchaseDriver,
     end_by_the_buyers_stop,
+    payer_available,
     reach_lane_instant,
     transaction_snapshot,
 )
@@ -213,38 +231,235 @@ def storefront_credential_missing(read: LifecycleRead) -> bool:
     return outcome.status == "rejected" and outcome.reason == MISSING_CREDENTIAL_REPAIR
 
 
-def _stopped(snapshot: Mapping[str, Any]) -> bool:
-    return "stop" in snapshot["parts"][0]
+def parts_differ(snapshot: Mapping[str, Any], terms: RateTerms) -> str | None:
+    """How the snapshot's parts differ from the deal's, or None when they are
+    the deal's: ``terms.rate_part + 1`` of them, the rate part at
+    ``terms.rate_part`` carrying ``rate``, and, where ``terms`` prices a setup
+    charge, the setup ``once`` part before it, carrying no ``rate`` and grossing
+    that charge."""
+    parts = snapshot["parts"]
+    if len(parts) != terms.rate_part + 1:
+        return f"the snapshot holds {len(parts)} parts, and the deal {terms.rate_part + 1}: {parts}"
+    part = parts[terms.rate_part]
+    if "rate" not in part:
+        return f"part {terms.rate_part} is no rate part: {part}"
+    if terms.setup_amount is not None:
+        setup = parts[0]
+        if "rate" in setup or int(setup["gross"]) != terms.setup_amount:
+            return f"part 0 is no setup part grossing {terms.setup_amount}: {setup}"
+    return None
 
 
-def _periods_earned(snapshot: Mapping[str, Any]) -> int:
-    return int(snapshot["parts"][0].get("rate", {}).get("periodsEarned", 0))
+def live_rate_part(snapshot: Mapping[str, Any], terms: RateTerms) -> Mapping[str, Any]:
+    """The snapshot's rate part, once its parts are checked to be the deal's
+    (``parts_differ``); a missing, extra or wrong-kind part fails the
+    assertion."""
+    difference = parts_differ(snapshot, terms)
+    assert difference is None, difference
+    return snapshot["parts"][terms.rate_part]
 
 
-def _funded_through(snapshot: Mapping[str, Any]) -> int:
-    """The transaction's funded boundary: its one rate part's
-    ``reservedThrough``. The snapshot's ``fundedThrough`` is the earliest
-    boundary of its parts still running, so equal to it while the part runs
-    and absent once it has stopped; the part's own reservation is reported
-    either way."""
-    through = snapshot["parts"][0].get("rate", {}).get("reservedThrough")
+def until_or_other_parts(terms: RateTerms,
+                         until: Callable[[Mapping[str, Any]], bool],
+                         ) -> Callable[[Mapping[str, Any]], bool]:
+    """A poll's condition: ``until`` holds of a read, or the read's parts
+    differ from the deal's, which ends the poll at once so ``live_rate_part``
+    fails it rather than ``until`` reading a part that is not there."""
+    return lambda read: parts_differ(read, terms) is not None or until(read)
+
+
+def _stopped(snapshot: Mapping[str, Any], terms: RateTerms) -> bool:
+    return "stop" in snapshot["parts"][terms.rate_part]
+
+
+def _periods_earned(snapshot: Mapping[str, Any], terms: RateTerms) -> int:
+    return int(snapshot["parts"][terms.rate_part].get("rate", {}).get("periodsEarned", 0))
+
+
+def _held(snapshot: Mapping[str, Any], terms: RateTerms) -> int:
+    return int(snapshot["parts"][terms.rate_part]["held"])
+
+
+def _funded_through(snapshot: Mapping[str, Any], terms: RateTerms) -> int:
+    """The transaction's funded boundary: its rate part's ``reservedThrough``.
+    The snapshot's ``fundedThrough`` is the earliest boundary of its parts
+    still running, so equal to it while the part runs and absent once it has
+    stopped; the part's own reservation is reported either way."""
+    through = snapshot["parts"][terms.rate_part].get("rate", {}).get("reservedThrough")
     assert through is not None, f"the rate part reports no reservation: {snapshot['parts']}"
     return int(through)
 
 
+def _the_snapshot(payments_config: Any, deal_state: LiveRateState,
+                  terms: RateTerms) -> dict[str, Any]:
+    """The transaction's snapshot, read once with the payer's token, its parts
+    checked to be the deal's (``live_rate_part``)."""
+    snapshot = transaction_snapshot(payments_config, deal_state.payer_account,
+                                    deal_state.settlement_id)
+    live_rate_part(snapshot, terms)
+    return snapshot
+
+
 def _poll_snapshot(payments_config: Any, deal_state: LiveRateState, settings: LiveSettings,
-                   until: Any, what: str, *, bound: timedelta | None = None) -> dict[str, Any]:
+                   terms: RateTerms, until: Any, what: str, *,
+                   bound: timedelta | None = None) -> dict[str, Any]:
     """The transaction's snapshot, read with the payer's token until ``until``
     holds of it, within ``bound``, the run's polling bound unless given; its
-    one rate part checked to be its only part."""
+    parts checked to be the deal's on every read (``until_or_other_parts``,
+    ``live_rate_part``)."""
     snapshot: dict[str, Any] = poll_until(
         lambda: transaction_snapshot(payments_config, deal_state.payer_account,
                                      deal_state.settlement_id),
-        until, bound=settings.poll_bound if bound is None else bound, interval=POLL_INTERVAL,
+        until_or_other_parts(terms, until),
+        bound=settings.poll_bound if bound is None else bound, interval=POLL_INTERVAL,
         what=f"{what} of transaction {deal_state.settlement_id}",
     )
-    assert len(snapshot["parts"]) == 1, snapshot["parts"]
+    live_rate_part(snapshot, terms)
     return snapshot
+
+
+# ===========================================================================
+# The prerequisites, which each domain's live conftest re-exports
+# ===========================================================================
+#
+# A module takes its prerequisites first among its fixtures — ``payments_config``,
+# for a module filing a case ``mediation_target``, for the revision
+# ``mechanical_revisions``, ``live_provenance``, ``mock_provisioning``, and the
+# payer its deal pays from, ``funded_buyer`` or, for funds running out,
+# ``funded_rate_payer`` — so a topology that does not meet a requirement is a
+# blocked skip naming it, and a run missing a setting it owes fails naming the
+# setting, before the module's holds and anything it buys.
+
+@pytest.fixture(scope="module")
+def payments_config() -> ArkhaiPaymentsConfig:
+    """The run's external payments target in test mode, or a blocked skip
+    naming why there is none to give live evidence: none, a lane's own
+    double, or a target the run states is in live mode, which the topology
+    requirements exclude."""
+    config = live_payments()
+    if config.livemode:
+        pytest.skip("blocked: a live verification scenario runs against Arkhai payments in "
+                    "test mode, and the run states PAYMENTS.LIVEMODE true")
+    assert payment_setting("SELLER_ACCOUNT"), (
+        "PAYMENTS.SELLER_ACCOUNT is required for the seller's option")
+    return config
+
+
+@pytest.fixture(scope="module")
+def mediation_target() -> MediationTarget:
+    """The run's hosted dispute authority, for a module that files a case: a
+    blocked skip when the run names none, an unready one, or a lane's own
+    double; a failure naming a setting the run owes."""
+    return live_mediation()
+
+
+@pytest.fixture(scope="module")
+def mechanical_revisions(mediation_target: MediationTarget, registry_client) -> None:
+    """The revision's dispute authority advertises mechanical revisions, or a
+    blocked skip naming the requirement, before the module's holds and
+    anything it buys.
+
+    The authority is the one the buyer's registry recommends with the run's
+    target's identity, read whole from the registry's descriptor, so the
+    mediation kit's client, which needs it whole, reads its advertisement
+    (``describe_authority``) as the bought Agreement will pin it. A registry
+    recommending no such authority is the topology's unmet requirement too;
+    ``revision_requirement_unmet`` names it where the advertisement names no
+    revisions or the vendored contract's schema refuses it, and raises any
+    other failure of the read."""
+    recommendations = registry_client.get_registry_descriptor().recommended_dispute_authorities
+    authority = recommended_authority(mediation_target, recommendations or [])
+    if authority is None:
+        pytest.skip(f"blocked: the buyer's registry recommends no dispute authority with the "
+                    f"run's target's identity, {mediation_target.service_url} "
+                    f"{mediation_target.account} (e2e-tests/README.md, \"Live verification\")")
+    unmet = revision_requirement_unmet(lambda: describe_authority(mediation_target, authority))
+    if unmet is not None:
+        pytest.skip(f"blocked: {unmet}")
+
+
+@pytest.fixture(scope="module")
+def buyer_evidence(tmp_path_factory) -> Path:
+    """The directory of the buyer's evidence store, which the harness's filing
+    keeps its operation keys in, as the buyer's lifecycle does."""
+    return tmp_path_factory.mktemp("live_dispute_buyer_evidence")
+
+
+@pytest.fixture(scope="module")
+def mock_provisioning(provisioning_client) -> None:
+    """Provisioning in its mock mode, as the topology requirements state: these
+    scenarios prove the payments authority, not delivery. Real provisioning is
+    the topology's unmet requirement, a blocked skip naming it before the
+    module's holds; ``Stage00e`` then asserts the same mode as a lane does."""
+    if not provisioning_client.get_system_status().execution.mocked:
+        pytest.skip("blocked: a live verification scenario runs with provisioning in its mock "
+                    "mode, and the provisioning service reports real execution")
+
+
+@pytest.fixture(scope="module")
+def live_settings() -> LiveSettings:
+    return live_verification.live_settings()
+
+
+@pytest.fixture(scope="module")
+def live_provenance() -> Provenance:
+    """The provenance the run's evidence is labelled with, or a blocked skip
+    naming what it lacks. A module takes it among its first fixtures, so a run
+    that could not label its evidence buys nothing at the live target."""
+    return live_verification.live_provenance()
+
+
+@pytest.fixture(scope="module")
+def funded_buyer(payments_config, live_settings: LiveSettings) -> str:
+    """The run's buyer account, holding at least one term's price at the
+    run's period, which a deal bought for the whole term may reserve; the
+    scenario funds nothing. Less is the topology's unmet requirement, a
+    blocked skip naming it before anything is bought, so a funding stop
+    cannot stand in for the stop the module observes."""
+    buyer = str(payment_setting("BUYER_ACCOUNT"))
+    terms = live_settings.rate_terms
+    required = (math.ceil(live_settings.maximum_term_seconds / terms.period_seconds)
+                * terms.period_gross)
+    held = payer_available(payments_config, buyer).get(ASSET, 0)
+    if held < required:
+        pytest.skip(f"blocked: the buyer {buyer} holds {held} {ASSET}, less than the "
+                    f"{required} a term at the run's period costs")
+    return buyer
+
+
+@pytest.fixture(scope="module")
+def funded_rate_payer(payments_config, live_settings: LiveSettings) -> str:
+    """The rate payer funds running out pays from, holding exactly
+    ``FUNDED_PERIODS`` periods' price at the run's period, as the lane row's
+    funding control gives it; the scenario funds nothing.
+
+    The account and its key are configuration the run owes, so a missing one
+    fails naming it. A balance other than the requirement is the topology's
+    unmet requirement, a blocked skip naming it, taken before the module's
+    holds and purchase so no deal is bought from a payer that cannot show the
+    observation.
+    """
+    payer = str(payment_setting("RATE_PAYER_ACCOUNT"))
+    missing = [f"PAYMENTS.{name}" for name in ("RATE_PAYER_ACCOUNT", "RATE_PAYER_API_KEY")
+               if not payment_setting(name)]
+    if missing:
+        pytest.fail(f"funds running out pays from a rate payer, and the run states no "
+                    f"{', '.join(missing)}")
+    # A term of at most the funded periods ends by its terms at the
+    # Agreement's end first, which the same assertion would take for funds
+    # running out.
+    funded_seconds = FUNDED_PERIODS * live_settings.period_seconds
+    if live_settings.maximum_term_seconds <= funded_seconds:
+        pytest.fail(f"LIVE.MAXIMUM_TERM_SECONDS is {live_settings.maximum_term_seconds}; funds "
+                    f"running out needs a term longer than its {FUNDED_PERIODS} periods, "
+                    f"{funded_seconds} seconds")
+    required = FUNDED_PERIODS * live_settings.rate_terms.period_gross
+    held = payer_available(payments_config, payer).get(ASSET, 0)
+    if held != required:
+        pytest.skip(f"blocked: funds running out needs the rate payer {payer} funded with "
+                    f"exactly {required} {ASSET}, {FUNDED_PERIODS} periods at the run's "
+                    f"period, and it holds {held}")
+    return payer
 
 
 # ===========================================================================
@@ -311,12 +526,13 @@ class LiveBuyerStop_PayerStopCharged:
                            bound=live_settings.reach_bound)
         deal_state._buyer_teardown_requested = True
         deal_state.buyer_end = end_by_the_buyers_stop(purchase_cli, deal_driver, deal_state)
-        snapshot = _poll_snapshot(payments_config, deal_state, live_settings, _stopped,
-                                  "the payer's stop")
         terms = deal_driver.rate_terms
+        snapshot = _poll_snapshot(payments_config, deal_state, live_settings, terms,
+                                  lambda read: _stopped(read, terms), "the payer's stop")
         assert_payer_stop(snapshot, payer=str(deal_state.payer_account),
-                          period_price=terms.period_gross, period_seconds=terms.period_seconds)
-        stop = snapshot["parts"][0]["stop"]
+                          period_price=terms.period_gross, period_seconds=terms.period_seconds,
+                          part=terms.rate_part)
+        stop = snapshot["parts"][terms.rate_part]["stop"]
         log.info("[lb] Transaction %s: the payer's stop effective at %s, %s settled",
                  deal_state.settlement_id, stop.get("effectiveAt"),
                  stop.get("settled", {}).get("gross"))
@@ -362,32 +578,30 @@ class LiveExhaustion07_FundsRunOut:
         require_state(deal_state, "_live_labelled", "_accepted_money_shown", "payer_account",
                       "settlement_id", "agreement_end")
         deal_state._deal_ending = True
-        snapshot = transaction_snapshot(payments_config, deal_state.payer_account,
-                                        deal_state.settlement_id)
-        assert len(snapshot["parts"]) == 1, snapshot["parts"]
-        boundary = _funded_through(snapshot)
-        while not _stopped(snapshot):
-            boundary = _funded_through(snapshot)
+        terms = deal_driver.rate_terms
+        snapshot = _the_snapshot(payments_config, deal_state, terms)
+        boundary = _funded_through(snapshot, terms)
+        while not _stopped(snapshot, terms):
+            boundary = _funded_through(snapshot, terms)
             reach_lane_instant(lane_time, boundary, fixed_by_agreement=False,
                                recorded_by_authority=True, bound=live_settings.reach_bound)
             snapshot = _poll_snapshot(
-                payments_config, deal_state, live_settings,
+                payments_config, deal_state, live_settings, terms,
                 lambda read, reached=boundary: (
-                    _stopped(read) or _funded_through(read) > reached),
+                    _stopped(read, terms) or _funded_through(read, terms) > reached),
                 f"a stop at, or a reservation past, the funded boundary {boundary}",
             )
         # The read that shows the stop may also show a reservation the
         # scheduler made since the boundary last reached, and then the stop
         # falls at that one; a reservation reported shorter than the boundary
         # reached is not taken, so a stop before it differs from the expectation.
-        boundary = max(boundary, _funded_through(snapshot))
+        boundary = max(boundary, _funded_through(snapshot, terms))
         end = math.ceil(deal_state.agreement_end.timestamp())
         assert boundary < end, (
             f"the part was funded through {boundary}, the Agreement's end {end} or past it: "
             "its stop is the term end's, not funds running out")
-        terms = deal_driver.rate_terms
         assert_funds_exhausted(snapshot, funded_boundary=boundary, funded_periods=FUNDED_PERIODS,
-                               period_price=terms.period_gross)
+                               period_price=terms.period_gross, part=terms.rate_part)
         deal_state.funded_boundary = boundary
         log.info("[le07] Transaction %s ran out of funds at %s", deal_state.settlement_id,
                  boundary)
@@ -400,7 +614,7 @@ class LiveExhaustion07_FundsRunOut:
 class LivePreemption07_SellerNoticeHeld:
     def test_lp07_the_sellers_notice_is_held_as_a_pending_stop(
         self, payments_config, storefront_admin_client, live_settings: LiveSettings,
-        deal_state: LiveRateState,
+        deal_driver: RecurringPurchaseDriver, deal_state: LiveRateState,
     ):
         """The seller's notice, as the lane's preemption row sends it; the
         payments authority holds it as a pending ``payee`` stop due the
@@ -418,14 +632,18 @@ class LivePreemption07_SellerNoticeHeld:
             "the term end")
         deal_state._deal_ending = True
         submit_the_sellers_notice(storefront_admin_client, deal_state)
+        terms = deal_driver.rate_terms
         snapshot = _poll_snapshot(
-            payments_config, deal_state, live_settings,
-            lambda read: "pendingStop" in read["parts"][0] or _stopped(read),
+            payments_config, deal_state, live_settings, terms,
+            lambda read: ("pendingStop" in read["parts"][terms.rate_part]
+                          or _stopped(read, terms)),
             "the seller's pending stop",
         )
         assert_payee_stop_pending(snapshot, payee=str(payment_setting("SELLER_ACCOUNT")),
-                                  payee_notice_seconds=live_settings.payee_notice_seconds)
-        deal_state.stop_effective_at = int(snapshot["parts"][0]["pendingStop"]["at"])
+                                  payee_notice_seconds=live_settings.payee_notice_seconds,
+                                  part=terms.rate_part)
+        deal_state.stop_effective_at = int(
+            snapshot["parts"][terms.rate_part]["pendingStop"]["at"])
         log.info("[lp07] Transaction %s: the seller's stop is pending until %s",
                  deal_state.settlement_id, deal_state.stop_effective_at)
 
@@ -443,14 +661,16 @@ class LivePreemption08_StopTakesEffect:
         require_state(deal_state, "stop_effective_at", "payer_account", "settlement_id")
         reach_lane_instant(lane_time, deal_state.stop_effective_at, fixed_by_agreement=False,
                            recorded_by_authority=True, bound=live_settings.reach_bound)
-        snapshot = _poll_snapshot(payments_config, deal_state, live_settings, _stopped,
-                                  "the seller's stop")
         terms = deal_driver.rate_terms
+        snapshot = _poll_snapshot(payments_config, deal_state, live_settings, terms,
+                                  lambda read: _stopped(read, terms), "the seller's stop")
         assert_payee_stop(snapshot, payee=str(payment_setting("SELLER_ACCOUNT")),
                           payee_notice_seconds=live_settings.payee_notice_seconds,
-                          period_price=terms.period_gross, period_seconds=terms.period_seconds)
+                          period_price=terms.period_gross, period_seconds=terms.period_seconds,
+                          part=terms.rate_part)
         log.info("[lp08] Transaction %s: the seller's stop took effect at %s",
-                 deal_state.settlement_id, snapshot["parts"][0]["stop"].get("effectiveAt"))
+                 deal_state.settlement_id,
+                 snapshot["parts"][terms.rate_part]["stop"].get("effectiveAt"))
 
 
 # ===========================================================================
@@ -475,11 +695,11 @@ class LiveTermEnd07_PartEndsAtTheAgreementsEnd:
         deal_state._deal_ending = True
         reach_lane_instant(lane_time, end, fixed_by_agreement=True,
                            bound=live_settings.reach_bound)
-        snapshot = _poll_snapshot(payments_config, deal_state, live_settings, _stopped,
-                                  "the term end's stop")
         terms = deal_driver.rate_terms
+        snapshot = _poll_snapshot(payments_config, deal_state, live_settings, terms,
+                                  lambda read: _stopped(read, terms), "the term end's stop")
         assert_term_end(snapshot, agreement_end=end, period_price=terms.period_gross,
-                        period_seconds=terms.period_seconds)
+                        period_seconds=terms.period_seconds, part=terms.rate_part)
         log.info("[lt07] Transaction %s ended at the Agreement's end %s",
                  deal_state.settlement_id, end)
 
@@ -489,7 +709,7 @@ class LiveTermEnd07_PartEndsAtTheAgreementsEnd:
 # ===========================================================================
 
 def _ruled_output(payments_config: Any, mediation_target: MediationTarget,
-                  settings: LiveSettings, deal_state: LiveRateState, *,
+                  settings: LiveSettings, terms: RateTerms, deal_state: LiveRateState, *,
                   ruling_requirement: str | None = None,
                   ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """The dispute authority's record of the deal, read as the buyer through
@@ -504,9 +724,7 @@ def _ruled_output(payments_config: Any, mediation_target: MediationTarget,
         case_ref=str(deal_state.case_ref), bound=settings.poll_bound,
         ruling_requirement=ruling_requirement,
     )
-    snapshot = transaction_snapshot(payments_config, deal_state.payer_account,
-                                    deal_state.settlement_id)
-    assert len(snapshot["parts"]) == 1, snapshot["parts"]
+    snapshot = _the_snapshot(payments_config, deal_state, terms)
     log.info("Producer output for Agreement %s, transaction %s, case %s: %s",
              deal_state.negotiation_id, deal_state.settlement_id, deal_state.case_ref,
              json.dumps({"record": record, "snapshot": snapshot}, sort_keys=True))
@@ -538,23 +756,22 @@ class LiveDispute07_FirstPeriodHeld:
         if difference is not None:
             pytest.skip(f"blocked: {difference}; the buyer's registry recommends the run's "
                         "dispute authority (e2e-tests/README.md, \"Live verification\")")
-        snapshot = transaction_snapshot(payments_config, deal_state.payer_account,
-                                        deal_state.settlement_id)
-        assert len(snapshot["parts"]) == 1, snapshot["parts"]
-        first_period_end =(int(snapshot["parts"][0]["started"])
-                            + deal_driver.rate_terms.period_seconds)
+        terms = deal_driver.rate_terms
+        snapshot = _the_snapshot(payments_config, deal_state, terms)
+        first_period_end = (int(snapshot["parts"][terms.rate_part]["started"])
+                            + terms.period_seconds)
         left = timedelta(seconds=max(0, first_period_end - injected_time.now()))
         snapshot = _poll_snapshot(
-            payments_config, deal_state, live_settings,
-            lambda read: _stopped(read) or (_periods_earned(read) >= 1
-                                            and int(read["parts"][0]["held"]) > 0),
+            payments_config, deal_state, live_settings, terms,
+            lambda read: _stopped(read, terms) or (_periods_earned(read, terms) >= 1
+                                                   and _held(read, terms) > 0),
             "the first period's earnings held", bound=left + live_settings.poll_bound,
         )
-        part = snapshot["parts"][0]
+        part = snapshot["parts"][terms.rate_part]
         assert part.get("stop") is None, part
         deal_state._first_period_held = True
         log.info("[ld07] Transaction %s after %s: %s periods earned, %s held",
-                 deal_state.settlement_id, first_period_end, _periods_earned(snapshot),
+                 deal_state.settlement_id, first_period_end, _periods_earned(snapshot, terms),
                  part["held"])
 
 
@@ -585,14 +802,16 @@ def _the_sellers_filing_ruled(payments_config: Any, mediation_target: MediationT
     assertion of a mechanical ruling of a payee's ``delivery_end``
     (``assert_payee_filing_ruled``), the penalty the Agreement's; the
     snapshot."""
-    record, snapshot = _ruled_output(payments_config, mediation_target, settings, deal_state)
     terms = deal_driver.rate_terms
+    record, snapshot = _ruled_output(payments_config, mediation_target, settings, terms,
+                                     deal_state)
     assert_payee_filing_ruled(
         record, snapshot, case_ref=str(deal_state.case_ref),
         payee=str(payment_setting("SELLER_ACCOUNT")), claimed_end=deal_state.delivery_end_at,
         authority=mediation_target.account,
         penalty=premature_stop_penalty(deal_state.agreement),
         period_price=terms.period_gross, period_seconds=terms.period_seconds,
+        part=terms.rate_part, setup_part=None if terms.setup_amount is None else 0,
     )
     return snapshot
 
@@ -639,9 +858,9 @@ class LiveSellerFiling10_MechanicalRulingRead:
         snapshot = _the_sellers_filing_ruled(payments_config, mediation_target, live_settings,
                                              deal_driver, deal_state)
         deal_state._ruling_applied = True
+        part = snapshot["parts"][deal_driver.rate_terms.rate_part]
         log.info("[ls10] Case %s ruled: stopped at %s, reversed %s, case closed",
-                 deal_state.case_ref, snapshot["parts"][0]["stop"].get("effectiveAt"),
-                 snapshot["parts"][0]["reversed"])
+                 deal_state.case_ref, part["stop"].get("effectiveAt"), part["reversed"])
 
 
 # ===========================================================================
@@ -716,21 +935,22 @@ class LiveContestedCase10_PolicyRuling:
         compared. No stage runs after it."""
         require_state(deal_state, "_case_contested", "case_ref", "delivery_end_at", "agreement",
                       "negotiation_id", "settlement_id", "payer_account")
-        record, snapshot = _ruled_output(payments_config, mediation_target, live_settings,
+        terms = deal_driver.rate_terms
+        record, snapshot = _ruled_output(payments_config, mediation_target, live_settings, terms,
                                          deal_state, ruling_requirement=RULING_POLICY_REQUIREMENT)
         # A stopped part is the authority's to end; any other is left to the
         # module's cleanup, which ends it by the buyer's own stop.
-        deal_state._deal_ending = _stopped(snapshot)
-        terms = deal_driver.rate_terms
+        deal_state._deal_ending = _stopped(snapshot, terms)
         assert_contested_case_ruled(
             record, snapshot, case_ref=str(deal_state.case_ref),
             payer=str(deal_state.payer_account), payee=str(payment_setting("SELLER_ACCOUNT")),
             claimed_end=deal_state.delivery_end_at, authority=mediation_target.account,
             period_price=terms.period_gross, period_seconds=terms.period_seconds,
+            part=terms.rate_part,
         )
         deal_state._ruling_applied = True
         log.info("[lc10] The policy ruled case %s: stopped, reversed %s, case closed",
-                 deal_state.case_ref, snapshot["parts"][0]["reversed"])
+                 deal_state.case_ref, snapshot["parts"][terms.rate_part]["reversed"])
 
 
 # ===========================================================================
@@ -757,11 +977,10 @@ class LiveRevision07_SiteEndsTheLeaseUnheard:
         require_state(deal_state, "_first_period_held", "deal_lease",
                       "negotiation_id", "settlement_id", "payer_account", "agreement_end",
                       "_teardown_gate_armed")
-        snapshot = transaction_snapshot(payments_config, deal_state.payer_account,
-                                        deal_state.settlement_id)
-        assert len(snapshot["parts"]) == 1, snapshot["parts"]
-        period = deal_driver.rate_terms.period_seconds
-        second_period_end = int(snapshot["parts"][0]["started"]) + 2 * period
+        terms = deal_driver.rate_terms
+        snapshot = _the_snapshot(payments_config, deal_state, terms)
+        period = terms.period_seconds
+        second_period_end = int(snapshot["parts"][terms.rate_part]["started"]) + 2 * period
         agreement_end = math.ceil(deal_state.agreement_end.timestamp())
         filed_by = second_period_end + live_settings.poll_bound_seconds
         assert filed_by < agreement_end, (
@@ -783,7 +1002,8 @@ class LiveRevision07_SiteEndsTheLeaseUnheard:
 
 class LiveRevision08_SecondPeriodHeld:
     def test_lv08_the_payments_authority_holds_the_second_periods_earnings(
-        self, payments_config, live_settings: LiveSettings, deal_state: LiveRateState,
+        self, payments_config, live_settings: LiveSettings,
+        deal_driver: RecurringPurchaseDriver, deal_state: LiveRateState,
     ):
         """The payments authority earns the part's second period on its own
         schedule, so the snapshot is polled until it shows two periods earned
@@ -792,20 +1012,21 @@ class LiveRevision08_SecondPeriodHeld:
         waits for the first; the part must still run, so the seller's end that
         follows falls after the second period's end."""
         require_state(deal_state, "second_period_end", "payer_account", "settlement_id")
+        terms = deal_driver.rate_terms
         left = timedelta(seconds=max(0, deal_state.second_period_end - injected_time.now()))
         snapshot = _poll_snapshot(
-            payments_config, deal_state, live_settings,
-            lambda read: _stopped(read) or (_periods_earned(read) >= 2
-                                            and int(read["parts"][0]["held"]) > 0),
+            payments_config, deal_state, live_settings, terms,
+            lambda read: _stopped(read, terms) or (_periods_earned(read, terms) >= 2
+                                                   and _held(read, terms) > 0),
             "the second period's earnings held", bound=left + live_settings.poll_bound,
         )
-        part = snapshot["parts"][0]
+        part = snapshot["parts"][terms.rate_part]
         assert part.get("stop") is None, (
             f"the part stopped before its second period's earnings were held: {part}")
         deal_state._second_period_held = True
         log.info("[lv08] Transaction %s after %s: %s periods earned, %s held",
                  deal_state.settlement_id, deal_state.second_period_end,
-                 _periods_earned(snapshot), part["held"])
+                 _periods_earned(snapshot, terms), part["held"])
 
 
 class LiveRevision09_StorefrontFilesAsPayee:
@@ -840,9 +1061,9 @@ class LiveRevision10_EarlierRulingRead:
                                              deal_driver, deal_state)
         deal_state.earlier_case_ref = deal_state.case_ref
         deal_state._earlier_ruled = True
+        part = snapshot["parts"][deal_driver.rate_terms.rate_part]
         log.info("[lv10] Case %s ruled and closed: stopped at %s, reversed %s",
-                 deal_state.case_ref, snapshot["parts"][0]["stop"].get("effectiveAt"),
-                 snapshot["parts"][0]["reversed"])
+                 deal_state.case_ref, part["stop"].get("effectiveAt"), part["reversed"])
 
 
 class LiveRevision11_StorefrontFilesTheRevision:
@@ -896,9 +1117,9 @@ class LiveRevision12_RevisionRulingRead:
         require_state(deal_state, "_revision_filed", "case_ref", "earlier_case_ref",
                       "site_ended_at", "agreement", "negotiation_id", "settlement_id",
                       "payer_account")
-        record, snapshot = _ruled_output(payments_config, mediation_target, live_settings,
-                                         deal_state)
         terms = deal_driver.rate_terms
+        record, snapshot = _ruled_output(payments_config, mediation_target, live_settings, terms,
+                                         deal_state)
         assert_payee_revision_ruled(
             record, snapshot, case_ref=str(deal_state.case_ref),
             earlier_case_ref=str(deal_state.earlier_case_ref),
@@ -906,8 +1127,9 @@ class LiveRevision12_RevisionRulingRead:
             authority=mediation_target.account,
             penalty=premature_stop_penalty(deal_state.agreement),
             period_price=terms.period_gross, period_seconds=terms.period_seconds,
+            part=terms.rate_part,
         )
         deal_state._ruling_applied = True
+        part = snapshot["parts"][terms.rate_part]
         log.info("[lv12] Revision %s ruled: reversed %s, held %s, case closed",
-                 deal_state.case_ref, snapshot["parts"][0]["reversed"],
-                 snapshot["parts"][0]["held"])
+                 deal_state.case_ref, part["reversed"], part["held"])

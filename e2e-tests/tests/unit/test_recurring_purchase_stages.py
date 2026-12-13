@@ -74,13 +74,13 @@ DOMAIN_STAGES = [
         SCENARIOS / "vms" / "rate_servicing" / "stages.py",
         SCENARIOS / "bare_metal" / "rate_servicing" / "stages.py",
         HELPERS / "rate_dispute_stages.py",
-        SCENARIOS / "vms" / "live" / "stages.py",
+        HELPERS / "live_stages.py",
     )
     for node in classes(tree(path))
     if is_stage(node)
 ]
 RATE_DISPUTE_TREE = tree(HELPERS / "rate_dispute_stages.py")
-LIVE_TREE = tree(SCENARIOS / "vms" / "live" / "stages.py")
+LIVE_TREE = tree(HELPERS / "live_stages.py")
 #: The domain's identity and the other fields a scenario's state is built
 #: with, which a stage may read without any stage writing them.
 DOMAIN_DEAL_FIELDS = fields(class_named(tree(HELPERS / "domain_deal.py"), "DomainDealState"))

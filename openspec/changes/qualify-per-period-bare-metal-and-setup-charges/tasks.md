@@ -175,7 +175,7 @@ modules and conftest), `live_stages.py` in `e2e-tests/tests/e2e/roles/helpers/`,
 `e2e-tests/tests/unit/test_live_verification.py` and `e2e-tests/README.md`, "Live
 verification".
 
-- [ ] 3.1 Move `scenarios/vms/live/stages.py` to `helpers/live_stages.py`, leaving in
+- [x] 3.1 Move `scenarios/vms/live/stages.py` to `helpers/live_stages.py`, leaving in
   `scenarios/vms/live/` only what is VM's — its conftest's purchase driver and listing
   wiring — and point every VM live module at the moved stages (D14). Make the stages
   part-aware as the lanes' shared stages are (`helpers/rate_servicing_stages.py`,
@@ -188,11 +188,48 @@ verification".
   two-part snapshot and its failure on a missing, an extra and a wrong-kind part; every
   VM live module still collects and, with no external target, is a blocked skip naming
   what is missing.
-- [ ] 3.2 State the live topology requirements in `e2e-tests/README.md`, "Live
+  Done: `helpers/live_stages.py` holds the stages and the prerequisite fixtures
+  (`payments_config`, `mediation_target`, `mechanical_revisions`, `buyer_evidence`,
+  `mock_provisioning`, `live_settings`, `live_provenance`, `funded_buyer`,
+  `funded_rate_payer`); `vms/live/conftest.py` keeps `VmLiveRateState`, `purchase_cli`,
+  `deal_state`, `deal_driver` and `purchase_cleanup` and re-exports the prerequisites
+  (`# noqa: F401`, as `roles/conftest.py` does). Every stage reads the rate part at
+  `deal_driver.rate_terms.rate_part` through `live_rate_part`, which asserts
+  `parts_differ` is None; `_the_snapshot` checks its one read, and `_poll_snapshot`'s
+  condition (`until_or_other_parts`) ends the poll at once on any read whose parts
+  differ, so the check fails it rather than the poll running to its bound;
+  `LivePreemption07` and `LiveRevision08` gained
+  the `deal_driver` they need for it, and the seller's filing passes `setup_part`. The
+  structural unit tests followed the move: `test_recurring_purchase_stages.py` reads
+  the stages from `HELPERS / "live_stages.py"`, and `test_scenario_cleanup_order.py`'s
+  `finalisers` reads the helpers' fixture definitions too, since a conftest re-exports
+  them (outside the plan: without it every live module failed the hold-order check,
+  each re-exported fixture taken to have a finaliser). `rate_dispute_stages.py`'s
+  docstring names the moved module. Evidence: `tests/unit/test_live_verification.py`
+  (unit) gains six tests over the payments kit's engine (`tests/unit/payments_engine.py`,
+  `approve_on_demand`): a setup-free deal's one part and a setup-priced deal's rate part
+  after its setup part identified; a missing part, an extra part, a setup part where the
+  rate part belongs, a rate part where the setup part belongs (its kind alone differing)
+  and a setup part grossing another charge each failing; and the poll's condition holding
+  at once of a read whose parts differ, and of the deal's own only once the stage's
+  condition holds; 53 passed. The stages' polls themselves, which read the live target,
+  are not unit-tested. The two markers collect 202 tests. Differs from the plan: with no
+  external target all 202 skip naming the missing setting, `PROVISIONING.API_URL not
+  configured`, a plain skip from the VM lane's autouse host registration
+  (`scenarios/vms/conftest.py`'s `_require_setting`), which runs before the live
+  prerequisites as it did before the move — so no moved prerequisite runs with no target,
+  and their `blocked:` skips are shown only where a topology reaches them; `pytest
+  --fixtures-per-test` resolves them to `helpers/live_stages.py`.
+- [x] 3.2 State the live topology requirements in `e2e-tests/README.md`, "Live
   verification", per compute domain — "a storefront serving the VM domain", "a
   storefront serving the bare-metal domain", each on mock provisioning — never per
   storefront program, and name the shared stages' new home (D14).
-- [ ] 3.3 Check whether the live cleanup's release of a module's reserved resources,
+  Done: "Live verification" names `tests/e2e/roles/helpers/live_stages.py` and the part
+  identification, states the requirements per compute domain a module buys in, and
+  renames both "Provisioning: mock" bullets "A storefront serving the VM domain, on mock
+  provisioning". The bare-metal domain's bullet is section 7's, written with its
+  modules (7.4), since no bare-metal live module exists before it.
+- [x] 3.3 Check whether the live cleanup's release of a module's reserved resources,
   which `scenarios/vms/live/conftest.py`'s `purchase_cleanup` leaves to the lane's
   cleanup, sends a lease-end report for a reservation the storefront does not hold and
   so parks the storefront's lease-end destination (design, Open Questions). Record what
@@ -200,12 +237,34 @@ verification".
   destination to the README's "What the caller owes between runs", or release through
   a route the storefront answers, whichever the check shows the cleanup can reach;
   where it does not, record that and close the open question in `design.md`.
-- [ ] 3.4 Verify the section: `make test-e2e-unit` (unit), every module under
+  Done: it does not. The release is the storefront's `admin_release_reservations`,
+  whose site-route releases send lease-end reports, and both storefronts acknowledge a
+  report for a reservation outside any of their deals with `200 {"status": "no_deal"}`
+  (`lease_reports.py`'s `lease_ended`, and the bare-metal storefront's in `api.py`,
+  since `faa0c1b3d`), never the 404 that parks the destination; a reservation a module's
+  deal committed is recorded as the deal's report. The README gains nothing, and the
+  design's open question is closed. The two rows of `openspec/changes/README.md` that
+  describe the 404 (converge's, and `report-provisioning-failures-to-operators`'s) are
+  older than that answer. Both are unowned rows whose evidence is the lanes' runs (a
+  destination parked in both lanes' local runs), and one names a follow-up — the revision
+  stage asserting the deal's report delivered — that the answer does not settle; whether
+  a lane still parks the destination is a lane run's observation, which this session did
+  not make, so the rows are left as they stand for the round's triage to settle.
+- [x] 3.4 Verify the section: `make test-e2e-unit` (unit), every module under
   `e2e_vm_live_rate_servicing` and `e2e_vm_live_dispute` collecting and skipping blocked
   with no external target, and `change-workflow run pre-commit
   qualify-per-period-bare-metal-and-setup-charges` passing. End-to-end:
   `e2e_vm_live_rate_servicing` and `e2e_vm_live_dispute`, run only by the coordinator;
   no pipeline lane runs them, and every lane marker is untouched.
+  End-to-end scenarios confirmed: `e2e_vm_live_rate_servicing` and `e2e_vm_live_dispute`,
+  the coordinator's; no lane marker changed.
+  Done: `make test-e2e-unit` (unit), 1648 passed, 1 skipped; both markers collect 202
+  tests and skip with no external target as 3.1 records; `change-workflow run
+  pre-commit` passed, every suite of `validate-local` among it.
+  Handoff: a new live module must be added to `tests/unit/test_scenario_cleanup_order.py`'s
+  `LIVE_GATES` (which `test_every_live_module_is_held_to_the_gate_check` holds to the
+  directory's modules) and `tests/unit/test_recurring_purchase_stages.py`'s live module
+  orders, or the unit suite fails.
 
 ## 4. The VM live payment twins
 

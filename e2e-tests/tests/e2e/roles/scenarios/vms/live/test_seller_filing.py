@@ -50,6 +50,13 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
     Stage09c2_ArmTeardownGate,
     Stage09c_LeaseRecorded,
 )
+from tests.e2e.roles.helpers.live_stages import (
+    SELLERS_FILING,
+    Live00_LabelledLiveEvidence,
+    LiveDispute07_FirstPeriodHeld,
+    LiveSellerFiling09_StorefrontFilesAsPayee,
+    LiveSellerFiling10_MechanicalRulingRead,
+)
 from tests.e2e.roles.helpers.live_verification import Provenance
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
     Recurring04_MandateApproved,
@@ -62,13 +69,6 @@ from tests.e2e.roles.scenarios.vms.host_registry import (
     E2E_LIVE_SELLER_FILING_HOST,
     E2E_LIVE_SELLER_FILING_POOL_ID,
     E2E_LIVE_SELLER_FILING_RESOURCE_ID,
-)
-from tests.e2e.roles.scenarios.vms.live.stages import (
-    SELLERS_FILING,
-    Live00_LabelledLiveEvidence,
-    LiveDispute07_FirstPeriodHeld,
-    LiveSellerFiling09_StorefrontFilesAsPayee,
-    LiveSellerFiling10_MechanicalRulingRead,
 )
 from tests.e2e.roles.scenarios.vms.rate_servicing.conftest import RateRow
 from tests.e2e.roles.scenarios.vms.rate_servicing.stages import (

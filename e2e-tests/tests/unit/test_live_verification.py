@@ -35,6 +35,23 @@ from market_deal_lifecycle.terms import DisputeAuthority
 from market_deal_lifecycle_contracts.models import LifecycleRead
 
 from tests.e2e.roles.helpers.compute_deal_stages import DURATION_HOURS
+from tests.e2e.roles.helpers.live_stages import (
+    BUYERS_FILING,
+    CREDENTIAL_REQUIREMENT,
+    MISSING_CREDENTIAL_REPAIR,
+    POLICY_RULING,
+    REVISION,
+    REVISION_REQUIREMENT,
+    RULING_POLICY_REQUIREMENT,
+    STOREFRONTS_CONTEST,
+    LiveContestedCase09_StorefrontContests,
+    LiveContestedCase10_PolicyRuling,
+    LiveRateState,
+    live_rate_part,
+    revision_requirement_unmet,
+    storefront_credential_missing,
+    until_or_other_parts,
+)
 from tests.e2e.roles.helpers.live_verification import (
     LiveSettings,
     await_case_closed,
@@ -61,22 +78,8 @@ from tests.e2e.roles.helpers.recurring_purchase_stages import (
 )
 from tests.e2e.roles.scenarios.vms.live import test_buyer_contested_case as contested_case
 from tests.e2e.roles.scenarios.vms.live import test_earlier_evidence as earlier_evidence
-from tests.e2e.roles.scenarios.vms.live.stages import (
-    BUYERS_FILING,
-    CREDENTIAL_REQUIREMENT,
-    MISSING_CREDENTIAL_REPAIR,
-    POLICY_RULING,
-    REVISION,
-    REVISION_REQUIREMENT,
-    RULING_POLICY_REQUIREMENT,
-    STOREFRONTS_CONTEST,
-    LiveContestedCase09_StorefrontContests,
-    LiveContestedCase10_PolicyRuling,
-    LiveRateState,
-    revision_requirement_unmet,
-    storefront_credential_missing,
-)
 from tests.e2e.roles.scenarios.vms.purchase_driver import VmLiveRatePurchaseDriver
+from tests.unit.payments_engine import PRICE, Engine
 
 Failed = pytest.fail.Exception
 Skipped = pytest.skip.Exception
@@ -528,3 +531,85 @@ def test_a_live_purchase_asks_for_the_runs_term_in_seconds() -> None:
     at = arguments.index("--duration-seconds")
     assert arguments[at + 1] == "600"
     assert "--duration-hours" not in arguments
+
+
+# ---------------------------------------------------------------------------
+# The deal's parts, identified by its terms
+# ---------------------------------------------------------------------------
+
+#: A setup charge the engine's setup-priced deal is approved with.
+SETUP = 100_000
+SETUP_FREE = RateTerms(PERIOD_SECONDS)
+SETUP_PRICED = RateTerms(PERIOD_SECONDS, setup_amount=SETUP)
+
+
+def _engine_snapshot(*, setup_amount: int | None) -> dict[str, Any]:
+    """The payments engine's snapshot of an on-demand deal approved and started,
+    with a setup once part first where ``setup_amount`` prices one."""
+    engine = Engine(funds=10 * PRICE + SETUP)
+    return engine.snapshot(engine.approve_on_demand(setup_amount=setup_amount, start=True))
+
+
+def test_a_setup_free_deals_rate_part_is_its_one_part() -> None:
+    snapshot = _engine_snapshot(setup_amount=None)
+
+    assert live_rate_part(snapshot, SETUP_FREE) is snapshot["parts"][0]
+
+
+def test_a_setup_priced_deals_rate_part_follows_its_setup_part() -> None:
+    snapshot = _engine_snapshot(setup_amount=SETUP)
+
+    assert live_rate_part(snapshot, SETUP_PRICED) is snapshot["parts"][1]
+
+
+def test_a_setup_priced_deal_missing_its_setup_part_fails() -> None:
+    with pytest.raises(AssertionError, match="holds 1 parts, and the deal 2"):
+        live_rate_part(_engine_snapshot(setup_amount=None), SETUP_PRICED)
+
+
+def test_a_setup_free_deal_holding_an_extra_part_fails() -> None:
+    with pytest.raises(AssertionError, match="holds 2 parts, and the deal 1"):
+        live_rate_part(_engine_snapshot(setup_amount=SETUP), SETUP_FREE)
+
+
+def test_a_rate_part_where_the_setup_part_belongs_fails() -> None:
+    """The deal's two parts in the other order: the part at the rate part's
+    index is the setup once part, which carries no rate."""
+    snapshot = _engine_snapshot(setup_amount=SETUP)
+    snapshot["parts"].reverse()
+
+    with pytest.raises(AssertionError, match="part 1 is no rate part"):
+        live_rate_part(snapshot, SETUP_PRICED)
+
+
+def test_a_rate_part_where_the_setup_part_belongs_fails_as_no_setup_part() -> None:
+    """The setup part's place taken by a rate part grossing the setup charge:
+    its kind alone fails it."""
+    snapshot = _engine_snapshot(setup_amount=SETUP)
+    setup_gross = snapshot["parts"][0]["gross"]
+    snapshot["parts"][0] = {**snapshot["parts"][1], "gross": setup_gross}
+
+    with pytest.raises(AssertionError, match="part 0 is no setup part grossing 100000"):
+        live_rate_part(snapshot, SETUP_PRICED)
+
+
+def test_a_setup_part_grossing_another_charge_fails() -> None:
+    snapshot = _engine_snapshot(setup_amount=SETUP)
+
+    with pytest.raises(AssertionError, match="part 0 is no setup part grossing 200000"):
+        live_rate_part(snapshot, RateTerms(PERIOD_SECONDS, setup_amount=2 * SETUP))
+
+
+def test_a_poll_ends_at_once_on_a_read_whose_parts_are_not_the_deals() -> None:
+    """A poll's condition holds of a read whose parts differ from the deal's,
+    whatever the stage waits for, and of the deal's own parts only once the
+    stage's condition holds."""
+    setup_free, setup_priced = (_engine_snapshot(setup_amount=None),
+                                _engine_snapshot(setup_amount=SETUP))
+    waiting = until_or_other_parts(SETUP_PRICED, lambda read: False)
+
+    assert waiting(setup_free)
+    assert not waiting(setup_priced)
+    assert until_or_other_parts(SETUP_PRICED, lambda read: "stop" in read["parts"][1])(
+        {**setup_priced, "parts": [setup_priced["parts"][0], {**setup_priced["parts"][1],
+                                                               "stop": {}}]})
