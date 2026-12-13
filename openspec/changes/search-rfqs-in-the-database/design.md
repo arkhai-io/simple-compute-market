@@ -24,9 +24,11 @@ operator replacing the filter specification changes the declaration's filters wh
 RFQs remain.
 
 Deployed registries run SQLite; PostgreSQL is proven in CI (`make test-registry-postgres`)
-and awaits `migrate-registry-to-postgres`. The release read for compatibility is
-`marketplace-v0.4.0`, the latest release tag: it carried no RFQ table, so no RFQ storage is
-owed a migration or compatibility path.
+and awaits `migrate-registry-to-postgres`. The design read `marketplace-v0.4.0`, then the
+latest release tag, which carried no RFQ table. `marketplace-v0.5.0`, tagged since, carries
+the RFQ tables at `20261209_002_registry_introduction_custody`, the revision this change's
+follows, and no search values; a 0.5.0 registry holding RFQs gains the empty tables and is
+filled by the startup rebuild (D5), so no RFQ storage is owed a compatibility path.
 
 The design was settled with the owner on 2026-12-13. The discussion numbered the
 declaration column 3a and the proof 11; they are D7 and D8 below. Listing regions, the
@@ -206,8 +208,9 @@ first rebuild: a deterministic system row
 which reads one value rather than every row's, and which an RFQ-less registry carries too, so a
 registry with no RFQ still records the declaration it was last started under.
 
-No compatibility path is owed: `marketplace-v0.4.0` carried no RFQ. A registry built from
-`dev` or the untagged 0.5.0 holding RFQs is filled by the same startup rebuild.
+No compatibility path is owed: `marketplace-v0.4.0` carried no RFQ, and a registry of
+`marketplace-v0.5.0`, or one built from `dev`, holding RFQs is filled by the same startup
+rebuild, which stays the permanent path rather than one to retire.
 
 Rejected: filling in the migration, which needs the filter specification and freezes registry
 code into a migration; filling on the first search, which makes that search pay for every RFQ;
