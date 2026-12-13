@@ -50,6 +50,15 @@ None.
   expressed over the evaluator's criteria so it may be reused there.
 - `migrate-registry-to-postgres` holds a note on running registry code inside PostgreSQL (D3).
 
+## New paths
+
+The paths this change creates:
+
+- `core/registry/src/core_registry/rfq_search.py`
+- `core/registry/src/core_registry/alembic/versions/20261213_001_registry_rfq_search_values.py`
+- `core/registry/tests/unit/test_rfq_search_projection.py`
+- `core/registry/tests/integration/test_rfq_search.py`
+
 ## Permanent documentation impact
 
 - [ ] The repository's architecture document
@@ -70,7 +79,7 @@ The engineering guidance gains a principle (D2).
   the companion; the principle that one interpreter is definitive for data several components
   interpret — a single source of truth, the definitive answer never split between components,
   one party's definition definitive where several process the same data — to
-  `docs/guidance/engineering/implementation.md`, a new section; the owner's preference of
+  `docs/guidance/engineering/implementation.md`, a new "One interpreter is definitive"; the owner's preference of
   maintainability over speed at the current scale to the companion, as D2's stated trade-off.
 - D3: the search values table and its storage adapter to `buyer-compute-rfqs`' spec and the
   companion, a new "Search in the database".
@@ -80,5 +89,8 @@ The engineering guidance gains a principle (D2).
 - D6: the split to `openspec/changes/README.md`, Goal 9's campaign, and
   `docs/development/ROADMAP.md`, Goal 9's gap table.
 - D7: no declaration column to the companion, "Search in the database".
-- D8: the superset property and the cost count to `openspec/specs/buyer-compute-rfqs/testing.md`.
-- Goal 9: the lifted limitation to `docs/development/ROADMAP.md`, Goal 9.
+- D8: the superset property and the cost count to `openspec/specs/buyer-compute-rfqs/testing.md`,
+  a new "Search narrowing".
+- Goal 9: the lifted limitation to `docs/development/ROADMAP.md`, "Goal 9 — Let buyers request
+  compute and be introduced to sellers who can supply it": its current state, this change's gap
+  row and its accepted limitation.

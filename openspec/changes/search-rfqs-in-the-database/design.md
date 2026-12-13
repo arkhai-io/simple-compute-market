@@ -199,10 +199,12 @@ rows, and sets the marker, in one transaction before any RFQ route is served, as
 sweep runs first. One mechanism fills the table after the upgrade, so RFQs stored before it are
 found, and follows every later change of the filter specification. Every stored RFQ is
 rebuilt, so every RFQ has rows under the current declaration. A create writes its rows in its
-own transaction. With RFQs off no declaration is derived and nothing is rebuilt. Whether the
-marker is a single row the migration seeds
-([`persistence.md`, "Schema changes"](../../../docs/guidance/engineering/persistence.md#schema-changes))
-or a column on the rows is planning's.
+own transaction. With RFQs off no declaration is derived and nothing is rebuilt. Planning made
+the marker a single row the migration seeds, `rfq_search_state.declaration_etag`, null until the
+first rebuild: a deterministic system row
+([`persistence.md`, "Schema changes"](../../../docs/guidance/engineering/persistence.md#schema-changes)),
+which reads one value rather than every row's, and which an RFQ-less registry carries too, so a
+registry with no RFQ still records the declaration it was last started under.
 
 No compatibility path is owed: `marketplace-v0.4.0` carried no RFQ. A registry built from
 `dev` or the untagged 0.5.0 holding RFQs is filled by the same startup rebuild.
@@ -281,8 +283,8 @@ PostgreSQL variant and none skipped.
 | Accepted decision | Permanent location |
 |---|---|
 | D1 | `openspec/specs/registry-discovery/spec.md`, "Pushdown remains semantic rather than physical"; `openspec/specs/buyer-compute-rfqs/architecture.md`, "Searching in the seller's direction" and "Current limits" |
-| D2 | `openspec/specs/buyer-compute-rfqs/spec.md` and its `architecture.md`; the single-interpreter principle to `docs/guidance/engineering/implementation.md` |
+| D2 | `openspec/specs/buyer-compute-rfqs/spec.md` and its `architecture.md`, "Search in the database"; the single-interpreter principle to `docs/guidance/engineering/implementation.md`, "One interpreter is definitive" |
 | D3, D4, D5, D7 | `openspec/specs/buyer-compute-rfqs/spec.md` and its `architecture.md`, a new "Search in the database" |
 | D6 | `docs/development/ROADMAP.md`, Goal 9's gap table, split at the design review's triage (11 F5); `openspec/changes/README.md`, Goal 9's campaign, whose row for `name-listing-regions-by-code` lands with its proposal |
-| D8 | `openspec/specs/buyer-compute-rfqs/testing.md` |
+| D8 | `openspec/specs/buyer-compute-rfqs/testing.md`, "Search narrowing" |
 | Goal 9 | `docs/development/ROADMAP.md`, Goal 9: the accepted limitation on search lifted |
