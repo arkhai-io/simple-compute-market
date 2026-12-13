@@ -91,6 +91,9 @@ The engineering guidance gains a principle (D2).
 - D7: no declaration column to the companion, "Search in the database".
 - D8: the superset property and the cost count to `openspec/specs/buyer-compute-rfqs/testing.md`,
   a new "Search narrowing".
+- D9: the bound on a requirement's name to `buyer-compute-rfqs`' spec, "The RFQ declaration is
+  derived from the listing schema", and the companion's "The declaration derived from the
+  listing schema".
 - Goal 9: the lifted limitation to `docs/development/ROADMAP.md`, "Goal 9 — Let buyers request
   compute and be introduced to sellers who can supply it": its current state, this change's gap
   row and its accepted limitation.

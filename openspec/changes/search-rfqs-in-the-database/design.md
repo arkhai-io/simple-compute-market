@@ -263,6 +263,21 @@ admits every open RFQ lacking the path whatever the indexes, PostgreSQL's planne
 sequential scans on test-sized tables whatever indexes exist, and SQLite's `EXPLAIN QUERY PLAN`
 output changes between versions, so the check would flake or prove nothing about production.
 
+### D9 — A requirement's name is at most 64 characters
+
+A requirement's name is a filter name and a member of the path its search values are stored
+under, `$.requirements.<name>`, which `rfq_search_values.path` holds as a 256-character string;
+PostgreSQL enforces that length, SQLite does not. The derivation bounded a name only by its
+form, so a listing property of more than 241 characters derived a declaration whose creates
+failed on PostgreSQL (21 F1). The derivation refuses a requirement name longer than 64 characters,
+refusing startup naming the property as it refuses a name that is no identifier, so every
+derived path is at most 79 characters and the table keeps D3's form. Rejected: an unbounded
+path with a digest column indexed in its place, which admits any name at the cost of a column
+and a predicate only that edge needs; and an unbounded path alone, which moves the limit to
+PostgreSQL's B-tree entry size, about 2.7 KB, without removing it. An enumerated requirement's
+values are not bounded: a value beyond that entry size could not be indexed in
+`(path, text_value)` on PostgreSQL; no listing schema states one.
+
 ### Implementation cadence
 
 One round of everything, in one session, before closeout: the migration with the table, its
@@ -286,5 +301,6 @@ PostgreSQL variant and none skipped.
 | D2 | `openspec/specs/buyer-compute-rfqs/spec.md` and its `architecture.md`, "Search in the database"; the single-interpreter principle to `docs/guidance/engineering/implementation.md`, "One interpreter is definitive" |
 | D3, D4, D5, D7 | `openspec/specs/buyer-compute-rfqs/spec.md` and its `architecture.md`, a new "Search in the database" |
 | D6 | `docs/development/ROADMAP.md`, Goal 9's gap table, split at the design review's triage (11 F5); `openspec/changes/README.md`, Goal 9's campaign, whose row for `name-listing-regions-by-code` lands with its proposal |
+| D9 | `openspec/specs/buyer-compute-rfqs/spec.md`, "The RFQ declaration is derived from the listing schema", by the archive's merge of the delta; `openspec/specs/buyer-compute-rfqs/architecture.md`, "The declaration derived from the listing schema" |
 | D8 | `openspec/specs/buyer-compute-rfqs/testing.md`, "Search narrowing" |
 | Goal 9 | `docs/development/ROADMAP.md`, Goal 9: the accepted limitation on search lifted |

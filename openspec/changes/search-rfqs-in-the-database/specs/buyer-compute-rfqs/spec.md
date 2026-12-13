@@ -42,3 +42,29 @@ The registry MUST store an RFQ's search values in the transaction creating it: f
 
 - **WHEN** the deadline worker purges an ended RFQ
 - **THEN** no search value of that RFQ remains
+
+## MODIFIED Requirements
+
+### Requirement: The RFQ declaration is derived from the listing schema
+
+With RFQs on, the registry MUST derive an RFQ declaration from the active filter specification at startup; with RFQs off it MUST NOT derive one, so a listing schema the derivation cannot read never stops a registry that offers no RFQ. `requirements` MUST hold each property of `listing_shape.properties.listing_resource` whose schema is `integer`, `number`, `boolean`, or `string` with `enum`, other than `region`, and MUST admit no other property. A construct the derivation cannot read in an eligible property, such as `$ref` or `anyOf`, MUST refuse startup naming the property. A property `requirements` would hold whose name is longer than 64 characters MUST refuse startup naming the property.
+
+#### Scenario: A listing field is typed
+
+- **WHEN** the listing schema declares `gpu_count` as an integer and `cpu_type` as an open string
+- **THEN** `requirements` admits `gpu_count` and refuses `cpu_type`
+
+#### Scenario: The listing schema uses a reference
+
+- **WHEN** an eligible listing property is declared through `$ref` and the registry starts with RFQs on
+- **THEN** the registry refuses to start, naming the property
+
+#### Scenario: A requirement's name is too long
+
+- **WHEN** the listing schema declares an integer property whose name is 65 characters and the registry starts with RFQs on
+- **THEN** the registry refuses to start, naming the property
+
+#### Scenario: RFQs are off
+
+- **WHEN** an eligible listing property is declared through `$ref` and the registry starts with RFQs off
+- **THEN** the registry starts, deriving no declaration

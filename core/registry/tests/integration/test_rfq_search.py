@@ -46,7 +46,12 @@ from core_registry.config import Settings
 from core_registry.db.models import Rfq, RfqSearchState, RfqSearchValue, utcnow
 from core_registry.main import api, app, lifespan
 from core_registry.rfq_administration import RfqAdministration
-from core_registry.rfq_declaration import RfqDeclaration, current_rfq_declaration, derive_rfq_declaration
+from core_registry.rfq_declaration import (
+    MAX_REQUIREMENT_NAME_LENGTH,
+    RfqDeclaration,
+    current_rfq_declaration,
+    derive_rfq_declaration,
+)
 from core_registry.rfq_search import RfqSearch, search_rows
 from core_registry.rfqs import RfqLimits, Rfqs
 from tests.integration.conftest import configure_startup, new_keyset_text
@@ -154,12 +159,12 @@ def _schema(engine) -> dict[str, list[tuple[str, str]]]:
     }
 
 
-def _with_added_requirement() -> RfqDeclaration:
+def _with_added_requirement(name: str = ADDED_REQUIREMENT) -> RfqDeclaration:
     """The declaration a filter specification adding the integer listing property
-    ``cooling_kw`` yields."""
+    ``name``, ``cooling_kw`` unless named, yields."""
     spec = get_loaded_spec()
     shape = copy.deepcopy(spec.listing_shape)
-    shape["properties"]["listing_resource"]["properties"][ADDED_REQUIREMENT] = {"type": "integer", "minimum": 0}
+    shape["properties"]["listing_resource"]["properties"][name] = {"type": "integer", "minimum": 0}
     return derive_rfq_declaration(spec.model_copy(update={"listing_shape": shape}))
 
 
@@ -205,6 +210,21 @@ def test_a_create_that_never_commits_leaves_no_search_value(registry_authority, 
     with db_sessions() as session:
         assert session.query(Rfq).count() == 0
         assert _rows(session) == set()
+
+
+def test_a_requirement_with_the_longest_name_is_stored_and_found(registry_authority, db_sessions) -> None:
+    """The longest name a requirement can carry yields a path the path column
+    holds on either database, and a search by it finds the RFQ stating it."""
+    name = "c" * MAX_REQUIREMENT_NAME_LENGTH
+    extended = _with_added_requirement(name)
+    path = f"$.requirements.{name}"
+    with db_sessions() as session:
+        stating = _create(session, registry_authority, {"requirements": {name: 40}}, extended)
+        _create(session, registry_authority, {"requirements": {name: 5}}, extended)
+
+        assert (path, None, 40.0, None) in _rows(session, stating)
+        found = _service(session, extended).search({f"{name}_min": "40"}, etag=None, limit=50, offset=0)
+        assert [item["rfq_id"] for item in found["items"]] == [stating] and found["count"] == 1
 
 
 # -- The rebuild -----------------------------------------------------------------
