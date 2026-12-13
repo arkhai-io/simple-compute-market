@@ -19,26 +19,34 @@ the delivery deadline, a run cannot wait out within its term leaves the case
 over a paid-out part unproven the same way. The contested evidence module
 leaves only its ruling unproven where no policy rules the payer-stopped part,
 and both its observations where the storefront holds no credential. A
-recurring option's
-terms at a run's period are what the lanes' are at theirs, and a live purchase
-asks for the run's term. Every value below is a development fixture, never used
-on any network.
+recurring option's terms at a run's period are what the lanes' are at theirs,
+and a live purchase in either domain asks for the run's term. A bare-metal
+purchase names a fresh Ed25519 SSH public key; a bare-metal live module whose
+storefront's publication preview refuses its option as undeclared rate
+servicing is a blocked skip naming the requirement; and its cleanup withdraws
+the machine it declared from publication, once provisioning has drained and
+before its pool override is removed. Every value below is a development
+fixture, never used on any network.
 """
 
 from __future__ import annotations
 
+import base64
 import dataclasses
 from datetime import timedelta
 from typing import Any
+from unittest.mock import MagicMock
 
 import httpx
 import pytest
+from compute_provisioning_client import ComputeProvisioningError, SyncComputeProvisioningClient
 from market_arkhai_mediation.client import MediationError
 from market_arkhai_mediation.contract import vectors
 from market_arkhai_mediation.fixtures.authority import MediationContractFake
 from market_deal_lifecycle.terms import DisputeAuthority
 from market_deal_lifecycle_contracts.models import LifecycleRead
 
+from e2e_harness.provisioning_test_client import ProvisioningTestClient
 from tests.e2e.roles.helpers.compute_deal_stages import DURATION_HOURS
 from tests.e2e.roles.helpers.live_stages import (
     BUYERS_FILING,
@@ -92,6 +100,11 @@ from tests.e2e.roles.helpers.recurring_purchase_stages import (
     RESERVE_AHEAD_SECONDS,
     RateTerms,
     recurring_settlement,
+)
+from tests.e2e.roles.scenarios.bare_metal.purchase_driver import BareMetalLiveRatePurchaseDriver
+from tests.e2e.roles.scenarios.bare_metal.purchase_fixtures import (
+    buyer_ssh_config,
+    purchase_cleanup_steps,
 )
 from tests.e2e.roles.scenarios.vms.live import test_buyer_contested_case as contested_case
 from tests.e2e.roles.scenarios.vms.live import test_contested_evidence as contested_evidence
@@ -716,6 +729,147 @@ def test_a_live_purchase_asks_for_the_runs_term_in_seconds() -> None:
     at = arguments.index("--duration-seconds")
     assert arguments[at + 1] == "600"
     assert "--duration-hours" not in arguments
+
+
+def _bare_metal_live_driver(
+    provisioning_client: Any | None = None, storefront_admin_client: Any | None = None,
+) -> BareMetalLiveRatePurchaseDriver:
+    """The bare-metal live driver on run ``run``, its collaborators doubles, the
+    site's provisioning client and the storefront's administrator the ones a
+    test passes where it reads them."""
+    return BareMetalLiveRatePurchaseDriver(
+        site_operator=MagicMock(),
+        site_capacity_admin=MagicMock(),
+        provisioning_client=provisioning_client or MagicMock(spec=SyncComputeProvisioningClient),
+        provisioning_test_client=MagicMock(spec=ProvisioningTestClient),
+        storefront_admin_client=storefront_admin_client or MagicMock(),
+        fulfillment=MagicMock(),
+        site_capacity=MagicMock(),
+        buyer_config={"ssh_public_key": "ssh-ed25519 AAAA test@e2e"},
+        site_id="site-run",
+        purchase_registry=MagicMock(),
+        pool_overrides=MagicMock(),
+        storefront_pins=MagicMock(),
+        config_path="buyer.toml",
+        seller_account="00000000-0000-4000-8000-0000000000b2",
+        dispute_window="P7D",
+        term_seconds=600,
+        run="run",
+    )
+
+
+def test_a_bare_metal_live_purchase_asks_for_the_runs_term_in_seconds() -> None:
+    arguments = _bare_metal_live_driver().buy_arguments("listing", "option")
+
+    assert arguments[:3] == ["bare-metal", "buy", "listing"]
+    assert arguments.count("--duration-seconds") == 1
+    at = arguments.index("--duration-seconds")
+    assert arguments[at + 1] == "600"
+
+
+def test_a_bare_metal_purchase_names_a_fresh_ed25519_ssh_public_key() -> None:
+    first, second = buyer_ssh_config(), buyer_ssh_config()
+
+    kind, encoded = first["ssh_public_key"].split(" ")
+    blob = base64.b64decode(encoded)
+    assert kind == "ssh-ed25519"
+    assert blob[:4] == (11).to_bytes(4, "big") and blob[4:15] == b"ssh-ed25519"
+    assert blob[15:19] == (32).to_bytes(4, "big") and len(blob) == 19 + 32
+    assert first != second
+
+
+def _site_hosts(error: Exception | None = None) -> MagicMock:
+    """The site's provisioning client, refusing to disable a host with
+    ``error``."""
+    client = MagicMock(spec=SyncComputeProvisioningClient)
+    client.disable_host.side_effect = error
+    return client
+
+
+def test_a_bare_metal_live_module_withdraws_its_machine_by_disabling_its_host() -> None:
+    hosts = _site_hosts()
+
+    _bare_metal_live_driver(hosts).withdraw_machine()
+
+    hosts.disable_host.assert_called_once_with("machine-bm-deal-host-run")
+
+
+def test_a_host_the_run_never_registered_leaves_nothing_to_withdraw() -> None:
+    missing = ComputeProvisioningError("no such host", status_code=404)
+
+    _bare_metal_live_driver(_site_hosts(missing)).withdraw_machine()
+
+
+def test_any_other_refusal_to_disable_the_host_fails_the_withdrawal() -> None:
+    refused = ComputeProvisioningError("unavailable", status_code=503)
+
+    with pytest.raises(ComputeProvisioningError):
+        _bare_metal_live_driver(_site_hosts(refused)).withdraw_machine()
+
+
+def _previewing(*actions: dict[str, Any]) -> MagicMock:
+    """The storefront's administrator, its publication preview ``actions``."""
+    admin = MagicMock()
+    admin.admin_dry_run_lifecycle_cycle.return_value = {"dry_run": True, "actions": list(actions)}
+    return admin
+
+
+def _undeclared(resource_id: str, detail: str) -> dict[str, Any]:
+    return {"action": "report", "reason": "rate_servicing_undeclared", "detail": detail,
+            "source": {"physical_resource_id": resource_id}}
+
+
+#: The machine ``_bare_metal_live_driver``'s run declares.
+LIVE_MACHINE = "bm-deal-host-run"
+
+
+def test_a_storefront_publishing_the_live_modules_option_leaves_it_to_publication() -> None:
+    admin = _previewing({"action": "publish", "source": {"physical_resource_id": LIVE_MACHINE}},
+                        _undeclared("another-machine", "does not declare a setup charge"))
+
+    _bare_metal_live_driver(storefront_admin_client=admin).require_servicing_declared()
+
+    admin.admin_dry_run_lifecycle_cycle.assert_called_once_with("publication")
+
+
+def test_a_storefront_not_declaring_the_options_servicing_is_a_blocked_skip_naming_it() -> None:
+    """A storefront whose declaration omits the setup charge refuses the
+    module's option in its preview: the README's requirement is named in a
+    blocked skip. That the driver's ``seed_supply`` runs it, in Stage00f1
+    before anything is bought, is the driver's code, not this test's."""
+    detail = ("settlement_option_withdrawn_refetch: rate servicing for 'arkhai.payments.v1' "
+              "does not declare a setup charge")
+    admin = _previewing(_undeclared(LIVE_MACHINE, detail))
+
+    with pytest.raises(Skipped) as skipped:
+        _bare_metal_live_driver(storefront_admin_client=admin).require_servicing_declared()
+
+    message = str(skipped.value)
+    assert message.startswith("blocked: the topology's bare-metal storefront declares rate "
+                              "servicing"), message
+    assert "setup: true" in message and "Live verification" in message, message
+    assert detail in message, message
+
+
+def _cleanup_names(**options: Any) -> list[str]:
+    """The names of the steps ``purchase_cleanup_steps`` returns; none runs."""
+    test_client = MagicMock(spec=ProvisioningTestClient, bare_metal_rules=MagicMock())
+    steps = purchase_cleanup_steps(MagicMock(), _bare_metal_live_driver(), MagicMock(),
+                                   test_client, **options)
+    return [name for name, _ in steps]
+
+
+def test_a_bare_metal_live_cleanup_withdraws_the_machine_after_the_drain() -> None:
+    """The step names ``purchase_cleanup_steps`` returns, none of them run: with
+    ``withdraw_machine``, the machine's withdrawal falls once provisioning has
+    drained and before the pool override is removed; by default, as a rate
+    servicing row's conftest takes them, no step withdraws it."""
+    row = _cleanup_names()
+    live = _cleanup_names(withdraw_machine=True)
+
+    assert "withdraw the machine from publication" not in row
+    assert live == [*row[:-1], "withdraw the machine from publication", row[-1]]
+    assert row[-2:] == ["drain provisioning", "remove the pool override"]
 
 
 # ---------------------------------------------------------------------------

@@ -11,15 +11,11 @@ harness's process (``helpers/in_process_buyer.py``) and
 
 from __future__ import annotations
 
-import base64
-import os
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from arkhai_bare_metal_buyer.fulfillment import BareMetalFulfillmentTransport
 from market_arkhai_payments import ArkhaiPaymentsConfig
-from market_identity import Ed25519Signer
 from market_pool_overrides import SyncPoolOverrideClient
 
 from tests.e2e.roles.buyer_cli import BuyerCli
@@ -33,8 +29,11 @@ from tests.e2e.roles.scenarios.bare_metal.conftest import _pinned, lane_setting
 from tests.e2e.roles.scenarios.bare_metal.purchase_driver import (
     BareMetalRecurringPurchaseDriver,
     bare_metal_purchase_cli,
-    purchase_fulfillment_transport,
-    purchase_registry_client,
+)
+from tests.e2e.roles.scenarios.bare_metal.purchase_fixtures import buyer_ssh_config
+from tests.e2e.roles.scenarios.bare_metal.purchase_fixtures import (  # noqa: F401
+    purchase_fulfillment,
+    purchase_registry,
 )
 
 
@@ -91,20 +90,6 @@ def purchase_driver_type() -> type[BareMetalRecurringPurchaseDriver]:
 
 
 @pytest.fixture(scope="module")
-def purchase_fulfillment(purchase_cli) -> BareMetalFulfillmentTransport:
-    """The purchase profile's own fulfillment transport."""
-    return purchase_fulfillment_transport(purchase_cli)
-
-
-@pytest.fixture(scope="module")
-def purchase_registry(purchase_cli):
-    """The registry, signed as the purchase profile rather than the lane buyer."""
-    client = purchase_registry_client(purchase_cli)
-    yield client
-    client.close()
-
-
-@pytest.fixture(scope="module")
 def deal_driver(
     payments_config, purchase_cli, purchase_fulfillment, purchase_registry,
     bare_metal_site_operator, bare_metal_site_capacity, provisioning_client,
@@ -113,10 +98,6 @@ def deal_driver(
 ) -> BareMetalRecurringPurchaseDriver:
     """Bare metal's part of the row's purchase, over a machine and pool of its
     own."""
-    # Only the public SSH key leaves this fixture's memory.
-    public = Ed25519Signer(os.urandom(32)).identity.identifier
-    public_bytes = base64.urlsafe_b64decode(public + "=" * (-len(public) % 4))
-    ssh_blob = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + public_bytes
     return purchase_driver_type(
         site_operator=bare_metal_site_operator,
         site_capacity_admin=bare_metal_site_capacity,
@@ -125,9 +106,7 @@ def deal_driver(
         storefront_admin_client=storefront_admin_client,
         fulfillment=purchase_fulfillment,
         site_capacity=site_capacity,
-        buyer_config={
-            "ssh_public_key": "ssh-ed25519 " + base64.b64encode(ssh_blob).decode("ascii"),
-        },
+        buyer_config=buyer_ssh_config(),
         site_id=lane_setting("site_id"),
         purchase_registry=purchase_registry,
         pool_overrides=SyncPoolOverrideClient(storefront_admin_client),

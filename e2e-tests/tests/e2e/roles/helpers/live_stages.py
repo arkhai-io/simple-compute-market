@@ -33,7 +33,9 @@ differs from its requirement, is a blocked skip naming it.
 
 The setup modules buy the setup-priced on-demand option their rows price
 (``live_rate_terms``), whose mandate holds the setup charge as a once part
-before the rate part. The undelivered deal's create job stays at its gate past
+before the rate part. A buyer's stop on that option is followed by a read of
+the setup part, kept for the seller as the setup baseline's lane row holds it
+(``LiveSetupBaseline``). The undelivered deal's create job stays at its gate past
 the delivery deadline, which the module waits out before one servicing step
 files the storefront's ``delivery_end`` as the payee, never delivered
 (``LiveUndelivered08``); the setup charge alone is held a minute into the first
@@ -186,6 +188,7 @@ from tests.e2e.roles.helpers.producer_assertions import (
     assert_payer_stop,
     assert_payer_stopped_case_ruled,
     assert_payer_surrender_ruled,
+    assert_setup_charge_kept,
     assert_term_end,
     contest_count,
     contested_available_at,
@@ -765,6 +768,26 @@ class LiveBuyerStop_PayerStopCharged:
         log.info("[lb] Transaction %s: the payer's stop effective at %s, %s settled",
                  deal_state.settlement_id, stop.get("effectiveAt"),
                  stop.get("settled", {}).get("gross"))
+
+
+class LiveSetupBaseline_SetupChargeKept:
+    def test_lsb_the_buyers_stop_leaves_the_setup_charge_with_the_seller(
+        self, payments_config, deal_driver: RecurringPurchaseDriver, deal_state: LiveRateState,
+    ):
+        """On the setup-priced option, the setup part once the payer's stop of
+        the rate part is recorded, held as the setup baseline's lane row holds
+        it (``producer_assertions.assert_setup_charge_kept``): the deal was
+        delivered and nothing established non-delivery, so the once part,
+        owed from approval, is kept for the payee, nothing of it reversed or
+        refunded. The snapshot is read once, its parts checked to be the
+        deal's."""
+        require_state(deal_state, "buyer_end", "payer_account", "settlement_id")
+        terms = deal_driver.rate_terms
+        assert terms.setup_amount is not None, "the setup baseline's option prices a setup charge"
+        snapshot = _the_snapshot(payments_config, deal_state, terms)
+        assert_setup_charge_kept(snapshot, setup_amount=terms.setup_amount)
+        log.info("[lsb] Transaction %s: the setup charge of %s kept for the seller",
+                 deal_state.settlement_id, terms.setup_amount)
 
 
 # ===========================================================================

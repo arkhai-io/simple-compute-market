@@ -59,12 +59,14 @@ QUALIFICATION_GATES = {
     ),
 }
 
-#: The live verification modules, and the prerequisites each checks before any
-#: hold: the payments target, for a module filing a case the mediation target,
-#: for a revision the authority's mechanical revisions, for the paid-out case
-#: its short filing window, the provenance, mock provisioning and the payer its
-#: deal pays from.
+#: The live verification modules of each compute domain, and the
+#: prerequisites each checks before any hold: the payments target, for a module
+#: filing a case the mediation target, for a revision the authority's
+#: mechanical revisions, for the paid-out case its short filing window, the
+#: provenance, mock provisioning and the payer its deal pays from.
 LIVE = SCENARIOS / "vms" / "live"
+BARE_METAL_LIVE = SCENARIOS / "bare_metal" / "live"
+LIVE_DIRECTORIES = (LIVE, BARE_METAL_LIVE)
 _LIVE_PREREQUISITES = ("payments_config", "live_provenance", "mock_provisioning")
 _LIVE_DISPUTE_PREREQUISITES = (
     "payments_config", "mediation_target", "live_provenance", "mock_provisioning",
@@ -93,6 +95,8 @@ LIVE_GATES = {
         "payments_config", "mediation_target", "short_filing_window", "live_provenance",
         "mock_provisioning", "funded_buyer",
     ),
+    BARE_METAL_LIVE / "test_buyer_stop.py": (*_LIVE_PREREQUISITES, "funded_buyer"),
+    BARE_METAL_LIVE / "test_preemption.py": (*_LIVE_PREREQUISITES, "funded_buyer"),
 }
 
 _FIXTURE_LINE = re.compile(r"^\s+(SETUP|TEARDOWN)\s+M (\S+)(?: \(fixtures used: (.*)\))?$")
@@ -215,9 +219,10 @@ def plans() -> dict[str, dict]:
 
 @pytest.fixture(scope="module")
 def finalisers() -> dict[str, bool]:
-    # A conftest may re-export fixtures a helper module defines.
+    # A conftest may re-export fixtures a helper module, or a module beside
+    # the scenarios, defines.
     return fixtures_with_finalisers([*TESTS.rglob("conftest.py"), *HELPERS.glob("*.py"),
-                                     *_scenario_modules()])
+                                     *SCENARIOS.rglob("*.py")])
 
 
 @pytest.mark.parametrize("path", _scenario_modules(), ids=lambda path: str(path.relative_to(SCENARIOS)))
@@ -266,10 +271,12 @@ def test_a_qualification_module_checks_both_targets_before_any_hold(path, plans)
 
 
 def test_every_live_module_is_held_to_the_gate_check() -> None:
-    assert set(LIVE_GATES) == set(LIVE.glob("test_*.py"))
+    assert set(LIVE_GATES) == {path for directory in LIVE_DIRECTORIES
+                               for path in directory.glob("test_*.py")}
 
 
-@pytest.mark.parametrize("path", sorted(LIVE_GATES), ids=lambda path: path.name)
+@pytest.mark.parametrize("path", sorted(LIVE_GATES),
+                         ids=lambda path: str(path.relative_to(SCENARIOS)))
 def test_a_live_module_checks_its_prerequisites_before_any_hold(path, plans):
     """A hold pauses a shared service when it is set up, and the module buys
     only after its holds, so a topology that misses a requirement leaves the

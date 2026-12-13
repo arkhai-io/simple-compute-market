@@ -346,6 +346,36 @@ def assert_term_end(snapshot: Mapping[str, Any], *, agreement_end: int, period_p
     ])
 
 
+def assert_setup_charge_kept(snapshot: Mapping[str, Any], *, setup_amount: int,
+                             part: int = 0) -> None:
+    """A delivered deal's setup charge kept for the payee once its payer
+    stopped the rate part: a payment stop alone never reverses the setup
+    ``once`` part, owed from approval.
+
+    Exact: the part's gross ``setup_amount``, nothing of it reversed or
+    refunded. The payments schema does not require a part's ``refunded``, so
+    an absent one is read as nothing refunded; an absent required field is
+    reported absent. By relation: what the part holds and has released
+    together equal to its gross, so all of it is kept. Everything else is
+    ignored (module docstring), the part's status, hold and stop among it,
+    and so is every other part: the caller reads the rate part's stop through
+    its own assertion.
+    """
+    prefix = f"parts.{part}"
+    gross = amount(field(snapshot, f"{prefix}.gross"))
+    held = amount(field(snapshot, f"{prefix}.held"))
+    released = amount(field(snapshot, f"{prefix}.released"))
+    refunded = field(snapshot, f"{prefix}.refunded")
+    require(f"the setup charge of part {part}", [
+        Check(f"{prefix}.gross", gross, setup_amount),
+        Check(f"{prefix}.held + {prefix}.released",
+              ABSENT if ABSENT in (held, released) else held + released, gross,
+              f"{prefix}.gross"),
+        Check(f"{prefix}.reversed", amount(field(snapshot, f"{prefix}.reversed")), 0),
+        Check(f"{prefix}.refunded", 0 if refunded is ABSENT else amount(refunded), 0),
+    ])
+
+
 # ===========================================================================
 # A case ruled on a rate deal: the authority's record and the payments it moved
 # ===========================================================================

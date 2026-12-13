@@ -161,6 +161,7 @@ from tests.e2e.roles.helpers.producer_assertions import (
     assert_payee_stop,
     assert_payee_stop_pending,
     assert_seller_failure_filed,
+    assert_setup_charge_kept,
     assert_term_end,
 )
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
@@ -1055,8 +1056,8 @@ class SetupBaseline11_SetupChargeKept:
 
         The deal was delivered, so nothing established non-delivery: the once
         part, owed from approval, is kept for the payee, nothing of it reversed
-        or refunded, while the rate part's stop charged its started period
-        (``Recurring08``).
+        or refunded (``producer_assertions.assert_setup_charge_kept``), while
+        the rate part's stop charged its started period (``Recurring08``).
         """
         require_state(deal_state, "buyer_end", "payer_account", "settlement_id")
         terms = deal_driver.rate_terms
@@ -1064,10 +1065,7 @@ class SetupBaseline11_SetupChargeKept:
         snapshot = transaction_snapshot(payments_config, deal_state.payer_account,
                                         deal_state.settlement_id)
         assert len(snapshot["parts"]) == 2, snapshot["parts"]
-        setup = snapshot["parts"][0]
-        kept = int(setup["held"]) + int(setup["released"])
-        assert (int(setup["gross"]), kept) == (terms.setup_amount, terms.setup_amount), setup
-        assert (int(setup["reversed"]), int(setup["refunded"])) == (0, 0), setup
+        assert_setup_charge_kept(snapshot, setup_amount=terms.setup_amount)
         log.info("[sb11] Agreement %s's setup charge of %s kept for the seller",
                  deal_state.negotiation_id, terms.setup_amount)
 

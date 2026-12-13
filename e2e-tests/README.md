@@ -63,8 +63,9 @@ The payment scenarios — `e2e_credits_payment_deal`, `e2e_bare_metal_payment_de
 `e2e_bare_metal_recurring_purchase`, `e2e_vm_rate_servicing`,
 `e2e_bare_metal_rate_servicing`, `e2e_vm_rate_watchdog`,
 `e2e_bare_metal_rate_watchdog`, `e2e_vm_rate_dispute`, `e2e_bare_metal_rate_dispute`
-and the live verification modules `e2e_vm_live_rate_servicing` and
-`e2e_vm_live_dispute`, and the qualification modules
+and the live verification modules `e2e_vm_live_rate_servicing`,
+`e2e_vm_live_dispute` and `e2e_bare_metal_live_rate_servicing`, and the
+qualification modules
 `e2e_vm_qualification`, `e2e_bare_metal_qualification` and
 `e2e_real_provisioning_reapply` — read the `PAYMENTS` section (environment prefix
 `ARKHAI_PAYMENTS__`) through `tests/e2e/roles/helpers/payments.py`. SERVICE_URL
@@ -641,11 +642,14 @@ term, and leaves reserving to the authority's own scheduler.
 
 The live stages and the prerequisites every module checks are shared across the
 compute domains, in `tests/e2e/roles/helpers/live_stages.py`; a domain's live
-conftest adds only its purchase driver, its buyer and its cleanup, and
-re-exports the prerequisites. A stage identifies the deal's parts by its terms,
-as the lanes' shared stages do: the rate part after a setup `once` part where the
-option prices one, and a snapshot holding another number of parts, or a part of
-another kind where one is expected, fails the observation.
+conftest adds its module state, its buyer, its purchase driver and its cleanup,
+and re-exports the prerequisites; bare metal's also re-exports the purchase
+profile's fixtures the bare-metal purchase modules share
+(`tests/e2e/roles/scenarios/bare_metal/purchase_fixtures.py`). A stage
+identifies the deal's parts by its terms, as the lanes' shared stages do: the
+rate part after a setup `once` part where the option prices one, and a snapshot
+holding another number of parts, or a part of another kind where one is
+expected, fails the observation.
 
 The modules are in no lane. A deployment prepares a topology meeting the
 requirements below, runs them through `test-module`, and records its own
@@ -663,8 +667,8 @@ and the storefront's dispute credential, which the seller's filing and the
 revision's reveal and the storefront's lifecycle read of the deal reports
 before the contested case's contest and after the undelivered deal's servicing
 step.
-Only the session's fixtures and the VM lane's idempotent host registration, an
-autouse fixture, set up before them. Each module's first own stage logs the
+Only the session's fixtures and, for a VM module, the VM lane's idempotent host
+registration, an autouse fixture, set up before them. Each module's first own stage logs the
 live-evidence label with its provenance, every stage logs the identifiers it
 reads, and the module logs its observation's outcome at its end: made, failed,
 or unproven naming what a skipped stage lacked
@@ -987,6 +991,80 @@ above, naming no deployment:
   ending the deal by the buyer's own `end` when a stage failed before. Each
   module releases the site's reserved resources and removes its mock gates'
   rules, as above.
+
+```bash
+make test-module MODULE=e2e_bare_metal_live_rate_servicing ACTIVE_PROFILES=<the topology's profiles>
+```
+
+`e2e_bare_metal_live_rate_servicing`, two modules under
+`tests/e2e/roles/scenarios/bare_metal/live/`, each on a whole-host deal of its
+own, extend `e2e_bare_metal_rate_servicing`'s rows the same way. Each buys a
+machine its module declares at the site, under a pool override stating its one
+option at the run's period, through `market bare-metal buy` as a default buyer,
+whose own settlement composition approves the mandate. Each declares the
+shared live stages the VM module of its name declares, with bare metal's
+publication stages in place of VM's listing stages; the buyer's stop, on a
+setup-priced option where its VM namesake's is setup-free, also declares the
+shared stage holding the setup part (`LiveSetupBaseline_SetupChargeKept`).
+
+| Module | What it proves | Input to the payments authority | Output compared |
+|---|---|---|---|
+| `test_buyer_stop.py` | the buyer's stop on a setup-priced on-demand option, twin of the bare-metal setup baseline rate servicing row | once the buyer has approved the two-part mandate, the setup charge's once part beside the rate part, the buyer's own `market bare-metal end`, a payer stop with no notice, sent no earlier than a minute after the Agreement's start, as its twin's is | the rate part stopped with cause `payer` and `charged`, the started periods settled, the rest refunded (`assert_payer_stop`); the setup part grossing the setup charge, all of it held or released, nothing of it reversed or refunded (`assert_setup_charge_kept`) |
+| `test_preemption.py` | a spot seller's preemption, twin of the bare-metal rate servicing row | on a setup-free spot option, the bare-metal storefront's notice through the typed seller lifecycle client, as `deals preempt` sends it | a pending `payee` stop due the notice after its receipt (`assert_payee_stop_pending`), then the final stop then, `returned`, the unstarted remainder refunded (`assert_payee_stop`) |
+
+What a topology provides for them, beside the payments target the VM rate
+servicing modules need above, naming no deployment:
+
+- **A storefront serving the bare-metal domain, on mock provisioning.** A
+  storefront serving the bare-metal domain, its provisioning service and the
+  registry its buyer discovers through run with provisioning in its mock mode,
+  its bare-metal mock rules and drain, fulfillment convergence and lease
+  watchdog reachable as in a lane, and the storefront's loops pausable and its
+  publication and site projections steppable through its administrator, which
+  also writes pool overrides; the site's administrator declares the module's
+  pool and host, and disables that host at the module's end, and the
+  storefront's own principal declares its whole machine. The
+  storefront settles in `arkhai.payments.v1` against the payments target and
+  declares rate servicing as the bare-metal chart's payments example does
+  (`helm/charts/bare-metal-storefront/examples/payments-values.yaml`), for
+  `charged` and `returned` with `setup: true`, so it publishes the
+  setup-priced on-demand option the buyer's stop's pool override states and the
+  setup-free spot option the preemption's states, each with a 300-second
+  delivery deadline, and lists a machine for at least MAXIMUM_TERM_SECONDS. A
+  module previews a publication cycle once its supply is declared: a preview
+  refusing its option as undeclared rate servicing is a blocked skip naming
+  this requirement, before anything is bought. The
+  buyer's registry recommends a dispute authority whose advertised minimum
+  filing window PAYMENTS.DISPUTE_WINDOW_SECONDS covers beside that deadline.
+  Neither module files a case.
+- **Accounts and starting balances.** The run's buyer account holds at least one
+  term's price at the run's period as each module starts, and, for the buyer's
+  stop, the setup charge beside it (100 000 USD/6 base units, USD 0.10), which
+  each module reads before it buys — less is a blocked skip naming this
+  requirement — and nothing else spends from it during a run. The seller
+  account (PAYMENTS.SELLER_ACCOUNT) is the storefront's.
+- **Run settings.** The `PAYMENTS` and `LIVE` sections as above, and the
+  `BARE_METAL_LANE` section the bare-metal fixtures read
+  (`tests/e2e/roles/scenarios/bare_metal/conftest.py`), naming the topology's
+  bare-metal storefront, its site and its registry, the principal each is
+  pinned to, and the credentials of the storefront, its administrator, the
+  site's administrator and a buyer reading the registry; a missing one fails
+  the module naming it. The preemption fails naming the notice when it is no
+  shorter than the term left once the deal is delivered, as the VM one does.
+- **What the caller owes between runs.** Topping up the buyer, and removing
+  what each module declared at the site. A module stops only the deal its
+  input stops; its cleanup ends an approved deal no input stopped by the
+  buyer's own `market bare-metal end`, removes its mock gates' rules, drains
+  the provisioning jobs already dispatched, disables the host of the machine
+  it declared, so the storefront does not list that machine again once the
+  deal is torn down, and removes its pool override. It tears no deal down
+  itself: the site dispatches the access reclaim on a fulfillment convergence
+  cycle, which the module holds, and for the preemption the storefront
+  carries the end to the site only once its loops run again, so each reclaim
+  runs, ungated, once the module's holds are released, and nothing in the
+  run observes it. The pool, the disabled host and the machine a module
+  declares, named for its run, stay declared at the site; the caller removes
+  them.
 
 ### Real bare-metal provisioning
 

@@ -418,6 +418,10 @@ ORDERS = {
     },
     SCENARIOS / "vms" / "live" / "test_undelivered.py": LIVE_UNDELIVERED_ORDER,
     SCENARIOS / "vms" / "live" / "test_contested_evidence.py": LIVE_CONTESTED_EVIDENCE_ORDER,
+    **{
+        SCENARIOS / "bare_metal" / "live" / module: LIVE_ORDER
+        for module in ("test_buyer_stop.py", "test_preemption.py")
+    },
 }
 
 
@@ -536,6 +540,33 @@ def test_the_bare_metal_lane_runs_rate_dispute_twins():
 @pytest.mark.parametrize("scenario", BARE_METAL_DISPUTE_ROWS, ids=_label)
 def test_a_bare_metal_rate_dispute_row_runs_its_vm_twins_stages(scenario: Path):
     assert twin_faults(scenario, SCENARIOS / "vms" / "rate_dispute" / scenario.name) == []
+
+
+#: The bare-metal live modules, each the VM live module of its name on the
+#: same stages but for the domain's listing stages, and the shared live stages
+#: each declares after them that its namesake does not: the buyer's stop, on a
+#: setup-priced option where its VM namesake's is setup-free, also holds its
+#: setup part.
+BARE_METAL_LIVE_MODULES = sorted((SCENARIOS / "bare_metal" / "live").glob("test_*.py"))
+BARE_METAL_LIVE_ADDED = {"test_buyer_stop.py": ["LiveSetupBaseline_SetupChargeKept"]}
+
+
+def test_the_bare_metal_live_modules_are_in_the_orders():
+    assert BARE_METAL_LIVE_MODULES
+    assert set(BARE_METAL_LIVE_MODULES) == {
+        path for path in ORDERS if path.parent == SCENARIOS / "bare_metal" / "live"}
+
+
+@pytest.mark.parametrize("scenario", BARE_METAL_LIVE_MODULES, ids=_label)
+def test_a_bare_metal_live_module_runs_its_vm_twins_shared_live_stages(scenario: Path):
+    """A bare-metal live module declares its VM namesake's shared live
+    stages, bare metal's listing stages in place of VM's, and after them the
+    shared stages its own option adds: the buyer's stop's setup-priced
+    option adds ``LiveSetupBaseline_SetupChargeKept``."""
+    expected = [BARE_METAL_LISTING_STAGES.get(name, name)
+                for name in run_names(SCENARIOS / "vms" / "live" / scenario.name)]
+    expected += BARE_METAL_LIVE_ADDED.get(scenario.name, [])
+    assert run_names(scenario) == expected
 
 
 def test_a_bare_metal_row_whose_dispute_stages_differ_from_its_twins_is_refused(tmp_path):

@@ -12,8 +12,10 @@ negotiation. ``BareMetalPurchaseDriver`` is the lane's, over
 whole host in ``arkhai.payments.v1`` alone. ``BareMetalRecurringPurchaseDriver``
 is the lane's recurring purchase, whose pool override's one settlement is a
 recurring option, on-demand or spot, with a setup charge where its terms price
-one, and ``BareMetalRateWatchdogDriver`` that
-purchase opting into the buyer's watchdog.
+one, ``BareMetalLiveRatePurchaseDriver`` that purchase under a live run's own
+terms, withdrawing the machine it declared from publication at its cleanup,
+and ``BareMetalRateWatchdogDriver`` that purchase opting into the buyer's
+watchdog.
 """
 
 from __future__ import annotations
@@ -23,7 +25,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import pytest
 from arkhai_bare_metal_buyer.fulfillment import BareMetalFulfillmentTransport
+from compute_provisioning_client import ComputeProvisioningError
 from core_buyer.profile_service import BuyerProfileService
 from core_buyer.run_log import read_run_identity
 from market_core.schemas import SettlementOption, compute_rate_total
@@ -33,6 +37,7 @@ from registry_client import SyncRegistryClient
 from storefront_client import SyncStorefrontClient
 
 from tests.e2e.roles.buyer_cli import BuyerCli, _toml_quote, create_profiled_buyer_cli
+from tests.e2e.roles.helpers.compute_deal import dry_run_storefront
 from tests.e2e.roles.helpers.compute_deal_stages import DURATION_HOURS
 from tests.e2e.roles.helpers.mediation import (
     buyer_dispute_credential_toml,
@@ -67,6 +72,16 @@ HOURLY_GROSS = 1_000_000
 DELIVERY_DEADLINE_SECONDS = 300
 #: How long the buyer waits for its payment's receipt before giving up.
 PAYMENT_TIMEOUT_SECONDS = 300
+#: What a live module's option needs of the topology's bare-metal storefront,
+#: as ``e2e-tests/README.md``'s "Live verification" states it.
+LIVE_SERVICING_REQUIREMENT = (
+    "the topology's bare-metal storefront declares rate servicing as the bare-metal "
+    "chart's payments example does, for charged and returned with setup: true "
+    "(e2e-tests/README.md, \"Live verification\")"
+)
+#: The publication diagnostic a storefront reports for a recurring option
+#: whose treatments or setup charge its rate servicing declaration omits.
+RATE_SERVICING_UNDECLARED = "rate_servicing_undeclared"
 
 
 def bare_metal_purchase_cli(payments_config: Any, binary: Any, base: Path, *,
@@ -357,6 +372,60 @@ class BareMetalRecurringPurchaseDriver(BareMetalPurchaseDriver):
 
     def lifecycle_read(self, negotiation_id: str) -> LifecycleRead:
         return LifecycleRead.model_validate(self.fulfillment.delivery(negotiation_id))
+
+
+@dataclass(kw_only=True)
+class BareMetalLiveRatePurchaseDriver(BareMetalRecurringPurchaseDriver):
+    """Bare metal's ``RecurringPurchaseDriver`` for a live verification
+    scenario: the lane's recurring purchase under the run's own per-period
+    terms, its ``market bare-metal buy`` asking for the run's term rather
+    than the lanes' hour, against a topology's storefront whose servicing
+    declaration it checks once its supply is seeded."""
+
+    #: The Agreement's duration the buyer asks for, in whole seconds.
+    term_seconds: int
+
+    def buy_arguments(self, listing_id: str, option_id: str) -> list[str]:
+        arguments = super().buy_arguments(listing_id, option_id)
+        at = arguments.index("--duration-seconds")
+        arguments[at + 1] = str(self.term_seconds)
+        return arguments
+
+    def seed_supply(self) -> None:
+        """The lane's supply under the run's terms, then the storefront's
+        servicing declaration checked against the module's option
+        (``require_servicing_declared``) before anything is bought."""
+        super().seed_supply()
+        self.require_servicing_declared()
+
+    def require_servicing_declared(self) -> None:
+        """A storefront whose rate servicing declaration omits a treatment or
+        the setup charge the module's option names refuses to publish it, and
+        reports the refusal under the module's machine in a publication
+        preview, which applies nothing. That is the topology's unmet
+        requirement, a blocked skip naming it, so the observation is left
+        unproven rather than failed at the publication stage."""
+        preview = dry_run_storefront(self.storefront_admin_client, "publication")
+        refusals = [
+            str(item.get("detail", "")) for item in preview.get("actions", [])
+            if item.get("reason") == RATE_SERVICING_UNDECLARED
+            and item.get("source", {}).get("physical_resource_id") == self.reserved_resource_id
+        ]
+        if refusals:
+            pytest.skip(f"blocked: {LIVE_SERVICING_REQUIREMENT}; its publication preview "
+                        f"refuses the module's option: {'; '.join(refusals)}")
+
+    def withdraw_machine(self) -> None:
+        """Disable the host of the machine this run declared, so the site
+        projects the machine not enabled and the topology's storefront does
+        not list it again once the deal is torn down. The site still runs a
+        teardown on a disabled host, refusing only a new delivery. A host the
+        run never registered leaves nothing to withdraw."""
+        try:
+            self.provisioning_client.disable_host(self.host_id)
+        except ComputeProvisioningError as error:
+            if error.status_code != 404:
+                raise
 
 
 #: How often the watched purchase's ``buy`` reads its deal while it waits for it.

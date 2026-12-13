@@ -43,9 +43,10 @@ empty body:
   ``Recurring09``'s balance and ``Recurring10``'s seller list.
 
 The rate servicing rows (``rate_servicing_stages.py``) share every stage up to
-``Recurring07`` and end their deals their own ways, and so do the VM live
-verification modules (``scenarios/vms/live/``), which run them against an
-external payments target on wall time.
+``Recurring07`` and end their deals their own ways, and so do the live
+verification modules of both domains (``scenarios/vms/live/``,
+``scenarios/bare_metal/live/``), which run them against an external payments
+target on wall time.
 ``tests/unit/test_recurring_purchase_stages.py`` holds every module to its
 order.
 

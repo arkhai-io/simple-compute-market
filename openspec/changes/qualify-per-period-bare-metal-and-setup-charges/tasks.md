@@ -637,33 +637,215 @@ bullets and its scenario "A bare-metal deal is bought and stopped live". Touches
 (a new marker, `e2e_bare_metal_live_rate_servicing`), `e2e-tests/Makefile`'s comment on
 the live modules, and `e2e-tests/README.md`, "Live verification".
 
-- [ ] 7.1 Add the bare-metal live conftest: the bare-metal purchase driver on wall time
+- [x] 7.1 Add the bare-metal live conftest: the bare-metal purchase driver on wall time
   against the run's external payments target, its listing published by the topology's
   bare-metal storefront from the payments example's declaration (D13), buying through
   `market bare-metal buy`, the prerequisites the VM live conftest checks, and the
   cleanup that reclaims the host's access (D10, D14). Verify: a module using it collects.
-- [ ] 7.2 Add `bare_metal/live/test_buyer_stop.py` under
+  Done: `scenarios/bare_metal/live/conftest.py` re-exports the shared prerequisites a
+  rate servicing module takes (`payments_config`, `live_provenance`,
+  `mock_provisioning`, `funded_buyer`, `live_settings`, `live_rate_terms`) and adds
+  `BareMetalLiveRateState`, `purchase_cli` (`bare_metal_purchase_cli`), `deal_driver`
+  and `purchase_cleanup`. `purchase_fulfillment`, `purchase_registry`, the buyer's SSH
+  key (`buyer_ssh_config`) and the rate servicing cleanup's steps
+  (`purchase_cleanup_steps`) are a new `scenarios/bare_metal/purchase_fixtures.py`.
+  The bare-metal purchases take its two fixtures and its SSH key — the live conftest,
+  `bare_metal/rate_servicing/conftest.py`, and, in place of their own copies,
+  `rate_watchdog/conftest.py`, `rate_dispute/conftest.py`,
+  `test_bare_metal_recurring_purchase.py` and `test_bare_metal_payment_deal.py`, each
+  copy having been the same module-scoped fixture yielding the same object
+  (`test_bare_metal_qualification.py` keeps its own `purchase_registry`, transport and
+  real key); only the
+  rate servicing rows and the live modules build their cleanup from
+  `purchase_cleanup_steps`, the others' cleanups keeping steps of their own (an
+  in-process command's stop, their own gate names). Each module re-exports the two
+  fixtures in an import of their own, so its `# noqa: F401` covers only them, the names
+  it uses (`buyer_ssh_config`, `purchase_cleanup_steps`, `LiveRateState`) imported
+  apart; an `isort` run would merge the two imports, and no check here runs one. The
+  collection is unchanged: under each of `-m e2e_bare_metal_rate_servicing` (285),
+  `e2e_bare_metal_rate_watchdog` (30), `e2e_bare_metal_rate_dispute` (213),
+  `e2e_bare_metal_recurring_purchase` (30) and `e2e_bare_metal_payment_deal` (29) over
+  `scenarios/bare_metal/`, the same node ids as at the section's base commit, and each
+  of the last four's `--setup-plan` the same before and after the copies' removal.
+  `test_scenario_cleanup_order.py` reads fixtures from every module under `scenarios/`,
+  so a fixture defined beside the conftests is judged by its own finaliser. That
+  widening changes no verdict: it adds five fixtures of the apicredits modules, which
+  no module of the lanes it judges takes, and `purchase_fulfillment`, now defined in
+  `purchase_fixtures.py` alone, which has no finaliser, as each copy had none.
+  The driver is `BareMetalLiveRatePurchaseDriver` (`bare_metal/purchase_driver.py`):
+  the lane's recurring purchase under `live_rate_terms`, the run's notice, and its
+  `market bare-metal buy --duration-seconds` the run's term.
+  Reading taken, flagged for the change's triage to confirm or reject: D10's "buys the
+  offer the payments example ships" is read as the kind of offer the example ships — a
+  setup-priced on-demand option, a two-part mandate a default buyer approves through
+  the bare-metal buyer's own composition, under the example's rate servicing
+  declaration (`charged`, `returned`, `setup: true`) — not the example's exact clause
+  (USD 4/h, USD 50 setup, PT1H, a 15-day dispute window). The option bought is the
+  module's own pool override (USD 1.00/h, a USD 0.10 setup charge) at the run's `LIVE`
+  period, since the live settings (period, term, balance) are shared with the VM
+  modules, and the example's 15-day dispute window and USD 50 setup are not a run's.
+  The storefront's declaration is checked once the supply is seeded: the live driver's
+  `seed_supply` previews one publication cycle (`require_servicing_declared`), and a
+  preview reporting `rate_servicing_undeclared` under the module's machine — the
+  diagnostic the bare-metal storefront's publication records when a declaration omits
+  a treatment or the setup charge an option names — is a blocked skip naming the
+  README's requirement, so the observation is left unproven rather than failed at
+  Stage 03, whose lane form is unchanged. That the preview carries that diagnostic rests
+  on reading the storefront's publication cycle (`publication_composition.py`, its
+  `run(dry_run=True)` building each candidate's payload), not on a run.
+  The cleanup is the bare-metal lane row's steps — the deal's closed gates opened, a
+  purchase command still running stopped, an unended approved deal ended by the buyer's
+  stop, the grant and reclaim rules removed, provisioning drained, the pool override
+  removed — with one more after the drain and before the override's removal: the
+  driver's `withdraw_machine` disables the host of the machine the module declared
+  (`provisioning_client.disable_host`, the call the publication lane's 05f makes; a host
+  never registered is skipped), so the site projects the machine not enabled and the
+  topology's storefront does not list it again under its own pricing once its loops run
+  after the module. That place in the order carries no invariant: a disabled host
+  refuses only a new delivery's submission (`require_enabled_host` is false for teardown
+  jobs), so a job already dispatched, which the drain waits for, and the later reclaim
+  run on it either way; the override's removal runs no publication, the loops being held
+  through the cleanup; and `run_cleanup` runs each step whether or not an earlier one
+  failed. The pool, the disabled host and the machine stay declared; neither the site's
+  provisioning client nor its capacity client deletes a host or a machine declaration,
+  so the README names them the caller's to remove. Like VM's live cleanup it does not
+  tear the deal down itself, and it does not reclaim the host's access: the site
+  dispatches a reclaim only on a fulfillment convergence cycle, which the module holds,
+  so for the buyer's stop, whose end hint has already carried the end to the site (lease
+  `releasing`, fulfillment `teardown_dispatch_pending`), the reclaim waits for that
+  cycle, and for the preemption the storefront carries the end to the site only once its
+  loops run again; either way the reclaim runs, ungated (its rule removed), once the
+  holds are released, after the drain, and nothing in the run observes it. The holds are
+  VM live's three (loops, convergence, lease watchdog), not the lane twin's five; the
+  bare-metal lane has no fleet-wide release fixture, so none is taken. No host
+  constants: the bare-metal driver names its pool and machine per run.
+  Unit: `test_live_verification.py` holds, on the live driver built through its
+  constructor with its collaborators `MagicMock`s (the site's provisioning client
+  specced as `SyncComputeProvisioningClient`, its test client as
+  `ProvisioningTestClient`), the live purchase asking for the run's term,
+  `withdraw_machine` disabling the run's host, passing over a missing one and failing on
+  any other refusal, and `require_servicing_declared` leaving a preview that refuses
+  only another machine's option to publication and skipping blocked, naming the
+  requirement and the storefront's detail, on one refusing the module's; besides, the
+  buyer's SSH key a fresh `ssh-ed25519` public key, and the step names
+  `purchase_cleanup_steps` returns, none of them run: with `withdraw_machine`, the
+  withdrawal after the drain and before the override's removal; by default, as the rate
+  servicing rows' conftest takes them, no withdrawal. Neither conftest's
+  `purchase_cleanup` runs in a unit test.
+- [x] 7.2 Add `bare_metal/live/test_buyer_stop.py` under
   `e2e_bare_metal_live_rate_servicing`, the twin of section 2's
   `bare_metal/rate_servicing/test_setup_baseline.py`: the setup-priced on-demand option,
   the buyer's own `market bare-metal end`, and the snapshot held to `assert_payer_stop`
   on the rate part and the setup part kept for the seller, as the lane twin holds it,
   through the shared stages' part identification (D10, D14). Verify: it collects, and
   with no external target it is a blocked skip naming what is missing.
-- [ ] 7.3 Add `bare_metal/live/test_preemption.py` under
+  Done: `RateRow(setup_amount=SETUP_AMOUNT)`, the live order with bare metal's 03 and
+  09a2, then `LiveBuyerStop_PayerStopCharged` and a new shared stage,
+  `LiveSetupBaseline_SetupChargeKept` (`helpers/live_stages.py`: one read through
+  `_the_snapshot`, so the parts are identified, then the setup part held kept). That
+  stage is a shared live stage the VM module of its name, `vms/live/test_buyer_stop.py`
+  on a setup-free option, does not declare: the module declares its namesake's shared
+  stages, bare metal's listing stages in their place, and this one more for its
+  setup-priced option. The spec scenario "The live stages serve both domains" says each
+  module adds only its domain's listing and purchase stages, wording that does not admit
+  it: flagged for the change's triage. The lane twin's check is a shared producer
+  assertion, `producer_assertions.assert_setup_charge_kept`, which `SetupBaseline11`
+  and the live stage call (`SetupBaseline11` keeping its two-part count beside it). It
+  compares the setup part's gross exactly with the setup charge, its `reversed` and
+  `refunded` exactly with zero, and what it holds and has released together by relation
+  with its gross, ignoring everything else, and fails naming each differing field with
+  both values. The payments schema does not require a part's `refunded`, so an absent
+  one is read as nothing refunded; an absent required amount is reported `<absent>`.
+  The lane row's behaviour differs from its inline check in those two cases only: an
+  absent `refunded`, which raised `KeyError`, passes, and the failure message names
+  fields rather than printing the part. Unit: `test_producer_assertions.py` holds it
+  passing on the payments engine's snapshot of a setup-priced deal whose payer stopped
+  the rate part, failing on a setup part grossing another charge, reversed, refunded or
+  unheld with the field and both values named, reading an absent `refunded` as nothing
+  refunded, and reporting an absent `reversed` absent. Evidence: it collects 28 tests;
+  with no external target each skips `blocked: PAYMENTS.SERVICE_URL not configured` from
+  the `payments_config` prerequisite — a blocked skip as planned, unlike VM's live
+  modules, since the bare-metal tree has no autouse fixture before the prerequisites —
+  and the observation is logged unproven naming it.
+- [x] 7.3 Add `bare_metal/live/test_preemption.py` under
   `e2e_bare_metal_live_rate_servicing`, the twin of
   `bare_metal/rate_servicing/test_preemption.py`: a setup-free spot option, the
   bare-metal storefront's notice through the typed seller lifecycle client, and the
   snapshot held to `assert_payee_stop_pending` then `assert_payee_stop` (D10). Verify:
   as 7.2.
-- [ ] 7.4 Register `e2e_bare_metal_live_rate_servicing` in `e2e-tests/pyproject.toml`,
+  Done: `RateRow(payee_notice_seconds=SPOT_NOTICE_SECONDS)` (the notice the run's),
+  the live order with bare metal's 03 and 09a2, then `LivePreemption07` and `08`,
+  unchanged. Evidence: it collects 28 tests and skips as 7.2's does. Unit:
+  `test_recurring_purchase_stages.py` gains both modules under `LIVE_ORDER` and holds
+  each to the VM live module of its name's stages, bare metal's listing stages in place
+  of VM's, and then the shared live stages its option adds that its namesake does not:
+  the buyer's stop, setup-priced where its namesake is setup-free, adds
+  `LiveSetupBaseline_SetupChargeKept` (`BARE_METAL_LIVE_ADDED`), which the spec
+  scenario "The live stages serve both domains" does not admit as worded (7.2);
+  `test_scenario_cleanup_order.py`'s `LIVE_GATES` covers both live directories, its
+  directory check reading both.
+- [x] 7.4 Register `e2e_bare_metal_live_rate_servicing` in `e2e-tests/pyproject.toml`,
   in no lane; add the two modules and the bare-metal storefront's requirements to the
   README's "Live verification", its balance covering a term's price and the setup
   charge (D10).
-- [ ] 7.5 Verify the section: `make test-e2e-unit` (unit), both modules
+  Done: the marker registered and named in `e2e-tests/Makefile`'s comment on the live
+  markers; no lane expression selects it (`E2E_MODULE` and `E2E_BARE_METAL_MODULE`
+  collect no live module). The README gains the module table and the bare-metal
+  requirements — a storefront serving the bare-metal domain on mock provisioning,
+  declaring rate servicing as the payments example does (`setup: true`, the example's
+  YAML form), a preview refusing a module's option as undeclared being a blocked skip
+  naming it, its site's administrator disabling the module's host at its end, the
+  balance covering a term and the setup charge, the `BARE_METAL_LANE` settings a run
+  owes, and what the caller owes: topping up the buyer and removing the pool, the
+  disabled host and the machine each module declares, the cleanup having withdrawn the
+  machine from publication and each reclaim running once the holds are released,
+  observed by nothing in the run — and names the marker among the `PAYMENTS` readers. Its
+  sentence on the shared stages says the buyer's stop also declares
+  `LiveSetupBaseline_SetupChargeKept`, which its VM namesake does not, and its sentence
+  on what a domain's live conftest adds names its state and, for bare metal, the
+  purchase profile's fixtures it re-exports. The docstrings of `qualification.py`,
+  `recurring_purchase_stages.py` and `bare_metal/rate_servicing/stages.py` (its
+  publication stage also subclassed by the rate dispute rows and the live modules,
+  under the lane's or the topology's servicing declaration) name both live directories
+  or their users. `e2e-tests` was bumped in section 2.
+- [x] 7.5 Verify the section: `make test-e2e-unit` (unit), both modules
   collecting and skipping blocked with no external target, and `change-workflow run
   pre-commit qualify-per-period-bare-metal-and-setup-charges` passing. End-to-end:
   `e2e_bare_metal_live_rate_servicing`, run only by the coordinator; no pipeline lane
   runs it.
+  End-to-end scenarios confirmed: `e2e_bare_metal_live_rate_servicing`'s
+  `test_buyer_stop.py` and `test_preemption.py`, the coordinator's; no lane marker
+  changed. That the setup baseline lane rows of both lanes run `SetupBaseline11`
+  through the shared assertion as 7.2 states rests on reading the code, not on a run:
+  the assertion's unit cases use the payments engine's snapshot, and no lane row ran in
+  this section; the pipeline's lanes run them. So does the live driver's preview check
+  (7.1).
+  Unit: `make test-e2e-unit`, 1758 passed, 1 skipped (1726 tests collected at the
+  section's base commit, 1759 now: `test_live_verification.py` +8, the cases 7.1
+  names; `test_producer_assertions.py` +7, the setup charge's cases of 7.2;
+  `test_recurring_purchase_stages.py` +9, both live modules under its order and twin
+  checks; `test_scenario_cleanup_order.py` +4, both modules' gate and hold-release
+  checks; `test_scenario_holds.py` +5, its per-file scan of the five new files). The one
+  skip is `test_vm_deal_dispatch.py`'s
+  `test_08b_waits_for_the_deals_own_dispatch_from_a_mark_taken_before_settling`,
+  skipped by its stage's own prerequisite (`ComputeDealState.agreement_start is None`),
+  as at the base commit. The touched unit files (`test_live_verification.py`,
+  `test_producer_assertions.py`, `test_recurring_purchase_stages.py`,
+  `test_scenario_cleanup_order.py`) with `test_scenario_lane_holds.py`, 504 passed, and
+  `test_scenario_holds.py`, 179 passed. The marker collects 56 tests, 28 per module, and
+  run with `-rs` every one skips `blocked: PAYMENTS.SERVICE_URL not configured` with no
+  external target (56 skipped). The lane markers' collection is 7.1's. Collection
+  resolves no fixture: nothing runs the bare-metal live stages but a coordinator's run.
+  `change-workflow run pre-commit qualify-per-period-bare-metal-and-setup-charges`
+  passed, every check and suite, on its second run. Its first failed one VM storefront
+  integration test, `tests/integration/test_negotiate_controller.py`'s
+  `test_an_exact_retry_is_answered_from_the_recorded_round`, in code no commit of this
+  change touches; run alone it failed once in eleven runs, so it is intermittent, a
+  defect outside the plan recorded here for triage to place as deferred work, not
+  diagnosed. Handoff: the section was implemented, and its two fix rounds made, by
+  fresh-context subagents, each checked by another; for triage, 7.1's reading of D10's
+  offer, 7.2's added shared stage against the spec scenario's wording, and the
+  topology's leftovers the README gives the caller.
 
 ## 8. The evidence requirements recorded
 

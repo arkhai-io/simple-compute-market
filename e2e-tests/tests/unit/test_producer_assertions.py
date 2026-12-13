@@ -5,10 +5,13 @@ Each output is the signed transaction snapshot of the payments kit's
 driven through each row's input on the lane's own terms (``payments_engine``):
 the payer stopping at once with its started period charged, a spot seller on two
 minutes' notice with its period returned, funds running out, and the term ending
-with its partial final period returned. Each assertion passes on its row's
-output, fails naming the field and both values when an exact or a related field
-is altered, and ignores identifiers, signatures, ``observedAt`` and the latest
-event sequence.
+with its partial final period returned, and the setup charge of a setup-priced
+deal kept once its payer stopped the rate part. Each assertion passes on its
+row's output, fails naming the field and both values when an exact or a related
+field is altered, and ignores identifiers, signatures, ``observedAt`` and the
+latest event sequence. The setup charge's check reads an absent ``refunded``,
+which the payments schema does not require, as nothing refunded, and reports
+an absent required amount absent.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from tests.e2e.roles.helpers.producer_assertions import (
     assert_payee_stop,
     assert_payee_stop_pending,
     assert_payer_stop,
+    assert_setup_charge_kept,
     assert_term_end,
     field,
 )
@@ -259,3 +263,60 @@ def test_a_missing_stop_is_reported_absent():
     with pytest.raises(AssertionError) as failure:
         _payee_stop(pending)
     assert "parts.0.stop.cause: expected 'payee', got <absent>" in str(failure.value)
+
+
+# ---------------------------------------------------------------------------
+# A setup charge kept once the payer stopped the rate part
+# ---------------------------------------------------------------------------
+
+#: The setup charge the engine's setup-priced deal is approved with.
+SETUP = 100_000
+
+
+def setup_kept_output() -> dict[str, Any]:
+    """A delivered setup-priced on-demand deal whose payer stopped the rate
+    part a minute into its first period: the setup once part first."""
+    engine = Engine(funds=10 * PRICE + SETUP)
+    transaction = engine.approve_on_demand(setup_amount=SETUP, start=True)
+    engine.now = T0 + 60
+    engine.submit(transaction, PAYER, "stop-rate", {"kind": "stop", "part": 1})
+    return engine.snapshot(transaction)
+
+
+def _setup_kept(output: dict[str, Any]) -> None:
+    assert_setup_charge_kept(output, setup_amount=SETUP)
+
+
+def test_a_setup_charge_kept_holds_on_the_engines_output():
+    output = setup_kept_output()
+    assert field(output, "parts.1.stop.cause") == "payer"
+    _setup_kept(output)
+
+
+@pytest.mark.parametrize(("path", "value", "message"), [
+    ("parts.0.gross", str(2 * SETUP), f"parts.0.gross: expected {SETUP!r}, got {2 * SETUP!r}"),
+    ("parts.0.reversed", str(SETUP), f"parts.0.reversed: expected 0, got {SETUP!r}"),
+    ("parts.0.refunded", str(SETUP), f"parts.0.refunded: expected 0, got {SETUP!r}"),
+    ("parts.0.held", "0", f"parts.0.held + parts.0.released: expected {SETUP!r} "
+                          f"(parts.0.gross), got 0"),
+], ids=["gross", "reversed", "refunded", "kept"])
+def test_a_setup_charge_not_kept_fails_naming_the_field_and_both_values(path, value, message):
+    with pytest.raises(AssertionError) as failure:
+        _setup_kept(_set(setup_kept_output(), path, value))
+    assert message in str(failure.value), str(failure.value)
+
+
+def test_a_setup_part_carrying_no_refunded_amount_is_read_as_nothing_refunded():
+    """The payments schema does not require a part's ``refunded``, and a
+    snapshot dumped without ``None`` values omits it."""
+    output = setup_kept_output()
+    del output["parts"][0]["refunded"]
+    _setup_kept(output)
+
+
+def test_a_setup_part_missing_a_required_amount_is_reported_absent():
+    output = setup_kept_output()
+    del output["parts"][0]["reversed"]
+    with pytest.raises(AssertionError) as failure:
+        _setup_kept(output)
+    assert "parts.0.reversed: expected 0, got <absent>" in str(failure.value)
