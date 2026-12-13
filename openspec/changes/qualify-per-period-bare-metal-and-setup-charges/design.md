@@ -257,13 +257,16 @@ The rule gives these twins, each sharing its lane row's stages and assertion:
 | The buyer's stop during a spot notice (`test_notice_buyer_stop.py`) | A payer's stop and a pending payee stop competing at payments (`assert_payer_stop`) |
 | The maximum term after a late start (`test_maximum_term_late_start.py`) | A term end falling inside a period under `returned` |
 | Never delivered past the deadline (`test_undelivered.py`), on the setup-priced option | A payee's `delivery_end` with `delivered: false` at the Agreement's start, the setup charge returned whole (`assert_non_delivery_ruled`) |
-| The setup charge alone held (`test_setup_alone_held.py`) | The premature-stop penalty on a delivered deal's filing taking the setup charge (`assert_sellers_filing_ruled`) |
+| The setup charge alone held (`test_setup_alone_held.py`) | The premature-stop penalty on a delivered deal's filing taking the setup charge (`assert_payee_filing_ruled`) |
 | The site's end before the buyer's case (`test_site_end_unheard.py`) | A payee-signed surrender ruling, then a payee's revision against it with its stop on a part the payer stopped, and the Agreement's first penalty (`assert_payer_surrender_ruled`, `assert_payee_revision_ruled`) |
 | The contested case carrying both parties' evidence (`test_contested_evidence.py`) | Evidence envelopes stored and returned in a case's record, and an operator's ruling `[end_delivery, reverse]` on a part its payer stopped, with its extension (`assert_contested_evidence`, then the ruling's assertion) |
 | A case over a paid-out part (`test_paid_out_case.py`) | A filing over a stopped part holding nothing, `not_held` for `paid_out`, dismissed with `nothing_held` (`assert_paid_out_case_dismissed`) |
 
-with D6's ruling and D10's two bare-metal twins beside them. The rest stay lane-double
-evidence:
+with D6's ruling and D10's two bare-metal twins beside them. The never-delivered and
+setup-alone twins buy a setup-priced option, as their lane twins do, so the topology's VM
+storefront declares `setup = true` and publishes a setup-priced on-demand option beside
+its setup-free ones, and the payer's balance covers its setup charge; the live
+requirements in `e2e-tests/README.md` say so. The rest stay lane-double evidence:
 
 - the baseline's setup variant: the undelivered row and the setup charge alone held
   already run a setup-bearing mandate at the authority;

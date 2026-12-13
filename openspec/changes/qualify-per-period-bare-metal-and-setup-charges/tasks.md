@@ -1,0 +1,451 @@
+# Tasks
+
+Each section bumps the version of every package it changes, once per change, as
+[`package-versions.md`, "A version changes when its contents change"](../../../docs/guidance/repository/package-versions.md#a-version-changes-when-its-contents-change)
+asks; `make check-version-bumps`, which `change-workflow run pre-commit` runs, holds it.
+A chart's version changes when a file its package stores changes, and the umbrella's
+dependency entry names its subchart's version
+([`package-versions.md`](../../../docs/guidance/repository/package-versions.md)).
+
+Sections 1 to 8 are the local work. Sections 9 and 10 follow the coordinator's live run,
+which runs the modules sections 3 to 7 write at the minimum commits section 8 records
+(D2, D16).
+
+## 1. The bare-metal chart's payments example
+
+Delivers `helm/charts/bare-metal-storefront/examples/payments-values.yaml`, beside the
+Alkahest `production-values.yaml`. Implements D13 and D11's setup-priced example;
+requirement "The bare-metal storefront chart ships a payments example offering on-demand
+and spot" (`deployment-state`, added) and its three scenarios. Touches the example,
+`helm/charts/bare-metal-storefront/tests/test_render.py`,
+`helm/charts/bare-metal-storefront/Chart.yaml`, `helm/Chart.yaml` and
+`scripts/tests/test_committed_time_sources.py`.
+
+- [ ] 1.1 Write the example: the VM example's configuration block
+  (`helm/charts/storefront/examples/production-values.yaml`) in the bare-metal chart's
+  values shape — `arkhai.payments.v1` alone in live mode with its `service_identity`,
+  `rate_servicing.arkhai_payments` with `[charged, returned]` and `setup: true`, a
+  finite `default_max_duration_seconds`, and an on-demand and a spot clause in
+  `[pricing].settlements`, each with a `setup_amount`, `delivery_deadline_seconds` and a
+  dispute window covering that deadline plus the authority's fourteen-day minimum
+  filing window, the spot clause with `payee_notice_seconds` — every value a public
+  placeholder, no secret (the payments key and the `[[DisputeCredential]]` named as the
+  runtime Secret's entries in its header comment), and no `[Time]` (D13;
+  [`repository-content.md`](../../../docs/guidance/engineering/repository-content.md)).
+  Bump the bare-metal storefront chart's version and the umbrella's version and its
+  dependency entry for it, since examples ship with the chart. Verify (unit):
+  `scripts/tests/test_committed_time_sources.py` lists the example among the chart
+  examples and passes (`make test-release-tooling
+  TESTS=scripts/tests/test_committed_time_sources.py`).
+- [ ] 1.2 Render it and run the bare-metal storefront's own loader and startup check over
+  the rendered configuration under `BARE_METAL_STOREFRONT_PYTHON`, as the test does for
+  the Alkahest example (scenario "The payments example is rendered"). Verify (unit, the
+  chart render tests): the render succeeds and the startup check reports no problem.
+- [ ] 1.3 The publication check: from the rendered example's loaded configuration,
+  derive its recurring clauses through the bare-metal storefront's publication path
+  against a representative dispute authority advertising a fourteen-day minimum filing
+  window, under the example's own listing horizon, as the VM chart's publication probe
+  does (`helm/charts/storefront/tests/test_render.py`), and assert
+  an on-demand and a spot option published, each with the clause's setup amount,
+  delivery deadline, a dispute window covering it plus the minimum filing window, and
+  `charged` and `returned`, no clause refused (scenario "The payments example publishes
+  both recurring options with a setup charge"). Verify (unit, the chart render tests).
+- [ ] 1.4 Verify the section: `make -C helm test-render` with
+  `BARE_METAL_STOREFRONT_PYTHON` set (`make init-bare-metal-storefront`), the Alkahest
+  example's existing render checks passing unchanged (scenario "The Alkahest example is
+  unchanged"), and `change-workflow run pre-commit
+  qualify-per-period-bare-metal-and-setup-charges` passing. End-to-end: none; no
+  pipeline lane or Helm scenario deploys a chart example, and none is owed: the render
+  test's startup and publication checks are the example's evidence.
+
+## 2. The bare-metal setup baseline lane row
+
+Delivers D10's lane twin for the bare-metal on-demand live twin: a whole-host deal on a
+setup-priced option, ended by the buyer's own stop, the setup charge kept for the seller
+and the started period charged, the buyer shown the setup charge it approves. Implements
+D10. Touches `domains/bare_metal/storefront/storefront.dev.toml`,
+`e2e-tests/tests/e2e/roles/scenarios/bare_metal/rate_servicing/` (a new
+`test_setup_baseline.py`, its conftest and the purchase driver it uses),
+`e2e-tests/tests/e2e/roles/scenarios/bare_metal/purchase_driver.py`,
+`e2e-tests/pyproject.toml` and `e2e-tests/README.md`, "Rate servicing rows".
+
+- [ ] 2.1 Declare `setup = true` in the bare-metal lane's
+  `[Settlement.rate_servicing.arkhai_payments]`
+  (`domains/bare_metal/storefront/storefront.dev.toml`), its comment saying it is a lane
+  fixture, as the VM lane's declaration states it
+  (`domains/vms/storefront/storefront.bob.lane.toml`). The setup-free rows publish
+  nothing more for it (D10). Verify: the bare-metal storefront's configuration tests that
+  read the lane file pass, and every existing `e2e_bare_metal_*` row's module still
+  collects (`pytest --collect-only -m "e2e_bare_metal_rate_servicing or
+  e2e_bare_metal_recurring_purchase or e2e_bare_metal_rate_dispute or
+  e2e_bare_metal_rate_watchdog"`).
+- [ ] 2.2 Add `bare_metal/rate_servicing/test_setup_baseline.py` under
+  `e2e_bare_metal_rate_servicing`: the recurring purchase's stages through the accepted
+  money with setup-priced `RateTerms`, as VM's `vms/rate_servicing/test_setup_baseline.py`
+  declares them, over a pool override whose one settlement prices a `setup_amount`
+  (the purchase driver gains that settlement beside its setup-free one); the buyer's
+  displayed money naming the setup charge, the two-part mandate approved, the buyer's
+  own `market bare-metal end` a minute into the first period, the rate part's payer
+  stop `charged` (`assert_payer_stop` on the rate part) and the setup part kept for
+  the seller, as the VM row asserts it; teardown; the seller's list showing the deal
+  ended. `test_bare_metal_recurring_purchase.py` stays setup-free (D10). Update
+  `e2e_bare_metal_rate_servicing`'s description in `e2e-tests/pyproject.toml` and the
+  README's "Rate servicing rows". Bump `e2e-tests`. Verify: the module collects, and
+  off a Compose lane it is a blocked skip naming lane time; `make
+  test-e2e-unit` passes.
+- [ ] 2.3 Verify the section: `make test-e2e-unit` (unit) and
+  `change-workflow run pre-commit qualify-per-period-bare-metal-and-setup-charges`
+  passing. End-to-end: `e2e_bare_metal_rate_servicing`, its new setup baseline among
+  its rows, and `e2e_bare_metal_recurring_purchase`, `e2e_bare_metal_rate_dispute` and
+  `e2e_bare_metal_rate_watchdog` under the lane's new declaration, which validation's
+  pipeline run must show passing.
+
+## 3. The live stages shared across the compute domains
+
+Delivers D14: the live stages in `e2e-tests/tests/e2e/roles/helpers/`, identifying a
+deal's parts by its terms, and the live requirements stated per domain. Implements D14
+and `test-compatibility`'s modified "Rate deals and dispute filings are verified live
+against a prepared topology", its scenario "The live stages serve both domains". Touches
+`e2e-tests/tests/e2e/roles/scenarios/vms/live/` (its `stages.py` moved out, its
+modules and conftest), `live_stages.py` in `e2e-tests/tests/e2e/roles/helpers/`,
+`e2e-tests/tests/unit/test_live_verification.py` and `e2e-tests/README.md`, "Live
+verification".
+
+- [ ] 3.1 Move `scenarios/vms/live/stages.py` to `helpers/live_stages.py`, leaving in
+  `scenarios/vms/live/` only what is VM's — its conftest's purchase driver and listing
+  wiring — and point every VM live module at the moved stages (D14). Make the stages
+  part-aware as the lanes' shared stages are (`helpers/rate_servicing_stages.py`,
+  `RateTerms.rate_part`): the rate part at the deal's `RateTerms.rate_part`, after a
+  setup `once` part where the option prices one; a snapshot holding exactly
+  `rate_part + 1` parts, the rate part carrying `rate` and a setup part grossing the
+  option's `setup_amount`; a missing, extra or wrong-kind part failing the stage's
+  assertion (13 F2, D14). Verify (unit): `tests/unit/test_live_verification.py` holds the
+  part identification over the payments kit's engine outputs for a one-part and a
+  two-part snapshot and its failure on a missing, an extra and a wrong-kind part; every
+  VM live module still collects and, with no external target, is a blocked skip naming
+  what is missing.
+- [ ] 3.2 State the live topology requirements in `e2e-tests/README.md`, "Live
+  verification", per compute domain — "a storefront serving the VM domain", "a
+  storefront serving the bare-metal domain", each on mock provisioning — never per
+  storefront program, and name the shared stages' new home (D14).
+- [ ] 3.3 Check whether the live cleanup's release of a module's reserved resources,
+  which `scenarios/vms/live/conftest.py`'s `purchase_cleanup` leaves to the lane's
+  cleanup, sends a lease-end report for a reservation the storefront does not hold and
+  so parks the storefront's lease-end destination (design, Open Questions). Record what
+  the check found in the task. Where it does, add resuming the storefront's lease-end
+  destination to the README's "What the caller owes between runs", or release through
+  a route the storefront answers, whichever the check shows the cleanup can reach;
+  where it does not, record that and close the open question in `design.md`.
+- [ ] 3.4 Verify the section: `make test-e2e-unit` (unit), every module under
+  `e2e_vm_live_rate_servicing` and `e2e_vm_live_dispute` collecting and skipping blocked
+  with no external target, and `change-workflow run pre-commit
+  qualify-per-period-bare-metal-and-setup-charges` passing. End-to-end:
+  `e2e_vm_live_rate_servicing` and `e2e_vm_live_dispute`, run only by the coordinator;
+  no pipeline lane runs them, and every lane marker is untouched.
+
+## 4. The VM live payment twins
+
+Delivers D5's two live twins that file nothing: the buyer's stop during a spot notice,
+and the term end inside a period after a late start. Implements D5 and the modified live
+requirement's two bullets for them. Touches `e2e-tests/tests/e2e/roles/scenarios/vms/live/`
+(`test_notice_buyer_stop.py`, `test_maximum_term_late_start.py`),
+`live_stages.py` in `e2e-tests/tests/e2e/roles/helpers/`, `e2e-tests/pyproject.toml` and
+`e2e-tests/README.md`, "Live verification".
+
+- [ ] 4.1 Add `vms/live/test_notice_buyer_stop.py` under `e2e_vm_live_rate_servicing`,
+  the twin of `vms/rate_servicing/test_notice_buyer_stop.py` in the live verification
+  form: on a spot deal, the seller's notice through the typed seller lifecycle client,
+  the buyer's own `market end` before the notice is due, then the snapshot polled past
+  the notice's instant and held to `assert_payer_stop`, with no payee stop (D5). Verify:
+  it collects, and with no external target it is a blocked skip naming what is missing.
+- [ ] 4.2 Add `vms/live/test_maximum_term_late_start.py` under
+  `e2e_vm_live_rate_servicing`, the twin of `vms/rate_servicing/test_maximum_term_late_start.py`:
+  the mock create gate held past the Agreement's start inside the delivery deadline,
+  released, and the authority's own `terms` stop at the Agreement's end, inside a
+  period, polled and held to the term end's assertion with `returned` (D5). It fails
+  naming the run's settings where the period, the deadline and the term leave no late
+  start inside a period. Verify: as 4.1.
+- [ ] 4.3 Update `e2e_vm_live_rate_servicing`'s description in `e2e-tests/pyproject.toml`
+  and the README's table and requirements for the two modules, the run's balance
+  covering each. Bump `e2e-tests` if no earlier section of the change has.
+- [ ] 4.4 Verify the section: `make test-e2e-unit` (unit), the two modules
+  collecting and skipping blocked with no external target, and `change-workflow run
+  pre-commit qualify-per-period-bare-metal-and-setup-charges` passing. End-to-end:
+  `e2e_vm_live_rate_servicing`'s two new modules, run only by the coordinator; no
+  pipeline lane runs them.
+
+## 5. The VM live setup twins
+
+Delivers D5's two twins on the setup-priced option: a never-delivered deal's setup
+charge returned, and the premature-stop penalty taking the setup charge alone held.
+Implements D5, D9 and D11's evidence; the modified live requirement's two bullets and
+its scenario "A never-delivered deal's setup charge is returned live". Touches
+`e2e-tests/tests/e2e/roles/scenarios/vms/live/` (`test_undelivered.py`,
+`test_setup_alone_held.py`, the conftest's setup-priced option),
+`live_stages.py` in `e2e-tests/tests/e2e/roles/helpers/`, `e2e-tests/pyproject.toml` and
+`e2e-tests/README.md`, "Live verification".
+
+- [ ] 5.1 Give the VM live conftest a setup-priced on-demand option for the two modules,
+  bought from the topology's VM storefront, and state in the README's requirements that
+  the storefront declares `setup = true` and publishes a setup-priced on-demand option
+  beside its setup-free ones, and that the buyer's balance covers its setup charge
+  (D5). Verify: a module asking for it collects.
+- [ ] 5.2 Add `vms/live/test_undelivered.py` under `e2e_vm_live_dispute`, the twin of
+  `vms/rate_servicing/test_undelivered.py`: on the setup-priced option, the mock create
+  job held at its gate past the delivery deadline, the storefront's own `delivery_end`
+  filing as the payee with `delivered: false` for the Agreement's start, the
+  authority's ruling polled until the case is closed and held, with the payment
+  snapshot, to `assert_non_delivery_ruled` — the setup charge returned whole and the
+  payer returned everything it paid (D5, D11). Verify: it collects, and with no
+  external target it is a blocked skip naming what is missing.
+- [ ] 5.3 Add `vms/live/test_setup_alone_held.py` under `e2e_vm_live_dispute`, the twin
+  of `vms/rate_dispute/test_setup_alone_held.py`: on the setup-priced option, the
+  storefront's administrator end a minute into the first period, before the rate part
+  has earned a period, the storefront's filing as the payee, and the authority's ruling
+  held to `assert_payee_filing_ruled`, the penalty taking the setup charge alone (D5,
+  D9). Verify: as 5.2.
+- [ ] 5.4 Update `e2e_vm_live_dispute`'s description in `e2e-tests/pyproject.toml` and
+  the README's table for the two modules.
+- [ ] 5.5 Verify the section: `make test-e2e-unit` (unit), the two modules
+  collecting and skipping blocked with no external target, and `change-workflow run
+  pre-commit qualify-per-period-bare-metal-and-setup-charges` passing. End-to-end:
+  `e2e_vm_live_dispute`'s two new modules, run only by the coordinator; no pipeline
+  lane runs them.
+
+## 6. The VM live dispute twins
+
+Delivers D5's three dispute twins and D6's second policy behaviour: the site's end before
+the buyer's case, the contested case carrying both parties' evidence, and a case over a
+paid-out part. Implements D5, D6 and D9; the modified live requirement's three bullets,
+its ruling-policy and short-filing-window paragraphs, and its scenarios "A contested
+case carries both parties' evidence live" and "A paid-out case is unproven on a
+production-shaped window". Touches `e2e-tests/tests/e2e/roles/scenarios/vms/live/`
+(`test_site_end_unheard.py`, `test_contested_evidence.py`, `test_paid_out_case.py`, the
+conftest), `live_stages.py` in `e2e-tests/tests/e2e/roles/helpers/`,
+`e2e-tests/tests/unit/test_live_verification.py`, `e2e-tests/pyproject.toml` and
+`e2e-tests/README.md`, "Live verification".
+
+- [ ] 6.1 Add `vms/live/test_site_end_unheard.py` under `e2e_vm_live_dispute`, the twin of
+  `vms/rate_dispute/test_site_end_unheard.py`: with event delivery and the storefront's
+  loops held, the site's operator terminates the lease through the provisioning
+  service's administrator API once the first period's earnings are held; the buyer's
+  `market end --end-now-regardless` a minute later; the payee-signed claim's ruling
+  polled and held to `assert_payer_surrender_ruled`; one event-delivery step and one
+  servicing step filing the payee's revision; its ruling held to
+  `assert_payee_revision_ruled` (D5). It needs the advertisement's mechanical
+  `revisions`, read as the revision module reads it, unproven naming the requirement
+  without it. Verify: it collects, and with no external target it is a blocked skip
+  naming what is missing.
+- [ ] 6.2 Add `vms/live/test_contested_evidence.py` under `e2e_vm_live_dispute`, the twin
+  of `vms/rate_dispute/test_contested_evidence.py`: the buyer's watchdog in the
+  harness's process, its probe programmed, stopping the part; the buyer's filing
+  carrying the watchdog's observation in the `market_evidence` envelope; the
+  storefront's contest; the record held to `assert_contested_evidence` and the policy's
+  ruling to `assert_payer_stopped_case_ruled` — a delivery end and a reverse, no stop
+  (D5, D6). State the ruling policy's two behaviours in the README's "Ruling policy"
+  requirement: on a running part, a delivery end, a `stop` returning its period and a
+  `reverse`; on a part its payer stopped, a delivery end and a `reverse` with no `stop`
+  (D6). With no ruling at the bound, the ruling is unproven naming the policy
+  requirement, as the contested case's is. Verify: as 6.1.
+- [ ] 6.3 Add `vms/live/test_paid_out_case.py` under `e2e_vm_live_dispute`, the twin of
+  `vms/rate_dispute/test_paid_out_case.py`: the buyer's own stop a minute into the first
+  period, the snapshot polled until the stopped part pays out at its `releaseAt`, then
+  the buyer's filing held to `assert_paid_out_case_dismissed` (D5). Before its holds and
+  anything it buys, it reads the advertisement of the authority the buyer's registry
+  recommends and is a blocked skip naming the short-filing-window requirement when the
+  advertised minimum filing window, beside the delivery deadline, puts the release past
+  what the run's term and poll bound allow (D9; scenario "A paid-out case is unproven on
+  a production-shaped window"). State the requirement in the README. Verify (unit):
+  `tests/unit/test_live_verification.py` holds the window check unmet and met; the module
+  collects and skips blocked with no external target.
+- [ ] 6.4 Update `e2e_vm_live_dispute`'s description in `e2e-tests/pyproject.toml` and the
+  README's table for the three modules, and what the caller owes between runs: a case
+  a module left open closed, the paid-out module's part left to pay out.
+- [ ] 6.5 Verify the section: `make test-e2e-unit` (unit), the three modules
+  collecting and skipping blocked with no external target, and `change-workflow run
+  pre-commit qualify-per-period-bare-metal-and-setup-charges` passing. End-to-end:
+  `e2e_vm_live_dispute`'s three new modules, run only by the coordinator; no pipeline
+  lane runs them.
+
+## 7. The bare-metal live twins
+
+Delivers D10's two bare-metal live scenarios, each bought by a default buyer through
+`market bare-metal buy`. Implements D10 and the modified live requirement's bare-metal
+bullets and its scenario "A bare-metal deal is bought and stopped live". Touches
+`e2e-tests/tests/e2e/roles/scenarios/bare_metal/live/` (new: `__init__.py`,
+`conftest.py`, `test_buyer_stop.py`, `test_preemption.py`), `e2e-tests/pyproject.toml`
+(a new marker, `e2e_bare_metal_live_rate_servicing`), `e2e-tests/Makefile`'s comment on
+the live modules, and `e2e-tests/README.md`, "Live verification".
+
+- [ ] 7.1 Add the bare-metal live conftest: the bare-metal purchase driver on wall time
+  against the run's external payments target, its listing published by the topology's
+  bare-metal storefront from the payments example's declaration (D13), buying through
+  `market bare-metal buy`, the prerequisites the VM live conftest checks, and the
+  cleanup that reclaims the host's access (D10, D14). Verify: a module using it collects.
+- [ ] 7.2 Add `bare_metal/live/test_buyer_stop.py` under
+  `e2e_bare_metal_live_rate_servicing`, the twin of section 2's
+  `bare_metal/rate_servicing/test_setup_baseline.py`: the setup-priced on-demand option,
+  the buyer's own `market bare-metal end`, and the snapshot held to `assert_payer_stop`
+  on the rate part and the setup part kept for the seller, as the lane twin holds it,
+  through the shared stages' part identification (D10, D14). Verify: it collects, and
+  with no external target it is a blocked skip naming what is missing.
+- [ ] 7.3 Add `bare_metal/live/test_preemption.py` under
+  `e2e_bare_metal_live_rate_servicing`, the twin of
+  `bare_metal/rate_servicing/test_preemption.py`: a setup-free spot option, the
+  bare-metal storefront's notice through the typed seller lifecycle client, and the
+  snapshot held to `assert_payee_stop_pending` then `assert_payee_stop` (D10). Verify:
+  as 7.2.
+- [ ] 7.4 Register `e2e_bare_metal_live_rate_servicing` in `e2e-tests/pyproject.toml`,
+  in no lane; add the two modules and the bare-metal storefront's requirements to the
+  README's "Live verification", its balance covering a term's price and the setup
+  charge (D10).
+- [ ] 7.5 Verify the section: `make test-e2e-unit` (unit), both modules
+  collecting and skipping blocked with no external target, and `change-workflow run
+  pre-commit qualify-per-period-bare-metal-and-setup-charges` passing. End-to-end:
+  `e2e_bare_metal_live_rate_servicing`, run only by the coordinator; no pipeline lane
+  runs it.
+
+## 8. The evidence requirements recorded
+
+Records D2's evidence requirements for the coordinator. Implements D2. Touches
+`openspec/changes/qualify-per-period-bare-metal-and-setup-charges/design.md`, "Evidence
+requirements".
+
+- [ ] 8.1 Fill each row's minimum commit in `design.md`'s evidence requirements table
+  with the commit that gave its module its final form — the commit of the section that
+  wrote it, or of section 3 for `test_buyer_contested_case.py` — and correct a module's
+  path where a section named it otherwise (D2). A later commit that changes a module,
+  a triage fix among them, moves its row's minimum commit, and that commit records it.
+  Verify: every row but D7's names a commit on this branch that holds its module.
+- [ ] 8.2 Verify the section: `change-workflow run pre-commit
+  qualify-per-period-bare-metal-and-setup-charges` passing. End-to-end: none; the
+  section records the requirements the coordinator's run reads.
+
+## 9. The coordinator's live evidence
+
+Records D2's evidence, D6's ruling and D7's mechanical-remedy evidence. Implements D2,
+D6, D7 and D9, and the live half of `test-compatibility`'s modified "Rate deals and
+dispute filings are verified live against a prepared topology". Touches
+`docs/attachments/qualify-per-period-bare-metal-and-setup-charges/`, which the
+coordinator writes, and the design's evidence requirements table.
+
+- [ ] 9.1 The coordinator prepares a topology meeting the README's requirements, runs
+  the modules of the evidence requirements table at or after their minimum commits,
+  and writes `live-verification.md` in
+  `docs/attachments/qualify-per-period-bare-metal-and-setup-charges/`:
+  a sanitized summary naming no host, project or path, the commit it ran, and each
+  observation made, failed or unproven naming the requirement; and its evidence that
+  the authority production options name rules a seller's filing without a person (D2,
+  D7). This section's session runs no live scenario: it takes the evidence in good
+  faith, confirms it is present, public-safe and names each observation's outcome, and
+  commits it if the coordinator left it uncommitted. Without it the session stops, the
+  change waiting on it.
+- [ ] 9.2 Record each observation's outcome against the evidence requirements table, and
+  apply D9: every row but the paid-out case's made; the paid-out case made or unproven
+  naming its requirement; a failure on the site's end before the buyer's case or the
+  setup charge alone held goes to section 10; any other failure goes to the round's
+  triage, returning to the change that owns the code (D9). Verify: the table names an
+  outcome for every row.
+- [ ] 9.3 Verify the section: `make check-public-content` on the staged summary and
+  `change-workflow run pre-commit qualify-per-period-bare-metal-and-setup-charges`
+  passing. End-to-end: the modules of the evidence requirements table, run by the
+  coordinator; no pipeline lane runs them.
+
+## 10. The mediation double held to the authority's output
+
+Delivers D9's correction of the double's own arithmetic on the two lane rows whose
+assertion holds it, against the live outputs section 9 records. Implements D9. Touches,
+only where a live output differs, `tools/mediation-lane-double`, the shared assertions in
+`e2e-tests/tests/e2e/roles/helpers/producer_assertions.py` and their unit tests; and,
+whatever the outputs, the descriptions that call these rows unqualified:
+`e2e-tests/pyproject.toml` and `e2e-tests/README.md`, "Rate-deal disputes".
+
+- [ ] 10.1 For the site's end before the buyer's case: where the live revision's reversal
+  of the period the payer's stop charged beyond the site's end differs from the lane
+  double's, correct the double's stop rule over the payments engine and
+  `assert_payee_revision_ruled`'s expectation to the authority's output, with unit tests
+  of each, and run the lane rows in both compute lanes; where it matches, record that.
+  Either way, state the reversal as qualified against the dispute authority in the
+  marker descriptions and the README (D9).
+- [ ] 10.2 For the setup charge alone held: the same for the penalty's rule taking a
+  delivered deal's setup charge, the double's penalty rule and the assertion, and for
+  `test_penalty_above_holdings.py`, which the same rule rules (D9).
+- [ ] 10.3 Verify the section: the double's tests (`make test-mediation-lane-double`,
+  unit and library integration) and `make test-e2e-unit` (unit) where code
+  changed, and `change-workflow run pre-commit
+  qualify-per-period-bare-metal-and-setup-charges` passing. End-to-end:
+  `e2e_vm_rate_dispute` and `e2e_bare_metal_rate_dispute`, which validation's pipeline
+  run must show passing.
+
+## 11. Closeout
+
+- [ ] 11.1 Comment hygiene: run `change-workflow check change-names
+  qualify-per-period-bare-metal-and-setup-charges`, `change-workflow check
+  task-references qualify-per-period-bare-metal-and-setup-charges` and `make
+  check-comment-hygiene`, and read the comments the change added in `e2e-tests`,
+  `helm/charts/bare-metal-storefront`, `domains/bare_metal/storefront` and
+  `tools/mediation-lane-double`; any finding returns the change to implementation.
+- [ ] 11.2 Import placement: check the imports the change added in `e2e-tests`,
+  `helm/charts/bare-metal-storefront/tests` and `tools/mediation-lane-double`; one that
+  should move returns the change to implementation.
+- [ ] 11.3 Documentation compliance: re-check D1–D16 against
+  [`openspec/README.md`, "Documentation placement"](../../README.md#documentation-placement)
+  and the workflow's placement rules, and confirm each permanent document written
+  describes the current state with no wording relative to the change.
+- [ ] 11.4 Narrative compression: shorten completed-task notes to final behaviour,
+  material validation evidence, unresolved or deferred work, and permanent
+  destinations, moving any rationale into `design.md` first.
+- [ ] 11.5 Roadmap currency: in `docs/development/ROADMAP.md`, Goal 8 — remove this
+  change's gap row or restate what remains of it; reword the "Done when"'s live-evidence
+  clause to D5's rule and its bare-metal claim as D10 shows it; record mechanical
+  remedies met on the coordinator's evidence, or the row's block where it is not (D7);
+  correct the "Accepted limitations"' advisory time to rule (D15); add the unowned row
+  for a case over paid-out money observed live where it closed unproven (D9). Name the
+  update in the design promotion record.
+- [ ] 11.6 Campaign index currency: update this change's row in `openspec/changes/README.md`;
+  remove the two rows under converge's unowned work on the double's revision reversal
+  and setup penalty that section 10 retired (D9); run `make check-change-index`. Name
+  the update in the design promotion record.
+- [ ] 11.7 Packaging: run `make check-packaging` and resolve every failure; run `make
+  check-architecture-change CHANGE=qualify-per-period-bare-metal-and-setup-charges`.
+- [ ] 11.8 End-to-end pipeline: record the pipeline run the latest passing validation
+  gathered, its result, and the scenarios exercising the change — `e2e_bare_metal_rate_servicing`
+  with its setup baseline, the bare-metal rows under the lane's `setup = true`, and,
+  where section 10 changed the double, `e2e_vm_rate_dispute` and
+  `e2e_bare_metal_rate_dispute` — and name the live modules as the coordinator's
+  evidence, in no lane.
+- [ ] 11.9 Promotion: write the permanent documents and complete the design promotion
+  record:
+  - D1, D11: `docs/bare-metal-seller-quickstart.md`, a new "Offering on-demand and spot"
+    section, with the recommendation to price a setup charge and the payments example;
+    `docs/buyer-quickstart.md`, "7. On-demand and spot", both domains and the setup
+    charge; `docs/operator-handbook.md`, "Serving rate deals", both storefronts;
+    `openspec/specs/settlement-configuration/configuration.md`, "Settlement consumer
+    configuration and cutover".
+  - D2, D3: `docs/guidance/repository/qualification-evidence.md`, a section on how a
+    change gates on live evidence, in the wording the proposal's D2 line gives, and a
+    section on when a real-host run is owed, unless
+    `complete-real-provisioning-qualification` has written it, then confirmed;
+    `docs/development/TESTING.md`, "Live verification", the new modules, both domains
+    and the coordinator's evidence.
+  - D5, D9: `openspec/specs/test-compatibility/architecture.md`, "Payment evidence
+    ownership", which observations are live and which stay lane rows.
+  - D6, D10, D13, D14: through this change's deltas to `test-compatibility` and
+    `deployment-state`; `e2e-tests/README.md` as sections 3–7 wrote it.
+  - D7, D15: `openspec/specs/deal-lifecycle/architecture.md`, "External authorities" and
+    "Current limits"; `docs/operator-handbook.md`, "What each dispute outcome shows".
+  - D4, D8: `docs/development/ROADMAP.md`, Goal 8, as 11.5 writes it.
+  - D11: `openspec/specs/deal-lifecycle/spec.md`, through this change's delta.
+  - D12, D16: no permanent destination, as the proposal records.
+- [ ] 11.10 Guidance placement: read the guidance 11.9 wrote in
+  `docs/guidance/repository/qualification-evidence.md` against the layer test — a rule
+  of this repository, not engineering guidance — and run `make check-guidance`.
+- [ ] 11.11 Documentation citations: run `make check-doc-citations
+  CHANGE=qualify-per-period-bare-metal-and-setup-charges` and `change-workflow check
+  citations qualify-per-period-bare-metal-and-setup-charges` and resolve every match,
+  then `change-workflow openspec validate qualify-per-period-bare-metal-and-setup-charges
+  --strict`.
+- [ ] 11.12 Archival: `change-workflow openspec archive
+  qualify-per-period-bare-metal-and-setup-charges -y`, merging the deltas into
+  `deployment-state`, `deal-lifecycle` and `test-compatibility`; then read each merged
+  `spec.md` against what the change shipped and fix text behind it there.

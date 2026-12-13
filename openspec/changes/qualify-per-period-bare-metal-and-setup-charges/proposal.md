@@ -157,6 +157,14 @@ Compatibility, read against `marketplace-v0.4.0`, the newest release tag:
 - **Clients.** A released client is not owed compatibility with a later storefront
   (`docs/guidance/repository/package-versions.md`).
 
+## New paths
+
+The paths this change creates:
+
+- `helm/charts/bare-metal-storefront/examples/payments-values.yaml`
+- `e2e-tests/tests/e2e/roles/scenarios/bare_metal/live/`
+- `docs/attachments/qualify-per-period-bare-metal-and-setup-charges/`
+
 ## Permanent documentation impact
 
 - [ ] `docs/development/ARCHITECTURE.md`
