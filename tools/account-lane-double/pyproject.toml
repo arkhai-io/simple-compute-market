@@ -28,7 +28,7 @@ dev = [
     # The certificates the double issues are verified by the market's own
     # verifier, and its answers held to the contract vectors the kit publishes;
     # only the tests import it.
-    "arkhai-kit-identity>=0.7.0",
+    "arkhai-kit-identity==0.7.0",
     # A standard OAuth public client drives the code grant, refresh and
     # revocation.
     "authlib>=1.3",
