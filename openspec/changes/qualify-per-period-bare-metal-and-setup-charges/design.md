@@ -633,22 +633,22 @@ closeout, once the evidence settles what they may claim.
 ## Evidence requirements
 
 Each observation, the module that makes it, and the minimum commit holding the module
-in the form it needs (D2). Modules are named provisionally for planning; every minimum
-commit is this change's commit giving the module its final form, filled in at
-implementation.
+in the form it needs (D2): this change's commit giving the module its final form. A row
+is a module's; a module making more than one observation logs each by name at its end
+(`helpers/qualification.py`).
 
 | Observation | Module | Lane twin | Minimum commit | At closeout (D9) |
 |---|---|---|---|---|
-| The buyer's stop during a spot notice | `scenarios/vms/live/test_notice_buyer_stop.py` | `vms/rate_servicing/test_notice_buyer_stop.py` | this change's | must be made |
-| The term end inside a period after a late start | `scenarios/vms/live/test_maximum_term_late_start.py` | `vms/rate_servicing/test_maximum_term_late_start.py` | this change's | must be made |
-| A never-delivered deal's setup charge returned | `scenarios/vms/live/test_undelivered.py` | `vms/rate_servicing/test_undelivered.py` | this change's | must be made |
-| The penalty taking the setup charge alone held | `scenarios/vms/live/test_setup_alone_held.py` | `vms/rate_dispute/test_setup_alone_held.py` | this change's | must be made |
-| The surrender ruling and the payee's revision after the site's unheard end | `scenarios/vms/live/test_site_end_unheard.py` | `vms/rate_dispute/test_site_end_unheard.py` | this change's | must be made |
-| Both parties' evidence in a contested case, ruled on a payer-stopped part | `scenarios/vms/live/test_contested_evidence.py` | `vms/rate_dispute/test_contested_evidence.py` | this change's | must be made |
-| A case over a paid-out part dismissed | `scenarios/vms/live/test_paid_out_case.py` | `vms/rate_dispute/test_paid_out_case.py` | this change's | may close unproven, tabled |
-| An operator's ruling of the buyer's contested case (D6) | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | this change's (D14 reshapes it) | must be made |
-| A bare-metal on-demand deal on a setup-priced option bought and stopped | `scenarios/bare_metal/live/test_buyer_stop.py` | `bare_metal/rate_servicing/test_setup_baseline.py` | this change's | must be made |
-| A bare-metal spot deal preempted | `scenarios/bare_metal/live/test_preemption.py` | `bare_metal/rate_servicing/test_preemption.py` | this change's | must be made |
+| The buyer's stop during a spot notice | `scenarios/vms/live/test_notice_buyer_stop.py` | `vms/rate_servicing/test_notice_buyer_stop.py` | `3a5ce580a` | must be made |
+| The term end inside a period after a late start | `scenarios/vms/live/test_maximum_term_late_start.py` | `vms/rate_servicing/test_maximum_term_late_start.py` | `3a5ce580a` | must be made |
+| A never-delivered deal's setup charge returned | `scenarios/vms/live/test_undelivered.py` | `vms/rate_servicing/test_undelivered.py` | `ab2ad3e3e` | must be made |
+| The penalty taking the setup charge alone held | `scenarios/vms/live/test_setup_alone_held.py` | `vms/rate_dispute/test_setup_alone_held.py` | `ab2ad3e3e` | must be made |
+| The surrender ruling and the payee's revision after the site's unheard end | `scenarios/vms/live/test_site_end_unheard.py` | `vms/rate_dispute/test_site_end_unheard.py` | `8139d6f90` | must be made |
+| Both parties' evidence in a contested case, ruled on a payer-stopped part | `scenarios/vms/live/test_contested_evidence.py` | `vms/rate_dispute/test_contested_evidence.py` | `8139d6f90` | must be made |
+| A case over a paid-out part dismissed | `scenarios/vms/live/test_paid_out_case.py` | `vms/rate_dispute/test_paid_out_case.py` | `8139d6f90` | may close unproven, tabled |
+| An operator's ruling of the buyer's contested case (D6) | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | `977ac2f20` (D14 reshapes it) | must be made |
+| A bare-metal on-demand deal on a setup-priced option bought and stopped | `scenarios/bare_metal/live/test_buyer_stop.py` | `bare_metal/rate_servicing/test_setup_baseline.py` | `1415501c7` | must be made |
+| A bare-metal spot deal preempted | `scenarios/bare_metal/live/test_preemption.py` | `bare_metal/rate_servicing/test_preemption.py` | `1415501c7` | must be made |
 | The authority production options name rules a seller's filing without a person (D7) | none: the coordinator's evidence | — | — | must be made |
 
 The earlier VM observations — the buyer's stop, funds running out, the preemption, the

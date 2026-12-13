@@ -853,15 +853,39 @@ Records D2's evidence requirements for the coordinator. Implements D2. Touches
 `openspec/changes/qualify-per-period-bare-metal-and-setup-charges/design.md`, "Evidence
 requirements".
 
-- [ ] 8.1 Fill each row's minimum commit in `design.md`'s evidence requirements table
+- [x] 8.1 Fill each row's minimum commit in `design.md`'s evidence requirements table
   with the commit that gave its module its final form — the commit of the section that
   wrote it, or of section 3 for `test_buyer_contested_case.py` — and correct a module's
   path where a section named it otherwise (D2). A later commit that changes a module,
   a triage fix among them, moves its row's minimum commit, and that commit records it.
   Verify: every row but D7's names a commit on this branch that holds its module.
-- [ ] 8.2 Verify the section: `change-workflow run pre-commit
+  Done: the ten rows name the commit that last changed each module, the section that
+  wrote it — `3a5ce580a` (section 4) for the notice and late-start modules,
+  `ab2ad3e3e` (5) for the two setup twins, `8139d6f90` (6) for the three dispute twins,
+  `1415501c7` (7) for both bare-metal modules — and `977ac2f20` (section 3) for
+  `test_buyer_contested_case.py`; every module path in the table is the one its section
+  wrote, so none was corrected. Checked: each commit is an ancestor of `HEAD` and holds
+  its module (`git merge-base --is-ancestor`, `git cat-file -e`), and each module is
+  byte-identical between its commit and `HEAD`. Shared code an earlier-committed
+  module runs changed after its commit, none of it moving a row: the VM live
+  conftest's `deal_driver` takes `live_rate_terms` (section 5), equal to the run's terms
+  for a setup-free row, and its driver class from `purchase_driver_type` (section 6),
+  whose default is the same driver; `funded_buyer` adds the setup charge (section 5),
+  zero for a setup-free row; `LiveDispute07`'s authority check is factored out and it
+  sets `_ready_to_file` (section 5), and `LiveRateState` gains fields (sections 4 and 5),
+  neither read by the earlier modules; `RateTerms` changes only its docstring. Section 7
+  changes nothing an earlier VM module runs. A coordinator's run from `HEAD` runs every
+  module in a form at least its row's. A row is a module's: the contested evidence logs
+  two observations and `test_buyer_contested_case.py` three, each under its one row, the
+  intro paragraph saying so; whether a row's closeout outcome must name each is for
+  triage, before the coordinator's run (9.2). The earlier change's modules
+  (`test_term_end.py`, `test_seller_filing.py`, `test_earlier_evidence.py`) run stages
+  sections 4–6 changed; D2 owes them no row.
+- [x] 8.2 Verify the section: `change-workflow run pre-commit
   qualify-per-period-bare-metal-and-setup-charges` passing. End-to-end: none; the
   section records the requirements the coordinator's run reads.
+  Done: `change-workflow run pre-commit qualify-per-period-bare-metal-and-setup-charges`
+  passed (the inert paths' checks alone). End-to-end scenarios confirmed: none.
 
 ## 9. The coordinator's live evidence
 
