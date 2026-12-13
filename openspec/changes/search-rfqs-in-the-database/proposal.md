@@ -2,22 +2,32 @@
 
 ## Why
 
-`add-buyer-compute-rfqs` filters RFQs as the registry filters listings: status in SQL, the
-configured filters in Python over every open record. On a public registry anyone can search
-without signing, so every search pays for every open RFQ, and a flood of RFQs slows search for
-every reader. RFQs can launch without this, at the volumes an admitted registry sees, but not
-grow without it.
-
-RFQs name regions by ISO 3166-1 and UN M49 codes, matched hierarchically. Listings name their
-region as free text, so an RFQ and the supply that could meet it are matched only where the two
-happen to agree.
+RFQ search reads and evaluates every open RFQ: the registry selects open RFQs in SQL and
+evaluates the RFQ declaration's filters in Python over each stored body. RFQ writes grant to
+any authenticated account on a write-gated registry and to any signed key on an ungated one,
+so whoever posts sets what every search pays for, and a flood of RFQs slows search for every
+reader. Goal 9 accepts that limitation until this change closes out.
 
 ## What Changes
 
-- **RFQ search filters in the database**, with the indexes it needs, so a search's cost does
-  not grow with the number of open RFQs that do not match it.
-- **Listings name regions by the same codes as RFQs**, so the two match, unless
-  `add-buyer-compute-rfqs` already moved them.
+- **RFQ search is narrowed in the database and decided by the evaluator.** One fixed table
+  holds each RFQ's search values, written by the evaluator's own path resolution for the paths
+  the declaration's filters read. A filtered search asks it for a superset of the matches, and
+  the registry's filter evaluator decides each candidate, its count and its page, so a search's
+  cost follows what matches rather than how many RFQs are open.
+- **No migration per field or domain.** A new requirement, field or listing schema adds rows,
+  never columns.
+- **The values follow the declaration.** A registry rebuilds them at startup, before any RFQ
+  route is served, whenever they were built under another declaration, which also fills them for
+  RFQs stored before the upgrade.
+- **Both databases.** One portable path on SQLite and PostgreSQL.
+
+## Non-Goals
+
+- Listing search, and the indexing `index-registry-filters` keeps deferred.
+- Listing regions, which `name-listing-regions-by-code` owns.
+- Any change to what a search returns, to its paging, or to the RFQ wire.
+- One registry serving several RFQ kinds.
 
 ## Capabilities
 
@@ -27,14 +37,18 @@ None.
 
 ### Modified Capabilities
 
-- `registry-discovery`: database-side RFQ filtering; listing regions as codes.
-- `buyer-compute-rfqs`: search semantics unchanged, cost bounded.
+- `buyer-compute-rfqs`: RFQ search narrowed in the database and decided by the evaluator; the
+  search values and their rebuild.
+- `registry-discovery`: the measured activation contract of indexed execution governs listing
+  filters.
 
 ## Dependencies and Related Changes
 
-- Depends on `add-buyer-compute-rfqs`.
-- `index-registry-filters` holds the deferred, measured design for indexing listing filters on
-  PostgreSQL. Whether this change shares or precedes that design is its first open question.
+- None gating. `add-buyer-compute-rfqs`, which it followed, was archived on 2026-12-10.
+- `name-listing-regions-by-code` was split from this change's design (D6) and is independent.
+- `index-registry-filters` keeps listing indexing deferred; this change's narrowing is
+  expressed over the evaluator's criteria so it may be reused there.
+- `migrate-registry-to-postgres` holds a note on running registry code inside PostgreSQL (D3).
 
 ## Permanent documentation impact
 
@@ -43,7 +57,28 @@ None.
 - [ ] New subsystem specification
 - [ ] No permanent documentation change
 
+The engineering guidance gains a principle (D2).
+
 ### Knowledge to promote
 
-- D1: database-side RFQ filtering to `registry-discovery` and `buyer-compute-rfqs`.
-- D2: shared region codes to `registry-discovery`.
+"The companion" below is `openspec/specs/buyer-compute-rfqs/architecture.md`.
+
+- D1: RFQ search apart from listings to `openspec/specs/registry-discovery/spec.md`, "Pushdown
+  remains semantic rather than physical", and the companion's "Searching in the seller's
+  direction" and "Current limits".
+- D2: narrowing in the database and deciding in the evaluator to `buyer-compute-rfqs`' spec and
+  the companion; the principle that one interpreter is definitive for data several components
+  interpret — a single source of truth, the definitive answer never split between components,
+  one party's definition definitive where several process the same data — to
+  `docs/guidance/engineering/implementation.md`, a new section; the owner's preference of
+  maintainability over speed at the current scale to the companion, as D2's stated trade-off.
+- D3: the search values table and its storage adapter to `buyer-compute-rfqs`' spec and the
+  companion, a new "Search in the database".
+- D4: one portable path to the companion, "Search in the database".
+- D5: the rebuild at startup and its marker to `buyer-compute-rfqs`' spec and the companion,
+  "Search in the database".
+- D6: the split to `openspec/changes/README.md`, Goal 9's campaign, and
+  `docs/development/ROADMAP.md`, Goal 9's gap table.
+- D7: no declaration column to the companion, "Search in the database".
+- D8: the superset property and the cost count to `openspec/specs/buyer-compute-rfqs/testing.md`.
+- Goal 9: the lifted limitation to `docs/development/ROADMAP.md`, Goal 9.
