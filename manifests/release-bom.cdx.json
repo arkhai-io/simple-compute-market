@@ -1,0 +1,996 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "lifecycles": [
+      {
+        "phase": "post-build"
+      }
+    ],
+    "component": {
+      "type": "application",
+      "bom-ref": "marketplace",
+      "name": "marketplace",
+      "version": "0.5.0",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/arkhai-io/simple-compute-market"
+        }
+      ],
+      "properties": [
+        {
+          "name": "arkhai:bom-layout",
+          "value": "1"
+        },
+        {
+          "name": "arkhai:source-revision",
+          "value": "46525572d0d52bcb594fc096a7d7ba1c513e0ae7"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-injected-time",
+      "name": "arkhai-injected-time",
+      "version": "0.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cb110a97f2352f4746cba0c481bc668a37d7a7d14469ccbe015702090f75172d"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-injected-time@0.1.0?file_name=arkhai_injected_time-0.1.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-keyset-aead",
+      "name": "arkhai-keyset-aead",
+      "version": "0.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ad20d800f72cc77163ec0634e973166c4cc23d88e5429e9eb00f20fda34480ac"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-keyset-aead@0.1.0?file_name=arkhai_keyset_aead-0.1.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-request-replay",
+      "name": "arkhai-request-replay",
+      "version": "0.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f8f2fd8252e5405b1c50edbce20d91df34f05d68d748b234159b7ad6e8af5345"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-request-replay@0.1.0?file_name=arkhai_request_replay-0.1.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-eventing",
+      "name": "arkhai-eventing",
+      "version": "0.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5ae93ea1918f8596f78afe664f5930e15caef0c04b4ca964ec232fadd572d6c2"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-eventing@0.1.0?file_name=arkhai_eventing-0.1.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-schema-migrations",
+      "name": "arkhai-kit-schema-migrations",
+      "version": "0.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "68240fba422a020e904fbc0d16e75e6bc0f7757aae59fb30364789adbec52151"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-schema-migrations@0.2.0?file_name=arkhai_kit_schema_migrations-0.2.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-identity",
+      "name": "arkhai-kit-identity",
+      "version": "0.8.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9b2cb64a3561c1ecc1198f994d3aa424c1e466289dc8247693df66a613849091"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-identity@0.8.0?file_name=arkhai_kit_identity-0.8.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-authenticated-requests",
+      "name": "arkhai-kit-authenticated-requests",
+      "version": "0.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "73e37dec42dc3854fda9e112e104b726a04c69e57170030beb8132d5215a9f21"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-authenticated-requests@0.2.0?file_name=arkhai_kit_authenticated_requests-0.2.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-deal-lifecycle-contracts",
+      "name": "arkhai-kit-deal-lifecycle-contracts",
+      "version": "0.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "98b1e7defd3930b4695f88dd5f90f5eb59413a9a87559d5915886ebd65a5d7d2"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-deal-lifecycle-contracts@0.4.0?file_name=arkhai_kit_deal_lifecycle_contracts-0.4.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-deal-lifecycle",
+      "name": "arkhai-kit-deal-lifecycle",
+      "version": "0.6.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5c393f9f5d2aedfdaa0f3979e4b25a93a53f0b2ebdd90ea98c02ecf6b9995e1c"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-deal-lifecycle@0.6.0?file_name=arkhai_kit_deal_lifecycle-0.6.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-deal-lifecycle-client",
+      "name": "arkhai-kit-deal-lifecycle-client",
+      "version": "0.3.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a01870d57685094f395296405a0ef095270959fd0edb2802203767bf1bc98e52"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-deal-lifecycle-client@0.3.0?file_name=arkhai_kit_deal_lifecycle_client-0.3.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-arkhai-mediation",
+      "name": "arkhai-kit-arkhai-mediation",
+      "version": "0.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f50d3b4c84055fd43019d3748b7da047b05e42aec76ec6bdcb9de94bf0931970"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-arkhai-mediation@0.4.0?file_name=arkhai_kit_arkhai_mediation-0.4.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-deal-lifecycle-buyer",
+      "name": "arkhai-kit-deal-lifecycle-buyer",
+      "version": "0.4.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "17b045b456bcb52781c9867afce18515cf1387d523ded51536e7149f5cca51e4"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-deal-lifecycle-buyer@0.4.0?file_name=arkhai_kit_deal_lifecycle_buyer-0.4.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-deal-servicing",
+      "name": "arkhai-kit-deal-servicing",
+      "version": "0.6.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9a4f3fba5feca1436e33b2ad7be48b420c9b90ea3ea02d1889825584f86e7b5e"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-deal-servicing@0.6.0?file_name=arkhai_kit_deal_servicing-0.6.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-core",
+      "name": "arkhai-core",
+      "version": "0.8.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "983d38bf188cd70cc2894b64481873f112e78a988fe45b674a0e4dd5e07ac45b"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-core@0.8.0?file_name=arkhai_core-0.8.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-settlement-runtime",
+      "name": "arkhai-kit-settlement-runtime",
+      "version": "0.9.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7e6113747aea03cc6307c6fd3e9df267c9a42a61aa967ad85eaeb8c356609d43"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-settlement-runtime@0.9.2?file_name=arkhai_kit_settlement_runtime-0.9.2-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-config",
+      "name": "arkhai-kit-config",
+      "version": "0.6.4",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2e4f423cc14616804752bf954bd9f6a16b5d728d59225682110e008678080d2a"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-config@0.6.4?file_name=arkhai_kit_config-0.6.4-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-alkahest",
+      "name": "arkhai-kit-alkahest",
+      "version": "0.14.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ea0686fc57886547ec033f9d24120ee3ee1c7c97a85b44d9f5e5fda2a9a463f1"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-alkahest@0.14.2?file_name=arkhai_kit_alkahest-0.14.2-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-policy",
+      "name": "arkhai-kit-policy",
+      "version": "0.7.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b8f08d569d83cdfdb4f4a994f2b0d25260a4d72dadacda196447b0efc9305416"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-policy@0.7.3?file_name=arkhai_kit_policy-0.7.3-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-negotiation-runtime",
+      "name": "arkhai-kit-negotiation-runtime",
+      "version": "0.6.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2f903084aad93cfd2feca62ca3b1723616902dd8f1942b993dd87f06d2aec923"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-negotiation-runtime@0.6.3?file_name=arkhai_kit_negotiation_runtime-0.6.3-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-arkhai-payments",
+      "name": "arkhai-kit-arkhai-payments",
+      "version": "0.10.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cc391c9718950fd19bbd26c219dd12d5b943876ca94ae157a3aa321941fc1b1c"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-arkhai-payments@0.10.2?file_name=arkhai_kit_arkhai_payments-0.10.2-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-core-registry-client",
+      "name": "arkhai-core-registry-client",
+      "version": "0.16.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "be39765953930f7dc40be2fd342e123561ae79589c5de28c63a635bca3c5890c"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-core-registry-client@0.16.0?file_name=arkhai_core_registry_client-0.16.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-delivery",
+      "name": "arkhai-kit-delivery",
+      "version": "0.3.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "97a6044c52a2a9ce26e460871710d0817bd85403e6f9d43fd734dee443c45b20"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-delivery@0.3.1?file_name=arkhai_kit_delivery-0.3.1-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-core-buyer",
+      "name": "arkhai-core-buyer",
+      "version": "0.11.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fa0434147c00b7a2d7b900e80457cda93e8ae62f94c940135a79b73a15db99fa"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-core-buyer@0.11.0?file_name=arkhai_core_buyer-0.11.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-capability-shape",
+      "name": "arkhai-kit-capability-shape",
+      "version": "0.3.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "960b2988ee45a84510a93b09b3781896a14396b061df4802b411557a184e3338"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-capability-shape@0.3.0?file_name=arkhai_kit_capability_shape-0.3.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-capability-admissibility",
+      "name": "arkhai-kit-capability-admissibility",
+      "version": "0.1.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dc2a1027c40203cb711a959008e2abdc16966677749890ce0d874601510d58db"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-capability-admissibility@0.1.1?file_name=arkhai_kit_capability_admissibility-0.1.1-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-resource-pools-contracts",
+      "name": "arkhai-kit-resource-pools-contracts",
+      "version": "0.7.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d511cb2456ea76c0fbcebbcaa249f13c81eefcc60334f00f207d478c9569bcbe"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-resource-pools-contracts@0.7.0?file_name=arkhai_kit_resource_pools_contracts-0.7.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-core-storefront",
+      "name": "arkhai-core-storefront",
+      "version": "0.21.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "872a01e8dfaa251200c139d18dce9095fc9e972b96b1b45460b597c214a2202c"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-core-storefront@0.21.0?file_name=arkhai_core_storefront-0.21.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-core-storefront-client",
+      "name": "arkhai-core-storefront-client",
+      "version": "0.31.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9efaba7260da0a88fb9e1465de80173d19fd469ff1362d6c032c3aabcc6f0b29"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-core-storefront-client@0.31.1?file_name=arkhai_core_storefront_client-0.31.1-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-resource-pools",
+      "name": "arkhai-kit-resource-pools",
+      "version": "0.13.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "17a96bf61b568fa6cc910a37b39aca704da26cf217a679ebf57455396068f2ea"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-resource-pools@0.13.0?file_name=arkhai_kit_resource_pools-0.13.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-site",
+      "name": "arkhai-kit-site",
+      "version": "0.15.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8a2413c9da3d5290e0879fc50ca48fad1896d5d6699316333e6a3ccdb805a89d"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-site@0.15.0?file_name=arkhai_kit_site-0.15.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-site-client",
+      "name": "arkhai-kit-site-client",
+      "version": "0.14.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "56bbdf1f1cfee735c84ea99612084b31b8926519a0190ffbc8789c5bb12539ba"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-site-client@0.14.1?file_name=arkhai_kit_site_client-0.14.1-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-capacity-publication",
+      "name": "arkhai-kit-capacity-publication",
+      "version": "0.14.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "abcfca65426c432d2b615f3c4333aafbb78aae90d01106be8c98525abbb0ff94"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-capacity-publication@0.14.0?file_name=arkhai_kit_capacity_publication-0.14.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-introduction-custody-contracts",
+      "name": "arkhai-kit-introduction-custody-contracts",
+      "version": "0.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "915429c204342346733470d1d37367b8171fa9cb629ad4bfd714780f11ea03b4"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-introduction-custody-contracts@0.1.0?file_name=arkhai_kit_introduction_custody_contracts-0.1.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-introduction-custody",
+      "name": "arkhai-kit-introduction-custody",
+      "version": "0.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e027fe419b2d17f18322f261f4dbdd96321c5dc345e02ad7e421f087ce48f585"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-introduction-custody@0.2.0?file_name=arkhai_kit_introduction_custody-0.2.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-core-registry",
+      "name": "arkhai-core-registry",
+      "version": "0.9.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8a52a3dd60e656129810f8e197d8899b094edb19ae02b2a81dd24736d0d2fb4e"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-core-registry@0.9.0?file_name=arkhai_core_registry-0.9.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-contact-exchange",
+      "name": "arkhai-kit-contact-exchange",
+      "version": "0.6.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9b1fb5baa39d64d536bd22f558d837b547f5198138c49102a35e2b5187aaa392"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-contact-exchange@0.6.2?file_name=arkhai_kit_contact_exchange-0.6.2-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-contact-exchange-storefront",
+      "name": "arkhai-kit-contact-exchange-storefront",
+      "version": "0.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "33729e9cf9c54ebd747ba4dd08a20a8aa574d58b4713c92b819420704a5b0355"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-contact-exchange-storefront@0.1.0?file_name=arkhai_kit_contact_exchange_storefront-0.1.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-fulfillment",
+      "name": "arkhai-kit-fulfillment",
+      "version": "0.9.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c20f3b6d64880e2bd67d880a964ec97f292d48d45262aba4ebdd5497a933e025"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-fulfillment@0.9.1?file_name=arkhai_kit_fulfillment-0.9.1-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-resource-pools-client",
+      "name": "arkhai-kit-resource-pools-client",
+      "version": "0.1.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a280d614a7d0557d3c61482a5e8bd491af82ef1377ffd3441fe5ef2ac57e04ff"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-resource-pools-client@0.1.1?file_name=arkhai_kit_resource_pools_client-0.1.1-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-storefront",
+      "name": "arkhai-kit-storefront",
+      "version": "0.13.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "47b949598b9d6a5c475dab73d9b3824869866410b380443192743d7a1e4ba24b"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-storefront@0.13.1?file_name=arkhai_kit_storefront-0.13.1-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-compute",
+      "name": "arkhai-compute",
+      "version": "0.5.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ce49e5e1ac3002f2d68b00c6c5191f39ac43f27f3d3bbd0ea183e051b5bb6976"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-compute@0.5.0?file_name=arkhai_compute-0.5.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-bare-metal",
+      "name": "arkhai-bare-metal",
+      "version": "0.16.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "36b502637ef2575e5d42ef00957e1bb9009472f630fbe83b21e36f6bd0109522"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-bare-metal@0.16.0?file_name=arkhai_bare_metal-0.16.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-delivery-apprise",
+      "name": "arkhai-kit-delivery-apprise",
+      "version": "0.2.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5c1c507bfd94cb7ee4b995cc85d02b31668610f874ee01c0e5318966e7a0ec5d"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-delivery-apprise@0.2.1?file_name=arkhai_kit_delivery_apprise-0.2.1-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-pool-overrides",
+      "name": "arkhai-kit-pool-overrides",
+      "version": "0.4.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0ce34f8b94eef639b47f66c713872c85d169a2a31171bc034d9fd228a421d553"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-pool-overrides@0.4.1?file_name=arkhai_kit_pool_overrides-0.4.1-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-compute-provisioning-contracts",
+      "name": "arkhai-compute-provisioning-contracts",
+      "version": "0.19.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f82d74823534735f99d68183a8e0d5a66f32a164c4dc5ee03870652aae3fbef3"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-compute-provisioning-contracts@0.19.0?file_name=arkhai_compute_provisioning_contracts-0.19.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-compute-delivery",
+      "name": "arkhai-compute-delivery",
+      "version": "0.3.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c490e4237dd9fcd8d69b3436033b865c6ef47f1c1b2d5dc0a3123c97cbe6646d"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-compute-delivery@0.3.1?file_name=arkhai_compute_delivery-0.3.1-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-compute-provisioning-client",
+      "name": "arkhai-compute-provisioning-client",
+      "version": "0.14.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5e7529923f0ea423331865b3d22c07bc3254d4d8424c0185ca0834695cea48f9"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-compute-provisioning-client@0.14.0?file_name=arkhai_compute_provisioning_client-0.14.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-bare-metal-storefront",
+      "name": "arkhai-bare-metal-storefront",
+      "version": "0.33.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cfbd65c97877af1b94b9f90fb5989423a991c2347c84421a574aac909770c36b"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-bare-metal-storefront@0.33.0?file_name=arkhai_bare_metal_storefront-0.33.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-compute-provisioning",
+      "name": "arkhai-compute-provisioning",
+      "version": "0.31.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ec10d9f2bc81e6890d862693e50e01c477c68d92e69e944ea4af267e220fd912"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-compute-provisioning@0.31.1?file_name=arkhai_compute_provisioning-0.31.1-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-compute-provisioning-ansible",
+      "name": "arkhai-compute-provisioning-ansible",
+      "version": "0.10.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "82e749cb1e3da1786184dd8ae2d2902833fc0191e9d95a798108bc92a18003eb"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-compute-provisioning-ansible@0.10.0?file_name=arkhai_compute_provisioning_ansible-0.10.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-bare-metal-provisioning-adapter",
+      "name": "arkhai-bare-metal-provisioning-adapter",
+      "version": "0.16.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d52ee49f82428e3043050ba0060e3cd799b1667da85004be2cbf25c5d5b3514a"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-bare-metal-provisioning-adapter@0.16.0?file_name=arkhai_bare_metal_provisioning_adapter-0.16.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-capability-pricing",
+      "name": "arkhai-kit-capability-pricing",
+      "version": "0.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "51cb0af6d594460f5da24a63ed65217e7fa846387da7719997f4dee8d2b6f7ec"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-capability-pricing@0.1.0?file_name=arkhai_kit_capability_pricing-0.1.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-vms",
+      "name": "arkhai-vms",
+      "version": "0.9.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "af17fc01df4db844e2b579408b6ba52ae889ff11de8830edc82e24b64a96a515"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-vms@0.9.0?file_name=arkhai_vms-0.9.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-vms-listings",
+      "name": "arkhai-vms-listings",
+      "version": "0.11.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0b69ec17dff9aa79fb41fe24ad38a0397d5a20cadd75d45fa76fb14c3ff6c585"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-vms-listings@0.11.0?file_name=arkhai_vms_listings-0.11.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-vms-negotiation",
+      "name": "arkhai-vms-negotiation",
+      "version": "0.7.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d39679e59cdb9504ae5dcd45377401435336794fd84413caec406a438b8591de"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-vms-negotiation@0.7.2?file_name=arkhai_vms_negotiation-0.7.2-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-vms-settlement",
+      "name": "arkhai-vms-settlement",
+      "version": "0.5.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7ad3d6eea607a0b79c6879424a4b717724a38d1fb221f09af5c39d8ac285024a"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-vms-settlement@0.5.0?file_name=arkhai_vms_settlement-0.5.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-vms-buyer",
+      "name": "arkhai-vms-buyer",
+      "version": "0.15.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9af21e829a9ff9d71c70a4000abc8672051fdf6918f78b5f54977b31254313ec"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-vms-buyer@0.15.0?file_name=arkhai_vms_buyer-0.15.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-vms-provisioning-operator-client",
+      "name": "arkhai-vms-provisioning-operator-client",
+      "version": "0.13.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "29676e9ca01d5c61409daa95d39c166374ca1f0cc1dd088c347f7058490e747c"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-vms-provisioning-operator-client@0.13.0?file_name=arkhai_vms_provisioning_operator_client-0.13.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-vms-provisioning-adapter",
+      "name": "arkhai-vms-provisioning-adapter",
+      "version": "0.22.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "eea6bfa16c09d05ba3b51218f0bab4294a3d714babc4c3ef9d327e58114668e2"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-vms-provisioning-adapter@0.22.0?file_name=arkhai_vms_provisioning_adapter-0.22.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-compute-provisioning-service",
+      "name": "arkhai-compute-provisioning-service",
+      "version": "0.30.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ba2514f4fd0e8b7373cfeb4e93e2ef27a1ce0dfc9976fdbf3a4d4642316542a1"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-compute-provisioning-service@0.30.1?file_name=arkhai_compute_provisioning_service-0.30.1-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-vms-storefront",
+      "name": "arkhai-vms-storefront",
+      "version": "0.32.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "13f534778cd04f37e1a0a82ad15e667f5c74c57556503202603c695f39c55b1d"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-vms-storefront@0.32.1?file_name=arkhai_vms_storefront-0.32.1-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-apicredits-domain",
+      "name": "arkhai-apicredits-domain",
+      "version": "0.11.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "69028d878dbf2f2a0baca2a05242582d239405782110d137af5561cb34761b7d"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-apicredits-domain@0.11.1?file_name=arkhai_apicredits_domain-0.11.1-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-apicredits-buyer",
+      "name": "arkhai-apicredits-buyer",
+      "version": "0.10.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "20b519387c6d02d59630c9b0a9114f6fdb8d89c9124e3a2ae457d8ca8e70d3fc"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-apicredits-buyer@0.10.0?file_name=arkhai_apicredits_buyer-0.10.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-apicredits-middleware",
+      "name": "arkhai-apicredits-middleware",
+      "version": "0.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "56dceabc31d6c18e37b79bcb54bbb47f237d3fb796d59e8578276a167cc2b48f"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-apicredits-middleware@0.2.0?file_name=arkhai_apicredits_middleware-0.2.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-apicredits-storefront",
+      "name": "arkhai-apicredits-storefront",
+      "version": "0.24.3",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "28197b7435189383b3bd49d111fb637b62106efc80075dee5102857446f438f1"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-apicredits-storefront@0.24.3?file_name=arkhai_apicredits_storefront-0.24.3-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-apicredits-service",
+      "name": "arkhai-apicredits-service",
+      "version": "0.9.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6d33ec0a45347078a702e6b73735fd6e5636c1bdc40cb5d4c39f276df6435a39"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-apicredits-service@0.9.1?file_name=arkhai_apicredits_service-0.9.1-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-bare-metal-buyer",
+      "name": "arkhai-bare-metal-buyer",
+      "version": "0.11.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2aa6183afb6aec52767b6122b049fe9d7320daf727d14fa87ebb9ae5aad68f15"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-bare-metal-buyer@0.11.0?file_name=arkhai_bare_metal_buyer-0.11.0-py3-none-any.whl"
+    },
+    {
+      "type": "container",
+      "bom-ref": "image/registry",
+      "name": "registry",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d29bedd009e8044ed2d59019793fea09e351d43619d659aca01e85a29c9c7903"
+        }
+      ],
+      "purl": "pkg:oci/arkhai@sha256%3Ad29bedd009e8044ed2d59019793fea09e351d43619d659aca01e85a29c9c7903?tag=registry-46525572d"
+    },
+    {
+      "type": "container",
+      "bom-ref": "image/storefront",
+      "name": "storefront",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c577505fe6a1aaac4aac7e4d7ebd6d259a34d6f0ce89a749c491be697d6dae0a"
+        }
+      ],
+      "purl": "pkg:oci/arkhai@sha256%3Ac577505fe6a1aaac4aac7e4d7ebd6d259a34d6f0ce89a749c491be697d6dae0a?tag=storefront-46525572d"
+    },
+    {
+      "type": "container",
+      "bom-ref": "image/provisioning",
+      "name": "provisioning",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2c2b7755e7ab44c9553dc6c240c467272589bebdd2e1e0813ea71a86832390a3"
+        }
+      ],
+      "purl": "pkg:oci/arkhai@sha256%3A2c2b7755e7ab44c9553dc6c240c467272589bebdd2e1e0813ea71a86832390a3?tag=provisioning-46525572d"
+    },
+    {
+      "type": "container",
+      "bom-ref": "image/bare-metal-storefront",
+      "name": "bare-metal-storefront",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7736f0b2ddbabaef3dde01d555efb93a16926bd28da4a6dee2044ca8e1060750"
+        }
+      ],
+      "purl": "pkg:oci/arkhai@sha256%3A7736f0b2ddbabaef3dde01d555efb93a16926bd28da4a6dee2044ca8e1060750?tag=bare-metal-storefront-46525572d"
+    },
+    {
+      "type": "container",
+      "bom-ref": "image/frp-grant-admission",
+      "name": "frp-grant-admission",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2a06b380b1dcd92d3c2d95c03e6496940eab8894581543dcd0fc0b3bfe9d2dfd"
+        }
+      ],
+      "purl": "pkg:oci/arkhai@sha256%3A2a06b380b1dcd92d3c2d95c03e6496940eab8894581543dcd0fc0b3bfe9d2dfd?tag=frp-grant-admission-46525572d"
+    },
+    {
+      "type": "application",
+      "bom-ref": "chart/arkhai-node-operator",
+      "name": "arkhai-node-operator",
+      "version": "0.8.0",
+      "properties": [
+        {
+          "name": "arkhai:content-digest",
+          "value": "cb4eac3ff2a2773e7f72e3851c0665d69418a510378c9044bd4a9a533a4b6305"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "bom-ref": "binary/market",
+      "name": "market",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d44eb0b5ac6403525ef97070616c978edbace9d2f39bbaf912aec7b4e5459665"
+        }
+      ],
+      "properties": [
+        {
+          "name": "arkhai:platform",
+          "value": "linux/amd64"
+        }
+      ]
+    }
+  ]
+}
