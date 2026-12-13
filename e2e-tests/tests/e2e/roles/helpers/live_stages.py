@@ -31,6 +31,15 @@ part is reserved ahead by the authority's own scheduler; the payer's balance is
 the one the topology funded, which funds running out reads and, when it
 differs from its requirement, is a blocked skip naming it.
 
+The setup modules buy the setup-priced on-demand option their rows price
+(``live_rate_terms``), whose mandate holds the setup charge as a once part
+before the rate part. The undelivered deal's create job stays at its gate past
+the delivery deadline, which the module waits out before one servicing step
+files the storefront's ``delivery_end`` as the payee, never delivered
+(``LiveUndelivered08``); the setup charge alone is held a minute into the first
+period, when the storefront files as the payee as the seller's filing does
+(``LiveSetupAlone08``).
+
 The buyer's stop during a spot notice sends the buyer's stop while the
 seller's notice is pending (``LiveNoticeBuyerStop08``) and reads the snapshot
 once the notice's recorded instant has been reached (``LiveNoticeBuyerStop09``).
@@ -41,20 +50,23 @@ Agreement's end inside a period of the late part (``late_start_offset``).
 
 A dispute module runs its lane twin's shared stages the same way, waits on wall
 time until the payments authority holds the part's first period's earnings
-(``LiveDispute07``), and files as its lane twin does, through the same client
-code (``rate_dispute_stages.py``'s functions): the storefront's own filing as
-the payee, or the buyer's filing and the storefront's contest. It then polls
-the hosted dispute authority's signed record, read as the buyer through the
-mediation kit's public client, until the case is closed, bounded
-(``live_verification.await_case_closed``), and asserts on the record and the
-payments snapshot through the lane twin's shared dispute assertion. The ruling
-is the authority's own: a mechanical ruling of the payee's filing, which it
-documents, or, for the contested case, a person's decision, which reaches the
-scenario only through a ruling policy the topology applies. No stage calls an
-operator endpoint, and a topology applying no policy leaves the contested
-case's ruling unproven, naming the requirement; a storefront holding no
-dispute credential, which its refusal of the seller's filing or its lifecycle
-read before the contest shows, leaves what needs it unproven the same way.
+(``LiveDispute07``), or, for the setup modules, until the instant their
+filing is made at, and files as its lane twin does, through the same client
+code (``rate_dispute_stages.py``'s functions, or for the undelivered deal one
+servicing step, as ``rate_servicing_stages.NonDelivery08`` files): the
+storefront's own filing as the payee, or the buyer's filing and the
+storefront's contest. It then polls the hosted dispute authority's signed
+record, read as the buyer through the mediation kit's public client, until the
+case is closed, bounded (``live_verification.await_case_closed``), and asserts
+on the record and the payments snapshot through the lane twin's shared dispute
+assertion. The ruling is the authority's own: a mechanical ruling of the
+payee's filing, which it documents, or, for the contested case, a person's
+decision, which reaches the scenario only through a ruling policy the topology
+applies. No stage calls an operator endpoint, and a topology applying no policy
+leaves the contested case's ruling unproven, naming the requirement; a
+storefront holding no dispute credential, which its refusal of the seller's
+filing or its lifecycle read before the contest or after the undelivered deal's
+servicing step shows, leaves what needs it unproven the same way.
 
 The revision module extends the seller's filing on a spot deal, as its lane
 twin, ``e2e_vm_rate_dispute``'s earlier evidence after a filed end, does.
@@ -98,6 +110,7 @@ from market_arkhai_payments import ArkhaiPaymentsConfig
 from market_deal_lifecycle_contracts.models import LifecycleRead
 
 from tests.e2e.roles.helpers import live_verification
+from tests.e2e.roles.helpers.compute_deal import advance_storefront
 from tests.e2e.roles.helpers.domain_deal import require_state
 from tests.e2e.roles.helpers.lane_time import poll_until
 from tests.e2e.roles.helpers.live_verification import (
@@ -118,6 +131,7 @@ from tests.e2e.roles.helpers.payments import live_payments, payment_setting
 from tests.e2e.roles.helpers.producer_assertions import (
     assert_contested_case_ruled,
     assert_funds_exhausted,
+    assert_non_delivery_ruled,
     assert_payee_filing_ruled,
     assert_payee_revision_ruled,
     assert_payee_stop,
@@ -137,11 +151,13 @@ from tests.e2e.roles.helpers.rate_dispute_stages import (
 from tests.e2e.roles.helpers.rate_servicing_stages import (
     FUNDED_PERIODS,
     delivery_allowance,
+    lease_unavailable,
     premature_stop_penalty,
     submit_the_sellers_notice,
 )
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
     ASSET,
+    DELIVERY_RECOVERY,
     STOP_INTO_PERIOD_SECONDS,
     RateTerms,
     RecurringPurchaseDriver,
@@ -214,6 +230,11 @@ class LiveRateState(RateDisputeState):
     late_start_at: Optional[int] = None
     #: The term end's stop is held to its assertion.
     _term_ended: bool = False
+    #: The deal reached the state its lane twin files in: the first
+    #: period's earnings held, or the setup charge alone held.
+    _ready_to_file: bool = False
+    #: Nothing was delivered at the Agreement's start.
+    _undelivered_at_start: bool = False
 
 
 def revision_requirement_unmet(describe: Callable[[], Mapping[str, Any]]) -> str | None:
@@ -418,6 +439,13 @@ def live_settings() -> LiveSettings:
 
 
 @pytest.fixture(scope="module")
+def live_rate_terms(live_settings: LiveSettings, rate_row) -> RateTerms:
+    """The option's terms at the run's period, with the setup charge the
+    module's row prices, if any, as its lane twin's row prices it."""
+    return RateTerms(live_settings.period_seconds, setup_amount=rate_row.setup_amount)
+
+
+@pytest.fixture(scope="module")
 def live_provenance() -> Provenance:
     """The provenance the run's evidence is labelled with, or a blocked skip
     naming what it lacks. A module takes it among its first fixtures, so a run
@@ -426,20 +454,23 @@ def live_provenance() -> Provenance:
 
 
 @pytest.fixture(scope="module")
-def funded_buyer(payments_config, live_settings: LiveSettings) -> str:
+def funded_buyer(payments_config, live_settings: LiveSettings,
+                 live_rate_terms: RateTerms) -> str:
     """The run's buyer account, holding at least one term's price at the
-    run's period, which a deal bought for the whole term may reserve; the
-    scenario funds nothing. Less is the topology's unmet requirement, a
-    blocked skip naming it before anything is bought, so a funding stop
-    cannot stand in for the stop the module observes."""
+    run's period and the option's setup charge, if any, which a deal bought
+    for the whole term may take; the scenario funds nothing. Less is the
+    topology's unmet requirement, a blocked skip naming it before anything is
+    bought, so a funding stop cannot stand in for the stop the module
+    observes."""
     buyer = str(payment_setting("BUYER_ACCOUNT"))
-    terms = live_settings.rate_terms
+    terms = live_rate_terms
     required = (math.ceil(live_settings.maximum_term_seconds / terms.period_seconds)
-                * terms.period_gross)
+                * terms.period_gross + terms.setup_once)
     held = payer_available(payments_config, buyer).get(ASSET, 0)
     if held < required:
         pytest.skip(f"blocked: the buyer {buyer} holds {held} {ASSET}, less than the "
-                    f"{required} a term at the run's period costs")
+                    f"{required} a term at the run's period and the option's setup charge "
+                    "cost")
     return buyer
 
 
@@ -920,15 +951,25 @@ def _ruled_output(payments_config: Any, mediation_target: MediationTarget,
     return record, snapshot
 
 
+def _require_the_runs_authority(mediation_target: MediationTarget,
+                                deal_state: LiveRateState) -> None:
+    """The Agreement pins the run's dispute authority, the one the buyer's
+    registry recommends; an Agreement pinning another is the topology's unmet
+    requirement, a blocked skip naming both, since the harness reads no record
+    of another authority."""
+    difference = pinned_authority_difference(mediation_target, deal_state.agreement)
+    if difference is not None:
+        pytest.skip(f"blocked: {difference}; the buyer's registry recommends the run's "
+                    "dispute authority (e2e-tests/README.md, \"Live verification\")")
+
+
 class LiveDispute07_FirstPeriodHeld:
     def test_ld07_the_payments_authority_holds_the_first_periods_earnings(
         self, payments_config, mediation_target, live_settings: LiveSettings,
         deal_driver: RecurringPurchaseDriver, deal_state: LiveRateState,
     ):
-        """The Agreement pins the run's dispute authority, the one the buyer's
-        registry recommends; an Agreement pinning another is the topology's
-        unmet requirement, a blocked skip naming both, since the harness reads
-        no record of another authority.
+        """The Agreement pins the run's dispute authority
+        (``_require_the_runs_authority``).
 
         The payments authority earns the part's first period on its own
         schedule, an output of the rate the scenario's purchase started, so
@@ -941,10 +982,7 @@ class LiveDispute07_FirstPeriodHeld:
         penalise, as the lane twin's has a minute into the second period."""
         require_state(deal_state, "_live_labelled", "_accepted_money_shown",
                       "_teardown_gate_armed", "payer_account", "settlement_id", "agreement")
-        difference = pinned_authority_difference(mediation_target, deal_state.agreement)
-        if difference is not None:
-            pytest.skip(f"blocked: {difference}; the buyer's registry recommends the run's "
-                        "dispute authority (e2e-tests/README.md, \"Live verification\")")
+        _require_the_runs_authority(mediation_target, deal_state)
         terms = deal_driver.rate_terms
         snapshot = _the_snapshot(payments_config, deal_state, terms)
         first_period_end = (int(snapshot["parts"][terms.rate_part]["started"])
@@ -959,6 +997,7 @@ class LiveDispute07_FirstPeriodHeld:
         part = snapshot["parts"][terms.rate_part]
         assert part.get("stop") is None, part
         deal_state._first_period_held = True
+        deal_state._ready_to_file = True
         log.info("[ld07] Transaction %s after %s: %s periods earned, %s held",
                  deal_state.settlement_id, first_period_end, _periods_earned(snapshot, terms),
                  part["held"])
@@ -1018,7 +1057,7 @@ class LiveSellerFiling09_StorefrontFilesAsPayee:
         filing claims. A storefront holding no dispute credential for the
         Agreement's authority refuses the filing, naming its repair; that is
         the topology's unmet requirement, a blocked skip naming it."""
-        require_state(deal_state, "_first_period_held", "negotiation_id", "settlement_id")
+        require_state(deal_state, "_ready_to_file", "negotiation_id", "settlement_id")
         deal_state._deal_ending = True
         deal_state.delivery_end_at, deal_state.case_ref = _the_storefront_files_as_payee(
             storefront_admin_client, deal_state)
@@ -1322,3 +1361,214 @@ class LiveRevision12_RevisionRulingRead:
         part = snapshot["parts"][terms.rate_part]
         log.info("[lv12] Revision %s ruled: reversed %s, held %s, case closed",
                  deal_state.case_ref, part["reversed"], part["held"])
+
+
+# ===========================================================================
+# A never-delivered deal's setup charge returned
+# ===========================================================================
+
+#: How long past the delivery deadline the undelivered module steps the
+#: storefront's servicing: the storefront records non-delivery only once its
+#: own clock is past the deadline, and its clock and the runner's differ.
+DEADLINE_MARGIN_SECONDS = 10
+
+
+def live_delivery_deadline(snapshot: Mapping[str, Any], *, start: int, allowance: int) -> int:
+    """The Agreement's delivery deadline as the storefront counts it: the
+    accepted ``allowance`` after the later of the Agreement's ``start`` and the
+    approval the snapshot's signed receipt records. On wall time the buyer
+    approves after it accepts, so the approval is the later instant."""
+    return max(start, int(snapshot["receipt"]["receipt"]["approvedAt"])) + allowance
+
+
+class LiveUndelivered05_NothingDeliveredAtTheStart:
+    def test_lu05_the_create_gate_holds_delivery_back_at_the_start(
+        self, payments_config, provisioning_client, storefront_admin_client, mediation_target,
+        lane_time, live_settings: LiveSettings, deal_driver: RecurringPurchaseDriver,
+        deal_state: LiveRateState,
+    ):
+        """The Agreement pins the run's dispute authority, or the module is a
+        blocked skip naming both, as ``LiveDispute07`` checks it. The create job
+        stays at the gate ``Stage07a`` armed, which no stage releases and the
+        module's cleanup opens; the Agreement's start, an instant it fixes, is reached by
+        waiting for it and the storefront's delivery re-drive steps once: the
+        fulfillment is still dispatching, the site has activated nothing, the
+        payments authority records no rate start, and the storefront reads the
+        deal undelivered, as the lane twin's ``Undelivered05`` reads them
+        (``rate_servicing_stages.lease_unavailable``)."""
+        require_state(deal_state, "_live_labelled", "fulfillment_id", "provisioning_gate_armed",
+                      "agreement", "agreement_start", "negotiation_id", "payer_account",
+                      "settlement_id")
+        _require_the_runs_authority(mediation_target, deal_state)
+        reach_lane_instant(lane_time, math.ceil(deal_state.agreement_start.timestamp()),
+                           fixed_by_agreement=True, bound=live_settings.reach_bound)
+        advance_storefront(storefront_admin_client, DELIVERY_RECOVERY)
+        status = provisioning_client.get_fulfillment_status(
+            deal_state.fulfillment_id).model_dump(mode="json")
+        assert status.get("state") == "dispatching", status
+        lease_view, lease = lease_unavailable(deal_driver, deal_state, activated=False)
+        terms = deal_driver.rate_terms
+        rate = live_rate_part(_the_snapshot(payments_config, deal_state, terms), terms)
+        assert rate.get("started") is None, rate
+        deal_state.deal_lease = lease_view
+        deal_state.lease_id = lease.get("id")
+        deal_state.reserved_resource_id = deal_driver.reserved_resource_id
+        deal_state._undelivered_at_start = True
+        log.info("[lu05] Agreement %s at its start: fulfillment %s dispatching, no rate start",
+                 deal_state.negotiation_id, deal_state.fulfillment_id)
+
+
+class LiveUndelivered08_StorefrontFilesUndelivered:
+    def test_lu08_past_the_deadline_the_storefront_files_the_deal_undelivered(
+        self, payments_config, storefront_admin_client, lane_time, live_settings: LiveSettings,
+        deal_driver: RecurringPurchaseDriver, deal_state: LiveRateState,
+    ):
+        """The Agreement's delivery deadline, its accepted allowance after the
+        later of its start and the approval the payments authority's receipt
+        records (``live_delivery_deadline``), is passed by waiting
+        ``DEADLINE_MARGIN_SECONDS`` beyond it, and the storefront's servicing
+        steps once, as the lane twin's does: it records
+        the seller's non-delivery at the deadline and files ``delivery_end`` as
+        the payee with ``delivered: false`` for the Agreement's start, which the
+        hosted dispute authority accepts; its read shows that one filing
+        accepted. A storefront holding no dispute credential for the
+        Agreement's authority reports it on the read, the topology's unmet
+        requirement, a blocked skip naming it."""
+        require_state(deal_state, "_undelivered_at_start", "agreement", "agreement_start",
+                      "negotiation_id", "settlement_id", "payer_account")
+        terms = deal_driver.rate_terms
+        deadline = live_delivery_deadline(
+            _the_snapshot(payments_config, deal_state, terms),
+            start=int(deal_state.agreement_start.timestamp()),
+            allowance=delivery_allowance(deal_state.agreement))
+        reach_lane_instant(lane_time, deadline + DEADLINE_MARGIN_SECONDS,
+                           fixed_by_agreement=True, recorded_by_authority=True,
+                           bound=live_settings.reach_bound)
+        deal_state._deal_ending = True
+        advance_storefront(storefront_admin_client, deal_driver.servicing_loop)
+        read = deal_driver.lifecycle_read(deal_state.negotiation_id)
+        if storefront_credential_missing(read):
+            pytest.skip(f"blocked: {CREDENTIAL_REQUIREMENT}")
+        end = read.delivery.recorded_end
+        assert end is not None and end.ended_at == deadline, (
+            f"the storefront recorded no end at the delivery deadline {deadline}: {read.delivery}")
+        assert [filing.outcome.status for filing in read.filings] == ["accepted"], read.filings
+        filing = read.filings[0].outcome.filing
+        assert filing is not None, read.filings
+        deal_state.case_ref = str(filing.case_ref)
+        log.info("[lu08] Agreement %s undelivered past its deadline %s: case %s filed",
+                 deal_state.negotiation_id, deadline, deal_state.case_ref)
+
+
+class LiveUndelivered09_SetupChargeReturned:
+    def test_lu09_the_authoritys_ruling_returns_the_setup_charge_and_everything_paid(
+        self, payments_config, mediation_target, live_settings: LiveSettings,
+        deal_driver: RecurringPurchaseDriver, deal_state: LiveRateState,
+    ):
+        """The hosted dispute authority rules the payee's filing for a deal
+        never delivered mechanically, on its own schedule; the scenario calls
+        no operator endpoint. Its record is polled until the case is closed,
+        and the record and snapshot are held to the lane twin's assertion
+        (``producer_assertions.assert_non_delivery_ruled``): the filing
+        claiming ``delivery_end`` at the Agreement's start with
+        ``delivered: false``; the setup charge reversed whole, the rate part
+        stopped returning everything it reserved, and the Agreement's penalty
+        finding nothing left to take, so the payer has back everything it paid;
+        the case closed. No stage runs after it."""
+        require_state(deal_state, "case_ref", "agreement", "agreement_start", "negotiation_id",
+                      "payer_account", "settlement_id")
+        terms = deal_driver.rate_terms
+        record, snapshot = _ruled_output(payments_config, mediation_target, live_settings, terms,
+                                         deal_state)
+        assert_non_delivery_ruled(
+            record, snapshot, case_ref=str(deal_state.case_ref),
+            payee=str(payment_setting("SELLER_ACCOUNT")),
+            agreement_start=int(deal_state.agreement_start.timestamp()),
+            authority=mediation_target.account,
+            penalty=premature_stop_penalty(deal_state.agreement),
+            period_price=terms.period_gross, period_seconds=terms.period_seconds,
+            rate_part=terms.rate_part, setup_amount=terms.setup_amount,
+        )
+        deal_state._ruling_applied = True
+        log.info("[lu09] Case %s ruled: the setup charge of %s returned, the rate part reversed %s",
+                 deal_state.case_ref, terms.setup_amount,
+                 snapshot["parts"][terms.rate_part]["reversed"])
+
+
+# ===========================================================================
+# The setup charge alone held
+# ===========================================================================
+
+class LiveSetupAlone08_SetupChargeAloneHeld:
+    def test_la08_a_minute_into_the_first_period_only_the_setup_charge_is_held(
+        self, payments_config, mediation_target, lane_time, live_settings: LiveSettings,
+        deal_driver: RecurringPurchaseDriver, deal_state: LiveRateState,
+    ):
+        """The Agreement pins the run's dispute authority, as ``LiveDispute07``
+        checks it, and states a premature-stop penalty above the setup charge,
+        so a penalty capped at what the parts hold takes the setup charge
+        alone; a lower one is the topology's unmet requirement, a blocked skip
+        naming it. A minute into the first period, the rate part's start the
+        authority recorded plus ``STOP_INTO_PERIOD_SECONDS``, reached by
+        waiting for it, the setup's once part holds the setup charge whole and
+        the rate part, running, has earned no period and holds nothing, as the
+        lane twin's ``PenaltyCap07`` reads them; a stage reached past the first
+        period fails naming the period."""
+        require_state(deal_state, "_live_labelled", "_accepted_money_shown",
+                      "_teardown_gate_armed", "payer_account", "settlement_id", "agreement")
+        _require_the_runs_authority(mediation_target, deal_state)
+        terms = deal_driver.rate_terms
+        assert terms.setup_amount is not None, "the setup charge alone needs a setup-priced option"
+        penalty = premature_stop_penalty(deal_state.agreement)
+        if penalty <= terms.setup_amount:
+            pytest.skip(f"blocked: the Agreement's premature-stop penalty {penalty} is not above "
+                        f"its setup charge {terms.setup_amount}, which the topology's storefront "
+                        "states (e2e-tests/README.md, \"Live verification\")")
+        started = int(live_rate_part(_the_snapshot(payments_config, deal_state, terms),
+                                     terms)["started"])
+        reach_lane_instant(lane_time, started + STOP_INTO_PERIOD_SECONDS, fixed_by_agreement=False,
+                           recorded_by_authority=True, bound=live_settings.reach_bound)
+        assert injected_time.now() < started + terms.period_seconds, (
+            f"the part's first period ended at {started + terms.period_seconds} before the "
+            "setup charge was read held alone: LIVE.PERIOD_SECONDS must be longer")
+        snapshot = _the_snapshot(payments_config, deal_state, terms)
+        setup, rate = snapshot["parts"][0], snapshot["parts"][terms.rate_part]
+        assert (int(setup["held"]), int(setup["released"])) == (terms.setup_amount, 0), setup
+        assert (_periods_earned(snapshot, terms), int(rate["held"])) == (0, 0), rate
+        assert rate.get("stop") is None, rate
+        deal_state._ready_to_file = True
+        log.info("[la08] Transaction %s: the setup charge of %s held alone",
+                 deal_state.settlement_id, terms.setup_amount)
+
+
+class LiveSetupAlone10_SetupChargeAloneTaken:
+    def test_la10_the_authoritys_ruling_takes_the_setup_charge_alone(
+        self, payments_config, mediation_target, live_settings: LiveSettings,
+        deal_driver: RecurringPurchaseDriver, deal_state: LiveRateState,
+    ):
+        """The hosted dispute authority rules the payee's filing mechanically,
+        held to the lane twin's assertion as the seller's filing is
+        (``_the_sellers_filing_ruled``, its setup part the option's once part):
+        the authority's stop returns the period it falls in, so the rate part
+        earns nothing, and the Agreement's penalty, above every holding, takes
+        what the parts then hold, the setup charge alone, reversed whole to the
+        payer, as the lane twin's ``PenaltyCap10`` holds it. An authority stop
+        past the first period, whose earnings it reverses, fails naming the
+        settings that leave the ruling time inside it. No stage runs after it."""
+        require_state(deal_state, "case_ref", "delivery_end_at", "agreement", "negotiation_id",
+                      "settlement_id", "payer_account")
+        terms = deal_driver.rate_terms
+        snapshot = _the_sellers_filing_ruled(payments_config, mediation_target, live_settings,
+                                             deal_driver, deal_state)
+        setup, rate = snapshot["parts"][0], snapshot["parts"][terms.rate_part]
+        first_period_end = int(rate["started"]) + terms.period_seconds
+        assert int(rate["stop"]["effectiveAt"]) < first_period_end, (
+            f"the authority's stop at {rate['stop']['effectiveAt']} fell past the part's first "
+            f"period, ended at {first_period_end}, so the rate part earned a period: "
+            "LIVE.PERIOD_SECONDS must outlast the filing and the authority's ruling, which "
+            "LIVE.POLL_BOUND_SECONDS bounds")
+        assert (int(setup["held"]), int(setup["reversed"])) == (0, terms.setup_amount), setup
+        assert (int(rate["held"]), int(rate["released"]), int(rate["reversed"])) == (0, 0, 0), rate
+        deal_state._ruling_applied = True
+        log.info("[la10] Case %s ruled: the penalty took the setup charge of %s alone",
+                 deal_state.case_ref, terms.setup_amount)

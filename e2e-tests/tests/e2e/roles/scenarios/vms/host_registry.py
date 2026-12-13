@@ -123,6 +123,8 @@ E2E_LIVE_CONTESTED_CASE_HOST = "kvm-live-contested-case"
 E2E_LIVE_EARLIER_EVIDENCE_HOST = "kvm-live-earlier-evidence"
 E2E_LIVE_NOTICE_BUYER_STOP_HOST = "kvm-live-notice-buyer-stop"
 E2E_LIVE_LATE_START_HOST = "kvm-live-late-start"
+E2E_LIVE_UNDELIVERED_HOST = "kvm-live-undelivered"
+E2E_LIVE_SETUP_ALONE_HELD_HOST = "kvm-live-setup-alone-held"
 
 #: One pool per scenario, for the same reason as one executor per scenario: a
 #: pool's `listing_mode` is resolved per pool, and its structural default flips to
@@ -181,6 +183,8 @@ E2E_LIVE_CONTESTED_CASE_POOL_ID = "compute-e2e-live-contested-case-pool"
 E2E_LIVE_EARLIER_EVIDENCE_POOL_ID = "compute-e2e-live-earlier-evidence-pool"
 E2E_LIVE_NOTICE_BUYER_STOP_POOL_ID = "compute-e2e-live-notice-buyer-stop-pool"
 E2E_LIVE_LATE_START_POOL_ID = "compute-e2e-live-late-start-pool"
+E2E_LIVE_UNDELIVERED_POOL_ID = "compute-e2e-live-undelivered-pool"
+E2E_LIVE_SETUP_ALONE_HELD_POOL_ID = "compute-e2e-live-setup-alone-held-pool"
 
 #: The resource each VM dispute scenario lists. A listing's binding to its
 #: resource outlives the listing, so no two scenarios on one stack list the same.
@@ -275,6 +279,10 @@ E2E_LIVE_NOTICE_BUYER_STOP_RESOURCE_ID = "compute-e2e-live-notice-buyer-stop-001
 E2E_LIVE_NOTICE_BUYER_STOP_GPU_MODEL = E2E_RATE_NOTICE_BUYER_STOP_GPU_MODEL
 E2E_LIVE_LATE_START_RESOURCE_ID = "compute-e2e-live-late-start-001"
 E2E_LIVE_LATE_START_GPU_MODEL = E2E_RATE_LATE_START_GPU_MODEL
+E2E_LIVE_UNDELIVERED_RESOURCE_ID = "compute-e2e-live-undelivered-001"
+E2E_LIVE_UNDELIVERED_GPU_MODEL = E2E_RATE_UNDELIVERED_GPU_MODEL
+E2E_LIVE_SETUP_ALONE_HELD_RESOURCE_ID = "compute-e2e-live-setup-alone-held-001"
+E2E_LIVE_SETUP_ALONE_HELD_GPU_MODEL = E2E_RATE_SETUP_ALONE_HELD_GPU_MODEL
 
 
 def resource_gpus(resource: dict[str, Any]) -> tuple[int, str] | None:

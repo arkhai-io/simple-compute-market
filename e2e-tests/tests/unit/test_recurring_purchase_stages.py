@@ -332,6 +332,13 @@ CONTESTED_EVIDENCE_ORDER = [
 #: dispute authority and whose output they assert on; no shared stage after it,
 #: and no reservation, since the authority's own scheduler reserves.
 LIVE_ORDER = [*READINESS, *PURCHASE, *DELIVERY]
+#: The live undelivered deal: the purchase through its mandate, the create job
+#: never released, so no delivery stage, and the teardown gate armed before
+#: its own stages file.
+LIVE_UNDELIVERED_ORDER = [
+    *(name for name in [*READINESS, *PURCHASE] if name != "Stage08b2_ReleaseCreateGateAndDrain"),
+    "Stage09c2_ArmTeardownGate",
+]
 #: Each stage, shared or a domain's own, that sets lane time past the part's
 #: first reservation, which the reservation must precede in its module.
 SETS_PAST_THE_FIRST_RESERVATION = (
@@ -396,8 +403,10 @@ ORDERS = {
         for module in ("test_buyer_stop.py", "test_funds_exhausted.py", "test_preemption.py",
                        "test_term_end.py", "test_notice_buyer_stop.py",
                        "test_maximum_term_late_start.py", "test_seller_filing.py",
-                       "test_buyer_contested_case.py", "test_earlier_evidence.py")
+                       "test_buyer_contested_case.py", "test_earlier_evidence.py",
+                       "test_setup_alone_held.py")
     },
+    SCENARIOS / "vms" / "live" / "test_undelivered.py": LIVE_UNDELIVERED_ORDER,
 }
 
 

@@ -661,7 +661,8 @@ A requirement only the deal itself shows is checked where the deal shows it,
 still a blocked skip naming it: the dispute authority the bought Agreement pins,
 and the storefront's dispute credential, which the seller's filing and the
 revision's reveal and the storefront's lifecycle read of the deal reports
-before the contested case's contest.
+before the contested case's contest and after the undelivered deal's servicing
+step.
 Only the session's fixtures and the VM lane's idempotent host registration, an
 autouse fixture, set up before them. Each module's first own stage logs the
 live-evidence label with its provenance, every stage logs the identifiers it
@@ -695,7 +696,9 @@ naming no deployment:
   lease watchdog reachable as in a lane, and the storefront's loops pausable
   through its administrator. The storefront settles in `arkhai.payments.v1`
   against the payments target and declares rate servicing for `charged` and
-  `returned` with no setup charge, as the VM chart's production example does;
+  `returned` with `setup = true`, so it publishes the setup-priced on-demand
+  option the setup modules' pools state beside the setup-free ones the other
+  modules' pools state;
   the buyer's registry recommends a dispute authority whose advertised minimum
   filing window PAYMENTS.DISPUTE_WINDOW_SECONDS covers beside the delivery
   deadline, as every compute payments option requires. The site holds no
@@ -765,11 +768,14 @@ naming no deployment:
 make test-module MODULE=e2e_vm_live_dispute ACTIVE_PROFILES=<the topology's profiles>
 ```
 
-`e2e_vm_live_dispute`, three modules under `tests/e2e/roles/scenarios/vms/live/`,
-each on a deal of its own, extend `e2e_vm_rate_dispute`'s rows the same way.
-Each runs the recurring purchase's shared stages, waits until the payments
-authority holds the first period's earnings, and files as its lane twin does,
-through the same client code. It then polls the hosted dispute authority's signed record,
+`e2e_vm_live_dispute`, five modules under `tests/e2e/roles/scenarios/vms/live/`,
+each on a deal of its own, extend `e2e_vm_rate_dispute`'s rows, and the
+undelivered rate servicing row, the same way. Each runs the recurring
+purchase's shared stages, waits until its deal reaches the state its lane twin
+files in — the payments authority holding the first period's earnings, for the
+setup charge alone a minute into the first period, for the undelivered deal the
+delivery deadline passed — and files as its lane twin does, through the same
+client code. It then polls the hosted dispute authority's signed record,
 read as the buyer through the mediation kit's public client, until the case is
 closed, within POLL_BOUND_SECONDS, and asserts on the record and the payments
 snapshot through its lane twin's dispute assertion. No module calls an operator
@@ -784,6 +790,8 @@ until the revision's is.
 |---|---|---|---|
 | `test_seller_filing.py` | the seller's filing, twin of the rate-dispute row | the storefront's own `delivery_end` filing as the payee, made when its administrator ends the delivery as a failure through the storefront client's interruption | the authority's mechanical ruling: the part protected by an extension, basis `payee_filed`, the delivery end the one the storefront claimed, an authority stop returning its period with its reversal of any earnings since the end, the Agreement's premature-stop penalty capped at what the part then held, each reversal matched to the effect whose id its payload names, the extension lifted and the case closed (`assert_payee_filing_ruled`) |
 | `test_earlier_evidence.py` | the payee's revision of a closed case, twin of the rate-dispute row of earlier evidence after a filed end, on a spot deal | with event delivery and the storefront's loops held, the site's operator terminates the lease once the first period's earnings are held, through the provisioning service's administrator API; once the second period's are held, the storefront's own `delivery_end` filing as the payee, ruled and closed as the seller's filing is; then one event-delivery step and one servicing step, in which the storefront records the site's earlier end and files the payee's revision at once as a case of its own | the authority's mechanical ruling of the revision: filed once by the payee after the earlier case closed, claiming the site's end and naming no earlier case, protected by its own extension; basis `payee_filed`, the delivery end at the site's end, an authority stop there returning its period, its reversal what the part's stop settled beyond what a stop at the site's end keeps, net of the earlier ruling's reversals, and no penalty, the Agreement stating none; the extension lifted and the case closed (`assert_payee_revision_ruled`) |
+| `test_undelivered.py` | a never-delivered deal's setup charge returned, twin of the rate servicing row, on the setup-priced option | with the create job held at its gate past the delivery deadline, one servicing step in which the storefront records the seller's non-delivery and files `delivery_end` as the payee with `delivered: false` for the Agreement's start | the authority's mechanical ruling: the filing claiming the Agreement's start, never delivered; a reverse of the whole setup charge, an authority stop returning everything the rate part reserved, and the penalty finding nothing held, so the payer has back everything it paid; the case closed (`assert_non_delivery_ruled`) |
+| `test_setup_alone_held.py` | the setup charge alone held, twin of the rate-dispute row, on the setup-priced option | a minute into the first period, before the rate part has earned a period, the storefront's own `delivery_end` filing as the payee, as the seller's filing makes it | the authority's mechanical ruling as the seller's filing's (`assert_payee_filing_ruled`, the setup part the option's once part), its stop leaving the rate part nothing earned, and the Agreement's penalty, above every holding, taking the setup charge alone, reversed whole |
 | `test_buyer_contested_case.py` | the buyer's contested case, twin of the rate-dispute row | the buyer's `delivery_end` filing through the mediation kit's dispute adapter in the harness (`file_as_buyer`), then the storefront's contest, an append its respondent discovery makes in one servicing step | the ruling the topology's policy makes: the part protected, the payee's answer before the ruling, basis `operator`, an authority stop returning its period with its reversal of any earnings since the ruled end, and a reversal payments applied as ruled, the extension lifted and the case closed; the ruled delivery end and the reverse amount are the policy's and not compared (`assert_contested_case_ruled`) |
 
 The contested case makes three observations: the buyer's filing, the
@@ -816,7 +824,8 @@ above, naming no deployment:
   storefront's process. The seller's filing reads the storefront's refusal of a
   filing for want of one, and the contested case reads the storefront's
   lifecycle read of the deal before its contest, whose authority outcome names
-  the missing credential; either is a blocked skip naming this requirement, the
+  the missing credential, as the undelivered deal reads the lifecycle read after
+  its servicing step; each is a blocked skip naming this requirement, the
   contested case's leaving the contest and the ruling unproven while the
   buyer's filing stands. The
   buyer's registry recommends that authority, so the Agreement pins it: an
@@ -861,7 +870,11 @@ above, naming no deployment:
   POLL_BOUND_SECONDS of the contest. Without it the ruling is unproven; a
   ruling with other effects, another order or another basis fails it.
 - **Accounts and starting balances.** The buyer account holds at least one
-  term's price at the run's period as each module starts, as above. MEDIATION's
+  term's price at the run's period as each module starts, as above, and, for
+  the two setup modules, the setup charge beside it (100 000 USD/6 base units,
+  USD 0.10). For the setup charge alone, the Agreement's premature-stop penalty,
+  which the storefront states, is above the setup charge; a lower one is a
+  blocked skip naming this requirement, once the deal is bought. MEDIATION's
   ACCOUNT and RECORD_KEY are the authority's identity, the one the buyer's
   registry recommends; BUYER_API_KEY is the buyer's token at it, which the
   buyer's filing, every module's record reads and the revision's read of the
@@ -882,17 +895,23 @@ above, naming no deployment:
   the first period's earnings are held too late, which a POLL_BOUND_SECONDS
   shorter than PERIOD_SECONDS avoids, and naming MAXIMUM_TERM_SECONDS when the
   term does not outlast two periods and POLL_BOUND_SECONDS once the deal is
-  delivered. LIVE.MEDIATION_REVISION states
+  delivered. The setup charge alone needs the authority's stop inside the
+  part's first period: it fails naming PERIOD_SECONDS and POLL_BOUND_SECONDS
+  when the stop falls past it, which a PERIOD_SECONDS outlasting a minute, the
+  filing and the authority's time to rule avoids. LIVE.MEDIATION_REVISION states
   the mediation authority's revision identifier, beside the other provenance,
   without which each module is a blocked skip naming the setting. A missing
   BUYER_API_KEY fails each module naming it.
 - **What the caller owes between runs.** Topping up the buyer, and closing a
   case a module left open: the contested case's, awaiting an operator, when no
-  policy rules it, and the seller's filing's, or either of the revision's, when
-  the authority did not rule it.
+  policy rules it, and the seller's filing's, the undelivered deal's, the
+  setup charge alone's, or either of the revision's, when the authority did not
+  rule it.
   The contested case's cleanup ends a deal no ruling stopped by the buyer's own
-  `end`; the seller's filing leaves its deal to the authority's ruling, and so
-  does the revision once its seller has filed, its cleanup ending the deal by
+  `end`; the seller's filing and the setup charge alone leave their deals to
+  the authority's ruling, the undelivered deal does once its delivery deadline
+  has been waited out, and so does the revision once its
+  seller has filed, its cleanup ending the deal by
   the buyer's own `end` when a stage failed before that. Each
   module releases the site's reserved resources and removes its mock gates'
   rules, as above.

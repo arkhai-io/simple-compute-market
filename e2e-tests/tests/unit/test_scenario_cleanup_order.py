@@ -76,6 +76,8 @@ LIVE_GATES = {
     LIVE / "test_maximum_term_late_start.py": (*_LIVE_PREREQUISITES, "funded_buyer"),
     LIVE / "test_seller_filing.py": (*_LIVE_DISPUTE_PREREQUISITES, "funded_buyer"),
     LIVE / "test_buyer_contested_case.py": (*_LIVE_DISPUTE_PREREQUISITES, "funded_buyer"),
+    LIVE / "test_undelivered.py": (*_LIVE_DISPUTE_PREREQUISITES, "funded_buyer"),
+    LIVE / "test_setup_alone_held.py": (*_LIVE_DISPUTE_PREREQUISITES, "funded_buyer"),
     LIVE / "test_earlier_evidence.py": (
         "payments_config", "mediation_target", "mechanical_revisions", "live_provenance",
         "mock_provisioning", "funded_buyer",

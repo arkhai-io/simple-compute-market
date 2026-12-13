@@ -1094,8 +1094,8 @@ def delivery_allowance(agreement: Any) -> int:
     return int(terms.delivery_deadline_seconds)
 
 
-def _lease_unavailable(deal_driver: RecurringPurchaseDriver, deal_state: RateServicingState,
-                       *, activated: bool) -> tuple[Any, dict[str, Any]]:
+def lease_unavailable(deal_driver: RecurringPurchaseDriver, deal_state: RateServicingState,
+                      *, activated: bool) -> tuple[Any, dict[str, Any]]:
     """The deal's lease view and lease, its activation as ``activated`` says;
     and the storefront's read showing nothing delivered: no end, no filing,
     and the deal not available."""
@@ -1134,7 +1134,7 @@ class Undelivered05_NothingDeliveredAtTheStart:
         status = provisioning_client.get_fulfillment_status(
             deal_state.fulfillment_id).model_dump(mode="json")
         assert status.get("state") == "dispatching", status
-        lease_view, lease = _lease_unavailable(deal_driver, deal_state, activated=False)
+        lease_view, lease = lease_unavailable(deal_driver, deal_state, activated=False)
         rate = _snapshot_of(payments_config, deal_state)["parts"][deal_driver.rate_terms.rate_part]
         assert rate.get("started") is None, rate
         deal_state.deal_lease = lease_view
@@ -1182,7 +1182,7 @@ class Unstarted06_ActivatedWithNoBillingStart:
         require_state(deal_state, "_delivery_recovered", "negotiation_id", "payer_account",
                       "settlement_id")
         assert lane_double_rules.view("payments", DELIVERY_HELD_RULE).matched >= 1
-        lease_view, lease = _lease_unavailable(deal_driver, deal_state, activated=True)
+        lease_view, lease = lease_unavailable(deal_driver, deal_state, activated=True)
         snapshot = _snapshot_of(payments_config, deal_state)
         assert snapshot["parts"][deal_driver.rate_terms.rate_part].get("started") is None, snapshot
         assert _seller_events(snapshot) == [], snapshot["events"]
@@ -1230,7 +1230,7 @@ class Unavailable06_BillingStartedAndNotAvailable:
         require_state(deal_state, "_delivery_recovered", "negotiation_id", "payer_account",
                       "settlement_id")
         assert lane_double_rules.view("payments", DELIVERY_HELD_RULE).matched >= 1
-        lease_view, lease = _lease_unavailable(deal_driver, deal_state, activated=True)
+        lease_view, lease = lease_unavailable(deal_driver, deal_state, activated=True)
         snapshot = _snapshot_of(payments_config, deal_state)
         rate = snapshot["parts"][deal_driver.rate_terms.rate_part]
         activated = int(utc_instant(lease["activated_at_utc"]).timestamp())

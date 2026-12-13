@@ -31,6 +31,7 @@ from tests.e2e.roles.helpers.live_stages import (  # noqa: F401
     funded_buyer,
     funded_rate_payer,
     live_provenance,
+    live_rate_terms,
     live_settings,
     mechanical_revisions,
     mediation_target,
@@ -39,7 +40,7 @@ from tests.e2e.roles.helpers.live_stages import (  # noqa: F401
 )
 from tests.e2e.roles.helpers.live_verification import LiveSettings
 from tests.e2e.roles.helpers.payments import payment_setting
-from tests.e2e.roles.helpers.recurring_purchase_stages import recurring_purchase_cleanup
+from tests.e2e.roles.helpers.recurring_purchase_stages import RateTerms, recurring_purchase_cleanup
 from tests.e2e.roles.scenarios.vms.conftest import capacity_site_id
 from tests.e2e.roles.scenarios.vms.purchase_driver import VmLiveRatePurchaseDriver, vm_purchase_cli
 from tests.e2e.roles.scenarios.vms.rate_servicing.conftest import RateRow
@@ -74,9 +75,11 @@ def deal_driver(
     payments_config, provisioning_client, provisioning_test_client, storefront_client,
     storefront_admin_client, storefront_service_client, site_capacity_admin_client,
     site_capacity, registry_client, rate_row: RateRow, live_settings: LiveSettings,
+    live_rate_terms: RateTerms,
 ) -> VmLiveRatePurchaseDriver:
     """VM's part of the row's purchase, over the row's own resource, host, pool
-    and GPU model, under the run's period, notice and term. The buyer has no
+    and GPU model, under the run's period, notice and term, and the setup
+    charge the row prices, if any. The buyer has no
     wallet, so of the run buyer's configuration it takes only the SSH public
     key its provision terms carry."""
     ssh_public_key = str(
@@ -102,7 +105,7 @@ def deal_driver(
         dispute_window=str(payment_setting("DISPUTE_WINDOW", "P7D")),
         payee_notice_seconds=(live_settings.payee_notice_seconds
                               if rate_row.payee_notice_seconds is not None else None),
-        rate_terms=live_settings.rate_terms,
+        rate_terms=live_rate_terms,
         term_seconds=live_settings.maximum_term_seconds,
     )
 

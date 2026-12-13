@@ -138,8 +138,8 @@ class RateTerms:
     The lanes' are ``LANE_RATE_TERMS``, a ``PERIOD`` long; a live run states
     its own period (``helpers/live_verification.py``), since on wall time a
     period passes only in real time. The option reserves one period ahead, so
-    approval reserves one period's price. A setup-priced option, which only a
-    lane's setup rows list, also charges ``setup_amount`` once: its mandate's
+    approval reserves one period's price. A setup-priced option, which a setup
+    row lists, also charges ``setup_amount`` once: its mandate's
     first part is that once part, owed from approval, and its rate part
     follows.
     """

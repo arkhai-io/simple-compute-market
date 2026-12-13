@@ -49,6 +49,7 @@ from tests.e2e.roles.helpers.live_stages import (
     LiveContestedCase10_PolicyRuling,
     LiveRateState,
     late_start_offset,
+    live_delivery_deadline,
     live_rate_part,
     revision_requirement_unmet,
     storefront_credential_missing,
@@ -653,3 +654,10 @@ def test_settings_leaving_no_late_start_inside_a_period_leave_none(
 ) -> None:
     assert late_start_offset(term_seconds=600, period_seconds=period, deadline_seconds=deadline,
                              earliest=earliest) is None
+
+
+@pytest.mark.parametrize(("approved", "deadline"), [(1_000_030, 1_000_330), (999_990, 1_000_300)])
+def test_the_delivery_deadline_counts_from_the_later_of_the_start_and_the_approval(
+        approved, deadline) -> None:
+    snapshot = {"receipt": {"receipt": {"approvedAt": approved}}}
+    assert live_delivery_deadline(snapshot, start=1_000_000, allowance=300) == deadline

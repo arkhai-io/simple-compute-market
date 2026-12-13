@@ -359,12 +359,26 @@ its scenario "A never-delivered deal's setup charge is returned live". Touches
 `live_stages.py` in `e2e-tests/tests/e2e/roles/helpers/`, `e2e-tests/pyproject.toml` and
 `e2e-tests/README.md`, "Live verification".
 
-- [ ] 5.1 Give the VM live conftest a setup-priced on-demand option for the two modules,
+- [x] 5.1 Give the VM live conftest a setup-priced on-demand option for the two modules,
   bought from the topology's VM storefront, and state in the README's requirements that
   the storefront declares `setup = true` and publishes a setup-priced on-demand option
   beside its setup-free ones, and that the buyer's balance covers its setup charge
   (D5). Verify: a module asking for it collects.
-- [ ] 5.2 Add `vms/live/test_undelivered.py` under `e2e_vm_live_dispute`, the twin of
+  Done: a shared `live_rate_terms` fixture in `helpers/live_stages.py` gives the option's
+  terms at the run's period with the setup charge the module's `RateRow` prices
+  (`SETUP_AMOUNT`, 100 000 USD/6 base units, as the lane twins'); the VM conftest's
+  `deal_driver` takes it, so the driver's terms carry the setup charge into the row's
+  pool settlement and the option check, and `funded_buyer` requires a term's price
+  plus the setup charge; no test builds these fixtures, since with no external target
+  each module skips at the VM lane's autouse host registration (3.1) before any live
+  prerequisite runs, so only a coordinator's run
+  exercises the setup-priced purchase. The
+  README's requirements state `setup = true`, the setup-priced option beside the
+  setup-free ones, the buyer's balance covering the setup charge, and, for the setup
+  charge alone, a premature-stop penalty above the setup charge, which
+  `LiveSetupAlone08` reads on the Agreement and skips blocked naming otherwise. Both
+  setup modules collect (5.2, 5.3); collection resolves no fixture.
+- [x] 5.2 Add `vms/live/test_undelivered.py` under `e2e_vm_live_dispute`, the twin of
   `vms/rate_servicing/test_undelivered.py`: on the setup-priced option, the mock create
   job held at its gate past the delivery deadline, the storefront's own `delivery_end`
   filing as the payee with `delivered: false` for the Agreement's start, the
@@ -372,19 +386,71 @@ its scenario "A never-delivered deal's setup charge is returned live". Touches
   snapshot, to `assert_non_delivery_ruled` — the setup charge returned whole and the
   payer returned everything it paid (D5, D11). Verify: it collects, and with no
   external target it is a blocked skip naming what is missing.
-- [ ] 5.3 Add `vms/live/test_setup_alone_held.py` under `e2e_vm_live_dispute`, the twin
+  Done: the purchase through its mandate, the create gate never released, then
+  `LiveUndelivered05` (the run's authority pinned, `_require_the_runs_authority`, shared
+  with `LiveDispute07`; the Agreement's start waited for, one delivery re-drive, the
+  fulfillment dispatching, the lease unactivated and the deal undelivered through
+  `rate_servicing_stages.lease_unavailable`, made public for it, and no rate start),
+  `Stage09c2`, `LiveUndelivered08` (the deadline the storefront counts —
+  `live_delivery_deadline`, the allowance after the later of the start and the
+  receipt's `approvedAt`, since on wall time the buyer approves after it accepts —
+  waited out by `DEADLINE_MARGIN_SECONDS` for the storefront's clock, one servicing
+  step, the end recorded at that deadline and one accepted filing, its case read from
+  the storefront's filing; a missing credential a blocked skip; `_deal_ending` set
+  only after the wait, so a failed wait leaves the cleanup's buyer stop) and `LiveUndelivered09` (the
+  record polled until closed and held with the snapshot to `assert_non_delivery_ruled`).
+  That the payer has back everything it paid is what that assertion holds of the
+  snapshot — the setup charge reversed whole and the rate part's reservation returned,
+  the penalty taking nothing — not a balance read, since the run's buyer is shared.
+  Evidence: it collects 20 tests and skips with no external target as 3.1 records —
+  a plain skip naming `PROVISIONING.API_URL`, not the blocked skip the plan names, as
+  3.1 notes;
+  `tests/unit/test_live_verification.py` (unit) holds `live_delivery_deadline` counting
+  from the approval when it is later and from the start otherwise.
+- [x] 5.3 Add `vms/live/test_setup_alone_held.py` under `e2e_vm_live_dispute`, the twin
   of `vms/rate_dispute/test_setup_alone_held.py`: on the setup-priced option, the
   storefront's administrator end a minute into the first period, before the rate part
   has earned a period, the storefront's filing as the payee, and the authority's ruling
   held to `assert_payee_filing_ruled`, the penalty taking the setup charge alone (D5,
   D9). Verify: as 5.2.
-- [ ] 5.4 Update `e2e_vm_live_dispute`'s description in `e2e-tests/pyproject.toml` and
+  Done: the seller's filing's stages with `LiveSetupAlone08` in place of
+  `LiveDispute07` — the run's authority pinned, the penalty above the setup charge, a
+  minute into the first period reached by waiting, the setup part holding the charge
+  whole and the rate part nothing earned or held, that read failing naming
+  `LIVE.PERIOD_SECONDS` when reached past the first period — and `LiveSetupAlone10` in
+  place of `LiveSellerFiling10`, holding the ruling to `assert_payee_filing_ruled` with
+  the setup part, then failing naming `LIVE.PERIOD_SECONDS` and
+  `LIVE.POLL_BOUND_SECONDS` when the authority's stop fell past the first period, and
+  then, as the lane twin's `PenaltyCap10`, the setup charge reversed whole and the rate
+  part holding, releasing and reversing nothing; the README's run settings state that
+  condition. The penalty check stays after the purchase, reading the Agreement: a check
+  before it would need a stage of its own in the purchase order every live module
+  shares, and the README says the skip comes after the buy. `LiveSellerFiling09`
+  requires `_ready_to_file`, which `LiveDispute07` and `LiveSetupAlone08` each set.
+  Evidence: it collects 29 tests and skips with no external target as 3.1 records — a plain skip naming
+  `PROVISIONING.API_URL`, not the blocked skip the plan names, as 3.1 notes.
+- [x] 5.4 Update `e2e_vm_live_dispute`'s description in `e2e-tests/pyproject.toml` and
   the README's table for the two modules.
-- [ ] 5.5 Verify the section: `make test-e2e-unit` (unit), the two modules
+  Done: the description names both and when each files; the README's table gains both
+  rows and its intro when each module files. The unit suite's live lists gain both
+  (`LIVE_GATES`; the setup module under the live order, the undelivered under its own,
+  the purchase through its mandate and the teardown gate). "What the caller owes
+  between runs" names the two modules' cases the authority leaves unruled.
+- [x] 5.5 Verify the section: `make test-e2e-unit` (unit), the two modules
   collecting and skipping blocked with no external target, and `change-workflow run
   pre-commit qualify-per-period-bare-metal-and-setup-charges` passing. End-to-end:
   `e2e_vm_live_dispute`'s two new modules, run only by the coordinator; no pipeline
   lane runs them.
+  End-to-end scenarios confirmed: `e2e_vm_live_dispute`'s `test_undelivered.py` and
+  `test_setup_alone_held.py`, the coordinator's.
+  Done: `make test-e2e-unit` (unit), 1682 passed, 1 skipped (`live_delivery_deadline`'s
+  two cases added after the fresh-context check); `change-workflow run pre-commit
+  qualify-per-period-bare-metal-and-setup-charges` passed, every check and suite. The
+  plain skip with no external target is the deviation 3.1 records. Handoff: nothing in
+  section 5 runs `LiveUndelivered05/08/09` or `LiveSetupAlone08/10` but a coordinator's
+  run; the two live readings that differ from the lane twins on wall time are the
+  delivery deadline counted from the receipt's `approvedAt` and the setup charge
+  alone's stop inside the first period, each failing naming what to change.
 
 ## 6. The VM live dispute twins
 
