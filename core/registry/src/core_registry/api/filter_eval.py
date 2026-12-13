@@ -426,8 +426,8 @@ def _get_parsed_path(path: str) -> Any:
 # ---------------------------------------------------------------------------
 
 
-def _resolve(listing: dict[str, Any], crit: Criterion) -> list[Any]:
-    """Resolve the criterion's path, dropping JSON-null matches.
+def _found(document: Any, path_expr: Any) -> list[Any]:
+    """The values a parsed path finds in ``document``, JSON nulls dropped.
 
     Treating ``null`` as absent makes every op consistent with what a
     buyer expects: ``in:[X]`` against ``gpu_model: null`` doesn't match
@@ -436,6 +436,24 @@ def _resolve(listing: dict[str, Any], crit: Criterion) -> list[Any]:
     present but carries no value); ``not_in:[X]`` against a null value
     falls into ``on_missing`` rather than vacuously passing.
     """
+    return [m.value for m in path_expr.find(document) if m.value is not None]
+
+
+def path_values(document: Any, path: str) -> list[Any]:
+    """The values the filter path ``path`` yields from ``document``, JSON nulls
+    dropped, exactly as a filter reading it resolves them -- unless the filter is
+    a settlement option's lifecycle field or asset, which resolves per option.
+
+    A component that keeps values a filter will compare, such as the values RFQ
+    search narrows by, reads them through this, so it and the evaluator never
+    disagree about what a path holds.
+    """
+    return _found(document, _get_parsed_path(path))
+
+
+def _resolve(listing: dict[str, Any], crit: Criterion) -> list[Any]:
+    """Resolve the criterion's path, dropping JSON-null matches; a settlement
+    option's lifecycle field or asset resolves from each option's terms."""
     if crit.name in LIFECYCLE_QUERY_FIELDS or crit.name == "option_asset":
         values = []
         for option in listing.get("settlement_options", []):
@@ -449,10 +467,10 @@ def _resolve(listing: dict[str, Any], crit: Criterion) -> list[Any]:
             if value is not None:
                 values.append(value)
         return values
-    return [m.value for m in crit.path_expr.find(listing) if m.value is not None]
+    return _found(listing, crit.path_expr)
 
 
-def _coerce_resolved_decimal(value: Any) -> Decimal | None:
+def resolved_decimal(value: Any) -> Decimal | None:
     """Parse a resolved listing value as finite decimal text; None otherwise.
 
     A `decimal_text` field's wire and stored representation is a JSON string
@@ -478,7 +496,7 @@ def evaluate(listing: dict[str, Any], crit: Criterion) -> bool:
         return crit.on_missing == "pass"
 
     if crit.value_type == "decimal_text" and crit.op in ("in", "not_in", "range"):
-        coerced = [_coerce_resolved_decimal(v) for v in resolved]
+        coerced = [resolved_decimal(v) for v in resolved]
         resolved = [v for v in coerced if v is not None]
         if not resolved:
             return crit.on_missing == "pass"

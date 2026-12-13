@@ -47,9 +47,9 @@ from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any
 
-from market_core import format_utc_instant, parse_utc_instant
+from market_core import parse_utc_instant
 from market_identity import RequestRecord
-from sqlalchemy import and_, exists, func, select, text, update
+from sqlalchemy import exists, func, select, text, update
 from sqlalchemy.orm import Session
 
 from core_registry.api.filter_eval import FilterParamError, build_criteria, evaluate_all
@@ -58,10 +58,11 @@ from core_registry.config import (
     RFQ_DEFAULT_DEADLINE_SECONDS,
     Settings,
 )
-from core_registry.db.models import Rfq, RfqResponse, utcnow
+from core_registry.db.models import Rfq, RfqResponse, utcnow, wire_instant
 from core_registry.rfq_declaration import RfqDeclaration
 from core_registry.rfq_deadline import settle_responses
 from core_registry.rfq_records import create_request_ids, keep_create_record
+from core_registry.rfq_search import RfqSearch
 
 __all__ = [
     "ResponseState",
@@ -78,7 +79,6 @@ __all__ = [
     "response_view",
     "settle_pending",
     "state_of",
-    "wire_instant",
 ]
 
 #: How many lock stripes ``rfq_principal_locks`` holds, as the RFQ revision seeds
@@ -139,12 +139,6 @@ def _naive_utc(instant: datetime) -> datetime:
     """An aware instant as the registry stores times: UTC with no zone."""
 
     return instant.astimezone(timezone.utc).replace(tzinfo=None)
-
-
-def wire_instant(stored: datetime) -> str:
-    """A stored time as a UTC instant on the wire."""
-
-    return format_utc_instant(stored.replace(tzinfo=timezone.utc))
 
 
 def state_of(rfq: Rfq, now: datetime) -> RfqState:
@@ -237,12 +231,6 @@ def settle_pending(db: Session, rfq_id: str, *, state: ResponseState, now: datet
     return settled
 
 
-def _open_at(now: datetime) -> Any:
-    """The condition an RFQ open at ``now`` meets."""
-
-    return and_(Rfq.closed_at.is_(None), Rfq.taken_down_at.is_(None), Rfq.respond_by > now)
-
-
 def rfq_not_found() -> RfqRefused:
     """The refusal of an RFQ the reader may not see, or that does not exist."""
 
@@ -266,6 +254,7 @@ class Rfqs:
         self.declaration = declaration
         self.limits = limits
         self.registry = registry
+        self.search_values = RfqSearch(db, declaration)
 
     # -- writes ----------------------------------------------------------------
 
@@ -283,7 +272,7 @@ class Rfqs:
             respond_by = self._deadline(stated, now=now, latest=latest)
         self._lock_principal(owner)
         held = self.db.scalar(
-            select(func.count()).select_from(Rfq).where(Rfq.owner_principal == owner, _open_at(now))
+            select(func.count()).select_from(Rfq).where(Rfq.owner_principal == owner, Rfq.open_at(now))
         )
         if held >= self.limits.max_open_per_principal:
             raise RfqRefused(
@@ -304,6 +293,7 @@ class Rfqs:
         )
         self.db.add(rfq)
         self.db.flush()
+        self.search_values.project(rfq.rfq_id, rfq.published_request())
         keep_create_record(self.db, rfq.rfq_id, record)
         self.db.commit()
         return self._detail(rfq, now, reader=owner)
@@ -397,10 +387,10 @@ class Rfqs:
         now = utcnow()
         # Times are whole seconds, so RFQs created in one second tie on
         # ``created_at``; the RFQ id keeps their order stable between reads.
-        rows = self.db.scalars(select(Rfq).where(_open_at(now)).order_by(Rfq.created_at.desc(), Rfq.rfq_id))
+        rows = self.db.scalars(select(Rfq).where(Rfq.open_at(now)).order_by(Rfq.created_at.desc(), Rfq.rfq_id))
         matched = []
         for rfq in rows:
-            published = self._published(rfq)
+            published = rfq.published_request()
             if evaluate_all(published, criteria):
                 matched.append({"rfq_id": rfq.rfq_id, "state": RfqState.OPEN.value, "created_at": wire_instant(rfq.created_at), **published})
         return {"items": matched[offset : offset + limit], "count": len(matched)}
@@ -487,14 +477,6 @@ class Rfqs:
             )
         return deadline
 
-    def _published(self, rfq: Rfq) -> dict[str, Any]:
-        """The published request without its note, the registry's deadline laid over it."""
-
-        published = json.loads(rfq.body)
-        published.pop("note", None)
-        published["respond_by"] = wire_instant(rfq.respond_by)
-        return published
-
     def _responses_seen_by(self, rfq: Rfq, reader: str, now: datetime) -> list[dict[str, Any]]:
         """The responses ``reader`` sees in the RFQ's detail: every one to its
         owner, its own to a respondent, none to anyone else; oldest first."""
@@ -518,5 +500,5 @@ class Rfqs:
             "replacement": rfq.replacement_rfq_id if state is RfqState.CLOSED else None,
             "note": json.loads(rfq.body).get("note"),
             "responses": self._responses_seen_by(rfq, reader, now),
-            **self._published(rfq),
+            **rfq.published_request(),
         }

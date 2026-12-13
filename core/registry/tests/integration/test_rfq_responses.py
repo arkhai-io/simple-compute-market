@@ -671,6 +671,7 @@ _RFQ_FLOW_TABLES = {
     "rfq_responses",
     "rfq_principal_locks",
     "rfq_write_records",
+    "rfq_search_values",
     "rfq_consent_records",
     "custody_introductions",
     "custody_held_contacts",

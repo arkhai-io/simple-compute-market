@@ -25,7 +25,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from core_registry.db.models import Rfq, RfqConsentRecord, RfqResponse, RfqWriteRecord, utcnow
+from core_registry.db.models import Rfq, RfqConsentRecord, RfqResponse, RfqWriteRecord, utcnow, wire_instant
 from core_registry.rfqs import (
     ResponseState,
     lock_rfq,
@@ -33,7 +33,6 @@ from core_registry.rfqs import (
     rfq_not_found,
     settle_pending,
     state_of,
-    wire_instant,
 )
 
 __all__ = ["RfqAdministration"]
