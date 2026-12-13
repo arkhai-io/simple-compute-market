@@ -13,8 +13,8 @@ reader. Goal 9 accepts that limitation until this change closes out.
 - **RFQ search is narrowed in the database and decided by the evaluator.** One fixed table
   holds each RFQ's search values, written by the evaluator's own path resolution for the paths
   the declaration's filters read. A filtered search asks it for a superset of the matches, and
-  the registry's filter evaluator decides each candidate, its count and its page, so a search's
-  cost follows what matches rather than how many RFQs are open.
+  the registry's filter evaluator decides each candidate, its count and its page, so the bodies
+  a search parses and evaluates follow what matches rather than how many RFQs are open.
 - **No migration per field or domain.** A new requirement, field or listing schema adds rows,
   never columns.
 - **The values follow the declaration.** A registry rebuilds them at startup, before any RFQ

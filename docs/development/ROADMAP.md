@@ -353,7 +353,8 @@ Introductions exist for deals settled by contact exchange, and one custody layer
 
 | Open gap | Owned by |
 |---|---|
-| An RFQ search pays for every open RFQ, and listings name regions as free text while RFQs carry country, M49 area and opaque region values | [`search-rfqs-in-the-database`](../../openspec/changes/search-rfqs-in-the-database/) |
+| An RFQ search pays for every open RFQ | [`search-rfqs-in-the-database`](../../openspec/changes/search-rfqs-in-the-database/) |
+| Listings name regions as free text while RFQs carry country, M49 area and opaque region values | `name-listing-regions-by-code`, split from `search-rfqs-in-the-database` (its D6); its proposal is made in its own worktree |
 | A principal owns its RFQs directly, so a changed key cannot carry them | [`rotate-registry-account-principals`](../../openspec/changes/rotate-registry-account-principals/) |
 | A registry operator cannot ban a buyer account: a takedown removes one RFQ, and revocation at the account service waits for certificate expiry | [`deny-banned-buyer-accounts`](../../openspec/changes/deny-banned-buyer-accounts/) |
 

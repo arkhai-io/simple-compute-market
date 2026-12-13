@@ -74,8 +74,10 @@ property, the superset, which is tested where the full filter lives. SQL testing
 than testing the evaluator, and the narrowing can be derived again from the Python side at any
 time. The cost is evaluating in Python what the database has already narrowed, and a filtered
 search reads every matching body to give `count`; the owner values maintainability over speed
-at the registry's current scale, a preference to revisit if speed is needed later. Cost follows
-what matches, never the open RFQs that fail a narrowing filter.
+at the registry's current scale, a preference to revisit if speed is needed later. The bodies a
+filtered search parses and evaluates follow what its filters failing on a missing value match,
+never the open RFQs whose stored values fail one; how the database reaches the candidates is its
+engine's plan, with the value indexes there for it (D8).
 
 Rejected:
 
@@ -126,12 +128,26 @@ the rows are:
 | `$.target_rate.period` | `hour` | | |
 
 `start_window.earliest`, which no filter reads, has no row. The table is indexed on
-`(path, text_value)`, `(path, number_value)`, `(path, instant_value)` and `rfq_id`, and its rows
-cascade with their RFQ. Each criterion's narrowing is generated from its `Criterion`: a region
-expands in Python to the query value, its members and the areas containing it, and narrows by
-`IN`; a range narrows by its bounds, widened at a float column so no exact match is lost. The
-query drives from the table, `rfq_id IN (SELECT rfq_id FROM rfq_search_values WHERE path = ?
-AND …)` per criterion, so it reads what it narrows to rather than probing every open RFQ. A
+`(path, text_value)`, `(path, number_value)`, `(path, instant_value)` and `rfq_id`. The deadline
+worker's purge deletes an RFQ's rows before the RFQ, as it deletes the RFQ's other children; a
+declared cascade is not relied on, since the registry's SQLite connections do not enforce
+foreign keys (11 F1).
+
+A number, a stored value and a query bound alike, is projected by one map that never
+decreases: a value within binary64's range rounds to the nearest float, and one beyond the
+largest float becomes `+infinity` or `-infinity`, which both engines store and order in a float
+column. An integer is never converted where its conversion would raise, so an RFQ stating a
+310-digit `gpu_count`, or a `target_rate.amount` past 1.8e308, is created and rebuilt like any
+other. A non-finite value in a body, such as a JSON `NaN`, has no number row: the evaluator never
+passes it in a range. Because the map never decreases, a range compared inclusively at the float
+column, its exclusive bounds included, keeps every value the evaluator passes; extreme values
+become candidates the evaluator rejects (11 F2).
+
+Each criterion's narrowing is generated from its `Criterion`: a region expands in Python to the
+query value, its members and the areas containing it, and narrows by `IN`; a range narrows by its
+bounds, projected and compared as above. The query narrows from the table, `rfq_id IN (SELECT
+rfq_id FROM rfq_search_values WHERE path = ? AND …)` per criterion; which index or scan the
+database uses to evaluate it is the engine's plan, which this change does not promise (11 F3). A
 criterion passing on a missing value — `start_from`, or a `strict.<name>=false` override —
 admits RFQs with no usable value for the path or a matching one, which keeps every RFQ the
 evaluator passes.
@@ -166,7 +182,8 @@ Rejected:
 
 The table uses text, a float (`REAL` on SQLite, `double precision` on PostgreSQL), and the
 naive UTC `DateTime` the registry stores every time as, with B-tree indexes, through
-SQLAlchemy Core; the same SQL runs on both. D2 makes approximation harmless, so neither engine
+SQLAlchemy Core; the same SQL runs on both. D2 makes approximation harmless — rounding, and a
+magnitude beyond binary64 projected to an infinity (D3) — so neither engine
 needs an exact type of its own. The registry's integration suite proves it on both through its
 `dialect` fixture and `make test-registry-postgres`. Rejected: per-dialect paths now, which D3
 leaves to a later adapter; SQLite alone, leaving PostgreSQL unproven.
@@ -224,17 +241,25 @@ column in an additive migration. Rejected: adding it now, unused.
   PostgreSQL through the `dialect` fixture: for generated RFQ documents and criteria, every
   RFQ the evaluator passes is a candidate — across every value type, bounds inclusive and
   exclusive, `on_missing` both ways, `strict.` overrides, a boolean in a range, an integer beyond
-  64 bits, decimals beside a bound, and values whose type stopped matching after the
-  declaration changed.
+  64 bits, an integer and a decimal beyond binary64's range both stored and as a bound,
+  decimals beside a bound, and values whose type stopped matching after the declaration
+  changed; and a create and a startup rebuild over RFQs stating values beyond binary64.
 - **Search behaviour**, application integration through the typed client: the existing RFQ
-  search cases keep passing, and a registry restarted under a changed filter specification
-  rebuilds the rows before any RFQ route answers.
+  search cases keep passing, a registry restarted under a changed filter specification
+  rebuilds the rows before any RFQ route answers, and an RFQ the deadline worker purges leaves
+  no search value, on SQLite and PostgreSQL.
 - **Cost**, a deterministic count rather than a timing: of N open RFQs none of which match, a
-  filtered search hands the evaluator no body; with k matching, k and the bound fringe.
+  filtered search hands the evaluator no body; with k matching, k and the bound fringe. The
+  count proves the cost this change bounds, the bodies parsed and evaluated, not the database's
+  access plan.
 
 The evaluator's own tests keep proving filter meaning. No lane changes: `e2e_buyer_rfq`'s
 search by region and start keeps covering the flow. Rejected: a random equivalence corpus
-through both paths, which proves the evaluator again; benchmarks with an SLO, declined in D1.
+through both paths, which proves the evaluator again; benchmarks with an SLO, declined in D1; a
+query-plan or rows-visited assertion (11 F3), because a criterion passing on a missing value
+admits every open RFQ lacking the path whatever the indexes, PostgreSQL's planner chooses
+sequential scans on test-sized tables whatever indexes exist, and SQLite's `EXPLAIN QUERY PLAN`
+output changes between versions, so the check would flake or prove nothing about production.
 
 ### Implementation cadence
 
@@ -258,6 +283,6 @@ PostgreSQL variant and none skipped.
 | D1 | `openspec/specs/registry-discovery/spec.md`, "Pushdown remains semantic rather than physical"; `openspec/specs/buyer-compute-rfqs/architecture.md`, "Searching in the seller's direction" and "Current limits" |
 | D2 | `openspec/specs/buyer-compute-rfqs/spec.md` and its `architecture.md`; the single-interpreter principle to `docs/guidance/engineering/implementation.md` |
 | D3, D4, D5, D7 | `openspec/specs/buyer-compute-rfqs/spec.md` and its `architecture.md`, a new "Search in the database" |
-| D6 | `openspec/changes/README.md`, Goal 9's campaign; `docs/development/ROADMAP.md`, Goal 9's gap table |
+| D6 | `docs/development/ROADMAP.md`, Goal 9's gap table, split at the design review's triage (11 F5); `openspec/changes/README.md`, Goal 9's campaign, whose row for `name-listing-regions-by-code` lands with its proposal |
 | D8 | `openspec/specs/buyer-compute-rfqs/testing.md` |
 | Goal 9 | `docs/development/ROADMAP.md`, Goal 9: the accepted limitation on search lifted |
