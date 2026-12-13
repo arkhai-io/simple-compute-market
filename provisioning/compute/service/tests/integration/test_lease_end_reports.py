@@ -158,6 +158,33 @@ def test_the_site_crashes_after_recording_an_end(session_factory, source):
     assert consumer.run_cycle().delivered == 0
 
 
+def test_a_restart_after_a_lost_acknowledgement_preserves_the_signed_request(
+        session_factory, source):
+    ledger = _ledger(session_factory)
+    reservation = _leased(ledger, "escrow-retry-after-restart")
+    ended_at = injected_time.now()
+    ledger.release(capacity_reservation_id=reservation)
+    source.set(ended_at + 1)
+    double = StorefrontPeerDouble(STOREFRONT_SIGNER)
+    double.answer(LEASE_ENDED, LOST)
+    consumer, peer = _consumer(session_factory, double)
+    try:
+        assert consumer.run_cycle().failed == 1
+    finally:
+        peer.close()
+
+    source.set(ended_at + 12)
+    restarted, peer = _consumer(session_factory, double)
+    try:
+        assert restarted.run_cycle().delivered == 1
+    finally:
+        peer.close()
+
+    first, second = double.taken(LEASE_ENDED)
+    assert second == first
+    assert second.origin == ended_at
+
+
 def test_a_repeated_release_keeps_one_report(session_factory):
     """A release repeated after it committed records no second end, so no
     second report is signed or kept."""

@@ -13,7 +13,7 @@ dependencies = [
     "arkhai-core>=0.4.0",
     # The service's event store, its schema steps in the chain, and the event
     # reads its administrator routes serve.
-    "arkhai-eventing>=0.1.0",
+    "arkhai-eventing>=0.1.1",
     "arkhai-injected-time>=0.1.0",
     "arkhai-kit-config",
     # The sinks operator events are delivered through, the event-sink consumer,

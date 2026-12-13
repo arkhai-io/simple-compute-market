@@ -118,6 +118,8 @@ class LeaseEndReportDestination:
                 capacity_reservation_id,
                 report.model_dump(mode="json"),
                 request_id="lease-end-" + hashlib.sha256(event_id.encode()).hexdigest(),
+                # The replay fingerprint must match after the client is rebuilt.
+                origin=int(envelope.occurred_at.timestamp()),
             )
         except StorefrontClientError as exc:
             if exc.status_code in UNSUPPORTED_STATUSES:
