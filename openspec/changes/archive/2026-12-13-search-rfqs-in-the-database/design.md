@@ -315,15 +315,63 @@ None. Listing regions' questions are `name-listing-regions-by-code`'s.
 D8's three proofs, on SQLite and PostgreSQL, with `make test-registry-postgres` running every
 PostgreSQL variant and none skipped.
 
+## Implementation notes
+
+What implementation settled beside the decisions, and why, kept from the sections' notes at
+closeout.
+
+- **Where the adapter sits.** `RfqSearch(session, declaration)` is built by `Rfqs.__init__`
+  from the session and declaration it is given, so the two never disagree. A fresh-context check
+  suggested injecting it through the constructor; declined, since no test replaces it (the cost
+  count's seam is the evaluator) and a later storage adapter is a change of its own. Because
+  `rfqs` imports the adapter, the RFQ's open condition and published body moved to the model
+  (`Rfq.open_at`, `Rfq.published_request`, with `wire_instant`), which the same check called
+  service rules in the persistence model; declined, since the model's docstring already defines
+  the RFQ's state and its published body from its columns.
+- **The rebuild.** It takes the declaration from the adapter's constructor, answers how many
+  RFQs it rebuilt or `None`, inserts in batches of 1,000 and commits its own transaction. It runs
+  on custody's engine after custody opens: a rebuild before custody's keyset checks would rewrite
+  every RFQ's values in a process about to refuse startup, and a third engine was one more than
+  the composition needs. It is synchronous, before `/health` answers, so a rebuild longer than the
+  chart's liveness probe allows (about 55 seconds) would roll back on every restart; the retention
+  sweep before RFQ routes shares that exposure, and D2 accepts the present scale. It is keyed on
+  the declaration's ETag alone, so a later change to the projection that alters the rows needs the
+  marker changed too.
+- **The narrowing.** Which criteria resolve per option is one predicate,
+  `filter_eval.resolves_per_option`, and the regions a query finds are `RegionTable.matched_by`,
+  held equal to `matches`, so a change to the evaluator's per-option names or its region match
+  moves the narrowing with it. Every criterion on an option's path is skipped while a per-option
+  criterion is in the search, since the evaluator decides them against one option. A
+  pass-on-missing criterion narrows only where every filter reading its path has its value type.
+  `Rfqs._open_rfqs` re-checks `open_at(now)` when it reads the candidates' bodies, since the two
+  are separate statements. Declined: a floor on generated `strict.` overrides in the superset
+  test, since the seed is fixed, both ways occur, and a floor would pin the generator's draws.
+- **Tests.** The plan's `_LosesItsRecord` fails after the handler commits, so a create rolled
+  back is shown by a session whose commit never lands (`_StopsBeforeCommit`). The startup cases
+  seed RFQs through the service module rather than `POST /rfqs`, since the restart case's RFQs
+  state a requirement the shipped declaration refuses. The listing case beside RFQ search asserts
+  answers only; that search is narrowed is shown by the counts. Running pytest by hand with
+  `-p no:logging` breaks `test_migrations.py`'s `caplog` case; the make targets do not pass it.
+- **Found beside the change, not fixed.** A text holding a lone surrogate cannot be written to
+  `text_value` on either database, so its create fails; no shipped schema admits a free string at
+  a text-filtered path, and the fix is a refusal the owner decides. The replay store's engine the
+  registry's lifespan creates is never disposed, which predates the change. Both are unowned rows
+  in the change index.
+
 ## Design promotion record
 
 | Accepted decision | Permanent location |
 |---|---|
-| D1 | `openspec/specs/registry-discovery/spec.md`, "Pushdown remains semantic rather than physical"; `openspec/specs/buyer-compute-rfqs/architecture.md`, "Searching in the seller's direction" and "Current limits" |
-| D2 | `openspec/specs/buyer-compute-rfqs/spec.md` and its `architecture.md`, "Search in the database"; the single-interpreter principle to `docs/guidance/engineering/implementation.md`, "One interpreter is definitive" |
-| D3, D4, D5, D7 | `openspec/specs/buyer-compute-rfqs/spec.md` and its `architecture.md`, a new "Search in the database" |
+| D1 | `openspec/specs/registry-discovery/spec.md`, "Pushdown remains semantic rather than physical", by the archive's merge; `openspec/specs/registry-discovery/architecture.md`, [Query-semantic concurrency](../../specs/registry-discovery/architecture.md#query-semantic-concurrency), its pushdown paragraph; `openspec/specs/buyer-compute-rfqs/architecture.md`, [Search in the database](../../specs/buyer-compute-rfqs/architecture.md#search-in-the-database) (RFQ search apart from listings), [Searching in the seller's direction](../../specs/buyer-compute-rfqs/architecture.md#searching-in-the-sellers-direction) (its pointer to the new section) and [Current limits](../../specs/buyer-compute-rfqs/architecture.md#current-limits) (the search limit removed) |
+| D2 | `openspec/specs/buyer-compute-rfqs/spec.md`, "RFQ search is narrowed in the database and decided by the evaluator", by the archive's merge; `openspec/specs/buyer-compute-rfqs/architecture.md`, [Search in the database](../../specs/buyer-compute-rfqs/architecture.md#search-in-the-database), with the preference of maintainability over speed as its stated trade-off; the principle to `docs/guidance/engineering/implementation.md`, [One interpreter is definitive](../../../docs/guidance/engineering/implementation.md#one-interpreter-is-definitive) |
+| D3 | `openspec/specs/buyer-compute-rfqs/spec.md`, "An RFQ's search values follow the current declaration", by the archive's merge; `openspec/specs/buyer-compute-rfqs/architecture.md`, [The search values](../../specs/buyer-compute-rfqs/architecture.md#the-search-values), [The narrowing](../../specs/buyer-compute-rfqs/architecture.md#the-narrowing), [One portable path](../../specs/buyer-compute-rfqs/architecture.md#one-portable-path) (the adapter) and [Writes, the rebuild and the purge](../../specs/buyer-compute-rfqs/architecture.md#writes-the-rebuild-and-the-purge) (the purge's delete) |
+| D4 | `openspec/specs/buyer-compute-rfqs/architecture.md`, [One portable path](../../specs/buyer-compute-rfqs/architecture.md#one-portable-path) |
+| D5 | `openspec/specs/buyer-compute-rfqs/spec.md`, "An RFQ's search values follow the current declaration", by the archive's merge; `openspec/specs/buyer-compute-rfqs/architecture.md`, [Writes, the rebuild and the purge](../../specs/buyer-compute-rfqs/architecture.md#writes-the-rebuild-and-the-purge) |
 | D6 | `docs/development/ROADMAP.md`, Goal 9's gap table, split at the design review's triage (11 F5); `openspec/changes/README.md`, Goal 9's campaign, whose row for `name-listing-regions-by-code` lands with its proposal |
-| D9 | `openspec/specs/buyer-compute-rfqs/spec.md`, "The RFQ declaration is derived from the listing schema", by the archive's merge of the delta; `openspec/specs/buyer-compute-rfqs/architecture.md`, "The declaration derived from the listing schema" |
-| D10 | `openspec/specs/buyer-compute-rfqs/architecture.md`, "Search in the database", its account of the table's indexes |
-| D8 | `openspec/specs/buyer-compute-rfqs/testing.md`, "Search narrowing" |
-| Goal 9 | `docs/development/ROADMAP.md`, Goal 9: the accepted limitation on search lifted |
+| D7 | `openspec/specs/buyer-compute-rfqs/architecture.md`, [The search values](../../specs/buyer-compute-rfqs/architecture.md#the-search-values) |
+| D8 | `openspec/specs/buyer-compute-rfqs/testing.md`, [Search narrowing](../../specs/buyer-compute-rfqs/testing.md#search-narrowing) |
+| D9 | `openspec/specs/buyer-compute-rfqs/spec.md`, "The RFQ declaration is derived from the listing schema", by the archive's merge of the delta; `openspec/specs/buyer-compute-rfqs/architecture.md`, [The declaration derived from the listing schema](../../specs/buyer-compute-rfqs/architecture.md#the-declaration-derived-from-the-listing-schema) and [The search values](../../specs/buyer-compute-rfqs/architecture.md#the-search-values) |
+| D10 | `openspec/specs/buyer-compute-rfqs/architecture.md`, [The search values](../../specs/buyer-compute-rfqs/architecture.md#the-search-values), its account of the table's indexes, and [The narrowing](../../specs/buyer-compute-rfqs/architecture.md#the-narrowing) |
+| Implementation notes | The rebuild's exposure to the liveness probe and the lone-surrogate text: `openspec/specs/buyer-compute-rfqs/architecture.md`, [Current limits](../../specs/buyer-compute-rfqs/architecture.md#current-limits); the marker covering the declaration alone: [Writes, the rebuild and the purge](../../specs/buyer-compute-rfqs/architecture.md#writes-the-rebuild-and-the-purge); the lone surrogate and the undisposed replay engine: `openspec/changes/README.md`, "Unowned work found by `search-rfqs-in-the-database`" |
+| Goal 9 (roadmap currency) | `docs/development/ROADMAP.md`, [Goal 9](../../../docs/development/ROADMAP.md#goal-9--let-buyers-request-compute-and-be-introduced-to-sellers-who-can-supply-it): its current state names RFQ search narrowed in the database and decided by the evaluator, this change's gap row removed, leaving `name-listing-regions-by-code`'s, and the accepted limitation on search removed |
+| Campaign index currency | `openspec/changes/README.md`, Goal 9's campaign: this change's row `in closeout`, its Notes what it delivered and where it was promoted, its link to the archived directory; the campaign's graph unchanged; a new "Unowned work found by `search-rfqs-in-the-database`" table |

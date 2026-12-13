@@ -16,7 +16,8 @@ the contacts between those steps; it arranges nothing after the introduction.
 
 ```text
 buyer: market rfq create        ──► registry stores the RFQ (open)
-seller: market rfq search       ──► registry evaluates the declaration's filters over open RFQs
+seller: market rfq search       ──► registry narrows open RFQs by their search values, and its
+                                    filter evaluator decides each candidate
 seller: market rfq respond      ──► registry holds the respondent's contact in custody (pending)
 buyer: market rfq select        ──► custody promotes the held contact beside the buyer's into
                                     an introduction (selected)
@@ -96,8 +97,10 @@ specification (`core_registry.rfq_declaration`) and serves it at `GET /rfqs/filt
   the listing's own schema for it; the shape is closed. Open strings such as `cpu_type` are not
   requirements, since they compare with nothing; their substance goes in the note. A construct
   the derivation cannot read in an eligible property (`$ref`, `anyOf`, `oneOf`, `allOf`)
-  refuses startup naming it, as does a requirement whose name contains `listing` or is no
-  JSONPath member name. A list of types is refused only where it admits a requirement's type,
+  refuses startup naming it, as does a requirement whose name contains `listing`, is no
+  JSONPath member name, or is longer than 64 characters (`MAX_REQUIREMENT_NAME_LENGTH`): a
+  requirement's name is a member of the path its search values are stored under, and the bound
+  keeps every derived path within that column ([Search in the database](#search-in-the-database)). A list of types is refused only where it admits a requirement's type,
   so a nullable free-text string stays an open value.
 - **`target_rate`** is the listing's `pricing.asking_rate` schema unchanged, present only where
   the listing schema declares it; the introductions profile declares none, so its declaration
@@ -185,9 +188,193 @@ open-ended RFQs by browsing without that filter. `start_from` passes an RFQ with
 which states no limit. The search evaluates the declaration's filters with the registry's own
 evaluator over open RFQs, pages as listing search does — `limit` (50, at most 200) and
 `offset`, newest first with the RFQ id breaking ties, `{items, count}` — and carries the
-declaration's ETag as the signed `filter_spec_etag`, a stale one answered 412. Search runs in
-the service over the stored documents; moving it into the database is the following work the
-roadmap names.
+declaration's ETag as the signed `filter_spec_etag`, a stale one answered 412. How a filtered
+search reaches its results is [Search in the database](#search-in-the-database).
+
+## Search in the database
+
+A filtered search asks the database for its candidates: a superset of the open RFQs its
+filters pass, never omitting one. The registry's filter evaluator then decides every candidate
+over its published body, and `count` and the page are taken over what it passes, in the
+candidates' order, so a search answers exactly what evaluating every open RFQ would. A search
+without filters counts and pages open RFQs in SQL and evaluates nothing. The search is
+`Rfqs.search` (`core_registry.rfqs`) over its storage adapter, `RfqSearch`
+(`core_registry.rfq_search`).
+
+The evaluator is the one definition of what a filter means
+([`implementation.md`, "One interpreter is definitive"](../../../docs/guidance/engineering/implementation.md#one-interpreter-is-definitive)).
+The values the database narrows by are derived from it and never decide a match, so they may
+be approximate — a float for an oversized integer or an exact decimal, a boolean as 1.0 — and
+the one property they owe is the superset, which is tested where the whole filter lives. The
+bodies a filtered search reads follow what its filters failing on a missing value match, never
+the open RFQs whose stored values fail one. The cost is evaluating in Python what the database
+has already narrowed, and reading every matching body to give `count`: maintainability is
+preferred to speed at the registry's current scale, a preference to revisit if speed is needed.
+An exact translation of filters into SQL would be a second definition of their meaning, needing
+an exact decimal SQLite lacks, integers beyond 64 bits, and the evaluator's own rules copied — a
+boolean passing a numeric range, a value of the wrong type failing a filter rather than
+`on_missing` deciding it; exact SQL with a recheck would keep both paths and a rule for which
+applies; and narrowing the RFQ contract to values with exact encodings would stop a
+requirement's schema being the listing's own. A stored procedure could be the definitive
+interpreter in another case; SQLite has none, and the evaluator is already the definitive
+interpreter for listings.
+
+RFQ search is narrowed in the database with no measured activation, apart from listing filters,
+whose indexing waits on its own measured contract
+([registry discovery, "Query-semantic concurrency"](../registry-discovery/architecture.md#query-semantic-concurrency)):
+whoever may post sets the volume a search pays for, so a measured trigger would fire only after
+a flood had slowed every search, and an RFQ's searchable content never changes after creation,
+so its values are written once and never kept in step with republication. The narrowing is
+expressed over the evaluator's `Criterion` and `FilterDecl`, not over RFQ fields, so listing
+indexing may reuse it but need not, and none of listing search's own semantics — republication,
+per-option lifecycle predicates, `not_in`, `exists` — is taken on.
+
+### The search values
+
+`rfq_search_values` (`rfq_id`, `path`, `text_value`, `text_key`, `number_value`,
+`instant_value`) holds, for each distinct path the declaration's filters read, the values the
+evaluator's own path resolution (`filter_eval.path_values`, JSON nulls dropped) yields from the
+RFQ's published body, each in the column its filter's value type compares it in: text for a
+string, an address or a region; a number for an integer, a number, or the decimal text the
+evaluator parses (never a JSON number at a decimal path, which the evaluator drops); a naive UTC
+instant for a `utc_instant`; and for a boolean its JSON spelling with its number. A path read
+under several value types keeps each type's rows. For the RFQ
+
+```json
+{"requirements": {"gpu_model": "H100", "gpu_count": 8, "sla": 99.5, "static_ip": true},
+ "node_count": 100, "regions": ["DE", "150", "eu-central-1"],
+ "start_window": {"earliest": "2027-01-01T00:00:00Z", "latest": "2027-02-01T00:00:00Z"},
+ "term_seconds": 15552000,
+ "target_rate": {"amount": "18.50", "asset": "USD", "period": "hour"},
+ "note": "Deposits by arrangement."}
+```
+
+the rows are:
+
+| path | text_value | number_value | instant_value |
+|---|---|---|---|
+| `$.requirements.gpu_model` | `H100` | | |
+| `$.requirements.gpu_count` | | 8.0 | |
+| `$.requirements.sla` | | 99.5 | |
+| `$.requirements.static_ip` | `true` | 1.0 | |
+| `$.node_count` | | 100.0 | |
+| `$.regions[*]` | `DE` | | |
+| `$.regions[*]` | `150` | | |
+| `$.regions[*]` | `eu-central-1` | | |
+| `$.start_window.latest` | | | 2027-02-01 00:00:00 |
+| `$.term_seconds` | | 15552000.0 | |
+| `$.target_rate.amount` | | 18.5 | |
+| `$.target_rate.asset` | `USD` | | |
+| `$.target_rate.period` | `hour` | | |
+
+`start_window.earliest`, which no filter reads, has no row, and neither has the note. The table
+names no field and no domain, so a new requirement, a registry-owned field or another domain's
+listing schema adds rows, never columns or tables. It names no declaration either: a registry
+serves one filter specification and one schema identity
+([registry discovery, "Discovery-schema authority"](../registry-discovery/architecture.md#discovery-schema-authority)), and
+`rfq_search_state` records the declaration the rows belong to; a registry serving several RFQ
+kinds at once would add the column in an additive migration. `path` holds 256 characters, which
+PostgreSQL enforces, so a requirement's name is bounded at 64 and every derived path is at most
+79 characters ([The declaration derived from the listing schema](#the-declaration-derived-from-the-listing-schema)).
+
+A number, a stored value and a query bound alike, is projected by one map that never decreases
+(`project_number`): a value within binary64's range rounds to the nearest float, one beyond the
+largest float becomes `+infinity` or `-infinity`, which both engines store and order in a float
+column, and an integer is compared before it is converted, since converting one past the largest
+float raises — so an RFQ stating a 310-digit `gpu_count` is created and rebuilt like any other. A
+boolean is 1.0 or 0.0, as Python compares it, so the evaluator's equality of `True`, `1` and
+`1.0` and a numeric range passing a boolean both keep their candidates. A NaN has no number row,
+since the evaluator never passes it in a range. Because the map never decreases, a range compared
+inclusively at the float column, its exclusive bounds included, keeps every value the evaluator
+passes, and extreme values become candidates the evaluator rejects.
+
+Text is indexed by its key, not by itself: `text_key` is the SHA-256 of the text's UTF-8 bytes
+in hex, written with each row, and the table is indexed on `(path, text_key)`,
+`(path, number_value)`, `(path, instant_value)` and `rfq_id`. A PostgreSQL B-tree entry holds
+about 2.7 KB, and a text a filter reads has no bound — an enumerated requirement's values are the
+listing schema's, and the asking-rate asset is whatever the listing schema admits — so an index on
+the text would refuse a long value's row at create and stop a rebuild over one stored before. Two
+texts sharing a key would only add a candidate, which the evaluator decides. A bound on a text's
+length in the declaration would push a storage limit into the RFQ's contract, and leave the
+rebuild over RFQs stored before exposed.
+
+Other shapes were weighed. A row per scalar leaf of the body would be a second reader of the
+body beside the evaluator's resolution, guessing a type for any value that parses and keeping
+rows no filter reads. Typed columns on `rfqs` would need a migration per field. A queryable JSON
+copy beside the evidence bytes, as listings keep `published_document`, has no general index on
+SQLite, and on PostgreSQL a GIN index serves containment but no range, which needs an expression
+index per path. JSON functions over the stored body scan inside the database with a branch per
+dialect. Running the registry's Python inside the database — a SQLite application function in
+`WHERE`, or PL/Python on PostgreSQL — runs once per open row, so the cost remains, and an index
+needs values the database orders itself.
+
+### The narrowing
+
+`RfqSearch.candidates(criteria, now)` answers the ids of the RFQs open at `now`, newest first
+with the RFQ id breaking ties, narrowed per criterion by `rfq_id IN (SELECT rfq_id FROM
+rfq_search_values WHERE path = ? AND …)` through SQLAlchemy Core:
+
+- an `in` over text, an address or a region by `text_key IN` its members' keys and `text_value
+  IN` its members, a region first expanded in Python to the query value, its members and the
+  areas containing it (`RegionTable.matched_by`, held equal to the evaluator's `matches`);
+- an `in` over a boolean or a number by `number_value IN` its members' projections, and over an
+  instant by `instant_value IN`;
+- a range by its bounds projected as stored values are and compared inclusively, over
+  `number_value`, or `instant_value` for a `utc_instant`; a bound projecting to no number, a NaN
+  the evaluator's comparison passes, bounds nothing;
+- a criterion passing on a missing value — `start_from`, or a `strict.<name>=false` override —
+  admits, beside the RFQs holding a matching row, those holding no row at its path, and narrows
+  only where every filter reading the path has its value type, since a row of another type
+  would hide a value the evaluator finds missing; a `strict.<name>=true` override narrows as
+  `fail`.
+
+A criterion the values keep nothing for — `not_in`, `exists`, a range over text — narrows
+nothing, and neither does a settlement option's lifecycle or asset criterion, which resolves
+per option (`filter_eval.resolves_per_option`), nor, while such a criterion is in the search,
+any criterion on an option's path, since the evaluator decides those against one and the same
+option. The evaluator alone decides what is not narrowed. The search reads the candidates'
+bodies 500 at a time, still open, since an RFQ may close between the two statements. Which
+index or scan the database uses is its engine's plan, which nothing promises.
+
+### One portable path
+
+The table uses text, a binary64 float (SQLAlchemy's `Double`: `DOUBLE` on SQLite, `double
+precision` on PostgreSQL) and the naive UTC `DateTime` the registry stores every time as, with
+B-tree indexes, through SQLAlchemy Core, so the same SQL runs on SQLite and PostgreSQL;
+approximation is harmless, so neither engine needs an exact type of its own. The registry's
+integration suite runs on both. A storage engine with other means, such as a PostgreSQL adapter,
+would implement `RfqSearch`'s three operations — `project`, `rebuild_if_stale`, `candidates` —
+without the evaluator changing. `Rfqs` builds its `RfqSearch` from the session and declaration
+it is given, so the two never disagree; since `rfqs` imports the adapter, an RFQ's open condition
+and its published body are the model's (`Rfq.open_at`, `Rfq.published_request`), which both read.
+
+### Writes, the rebuild and the purge
+
+`Rfqs.create` writes an RFQ's search values in its creating transaction, and its searchable
+content never changes after that: only `respond_by` moves, and no filter reads it. No migration
+can compute an RFQ's rows, since `registry-migrate` reads only the database location and log
+level
+([`migrations.md`, "The command reads only the database location and log level"](../../../docs/guidance/engineering/migrations.md#the-command-reads-only-the-database-location-and-log-level)).
+The revision creating the table seeds `rfq_search_state`, one row whose `declaration_etag` names
+the declaration ETag the values were built under, null until they are first built. At startup,
+with RFQs on, once custody has accepted its keyset and before `before_rfqs()` and any route,
+`RfqSearch.rebuild_if_stale` compares the marker with the current declaration's ETag; when they
+differ it deletes every value, projects every stored RFQ in every state, inserting 1,000 rows a
+statement, and sets the marker, in one transaction on custody's engine, logging how many RFQs it
+rebuilt under which ETag, or that the values are current. A failing rebuild rolls back and
+refuses startup. One mechanism fills the values for RFQs stored before the table existed and
+follows every later change of the filter specification; with RFQs off no declaration is derived
+and nothing is rebuilt. Filling in the migration would need the filter specification and freeze
+registry code into a migration; filling on the first search would make that search pay for every
+RFQ; projecting only new RFQs would drop older ones from filtered results.
+
+The marker covers the declaration alone: a change to how values are projected
+(`project_value`, `search_rows`) that alters the rows needs the marker to change too, by a
+revision clearing it or a marker covering the projection.
+
+The deadline worker's purge deletes an RFQ's search values before the RFQ, beside its other
+children. The foreign key from `rfq_search_values.rfq_id` declares no cascade, and none would
+apply: the registry's SQLite connections enforce no foreign key.
 
 ## Only the deadline moves
 
@@ -438,7 +625,6 @@ a listing and a marketplace deal of their own.
 
 ## Current limits
 
-- RFQ search evaluates every open RFQ in the service; filtering in the database is following work.
 - A listing's `region` is still free text, so listings and RFQs do not yet share region codes.
 - Principal-owned RFQs do not survive a key rotation.
 - A takedown records no reason; whether and how one is shown is an open question.
@@ -449,8 +635,15 @@ a listing and a marketplace deal of their own.
   certificates carried beside it, since every lane registry gates reads or leaves writes open;
   account-granted RFQ writes are proven in the registry's integration suite
   ([`testing.md`](testing.md)).
+- The startup rebuild of the search values runs in one transaction before `/health` answers, so
+  a rebuild longer than the registry chart's liveness probe allows, about a minute, would roll
+  back on every restart; the present scale is far from it, as is the retention sweep's run before
+  RFQ routes, which shares the exposure.
+- A text holding a lone surrogate, which JSON admits, cannot be written to `text_value` on either
+  database, so an RFQ stating one at a text-filtered path fails its create; no shipped listing
+  schema admits a free string at such a path.
 
-The roadmap's "Goal 9" names the changes that own the first three
+The roadmap's "Goal 9" names the changes that own the first two
 ([`ROADMAP.md`](../../../docs/development/ROADMAP.md)); the others are rows in the
 [change index](../../changes/README.md).
 

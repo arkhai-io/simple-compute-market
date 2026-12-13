@@ -94,6 +94,67 @@ and after the disclosure changed, and an introduction's end
 Each `RECORDED` route's retry is answered from its recorded outcome (`test_rfqs.py`), and an
 uncertain create and respond are resolved by their request IDs in the owners' lists.
 
+## Search narrowing
+
+A filtered search's correctness is one property, the superset: every open RFQ the filter
+evaluator passes is a candidate ([architecture, "Search in the database"](architecture.md#search-in-the-database)).
+The evaluator's own tests keep proving what a filter means, so the narrowing's tests prove the
+superset, the cost it bounds, and that the values follow the declaration, each on SQLite and
+PostgreSQL through the `dialect` fixture:
+
+- **The superset**, library integration over the storage adapter and the evaluator against real
+  storage (`core/registry/tests/integration/test_rfq_search.py`,
+  `test_every_open_rfq_the_evaluator_passes_is_a_candidate`): a corpus of generated bodies and
+  searches under a fixed seed ([`deterministic-tests.md`](../../../docs/guidance/repository/deterministic-tests.md)),
+  the bodies inserted as rows and projected by the rebuild, since some state values no
+  declaration admits — a string or a boolean under a numeric filter, a JSON number under the
+  decimal filter, an instant with an offset — as values whose type stopped matching after the
+  declaration changed would be. The searches span every value type the shipped declaration
+  produces, URL sugar and set forms, inclusive and exclusive bounds, NaN and infinite bounds,
+  integers beyond 64 bits and integers and decimals beyond binary64 stored and as bounds,
+  decimals beside a bound, `strict.` overrides both ways, and RFQs closed, expired and tying on
+  their creation time. For each search every open RFQ the evaluator passes is a candidate,
+  candidates repeat none and are all open, and at least half the searches narrow, so a narrowing
+  that admitted everything would fail.
+- **The projection**, unit (`core/registry/tests/unit/test_rfq_search_projection.py`): the number
+  map never decreases, and equal values project equal, over generated integers, floats and
+  decimals spanning beyond binary64; overflowing values project to the infinities and NaN to no
+  number; each value type keeps exactly what its filter can pass; and a text's key is its
+  SHA-256, of 64 hex digits whatever its length.
+- **The cost**, a deterministic count rather than a timing, library integration over `Rfqs`:
+  the evaluator the service is given (`Rfqs(..., evaluate=...)`) is the registry's own behind a
+  counting spy ([`test-seams.md`, "Injected collaborators"](../../../docs/guidance/engineering/test-seams.md#injected-collaborators)); of open RFQs
+  none of which states `gpu_model` `B300`, `gpu_model=B300` hands it no body and answers no item;
+  with three matching, exactly their three bodies; a search without filters, none. The count
+  proves the cost the narrowing bounds, the bodies parsed and evaluated, and nothing of the
+  database's plan.
+- **The values at create and rebuild**, library integration over the service module: a create
+  writes the rows each filter path yields, an RFQ stating values beyond binary64 keeps
+  infinities, a create whose commit never lands leaves no value, a requirement of the longest
+  name is stored and found, and a text of 4,000 characters, beyond a PostgreSQL index entry, is
+  stored, found and rebuilt; a stale marker rebuilds every stored RFQ in every state, a current
+  one changes no row, and a declaration reading an added requirement gains its rows with every
+  table's columns unchanged.
+- **Search behaviour**, application integration through the typed client (`test_rfqs.py`,
+  `test_rfq_search.py`'s startup cases, `test_rfq_takedown.py`): results, order and count equal the
+  evaluator's over every open RFQ, a value beside a bound is found by that bound, `start_from`
+  alone finds an RFQ stating no latest start, and a listing query beside RFQ search answers as
+  before; a registry started over stored RFQs whose values are unbuilt, and one restarted under a
+  replaced specification, hold every RFQ's values under the current declaration before any
+  request, and one started with RFQs off leaves them as they were; and the purge leaves no
+  search value of the RFQ it deletes.
+- **The migration**, through the chain against real storage (`test_migrations.py`): a database
+  holding RFQs upgrades to the revision adding the tables, gaining no search value and a marker
+  with no ETag, its RFQs unchanged.
+
+No test asserts a query plan or rows visited: a criterion passing on a missing value admits
+every open RFQ lacking the path whatever the indexes, PostgreSQL's planner chooses sequential
+scans on test-sized tables whatever indexes exist, and SQLite's `EXPLAIN QUERY PLAN` output
+changes between versions, so such a check would flake or prove nothing about production. A
+random equivalence corpus run through both the narrowed and the unnarrowed search would prove
+the evaluator again, and a benchmark with a latency objective would say little about a volume
+whoever posts sets.
+
 ## The lane
 
 `e2e_buyer_rfq` (`e2e-tests/tests/e2e/roles/scenarios/vms/test_buyer_rfq.py`) runs in the VM
@@ -108,4 +169,5 @@ read-scoped key is refused a write rather than falling back to the account. The 
 holds the lane registries' loops for the whole module, as every compute-lane module does
 ([test compatibility, "Lane time and the doubles' controls"](../test-compatibility/architecture.md#lane-time-and-the-doubles-controls));
 it does not move registry time, and the RFQ's deadline and the introductions' window lie days
-ahead of it. The local Helm release does not serve it.
+ahead of it. Its search runs through the narrowing and the evaluator, over a registry started
+from an empty database. The local Helm release does not serve it.
