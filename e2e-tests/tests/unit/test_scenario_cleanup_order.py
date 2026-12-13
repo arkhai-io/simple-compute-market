@@ -72,6 +72,8 @@ LIVE_GATES = {
     LIVE / "test_funds_exhausted.py": (*_LIVE_PREREQUISITES, "funded_rate_payer"),
     LIVE / "test_preemption.py": (*_LIVE_PREREQUISITES, "funded_buyer"),
     LIVE / "test_term_end.py": (*_LIVE_PREREQUISITES, "funded_buyer"),
+    LIVE / "test_notice_buyer_stop.py": (*_LIVE_PREREQUISITES, "funded_buyer"),
+    LIVE / "test_maximum_term_late_start.py": (*_LIVE_PREREQUISITES, "funded_buyer"),
     LIVE / "test_seller_filing.py": (*_LIVE_DISPUTE_PREREQUISITES, "funded_buyer"),
     LIVE / "test_buyer_contested_case.py": (*_LIVE_DISPUTE_PREREQUISITES, "funded_buyer"),
     LIVE / "test_earlier_evidence.py": (

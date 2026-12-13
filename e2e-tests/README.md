@@ -673,7 +673,7 @@ or unproven naming what a skipped stage lacked
 make test-module MODULE=e2e_vm_live_rate_servicing ACTIVE_PROFILES=<the topology's profiles>
 ```
 
-`e2e_vm_live_rate_servicing`, four modules under
+`e2e_vm_live_rate_servicing`, six modules under
 `tests/e2e/roles/scenarios/vms/live/`, each on a deal of its own:
 
 | Module | What it proves | Input to the payments authority | Output compared |
@@ -682,6 +682,8 @@ make test-module MODULE=e2e_vm_live_rate_servicing ACTIVE_PROFILES=<the topology
 | `test_funds_exhausted.py` | funds running out, twin of the rate servicing row | none beyond the purchase: the rate payer's balance, three periods' price | a `terms` stop at the funded boundary the snapshot last reported, three periods settled (`assert_funds_exhausted`) |
 | `test_preemption.py` | a spot seller's preemption, twin of the rate servicing row | the seller's notice through the typed seller lifecycle client, as `deals preempt` sends it | a pending `payee` stop due the notice after its receipt (`assert_payee_stop_pending`), then the final stop then, `returned`, the unstarted remainder refunded (`assert_payee_stop`) |
 | `test_term_end.py` | the term end, twin of the maximum-term row | none beyond the purchase: the Agreement's end | a `terms` stop at the Agreement's end, `returned` (`assert_term_end`) |
+| `test_notice_buyer_stop.py` | the buyer's stop during a spot seller's notice, twin of the rate servicing row | the seller's notice, as the preemption sends it, then, before it is due, the buyer's own `market end`, no earlier than a minute after the Agreement's start | the notice held pending (`assert_payee_stop_pending`), then, in a snapshot the authority observed past the notice's instant, the payer's stop at the buyer's instant still the part's, `charged` (`assert_payer_stop`), no seller's stop having replaced it |
+| `test_maximum_term_late_start.py` | the term end after a late start, twin of the rate servicing row | none beyond the purchase: the activation, its convergence held, let through past the Agreement's start inside its delivery deadline, by the least lateness that ends the term inside a period of a part starting up to 30 seconds after the activation is let through | a `terms` stop at the Agreement's end, `returned` (`assert_term_end`), the part started after that lateness, within those 30 seconds and inside the deadline, the end inside one of its periods |
 
 What a topology provides for them, for each compute domain a module buys in,
 naming no deployment:
@@ -698,7 +700,8 @@ naming no deployment:
   filing window PAYMENTS.DISPUTE_WINDOW_SECONDS covers beside the delivery
   deadline, as every compute payments option requires. The site holds no
   reservation but the run's: a module's cleanup releases every reservation the
-  site holds. No rate servicing module files a case.
+  site holds. The topology runs no lane module, which may declare a live
+  module's GPU model. No rate servicing module files a case.
 - **Payments: Arkhai payments in test mode, executing rate parts.** The target
   starts a rate part, keeps it reserved ahead by its own scheduler as far as the
   payer's balance pays, holds a payee's stop with notice as pending until it is
@@ -706,8 +709,9 @@ naming no deployment:
   end. LIVEMODE is false.
 - **Accounts and starting balances.** The run's buyer account
   (PAYMENTS.BUYER_ACCOUNT, with BUYER_API_KEY) holds at least one term's price
-  at the run's period as each of the buyer's stop, the preemption and the term
-  end starts, which each module reads before it buys — less is a blocked skip
+  at the run's period as each of the buyer's stop, the preemption, the term
+  end, the buyer's stop during a notice and the late start starts, which each
+  module reads before it buys — less is a blocked skip
   naming this requirement — and nothing else spends from it during a run. The
   seller account
   (PAYMENTS.SELLER_ACCOUNT) is the storefront's. Funds running out pays from a
@@ -740,15 +744,22 @@ naming no deployment:
   delivery deadline and a period. Funds running out fails naming the term when
   it lasts at most its three periods, since the term end would come first,
   and the preemption fails naming the notice when it is no shorter than the term
-  left once the deal is delivered.
+  left once the deal is delivered. The buyer's stop during a notice fails naming
+  the notice when it falls due before the buyer's stop, a minute into the term,
+  takes effect. The late start fails naming the period and the term when they,
+  and the time the stages before it took, leave no lateness inside the
+  Agreement's delivery deadline (PAYMENTS.VM_DELIVERY_DEADLINE_SECONDS, 300)
+  that ends the term inside a period of a part starting up to 30 seconds after
+  the activation is let through — a one-minute period and a ten-minute term
+  leave one — and fails when the part started later than those 30 seconds.
 - **What the caller owes between runs.** Resetting the rate payer to exactly
   three periods' price, which a run leaves empty, and topping up the buyer. A
-  module stops only the deal its input stops; funds running out and the term end
-  leave the authority to stop theirs, and a module's cleanup ends an approved
-  deal no input stopped by the buyer's own `end`. Each module releases the
-  site's reserved resources and removes its mock gates' rules; once its holds are
-  released the storefront services the stopped deals and tears them down on its
-  own.
+  module stops only the deal its input stops; funds running out, the term end
+  and the late start leave the authority to stop theirs, and a module's cleanup
+  ends an approved deal no input stopped by the buyer's own `end`. Each module
+  releases the site's reserved resources and removes its mock gates' rules; once
+  its holds are released the storefront services the stopped deals and tears
+  them down on its own.
 
 ```bash
 make test-module MODULE=e2e_vm_live_dispute ACTIVE_PROFILES=<the topology's profiles>

@@ -38,6 +38,7 @@ from tests.e2e.roles.helpers.compute_deal_stages import DURATION_HOURS
 from tests.e2e.roles.helpers.live_stages import (
     BUYERS_FILING,
     CREDENTIAL_REQUIREMENT,
+    LATE_START_LATENCY_SECONDS,
     MISSING_CREDENTIAL_REPAIR,
     POLICY_RULING,
     REVISION,
@@ -47,6 +48,7 @@ from tests.e2e.roles.helpers.live_stages import (
     LiveContestedCase09_StorefrontContests,
     LiveContestedCase10_PolicyRuling,
     LiveRateState,
+    late_start_offset,
     live_rate_part,
     revision_requirement_unmet,
     storefront_credential_missing,
@@ -613,3 +615,41 @@ def test_a_poll_ends_at_once_on_a_read_whose_parts_are_not_the_deals() -> None:
     assert until_or_other_parts(SETUP_PRICED, lambda read: "stop" in read["parts"][1])(
         {**setup_priced, "parts": [setup_priced["parts"][0], {**setup_priced["parts"][1],
                                                                "stop": {}}]})
+
+
+# ---------------------------------------------------------------------------
+# The late start's lateness
+# ---------------------------------------------------------------------------
+
+def test_the_late_start_is_the_least_lateness_ending_the_term_inside_a_period() -> None:
+    """A one-minute period and a ten-minute term: a lateness of 45 seconds ends
+    the term 15 seconds into a period, within the activation's latency of a
+    boundary, so the least lateness past it ending the term further in is
+    taken."""
+    lateness = late_start_offset(term_seconds=600, period_seconds=60, deadline_seconds=300,
+                                 earliest=45)
+
+    assert lateness == 61
+    assert (600 - lateness) % 60 > LATE_START_LATENCY_SECONDS
+    assert all((600 - lateness - latency) % 60
+               for latency in range(LATE_START_LATENCY_SECONDS + 1))
+
+
+def test_a_late_start_waits_at_least_until_the_earliest_instant() -> None:
+    assert late_start_offset(term_seconds=3600, period_seconds=900, deadline_seconds=300,
+                             earliest=0) == 1
+    assert late_start_offset(term_seconds=3600, period_seconds=900, deadline_seconds=300,
+                             earliest=200) == 200
+
+
+@pytest.mark.parametrize(("period", "deadline", "earliest"), [
+    # The deadline leaves no lateness past the earliest with the latency after it.
+    (60, 60, 45),
+    # A period of at most the latency has no instant that far inside it.
+    (LATE_START_LATENCY_SECONDS, 300, 1),
+])
+def test_settings_leaving_no_late_start_inside_a_period_leave_none(
+    period, deadline, earliest,
+) -> None:
+    assert late_start_offset(term_seconds=600, period_seconds=period, deadline_seconds=deadline,
+                             earliest=earliest) is None

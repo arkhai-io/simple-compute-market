@@ -1086,7 +1086,7 @@ def premature_stop_penalty(agreement: Any) -> int:
     return terms.early_termination.penalty
 
 
-def _delivery_allowance(agreement: Any) -> int:
+def delivery_allowance(agreement: Any) -> int:
     """The delivery deadline the Agreement accepted, in seconds after the later
     of the commitment and its start."""
     terms = decode_terms(agreement["settlement"]["lifecycle"])
@@ -1317,7 +1317,7 @@ class NonDelivery08_DeadlinePasses:
                       "settlement_id", "deal_lease")
         assert_lease_watchdog_held(provisioning_client)
         start = int(deal_state.agreement_start.timestamp())
-        deadline = start + _delivery_allowance(deal_state.agreement)
+        deadline = start + delivery_allowance(deal_state.agreement)
         past = start + PAST_THE_DEADLINE_SECONDS
         assert deadline < past, (deadline, past)
         deal_state._deal_ending = True

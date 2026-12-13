@@ -394,7 +394,8 @@ ORDERS = {
     **{
         SCENARIOS / "vms" / "live" / module: LIVE_ORDER
         for module in ("test_buyer_stop.py", "test_funds_exhausted.py", "test_preemption.py",
-                       "test_term_end.py", "test_seller_filing.py",
+                       "test_term_end.py", "test_notice_buyer_stop.py",
+                       "test_maximum_term_late_start.py", "test_seller_filing.py",
                        "test_buyer_contested_case.py", "test_earlier_evidence.py")
     },
 }

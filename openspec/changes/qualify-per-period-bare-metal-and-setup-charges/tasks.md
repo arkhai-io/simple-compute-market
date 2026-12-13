@@ -275,27 +275,78 @@ requirement's two bullets for them. Touches `e2e-tests/tests/e2e/roles/scenarios
 `live_stages.py` in `e2e-tests/tests/e2e/roles/helpers/`, `e2e-tests/pyproject.toml` and
 `e2e-tests/README.md`, "Live verification".
 
-- [ ] 4.1 Add `vms/live/test_notice_buyer_stop.py` under `e2e_vm_live_rate_servicing`,
+- [x] 4.1 Add `vms/live/test_notice_buyer_stop.py` under `e2e_vm_live_rate_servicing`,
   the twin of `vms/rate_servicing/test_notice_buyer_stop.py` in the live verification
   form: on a spot deal, the seller's notice through the typed seller lifecycle client,
   the buyer's own `market end` before the notice is due, then the snapshot polled past
   the notice's instant and held to `assert_payer_stop`, with no payee stop (D5). Verify:
   it collects, and with no external target it is a blocked skip naming what is missing.
-- [ ] 4.2 Add `vms/live/test_maximum_term_late_start.py` under
+  Done: the live preemption's stages through `LivePreemption07`, then two new stages in
+  `helpers/live_stages.py`: `LiveNoticeBuyerStop08` sends the buyer's stop a minute into
+  the term, as the buyer's stop module does, polls until the part carries the payer's
+  stop and asserts it took effect before the notice's recorded instant, failing naming
+  `LIVE.PAYEE_NOTICE_SECONDS` otherwise; `LiveNoticeBuyerStop09` waits past that instant,
+  polls the snapshot until the authority observed it past it (`observedAt`), and holds
+  it to `assert_payer_stop`, the stop's instant unchanged, so no seller's stop replaced
+  it. The pending stop's absence is not asserted: no shared assertion compares it and
+  the vendored contract allows a `pendingStop` beside a final `stop`.
+  The module's supply is its own host, pool and resource, and its GPU model the lane
+  twin's: only `RTX PRO 6000 Blackwell` of the filter spec's models is undeclared, too
+  few for this change's seven new VM live modules, so `host_registry.py` states the rule
+  that a live module declares its lane twin's model, the two never registering it on one
+  stack since a live module registers its supply only in its stages, after the
+  prerequisites a lane's own payments double fails. Evidence: it collects 29 tests;
+  with no external target every test skips naming `PROVISIONING.API_URL not
+  configured`, the VM lane's plain skip before the prerequisites, as 3.1 records for
+  every live module.
+- [x] 4.2 Add `vms/live/test_maximum_term_late_start.py` under
   `e2e_vm_live_rate_servicing`, the twin of `vms/rate_servicing/test_maximum_term_late_start.py`:
   the mock create gate held past the Agreement's start inside the delivery deadline,
   released, and the authority's own `terms` stop at the Agreement's end, inside a
   period, polled and held to the term end's assertion with `returned` (D5). It fails
   naming the run's settings where the period, the deadline and the term leave no late
   start inside a period. Verify: as 4.1.
-- [ ] 4.3 Update `e2e_vm_live_rate_servicing`'s description in `e2e-tests/pyproject.toml`
+  Done, differing from the plan: the activation is held by the fulfillment's convergence,
+  which every live module holds, as the lane twin holds it, not by the create gate:
+  `LiveLateStart08`, after `Recurring04`, waits past the Agreement's start and
+  `Stage09a`'s convergence then lets the activation through. The lateness is
+  `late_start_offset`'s: the least, no earlier than now, after which a part starting up
+  to `LATE_START_LATENCY_SECONDS` (30) later still ends the term inside one of its
+  periods and starts inside the Agreement's delivery deadline (read from the Agreement
+  through `rate_servicing_stages.delivery_allowance`, made public for it); none fails
+  naming `LIVE.PERIOD_SECONDS`, `LIVE.MAXIMUM_TERM_SECONDS` and how far past the start
+  the earlier stages left it. `LiveTermEnd07` then holds the term end to
+  `assert_term_end` and records it (`_term_ended`), and `LiveLateStart09` asserts the
+  part started after the late instant, within the latency of it and inside the deadline,
+  and the end inside one of its periods. Evidence:
+  `tests/unit/test_live_verification.py` (unit) holds `late_start_offset` — the least
+  lateness past one leaving the end too near a boundary, the earliest instant kept where
+  it already suffices, and none for a deadline too short or a period no longer than the
+  latency; the module collects 29 tests and skips with no external target as 4.1's does.
+- [x] 4.3 Update `e2e_vm_live_rate_servicing`'s description in `e2e-tests/pyproject.toml`
   and the README's table and requirements for the two modules, the run's balance
   covering each. Bump `e2e-tests` if no earlier section of the change has.
-- [ ] 4.4 Verify the section: `make test-e2e-unit` (unit), the two modules
+  Done: the marker's description names both; the README's table gains both rows and its
+  requirements the buyer's balance covering each, the two settings failures and the
+  late start's ending left to the authority, and the topology runs no lane module.
+  `e2e-tests` was bumped in section 2. The
+  unit suite's live lists gain both modules (`LIVE_GATES`, the live orders).
+  `docs/development/TESTING.md`'s "Live verification" still names VM's four rate
+  servicing twins: 11.9 rewrites it with every new module at promotion.
+- [x] 4.4 Verify the section: `make test-e2e-unit` (unit), the two modules
   collecting and skipping blocked with no external target, and `change-workflow run
   pre-commit qualify-per-period-bare-metal-and-setup-charges` passing. End-to-end:
   `e2e_vm_live_rate_servicing`'s two new modules, run only by the coordinator; no
   pipeline lane runs them.
+  End-to-end scenarios confirmed: `e2e_vm_live_rate_servicing`'s
+  `test_notice_buyer_stop.py` and `test_maximum_term_late_start.py`, the coordinator's.
+  Done: `make test-e2e-unit` (unit), 1666 passed, 1 skipped; the two modules collect 29
+  tests each and skip with no external target as 4.1 records; `change-workflow run
+  pre-commit` passed, every suite of `validate-local` among it, once a comment its
+  history-wording check read as history ("no longer than the latency") was reworded.
+  Handoff: the shared stages' own logic (polls, waits) is exercised only on a live
+  topology; what the unit suite holds of it is the pure helpers (`parts_differ`,
+  `until_or_other_parts`, `late_start_offset`) and the stage-order and hand-off checks.
 
 ## 5. The VM live setup twins
 

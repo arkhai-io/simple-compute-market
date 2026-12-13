@@ -31,6 +31,14 @@ part is reserved ahead by the authority's own scheduler; the payer's balance is
 the one the topology funded, which funds running out reads and, when it
 differs from its requirement, is a blocked skip naming it.
 
+The buyer's stop during a spot notice sends the buyer's stop while the
+seller's notice is pending (``LiveNoticeBuyerStop08``) and reads the snapshot
+once the notice's recorded instant has been reached (``LiveNoticeBuyerStop09``).
+The late start, its fulfillment's convergence held as every module's is, waits
+past the Agreement's start before the convergence stage lets the activation
+through (``LiveLateStart08``), by the least lateness that leaves the
+Agreement's end inside a period of the late part (``late_start_offset``).
+
 A dispute module runs its lane twin's shared stages the same way, waits on wall
 time until the payments authority holds the part's first period's earnings
 (``LiveDispute07``), and files as its lane twin does, through the same client
@@ -128,6 +136,7 @@ from tests.e2e.roles.helpers.rate_dispute_stages import (
 )
 from tests.e2e.roles.helpers.rate_servicing_stages import (
     FUNDED_PERIODS,
+    delivery_allowance,
     premature_stop_penalty,
     submit_the_sellers_notice,
 )
@@ -198,6 +207,13 @@ class LiveRateState(RateDisputeState):
     second_period_end: Optional[int] = None
     #: The payments authority holds the part's second period's earnings.
     _second_period_held: bool = False
+    #: Where the buyer's stop during a seller's notice took effect.
+    buyer_stopped_at: Optional[int] = None
+    #: The instant past the Agreement's start the late-start module waits for
+    #: before it lets the activation through, the lateness counted from it.
+    late_start_at: Optional[int] = None
+    #: The term end's stop is held to its assertion.
+    _term_ended: bool = False
 
 
 def revision_requirement_unmet(describe: Callable[[], Mapping[str, Any]]) -> str | None:
@@ -700,8 +716,181 @@ class LiveTermEnd07_PartEndsAtTheAgreementsEnd:
                                   lambda read: _stopped(read, terms), "the term end's stop")
         assert_term_end(snapshot, agreement_end=end, period_price=terms.period_gross,
                         period_seconds=terms.period_seconds, part=terms.rate_part)
+        deal_state._term_ended = True
         log.info("[lt07] Transaction %s ended at the Agreement's end %s",
                  deal_state.settlement_id, end)
+
+
+# ===========================================================================
+# The buyer's stop during a spot seller's notice
+# ===========================================================================
+
+class LiveNoticeBuyerStop08_BuyerStopsBeforeTheNotice:
+    def test_ln08_the_buyers_stop_falls_before_the_sellers_notice_is_due(
+        self, purchase_cli, payments_config, lane_time, live_settings: LiveSettings,
+        deal_driver: RecurringPurchaseDriver, deal_state: LiveRateState,
+    ):
+        """The buyer's own ``end`` while the seller's notice is pending, as the
+        lane twin's buyer end sends it: no earlier than
+        ``STOP_INTO_PERIOD_SECONDS`` after the Agreement's start, reached by
+        waiting as the buyer's stop module does. The payer's stop takes effect
+        with no notice, so the snapshot is polled until the part carries it:
+        the payer's, before the instant the seller's notice is due, which
+        ``LivePreemption07`` read from the authority's record. A run whose
+        seller notice falls due first fails naming the setting the run owes."""
+        require_state(deal_state, "_live_labelled", "purchase_run", "payer_account",
+                      "settlement_id", "agreement_start", "stop_effective_at")
+        into_period = int(deal_state.agreement_start.timestamp()) + STOP_INTO_PERIOD_SECONDS
+        assert into_period < deal_state.stop_effective_at, (
+            f"the seller's notice is due at {deal_state.stop_effective_at}, before the buyer's "
+            f"stop {STOP_INTO_PERIOD_SECONDS} seconds into the term: LIVE.PAYEE_NOTICE_SECONDS "
+            "must be longer")
+        reach_lane_instant(lane_time, into_period, fixed_by_agreement=True,
+                           bound=live_settings.reach_bound)
+        deal_state._buyer_teardown_requested = True
+        deal_state.buyer_end = end_by_the_buyers_stop(purchase_cli, deal_driver, deal_state)
+        terms = deal_driver.rate_terms
+        snapshot = _poll_snapshot(payments_config, deal_state, live_settings, terms,
+                                  lambda read: _stopped(read, terms), "the payer's stop")
+        stop = snapshot["parts"][terms.rate_part]["stop"]
+        stopped_at = int(stop["effectiveAt"])
+        assert stop.get("cause") == "payer" and stopped_at < deal_state.stop_effective_at, (
+            f"the part's stop is not the payer's before the seller's notice due at "
+            f"{deal_state.stop_effective_at}: {stop}; LIVE.PAYEE_NOTICE_SECONDS must outlast "
+            "the time from the notice to the buyer's stop")
+        deal_state.buyer_stopped_at = stopped_at
+        log.info("[ln08] Transaction %s: the payer's stop effective at %s, the seller's "
+                 "notice due at %s", deal_state.settlement_id, stopped_at,
+                 deal_state.stop_effective_at)
+
+
+class LiveNoticeBuyerStop09_PayerStopStands:
+    def test_ln09_the_buyers_stop_stands_once_the_notice_falls_due(
+        self, payments_config, lane_time, live_settings: LiveSettings,
+        deal_driver: RecurringPurchaseDriver, deal_state: LiveRateState,
+    ):
+        """The instant the seller's notice was due, which the authority
+        recorded, is reached by waiting for it, and the snapshot polled until
+        one the authority assembled past that instant; it is held to the lane
+        twin's assertion: the part's stop still the payer's, at the buyer's
+        instant, charging its started period
+        (``producer_assertions.assert_payer_stop``), no seller's stop having
+        replaced it by then. No stage runs after it."""
+        require_state(deal_state, "buyer_stopped_at", "stop_effective_at", "payer_account",
+                      "settlement_id")
+        due = deal_state.stop_effective_at
+        reach_lane_instant(lane_time, due + 1, fixed_by_agreement=False,
+                           recorded_by_authority=True, bound=live_settings.reach_bound)
+        terms = deal_driver.rate_terms
+        snapshot = _poll_snapshot(payments_config, deal_state, live_settings, terms,
+                                  lambda read: int(read["observedAt"]) > due,
+                                  f"a snapshot observed past the notice's instant {due}")
+        assert_payer_stop(snapshot, payer=str(deal_state.payer_account),
+                          period_price=terms.period_gross, period_seconds=terms.period_seconds,
+                          part=terms.rate_part)
+        part = snapshot["parts"][terms.rate_part]
+        assert int(part["stop"]["effectiveAt"]) == deal_state.buyer_stopped_at, part
+        log.info("[ln09] Transaction %s: the payer's stop at %s stands past the seller's "
+                 "notice due at %s", deal_state.settlement_id, deal_state.buyer_stopped_at,
+                 deal_state.stop_effective_at)
+
+
+# ===========================================================================
+# The term end after a late start
+# ===========================================================================
+
+#: How long after the late-start module lets the activation through the
+#: late part's start may fall: the convergence, delivery and rate-start stages
+#: that follow, each one step of a held loop.
+LATE_START_LATENCY_SECONDS = 30
+
+
+def late_start_offset(*, term_seconds: int, period_seconds: int, deadline_seconds: int,
+                      earliest: int) -> int | None:
+    """How long after the Agreement's start the late-start module lets the
+    deal activate: the least lateness, no earlier than ``earliest``, after
+    which a part starting up to ``LATE_START_LATENCY_SECONDS`` later still
+    leaves the Agreement's end inside one of its periods, and starts inside the
+    delivery deadline and the term; None where the period, the term, the
+    deadline and ``earliest`` leave none.
+
+    The late part's periods run from its own start, so a lateness that leaves
+    the end more than ``LATE_START_LATENCY_SECONDS`` past a period boundary
+    counted from the lateness itself leaves it inside a period whatever the
+    latency within that bound."""
+    last = min(deadline_seconds, term_seconds) - LATE_START_LATENCY_SECONDS
+    for lateness in range(max(1, earliest), last):
+        if (term_seconds - lateness) % period_seconds > LATE_START_LATENCY_SECONDS:
+            return lateness
+    return None
+
+
+class LiveLateStart08_ActivationAfterTheStart:
+    def test_ll08_the_activation_waits_past_the_agreements_start(
+        self, lane_time, live_settings: LiveSettings, deal_driver: RecurringPurchaseDriver,
+        deal_state: LiveRateState,
+    ):
+        """The fulfillment has not converged, so the site's activation, and
+        with it the rate part's start, waits until this stage has reached an
+        instant past the Agreement's start, inside its delivery deadline, as
+        its lane twin's lane time passes the start: the deal is delivered late,
+        not undelivered. The lateness is the least one leaving the
+        Agreement's end inside a period of the late part (``late_start_offset``),
+        an instant the Agreement and the scenario's own data fix, reached by
+        waiting for it. A run whose period, term and the Agreement's delivery
+        deadline leave none fails naming the settings."""
+        require_state(deal_state, "_live_labelled", "agreement", "agreement_start",
+                      "agreement_end", "settlement_id")
+        start = int(deal_state.agreement_start.timestamp())
+        term = math.ceil(deal_state.agreement_end.timestamp()) - start
+        deadline = delivery_allowance(deal_state.agreement)
+        period = deal_driver.rate_terms.period_seconds
+        earliest = injected_time.now() - start
+        lateness = late_start_offset(term_seconds=term, period_seconds=period,
+                                     deadline_seconds=deadline, earliest=earliest)
+        assert lateness is not None, (
+            f"LIVE.PERIOD_SECONDS ({period}) and LIVE.MAXIMUM_TERM_SECONDS ({term}) leave no "
+            f"late start from {earliest} seconds after the Agreement's start, where the stages "
+            f"before this one left it, inside its {deadline}-second delivery deadline that "
+            f"ends the term inside a period of a part starting up to "
+            f"{LATE_START_LATENCY_SECONDS} seconds later")
+        reach_lane_instant(lane_time, start + lateness, fixed_by_agreement=True,
+                           bound=live_settings.reach_bound)
+        deal_state.late_start_at = start + lateness
+        log.info("[ll08] %ss past the Agreement's start %s, before activation", lateness, start)
+
+
+class LiveLateStart09_TermEndedInsideAPeriod:
+    def test_ll09_the_agreements_end_fell_inside_a_period_of_the_late_part(
+        self, payments_config, deal_driver: RecurringPurchaseDriver, deal_state: LiveRateState,
+    ):
+        """The part started late, after ``LiveLateStart08``'s instant and
+        inside the delivery deadline, and its periods run from that start, so
+        the Agreement's end fell inside one, which the term end returned: the
+        part settled only the whole periods before it, as
+        ``LiveTermEnd07``'s assertion held. No stage runs after it."""
+        require_state(deal_state, "_term_ended", "late_start_at", "agreement", "agreement_start",
+                      "agreement_end", "payer_account", "settlement_id")
+        terms = deal_driver.rate_terms
+        part = live_rate_part(_the_snapshot(payments_config, deal_state, terms), terms)
+        started = int(part["started"])
+        start = int(deal_state.agreement_start.timestamp())
+        deadline = delivery_allowance(deal_state.agreement)
+        assert deal_state.late_start_at <= started < start + deadline, (
+            f"the part started at {started}, not after the late instant "
+            f"{deal_state.late_start_at} and inside the {deadline}-second delivery deadline "
+            f"after the Agreement's start {start}: {part}")
+        assert started <= deal_state.late_start_at + LATE_START_LATENCY_SECONDS, (
+            f"the part started at {started}, more than {LATE_START_LATENCY_SECONDS} seconds "
+            f"after the activation was let through at {deal_state.late_start_at}, so its "
+            f"lateness did not fix where the Agreement's end falls in its periods: {part}")
+        end = math.ceil(deal_state.agreement_end.timestamp())
+        into_period = (end - started) % terms.period_seconds
+        assert into_period, (
+            f"the Agreement's end {end} falls on a period boundary of the part started at "
+            f"{started}: {part}")
+        log.info("[ll09] Transaction %s ended %ss into a period of its part started at %s",
+                 deal_state.settlement_id, into_period, started)
 
 
 # ===========================================================================
