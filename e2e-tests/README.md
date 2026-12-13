@@ -430,8 +430,10 @@ for the delivery deadline.
 `e2e_vm_rate_servicing` runs in the VM lane and `e2e_bare_metal_rate_servicing`
 in the bare-metal lane, modules under
 `tests/e2e/roles/scenarios/<domain>/rate_servicing/`, each its own deal and
-lane-double evidence, under a shipped preset with a default buyer and the lane's
-`[charged, returned]` declaration (`tests/e2e/roles/helpers/rate_servicing_stages.py`).
+lane-double evidence (`tests/e2e/roles/helpers/rate_servicing_stages.py`), under a
+shipped preset with a default buyer and the lane's `[charged, returned]`
+declaration, which states `setup = true` beside it in both lanes, a lane fixture
+admitting the setup rows' setup-priced option.
 Five run in both lanes, each sharing the recurring purchase's stages through its
 accepted money, then ending its deal one way:
 
@@ -470,11 +472,17 @@ servicing of a notice; neither runs the storefront's `deals preempt` command
 itself, which signs with the storefront's own configured identity, but sends the
 typed seller lifecycle client's notice that the command sends.
 
-The VM lane runs five more. Two end a delivered deal too: the maximum term
+Both lanes also run the baseline's setup variant: a delivered on-demand deal on
+the lane's setup-priced option, its mandate a once part of the setup charge
+beside the rate part, the buyer shown the setup charge it approves, ended by the
+buyer's own stop a minute into the first period, which charges the started
+period and leaves the setup charge with the seller. In the bare-metal lane its
+pool override's one settlement prices the charge
+(`bare_metal/rate_servicing/test_setup_baseline.py`).
+
+The VM lane runs four more. One ends a delivered deal too: the maximum term
 after a late start, the site activating past the Agreement's start so its end
-falls inside a period; and the baseline's setup variant, on the lane's setup-priced
-option (`setup = true` in `storefront.bob.lane.toml` alone), its setup charge
-kept for the seller after the buyer's stop. Three are never delivered, each held
+falls inside a period. Three are never delivered, each held
 back its own way: the create job held at its gate past the delivery deadline, on
 the setup-priced option; the storefront's reads of the payment authority losing
 their answers, so the deal is activated with no billing start; and the billing

@@ -250,11 +250,11 @@ The other servicing rows, in both lanes: the buyer's own stop during a spot
 seller's notice, which the payments double holds as a pending stop, charging the
 started period and still standing once the notice's instant passes; and a
 seller's notice on an on-demand deal, as `deals preempt` sends it, refused by the
-storefront, whose refusal names `delivery_end`, before the buyer's own stop. In
-the VM lane alone: the maximum term after a late start, the site activating past
-the Agreement's start inside the delivery deadline, so the Agreement's end falls
-inside a period of the late part and is returned; the baseline's setup variant,
-ended by the buyer's stop with the setup charge kept for the seller; and
+storefront, whose refusal names `delivery_end`, before the buyer's own stop;
+and the baseline's setup variant, ended by the buyer's stop with the setup charge
+kept for the seller. In the VM lane alone: the maximum term after a late start,
+the site activating past the Agreement's start inside the delivery deadline, so
+the Agreement's end falls inside a period of the late part and is returned; and
 non-delivery past the delivery deadline in three rows — undelivered, its create
 job held at its gate; activated with no billing start sent; and activated and
 billed but never available — each filed by the storefront with
@@ -264,14 +264,14 @@ part earned.
 
 A setup row runs on a lane option whose clause prices a setup amount
 (`SETUP_AMOUNT` in `rate_servicing_stages.py`), its mandate a once part of the
-setup charge beside the rate part. Only the VM lane runs setup rows, and its
-storefront admits the option through its lane configuration alone, `setup = true`
-beside `charged` and `returned` in `storefront.bob.lane.toml`, a lane fixture
-as the treatments' declaration is; no shipped configuration or example declares
-a setup charge, and every other row's option prices none.
-The setup rows are the baseline's setup variant, the undelivered row, the
-never-available row whose billing started, and two rate disputes, the penalty
-above every holding and the setup charge alone held.
+setup charge beside the rate part. Each lane's storefront admits the option
+through its lane configuration, `setup = true` beside `charged` and `returned`
+in `storefront.bob.lane.toml` and the bare-metal `storefront.dev.toml`, a lane
+fixture as the treatments' declaration is, and every other row's option prices
+none. The setup rows are the baseline's setup variant, in both lanes, and in the
+VM lane the undelivered row, the never-available row whose billing started, and
+two rate disputes, the penalty above every holding and the setup charge alone
+held.
 
 Each compute lane also runs the buyer watchdog's delivered-deal cases, VM's
 `e2e_vm_rate_watchdog` and bare metal's `e2e_bare_metal_rate_watchdog`, one

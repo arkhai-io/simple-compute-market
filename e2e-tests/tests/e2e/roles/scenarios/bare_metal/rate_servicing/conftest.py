@@ -1,8 +1,9 @@
 """Fixtures every bare-metal rate servicing row takes; each module names its own row.
 
-A row module supplies ``rate_row``: the seller's notice its option states,
-whether it pays from the lane's second payer, and the unconfirmed-funding bound
-its pool states, if any. Each row's driver seeds a pool and machine of its own.
+A row module supplies ``rate_row``: the seller's notice its option states, the
+setup charge it prices, if any, whether it pays from the lane's second payer,
+and the unconfirmed-funding bound its pool states, if any. Each row's driver
+seeds a pool and machine of its own.
 The purchase, its driver and its cleanup are the bare-metal recurring purchase's
 (``test_bare_metal_recurring_purchase.py``) over that row.
 """
@@ -24,7 +25,11 @@ from tests.e2e.roles.helpers.cleanup import run_cleanup
 from tests.e2e.roles.helpers.mediation import MediationTarget, configured_mediation
 from tests.e2e.roles.helpers.payments import configured_payments, payment_setting
 from tests.e2e.roles.helpers.rate_servicing_stages import RateServicingState
-from tests.e2e.roles.helpers.recurring_purchase_stages import recurring_purchase_cleanup
+from tests.e2e.roles.helpers.recurring_purchase_stages import (
+    PERIOD_SECONDS,
+    RateTerms,
+    recurring_purchase_cleanup,
+)
 from tests.e2e.roles.scenarios.bare_metal.conftest import _pinned, lane_setting
 from tests.e2e.roles.scenarios.bare_metal.purchase_driver import (
     BareMetalRecurringPurchaseDriver,
@@ -41,6 +46,9 @@ class RateRow:
     #: The seller's notice the row's option states: a spot option's; none for
     #: on-demand.
     payee_notice_seconds: int | None = None
+    #: The setup charge the row's option prices, which only the lane's setup
+    #: baseline lists; none for every other row.
+    setup_amount: int | None = None
     #: The row pays from the lane's second payer, which it funds itself.
     rate_payer: bool = False
     #: The ``unconfirmed_funding_seconds`` tag the row's pool states, a whole
@@ -130,6 +138,7 @@ def deal_driver(
         seller_account=str(payment_setting("SELLER_ACCOUNT")),
         dispute_window=str(payment_setting("DISPUTE_WINDOW", "P7D")),
         payee_notice_seconds=rate_row.payee_notice_seconds,
+        rate_terms=RateTerms(PERIOD_SECONDS, setup_amount=rate_row.setup_amount),
         unconfirmed_funding=rate_row.unconfirmed_funding,
     )
 

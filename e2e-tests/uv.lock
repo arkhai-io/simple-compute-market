@@ -411,7 +411,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-e2e-tests"
-version = "0.3.3"
+version = "0.3.4"
 source = { editable = "." }
 dependencies = [
     { name = "alkahest-py" },

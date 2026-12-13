@@ -11,7 +11,8 @@ negotiation. ``BareMetalPurchaseDriver`` is the lane's, over
 ``BareMetalComputeDealDriver``: a storefront pool override offering the lane's
 whole host in ``arkhai.payments.v1`` alone. ``BareMetalRecurringPurchaseDriver``
 is the lane's recurring purchase, whose pool override's one settlement is a
-recurring option, on-demand or spot, and ``BareMetalRateWatchdogDriver`` that
+recurring option, on-demand or spot, with a setup charge where its terms price
+one, and ``BareMetalRateWatchdogDriver`` that
 purchase opting into the buyer's watchdog.
 """
 
@@ -329,16 +330,18 @@ class BareMetalRecurringPurchaseDriver(BareMetalPurchaseDriver):
     servicing_loop = "deal-servicing"
     #: The seller's notice a spot option states; none for on-demand.
     payee_notice_seconds: int | None = None
-    #: The option's per-period terms, the lanes'.
+    #: The option's per-period terms, the lanes', and the setup charge they
+    #: price, if any.
     rate_terms: RateTerms = LANE_RATE_TERMS
 
     def pool_settlement(self) -> dict[str, Any]:
         """The pool override's one settlement: a recurring option, on-demand or
-        spot, on the whole host."""
+        spot, on the whole host, pricing the setup charge its terms price."""
         return recurring_settlement(
             seller_account=self.seller_account,
             delivery_deadline_seconds=DELIVERY_DEADLINE_SECONDS,
             payee_notice_seconds=self.payee_notice_seconds,
+            terms=self.rate_terms,
         )
 
     def check_purchase_option(self, listing: Any, option: SettlementOption) -> None:
@@ -346,7 +349,8 @@ class BareMetalRecurringPurchaseDriver(BareMetalPurchaseDriver):
         assert len(listing.settlement_options) == 1, listing.settlement_options
         self.check_payments_listing(listing, option)
         check_recurring_option(option, delivery_deadline_seconds=DELIVERY_DEADLINE_SECONDS,
-                               payee_notice_seconds=self.payee_notice_seconds)
+                               payee_notice_seconds=self.payee_notice_seconds,
+                               terms=self.rate_terms)
 
     def read_arguments(self, run_id: str) -> list[str]:
         return ["bare-metal", "delivery", "--run-id", run_id, "--config", self.config_path]

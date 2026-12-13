@@ -104,7 +104,7 @@ D10. Touches `domains/bare_metal/storefront/storefront.dev.toml`,
 `e2e-tests/tests/e2e/roles/scenarios/bare_metal/purchase_driver.py`,
 `e2e-tests/pyproject.toml` and `e2e-tests/README.md`, "Rate servicing rows".
 
-- [ ] 2.1 Declare `setup = true` in the bare-metal lane's
+- [x] 2.1 Declare `setup = true` in the bare-metal lane's
   `[Settlement.rate_servicing.arkhai_payments]`
   (`domains/bare_metal/storefront/storefront.dev.toml`), its comment saying it is a lane
   fixture, as the VM lane's declaration states it
@@ -114,7 +114,15 @@ D10. Touches `domains/bare_metal/storefront/storefront.dev.toml`,
   collects (`pytest --collect-only -m "e2e_bare_metal_rate_servicing or
   e2e_bare_metal_recurring_purchase or e2e_bare_metal_rate_dispute or
   e2e_bare_metal_rate_watchdog"`).
-- [ ] 2.2 Add `bare_metal/rate_servicing/test_setup_baseline.py` under
+  Done: `setup = true` with its comment rewritten to say what the lane fixture admits;
+  the VM lane's comment loses the same stale claim that no shipped configuration
+  declares rate servicing (outside the plan: both chart examples declare it). The tests
+  reading the lane file — `scripts/tests/test_settlement_deployment_surfaces.py`,
+  `test_bare_metal_compose.py`, `test_lane_compose.py` and
+  `test_committed_time_sources.py` (unit, 57 passed) and the bare-metal chart render
+  test `test_the_development_configuration_passes_the_schema` (passed) — pass; the four
+  markers collect 558 tests.
+- [x] 2.2 Add `bare_metal/rate_servicing/test_setup_baseline.py` under
   `e2e_bare_metal_rate_servicing`: the recurring purchase's stages through the accepted
   money with setup-priced `RateTerms`, as VM's `vms/rate_servicing/test_setup_baseline.py`
   declares them, over a pool override whose one settlement prices a `setup_amount`
@@ -128,12 +136,33 @@ D10. Touches `domains/bare_metal/storefront/storefront.dev.toml`,
   README's "Rate servicing rows". Bump `e2e-tests`. Verify: the module collects, and
   off a Compose lane it is a blocked skip naming lane time; `make
   test-e2e-unit` passes.
-- [ ] 2.3 Verify the section: `make test-e2e-unit` (unit) and
+  Done: the module declares the VM twin's stages with bare metal's 03 and 09a2, over
+  `RateRow(setup_amount=SETUP_AMOUNT)`; the rate servicing conftest's `RateRow` gains
+  `setup_amount` and its driver `RateTerms(PERIOD_SECONDS, setup_amount=...)`, and
+  `BareMetalRecurringPurchaseDriver` passes its `rate_terms` to `recurring_settlement`
+  and `check_recurring_option`, as the VM driver does. The marker description, the
+  README's "Rate servicing rows" and `docs/development/TESTING.md`'s servicing rows (the
+  last outside the plan, found stale by the fresh-context check) name the row in both
+  lanes. `e2e-tests` 0.3.3 → 0.3.4. Evidence: the module collects 31 tests; with no
+  lane profile its first stage errors naming the missing
+  `BARE_METAL_LANE.registry_url`, as every bare-metal rate row does — the blocked skip
+  on lane time needs a profile naming the lane, which this checkout has not running;
+  `make test-e2e-unit` (unit), 1640 passed, 1 skipped.
+- [x] 2.3 Verify the section: `make test-e2e-unit` (unit) and
   `change-workflow run pre-commit qualify-per-period-bare-metal-and-setup-charges`
   passing. End-to-end: `e2e_bare_metal_rate_servicing`, its new setup baseline among
   its rows, and `e2e_bare_metal_recurring_purchase`, `e2e_bare_metal_rate_dispute` and
   `e2e_bare_metal_rate_watchdog` under the lane's new declaration, which validation's
   pipeline run must show passing.
+  End-to-end scenarios confirmed: `e2e_bare_metal_rate_servicing` (its
+  `test_setup_baseline.py` the section's own row), `e2e_bare_metal_recurring_purchase`,
+  `e2e_bare_metal_rate_dispute` and `e2e_bare_metal_rate_watchdog`, which the
+  pipeline's bare-metal lane runs; and, for the VM lane's comment-only edit, nothing.
+  Done: `make test-e2e-unit` (unit), 1640 passed, 1 skipped; `change-workflow run
+  pre-commit` passed, every suite of `validate-local` among it.
+  Handoff: a bare-metal rate row needs a lane profile naming `BARE_METAL_LANE` to reach
+  its blocked skip; without one its first stage errors on the missing registry URL, as
+  `test_preemption.py` already does, which only the pipeline's lane run settles.
 
 ## 3. The live stages shared across the compute domains
 
